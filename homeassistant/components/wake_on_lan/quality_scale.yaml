@@ -1,14 +1,12 @@
 rules:
   # Bronze
   action-setup: done
-  appropriate-polling:
-    status: done
-    comment: Only the YAML switch polls (ping), using the default switch interval.
+  appropriate-polling: done
   brands: done
   common-modules:
     status: exempt
     comment: No coordinator or shared base entity is needed.
-  config-flow-test-coverage: done
+  config-flow-test-coverage: todo
   config-flow: done
   dependency-transparency: done
   docs-actions: done
@@ -75,9 +73,7 @@ rules:
     status: exempt
     comment: Each config entry represents a single device.
   entity-category: done
-  entity-device-class:
-    status: exempt
-    comment: No device class fits a wake-up button or switch.
+  entity-device-class: todo
   entity-disabled-by-default:
     status: exempt
     comment: Each entity is the primary feature of its device.
