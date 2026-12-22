@@ -618,11 +618,21 @@ def _compile_hourly_statistics(session: Session, start: datetime) -> None:
                     "sum": _sum,
                 }
 
-    # Insert compiled hourly statistics in the database
+    if not summary:
+        return
+
+    # A backfill can commit before a delayed hourly run. Inserting that hour
+    # again would roll back the entire run, including unrelated sensors.
+    existing_ids = set(
+        session.scalars(
+            select(Statistics.metadata_id).where(Statistics.start_ts == start_time_ts)
+        )
+    )
     now_timestamp = time_time()
     session.add_all(
         Statistics.from_stats_ts(metadata_id, summary_item, now_timestamp)
         for metadata_id, summary_item in summary.items()
+        if metadata_id not in existing_ids
     )
 
 

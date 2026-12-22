@@ -868,6 +868,42 @@ async def test_statistics_duplicated(
         caplog.clear()
 
 
+async def test_compile_hourly_statistics_after_backfill(
+    hass: HomeAssistant, recorder_mock: Recorder
+) -> None:
+    """A late hourly run keeps a backfill and still stores unrelated sensors."""
+    start = dt_util.utcnow().replace(minute=0, second=0, microsecond=0) - timedelta(
+        hours=2
+    )
+    weight = StatisticMetaData(
+        statistic_id="sensor.weight",
+        source=DOMAIN,
+        name=None,
+        mean_type=StatisticMeanType.ARITHMETIC,
+        has_sum=False,
+        unit_class="mass",
+        unit_of_measurement="kg",
+    )
+    for sensor, mean in (("sensor.weight", 80), ("sensor.other", 90)):
+        recorder_mock.async_import_statistics(
+            {**weight, "statistic_id": sensor},
+            [{"start": start, "mean": mean, "mean_weight": 300}],
+            StatisticsShortTerm,
+        )
+
+    async_import_statistics(
+        hass, weight, [{"start": start, "mean": 70}], skip_existing=True
+    )
+    await async_wait_recording_done(hass)
+
+    # The last five-minute task for this hour was retried behind the backfill.
+    do_adhoc_statistics(hass, start=start + timedelta(minutes=55))
+    await async_wait_recording_done(hass)
+    rows = statistics_during_period(hass, start, period="hour", types={"mean"})
+    assert [row["mean"] for row in rows["sensor.weight"]] == [70]
+    assert [row["mean"] for row in rows["sensor.other"]] == [90]
+
+
 async def test_recovery_commit_rollback(
     hass: HomeAssistant, recorder_mock: Recorder, caplog: pytest.LogCaptureFixture
 ) -> None:
