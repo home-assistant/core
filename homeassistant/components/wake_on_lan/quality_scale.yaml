@@ -98,8 +98,8 @@ rules:
 
   # Platinum
   async-dependency:
-    status: exempt
-    comment: The integration does have a dependency.
+    status: todo
+    comment: The wakeonlan dependency exposes a synchronous API, so async dependency support is not implemented.
   inject-websession:
     status: exempt
     comment: The integration does not use HTTP.
