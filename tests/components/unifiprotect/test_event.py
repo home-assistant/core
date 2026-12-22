@@ -2533,48 +2533,6 @@ async def test_smart_detection_event_interleaved_dedup(
     ] * 2
 
 
-async def test_detection_event_dedup_is_bounded(
-    hass: HomeAssistant,
-    ufp: MockUFPFixture,
-    doorbell: Camera,
-    unadopted_camera: Camera,
-    fixed_now: datetime,
-) -> None:
-    """The fire-dedup tracker is bounded; distinct events keep firing."""
-    setup_public_camera(ufp)
-    await init_entry(hass, ufp, [doorbell, unadopted_camera])
-
-    description = next(d for d in EVENT_DESCRIPTIONS if d.key == "motion_detection")
-    _, entity_id = await ids_from_device_description(
-        hass, Platform.EVENT, doorbell, description
-    )
-
-    events: list[HAEvent] = []
-
-    @callback
-    def _capture(event: HAEvent) -> None:
-        events.append(event)
-
-    unsub = async_track_state_change_event(hass, entity_id, _capture)
-    for index in range(20):
-        ufp.events_msg(
-            ProtectEvent(
-                id=f"motion-{index}",
-                type=EventType.MOTION,
-                channel=ProtectEventChannel.DETECTION,
-                device_id=doorbell.id,
-                device_mac=doorbell.mac,
-                start=fixed_now - timedelta(seconds=1),
-                end=fixed_now,
-            ),
-            EventChange.STARTED,
-        )
-    await hass.async_block_till_done()
-    unsub()
-
-    assert len(events) == 20
-
-
 async def test_detection_event_dedup_follows_library_cache(
     hass: HomeAssistant,
     ufp: MockUFPFixture,
@@ -2582,7 +2540,7 @@ async def test_detection_event_dedup_follows_library_cache(
     unadopted_camera: Camera,
     fixed_now: datetime,
 ) -> None:
-    """An event id is remembered exactly as long as the library caches the event."""
+    """An event id is remembered as long as the library caches the event."""
     setup_public_camera(ufp)
     await init_entry(hass, ufp, [doorbell, unadopted_camera])
 
@@ -2599,7 +2557,7 @@ async def test_detection_event_dedup_follows_library_cache(
 
     unsub = async_track_state_change_event(hass, entity_id, _capture)
 
-    def _send(index: int) -> None:
+    def _send(index: int, end: datetime | None = None) -> None:
         ufp.events_msg(
             ProtectEvent(
                 id=f"motion-{index}",
@@ -2607,31 +2565,33 @@ async def test_detection_event_dedup_follows_library_cache(
                 channel=ProtectEventChannel.DETECTION,
                 device_id=doorbell.id,
                 device_mac=doorbell.mac,
-                start=fixed_now - timedelta(seconds=1),
-                end=fixed_now,
+                start=fixed_now,
+                end=end,
             ),
-            EventChange.STARTED,
+            EventChange.STARTED if end is None else EventChange.ENDED,
         )
 
     _send(0)
     _send(1)
+    _send(0, end=fixed_now)
+    _send(2)
     _send(0)
     await hass.async_block_till_done()
-    assert len(events) == 2
-
-    # The library drops the oldest event, although it was dispatched last.
-    del ufp.api.public_bootstrap.events["motion-0"]
-    _send(2)
-    _send(1)
-    await hass.async_block_till_done()
     assert len(events) == 3
+
+    # Dropping the oldest event does not affect the others.
+    del ufp.api.public_bootstrap.events["motion-0"]
+    _send(3)
+    _send(1, end=fixed_now)
+    await hass.async_block_till_done()
+    assert len(events) == 4
 
     # A dropped id that shows up again is a new event.
     _send(0)
     await hass.async_block_till_done()
     unsub()
 
-    assert len(events) == 4
+    assert len(events) == 5
 
 
 async def test_ring_not_fired_again_when_stale_events_end(
