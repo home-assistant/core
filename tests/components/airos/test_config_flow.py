@@ -12,6 +12,7 @@ from airos.exceptions import (
     AirOSTLSCompatibilityError,
 )
 from airos.helpers import DetectDeviceData
+from airos.wave import WAVE_FAMILY
 import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -202,6 +203,40 @@ async def test_form_exception_handling(
     assert result["title"] == "NanoStation 5AC ap name"
     assert result["data"] == MOCK_CONFIG
     assert len(mock_setup_entry.mock_calls) == 1
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_form_unsupported_wave_device(
+    hass: HomeAssistant,
+    mock_async_get_firmware_data: AsyncMock,
+) -> None:
+    """Test a Wave device is rejected until the integration supports it."""
+    supported_data = mock_async_get_firmware_data.return_value
+    mock_async_get_firmware_data.return_value = {
+        **supported_data,
+        "family": WAVE_FAMILY,
+    }
+
+    flow_start = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_USER},
+    )
+    menu = await hass.config_entries.flow.async_configure(
+        flow_start["flow_id"], {"next_step_id": "manual"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        menu["flow_id"], MOCK_CONFIG
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "unsupported_device"}
+
+    mock_async_get_firmware_data.return_value = supported_data
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], MOCK_CONFIG
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
 @pytest.mark.usefixtures("mock_setup_entry")

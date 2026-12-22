@@ -10,6 +10,6 @@
   "iot_class": "cloud_polling",
   "loggers": ["pynina"],
   "quality_scale": "platinum",
-  "requirements": ["pynina==1.0.5"],
+  "requirements": ["pynina==2.0.1"],
   "single_config_entry": true
 }
