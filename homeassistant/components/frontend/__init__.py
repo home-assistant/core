@@ -21,6 +21,7 @@ from homeassistant.const import EVENT_PANELS_UPDATED
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.frame import MissingIntegrationFrame, get_integration_frame
 from homeassistant.helpers.icon import async_get_icons
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.translation import async_get_translations
@@ -149,15 +150,23 @@ class UrlManager:
         """Init the url manager."""
         self._on_change = on_change
         self.urls = frozenset(urls)
+        self.integrations: dict[str, str] = {}
 
     def add(self, url: str) -> None:
         """Add a url to the set."""
         self.urls = frozenset([*self.urls, url])
+        try:
+            frame = get_integration_frame(exclude_integrations={DOMAIN})
+        except MissingIntegrationFrame:
+            pass
+        else:
+            self.integrations[url] = frame.integration
         self._on_change("added", url)
 
     def remove(self, url: str) -> None:
         """Remove a url from the set."""
         self.urls = self.urls - {url}
+        self.integrations.pop(url, None)
         self._on_change("removed", url)
 
 
@@ -364,6 +373,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     websocket_api.async_register_command(hass, websocket_get_version)
     websocket_api.async_register_command(hass, websocket_subscribe_extra_js)
     websocket_api.async_register_command(hass, websocket_update_panel)
+    websocket_api.async_register_command(hass, websocket_get_extra_js_integrations)
     hass.http.register_view(ManifestJSONView())
 
     conf = config.get(DOMAIN, {})
@@ -912,6 +922,15 @@ async def websocket_update_panel(
     )
     hass.bus.async_fire(EVENT_PANELS_UPDATED)
     connection.send_result(msg["id"])
+
+
+@callback
+@websocket_api.websocket_command({"type": "frontend/get_extra_js_integrations"})
+def websocket_get_extra_js_integrations(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Return the integration that registered each extra module url."""
+    connection.send_result(msg["id"], hass.data[DATA_EXTRA_MODULE_URL].integrations)
 
 
 class PanelResponse(TypedDict):

@@ -6,7 +6,7 @@ from http import HTTPStatus
 from pathlib import Path
 import re
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from aiohttp.test_utils import TestClient
 from freezegun.api import FrozenDateTimeFactory
@@ -50,6 +50,7 @@ from homeassistant.components.frontend.services import (
 from homeassistant.components.websocket_api import TYPE_RESULT
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.frame import MissingIntegrationFrame
 from homeassistant.loader import async_get_integration
 from homeassistant.setup import async_setup_component
 
@@ -764,6 +765,33 @@ async def test_extra_js(
     text = await get_response()
     assert '"/local/my_module_2.js"' not in text
     assert '"/local/my_es5_2.js"' not in text
+
+
+async def test_extra_js_integrations(
+    hass: HomeAssistant, ws_client: MockHAClientWebSocket
+) -> None:
+    """Test the integration that registered an extra module is exposed."""
+    with patch(
+        "homeassistant.components.frontend.get_integration_frame",
+        return_value=MagicMock(integration="my_integration"),
+    ):
+        add_extra_js_url(hass, "/my_integration/card.js")
+    with patch(
+        "homeassistant.components.frontend.get_integration_frame",
+        side_effect=MissingIntegrationFrame,
+    ):
+        add_extra_js_url(hass, "/local/other.js")
+
+    await ws_client.send_json_auto_id({"type": "frontend/get_extra_js_integrations"})
+    msg = await ws_client.receive_json()
+    assert msg["success"]
+    assert msg["result"] == {"/my_integration/card.js": "my_integration"}
+
+    remove_extra_js_url(hass, "/my_integration/card.js")
+
+    await ws_client.send_json_auto_id({"type": "frontend/get_extra_js_integrations"})
+    msg = await ws_client.receive_json()
+    assert msg["result"] == {}
 
 
 async def test_get_panels(
