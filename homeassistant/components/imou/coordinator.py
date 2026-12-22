@@ -12,7 +12,7 @@ from pyimouapi.ha_device import ImouHaDevice, ImouHaDeviceManager
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DOMAIN, UPDATE_TIMEOUT, imou_device_identifier
@@ -87,8 +87,9 @@ class ImouDataUpdateCoordinator(DataUpdateCoordinator[None]):
 
     @callback
     def async_register_devices(self) -> None:
-        """Register Imou devices in the device registry, parents before children."""
+        """Register Imou devices in the device registry and reconcile parent links."""
         device_registry = dr.async_get(self.hass)
+        entity_registry = er.async_get(self.hass)
         entry_id = self.config_entry.entry_id
         devices = list(self.devices_by_key.values())
         multi_channel_ids = _multi_channel_device_ids(devices)
@@ -103,47 +104,12 @@ class ImouDataUpdateCoordinator(DataUpdateCoordinator[None]):
             ):
                 synthetic_parents[device.device_id] = device
 
-        # Register standalone top-level devices first (e.g. gateways) so
-        # synthetic parents and accessories can link to them.
-        for device in devices:
-            if device.device_id in multi_channel_ids or device.parent_device_id:
-                continue
-            device_registry.async_get_or_create(
-                config_entry_id=entry_id,
-                identifiers={(DOMAIN, imou_device_identifier(device))},
-                name=device.channel_name or device.device_name,
-                manufacturer=device.manufacturer,
-                model=device.model,
-                sw_version=device.swversion,
-                serial_number=device.device_id,
-                via_device_id=None,
-            )
-
-        # Register synthetic parents for multi-channel devices (unparented first,
-        # then gateway-backed parents linked to their gateway).
-        for device_id, device in sorted(
-            synthetic_parents.items(),
-            key=lambda item: bool(item[1].parent_device_id),
-        ):
-            via_device_id: str | None = None
-            if (
-                device.parent_device_id
-                and (
-                    gateway_key := _gateway_device_key(
-                        self.devices_by_key,
-                        multi_channel_ids,
-                        device.parent_device_id,
-                        exclude_key=device_id,
-                    )
-                )
-                and (
-                    gateway_entry := device_registry.async_get_device_by_identifier(
-                        (DOMAIN, gateway_key), entry_id
-                    )
-                )
-            ):
-                via_device_id = gateway_entry.id
-            device_registry.async_get_or_create(
+        # Phase 1: create or update every device row before resolving via_device_id
+        # so multi-level hierarchies (e.g. root gateway -> sub-gateway ->
+        # multi-channel accessory parent -> channels) link regardless of order.
+        registry_entries: dict[str, dr.DeviceEntry] = {}
+        for device_id, device in synthetic_parents.items():
+            registry_entries[device_id] = device_registry.async_get_or_create(
                 config_entry_id=entry_id,
                 identifiers={(DOMAIN, device_id)},
                 name=device.device_name,
@@ -151,47 +117,62 @@ class ImouDataUpdateCoordinator(DataUpdateCoordinator[None]):
                 model=device.model,
                 sw_version=device.swversion,
                 serial_number=device_id,
-                via_device_id=via_device_id,
             )
 
-        # Register channels under their synthetic parent and single-device
-        # accessories under their gateway.
         for device in devices:
-            if (
-                device.device_id not in multi_channel_ids
-                and not device.parent_device_id
-            ):
-                continue
-            if device.channel_id is not None and device.device_id in multi_channel_ids:
-                parent_key: str | None = device.device_id
-            else:
-                parent_key = _gateway_device_key(
-                    self.devices_by_key,
-                    multi_channel_ids,
-                    device.parent_device_id or "",
-                    exclude_key=imou_device_identifier(device),
-                )
-            via_device_id = None
-            if parent_key is not None and (
-                parent_entry := device_registry.async_get_device_by_identifier(
-                    (DOMAIN, parent_key), entry_id
-                )
-            ):
-                via_device_id = parent_entry.id
-            device_registry.async_get_or_create(
+            device_key = imou_device_identifier(device)
+            registry_entries[device_key] = device_registry.async_get_or_create(
                 config_entry_id=entry_id,
-                identifiers={(DOMAIN, imou_device_identifier(device))},
+                identifiers={(DOMAIN, device_key)},
                 name=device.channel_name or device.device_name,
                 manufacturer=device.manufacturer,
                 model=device.model,
                 sw_version=device.swversion,
                 serial_number=device.device_id,
-                via_device_id=via_device_id,
             )
 
-        # Clean up persisted synthetic parents for devices that lost channels
-        # while Home Assistant was stopped or the entry was unloaded.
-        current_device_ids = {device.device_id for device in devices}
+        # Phase 2: resolve and apply via_device_id links for all rows.
+        for device_id, device in synthetic_parents.items():
+            parent_key = _gateway_device_key(
+                self.devices_by_key,
+                multi_channel_ids,
+                device.parent_device_id or "",
+                exclude_key=device_id,
+            )
+            parent_entry = (
+                registry_entries.get(parent_key) if parent_key is not None else None
+            )
+            via_device_id = parent_entry.id if parent_entry is not None else None
+            reg_entry = registry_entries[device_id]
+            if reg_entry.via_device_id != via_device_id:
+                device_registry.async_update_device(
+                    reg_entry.id, via_device_id=via_device_id
+                )
+
+        for device in devices:
+            device_key = imou_device_identifier(device)
+            if device.channel_id is not None and device.device_id in multi_channel_ids:
+                parent_key = device.device_id
+            else:
+                parent_key = _gateway_device_key(
+                    self.devices_by_key,
+                    multi_channel_ids,
+                    device.parent_device_id or "",
+                    exclude_key=device_key,
+                )
+            parent_entry = (
+                registry_entries.get(parent_key) if parent_key is not None else None
+            )
+            via_device_id = parent_entry.id if parent_entry is not None else None
+            reg_entry = registry_entries[device_key]
+            if reg_entry.via_device_id != via_device_id:
+                device_registry.async_update_device(
+                    reg_entry.id, via_device_id=via_device_id
+                )
+
+        # Phase 3: remove persisted synthetic parents that are no longer active
+        # (including after reload when some or all channels disappeared while
+        # unloaded). Real devices own entities; synthetic parents never do.
         active_keys = set(self.devices_by_key) | multi_channel_ids
         for reg_device in dr.async_entries_for_config_entry(device_registry, entry_id):
             imou_ids = {
@@ -202,7 +183,9 @@ class ImouDataUpdateCoordinator(DataUpdateCoordinator[None]):
             if (
                 imou_ids
                 and not imou_ids.intersection(active_keys)
-                and imou_ids.intersection(current_device_ids)
+                and not er.async_entries_for_device(
+                    entity_registry, reg_device.id, include_disabled_entities=True
+                )
             ):
                 device_registry.async_remove_device(reg_device.id)
 
