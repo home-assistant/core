@@ -16,7 +16,7 @@ rules:
     comment: The coordinate setup flow has full line and branch coverage.
   dependency-transparency: done
   devices: done
-  diagnostics: todo
+  diagnostics: done
   discovery: todo
   discovery-update-info: todo
   docs-actions:

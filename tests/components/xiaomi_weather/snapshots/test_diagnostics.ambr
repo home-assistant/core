@@ -1,0 +1,598 @@
+# serializer version: 1
+# name: test_diagnostics[loaded]
+  dict({
+    'data': dict({
+      'air_quality': dict({
+        'aqi': 13.0,
+        'pm10': 12.0,
+        'pm25': 7.0,
+      }),
+      'current': dict({
+        'feels_like': dict({
+          'unit': '℃',
+          'value': 21.0,
+        }),
+        'humidity': dict({
+          'unit': '%',
+          'value': 71.0,
+        }),
+        'pressure': dict({
+          'unit': 'hPa',
+          'value': 1014.0,
+        }),
+        'pub_time': '2026-09-08T12:10:15+08:00',
+        'temperature': dict({
+          'unit': '℃',
+          'value': 20.0,
+        }),
+        'uv_index': 3.0,
+        'visibility': None,
+        'weather': '1',
+        'wind': dict({
+          'direction': dict({
+            'unit': '°',
+            'value': 27.0,
+          }),
+          'speed': dict({
+            'unit': 'km/h',
+            'value': 6.0,
+          }),
+        }),
+      }),
+      'forecast_daily': dict({
+        'precipitation_probability': dict({
+          'pub_time': None,
+          'unit': None,
+          'value': list([
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+          ]),
+        }),
+        'pub_time': '2026-09-08T12:00:00+08:00',
+        'sun_rise_set': dict({
+          'pub_time': None,
+          'unit': None,
+          'value': list([
+            dict({
+              'from_': '2026-09-08T05:48:00+08:00',
+              'to': '2026-09-08T18:36:00+08:00',
+            }),
+            dict({
+              'from_': '2026-09-09T05:49:00+08:00',
+              'to': '2026-09-09T18:34:00+08:00',
+            }),
+            dict({
+              'from_': '2026-09-10T05:50:00+08:00',
+              'to': '2026-09-10T18:33:00+08:00',
+            }),
+            dict({
+              'from_': '2026-09-11T05:51:00+08:00',
+              'to': '2026-09-11T18:31:00+08:00',
+            }),
+            dict({
+              'from_': '2026-09-12T05:52:00+08:00',
+              'to': '2026-09-12T18:29:00+08:00',
+            }),
+            dict({
+              'from_': '2026-09-13T05:53:00+08:00',
+              'to': '2026-09-13T18:28:00+08:00',
+            }),
+            dict({
+              'from_': '2026-09-14T05:54:00+08:00',
+              'to': '2026-09-14T18:26:00+08:00',
+            }),
+            dict({
+              'from_': '2026-09-15T05:55:00+08:00',
+              'to': '2026-09-15T18:24:00+08:00',
+            }),
+            dict({
+              'from_': '2026-09-16T05:55:00+08:00',
+              'to': '2026-09-16T18:23:00+08:00',
+            }),
+            dict({
+              'from_': '2026-09-17T05:56:00+08:00',
+              'to': '2026-09-17T18:21:00+08:00',
+            }),
+            dict({
+              'from_': '2026-09-18T05:58:00+08:00',
+              'to': '2026-09-18T18:19:00+08:00',
+            }),
+            dict({
+              'from_': '2026-09-19T05:58:00+08:00',
+              'to': '2026-09-19T18:18:00+08:00',
+            }),
+            dict({
+              'from_': '2026-09-20T05:59:00+08:00',
+              'to': '2026-09-20T18:16:00+08:00',
+            }),
+            dict({
+              'from_': '2026-09-21T06:00:00+08:00',
+              'to': '2026-09-21T18:14:00+08:00',
+            }),
+            dict({
+              'from_': '2026-09-22T06:01:00+08:00',
+              'to': '2026-09-22T18:13:00+08:00',
+            }),
+          ]),
+        }),
+        'temperature': dict({
+          'pub_time': None,
+          'unit': '℃',
+          'value': list([
+            dict({
+              'from_': 21.0,
+              'to': 16.0,
+            }),
+            dict({
+              'from_': 25.0,
+              'to': 14.0,
+            }),
+            dict({
+              'from_': 28.0,
+              'to': 14.0,
+            }),
+            dict({
+              'from_': 28.0,
+              'to': 14.0,
+            }),
+            dict({
+              'from_': 28.0,
+              'to': 14.0,
+            }),
+            dict({
+              'from_': 29.0,
+              'to': 14.0,
+            }),
+            dict({
+              'from_': 28.0,
+              'to': 14.0,
+            }),
+            dict({
+              'from_': 28.0,
+              'to': 16.0,
+            }),
+            dict({
+              'from_': 29.0,
+              'to': 16.0,
+            }),
+            dict({
+              'from_': 28.0,
+              'to': 19.0,
+            }),
+            dict({
+              'from_': 30.0,
+              'to': 19.0,
+            }),
+            dict({
+              'from_': 26.0,
+              'to': 17.0,
+            }),
+            dict({
+              'from_': 26.0,
+              'to': 18.0,
+            }),
+            dict({
+              'from_': 28.0,
+              'to': 19.0,
+            }),
+            dict({
+              'from_': 28.0,
+              'to': 19.0,
+            }),
+          ]),
+        }),
+        'weather': dict({
+          'pub_time': None,
+          'unit': None,
+          'value': list([
+            dict({
+              'from_': '3',
+              'to': '1',
+            }),
+            dict({
+              'from_': '0',
+              'to': '0',
+            }),
+            dict({
+              'from_': '0',
+              'to': '0',
+            }),
+            dict({
+              'from_': '0',
+              'to': '0',
+            }),
+            dict({
+              'from_': '0',
+              'to': '0',
+            }),
+            dict({
+              'from_': '0',
+              'to': '0',
+            }),
+            dict({
+              'from_': '1',
+              'to': '0',
+            }),
+            dict({
+              'from_': '0',
+              'to': '7',
+            }),
+            dict({
+              'from_': '0',
+              'to': '1',
+            }),
+            dict({
+              'from_': '1',
+              'to': '1',
+            }),
+            dict({
+              'from_': '2',
+              'to': '7',
+            }),
+            dict({
+              'from_': '7',
+              'to': '7',
+            }),
+            dict({
+              'from_': '2',
+              'to': '7',
+            }),
+            dict({
+              'from_': '2',
+              'to': '7',
+            }),
+            dict({
+              'from_': '7',
+              'to': '7',
+            }),
+          ]),
+        }),
+        'wind': dict({
+          'direction': dict({
+            'pub_time': None,
+            'unit': '°',
+            'value': list([
+              dict({
+                'from_': 27.0,
+                'to': 27.0,
+              }),
+              dict({
+                'from_': 20.48,
+                'to': 44.34,
+              }),
+              dict({
+                'from_': 299.11,
+                'to': 210.84,
+              }),
+              dict({
+                'from_': 260.18,
+                'to': 204.81,
+              }),
+              dict({
+                'from_': 174.27,
+                'to': 195.32,
+              }),
+              dict({
+                'from_': 345.14,
+                'to': 345.15,
+              }),
+              dict({
+                'from_': 311.47,
+                'to': 198.43,
+              }),
+              dict({
+                'from_': 143.76,
+                'to': 185.09,
+              }),
+              dict({
+                'from_': 117.15,
+                'to': 181.5,
+              }),
+              dict({
+                'from_': 135.7,
+                'to': 173.31,
+              }),
+              dict({
+                'from_': 159.17,
+                'to': 182.47,
+              }),
+              dict({
+                'from_': 133.65,
+                'to': 176.51,
+              }),
+              dict({
+                'from_': 153.72,
+                'to': 183.13,
+              }),
+              dict({
+                'from_': 189.11,
+                'to': 189.35,
+              }),
+              dict({
+                'from_': 336.44,
+                'to': 334.23,
+              }),
+            ]),
+          }),
+          'speed': dict({
+            'pub_time': None,
+            'unit': 'km/h',
+            'value': list([
+              dict({
+                'from_': 6.0,
+                'to': 6.0,
+              }),
+              dict({
+                'from_': 4.38,
+                'to': 6.59,
+              }),
+              dict({
+                'from_': 4.61,
+                'to': 8.43,
+              }),
+              dict({
+                'from_': 5.04,
+                'to': 8.41,
+              }),
+              dict({
+                'from_': 4.61,
+                'to': 9.0,
+              }),
+              dict({
+                'from_': 5.78,
+                'to': 9.83,
+              }),
+              dict({
+                'from_': 4.5,
+                'to': 6.38,
+              }),
+              dict({
+                'from_': 3.68,
+                'to': 6.9,
+              }),
+              dict({
+                'from_': 4.02,
+                'to': 6.88,
+              }),
+              dict({
+                'from_': 5.93,
+                'to': 9.9,
+              }),
+              dict({
+                'from_': 5.83,
+                'to': 11.67,
+              }),
+              dict({
+                'from_': 5.96,
+                'to': 9.45,
+              }),
+              dict({
+                'from_': 6.26,
+                'to': 10.56,
+              }),
+              dict({
+                'from_': 5.88,
+                'to': 12.19,
+              }),
+              dict({
+                'from_': 7.59,
+                'to': 20.51,
+              }),
+            ]),
+          }),
+        }),
+      }),
+      'forecast_hourly': dict({
+        'temperature': dict({
+          'pub_time': '2026-09-08T13:00:00+08:00',
+          'unit': '℃',
+          'value': list([
+            21.0,
+            21.0,
+            21.0,
+            21.0,
+            21.0,
+            21.0,
+            20.0,
+            19.0,
+            18.0,
+            18.0,
+            17.0,
+            17.0,
+            17.0,
+            17.0,
+            17.0,
+            17.0,
+            17.0,
+            17.0,
+            18.0,
+            19.0,
+            21.0,
+            22.0,
+            23.0,
+          ]),
+        }),
+        'weather': dict({
+          'pub_time': '2026-09-08T13:00:00+08:00',
+          'unit': None,
+          'value': list([
+            '2',
+            '2',
+            '1',
+            '1',
+            '1',
+            '1',
+            '1',
+            '1',
+            '1',
+            '1',
+            '1',
+            '1',
+            '1',
+            '1',
+            '1',
+            '1',
+            '1',
+            '1',
+            '1',
+            '1',
+            '1',
+            '1',
+            '0',
+          ]),
+        }),
+        'wind': dict({
+          'pub_time': None,
+          'unit': None,
+          'value': list([
+            dict({
+              'datetime': '2026-09-08T13:00:00+08:00',
+              'direction': 37.05,
+              'speed': 4.6,
+            }),
+            dict({
+              'datetime': '2026-09-08T14:00:00+08:00',
+              'direction': 46.74,
+              'speed': 3.36,
+            }),
+            dict({
+              'datetime': '2026-09-08T15:00:00+08:00',
+              'direction': 94.55,
+              'speed': 3.18,
+            }),
+            dict({
+              'datetime': '2026-09-08T16:00:00+08:00',
+              'direction': 210.45,
+              'speed': 5.47,
+            }),
+            dict({
+              'datetime': '2026-09-08T17:00:00+08:00',
+              'direction': 220.56,
+              'speed': 5.92,
+            }),
+            dict({
+              'datetime': '2026-09-08T18:00:00+08:00',
+              'direction': 213.81,
+              'speed': 4.72,
+            }),
+            dict({
+              'datetime': '2026-09-08T19:00:00+08:00',
+              'direction': 209.82,
+              'speed': 3.4,
+            }),
+            dict({
+              'datetime': '2026-09-08T20:00:00+08:00',
+              'direction': 194.66,
+              'speed': 2.42,
+            }),
+            dict({
+              'datetime': '2026-09-08T21:00:00+08:00',
+              'direction': 187.25,
+              'speed': 2.0,
+            }),
+            dict({
+              'datetime': '2026-09-08T22:00:00+08:00',
+              'direction': 169.51,
+              'speed': 1.98,
+            }),
+            dict({
+              'datetime': '2026-09-08T23:00:00+08:00',
+              'direction': 305.88,
+              'speed': 2.09,
+            }),
+            dict({
+              'datetime': '2026-09-09T00:00:00+08:00',
+              'direction': 5.14,
+              'speed': 3.22,
+            }),
+            dict({
+              'datetime': '2026-09-09T01:00:00+08:00',
+              'direction': 7.26,
+              'speed': 3.7,
+            }),
+            dict({
+              'datetime': '2026-09-09T02:00:00+08:00',
+              'direction': 350.63,
+              'speed': 3.76,
+            }),
+            dict({
+              'datetime': '2026-09-09T03:00:00+08:00',
+              'direction': 357.19,
+              'speed': 3.68,
+            }),
+            dict({
+              'datetime': '2026-09-09T04:00:00+08:00',
+              'direction': 3.65,
+              'speed': 3.39,
+            }),
+            dict({
+              'datetime': '2026-09-09T05:00:00+08:00',
+              'direction': 357.4,
+              'speed': 3.17,
+            }),
+            dict({
+              'datetime': '2026-09-09T06:00:00+08:00',
+              'direction': 11.31,
+              'speed': 3.49,
+            }),
+            dict({
+              'datetime': '2026-09-09T07:00:00+08:00',
+              'direction': 19.09,
+              'speed': 4.95,
+            }),
+            dict({
+              'datetime': '2026-09-09T08:00:00+08:00',
+              'direction': 14.91,
+              'speed': 5.74,
+            }),
+            dict({
+              'datetime': '2026-09-09T09:00:00+08:00',
+              'direction': 19.13,
+              'speed': 5.6,
+            }),
+            dict({
+              'datetime': '2026-09-09T10:00:00+08:00',
+              'direction': 38.61,
+              'speed': 6.4,
+            }),
+            dict({
+              'datetime': '2026-09-09T11:00:00+08:00',
+              'direction': 44.34,
+              'speed': 6.59,
+            }),
+          ]),
+        }),
+      }),
+    }),
+    'entry_data': dict({
+      'city_id': '101010100',
+      'latitude': '**REDACTED**',
+      'longitude': '**REDACTED**',
+      'name': 'Beijing',
+    }),
+    'last_update_success': True,
+  })
+# ---
+# name: test_diagnostics[setup_retry]
+  dict({
+    'entry_data': dict({
+      'city_id': '101010100',
+      'latitude': '**REDACTED**',
+      'longitude': '**REDACTED**',
+      'name': 'Beijing',
+    }),
+  })
+# ---
