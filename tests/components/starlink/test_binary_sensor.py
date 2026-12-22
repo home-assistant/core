@@ -1,14 +1,18 @@
 """Tests Starlink binary sensors."""
 
 from copy import deepcopy
+from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.const import STATE_OFF, STATE_UNKNOWN
+from homeassistant.const import STATE_OFF, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util.json import JsonArrayType
 
-from . import STATUS_DATA_FIXTURE
+from . import STATUS_DATA_FIXTURE, setup_integration
 
 # Alerts that a dish which does not support roaming stops reporting. The
 # library builds the alert dict from the fields the dish actually sends, so
@@ -78,3 +82,16 @@ async def test_remaining_alerts_unaffected(hass: HomeAssistant) -> None:
     """Test that alerts the dish still reports keep working."""
     assert hass.states.get("binary_sensor.starlink_motors_stuck").state == "on"
     assert hass.states.get("binary_sensor.starlink_thermal_throttle").state == STATE_OFF
+
+
+async def test_all_entities(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test all binary sensor entities."""
+    with patch("homeassistant.components.starlink.PLATFORMS", [Platform.BINARY_SENSOR]):
+        await setup_integration(hass, mock_config_entry)
+
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)

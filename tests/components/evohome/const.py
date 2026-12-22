@@ -1,11 +1,12 @@
 """Constants for the evohome tests."""
 
-from typing import Final
+from typing import Any, Final
 
 ACCESS_TOKEN: Final = "at_1dc7z657UKzbhKA..."
 REFRESH_TOKEN: Final = "rf_jg68ZCKYdxEI3fF..."
 SESSION_ID: Final = "F7181186..."
 USERNAME: Final = "test_user@gmail.com"
+USER_ID: Final = "2263181"  # of the default install
 
 # The h-numbers refer to issues in HA's core repo
 TEST_INSTALLS: Final = (
@@ -21,3 +22,18 @@ TEST_INSTALLS: Final = (
 #   "botched",  # as default: but with activeFaults, ghost & unsupported zones
 
 TEST_INSTALLS_WITH_DHW: Final = ("default", "botched", "sys_006")
+
+# a valid token cache for USERNAME, as saved by the integration
+CACHED_TOKENS: Final[dict[str, Any]] = {
+    "version": 1,
+    "minor_version": 1,
+    "key": "evohome",
+    "data": {
+        "username": USERNAME,
+        "refresh_token": "refresh_token",
+        "access_token": "access_token",
+        "access_token_expires": "2099-01-01T00:00:00+00:00",
+        "session_id": "session_id",
+        "session_id_expires": "2099-01-01T00:00:00+00:00",
+    },
+}
