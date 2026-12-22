@@ -1409,16 +1409,19 @@ async def test_options_section_fields(hass: HomeAssistant) -> None:
 
     result = await hass.config_entries.options.async_init(config_entry.entry_id)
     assert result["type"] is FlowResultType.FORM
-    section_schema = result["data_schema"].schema["additional_options"].schema.schema
-    assert get_schema_suggested_value(section_schema, "availability") == "{{ True }}"
-    assert get_schema_suggested_value(section_schema, "delay_on") == {"seconds": 1}
+    additional_schema = result["data_schema"].schema["additional_options"].schema.schema
+    delay_section = result["data_schema"].schema["delay_options"]
+    assert delay_section.options == {"collapsed": True}
+    delay_schema = delay_section.schema.schema
+    assert get_schema_suggested_value(additional_schema, "availability") == "{{ True }}"
+    assert get_schema_suggested_value(delay_schema, "delay_on") == {"seconds": 1}
 
     # Availability is cleared, it must be removed from the stored options
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         user_input={
             "state": "{{ False }}",
-            "additional_options": {"delay_on": {"seconds": 2}},
+            "delay_options": {"delay_on": {"seconds": 2}},
         },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY

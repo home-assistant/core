@@ -244,6 +244,7 @@ _REQUIRED_OPTIONS: dict[str, tuple[tuple[str, str, str], ...]] = {
 
 _ALARM_CONTROL_PANEL_ARM_SECTION = "arm_actions"
 _ALARM_CONTROL_PANEL_CODE_SECTION = "code_options"
+_BINARY_SENSOR_DELAY_SECTION = "delay_options"
 _CLIMATE_HVAC_MODE_SECTION = "hvac_mode_options"
 _CLIMATE_TEMPERATURE_SECTION = "temperature_options"
 _UPDATE_INSTALL_SECTION = "install_options"
@@ -310,13 +311,15 @@ def generate_schema(
             probatio.Optional(CONF_DEVICE_CLASS): selector.DeviceClassSelector(
                 selector.DeviceClassSelectorConfig(domain=Platform.BINARY_SENSOR),
             ),
-        }
-        additional_options |= {
-            probatio.Optional(CONF_DELAY_ON): selector.DurationSelector(
-                selector.DurationSelectorConfig(allow_negative=False)
-            ),
-            probatio.Optional(CONF_DELAY_OFF): selector.DurationSelector(
-                selector.DurationSelectorConfig(allow_negative=False)
+            probatio.Optional(_BINARY_SENSOR_DELAY_SECTION): _section(
+                {
+                    probatio.Optional(CONF_DELAY_ON): selector.DurationSelector(
+                        selector.DurationSelectorConfig(allow_negative=False)
+                    ),
+                    probatio.Optional(CONF_DELAY_OFF): selector.DurationSelector(
+                        selector.DurationSelectorConfig(allow_negative=False)
+                    ),
+                }
             ),
         }
 
