@@ -29,6 +29,21 @@
       "air_demand": {
         "name": "Air demand"
       },
+      "api_feature_dhw": {
+        "name": "DHW API feature"
+      },
+      "api_feature_iaq": {
+        "name": "IAQ API feature"
+      },
+      "api_feature_systems": {
+        "name": "Systems API feature"
+      },
+      "api_feature_webserver": {
+        "name": "WebServer API feature"
+      },
+      "cloud_connected": {
+        "name": "Cloud"
+      },
       "cold_demand": {
         "name": "Cold demand"
       },
@@ -37,6 +52,9 @@
       },
       "heat_demand": {
         "name": "Heat demand"
+      },
+      "mqtt_online": {
+        "name": "MQTT online"
       }
     },
     "select": {
@@ -108,11 +126,32 @@
           "off": "[%key:common::state::off%]"
         }
       },
+      "interface": {
+        "name": "Network interface",
+        "state": {
+          "ethernet": "Ethernet",
+          "wifi": "Wi-Fi"
+        }
+      },
+      "local_api_version": {
+        "name": "Local API version"
+      },
+      "outdoor_temperature": {
+        "name": "Outdoor temperature"
+      },
+      "return_temperature": {
+        "name": "Return temperature"
+      },
       "rssi": {
         "name": "RSSI"
       },
       "thermostat_signal": {
         "name": "Signal strength"
+      }
+    },
+    "switch": {
+      "anti_freeze": {
+        "name": "Anti-freeze"
       }
     }
   },

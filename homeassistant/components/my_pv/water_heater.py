@@ -9,8 +9,9 @@ from homeassistant.components.water_heater import (
     WaterHeaterEntity,
     WaterHeaterEntityDescription,
     WaterHeaterEntityFeature,
+    WaterHeaterServiceArgument,
 )
-from homeassistant.const import ATTR_TEMPERATURE, STATE_OFF
+from homeassistant.const import STATE_OFF
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -93,7 +94,7 @@ class MyPVWaterHeater(MyPVBaseEntity, WaterHeaterEntity):
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
         if not await self.coordinator.set_target_temperature(
-            float(kwargs[ATTR_TEMPERATURE])
+            float(kwargs[WaterHeaterServiceArgument.TEMPERATURE])
         ):
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="unknown_error"

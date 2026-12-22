@@ -12,13 +12,9 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.light import (
-    DOMAIN as LIGHT_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
+from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN, LightService
 from homeassistant.components.nice_go.const import DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, Platform
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -49,8 +45,8 @@ async def test_turn_on(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "light.test_garage_2_light"},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: "light.test_garage_2_light"},
         blocking=True,
     )
 
@@ -66,8 +62,8 @@ async def test_turn_off(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: "light.test_garage_1_light"},
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "light.test_garage_1_light"},
         blocking=True,
     )
 
@@ -105,13 +101,13 @@ async def test_update_light_state(
     ("action", "error", "entity_id", "expected_error"),
     [
         (
-            SERVICE_TURN_OFF,
+            LightService.TURN_OFF,
             ApiError,
             "light.test_garage_1_light",
             "Error while turning off the light",
         ),
         (
-            SERVICE_TURN_ON,
+            LightService.TURN_ON,
             ClientError,
             "light.test_garage_2_light",
             "Error while turning on the light",
@@ -138,7 +134,7 @@ async def test_error(
         await hass.services.async_call(
             LIGHT_DOMAIN,
             action,
-            {ATTR_ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -198,8 +194,8 @@ async def test_auth_failed_error(
     with pytest.raises(HomeAssistantError, match="Error while turning on the light"):
         await hass.services.async_call(
             LIGHT_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: "light.test_garage_1_light"},
+            LightService.TURN_ON,
+            {TargetKey.ENTITY_ID: "light.test_garage_1_light"},
             blocking=True,
         )
 
@@ -209,8 +205,8 @@ async def test_auth_failed_error(
     with pytest.raises(HomeAssistantError, match="Error while turning off the light"):
         await hass.services.async_call(
             LIGHT_DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: "light.test_garage_2_light"},
+            LightService.TURN_OFF,
+            {TargetKey.ENTITY_ID: "light.test_garage_2_light"},
             blocking=True,
         )
 
@@ -221,8 +217,8 @@ async def test_auth_failed_error(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "light.test_garage_1_light"},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: "light.test_garage_1_light"},
         blocking=True,
     )
 
@@ -234,16 +230,16 @@ async def test_auth_failed_error(
     with pytest.raises(HomeAssistantError, match="Error while turning on the light"):
         await hass.services.async_call(
             LIGHT_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: "light.test_garage_1_light"},
+            LightService.TURN_ON,
+            {TargetKey.ENTITY_ID: "light.test_garage_1_light"},
             blocking=True,
         )
 
     with pytest.raises(HomeAssistantError, match="Error while turning off the light"):
         await hass.services.async_call(
             LIGHT_DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: "light.test_garage_2_light"},
+            LightService.TURN_OFF,
+            {TargetKey.ENTITY_ID: "light.test_garage_2_light"},
             blocking=True,
         )
 

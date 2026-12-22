@@ -18,6 +18,7 @@ from webrtc_models import RTCIceCandidate, RTCIceCandidateInit
 from homeassistant.components import camera
 from homeassistant.components.alexa import smart_home, state_report
 from homeassistant.components.alexa.handlers import RTC_MAX_SESSION_DURATION
+from homeassistant.components.camera import CameraService
 from homeassistant.components.climate import (
     ClimateEntityCapabilityAttribute,
     ClimateEntityFeature,
@@ -25,17 +26,9 @@ from homeassistant.components.climate import (
 from homeassistant.components.cover import CoverDeviceClass, CoverEntityFeature
 from homeassistant.components.media_player import MediaPlayerEntityFeature
 from homeassistant.components.vacuum import VacuumEntityFeature
-from homeassistant.components.valve import SERVICE_STOP_VALVE, ValveEntityFeature
+from homeassistant.components.valve import ValveEntityFeature, ValveService
 from homeassistant.components.water_heater import WaterHeaterCapabilityAttribute
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_CLOSE_VALVE,
-    SERVICE_OPEN_VALVE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_UNKNOWN,
-    UnitOfTemperature,
-)
+from homeassistant.const import PERCENTAGE, STATE_UNKNOWN, TargetKey, UnitOfTemperature
 from homeassistant.core import Context, Event, HomeAssistant
 from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.helpers import entity_registry as er, entityfilter
@@ -2523,7 +2516,7 @@ async def test_valve_position_range(
     assert properties["name"] == "rangeValue"
     assert properties["namespace"] == "Alexa.RangeController"
     assert properties["value"] == 100
-    assert call.service == SERVICE_OPEN_VALVE
+    assert call.service == ValveService.OPEN
 
     call, msg = await assert_request_calls_service(
         "Alexa.RangeController",
@@ -2538,7 +2531,7 @@ async def test_valve_position_range(
     assert properties["name"] == "rangeValue"
     assert properties["namespace"] == "Alexa.RangeController"
     assert properties["value"] == 0
-    assert call.service == SERVICE_CLOSE_VALVE
+    assert call.service == ValveService.CLOSE
 
     await assert_range_changes(
         hass,
@@ -2618,7 +2611,7 @@ async def test_stop_valve(
         instance="valve.stop",
     )
     assert call.data["entity_id"] == "valve.test"
-    assert call.service == SERVICE_STOP_VALVE
+    assert call.service == ValveService.STOP
 
 
 async def assert_percentage_changes(
@@ -2700,6 +2693,53 @@ async def test_temp_sensor(hass: HomeAssistant) -> None:
     properties.assert_equal(
         "Alexa.TemperatureSensor", "temperature", {"value": 42.0, "scale": "FAHRENHEIT"}
     )
+
+
+async def test_humidity_sensor(hass: HomeAssistant) -> None:
+    """Test humidity sensor discovery."""
+    device = (
+        "sensor.test_humidity",
+        "59",
+        {
+            "friendly_name": "Test Humidity Sensor",
+            "unit_of_measurement": PERCENTAGE,
+            "device_class": "humidity",
+        },
+    )
+    appliance = await discovery_test(device, hass)
+
+    assert appliance["endpointId"] == "sensor#test_humidity"
+    assert appliance["displayCategories"][0] == "HUMIDITY_SENSOR"
+    assert appliance["friendlyName"] == "Test Humidity Sensor"
+
+    capabilities = assert_endpoint_capabilities(
+        appliance, "Alexa.HumiditySensor", "Alexa.EndpointHealth", "Alexa"
+    )
+
+    humidity_sensor_capability = get_capability(capabilities, "Alexa.HumiditySensor")
+    assert humidity_sensor_capability is not None
+    properties = humidity_sensor_capability["properties"]
+    assert properties["retrievable"] is True
+    assert {"name": "relativeHumidity"} in properties["supported"]
+
+    properties = await reported_properties(hass, "sensor#test_humidity")
+    properties.assert_equal("Alexa.HumiditySensor", "relativeHumidity", 59.0)
+
+
+async def test_battery_percentage_sensor_not_exposed_as_humidity(
+    hass: HomeAssistant,
+) -> None:
+    """Test percentage sensors that are not humidity are not discovered."""
+    device = (
+        "sensor.test_battery",
+        "80",
+        {
+            "friendly_name": "Test Battery Sensor",
+            "unit_of_measurement": PERCENTAGE,
+            "device_class": "battery",
+        },
+    )
+    await discovery_test(device, hass, expected_endpoints=0)
 
 
 async def test_contact_sensor(hass: HomeAssistant) -> None:
@@ -2866,6 +2906,28 @@ async def test_doorbell_event(
     doorbell_capability = get_capability(capabilities, "Alexa.DoorbellEventSource")
     assert doorbell_capability is not None
     assert doorbell_capability["proactivelyReported"] is True
+
+
+async def test_binary_sensor_multiple_display_categories(hass: HomeAssistant) -> None:
+    """Test binary sensor discovery with multiple display categories."""
+    device = (
+        "binary_sensor.test_doorbell_camera",
+        "on",
+        {"friendly_name": "Test doorbell camera"},
+    )
+
+    appliance = await discovery_test(device, hass)
+
+    assert appliance["endpointId"] == "binary_sensor#test_doorbell_camera"
+    assert appliance["displayCategories"] == ["CAMERA", "DOORBELL"]
+
+    capabilities = assert_endpoint_capabilities(
+        appliance, "Alexa.DoorbellEventSource", "Alexa.EndpointHealth", "Alexa"
+    )
+
+    # The doorbell interface takes priority over the camera interface
+    assert get_capability(capabilities, "Alexa.DoorbellEventSource") is not None
+    assert get_capability(capabilities, "Alexa.EventDetectionSensor") is None
 
 
 async def test_unknown_sensor(hass: HomeAssistant) -> None:
@@ -3773,7 +3835,7 @@ async def test_entity_config(hass: HomeAssistant) -> None:
     alexa_config.entity_config = {
         "light.test_1": {
             "name": "Config *name*",
-            "display_categories": "SWITCH",
+            "display_categories": ["SWITCH"],
             "description": "Config >!<description",
         },
         "scene.test_1": {"description": "Config description"},
@@ -3800,6 +3862,29 @@ async def test_entity_config(hass: HomeAssistant) -> None:
     assert scene["displayCategories"][0] == "SCENE_TRIGGER"
     assert scene["friendlyName"] == "Test 1"
     assert scene["description"] == "Config description via Home Assistant (Scene)"
+
+
+async def test_entity_config_multiple_display_categories(hass: HomeAssistant) -> None:
+    """Test that multiple display categories are exposed in order."""
+    request = get_new_request("Alexa.Discovery", "Discover")
+
+    hass.states.async_set("camera.test_1", "idle", {"friendly_name": "Test camera"})
+
+    alexa_config = MockConfig(hass)
+    alexa_config.entity_config = {
+        "camera.test_1": {"display_categories": ["CAMERA", "DOORBELL"]},
+    }
+
+    msg = await smart_home.async_handle_message(hass, alexa_config, request)
+
+    assert "event" in msg
+    msg = msg["event"]
+
+    assert len(msg["payload"]["endpoints"]) == 1
+
+    appliance = msg["payload"]["endpoints"][0]
+    assert appliance["endpointId"] == "camera#test_1"
+    assert appliance["displayCategories"] == ["CAMERA", "DOORBELL"]
 
 
 async def test_logging_request(hass: HomeAssistant, events: list[Event]) -> None:
@@ -5701,6 +5786,17 @@ async def test_vacuum_discovery_without_power_controller(
     assert_endpoint_capabilities(appliance, "Alexa.EndpointHealth", "Alexa")
 
 
+@pytest.fixture
+def mock_supports_hls() -> Generator[None]:
+    """Let a camera state without a camera entity play HLS."""
+    with patch(
+        "homeassistant.components.alexa.entities.CameraCapabilities._supports_hls",
+        return_value=True,
+    ):
+        yield
+
+
+@pytest.mark.usefixtures("mock_supports_hls")
 async def test_camera_discovery(hass: HomeAssistant, mock_stream: None) -> None:
     """Test camera discovery."""
     device = (
@@ -5759,6 +5855,7 @@ async def test_camera_discovery_without_stream(hass: HomeAssistant) -> None:
         ("https://correctschemaandport.org", 3),
     ],
 )
+@pytest.mark.usefixtures("mock_supports_hls")
 async def test_camera_hass_urls(
     hass: HomeAssistant, mock_stream: None, url: str, result: int
 ) -> None:
@@ -5954,6 +6051,13 @@ RTC_SESSION_CAPABILITY = {
             id="webrtc_only",
         ),
         pytest.param(
+            {camera.StreamType.WEB_RTC},
+            "https://example.nabu.casa",
+            ("Alexa.RTCSessionController",),
+            RTC_SESSION_CAPABILITY,
+            id="webrtc_only_https",
+        ),
+        pytest.param(
             {camera.StreamType.HLS, camera.StreamType.WEB_RTC},
             "https://example.nabu.casa",
             ("Alexa.RTCSessionController", "Alexa.CameraStreamController"),
@@ -6003,8 +6107,8 @@ async def test_camera_discovery_webrtc_camera_off(hass: HomeAssistant) -> None:
     """Test the RTC session controller is advertised for a switched off camera."""
     await hass.services.async_call(
         camera.DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: "camera.demo_camera"},
+        CameraService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "camera.demo_camera"},
         blocking=True,
     )
     request = get_new_request("Alexa.Discovery", "Discover")
@@ -6487,8 +6591,8 @@ async def test_rtc_session_disconnected(
     """Test SessionDisconnected closes the WebRTC session, even for a camera that is off."""
     await hass.services.async_call(
         camera.DOMAIN,
-        SERVICE_TURN_ON if camera_on else SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: "camera.demo_camera"},
+        CameraService.TURN_ON if camera_on else CameraService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "camera.demo_camera"},
         blocking=True,
     )
     request = get_new_request(
