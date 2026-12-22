@@ -42,6 +42,7 @@ from .conftest import (
     DEFAULT_CONFIG_ENTRY_ID,
     DEFAULT_SITE,
     NETWORK_API_URL,
+    NETWORK_CONFIG_ENTRY_UNIQUE_ID,
     NETWORK_SITE_ID,
     ConfigEntryFactoryType,
     WebsocketMessageMock,
@@ -313,7 +314,7 @@ async def test_setup_entry_with_api_key_replaced_site(
     await hass.async_block_till_done()
 
     assert network_api_config_entry.state is ConfigEntryState.SETUP_RETRY
-    assert network_api_config_entry.unique_id == NETWORK_SITE_ID
+    assert network_api_config_entry.unique_id == NETWORK_CONFIG_ENTRY_UNIQUE_ID
     assert not any(
         call[1].path.endswith("/devices") for call in aioclient_mock.mock_calls
     )

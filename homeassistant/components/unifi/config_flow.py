@@ -53,6 +53,7 @@ from .const import (
     CONF_IGNORE_LOCAL_MAC,
     CONF_IGNORE_WIRED_BUG,
     CONF_MORE_OPTIONS,
+    CONF_NETWORK_SITE_ID,
     CONF_SITE_ID,
     CONF_SSID_FILTER,
     CONF_TRACK_CLIENTS,
@@ -96,6 +97,13 @@ class UnifiFlowHandler(ConfigFlow, domain=DOMAIN):
     ) -> UnifiOptionsFlowHandler:
         """Get the options flow for this handler."""
         return UnifiOptionsFlowHandler(config_entry)
+
+    @classmethod
+    @callback
+    @override
+    def async_supports_options_flow(cls, config_entry: UnifiConfigEntry) -> bool:
+        """Return whether the entry supports options."""
+        return config_entry.data.get(CONF_CONNECTION_MODE) != CONNECTION_MODE_API_KEY
 
     def __init__(self) -> None:
         """Initialize the UniFi Network flow."""
@@ -194,8 +202,13 @@ class UnifiFlowHandler(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             site = self.network_sites[user_input[CONF_SITE_ID]]
             self.config[CONF_SITE_ID] = site.internal_reference
+            self.config[CONF_NETWORK_SITE_ID] = site.site_id
 
-            await self.async_set_unique_id(site.site_id)
+            await self.async_set_unique_id(
+                _api_key_unique_id(
+                    self.config[CONF_HOST], self.config[CONF_PORT], site.site_id
+                )
+            )
             self._abort_if_unique_id_configured()
             self._abort_if_site_configured()
 
@@ -276,7 +289,7 @@ class UnifiFlowHandler(ConfigFlow, domain=DOMAIN):
             config_data = {**reauth_entry.data, CONF_API_KEY: user_input[CONF_API_KEY]}
             with _catch_unifi_api_flow_errors(errors, CONF_API_KEY):
                 sites = await self._async_update_network_sites(config_data)
-                if reauth_entry.unique_id not in sites:
+                if reauth_entry.data[CONF_NETWORK_SITE_ID] not in sites:
                     raise AbortFlow("unknown_site_id")
                 return self._async_update_and_reload(
                     reauth_entry, data_updates={CONF_API_KEY: user_input[CONF_API_KEY]}
@@ -346,34 +359,34 @@ class UnifiFlowHandler(ConfigFlow, domain=DOMAIN):
     async def async_step_reconfigure_api_key(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Change the address or API key of an entry set up with an API key.
+        """Change the API key or SSL verification of an API-key entry.
 
-        The site stays the same: the entry's unique ID is its UUID and must be
-        among the sites the new key can see.
+        The console and site stay fixed so a matching site UUID on another
+        console cannot replace the entry's devices.
         """
         config_entry = self._get_reconfigure_entry()
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            config_data = _config_from_api_key_input(user_input)
-            data_schema = _build_api_key_schema(
-                config_data[CONF_HOST],
-                config_data[CONF_PORT],
-                config_data[CONF_VERIFY_SSL],
+            config_data = {
+                **config_entry.data,
+                CONF_API_KEY: user_input[CONF_API_KEY],
+                CONF_VERIFY_SSL: user_input.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
+            }
+            data_schema = _build_api_key_reconfigure_schema(
+                config_data[CONF_VERIFY_SSL]
             )
 
             with _catch_unifi_api_flow_errors(errors, CONF_API_KEY):
                 sites = await self._async_update_network_sites(config_data)
-                if (site := sites.get(config_entry.unique_id or "")) is None:
+                if (site := sites.get(config_entry.data[CONF_NETWORK_SITE_ID])) is None:
                     raise AbortFlow("unknown_site_id")
                 config_data[CONF_SITE_ID] = site.internal_reference
                 return self._async_update_and_reload(
                     config_entry, data_updates=config_data
                 )
         else:
-            data_schema = _build_api_key_schema(
-                config_entry.data[CONF_HOST],
-                config_entry.data[CONF_PORT],
+            data_schema = _build_api_key_reconfigure_schema(
                 config_entry.data[CONF_VERIFY_SSL],
             )
 
@@ -715,6 +728,23 @@ def _build_api_key_schema(
             probatio.Optional(CONF_VERIFY_SSL, default=verify_ssl): bool,
         }
     )
+
+
+def _build_api_key_reconfigure_schema(
+    verify_ssl: bool = DEFAULT_VERIFY_SSL,
+) -> probatio.Schema:
+    """Schema for changing API-key credentials without changing consoles."""
+    return probatio.Schema(
+        {
+            probatio.Required(CONF_API_KEY): API_KEY_SELECTOR,
+            probatio.Optional(CONF_VERIFY_SSL, default=verify_ssl): bool,
+        }
+    )
+
+
+def _api_key_unique_id(host: str, port: int, site_id: str) -> str:
+    """Scope an Integration API site UUID to its console."""
+    return f"{host}:{port}:{site_id}"
 
 
 @contextmanager

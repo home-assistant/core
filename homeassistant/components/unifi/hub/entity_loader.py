@@ -23,7 +23,12 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from ..const import CLIENT_RESTORE_MAX_AGE, LOGGER, UNIFI_WIRELESS_CLIENTS
+from ..const import (
+    CLIENT_RESTORE_MAX_AGE,
+    CONF_NETWORK_SITE_ID,
+    LOGGER,
+    UNIFI_WIRELESS_CLIENTS,
+)
 from ..coordinator import (
     FIREWALL_POLICY_POLL_INTERVAL,
     UPDATE_TIMEOUT,
@@ -141,7 +146,9 @@ class UnifiEntityLoader:
         try:
             async with asyncio.timeout(REQUEST_TIMEOUT):
                 info = await network.get_info()
-                await network.assign_site(self.hub.config.entry.unique_id)
+                await network.assign_site(
+                    self.hub.config.entry.data[CONF_NETWORK_SITE_ID]
+                )
         except aiounifi.Unauthorized as err:
             raise ConfigEntryAuthFailed from err
         except (TimeoutError, aiounifi.AiounifiException) as err:

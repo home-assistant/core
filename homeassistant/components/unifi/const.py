@@ -30,6 +30,7 @@ PLATFORMS = [
 ]
 
 CONF_SITE_ID = "site"
+CONF_NETWORK_SITE_ID = "network_site_id"
 
 CONF_CONNECTION_MODE = "connection_mode"
 CONNECTION_MODE_LOCAL_USER = "local_user"

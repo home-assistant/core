@@ -13,7 +13,10 @@ from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant import config_entries
-from homeassistant.components.unifi.config_flow import _async_discover_unifi
+from homeassistant.components.unifi.config_flow import (
+    UnifiFlowHandler,
+    _async_discover_unifi,
+)
 from homeassistant.components.unifi.const import (
     CONF_ALLOW_BANDWIDTH_SENSORS,
     CONF_ALLOW_UPTIME_SENSORS,
@@ -25,6 +28,7 @@ from homeassistant.components.unifi.const import (
     CONF_IGNORE_LOCAL_MAC,
     CONF_IGNORE_WIRED_BUG,
     CONF_MORE_OPTIONS,
+    CONF_NETWORK_SITE_ID,
     CONF_SITE_ID,
     CONF_SSID_FILTER,
     CONF_TRACK_CLIENTS,
@@ -56,6 +60,7 @@ from .conftest import (
     DEFAULT_PORT,
     DEFAULT_SITE,
     NETWORK_API_URL,
+    NETWORK_CONFIG_ENTRY_UNIQUE_ID,
     NETWORK_SITE_ID,
     ConfigEntryFactoryType,
     mock_network_api_lists,
@@ -1327,11 +1332,60 @@ async def test_api_key_flow_works(hass: HomeAssistant, mock_discovery) -> None:
         CONF_HOST: "1.2.3.4",
         CONF_CONNECTION_MODE: CONNECTION_MODE_API_KEY,
         CONF_API_KEY: "api-key",
+        CONF_NETWORK_SITE_ID: NETWORK_SITE_ID,
         CONF_PORT: 1234,
         CONF_SITE_ID: "site_id",
         CONF_VERIFY_SSL: False,
     }
-    assert result["result"].unique_id == NETWORK_SITE_ID
+    assert result["result"].unique_id == NETWORK_CONFIG_ENTRY_UNIQUE_ID
+
+
+def test_api_key_flow_has_no_options(
+    config_entry: MockConfigEntry, network_api_config_entry: MockConfigEntry
+) -> None:
+    """API-key entries do not expose options for unsupported features."""
+    assert UnifiFlowHandler.async_supports_options_flow(config_entry)
+    assert not UnifiFlowHandler.async_supports_options_flow(network_api_config_entry)
+
+
+@pytest.mark.parametrize(
+    ("existing_port", "expected_type"),
+    [
+        pytest.param(DEFAULT_PORT, FlowResultType.ABORT, id="same_console"),
+        pytest.param(
+            DEFAULT_PORT + 1, FlowResultType.CREATE_ENTRY, id="different_console"
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_network_api_requests")
+async def test_api_key_flow_scopes_site_to_console(
+    hass: HomeAssistant,
+    network_api_config_entry: MockConfigEntry,
+    existing_port: int,
+    expected_type: FlowResultType,
+) -> None:
+    """The same site UUID on another console is a separate entry."""
+    hass.config_entries.async_update_entry(
+        network_api_config_entry,
+        data={**network_api_config_entry.data, CONF_PORT: existing_port},
+        unique_id=f"{DEFAULT_HOST}:{existing_port}:{NETWORK_SITE_ID}",
+    )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={"next_step_id": "api_key"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_HOST: DEFAULT_HOST,
+            CONF_API_KEY: "api-key",
+            CONF_PORT: DEFAULT_PORT,
+        },
+    )
+
+    assert result["type"] is expected_type
 
 
 @pytest.mark.parametrize(
@@ -1461,7 +1515,10 @@ async def test_api_key_flow_multiple_sites(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Cabin"
     assert result["data"][CONF_SITE_ID] == "b"
-    assert result["result"].unique_id == "2b0d4f3a-0000-4000-8000-000000000002"
+    assert (
+        result["result"].unique_id
+        == f"{DEFAULT_HOST}:{DEFAULT_PORT}:2b0d4f3a-0000-4000-8000-000000000002"
+    )
 
 
 async def test_api_key_flow_without_sites_recovers(
@@ -1493,7 +1550,7 @@ async def test_api_key_flow_without_sites_recovers(
         result["flow_id"], user_input=user_input
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["result"].unique_id == NETWORK_SITE_ID
+    assert result["result"].unique_id == NETWORK_CONFIG_ENTRY_UNIQUE_ID
 
 
 @pytest.mark.parametrize(("side_effect", "errors"), API_KEY_UPDATE_ERRORS)
@@ -1527,7 +1584,7 @@ async def test_api_key_flow_fails_and_recovers(
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["result"].unique_id == NETWORK_SITE_ID
+    assert result["result"].unique_id == NETWORK_CONFIG_ENTRY_UNIQUE_ID
 
 
 @pytest.mark.parametrize(
@@ -1584,7 +1641,7 @@ async def test_api_key_flow_site_request_fails(
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["result"].unique_id == NETWORK_SITE_ID
+    assert result["result"].unique_id == NETWORK_CONFIG_ENTRY_UNIQUE_ID
 
 
 @pytest.mark.parametrize(
@@ -1648,11 +1705,13 @@ async def test_reconfigure_api_key_flow(
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "reconfigure_api_key"
+    assert result["data_schema"]({CONF_API_KEY: "new-key"}) == {
+        CONF_API_KEY: "new-key",
+        CONF_VERIFY_SSL: False,
+    }
 
     user_input = {
-        CONF_HOST: "1.2.3.4",
         CONF_API_KEY: "new-key",
-        CONF_PORT: 1234,
         CONF_VERIFY_SSL: True,
     }
     with patch(GET_UNIFI_API, side_effect=side_effect):
@@ -1672,7 +1731,7 @@ async def test_reconfigure_api_key_flow(
     assert result["reason"] == "reconfigure_successful"
     assert config_entry.data[CONF_API_KEY] == "new-key"
     assert config_entry.data[CONF_VERIFY_SSL] is True
-    assert config_entry.unique_id == NETWORK_SITE_ID
+    assert config_entry.unique_id == NETWORK_CONFIG_ENTRY_UNIQUE_ID
 
 
 @pytest.mark.parametrize(
@@ -1689,7 +1748,7 @@ async def test_reconfigure_api_key_flow(
         ),
         pytest.param(
             config_entries.SOURCE_RECONFIGURE,
-            {CONF_HOST: "1.2.3.4", CONF_API_KEY: "other-key", CONF_PORT: 1234},
+            {CONF_API_KEY: "other-key"},
             id="reconfigure",
         ),
     ],
@@ -1715,4 +1774,4 @@ async def test_api_key_flow_unknown_site(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "unknown_site_id"
     assert network_api_config_entry.data[CONF_API_KEY] == "api-key"
-    assert network_api_config_entry.unique_id == NETWORK_SITE_ID
+    assert network_api_config_entry.unique_id == NETWORK_CONFIG_ENTRY_UNIQUE_ID

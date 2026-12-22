@@ -18,6 +18,7 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from homeassistant.components.unifi import STORAGE_KEY, STORAGE_VERSION
 from homeassistant.components.unifi.const import (
     CONF_CONNECTION_MODE,
+    CONF_NETWORK_SITE_ID,
     CONF_SITE_ID,
     CONNECTION_MODE_API_KEY,
     DOMAIN,
@@ -61,7 +62,9 @@ DEFAULT_SITE = "site_id"
 DEFAULT_API_KEY = "api-key"
 NETWORK_API_URL = f"https://{DEFAULT_HOST}:{DEFAULT_PORT}/proxy/network/integration"
 NETWORK_SITE_ID = "88f7af54-98f8-306a-a1c7-c9349722b1f6"
-"""UUID of the site; the unique ID of an entry set up with an API key."""
+"""UUID of the site."""
+NETWORK_CONFIG_ENTRY_UNIQUE_ID = f"{DEFAULT_HOST}:{DEFAULT_PORT}:{NETWORK_SITE_ID}"
+"""Console-scoped unique ID of an entry set up with an API key."""
 
 CONTROLLER_HOST = {
     "hostname": "controller_host",
@@ -252,6 +255,7 @@ def fixture_network_api_config_entry_data() -> MappingProxyType[str, Any]:
         CONF_HOST: DEFAULT_HOST,
         CONF_CONNECTION_MODE: CONNECTION_MODE_API_KEY,
         CONF_API_KEY: DEFAULT_API_KEY,
+        CONF_NETWORK_SITE_ID: NETWORK_SITE_ID,
         CONF_PORT: DEFAULT_PORT,
         CONF_SITE_ID: DEFAULT_SITE,
         CONF_VERIFY_SSL: False,
@@ -268,7 +272,7 @@ def fixture_network_api_config_entry(
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         entry_id="1",
-        unique_id=NETWORK_SITE_ID,
+        unique_id=NETWORK_CONFIG_ENTRY_UNIQUE_ID,
         data=network_api_config_entry_data,
         options=config_entry_options,
     )
