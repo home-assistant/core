@@ -9,6 +9,7 @@ import io
 import logging
 import os
 from pathlib import Path
+import re
 import tempfile
 from typing import Any, Literal
 from urllib.parse import unquote
@@ -45,6 +46,7 @@ DEFAULT_MAX_REDIRECTS = 5
 _CONNECT_TIMEOUT = 10.0
 _READ_TIMEOUT = 30.0
 _CHUNK_SIZE = 64 * 1024
+_PATH_SEPARATORS = re.compile(r"[/\\]")
 
 _ALLOWED_SCHEMES = frozenset({"http", "https"})
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
@@ -86,7 +88,8 @@ class DownloadOptions:
     """Extra request headers.
 
     They are only sent to the origin of the first URL, not to redirect targets
-    on other origins, since any of them can hold a secret.
+    on other origins, since any of them can hold a secret. A Host header isn't
+    allowed, since it could select a virtual host the allowlist doesn't cover.
     """
     max_redirects: int = DEFAULT_MAX_REDIRECTS
     allowed_content_types: Collection[str] | None = None
@@ -463,6 +466,8 @@ async def _async_request(
     )
     origin = url.origin()
     headers = CIMultiDict(options.headers or {})
+    if hdrs.HOST in headers:
+        raise DownloadRequestInvalidError(url)
     auth = options.auth
     if auth is not None and hdrs.AUTHORIZATION in headers:
         # Like aiohttp does for digest auth with an Authorization header
@@ -487,8 +492,9 @@ async def _async_request(
     )
 
     for _ in range(options.max_redirects + 1):
-        if check_allowlist and not hass.config.is_allowed_external_url(
-            str(url.with_user(None))
+        if check_allowlist and (
+            _has_dot_segment(url)
+            or not hass.config.is_allowed_external_url(str(url.with_user(None)))
         ):
             raise UrlNotAllowedError(url)
         _LOGGER.debug("Downloading from %s", _url_origin(url))
@@ -611,6 +617,16 @@ def _parse_url(url: str) -> URL:
     if parsed.scheme not in _ALLOWED_SCHEMES or not parsed.host:
         raise DownloadUrlInvalidError(parsed)
     return parsed
+
+
+def _has_dot_segment(url: URL) -> bool:
+    """Return if the decoded path has a "." or ".." segment.
+
+    yarl removes these segments from the path, but not when the slashes around
+    them are encoded. A server that decodes the slashes can then serve a path
+    outside the allowlisted path prefix.
+    """
+    return any(segment in (".", "..") for segment in _PATH_SEPARATORS.split(url.path))
 
 
 def _is_same_origin(url: URL, origin: URL) -> bool:

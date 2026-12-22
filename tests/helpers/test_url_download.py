@@ -196,6 +196,37 @@ async def test_url_not_allowed(hass: HomeAssistant, server: TestServer) -> None:
     }
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        pytest.param("/allowed/..%2Fprivate", id="encoded_slash"),
+        pytest.param("/allowed/..%5Cprivate", id="encoded_backslash"),
+        pytest.param("/allowed/.%2Fprivate", id="dot"),
+    ],
+)
+async def test_url_dot_segment_not_allowed(
+    hass: HomeAssistant, server: TestServer, path: str
+) -> None:
+    """Test that an encoded dot segment can't leave an allowlisted path prefix."""
+    hass.config.allowlist_external_urls = {_url(server, "/allowed/")}
+    url = f"{server.make_url('/').origin()}{path}"
+
+    with pytest.raises(UrlNotAllowedError):
+        await async_download_url(hass, url)
+
+
+async def test_redirect_dot_segment_not_allowed(
+    hass: HomeAssistant, server: TestServer
+) -> None:
+    """Test that a redirect to an encoded dot segment is rejected."""
+    target = f"{server.make_url('/').origin()}/file/..%2Fprivate"
+
+    with pytest.raises(UrlNotAllowedError):
+        await async_download_url(
+            hass, str(server.make_url("/redirect").with_query(to=target))
+        )
+
+
 async def test_url_credentials(hass: HomeAssistant, server: TestServer) -> None:
     """Test credentials in an allowlisted URL, hidden in the result."""
     url = server.make_url("/basic").with_user(USERNAME).with_password(PASSWORD)
@@ -592,6 +623,11 @@ async def test_digest_auth_keeps_session_middlewares(
             ),
             id="auth_and_authorization_header",
         ),
+        pytest.param(
+            "http://{host}/headers",
+            DownloadOptions(headers={"host": "other.example.com"}),
+            id="host_header",
+        ),
     ],
 )
 async def test_request_invalid(
@@ -686,7 +722,6 @@ async def test_credentials_not_sent_to_other_origin(
                 "X-Custom": "value",
                 "Cookie": "session=abc",
                 "Proxy-Authorization": "Basic abc",
-                "Host": "other.example.com",
             },
         ),
     )
@@ -694,7 +729,6 @@ async def test_credentials_not_sent_to_other_origin(
     headers = result.content.decode()
     assert "Authorization" not in headers
     assert "Proxy-Authorization" not in headers
-    assert "other.example.com" not in headers
     assert "session=abc" not in headers
     assert "X-Custom" not in headers
 
@@ -772,9 +806,7 @@ async def test_content_type_not_allowed(
         ),
         pytest.param("/files/notes%3Bfinal.pdf", "notes;final.pdf", id="url_path"),
         pytest.param("/files/a%2Fb.txt", "b.txt", id="url_path_encoded_slash"),
-        pytest.param(
-            "/files/..%5C..%5Cboot.ini", "boot.ini", id="url_path_encoded_backslash"
-        ),
+        pytest.param("/files/a%5Cb.txt", "b.txt", id="url_path_encoded_backslash"),
         pytest.param("/files/", None, id="no_name"),
     ],
 )
