@@ -967,10 +967,12 @@ def async_get_data_for_nvr_id(hass: HomeAssistant, nvr_id: str) -> ProtectData |
 def async_get_data_for_entry_id(
     hass: HomeAssistant, entry_id: str
 ) -> ProtectData | None:
-    """Find the ProtectData instance for a config entry id."""
-    if (entry := hass.config_entries.async_get_entry(entry_id)) and hasattr(
-        entry, "runtime_data"
-    ):
-        entry = cast(UFPConfigEntry, entry)
-        return entry.runtime_data
-    return None
+    """Find the ProtectData instance for the id of a loaded config entry."""
+    return next(
+        (
+            entry.runtime_data
+            for entry in async_get_ufp_entries(hass)
+            if entry.entry_id == entry_id
+        ),
+        None,
+    )
