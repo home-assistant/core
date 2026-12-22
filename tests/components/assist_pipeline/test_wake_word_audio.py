@@ -2,11 +2,15 @@
 
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterable
+from dataclasses import dataclass
+from http import HTTPStatus
+import io
 from pathlib import Path
 from unittest.mock import patch
 import wave
 
 import pytest
+from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 
 from homeassistant.components import assist_pipeline, stt, tts
 from homeassistant.components.assist_pipeline import PipelineEvent, PipelineEventType
@@ -14,6 +18,10 @@ from homeassistant.components.assist_pipeline.const import (
     CONF_DEBUG_RECORDING_DIR,
     DOMAIN,
     MS_PER_CHUNK,
+)
+from homeassistant.components.assist_pipeline.runtime import (
+    KEY_ASSIST_PIPELINE,
+    PipelineRunDebug,
 )
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.setup import async_setup_component
@@ -233,6 +241,160 @@ async def test_wake_word_audio_debug_recording(
         assert wake_wav.readframes(wake_wav.getnframes()) == WAKE + WORD
     with wave.open(str(files[stt_names[0]]), "rb") as stt_wav:
         assert stt_wav.readframes(stt_wav.getnframes()) == COMMAND
+
+
+@pytest.mark.usefixtures("init_supporting_components", "mock_stt_provider_entity")
+async def test_debug_recordings_playback(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_client: ClientSessionGenerator,
+    tmp_path: Path,
+) -> None:
+    """Test debug recordings are listed in the run and served over HTTP."""
+    assert await async_setup_component(
+        hass, DOMAIN, {DOMAIN: {CONF_DEBUG_RECORDING_DIR: str(tmp_path)}}
+    )
+
+    await _async_run_pipeline(
+        hass, _audio_stream(WAKE, WORD, COMMAND), 2 * MS_PER_CHUNK
+    )
+    await hass.async_block_till_done()
+
+    pipeline_data = hass.data[KEY_ASSIST_PIPELINE]
+    pipeline_id = next(iter(pipeline_data.pipeline_debug))
+    run_id = next(iter(pipeline_data.pipeline_debug[pipeline_id]))
+
+    ws_client = await hass_ws_client(hass)
+    await ws_client.send_json_auto_id(
+        {
+            "type": "assist_pipeline/pipeline_debug/get",
+            "pipeline_id": pipeline_id,
+            "pipeline_run_id": run_id,
+        }
+    )
+    msg = await ws_client.receive_json()
+    assert msg["success"]
+    recordings = {rec["name"]: rec for rec in msg["result"]["recordings"]}
+    stt_name = next(name for name in recordings if name.startswith("01_stt-"))
+    assert set(recordings) == {"00_wake-okay_nabu", stt_name}
+    assert recordings["00_wake-okay_nabu"]["stage"] == "wake_word"
+    assert recordings[stt_name]["stage"] == "stt"
+
+    client = await hass_client()
+    resp = await client.get(recordings["00_wake-okay_nabu"]["url"])
+    assert resp.status == HTTPStatus.OK
+    assert resp.content_type == "audio/vnd.wave"
+    with wave.open(io.BytesIO(await resp.read()), "rb") as wav:
+        assert wav.readframes(wav.getnframes()) == WAKE + WORD
+
+    unlisted = f"/api/assist_pipeline/debug/{pipeline_id}/{run_id}/other.wav"
+    resp = await client.get(unlisted)
+    assert resp.status == HTTPStatus.NOT_FOUND
+
+
+async def _async_record_run(hass: HomeAssistant, recording_dir: Path) -> RunDebug:
+    """Run a recorded pipeline and return its debug data with its ids."""
+    assert await async_setup_component(
+        hass, DOMAIN, {DOMAIN: {CONF_DEBUG_RECORDING_DIR: str(recording_dir)}}
+    )
+    await _async_run_pipeline(
+        hass, _audio_stream(WAKE, WORD, COMMAND), 2 * MS_PER_CHUNK
+    )
+    await hass.async_block_till_done()
+    pipeline_data = hass.data[KEY_ASSIST_PIPELINE]
+    pipeline_id = next(iter(pipeline_data.pipeline_debug))
+    run_id = next(iter(pipeline_data.pipeline_debug[pipeline_id]))
+    return RunDebug(
+        pipeline_id, run_id, pipeline_data.pipeline_debug[pipeline_id][run_id]
+    )
+
+
+@dataclass
+class RunDebug:
+    """Ids and debug data of a recorded run."""
+
+    pipeline_id: str
+    run_id: str
+    debug: PipelineRunDebug
+
+
+@pytest.mark.parametrize(
+    "url_template",
+    [
+        pytest.param(
+            "/api/assist_pipeline/debug/unknown/{run_id}/00_wake-okay_nabu.wav",
+            id="pipeline",
+        ),
+        pytest.param(
+            "/api/assist_pipeline/debug/{pipeline_id}/unknown/00_wake-okay_nabu.wav",
+            id="run",
+        ),
+        pytest.param(
+            "/api/assist_pipeline/debug/{pipeline_id}/{run_id}/unlisted.wav",
+            id="name",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("init_supporting_components", "mock_stt_provider_entity")
+async def test_debug_recording_not_found(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    tmp_path: Path,
+    url_template: str,
+) -> None:
+    """Test unknown pipelines, runs and unlisted names return 404."""
+    run = await _async_record_run(hass, tmp_path)
+
+    client = await hass_client()
+    resp = await client.get(
+        url_template.format(pipeline_id=run.pipeline_id, run_id=run.run_id)
+    )
+    assert resp.status == HTTPStatus.NOT_FOUND
+
+
+@pytest.mark.usefixtures("init_supporting_components", "mock_stt_provider_entity")
+async def test_debug_recording_missing_file(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    tmp_path: Path,
+) -> None:
+    """Test a listed recording whose file is gone returns 404."""
+    run = await _async_record_run(hass, tmp_path)
+    (run.debug.recording_dir / "00_wake-okay_nabu.wav").unlink()
+
+    client = await hass_client()
+    resp = await client.get(
+        f"/api/assist_pipeline/debug/{run.pipeline_id}/{run.run_id}/00_wake-okay_nabu.wav"
+    )
+    assert resp.status == HTTPStatus.NOT_FOUND
+
+
+@pytest.mark.usefixtures("init_supporting_components", "mock_stt_provider_entity")
+async def test_debug_recording_requires_admin(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    hass_read_only_access_token: str,
+    tmp_path: Path,
+) -> None:
+    """Test non-admin users cannot fetch debug recordings."""
+    assert await async_setup_component(
+        hass, DOMAIN, {DOMAIN: {CONF_DEBUG_RECORDING_DIR: str(tmp_path)}}
+    )
+
+    await _async_run_pipeline(
+        hass, _audio_stream(WAKE, WORD, COMMAND), 2 * MS_PER_CHUNK
+    )
+    await hass.async_block_till_done()
+
+    pipeline_data = hass.data[KEY_ASSIST_PIPELINE]
+    pipeline_id = next(iter(pipeline_data.pipeline_debug))
+    run_id = next(iter(pipeline_data.pipeline_debug[pipeline_id]))
+
+    client = await hass_client(hass_read_only_access_token)
+    resp = await client.get(
+        f"/api/assist_pipeline/debug/{pipeline_id}/{run_id}/00_wake-okay_nabu.wav"
+    )
+    assert resp.status == HTTPStatus.UNAUTHORIZED
 
 
 @pytest.mark.usefixtures("init_components")

@@ -3249,6 +3249,37 @@ async def test_pipeline_audio_agent(
     ]
 
 
+@pytest.mark.usefixtures("init_audio_agent")
+async def test_pipeline_audio_agent_debug_recording(
+    hass: HomeAssistant, pipeline_data: PipelineData, tmp_path: Path
+) -> None:
+    """Test the audio sent to an audio agent is saved to a debug recording."""
+    hass.data[DATA_CONFIG][CONF_DEBUG_RECORDING_DIR] = str(tmp_path)
+
+    await assist_pipeline.async_pipeline_from_audio_stream(
+        hass,
+        context=Context(),
+        event_callback=lambda event: None,
+        stt_metadata=_stt_metadata(),
+        stt_stream=_audio_agent_input(),
+        pipeline_id=AUDIO_AGENT_ID,
+        tts_audio_output="wav",
+        audio_settings=assist_pipeline.AudioSettings(is_vad_enabled=False),
+    )
+
+    run_debug = next(iter(pipeline_data.pipeline_debug[AUDIO_AGENT_ID].values()))
+    assert run_debug.recordings == {
+        f"01_agent_input-{AUDIO_AGENT_ID}": assist_pipeline.PipelineStage.STT
+    }
+    assert run_debug.recording_dir is not None
+
+    wav_path = run_debug.recording_dir / f"01_agent_input-{AUDIO_AGENT_ID}.wav"
+    with wave.open(str(wav_path), "rb") as wav:
+        assert wav.readframes(wav.getnframes()) == make_10ms_chunk(
+            b"part1"
+        ) + make_10ms_chunk(b"part2")
+
+
 @pytest.mark.parametrize(
     "tts_streams_text",
     [pytest.param(False, id="tts"), pytest.param(True, id="streaming_tts")],

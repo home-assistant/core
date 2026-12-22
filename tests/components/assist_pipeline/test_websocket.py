@@ -128,7 +128,7 @@ async def test_text_only_pipeline(
     )
     msg = await client.receive_json()
     assert msg["success"]
-    assert msg["result"] == {"events": events}
+    assert msg["result"] == {"events": events, "recordings": []}
 
 
 async def test_audio_pipeline(
@@ -222,7 +222,7 @@ async def test_audio_pipeline(
         )
         msg = await client.receive_json()
         assert msg["success"]
-        assert msg["result"] == {"events": events}
+        assert msg["result"] == {"events": events, "recordings": []}
 
 
 async def test_audio_pipeline_with_wake_word_timeout(
@@ -387,7 +387,7 @@ async def test_audio_pipeline_with_wake_word_no_timeout(
         )
         msg = await client.receive_json()
         assert msg["success"]
-        assert msg["result"] == {"events": events}
+        assert msg["result"] == {"events": events, "recordings": []}
 
 
 async def test_audio_pipeline_no_wake_word_engine(
@@ -526,7 +526,7 @@ async def test_intent_timeout(
     )
     msg = await client.receive_json()
     assert msg["success"]
-    assert msg["result"] == {"events": events}
+    assert msg["result"] == {"events": events, "recordings": []}
 
 
 async def test_text_pipeline_timeout(
@@ -579,7 +579,7 @@ async def test_text_pipeline_timeout(
     )
     msg = await client.receive_json()
     assert msg["success"]
-    assert msg["result"] == {"events": events}
+    assert msg["result"] == {"events": events, "recordings": []}
 
 
 async def test_intent_busy(
@@ -722,7 +722,7 @@ async def test_intent_failed(
     )
     msg = await client.receive_json()
     assert msg["success"]
-    assert msg["result"] == {"events": events}
+    assert msg["result"] == {"events": events, "recordings": []}
 
 
 async def test_audio_pipeline_timeout(
@@ -777,7 +777,7 @@ async def test_audio_pipeline_timeout(
     )
     msg = await client.receive_json()
     assert msg["success"]
-    assert msg["result"] == {"events": events}
+    assert msg["result"] == {"events": events, "recordings": []}
 
 
 async def test_stt_provider_missing(
@@ -909,7 +909,7 @@ async def test_stt_stream_failed(
     )
     msg = await client.receive_json()
     assert msg["success"]
-    assert msg["result"] == {"events": events}
+    assert msg["result"] == {"events": events, "recordings": []}
 
 
 async def test_tts_provider_missing(
@@ -1744,7 +1744,7 @@ async def test_audio_pipeline_debug(
         )
         msg = await client.receive_json()
         assert msg["success"]
-        assert msg["result"] == {"events": events}
+        assert msg["result"] == {"events": events, "recordings": []}
 
 
 async def test_pipeline_debug_list_runs_wrong_pipeline(
@@ -1989,7 +1989,7 @@ async def test_audio_pipeline_with_enhancements(
         )
         msg = await client.receive_json()
         assert msg["success"]
-        assert msg["result"] == {"events": events}
+        assert msg["result"] == {"events": events, "recordings": []}
 
 
 async def test_wake_word_cooldown_same_id(

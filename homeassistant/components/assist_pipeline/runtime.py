@@ -3,6 +3,7 @@
 import asyncio
 from collections import defaultdict
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from homeassistant.helpers.collection import CHANGE_UPDATED
@@ -11,7 +12,7 @@ from homeassistant.util.hass_dict import HassKey
 from homeassistant.util.limited_size_dict import LimitedSizeDict
 
 from .const import DOMAIN
-from .models import PipelineEvent
+from .models import PipelineEvent, PipelineStage
 
 if TYPE_CHECKING:
     from .pipeline import PipelineStorageCollection
@@ -88,6 +89,9 @@ class PipelineRunDebug:
     """Debug data for a pipelinerun."""
 
     events: list[PipelineEvent] = field(default_factory=list, init=False)
+    recording_dir: Path | None = field(default=None, init=False)
+    recordings: dict[str, PipelineStage] = field(default_factory=dict, init=False)
+    """Recording file stems and the pipeline stage each one belongs to."""
     timestamp: str = field(
         default_factory=lambda: dt_util.utcnow().isoformat(),
         init=False,

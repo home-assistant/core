@@ -4,16 +4,22 @@ import asyncio
 import base64
 from collections.abc import AsyncGenerator, Callable
 import contextlib
+from datetime import timedelta
+from http import HTTPStatus
 import logging
 import math
 from typing import Any, Final
 
+from aiohttp import web
 import audioop  # pylint: disable=deprecated-module
 import probatio
 
 from homeassistant.components import conversation, stt, tts, websocket_api
+from homeassistant.components.http import KEY_HASS, KEY_HASS_USER, HomeAssistantView
+from homeassistant.components.http.auth import async_sign_path
 from homeassistant.const import ATTR_DEVICE_ID, ATTR_SECONDS, MATCH_ALL
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers import chat_session, entity_registry as er
 from homeassistant.util import language as language_util
 
@@ -43,6 +49,40 @@ CAPTURE_RATE: Final = 16000
 CAPTURE_WIDTH: Final = 2
 CAPTURE_CHANNELS: Final = 1
 MAX_CAPTURE_TIMEOUT: Final = 60.0
+RECORDING_URL_EXPIRATION: Final = timedelta(minutes=5)
+
+
+class DebugRecordingView(HomeAssistantView):
+    """Serve the debug WAV recordings of a pipeline run to admins."""
+
+    url = "/api/assist_pipeline/debug/{pipeline_id}/{pipeline_run_id}/{name}.wav"
+    name = "api:assist_pipeline:debug_recording"
+
+    async def get(
+        self,
+        request: web.Request,
+        pipeline_id: str,
+        pipeline_run_id: str,
+        name: str,
+    ) -> web.StreamResponse:
+        """Return a recorded WAV file."""
+        if not request[KEY_HASS_USER].is_admin:
+            raise Unauthorized
+
+        hass = request.app[KEY_HASS]
+        pipeline_runs = hass.data[KEY_ASSIST_PIPELINE].pipeline_debug.get(pipeline_id)
+        run_debug = pipeline_runs.get(pipeline_run_id) if pipeline_runs else None
+        if (
+            run_debug is None
+            or run_debug.recording_dir is None
+            or name not in run_debug.recordings
+        ):
+            return web.Response(status=HTTPStatus.NOT_FOUND)
+
+        path = run_debug.recording_dir / f"{name}.wav"
+        if not await hass.async_add_executor_job(path.is_file):
+            return web.Response(status=HTTPStatus.NOT_FOUND)
+        return web.FileResponse(path)
 
 
 @callback
@@ -54,6 +94,7 @@ def async_register_websocket_api(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, websocket_list_devices)
     websocket_api.async_register_command(hass, websocket_get_run)
     websocket_api.async_register_command(hass, websocket_device_capture)
+    hass.http.register_view(DebugRecordingView())
 
 
 @websocket_api.websocket_command(
@@ -382,9 +423,28 @@ def websocket_get_run(
         )
         return
 
+    run_debug = pipeline_debug[pipeline_run_id]
     connection.send_result(
         msg["id"],
-        {"events": pipeline_debug[pipeline_run_id].events},
+        {
+            "events": run_debug.events,
+            "recordings": [
+                {
+                    "name": name,
+                    "stage": stage,
+                    "url": async_sign_path(
+                        hass,
+                        DebugRecordingView.url.format(
+                            pipeline_id=pipeline_id,
+                            pipeline_run_id=pipeline_run_id,
+                            name=name,
+                        ),
+                        RECORDING_URL_EXPIRATION,
+                    ),
+                }
+                for name, stage in run_debug.recordings.items()
+            ],
+        },
     )
 
 

@@ -316,10 +316,13 @@ class PipelineRun:
             _LOGGER.warning("Audio queue full for device %s", self._device_id)
 
     @callback
-    def start_debug_recording(self, name: str) -> None:
+    def start_debug_recording(self, stage: PipelineStage, name: str) -> None:
         """Start a new debug WAV file if recording is active."""
         if self.debug_recording_queue is not None:
             self.debug_recording_queue.put_nowait(name)
+            pipeline_data = self.hass.data[KEY_ASSIST_PIPELINE]
+            if run_debug := pipeline_data.pipeline_debug[self.pipeline.id].get(self.id):
+                run_debug.recordings[name] = stage
 
     def _start_debug_recording_thread(self) -> None:
         """Start the debug recording thread if configured."""
@@ -329,17 +332,18 @@ class PipelineRun:
         ):
             if self._device_id is None:
                 run_recording_dir = (
-                    Path(debug_recording_dir)
-                    / self.pipeline.name
-                    / str(time.monotonic_ns())
+                    Path(debug_recording_dir) / self.pipeline.name / self.id
                 )
             else:
                 run_recording_dir = (
                     Path(debug_recording_dir)
                     / self._device_id
                     / self.pipeline.name
-                    / str(time.monotonic_ns())
+                    / self.id
                 )
+            pipeline_data = self.hass.data[KEY_ASSIST_PIPELINE]
+            if run_debug := pipeline_data.pipeline_debug[self.pipeline.id].get(self.id):
+                run_debug.recording_dir = run_recording_dir
             self.debug_recording_queue = Queue()
             self.debug_recording_thread = Thread(
                 target=_pipeline_debug_recording_thread_proc,

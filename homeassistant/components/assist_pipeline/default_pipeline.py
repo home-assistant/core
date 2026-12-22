@@ -197,7 +197,9 @@ class _DefaultPipelineProcessor:
             )
         )
 
-        self.host.start_debug_recording(f"00_wake-{self.wake_word_entity_id}")
+        self.host.start_debug_recording(
+            PipelineStage.WAKE_WORD, f"00_wake-{self.wake_word_entity_id}"
+        )
 
         wake_word_vad: VoiceActivityTimeout | None = None
         if (wake_word_settings.timeout is not None) and (
@@ -379,7 +381,7 @@ class _DefaultPipelineProcessor:
             )
         )
 
-        self.host.start_debug_recording(f"01_stt-{engine}")
+        self.host.start_debug_recording(PipelineStage.STT, f"01_stt-{engine}")
 
         # While the run listens, it alone says where the command ends,
         # and what it said stands once it is done

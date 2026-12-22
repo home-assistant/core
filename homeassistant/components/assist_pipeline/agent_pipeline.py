@@ -241,7 +241,9 @@ class _AgentPipelineProcessor:
                 {"engine": self.intent_agent.id, "metadata": asdict(metadata)},
             )
         )
-        self.host.start_debug_recording(f"01_agent_input-{self.intent_agent.id}")
+        self.host.start_debug_recording(
+            PipelineStage.STT, f"01_agent_input-{self.intent_agent.id}"
+        )
 
         async def input_audio_stream() -> AsyncGenerator[bytes]:
             # Satellites stop sending audio when listening ends, so a read

@@ -71,7 +71,7 @@ class PipelineController(Protocol):
         """Capture an audio chunk."""
 
     @callback
-    def start_debug_recording(self, name: str) -> None:
+    def start_debug_recording(self, stage: PipelineStage, name: str) -> None:
         """Start a new debug recording."""
 
     @callback

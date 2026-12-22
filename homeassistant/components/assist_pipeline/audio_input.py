@@ -261,7 +261,8 @@ class AudioInput:
                 message="Unexpected error during speech-to-text",
             ) from src_error
         self.host.start_debug_recording(
-            f"00_wake-{slugify(wake_word_phrase or 'satellite')}"
+            PipelineStage.WAKE_WORD,
+            f"00_wake-{slugify(wake_word_phrase or 'satellite')}",
         )
         self.host.capture_audio(wake_word_audio)
         return stt_stream
