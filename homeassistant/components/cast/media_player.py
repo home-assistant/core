@@ -186,21 +186,13 @@ async def async_setup_entry(
     ChromeCastZeroconf.set_zeroconf(await zeroconf.async_get_instance(hass))
     config_entry.async_on_unload(config_entry.add_update_listener(config_entry_updated))
 
-    async def _async_stop_discovery(*_args: object) -> None:
-        """Stop internal discovery on unload or on Home Assistant stop."""
+    async def _async_stop_discovery(_event: Event) -> None:
+        """Stop internal discovery on Home Assistant stop."""
         await async_stop_discovery(hass, config_entry)
 
     config_entry.async_on_unload(
         hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, _async_stop_discovery)
     )
-    config_entry.async_on_unload(_async_stop_discovery)
-
-    async def _async_tear_down_dynamic_groups() -> None:
-        """Tear down the dynamic groups that are still active."""
-        for group in list(config_entry.runtime_data.dynamic_groups):
-            await group._async_tear_down()  # noqa: SLF001
-
-    config_entry.async_on_unload(_async_tear_down_dynamic_groups)
     await hass.async_add_executor_job(setup_internal_discovery, hass, config_entry)
 
 
@@ -1185,6 +1177,10 @@ class DynamicCastGroup(CastDevice):
     def async_setup(self):
         """Create chromecast object."""
         self._async_setup("Dynamic group")
+
+    async def async_tear_down(self) -> None:
+        """Tear down the dynamic group when the config entry is unloaded."""
+        await self._async_tear_down()
 
     @override
     async def _async_tear_down(self) -> None:

@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable
+from datetime import timedelta
 import json
 from threading import Event as ThreadingEvent, Thread
 from typing import Any
@@ -14,6 +15,7 @@ from pychromecast.const import CAST_TYPE_CHROMECAST, CAST_TYPE_GROUP
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
+    async_fire_time_changed,
     async_load_fixture,
     mock_platform,
 )
@@ -61,6 +63,7 @@ from homeassistant.helpers.dispatcher import (
 )
 from homeassistant.helpers.integration_platform import LazyIntegrationPlatforms
 from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
 
 from tests.components.media_player import common
 
@@ -2891,3 +2894,43 @@ async def test_dynamic_group_removal_during_unload(
     assert entry.state is ConfigEntryState.NOT_LOADED
     chromecast.disconnect.assert_called_once()
     assert "AttributeError" not in caplog.text
+
+
+async def test_unload_waits_for_slow_discovery_stop(
+    hass: HomeAssistant, castbrowser_mock
+) -> None:
+    """Test unload waits for discovery to stop, also beyond the callback deadline."""
+    await async_setup_cast(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+
+    stop_started = ThreadingEvent()
+    release_stop = ThreadingEvent()
+
+    def _blocking_stop_discovery() -> None:
+        stop_started.set()
+        release_stop.wait(5)
+
+    browser = castbrowser_mock.return_value
+    browser.stop_discovery.side_effect = _blocking_stop_discovery
+
+    unload_task = hass.async_create_task(
+        hass.config_entries.async_unload(entry.entry_id)
+    )
+    assert await hass.async_add_executor_job(stop_started.wait, 5)
+
+    # Pass the deadline for awaiting unload callbacks
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=11))
+    await asyncio.sleep(0)
+    assert not unload_task.done()
+    assert entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS
+
+    release_stop.set()
+    assert await unload_task
+    assert entry.state is ConfigEntryState.NOT_LOADED
+
+    # Discovery is started again when the config entry is set up again
+    browser.stop_discovery.side_effect = None
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert browser.start_discovery.call_count == 2
