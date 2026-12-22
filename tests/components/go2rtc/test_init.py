@@ -2192,8 +2192,13 @@ async def test_slow_camera_does_not_hold_up_rereads(
     setup_test_cameras: SetupCameras,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test the next reread runs while a camera is still being refreshed."""
-    _list_schemes(rest_client, _STARTUP_SCHEMES, {*_STARTUP_SCHEMES, "rtmps"})
+    """Test rereads go on during a camera refresh, and the next refresh waits."""
+    _list_schemes(
+        rest_client,
+        _STARTUP_SCHEMES,
+        {*_STARTUP_SCHEMES, "rtmps"},
+        {*_STARTUP_SCHEMES, "rtmps", "webrtc"},
+    )
     assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
     await hass.async_block_till_done(wait_background_tasks=True)
     camera = _camera("camera", "rtmps://stream")
@@ -2207,7 +2212,16 @@ async def test_slow_camera_does_not_hold_up_rereads(
         await release.wait()
         return "rtmps://stream"
 
-    with patch.object(camera, "stream_source", slow_stream_source):
+    register_camera = WebRTCProvider.async_register_camera
+    with (
+        patch.object(camera, "stream_source", slow_stream_source),
+        patch.object(
+            WebRTCProvider,
+            "async_register_camera",
+            autospec=True,
+            side_effect=register_camera,
+        ) as register,
+    ):
         freezer.tick(timedelta(seconds=1))
         async_fire_time_changed(hass)
         await refreshing.wait()
@@ -2220,4 +2234,5 @@ async def test_slow_camera_does_not_hold_up_rereads(
 
         release.set()
         await hass.async_block_till_done(wait_background_tasks=True)
+    register.assert_called_once()
     assert isinstance(camera.webrtc_provider, WebRTCProvider)

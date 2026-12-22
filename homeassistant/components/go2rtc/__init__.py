@@ -1,5 +1,6 @@
 """The go2rtc component."""
 
+import asyncio
 from dataclasses import dataclass
 from datetime import datetime
 import logging
@@ -292,6 +293,9 @@ def _async_reread_schemes_later(
 ) -> None:
     """Read the supported schemes again while go2rtc finishes starting."""
     delays = iter(_SCHEMES_REREAD_DELAYS)
+    # Two refreshes at once could register a camera twice, or let the older one
+    # finish last and undo the newer one's pick.
+    refresh_lock = asyncio.Lock()
 
     @callback
     def schedule_next() -> None:
@@ -309,7 +313,8 @@ def _async_reread_schemes_later(
         # Scheduled first, so a slow camera can't hold up the next reread.
         schedule_next()
         if added:
-            await async_refresh_webrtc_providers(hass)
+            async with refresh_lock:
+                await async_refresh_webrtc_providers(hass)
 
     schedule_next()
 
