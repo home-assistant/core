@@ -441,6 +441,75 @@ async def test_unknown_notification(
     assert not notification_events
 
 
+def _send_node_events(node: Node) -> None:
+    """Send a value notification, a notification and an assumed state value update."""
+    node.receive_event(
+        Event(
+            type="value notification",
+            data={
+                "source": "node",
+                "event": "value notification",
+                "nodeId": node.node_id,
+                "args": {
+                    "commandClassName": "Basic",
+                    "commandClass": 32,
+                    "endpoint": 0,
+                    "property": "event",
+                    "propertyName": "event",
+                    "value": 255,
+                    "metadata": {
+                        "type": "number",
+                        "readable": True,
+                        "writeable": False,
+                        "min": 0,
+                        "max": 255,
+                        "label": "Event value",
+                    },
+                    "ccVersion": 1,
+                },
+            },
+        )
+    )
+    node.receive_event(
+        Event(
+            type="notification",
+            data={
+                "source": "node",
+                "event": "notification",
+                "nodeId": node.node_id,
+                "endpointIndex": 0,
+                "ccId": 115,
+                "args": {
+                    "commandClassName": "Powerlevel",
+                    "commandClass": 115,
+                    "testNodeId": 1,
+                    "status": 0,
+                    "acknowledgedFrames": 2,
+                },
+            },
+        )
+    )
+    node.receive_event(
+        Event(
+            type="value updated",
+            data={
+                "source": "node",
+                "event": "value updated",
+                "nodeId": node.node_id,
+                "args": {
+                    "commandClassName": "Switch Binary",
+                    "commandClass": 37,
+                    "endpoint": 1,
+                    "property": "currentValue",
+                    "newValue": 1,
+                    "prevValue": 0,
+                    "propertyName": "currentValue",
+                },
+            },
+        )
+    )
+
+
 async def test_node_events_fire_once_after_reinterview(
     hass: HomeAssistant,
     client: MagicMock,
@@ -476,79 +545,38 @@ async def test_node_events_fire_once_after_reinterview(
         )
         await hass.async_block_till_done()
 
-    # Send a value notification
-    node.receive_event(
-        Event(
-            type="value notification",
-            data={
-                "source": "node",
-                "event": "value notification",
-                "nodeId": node.node_id,
-                "args": {
-                    "commandClassName": "Basic",
-                    "commandClass": 32,
-                    "endpoint": 0,
-                    "property": "event",
-                    "propertyName": "event",
-                    "value": 255,
-                    "metadata": {
-                        "type": "number",
-                        "readable": True,
-                        "writeable": False,
-                        "min": 0,
-                        "max": 255,
-                        "label": "Event value",
-                    },
-                    "ccVersion": 1,
-                },
-            },
-        )
-    )
-
-    # Send a notification
-    node.receive_event(
-        Event(
-            type="notification",
-            data={
-                "source": "node",
-                "event": "notification",
-                "nodeId": node.node_id,
-                "endpointIndex": 0,
-                "ccId": 115,
-                "args": {
-                    "commandClassName": "Powerlevel",
-                    "commandClass": 115,
-                    "testNodeId": 1,
-                    "status": 0,
-                    "acknowledgedFrames": 2,
-                },
-            },
-        )
-    )
-
-    # Update the value of an assumed state switch
-    node.receive_event(
-        Event(
-            type="value updated",
-            data={
-                "source": "node",
-                "event": "value updated",
-                "nodeId": node.node_id,
-                "args": {
-                    "commandClassName": "Switch Binary",
-                    "commandClass": 37,
-                    "endpoint": 1,
-                    "property": "currentValue",
-                    "newValue": 1,
-                    "prevValue": 0,
-                    "propertyName": "currentValue",
-                },
-            },
-        )
-    )
+    # Send one node event of each kind
+    _send_node_events(node)
     await hass.async_block_till_done()
 
     # Each node event fired one bus event
     assert len(value_notification_events) == 1
     assert len(notification_events) == 1
     assert len(value_updated_events) == 1
+
+
+async def test_node_events_fire_no_bus_events_after_unload(
+    hass: HomeAssistant,
+    vision_security_zl7432: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test that a node fires no bus events after its config entry is unloaded."""
+    node = vision_security_zl7432
+    value_notification_events = async_capture_events(
+        hass, "zwave_js_value_notification"
+    )
+    notification_events = async_capture_events(hass, "zwave_js_notification")
+    value_updated_events = async_capture_events(hass, "zwave_js_value_updated")
+
+    # Unload the config entry
+    await hass.config_entries.async_unload(integration.entry_id)
+    await hass.async_block_till_done()
+
+    # Send one node event of each kind
+    _send_node_events(node)
+    await hass.async_block_till_done()
+
+    # No node event fired a bus event
+    assert not value_notification_events
+    assert not notification_events
+    assert not value_updated_events
