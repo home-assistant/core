@@ -889,6 +889,8 @@ async def test_late_ring_limit_after_restart(
     entry = await _setup_offline(
         hass, mock_client, hass_storage, "2026-11-25T11:46:00+00:00"
     )
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
     assert hass.states.get("timer_list.test_timers").state == "0"
 
     freezer.tick(timedelta(minutes=minutes_until_back))
