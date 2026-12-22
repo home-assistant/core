@@ -170,8 +170,7 @@ async def test_async_get_tools(
     assert [tool.name for tool in ha_tools.tools] == [
         "config__get_config_entries",
         "config__reload_config_entry",
-        "config__enable_config_entry",
-        "config__disable_config_entry",
+        "config__set_config_entry_enabled",
         "config__search_integrations",
         "config__get_flows_in_progress",
         "config__start_flow",
@@ -205,8 +204,7 @@ def test_parameters_openapi(snapshot: SnapshotAssertion) -> None:
     tools = [
         GetConfigEntriesTool(),
         ReloadConfigEntryTool(),
-        SetConfigEntryEnabledTool(enabled=True),
-        SetConfigEntryEnabledTool(enabled=False),
+        SetConfigEntryEnabledTool(),
         SearchIntegrationsTool(),
         GetFlowsInProgressTool(),
         StartFlowTool(),
@@ -599,9 +597,13 @@ async def test_enable_disable_config_entry(
     )
     entry.add_to_hass(hass)
     hass.config.components.add(TEST_DOMAIN)
-    args = {"entry_id": f"{TEST_DOMAIN}:1001"}
-    disable = llm.ToolInput("config__disable_config_entry", args)
-    enable = llm.ToolInput("config__enable_config_entry", args)
+    entry_id = f"{TEST_DOMAIN}:1001"
+    disable = llm.ToolInput(
+        "config__set_config_entry_enabled", {"entry_id": entry_id, "enabled": False}
+    )
+    enable = llm.ToolInput(
+        "config__set_config_entry_enabled", {"entry_id": entry_id, "enabled": True}
+    )
 
     with mock_config_flow(TEST_DOMAIN, config_entries.ConfigFlow):
         disabled = await llm_api.async_call_tool(disable)
@@ -629,19 +631,42 @@ async def test_config_entry_disable_requires_restart(
     """Report a restart when the integration cannot unload."""
     with patch.object(hass.config_entries, "async_reload", return_value=False):
         result = await llm_api.async_call_tool(
-            llm.ToolInput("config__disable_config_entry", {"entry_id": SHORT_ENTRY_ID})
+            llm.ToolInput(
+                "config__set_config_entry_enabled",
+                {"entry_id": SHORT_ENTRY_ID, "enabled": False},
+            )
         )
     assert result.data["result"]["require_restart"] is True
     assert mock_config_entry.disabled_by is ConfigEntryDisabler.USER
 
 
-@pytest.mark.parametrize("action", ["enable", "disable"])
-async def test_config_entry_enable_disable_errors(
-    hass: HomeAssistant, llm_api: llm.APIInstance, action: str
+@pytest.mark.parametrize(
+    "invalid_args",
+    [
+        pytest.param({"enabled": False}, id="missing_entry_id"),
+        pytest.param({"entry_id": SHORT_ENTRY_ID}, id="missing_enabled"),
+        pytest.param(
+            {"entry_id": SHORT_ENTRY_ID, "enabled": "false"}, id="string_enabled"
+        ),
+    ],
+)
+async def test_set_config_entry_enabled_invalid_args(
+    hass: HomeAssistant, llm_context: llm.LLMContext, invalid_args: dict[str, Any]
+) -> None:
+    """Require an entry ID and an explicit boolean state."""
+    tool = SetConfigEntryEnabledTool()
+    with pytest.raises(probatio.Invalid):
+        await tool.async_call(hass, llm.ToolInput(tool.name, invalid_args), llm_context)
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_set_config_entry_enabled_errors(
+    hass: HomeAssistant, llm_api: llm.APIInstance, enabled: bool
 ) -> None:
     """Reject missing and ignored entries."""
     tool_input = llm.ToolInput(
-        f"config__{action}_config_entry", {"entry_id": SHORT_ENTRY_ID}
+        "config__set_config_entry_enabled",
+        {"entry_id": SHORT_ENTRY_ID, "enabled": enabled},
     )
     assert await llm_api.async_call_tool(tool_input) == llm.ToolResult(
         data={"error": "Config entry 'test:1001' not found."}, error=True
@@ -667,7 +692,10 @@ async def test_config_entry_removed_during_disable(
         side_effect=config_entries.UnknownEntry,
     ):
         assert await llm_api.async_call_tool(
-            llm.ToolInput("config__disable_config_entry", {"entry_id": SHORT_ENTRY_ID})
+            llm.ToolInput(
+                "config__set_config_entry_enabled",
+                {"entry_id": SHORT_ENTRY_ID, "enabled": False},
+            )
         ) == llm.ToolResult(
             data={"error": "Config entry 'test:1001' not found."}, error=True
         )
