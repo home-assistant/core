@@ -1540,7 +1540,7 @@ class TeslemetryEnergySensorEntityDescription(SensorEntityDescription):
     """Describes Teslemetry Sensor entity."""
 
     value_fn: Callable[[StateType], StateType | datetime] = lambda x: x
-    # The cloud live status no longer reports this, only a paired local gateway.
+    # The cloud live status doesn't report this, only a paired local gateway.
     local_only: bool = False
 
 
