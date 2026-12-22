@@ -1161,11 +1161,11 @@ async def test_flow_integration_discovery_matches_managed_console(
         ]
     ],
 )
-async def test_flow_integration_discovery_updates_api_key_entry(
+async def test_flow_integration_discovery_matches_api_key_entry(
     hass: HomeAssistant,
     network_api_config_entry_setup: MockConfigEntry,
 ) -> None:
-    """Test rediscovery refreshes an API-key entry matched by device MAC."""
+    """Test discovery matches an API-key entry without changing its endpoint."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": config_entries.SOURCE_INTEGRATION_DISCOVERY},
@@ -1174,12 +1174,9 @@ async def test_flow_integration_discovery_updates_api_key_entry(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
-    assert network_api_config_entry_setup.data[CONF_HOST] == "x.ui.direct"
-    assert network_api_config_entry_setup.data[CONF_VERIFY_SSL] is True
-    assert (
-        network_api_config_entry_setup.unique_id
-        == f"x.ui.direct:{DEFAULT_PORT}:{NETWORK_SITE_ID}"
-    )
+    assert network_api_config_entry_setup.data[CONF_HOST] == DEFAULT_HOST
+    assert network_api_config_entry_setup.data[CONF_VERIFY_SSL] is False
+    assert network_api_config_entry_setup.unique_id == NETWORK_CONFIG_ENTRY_UNIQUE_ID
 
 
 @pytest.mark.parametrize(
