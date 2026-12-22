@@ -32,6 +32,7 @@ from homeassistant.components.humidifier import (
     HumidifierEntityStateAttribute,
 )
 from homeassistant.components.light import LightEntityStateAttribute
+from homeassistant.components.select import ATTR_OPTIONS
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.components.water_heater import (
     WaterHeaterCapabilityAttribute,
@@ -1076,6 +1077,26 @@ class PrometheusMetrics:
             [alarm_state.value for alarm_state in AlarmControlPanelState],
             "alarm_control_panel_state",
             "State of the alarm control panel (0/1)",
+            "state",
+        )
+
+    def _handle_input_select(self, state: State) -> None:
+        self._enum_metric(
+            state,
+            state.state,
+            state.attributes.get(ATTR_OPTIONS),
+            "input_select_state",
+            "State of the input select (0/1)",
+            "state",
+        )
+
+    def _handle_select(self, state: State) -> None:
+        self._enum_metric(
+            state,
+            state.state,
+            state.attributes.get(ATTR_OPTIONS),
+            "select_state",
+            "State of the select (0/1)",
             "state",
         )
 

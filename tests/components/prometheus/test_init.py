@@ -25,11 +25,13 @@ from homeassistant.components import (
     humidifier,
     input_boolean,
     input_number,
+    input_select,
     light,
     lock,
     number,
     person,
     prometheus,
+    select,
     sensor,
     switch,
     update,
@@ -1232,6 +1234,41 @@ async def test_alarm_control_panel(
         friendly_name="Alarm Control Panel 2",
         entity="alarm_control_panel.alarm_control_panel_2",
         state="armed_away",
+    ).withValue(0.0).assert_in_metrics(body)
+
+
+@pytest.mark.parametrize("namespace", [""])
+@pytest.mark.parametrize("domain", ["input_select", "select"])
+async def test_select_state(
+    client: ClientSessionGenerator,
+    select_entities: dict[str, er.RegistryEntry],
+    domain: str,
+) -> None:
+    """Test that a select exports one series per option, set for the selected one."""
+    body = await generate_latest_metrics(client)
+
+    EntityMetric(
+        metric_name=f"{domain}_state",
+        domain=domain,
+        friendly_name="House State",
+        entity=f"{domain}.house_state",
+        state="Night",
+    ).withValue(1).assert_in_metrics(body)
+
+    EntityMetric(
+        metric_name=f"{domain}_state",
+        domain=domain,
+        friendly_name="House State",
+        entity=f"{domain}.house_state",
+        state="Away",
+    ).withValue(0.0).assert_in_metrics(body)
+
+    EntityMetric(
+        metric_name=f"{domain}_state",
+        domain=domain,
+        friendly_name="House State",
+        entity=f"{domain}.house_state",
+        state="Day",
     ).withValue(0.0).assert_in_metrics(body)
 
 
@@ -2761,6 +2798,29 @@ async def alarm_control_panel_fixture(
     )
     set_state_with_entry(hass, alarm_control_panel_2, AlarmControlPanelState.ARMED_HOME)
     data["alarm_control_panel_2"] = alarm_control_panel_2
+
+    await hass.async_block_till_done()
+    return data
+
+
+@pytest.fixture(name="select_entities")
+async def select_fixture(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> dict[str, er.RegistryEntry]:
+    """Simulate an input select and a select with the same options."""
+    data = {}
+    for domain in (input_select.DOMAIN, select.DOMAIN):
+        entry = entity_registry.async_get_or_create(
+            domain=domain,
+            platform="test",
+            unique_id=f"{domain}_house_state",
+            suggested_object_id="house_state",
+            original_name="House State",
+        )
+        set_state_with_entry(
+            hass, entry, "Night", {"options": ["Away", "Night", "Day"]}
+        )
+        data[domain] = entry
 
     await hass.async_block_till_done()
     return data
