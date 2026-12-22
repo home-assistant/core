@@ -1792,7 +1792,11 @@ async def test_flow_preview(
         hass,
         hass_ws_client,
         cover.DOMAIN,
-        {"name": "My template", "state": "{{ 'open' }}", "set_cover_position": []},
+        {
+            "name": "My template",
+            "state": "{{ 'open' }}",
+            "position_options": {"set_cover_position": []},
+        },
     )
 
     assert state["state"] == CoverState.OPEN
@@ -1868,12 +1872,13 @@ TILT_CAPABILITIES_FROM_POSITION = {
                 "tilt_start_angle": None,
                 "tilt_end_angle": None,
             },
-            CoverState.OPENING,
+            # Without a state template the motion is not restored
+            CoverState.OPEN,
             {
                 "current_position": 10,
                 "current_tilt_position": 10,
             },
-            CoverState.OPENING,
+            CoverState.OPEN,
             {},
         ),
         (
@@ -1889,12 +1894,13 @@ TILT_CAPABILITIES_FROM_POSITION = {
                 "tilt_start_angle": None,
                 "tilt_end_angle": None,
             },
-            CoverState.CLOSING,
+            # Without a state template the motion is not restored
+            CoverState.OPEN,
             {
                 "current_position": 10,
                 "current_tilt_position": 10,
             },
-            CoverState.CLOSING,
+            CoverState.OPEN,
             {},
         ),
         (
@@ -2159,6 +2165,9 @@ async def test_restore_state(
         initial_state,
         initial_attributes,
     )
+
+    await hass.async_start()
+    await hass.async_block_till_done()
 
     await async_trigger(
         hass,
