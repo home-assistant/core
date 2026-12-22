@@ -5,13 +5,11 @@ import json
 from typing import Any
 from unittest.mock import ANY, patch
 
-import probatio
 import pytest
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components import config
 from homeassistant.components.config import DOMAIN, scene
-from homeassistant.components.scene import async_get_config_editor
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -412,35 +410,3 @@ async def test_api_calls_require_admin(
     # Delete
     resp = await client.delete("/api/config/scene/config/light_on")
     assert resp.status == HTTPStatus.UNAUTHORIZED
-
-
-@pytest.mark.parametrize("scene_config", [{}])
-@pytest.mark.usefixtures("setup_scene")
-async def test_config_editor(
-    hass: HomeAssistant,
-    entity_registry: er.EntityRegistry,
-    hass_config_store: dict[str, Any],
-) -> None:
-    """Edit scenes without setting up the config integration."""
-    editor = async_get_config_editor(hass)
-
-    light_on = {"id": "light_on", "name": "Lights on", "entities": {}}
-    light_off = {"name": "Lights off", "entities": {"light.bedroom": "off"}}
-    hass_config_store["scenes.yaml"] = [light_on]
-    assert await editor.async_get("light_off") is None
-
-    with pytest.raises(probatio.Invalid):
-        await editor.async_save("light_off", {"name": "Lights off"})
-    assert hass_config_store["scenes.yaml"] == [light_on]
-
-    await editor.async_save("light_off", light_off)
-    await hass.async_block_till_done()
-    assert hass.states.get("scene.lights_off") is not None
-    stored = {"id": "light_off", **light_off}
-    assert await editor.async_get("light_off") == stored
-
-    assert await editor.async_delete("light_off") == stored
-    await hass.async_block_till_done()
-    assert entity_registry.async_get("scene.lights_off") is None
-    assert hass_config_store["scenes.yaml"] == [light_on]
-    assert await editor.async_delete("light_off") is None

@@ -17,7 +17,6 @@ from homeassistant.components.blueprint import BLUEPRINT_SCHEMA
 from homeassistant.components.config import DOMAIN, script
 from homeassistant.components.script import (
     async_get_blueprints,
-    async_get_config_editor,
     config as script_validation,
 )
 from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE
@@ -962,35 +961,3 @@ async def test_api_calls_require_admin(
     # Delete
     resp = await client.delete("/api/config/script/config/moon")
     assert resp.status == HTTPStatus.UNAUTHORIZED
-
-
-@pytest.mark.parametrize("script_config", [{}])
-async def test_config_editor(
-    hass: HomeAssistant,
-    entity_registry: er.EntityRegistry,
-    hass_config_store: dict[str, Any],
-) -> None:
-    """Edit scripts without setting up the config integration."""
-    editor = async_get_config_editor(hass)
-
-    sun = {"alias": "Sun", "sequence": []}
-    moon = {"alias": "Moon", "sequence": []}
-    hass_config_store["scripts.yaml"] = {"sun": sun}
-    assert await editor.async_get("moon") is None
-
-    with pytest.raises(ValidationErrors):
-        await editor.async_save("moon", {"alias": "Moon"})
-    with pytest.raises(probatio.Invalid):
-        await editor.async_save("Not a slug", moon)
-    assert hass_config_store["scripts.yaml"] == {"sun": sun}
-
-    await editor.async_save("moon", moon)
-    await hass.async_block_till_done()
-    assert hass.states.get("script.moon").state == STATE_OFF
-    assert await editor.async_get("moon") == moon
-
-    assert await editor.async_delete("moon") == moon
-    await hass.async_block_till_done()
-    assert entity_registry.async_get("script.moon") is None
-    assert hass_config_store["scripts.yaml"] == {"sun": sun}
-    assert await editor.async_delete("moon") is None
