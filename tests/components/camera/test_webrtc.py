@@ -18,6 +18,7 @@ from homeassistant.components.camera import (
     WebRTCError,
     WebRTCMessage,
     WebRTCSendMessage,
+    async_refresh_webrtc_providers,
     async_register_webrtc_provider,
     get_camera_from_entity_id,
 )
@@ -90,6 +91,14 @@ async def test_async_register_webrtc_provider_twice(
     """Test registering a WebRTC provider twice should raise."""
     with pytest.raises(ValueError, match="Provider already registered"):
         async_register_webrtc_provider(hass, register_test_provider)
+
+
+async def test_async_refresh_webrtc_providers_camera_not_loaded(
+    hass: HomeAssistant,
+) -> None:
+    """Test refreshing WebRTC providers when camera is not loaded."""
+    with pytest.raises(ValueError, match="Unexpected state, camera not loaded"):
+        async_refresh_webrtc_providers(hass)
 
 
 async def test_async_register_webrtc_provider_camera_not_loaded(

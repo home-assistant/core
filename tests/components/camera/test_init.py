@@ -25,6 +25,7 @@ from homeassistant.components.camera import (
     Camera,
     CameraService,
     CameraServiceArgument,
+    async_refresh_webrtc_providers,
     async_register_webrtc_provider,
 )
 from homeassistant.components.camera.const import (
@@ -1336,6 +1337,27 @@ async def test_snapshot_service_webrtc_provider(
         )
         stream_mock.async_get_image.assert_called_once()
         webrtc_get_image_mock.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_camera", "mock_stream_source")
+async def test_refresh_webrtc_providers(
+    hass: HomeAssistant,
+    register_provider_and_get_camera: tuple[Camera, Callable[[], None]],
+) -> None:
+    """Test cameras pick their provider again when a provider asks for it."""
+    camera_obj, _ = register_provider_and_get_camera
+    provider = camera_obj.webrtc_provider
+    assert isinstance(provider, SomeTestProvider)
+
+    provider._is_supported = False
+    async_refresh_webrtc_providers(hass)
+    await hass.async_block_till_done()
+    assert camera_obj.webrtc_provider is None
+
+    provider._is_supported = True
+    async_refresh_webrtc_providers(hass)
+    await hass.async_block_till_done()
+    assert camera_obj.webrtc_provider is provider
 
 
 @pytest.mark.usefixtures("mock_camera", "mock_stream_source")

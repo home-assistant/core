@@ -1,6 +1,7 @@
 """The go2rtc component."""
 
 from dataclasses import dataclass
+from datetime import datetime
 import logging
 import re
 from secrets import token_hex
@@ -32,6 +33,7 @@ from homeassistant.components.camera import (
     WebRTCError,
     WebRTCMessage,
     WebRTCSendMessage,
+    async_refresh_webrtc_providers,
     async_register_webrtc_provider,
     get_dynamic_camera_stream_settings,
 )
@@ -59,6 +61,7 @@ from homeassistant.helpers.aiohttp_client import (
     async_create_clientsession,
     async_get_clientsession,
 )
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util.hass_dict import HassKey
 from homeassistant.util.package import is_docker_env
@@ -74,6 +77,11 @@ from .server import Server
 from .util import get_camera_identifier, get_go2rtc_unix_socket_path
 
 _LOGGER = logging.getLogger(__name__)
+
+# go2rtc answers its API while it is still registering schemes, so the list
+# read at setup can be incomplete. Each delay starts when the previous read
+# ends, so the list is read again about 1, 3, 8 and 18 seconds after setup.
+_SCHEMES_REREAD_DELAYS = (1, 2, 5, 10)
 
 _FFMPEG = "ffmpeg"
 _AUTH = "auth"
@@ -275,6 +283,32 @@ async def async_setup_entry(hass: HomeAssistant, entry: Go2RtcConfigEntry) -> No
     provider = entry.runtime_data = WebRTCProvider(hass, url, session, client)
     await provider.initialize()
     entry.async_on_unload(async_register_webrtc_provider(hass, provider))
+    _async_reread_schemes_later(hass, entry, provider)
+
+
+@callback
+def _async_reread_schemes_later(
+    hass: HomeAssistant, entry: Go2RtcConfigEntry, provider: WebRTCProvider
+) -> None:
+    """Read the supported schemes again while go2rtc finishes starting."""
+    delays = iter(_SCHEMES_REREAD_DELAYS)
+
+    @callback
+    def schedule_next() -> None:
+        if (delay := next(delays, None)) is not None:
+            entry.async_on_unload(async_call_later(hass, delay, reread))
+
+    @callback
+    def reread(_now: datetime) -> None:
+        entry.async_create_background_task(
+            hass, read(), "go2rtc reread supported schemes"
+        )
+
+    async def read() -> None:
+        await provider.async_update_schemes()
+        schedule_next()
+
+    schedule_next()
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: Go2RtcConfigEntry) -> None:
@@ -323,6 +357,23 @@ class WebRTCProvider(CameraWebRTCProvider):
     async def initialize(self) -> None:
         """Initialize the provider."""
         self._supported_schemes = await self._rest_client.schemes.list()
+
+    async def async_update_schemes(self) -> None:
+        """Add newly listed schemes, and if there are any, recheck cameras.
+
+        Schemes are only added, since a shorter list comes from a go2rtc that
+        is still starting, not from schemes that went away.
+        """
+        try:
+            schemes = await self._rest_client.schemes.list()
+        except (Go2RtcClientError, TimeoutError) as err:
+            _LOGGER.debug("Could not read the supported schemes: %s", err)
+            return
+        if not schemes - self._supported_schemes:
+            return
+        self._supported_schemes = self._supported_schemes | schemes
+        _LOGGER.debug("Supported schemes are now %s", sorted(self._supported_schemes))
+        async_refresh_webrtc_providers(self._hass)
 
     @callback
     @override

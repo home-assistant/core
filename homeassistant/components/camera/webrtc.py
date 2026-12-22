@@ -196,6 +196,17 @@ def async_register_webrtc_provider(
     return remove_provider
 
 
+@callback
+def async_refresh_webrtc_providers(hass: HomeAssistant) -> None:
+    """Make every camera pick its WebRTC provider again.
+
+    Call when a registered provider's supported stream sources have changed.
+    """
+    if DOMAIN not in hass.data:
+        raise ValueError("Unexpected state, camera not loaded")
+    hass.async_create_task(_async_refresh_providers(hass))
+
+
 async def _async_refresh_providers(hass: HomeAssistant) -> None:
     """Check all cameras for any state changes for registered providers."""
     component = hass.data[DATA_COMPONENT]
