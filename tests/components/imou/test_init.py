@@ -797,3 +797,185 @@ async def test_later_poll_links_newly_discovered_parents(
     assert ch0.via_device_id == parent.id
     assert ch1.via_device_id == parent.id
     assert accessory.via_device_id == gateway.id
+
+
+@pytest.mark.parametrize("include_gateway", [True, False])
+@pytest.mark.usefixtures("mock_imou_openapi_client", "mock_imou_ha_device_manager")
+async def test_multi_channel_accessory_groups_under_synthetic_parent(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_imou_ha_device_manager: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    include_gateway: bool,
+) -> None:
+    """Multi-channel accessories group under their own synthetic parent."""
+    devices = [
+        create_online_device(
+            "acc-1",
+            "Multi accessory",
+            channel_id="0",
+            channel_name="Channel 0",
+            parent_device_id="gw-1",
+        ),
+        create_online_device(
+            "acc-1",
+            "Multi accessory",
+            channel_id="1",
+            channel_name="Channel 1",
+            parent_device_id="gw-1",
+        ),
+    ]
+    if include_gateway:
+        devices.append(create_online_device("gw-1", "Hub"))
+
+    mock_imou_ha_device_manager.async_get_devices.return_value = devices
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    parent = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "acc-1"), mock_config_entry.entry_id
+    )
+    ch0 = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "acc-1_0"), mock_config_entry.entry_id
+    )
+    ch1 = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "acc-1_1"), mock_config_entry.entry_id
+    )
+    assert parent is not None
+    assert ch0 is not None
+    assert ch1 is not None
+    assert ch0.via_device_id == parent.id
+    assert ch1.via_device_id == parent.id
+    if include_gateway:
+        gateway = device_registry.async_get_device_by_identifier(
+            (DOMAIN, "gw-1"), mock_config_entry.entry_id
+        )
+        assert gateway is not None
+        assert parent.via_device_id == gateway.id
+    else:
+        assert parent.via_device_id is None
+
+
+@pytest.mark.parametrize(
+    "imou_mock_devices",
+    [
+        [
+            create_online_device(
+                "dev-1", "Dual cam", channel_id="0", channel_name="Fixed lens"
+            ),
+            create_online_device(
+                "dev-1", "Dual cam", channel_id="1", channel_name="PTZ lens"
+            ),
+        ]
+    ],
+    indirect=True,
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_reload_removes_stale_synthetic_parent_after_losing_channel(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_imou_ha_device_manager: MagicMock,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Reloading after a camera loses a channel drops its persisted synthetic parent."""
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, "dev-1"), mock_config_entry.entry_id
+        )
+        is not None
+    )
+
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    mock_imou_ha_device_manager.async_get_devices.return_value = [
+        create_online_device(
+            "dev-1", "Dual cam", channel_id="0", channel_name="Fixed lens"
+        )
+    ]
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, "dev-1"), mock_config_entry.entry_id
+        )
+        is None
+    )
+    remaining = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "dev-1_0"), mock_config_entry.entry_id
+    )
+    assert remaining is not None
+    assert remaining.via_device_id is None
+
+
+@pytest.mark.parametrize(
+    "imou_mock_devices",
+    [
+        [
+            create_online_device("gw-1", "Hub 1"),
+            create_online_device("gw-2", "Hub 2"),
+            create_online_device("acc-1", "Door contact", parent_device_id="gw-1"),
+        ]
+    ],
+    indirect=True,
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_re_pairing_accessory_between_gateways_updates_via_device(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_imou_ha_device_manager: MagicMock,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Re-pairing an accessory to another existing gateway updates via_device_id."""
+    gw1 = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "gw-1"), mock_config_entry.entry_id
+    )
+    gw2 = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "gw-2"), mock_config_entry.entry_id
+    )
+    acc_before = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "acc-1"), mock_config_entry.entry_id
+    )
+    assert gw1 is not None
+    assert gw2 is not None
+    assert acc_before is not None
+    assert acc_before.via_device_id == gw1.id
+
+    retained_device = mock_config_entry.runtime_data.get_device("acc-1")
+    assert retained_device is not None
+
+    mock_imou_ha_device_manager.async_get_devices.return_value = [
+        create_online_device("gw-1", "Hub 1"),
+        create_online_device("gw-2", "Hub 2"),
+        create_online_device("acc-1", "Door contact", parent_device_id="gw-2"),
+    ]
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    acc_after = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "acc-1"), mock_config_entry.entry_id
+    )
+    assert acc_after is not None
+    assert acc_after.via_device_id == gw2.id
+    # Existing ImouHaDevice instance is retained while metadata is synchronized.
+    assert mock_config_entry.runtime_data.get_device("acc-1") is retained_device
+
+    # Unpairing from any gateway clears via_device_id.
+    mock_imou_ha_device_manager.async_get_devices.return_value = [
+        create_online_device("gw-1", "Hub 1"),
+        create_online_device("gw-2", "Hub 2"),
+        create_online_device("acc-1", "Door contact"),
+    ]
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    acc_unlinked = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "acc-1"), mock_config_entry.entry_id
+    )
+    assert acc_unlinked is not None
+    assert acc_unlinked.via_device_id is None
