@@ -342,7 +342,9 @@ class UnifiScannerEntity[HandlerT: APIHandler, ApiItemT: ApiItem](
             self._latest_sighting = now
             self._is_connected = True
             self.async_write_ha_state()
-        else:
+        elif self._is_connected:
+            # Stale client records must respect the disconnect grace period.
+            self._latest_sighting = now
             hub.update_heartbeat(
                 self.unique_id,
                 now + self.entity_description.heartbeat_timedelta_fn(hub, obj_id),

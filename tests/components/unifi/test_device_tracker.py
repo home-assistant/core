@@ -325,12 +325,29 @@ async def test_client_state_from_event_source(
     await mock_event(client_payload[0], EventKey.WIRELESS_CLIENT_CONNECTED)
     assert hass.states.get("device_tracker.ws_client_1").state == STATE_HOME
 
-    # Disconnected event
     await mock_event(client_payload[0], EventKey.WIRELESS_CLIENT_DISCONNECTED)
     assert hass.states.get("device_tracker.ws_client_1").state == STATE_HOME
 
-    # Change time to mark client as away
-    freezer.tick(timedelta(seconds=(DEFAULT_DETECTION_TIME + 1)))
+    freezer.tick(timedelta(seconds=DEFAULT_DETECTION_TIME + 1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get("device_tracker.ws_client_1").state == STATE_NOT_HOME
+
+    await mock_event(client_payload[0], EventKey.WIRELESS_CLIENT_CONNECTED)
+    freezer.tick(timedelta(seconds=2 * DEFAULT_DETECTION_TIME))
+    await mock_event(client_payload[0], EventKey.WIRELESS_CLIENT_DISCONNECTED)
+    assert hass.states.get("device_tracker.ws_client_1").state == STATE_HOME
+
+    # A gateway refresh must neither shorten nor restart the disconnect grace period.
+    freezer.tick(timedelta(seconds=10))
+    mock_websocket_message(
+        message=MessageKey.CLIENT,
+        data=client_payload[0] | {"_last_seen_by_ugw": dt_util.utcnow().timestamp()},
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("device_tracker.ws_client_1").state == STATE_HOME
+
+    freezer.tick(timedelta(seconds=DEFAULT_DETECTION_TIME - 10 + 1))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
