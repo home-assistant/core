@@ -2271,6 +2271,70 @@ async def test_removed_ratio_override_is_not_kept(hass: HomeAssistant) -> None:
     assert state.attributes["buffer_usage_ratio"] != 0.99
 
 
+async def test_ratio_only_change_after_initialize_from_database(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """Test a sensor loaded from the recorder writes no ratio only changes.
+
+    The state written at startup must count as the last full write, so a
+    constant source does not add a recorder row for every new sample.
+    """
+    await hass.async_block_till_done()
+    await async_wait_recording_done(hass)
+    for _ in range(3):
+        hass.states.async_set(
+            "sensor.test_monitored",
+            "10.0",
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: DEGREE},
+            force_update=True,
+        )
+        await hass.async_block_till_done()
+    await async_wait_recording_done(hass)
+
+    assert await async_setup_component(
+        hass,
+        "sensor",
+        {
+            "sensor": [
+                {
+                    "platform": "statistics",
+                    "name": "test",
+                    "entity_id": "sensor.test_monitored",
+                    "state_characteristic": "value_max",
+                    "sampling_size": 20,
+                },
+            ]
+        },
+    )
+    await hass.async_block_till_done()
+    state = hass.states.get("sensor.test")
+    assert state is not None
+    assert state.state == "10.0"
+    loaded_ratio = state.attributes["buffer_usage_ratio"]
+
+    events: list[Event[EventStateChangedData]] = []
+
+    @callback
+    def _capture_event(event: Event) -> None:
+        events.append(event)
+
+    async_track_state_change_event(hass, "sensor.test", _capture_event)
+
+    for _ in range(2):
+        hass.states.async_set(
+            "sensor.test_monitored",
+            "10.0",
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: DEGREE},
+            force_update=True,
+        )
+        await hass.async_block_till_done()
+
+    assert events == []
+    state = hass.states.get("sensor.test")
+    assert state is not None
+    assert state.attributes["buffer_usage_ratio"] == loaded_ratio
+
+
 async def test_ratio_only_change_keeps_chained_sensor_fed(hass: HomeAssistant) -> None:
     """Test a chained statistics sensor keeps samples while only ratios change.
 

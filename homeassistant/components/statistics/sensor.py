@@ -731,6 +731,7 @@ class StatisticsSensor(SensorEntity):
         self._preview_callback: Callable[[str, Mapping[str, Any]], None] | None = None
         # Ratios from the last full write, before YAML customizations
         self._written_ratios: dict[str, Any] = {}
+        self._keeping_ratios = False
 
     async def async_start_preview(
         self,
@@ -800,17 +801,32 @@ class StatisticsSensor(SensorEntity):
                     **latest,
                     **self._written_ratios,
                 }
+                self._keeping_ratios = True
                 try:
                     self.async_write_ha_state()
                 finally:
+                    self._keeping_ratios = False
                     self._attr_extra_state_attributes = latest
                 return
         self.async_write_ha_state()
-        self._written_ratios = {
-            key: value
-            for key, value in self._attr_extra_state_attributes.items()
-            if key in _RATIO_ATTRIBUTES
-        }
+
+    @override
+    @callback
+    def _async_write_ha_state(self) -> None:
+        """Write the state and remember the ratios it was written with.
+
+        Every write passes here, including the ones Home Assistant makes
+        itself (when the entity is added or its registry entry changes), so
+        the ratios kept by a ratio-only change are always the last ones
+        written in full.
+        """
+        super()._async_write_ha_state()
+        if not self._keeping_ratios:
+            self._written_ratios = {
+                key: value
+                for key, value in self._attr_extra_state_attributes.items()
+                if key in _RATIO_ATTRIBUTES
+            }
 
     @callback
     def _async_stats_sensor_state_change_listener(
