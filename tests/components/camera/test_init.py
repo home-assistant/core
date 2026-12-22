@@ -1359,6 +1359,112 @@ async def test_refresh_webrtc_providers(
 
 
 @pytest.mark.usefixtures("mock_camera", "mock_stream_source")
+@pytest.mark.parametrize("still_supported", [True, False])
+async def test_refreshes_of_one_camera_run_one_at_a_time(
+    hass: HomeAssistant,
+    register_provider_and_get_camera: tuple[Camera, Callable[[], None]],
+    still_supported: bool,
+) -> None:
+    """Test a refresh waits for the one before it, so the newest pick stays."""
+    camera_obj, _ = register_provider_and_get_camera
+    provider = camera_obj.webrtc_provider
+    assert isinstance(provider, SomeTestProvider)
+    provider._is_supported = False
+    await camera_obj.async_refresh_providers()
+    provider._is_supported = True
+
+    registering = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_register(_camera: Camera) -> None:
+        registering.set()
+        await release.wait()
+
+    with patch.object(
+        provider, "async_register_camera", AsyncMock(side_effect=slow_register)
+    ) as mock_register:
+        first = hass.async_create_task(camera_obj.async_refresh_providers())
+        await registering.wait()
+        provider._is_supported = still_supported
+        second = hass.async_create_task(camera_obj.async_refresh_providers())
+        await asyncio.sleep(0)
+        release.set()
+        await asyncio.gather(first, second)
+
+    mock_register.assert_called_once_with(camera_obj)
+    assert camera_obj.webrtc_provider is (provider if still_supported else None)
+
+
+@pytest.mark.usefixtures("mock_camera", "mock_stream_source")
+async def test_slow_pick_does_not_undo_a_newer_one(
+    hass: HomeAssistant,
+    register_provider_and_get_camera: tuple[Camera, Callable[[], None]],
+) -> None:
+    """Test an older refresh with a slow stream source can't undo a newer pick."""
+    camera_obj, _ = register_provider_and_get_camera
+    provider = camera_obj.webrtc_provider
+    looking = asyncio.Event()
+    release = asyncio.Event()
+    sources = iter([None, "rtsp://stream"])
+
+    async def stream_source() -> str | None:
+        if (source := next(sources)) is None:
+            looking.set()
+            await release.wait()
+        return source
+
+    with patch.object(camera_obj, "stream_source", stream_source):
+        first = hass.async_create_task(camera_obj.async_refresh_providers())
+        await looking.wait()
+        second = hass.async_create_task(camera_obj.async_refresh_providers())
+        await asyncio.sleep(0)
+        release.set()
+        await asyncio.gather(first, second)
+
+    assert camera_obj.webrtc_provider is provider
+
+
+@pytest.mark.usefixtures("mock_camera", "mock_stream_source")
+@pytest.mark.parametrize("had_provider", [True, False])
+async def test_refresh_does_not_register_a_removed_camera(
+    hass: HomeAssistant,
+    register_provider_and_get_camera: tuple[Camera, Callable[[], None]],
+    had_provider: bool,
+) -> None:
+    """Test refreshes that end after the camera is removed don't register it."""
+    camera_obj, _ = register_provider_and_get_camera
+    provider = camera_obj.webrtc_provider
+    assert isinstance(provider, SomeTestProvider)
+    if not had_provider:
+        provider._is_supported = False
+        await camera_obj.async_refresh_providers()
+        provider._is_supported = True
+
+    looking = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_stream_source() -> str:
+        looking.set()
+        await release.wait()
+        return "rtsp://stream"
+
+    with (
+        patch.object(camera_obj, "stream_source", slow_stream_source),
+        patch.object(provider, "async_register_camera", AsyncMock()) as mock_register,
+    ):
+        running = hass.async_create_task(camera_obj.async_refresh_providers())
+        await looking.wait()
+        queued = hass.async_create_task(camera_obj.async_refresh_providers())
+        await asyncio.sleep(0)
+        await camera_obj.async_remove()
+        release.set()
+        await asyncio.gather(running, queued)
+
+    mock_register.assert_not_called()
+    assert camera_obj.webrtc_provider is None
+
+
+@pytest.mark.usefixtures("mock_camera", "mock_stream_source")
 async def test_provider_change_register_unregister_called(
     register_provider_and_get_camera: tuple[Camera, Callable[[], None]],
 ) -> None:

@@ -19,7 +19,7 @@ from homeassistant.components.web_rtc import async_get_ice_servers
 from homeassistant.const import CONTENT_TYPE_MULTIPART, EntityStateAttribute
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.entity import Entity, EntityDescription
+from homeassistant.helpers.entity import Entity, EntityDescription, EntityPlatformState
 
 from .const import (
     CAMERA_STREAM_SOURCE_TIMEOUT,
@@ -167,6 +167,7 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         self.async_update_token()
         self._create_stream_lock: asyncio.Lock | None = None
         self._webrtc_provider: CameraWebRTCProvider | None = None
+        self._refresh_providers_lock = asyncio.Lock()
         self._supports_native_async_webrtc = (
             type(self).async_handle_async_webrtc_offer
             != Camera.async_handle_async_webrtc_offer
@@ -434,36 +435,43 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         This affects state attributes, so it should be invoked any time the registered
         providers or inputs to the state attributes change.
         """
-        old_provider = self._webrtc_provider
-        new_provider = None
+        # Refreshes at the same time could register the camera twice, or let the
+        # older one finish last and undo the newer one's pick.
+        async with self._refresh_providers_lock:
+            old_provider = self._webrtc_provider
+            new_provider = None
 
-        # Skip all providers if the camera has a native WebRTC implementation
-        if not self._supports_native_async_webrtc:
-            # Camera doesn't have a native WebRTC implementation
-            new_provider = await self._async_get_supported_webrtc_provider(
-                async_get_supported_provider
-            )
+            # Skip all providers if the camera has a native WebRTC implementation
+            if not self._supports_native_async_webrtc:
+                # Camera doesn't have a native WebRTC implementation
+                new_provider = await self._async_get_supported_webrtc_provider(
+                    async_get_supported_provider
+                )
 
-        if old_provider == new_provider:
-            return
+            if old_provider == new_provider:
+                return
 
-        if old_provider:
-            await async_call_webrtc_provider(
-                old_provider.async_unregister_camera(self),
-                "unregistering WebRTC provider for",
-                self.entity_id,
-            )
+            # Removed while this waited, so nothing would unregister it again.
+            if self._platform_state is EntityPlatformState.REMOVED:
+                return
 
-        if new_provider:
-            await async_call_webrtc_provider(
-                new_provider.async_register_camera(self),
-                "registering WebRTC provider for",
-                self.entity_id,
-            )
+            if old_provider:
+                await async_call_webrtc_provider(
+                    old_provider.async_unregister_camera(self),
+                    "unregistering WebRTC provider for",
+                    self.entity_id,
+                )
 
-        self._webrtc_provider = new_provider
-        if write_state:
-            self.async_write_ha_state()
+            if new_provider:
+                await async_call_webrtc_provider(
+                    new_provider.async_register_camera(self),
+                    "registering WebRTC provider for",
+                    self.entity_id,
+                )
+
+            self._webrtc_provider = new_provider
+            if write_state:
+                self.async_write_ha_state()
 
     async def _async_get_supported_webrtc_provider[_T](
         self, fn: Callable[[HomeAssistant, Camera], Coroutine[None, None, _T | None]]

@@ -2192,7 +2192,7 @@ async def test_slow_camera_does_not_hold_up_rereads(
     setup_test_cameras: SetupCameras,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test rereads go on during a camera refresh, and the next refresh waits."""
+    """Test a slow camera holds up neither the rereads nor the other cameras."""
     _list_schemes(
         rest_client,
         _STARTUP_SCHEMES,
@@ -2202,7 +2202,8 @@ async def test_slow_camera_does_not_hold_up_rereads(
     assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
     await hass.async_block_till_done(wait_background_tasks=True)
     camera = _camera("camera", "rtmps://stream")
-    await setup_test_cameras([camera])
+    late_camera = _camera("late", "webrtc://stream")
+    await setup_test_cameras([camera, late_camera])
 
     refreshing = asyncio.Event()
     release = asyncio.Event()
@@ -2212,27 +2213,33 @@ async def test_slow_camera_does_not_hold_up_rereads(
         await release.wait()
         return "rtmps://stream"
 
-    register_camera = WebRTCProvider.async_register_camera
+    registered: list[MockCamera] = []
+    late_registered = asyncio.Event()
+
+    async def register(_provider: WebRTCProvider, registering: MockCamera) -> None:
+        registered.append(registering)
+        if registering is late_camera:
+            late_registered.set()
+
     with (
         patch.object(camera, "stream_source", slow_stream_source),
-        patch.object(
-            WebRTCProvider,
-            "async_register_camera",
-            autospec=True,
-            side_effect=register_camera,
-        ) as register,
+        patch.object(WebRTCProvider, "async_register_camera", register),
     ):
         freezer.tick(timedelta(seconds=1))
         async_fire_time_changed(hass)
         await refreshing.wait()
         reads = rest_client.schemes.list.call_count
 
-        freezer.tick(timedelta(seconds=2))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done()
-        assert rest_client.schemes.list.call_count == reads + 1
+        for count, delay in enumerate((2, 5), start=1):
+            freezer.tick(timedelta(seconds=delay))
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done()
+            assert rest_client.schemes.list.call_count == reads + count
+        await late_registered.wait()
+        assert registered == [late_camera]
 
         release.set()
         await hass.async_block_till_done(wait_background_tasks=True)
-    register.assert_called_once()
+    assert registered == [late_camera, camera]
     assert isinstance(camera.webrtc_provider, WebRTCProvider)
+    assert isinstance(late_camera.webrtc_provider, WebRTCProvider)
