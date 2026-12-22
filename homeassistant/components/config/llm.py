@@ -49,7 +49,7 @@ from homeassistant.helpers.llm import (
     ToolAnnotations,
     ToolInput,
     ToolResult,
-    async_resolve_short_config_entry_id,
+    async_resolve_short_config_entry_id as _resolve_short_entry_id,
     format_short_config_entry_ids,
     format_short_ids,
     substitute_translation_placeholders,
@@ -352,7 +352,7 @@ class ReloadConfigEntryTool(Tool):
         entry_id: str = args["entry_id"]
 
         try:
-            entry = async_resolve_short_config_entry_id(hass, entry_id)
+            entry = _resolve_short_entry_id(hass, entry_id)
         except HomeAssistantError as err:
             return _error_result(str(err))
 
@@ -852,7 +852,7 @@ class StartFlowTool(Tool):
                     f"'entry_id' is required when flow_type is '{flow_type}'."
                 )
             try:
-                entry = async_resolve_short_config_entry_id(hass, entry_id)
+                entry = _resolve_short_entry_id(hass, entry_id)
             except HomeAssistantError as err:
                 return _error_result(str(err))
             if entry.disabled_by is not None:
