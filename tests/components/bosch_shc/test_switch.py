@@ -1544,31 +1544,31 @@ async def test_no_pre_alarm_without_support(
     indirect=True,
 )
 @pytest.mark.usefixtures("mock_session")
-async def test_plug_warning_suppressed(
+async def test_plug_rcd_warning(
     hass: HomeAssistant,
     mock_session: MagicMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """The power switch warning can be suppressed on both plug types."""
+    """The RCD warning is on unless the plug has suppressed it."""
     await setup_integration(hass, mock_config_entry)
     plug = mock_session.device_helper.smart_plugs[0]
     compact = mock_session.device_helper.smart_plugs_compact[0]
 
-    assert hass.states.get("switch.smart_plug_warning_suppressed").state == "off"
-    assert hass.states.get("switch.smart_plug_compact_warning_suppressed").state == "on"
+    assert hass.states.get("switch.smart_plug_rcd_warning").state == "on"
+    assert hass.states.get("switch.smart_plug_compact_rcd_warning").state == "off"
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SwitchService.TURN_ON,
-        {TargetKey.ENTITY_ID: "switch.smart_plug_warning_suppressed"},
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "switch.smart_plug_rcd_warning"},
         blocking=True,
     )
     assert plug.warning_suppressed is True
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SwitchService.TURN_OFF,
-        {TargetKey.ENTITY_ID: "switch.smart_plug_compact_warning_suppressed"},
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: "switch.smart_plug_compact_rcd_warning"},
         blocking=True,
     )
     assert compact.warning_suppressed is False
@@ -1587,12 +1587,12 @@ async def test_plug_warning_suppressed(
     indirect=True,
 )
 @pytest.mark.usefixtures("mock_session")
-async def test_plug_no_warning_suppressed_support(
+async def test_plug_no_rcd_warning_support(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """No switch is created for a plug without a power switch warning."""
     await setup_integration(hass, mock_config_entry)
 
-    assert hass.states.get("switch.smart_plug_warning_suppressed") is None
-    assert hass.states.get("switch.smart_plug_compact_warning_suppressed") is None
+    assert hass.states.get("switch.smart_plug_rcd_warning") is None
+    assert hass.states.get("switch.smart_plug_compact_rcd_warning") is None
