@@ -26,7 +26,6 @@ from homeassistant.components.imou.const import (
     CONF_APP_ID,
     CONF_APP_SECRET,
     PARAM_ALARM_PIR,
-    PARAM_COUNT_DOWN_SWITCH,
     PARAM_DOOR_CONTACT_STATUS,
     PARAM_FRAME_REVERSE,
     PARAM_HEADER_DETECT,
@@ -39,6 +38,7 @@ from homeassistant.components.imou.const import (
     PARAM_SMART_TRACK,
     PARAM_WIDE_DYNAMIC,
 )
+from homeassistant.components.imou.number import PARAM_COUNT_DOWN_SWITCH
 
 UNKNOWN_TEXT_KEY = "unknown_text_key"
 

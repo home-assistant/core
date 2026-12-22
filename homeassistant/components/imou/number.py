@@ -15,16 +15,14 @@ from homeassistant.const import EntityCategory, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import (
-    COUNT_DOWN_MAX_MINUTES,
-    PARAM_COUNT_DOWN_SWITCH,
-    imou_device_identifier,
-)
+from .const import imou_device_identifier
 from .coordinator import ImouConfigEntry, ImouDataUpdateCoordinator
 from .entity import ImouEntity
 from .helpers import async_wrap_imou_command
 
 PARALLEL_UPDATES = 0
+
+PARAM_COUNT_DOWN_SWITCH = "count_down_switch"
 
 NUMBER_TYPES: tuple[NumberEntityDescription, ...] = (
     NumberEntityDescription(
@@ -34,7 +32,7 @@ NUMBER_TYPES: tuple[NumberEntityDescription, ...] = (
         device_class=NumberDeviceClass.DURATION,
         native_unit_of_measurement=UnitOfTime.MINUTES,
         native_min_value=0,
-        native_max_value=COUNT_DOWN_MAX_MINUTES,
+        native_max_value=1440,
         native_step=1,
         mode=NumberMode.BOX,
     ),

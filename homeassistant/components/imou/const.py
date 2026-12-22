@@ -46,10 +46,6 @@ PARAM_WIDE_DYNAMIC = "wide_dynamic"
 # Binary sensor keys not yet exported by pyimouapi (keep integration-local).
 PARAM_DOOR_CONTACT_STATUS = "door_contact_status"
 
-# Number keys not yet exported by pyimouapi (keep integration-local).
-PARAM_COUNT_DOWN_SWITCH = "count_down_switch"
-COUNT_DOWN_MAX_MINUTES = 1440
-
 # How long each PTZ button press moves the camera, in milliseconds (Imou cloud API).
 PTZ_MOVE_DURATION_MS = 500
 
