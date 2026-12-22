@@ -28,19 +28,26 @@ async def test_sensors(
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
 
-@pytest.mark.parametrize("ping", ["unloaded_ping", "loaded_ping"])
-async def test_failed_ping(
+@pytest.mark.parametrize(
+    ("measurement", "entity_id"),
+    [
+        ("upload_speed", "sensor.fast_com_upload"),
+        ("unloaded_ping", "sensor.fast_com_unloaded_ping"),
+        ("loaded_ping", "sensor.fast_com_loaded_ping"),
+    ],
+)
+async def test_failed_measurement(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_fast_com: MagicMock,
-    ping: str,
+    measurement: str,
+    entity_id: str,
 ) -> None:
-    """Test a failed ping is unknown and does not affect the speed sensors."""
-    mock_fast_com.return_value = MOCK_DATA | {ping: 0}
+    """Test a failed measurement is unknown and does not affect the download."""
+    mock_fast_com.return_value = MOCK_DATA | {measurement: 0}
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert hass.states.get(f"sensor.fast_com_{ping}").state == STATE_UNKNOWN
+    assert hass.states.get(entity_id).state == STATE_UNKNOWN
     assert hass.states.get("sensor.fast_com_download").state == "100.0"
-    assert hass.states.get("sensor.fast_com_upload").state == "50.0"

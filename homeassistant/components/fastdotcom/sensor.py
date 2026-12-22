@@ -39,6 +39,7 @@ SENSORS: tuple[FastdotcomSensorEntityDescription, ...] = (
         suggested_display_precision=2,
         value_fn=lambda data: data["download_speed"],
     ),
+    # The library reports 0 for an upload or ping it could not measure
     FastdotcomSensorEntityDescription(
         key="upload_speed",
         translation_key="upload",
@@ -46,9 +47,8 @@ SENSORS: tuple[FastdotcomSensorEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=2,
-        value_fn=lambda data: data["upload_speed"],
+        value_fn=lambda data: data["upload_speed"] or None,
     ),
-    # The library reports a ping of 0 when it could not measure one
     FastdotcomSensorEntityDescription(
         key="unloaded_ping",
         translation_key="unloaded_ping",
