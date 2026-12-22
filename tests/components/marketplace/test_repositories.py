@@ -4799,6 +4799,21 @@ async def test_ensure_repository_version_upstream(
     assert _requests_made(aioclient_mock) == snapshot
 
 
+@pytest.mark.parametrize("github_token", [None])
+async def test_ensure_repository_version_without_the_default_branch(
+    marketplace: MarketplaceManager,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test a commit is checked before a refresh has read the default branch."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.default_branch = None
+
+    assert await repository.async_ensure_repository_version(COMMIT_ON_MAIN) == (
+        COMMIT_ON_MAIN
+    )
+    assert repository.data.default_branch == "main"
+
+
 COMMITS_ON_ANOTHER_BRANCH = [
     pytest.param(COMMIT_ON_FEATURE, id="commit"),
     pytest.param(COMMIT_ON_FEATURE[:7], id="short_commit"),

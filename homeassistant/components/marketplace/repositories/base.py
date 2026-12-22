@@ -2458,8 +2458,12 @@ class Repository:
         account. A branch or tag named like a commit is compared as that ref,
         the SHA returned is the commit it points at.
         """
+        # A catalog repository not refreshed yet has no default branch
         if (default_branch := self.data.default_branch) is None:
-            return None
+            repository = await self._async_github_get(f"/repos/{self.data.full_name}")
+            if repository is None:
+                return None
+            default_branch = self.data.default_branch = repository["default_branch"]
         # Only the status is needed, not the commits compared
         comparison = await self._async_github_get(
             f"/repos/{self.data.full_name}/compare/{default_branch}...{ref}",

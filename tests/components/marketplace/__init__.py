@@ -180,9 +180,10 @@ def github_api_calls(aioclient_mock: AiohttpClientMocker) -> list[URL]:
 
 # What checking a ref asks GitHub, any other request reads the content. The
 # check never asks for the default branch, installing asks for its newest commit.
+# A check reads the repository for its default branch before the first refresh
 REF_CHECK_PATH = re.compile(
-    r"^/(graphql|repos/[^/]+/[^/]+/"
-    r"(branches(/(?!main$).*)?|(git/ref/tags|compare)/.*))$"
+    r"^/(graphql|repos/[^/]+/[^/]+"
+    r"(/(branches(/(?!main$).*)?|(git/ref/tags|compare)/.*))?)$"
 )
 
 
