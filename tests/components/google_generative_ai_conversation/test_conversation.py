@@ -1287,6 +1287,7 @@ async def test_generation_thinking_levels(
         "gemini-helium-tts-preview",
         "gemini-heliumx",
         "gemini-4-helium-image",
+        "gemini-4-helium-live",
         "gemini-4-heliumx",
         "gemini-transcribe-1",
         "gemini-nano-banana-3",
