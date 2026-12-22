@@ -5150,6 +5150,15 @@ class _RefreshDone(Exception):
         pytest.param(False, None, COMMIT_ON_FEATURE, None, True, id="tree_not_known"),
         # By commit the refresh reads the default branch, forcing it gains nothing
         pytest.param(False, None, COMMIT_ON_FEATURE, "main", False, id="by_commit"),
+        # Releases failed to load, the refresh reads the version kept from before
+        pytest.param(
+            False,
+            "1.0.0",
+            "1.0.0",
+            "refs/pull/1/head",
+            True,
+            id="by_commit_tree_of_another_ref",
+        ),
     ],
 )
 async def test_install_refreshes_a_tree_of_another_version(

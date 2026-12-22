@@ -1450,9 +1450,13 @@ class Repository:
             version is None
             # Not known after the catalog gave up on its archive
             or self.tree_ref is None
-            # By commit the refresh reads the default branch, not the version
-            or (
-                self.display_version_or_commit == "version" and version != self.tree_ref
+            # By commit the refresh reads the version it would install itself,
+            # the default branch or a version kept from releases read before
+            or self.tree_ref
+            != (
+                version
+                if self.display_version_or_commit == "version"
+                else self.version_to_install()
             )
             or (
                 self.data.last_version is not None and version != self.data.last_version
