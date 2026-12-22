@@ -1,5 +1,6 @@
 """Timer lists for ESPHome voice satellites."""
 
+from datetime import datetime
 import logging
 import math
 from typing import TYPE_CHECKING, Any, override
@@ -9,6 +10,7 @@ from aioesphomeapi import APIConnectionError, VoiceAssistantTimerEventType
 from homeassistant.components.timer_list import (
     LATE_FINISH,
     RestoreTimerListEntity,
+    TimerItem,
     TimerListEvent,
     TimerListEventType,
     TimerStatus,
@@ -119,12 +121,7 @@ class EsphomeTimerList(RestoreTimerListEntity):
                 TimerStatus.PAUSED,
             ):
                 continue
-            if (
-                timer is not None
-                and timer.status == TimerStatus.FINISHED
-                and timer.ended_at is not None
-                and now - timer.ended_at <= LATE_FINISH
-            ):
+            if timer is not None and self._rings_late(timer, now):
                 # Ran out while the device was away: it rings late, which the
                 # firmware does only for a finished timer
                 self._async_send(
@@ -162,6 +159,24 @@ class EsphomeTimerList(RestoreTimerListEntity):
                 math.ceil(item.remaining_at(now).total_seconds()),
                 item.status == TimerStatus.ACTIVE,
             )
+        self._evict_archived()
+
+    def _rings_late(self, timer: TimerItem, now: datetime) -> bool:
+        """Return if the device missed that a timer finished and should ring it."""
+        return (
+            timer.timer_id in self._device_timers
+            and timer.status == TimerStatus.FINISHED
+            and timer.ended_at is not None
+            and now - timer.ended_at <= LATE_FINISH
+        )
+
+    @callback
+    @override
+    def _evict_archived(self) -> None:
+        """Remove the oldest archived timers, unless the device has yet to ring one."""
+        now = dt_util.utcnow()
+        if not any(self._rings_late(timer, now) for timer in self.timers):
+            super()._evict_archived()
 
     @callback
     def _async_send_event(self, event: TimerListEvent) -> None:

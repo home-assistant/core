@@ -22,6 +22,8 @@ from pytest_homeassistant.common import (
 
 from homeassistant.components.esphome.const import DOMAIN
 from homeassistant.components.timer_list import DOMAIN as TIMER_LIST_DOMAIN
+from homeassistant.components.timer_list.const import DATA_COMPONENT
+from homeassistant.components.timer_list.in_memory import MAX_ARCHIVED_TIMERS
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, Platform, TargetKey
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import device_registry as dr, entity_registry as er, intent
@@ -398,6 +400,68 @@ async def test_finished_long_ago_dropped_on_reconnect(
         # Ran out longer ago: no longer rings
         call(CANCELLED, too_late["timer_id"], "too late", 0, 0, False),
     ]
+
+
+async def test_more_missed_timers_than_archived_ring_on_reconnect(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_client: APIClient,
+    mock_device: MockESPHomeDevice,
+) -> None:
+    """Test every timer the device missed rings, also beyond the archive limit."""
+    entity_id = _timer_list_entity_id(hass, mock_device)
+    assert entity_id is not None
+    timer_ids = [
+        (await _call(hass, entity_id, "create_timer", duration={"seconds": 10 + i}))[
+            "timer_id"
+        ]
+        for i in range(MAX_ARCHIVED_TIMERS + 1)
+    ]
+    await mock_device.mock_disconnect(expected_disconnect=False)
+    await hass.async_block_till_done()
+    for _ in range(30):
+        freezer.tick(timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    mock_client.send_voice_assistant_timer_event.reset_mock()
+
+    await mock_device.mock_connect()
+    await hass.async_block_till_done()
+
+    assert mock_client.send_voice_assistant_timer_event.mock_calls == [
+        call(FINISHED, timer_id, None, 10 + i, 0, False)
+        for i, timer_id in enumerate(timer_ids)
+    ]
+    # Once told, the archive is back to its limit
+    entity = hass.data[DATA_COMPONENT].get_entity(entity_id)
+    assert entity is not None
+    assert [timer.timer_id for timer in entity.timers] == timer_ids[1:]
+
+
+async def test_archive_limited_while_device_stays_away(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_device: MockESPHomeDevice,
+) -> None:
+    """Test missed timers are archived as usual once it is too late to ring them."""
+    entity_id = _timer_list_entity_id(hass, mock_device)
+    assert entity_id is not None
+    for _ in range(MAX_ARCHIVED_TIMERS + 1):
+        await _call(hass, entity_id, "create_timer", duration={"seconds": 10})
+    await mock_device.mock_disconnect(expected_disconnect=False)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    entity = hass.data[DATA_COMPONENT].get_entity(entity_id)
+    assert entity is not None
+    assert len(entity.timers) == MAX_ARCHIVED_TIMERS + 1
+
+    freezer.tick(timedelta(minutes=15, seconds=1))
+    result = await _call(hass, entity_id, "create_timer", duration={"seconds": 10})
+    await _call(hass, entity_id, "cancel_timer", timer_id=result["timer_id"])
+
+    assert len(entity.timers) == MAX_ARCHIVED_TIMERS
 
 
 @AUDIO_TRANSPORTS
