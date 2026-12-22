@@ -37,7 +37,11 @@ from homeassistant.exceptions import (
     UnknownUser,
 )
 
-from .test_init import help_async_setup_entry_init, help_async_unload_entry
+from .test_init import (
+    MockNotifyEntitySyncKwargs,
+    help_async_setup_entry_init,
+    help_async_unload_entry,
+)
 
 ENTITY_ID = "notify.test"
 CAMERA_ATTACHMENT = {
@@ -70,7 +74,9 @@ class MockNotifyEntityAttachments(MockEntity, NotifyEntity):
         self.paths_existed = [
             attachment.path.exists() for attachment in self.received_attachments
         ]
-        await self.send_message_mock(message, title=title, attachments=attachments)
+        await self.send_message_mock(
+            message, title=title, attachments=attachments, **kwargs
+        )
 
 
 async def _setup_entity(hass: HomeAssistant, *entities: NotifyEntity) -> None:
@@ -346,14 +352,12 @@ async def test_mixed_support_entities(hass: HomeAssistant) -> None:
 @pytest.mark.usefixtures("config_flow_fixture")
 async def test_empty_attachments_not_passed(hass: HomeAssistant) -> None:
     """Test an empty attachment list is not passed to the entity."""
-    entity = MockNotifyEntityAttachments(name="test", entity_id=ENTITY_ID)
+    entity = MockNotifyEntitySyncKwargs(name="test", entity_id=ENTITY_ID)
     await _setup_entity(hass, entity)
 
     await _send(hass, [])
 
-    entity.send_message_mock.assert_awaited_once_with(
-        "Test message", title=None, attachments=None
-    )
+    entity.send_message_mock_calls.assert_called_once_with("Test message", title=None)
 
 
 @pytest.mark.parametrize(
@@ -681,21 +685,6 @@ async def test_temp_file_removed_when_write_fails(
     entity.send_message_mock.assert_not_awaited()
 
 
-class MockNotifyEntitySyncKwargs(MockEntity, NotifyEntity):
-    """Mock sync notify entity that records the keyword arguments it gets."""
-
-    def __init__(self, **values: Any) -> None:
-        """Initialize the entity."""
-        super().__init__(**values)
-        self.send_message_mock = MagicMock()
-
-    def send_message(
-        self, message: str, title: str | None = None, **kwargs: Any
-    ) -> None:
-        """Send a notification message."""
-        self.send_message_mock(message, title=title, **kwargs)
-
-
 @pytest.mark.usefixtures("config_flow_fixture")
 async def test_sync_entity_without_attachments_gets_no_keyword(
     hass: HomeAssistant,
@@ -711,4 +700,4 @@ async def test_sync_entity_without_attachments_gets_no_keyword(
         blocking=True,
     )
 
-    entity.send_message_mock.assert_called_once_with("Test message", title=None)
+    entity.send_message_mock_calls.assert_called_once_with("Test message", title=None)

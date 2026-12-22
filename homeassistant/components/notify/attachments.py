@@ -20,7 +20,12 @@ TTS_MEDIA_SOURCE_PREFIX = f"{media_source.URI_SCHEME}tts/"
 
 @dataclass(frozen=True, slots=True)
 class Attachment:
-    """Attachment for a notification message."""
+    """Attachment for a notification message.
+
+    The file at path is only valid during the send call. Read it before
+    returning, and don't modify or delete it: it can be a temporary file that
+    notify removes after the call, or a file in the user's media folder.
+    """
 
     media_content_id: str
     """Media content ID of the attachment."""
