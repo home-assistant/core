@@ -2400,7 +2400,7 @@ pyhomeworks==1.1.2
 pyicloud==2026.12.0
 
 # homeassistant.components.imou
-pyimouapi==1.4.7
+pyimouapi==1.4.8
 
 # homeassistant.components.insteon
 pyinsteon==1.8.1
