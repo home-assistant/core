@@ -2837,21 +2837,16 @@ async def test_show_camera_failed_after_replaced(
     first = _show_camera(hass)
     await receiver.async_app_started()
     first_controller = receiver.controller
-    replacing, release = threading.Event(), threading.Event()
 
-    def unregister_late(handler: BaseController) -> None:
-        replacing.set()
-        release.wait(5)
+    def fail_while_replaced(handler: BaseController) -> None:
+        # The receiver's message was on its way when the newer camera took over.
+        receiver.say(type="failed", reason="ice_connection_failed")
         receiver.unregister_handler(handler)
 
-    receiver.chromecast.unregister_handler.side_effect = unregister_late
+    receiver.chromecast.unregister_handler.side_effect = fail_while_replaced
     second = _show_camera(hass)
-    await hass.async_add_executor_job(replacing.wait, 5)
-
-    receiver.say(type="failed", reason="ice_connection_failed")
     with pytest.raises(HomeAssistantError):
         await first
-    release.set()
     await receiver.async_cast(second)
 
     # The first camera's cleanup left the second one registered.
@@ -2880,20 +2875,8 @@ async def test_show_camera_overlapping_calls(
     hass: HomeAssistant, receiver: _Receiver
 ) -> None:
     """Test overlapping calls leave only the newest camera registered."""
-    in_register, release = threading.Event(), threading.Event()
-
-    def register_late(handler: BaseController) -> None:
-        in_register.set()
-        release.wait(2)
-        receiver.register_handler(handler)
-
-    receiver.chromecast.register_handler.side_effect = register_late
     first = _show_camera(hass)
-    await hass.async_add_executor_job(in_register.wait, 5)
     second = _show_camera(hass)
-    # Without the lock, the second call's executor job runs now.
-    await asyncio.sleep(0.05)
-    release.set()
 
     await first
     await receiver.async_cast(second)

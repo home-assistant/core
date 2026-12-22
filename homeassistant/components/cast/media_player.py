@@ -348,7 +348,6 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
         self._attr_available = False
         self._hass_cast_controller: HomeAssistantController | None = None
         self._webrtc_controller: CastWebRTCController | None = None
-        self._webrtc_lock = asyncio.Lock()
         self._webrtc_failed_at: datetime | None = None
         # Counts commands that take the device over from a camera that is starting.
         self._takeovers = 0
@@ -1176,8 +1175,9 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
     ) -> None:
         """Stream a camera over WebRTC with the Home Assistant Cast receiver."""
         camera = get_camera_from_entity_id(self.hass, camera_entity_id)
+        chromecast = self._get_chromecast()
         if (
-            self._get_chromecast().cast_type != pychromecast.const.CAST_TYPE_CHROMECAST
+            chromecast.cast_type != pychromecast.const.CAST_TYPE_CHROMECAST
             or StreamType.WEB_RTC
             not in camera.camera_capabilities.frontend_stream_types
         ):
@@ -1194,30 +1194,32 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
         )
         takeovers = self._takeovers
         controller = CastWebRTCController(self.hass, camera, self.async_write_ha_state)
+        # Registering does no I/O, so overlapping calls can't interleave here.
+        if self._webrtc_controller is not None:
+            chromecast.unregister_handler(self._webrtc_controller)
+        chromecast.register_handler(controller)
+        self._webrtc_controller = controller
         try:
-            # Only replacing the controller is locked, so waiting can't hold up the next camera.
-            async with self._webrtc_lock:
-                previous, self._webrtc_controller = self._webrtc_controller, controller
-                await self.hass.async_add_executor_job(
-                    self._start_webrtc, previous, controller
-                )
+            await self.hass.async_add_executor_job(self._start_webrtc, controller)
             await controller.async_wait_playing()
         except asyncio.CancelledError:
-            await self._async_drop_webrtc(controller)
+            self._drop_webrtc(controller)
             raise
         except HomeAssistantError:
             if controller.device_failed and takeovers == self._takeovers:
                 self._webrtc_failed_at = dt_util.utcnow()
-            await self._async_drop_webrtc(controller)
+            self._drop_webrtc(controller)
             raise
         self._webrtc_failed_at = None
 
-    async def _async_drop_webrtc(self, controller: CastWebRTCController) -> None:
+    @callback
+    def _drop_webrtc(self, controller: CastWebRTCController) -> None:
         """Drop a controller whose stream didn't start, unless a newer one replaced it."""
         if self._webrtc_controller is not controller:
             return
         self._webrtc_controller = None
-        await self.hass.async_add_executor_job(self._stop_webrtc, controller)
+        if self._chromecast is not None:
+            self._chromecast.unregister_handler(controller)
         self.async_write_ha_state()
 
     async def _async_try_show_camera(
@@ -1253,22 +1255,9 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
         return True
 
     @api_error
-    def _start_webrtc(
-        self,
-        previous: CastWebRTCController | None,
-        controller: CastWebRTCController,
-    ) -> None:
-        """Replace the WebRTC controller and start its stream."""
-        chromecast = self._get_chromecast()
-        if previous is not None:
-            chromecast.unregister_handler(previous)
-        chromecast.register_handler(controller)
+    def _start_webrtc(self, controller: CastWebRTCController) -> None:
+        """Start a registered controller's stream (executor)."""
         controller.start()
-
-    def _stop_webrtc(self, controller: CastWebRTCController) -> None:
-        """Unregister a controller (executor)."""
-        if (chromecast := self._chromecast) is not None:
-            chromecast.unregister_handler(controller)
 
     def _handle_signal_show_view(
         self,
