@@ -52,6 +52,9 @@
       "charging_cable": {
         "name": "Charging cable"
       },
+      "charging_cable_lock": {
+        "name": "Charging cable lock"
+      },
       "doors": {
         "name": "Doors"
       },

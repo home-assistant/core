@@ -132,9 +132,6 @@
     "ingredient_requires_food_or_note": {
       "message": "Provide a food ID or a note to add an ingredient."
     },
-    "invalid_mealplan_entry_type": {
-      "message": "Entry type {mealplan_type} is not valid for this Mealie version."
-    },
     "item_not_found_error": {
       "message": "Item {shopping_list_item} not found."
     },
@@ -149,9 +146,6 @@
     },
     "setup_failed": {
       "message": "Could not connect to the Mealie instance."
-    },
-    "shopping_list_not_found": {
-      "message": "Shopping list with name or ID `{shopping_list}` not found."
     },
     "update_failed_mealplan": {
       "message": "Could not fetch mealplan data."
@@ -400,12 +394,12 @@
           "name": "Mealplan ID"
         },
         "note_text": {
-          "description": "Meal note text for when planning without recipe.",
-          "name": "Note text"
+          "description": "[%key:component::mealie::services::set_mealplan::fields::note_text::description%]",
+          "name": "[%key:component::mealie::services::set_mealplan::fields::note_text::name%]"
         },
         "note_title": {
-          "description": "Meal note title for when planning without recipe.",
-          "name": "Meal note title"
+          "description": "[%key:component::mealie::services::set_mealplan::fields::note_title::description%]",
+          "name": "[%key:component::mealie::services::set_mealplan::fields::note_title::name%]"
         },
         "recipe_id": {
           "description": "The recipe ID or the slug of the recipe to set.",
