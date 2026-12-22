@@ -23,7 +23,6 @@ from homeassistant.const import ATTR_ENTITY_ID, CONF_DEVICE_ID, CONF_NAME, CONF_
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.network import is_internal_request
 from homeassistant.util import dt as dt_util
@@ -36,6 +35,7 @@ from .browse_media import (
 )
 from .connection import KodiConfigEntry, _error_text
 from .const import DOMAIN, EVENT_TURN_OFF, EVENT_TURN_ON
+from .entity import kodi_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -92,11 +92,11 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Kodi media player platform."""
-    name = config_entry.data[CONF_NAME]
+    name = config_entry.data[CONF_NAME] or config_entry.title
     if (uid := config_entry.unique_id) is None:
         uid = config_entry.entry_id
 
-    entity = KodiEntity(config_entry.runtime_data, name, uid, config_entry.title)
+    entity = KodiEntity(config_entry.runtime_data, name, uid)
     async_add_entities([entity], update_before_add=True)
 
 
@@ -157,14 +157,15 @@ class KodiEntity(MediaPlayerEntity):
         | MediaPlayerEntityFeature.VOLUME_STEP
     )
 
-    def __init__(self, manager, name, uid, title):
+    def __init__(self, manager, name, uid):
         """Initialize the Kodi entity."""
         self._manager = manager
         self._connection = manager.connection
         self._kodi = manager.kodi
         self._attr_unique_id = uid
-        self._title = title
+        self._name = name
         self._device_id = None
+        self._poll_failed = False
         self._state_generation = 0
         self._players = None
         self._properties = {}
@@ -175,21 +176,14 @@ class KodiEntity(MediaPlayerEntity):
         # Asks a running refresh to read Kodi once more
         self._refresh_requested = False
 
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, uid)},
-            manufacturer="Kodi",
-            name=name,
-        )
+        self._attr_device_info = kodi_device_info(manager.entry)
 
     @property
     def device_name(self) -> str:
         """Return the name of the device as the user sees it."""
-        if (device := self.device_entry) is not None and (
-            name := device.name_by_user or device.name
-        ):
-            return name
-        # A Kodi added by hand has no device name
-        return self._title
+        if (device := self.device_entry) is None:
+            return self._name
+        return device.name_by_user or self._name
 
     def _reset_state(self, players=None):
         self._state_generation += 1
@@ -265,7 +259,11 @@ class KodiEntity(MediaPlayerEntity):
     @override
     async def async_added_to_hass(self) -> None:
         """Subscribe to the notifications of Kodi."""
+        if self.device_entry:
+            self._device_id = self.device_entry.id
         if not self._connection.can_subscribe:
+            # The first poll ran before the entity had its device entry
+            self._async_update_device()
             return
 
         for notification, handler in (
@@ -291,18 +289,21 @@ class KodiEntity(MediaPlayerEntity):
     @callback
     def _async_connection_changed(self) -> None:
         """Refresh the state after a connect, reset it when Kodi is gone."""
-        if (sw_version := self._manager.version) is None:
+        if self._manager.version is None:
             self._reset_state()
             self.async_write_ha_state()
             return
 
-        if self.device_entry:
-            dr.async_get(self.hass).async_update_device(
-                self.device_entry.id, sw_version=sw_version
-            )
-            self._device_id = self.device_entry.id
-
+        self._async_update_device()
         self._async_request_refresh()
+
+    @callback
+    def _async_update_device(self) -> None:
+        """Store the Kodi version on the device."""
+        if self.device_entry and self._manager.version is not None:
+            dr.async_get(self.hass).async_update_device(
+                self.device_entry.id, sw_version=self._manager.version
+            )
 
     @callback
     def _async_request_refresh(self) -> None:
@@ -312,8 +313,9 @@ class KodiEntity(MediaPlayerEntity):
 
     @override
     async def async_will_remove_from_hass(self) -> None:
-        """Drop a refresh requested before the notifications were removed."""
+        """Drop a refresh requested or running when the entity is removed."""
         self._refresh_requested = False
+        self._state_generation += 1
 
     async def async_update(self) -> None:
         """Retrieve latest state."""
@@ -324,6 +326,8 @@ class KodiEntity(MediaPlayerEntity):
             try:
                 await self._async_update_state()
             except (TransportError, ProtocolError) as error:
+                if not self._connection.can_subscribe:
+                    self._poll_failed = True
                 # If Kodi is off, we expect calls to fail
                 log_function = (
                     _LOGGER.debug
@@ -345,10 +349,26 @@ class KodiEntity(MediaPlayerEntity):
         # The replies of a refresh that started before the reset are dropped.
         generation = self._state_generation
 
+        # Over HTTP Kodi could be updated during an outage
+        if not self._connection.can_subscribe and (
+            self._poll_failed or self._manager.version is None
+        ):
+            try:
+                await self._manager.async_read_version()
+            except TransportError, ProtocolError:
+                self._poll_failed = True
+                self._reset_state()
+                return
+            if generation != self._state_generation:
+                return
+            self._poll_failed = False
+            self._async_update_device()
+
         try:
             players = await self._kodi.get_players()
         except TransportError, ProtocolError:
             if not self._connection.can_subscribe:
+                self._poll_failed = True
                 self._reset_state()
                 return
             raise
