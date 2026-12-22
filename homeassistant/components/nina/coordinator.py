@@ -138,7 +138,10 @@ class NINADataUpdateCoordinator(
                 region_update.error
                 for region_update in updates.values()
                 if region_update.error is not None
-                and region_update.error.status_code != HTTPStatus.NOT_FOUND
+                and (
+                    getattr(region_update.error, "status_code", None)
+                    != HTTPStatus.NOT_FOUND
+                )
             ]
             if not successful_updates and fatal_errors:
                 raise UpdateFailed(
