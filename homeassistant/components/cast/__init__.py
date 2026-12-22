@@ -49,6 +49,7 @@ class CastRuntimeData:
     added_cast_devices: set[UUID] = field(default_factory=set)
     dynamic_groups: set[DynamicCastGroup] = field(default_factory=set)
     browser: CastBrowser | None = None
+    discovery_stop_task: asyncio.Task[None] | None = None
     multizone_manager: MultizoneManager | None = None
 
 

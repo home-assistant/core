@@ -2934,3 +2934,42 @@ async def test_unload_waits_for_slow_discovery_stop(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert browser.start_discovery.call_count == 2
+
+
+async def test_unload_waits_for_discovery_stop_on_shutdown(
+    hass: HomeAssistant, castbrowser_mock
+) -> None:
+    """Test unload waits for a discovery stop started by Home Assistant stop."""
+    await async_setup_cast(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+
+    stop_started = ThreadingEvent()
+    release_stop = ThreadingEvent()
+
+    def _blocking_stop_discovery() -> None:
+        stop_started.set()
+        release_stop.wait(5)
+
+    browser = castbrowser_mock.return_value
+    browser.stop_discovery.side_effect = _blocking_stop_discovery
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    assert await hass.async_add_executor_job(stop_started.wait, 5)
+
+    unload_task = hass.async_create_task(
+        hass.config_entries.async_unload(entry.entry_id)
+    )
+    await asyncio.sleep(0.1)
+    assert not unload_task.done()
+
+    release_stop.set()
+    assert await unload_task
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert browser.stop_discovery.call_count == 1
+
+    # Discovery is started again when the config entry is set up again
+    browser.stop_discovery.side_effect = None
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert browser.start_discovery.call_count == 2

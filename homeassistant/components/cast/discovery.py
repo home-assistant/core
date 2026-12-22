@@ -99,16 +99,31 @@ def setup_internal_discovery(
 async def async_stop_discovery(
     hass: HomeAssistant, config_entry: CastConfigEntry
 ) -> None:
-    """Stop internal discovery and release the lock so a later setup can start it."""
-    runtime_data = config_entry.runtime_data
-    if (browser := runtime_data.browser) is None:
-        # Discovery was not started by this config entry
-        return
+    """Stop internal discovery and release the lock so a later setup can start it.
 
-    runtime_data.browser = None
+    Home Assistant stop and config entry unload can both stop discovery, they
+    share a single stop so unload waits for one that is in progress.
+    """
+    runtime_data = config_entry.runtime_data
+    if runtime_data.discovery_stop_task is None:
+        if (browser := runtime_data.browser) is None:
+            # Discovery was not started by this config entry
+            return
+        runtime_data.discovery_stop_task = hass.async_create_task(
+            _async_stop_browser(hass, browser), "cast-stop-discovery"
+        )
+    await runtime_data.discovery_stop_task
+
+
+async def _async_stop_browser(
+    hass: HomeAssistant, browser: pychromecast.discovery.CastBrowser
+) -> None:
+    """Stop the pychromecast browser and release the internal discovery lock."""
     _LOGGER.debug("Stopping internal pychromecast discovery")
-    await hass.async_add_executor_job(browser.stop_discovery)
-    hass.data[INTERNAL_DISCOVERY_RUNNING_KEY].release()
+    try:
+        await hass.async_add_executor_job(browser.stop_discovery)
+    finally:
+        hass.data[INTERNAL_DISCOVERY_RUNNING_KEY].release()
 
 
 async def config_entry_updated(
