@@ -129,7 +129,7 @@ class GetConfigEntryDiagnosticsTool(Tool):
         payload = await _async_get_payload(
             hass,
             data,
-            _async_get_issues(hass, domain, info.issue_keys_to_redact),
+            _async_get_issues(hass, config_entry, info.issue_keys_to_redact),
             domain,
         )
         try:

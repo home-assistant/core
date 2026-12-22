@@ -15,7 +15,7 @@ from homeassistant.components.diagnostics import DOMAIN
 from homeassistant.components.diagnostics.llm import async_get_tools
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import llm
+from homeassistant.helpers import issue_registry as ir, llm
 from homeassistant.helpers.json import json_dumps
 from homeassistant.setup import async_setup_component
 
@@ -102,6 +102,15 @@ async def test_async_get_tools(
 
 
 @pytest.mark.usefixtures("enable_custom_integrations")
+@pytest.mark.parametrize(
+    "ignore_missing_translations",
+    [
+        [
+            "component.fake_integration.issues.test_issue.title",
+            "component.fake_integration.issues.test_issue.description",
+        ]
+    ],
+)
 async def test_get_diagnostics(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
@@ -109,6 +118,15 @@ async def test_get_diagnostics(
     config_entry: MockConfigEntry,
 ) -> None:
     """Test the tool returns the diagnostics that the user can download."""
+    ir.async_create_issue(
+        hass,
+        config_entry.domain,
+        "entry_issue",
+        config_entry_id=config_entry.entry_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="test_issue",
+    )
     result = await _call(hass, llm_context, {"entry_id": config_entry.entry_id})
 
     assert result["diagnostics"]["data"] == {
