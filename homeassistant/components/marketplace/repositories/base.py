@@ -2,7 +2,7 @@
 
 import asyncio
 from asyncio import Lock, sleep
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime
@@ -180,9 +180,6 @@ query ($owner: String!, $name: String!, $ref: String!, $cursor: String) {
 
 # Compared with a branch, a commit the branch holds is behind it or the same
 CONTAINED_STATUSES = ("behind", "identical")
-
-# The most branches GitHub lists in one response
-BRANCHES_PER_PAGE = 100
 
 
 def branch_holds(comparison: dict[str, Any] | None) -> bool:
@@ -407,8 +404,6 @@ class RepositoryData:
     releases: bool = False
     selected_tag: str | None = None
     show_beta: bool = False
-    # Stored before selections were checked, it is not used until checked
-    unchecked_selected_tag: str | None = None
     stargazers_count: int = 0
     topics: list[str] = field(default_factory=list)
 
@@ -597,8 +592,6 @@ class Repository:
         self.logger = LOGGER
         # Two installs of one repository would write over each other's files
         self._install_lock = Lock()
-        # A failed version pick restores what it found, so picks run one by one
-        self.version_lock = Lock()
         # What the files downloaded one by one may still add up to
         self._download_budget = MAX_DOWNLOAD_SIZE
         self._replace_built_in_confirmed = False
@@ -1395,7 +1388,6 @@ class Repository:
     def _end_install(self) -> None:
         """Forget the version picked for the install and end its progress."""
         self.data.selected_tag = None
-        self.data.unchecked_selected_tag = None
         self.force_branch = False
         # Clear it first, the panel asks for the page right after it hears of the end
         self._clear_readme_cache()
@@ -2327,12 +2319,7 @@ class Repository:
         if self.installing:
             raise RepositoryBusyError(self.data.full_name)
 
-        # The install forgets the selections, a failed pick must not put them back
-        async with (
-            self._install_lock,
-            self.version_lock,
-            self.marketplace.filesystem_lock,
-        ):
+        async with self._install_lock, self.marketplace.filesystem_lock:
             self._replace_built_in_confirmed = confirm_replace_built_in
             try:
                 await self._async_install_repository(ref)
@@ -2464,51 +2451,25 @@ class Repository:
         return None
 
     async def _async_rest_branch_commit(self, ref: str) -> str | None:
-        """Return the full SHA of the commit when a branch of the repository holds it.
+        """Return the full SHA of the commit when the default branch holds it.
 
-        None when no branch holds it. A branch or tag named like a commit is
-        compared as that ref, the SHA returned is the commit it points at.
+        None when it does not. Comparing with every branch would use up the
+        anonymous requests, a commit only another branch holds needs a GitHub
+        account. A branch or tag named like a commit is compared as that ref,
+        the SHA returned is the commit it points at.
         """
-        async for branch in self._async_iter_branches():
-            # Only the status is needed, not the commits compared
-            comparison = await self._async_github_get(
-                f"/repos/{self.data.full_name}/compare/{branch}...{ref}",
-                params={"per_page": 1},
-            )
-            # GitHub has no comparison when the histories are unrelated, like
-            # with an orphan branch for a website. Unrelated to the default
-            # branch, the commit does not exist or is not worth comparing on.
-            if comparison is None:
-                if branch == self.data.default_branch:
-                    return None
-                continue
-            # The branch holds the commit, it is where the histories meet
-            if branch_holds(comparison):
-                commit: str = comparison["merge_base_commit"]["sha"]
-                return commit
-        return None
-
-    async def _async_iter_branches(self) -> AsyncIterator[str]:
-        """Yield the default branch, it holds most commits, then the others.
-
-        The others are listed only when they are asked for.
-        """
-        if default_branch := self.data.default_branch:
-            yield default_branch
-
-        page = 1
-        while True:
-            response = await self.marketplace.async_github_api_method(
-                method=self.marketplace.githubapi.generic,
-                endpoint=f"/repos/{self.data.full_name}/branches",
-                params={"per_page": BRANCHES_PER_PAGE, "page": page},
-            )
-            for branch in response.data:
-                if branch["name"] != default_branch:
-                    yield branch["name"]
-            if len(response.data) < BRANCHES_PER_PAGE:
-                return
-            page += 1
+        if (default_branch := self.data.default_branch) is None:
+            return None
+        # Only the status is needed, not the commits compared
+        comparison = await self._async_github_get(
+            f"/repos/{self.data.full_name}/compare/{default_branch}...{ref}",
+            params={"per_page": 1},
+        )
+        # The branch holds the commit, it is where the histories meet
+        if comparison is None or not branch_holds(comparison):
+            return None
+        commit: str = comparison["merge_base_commit"]["sha"]
+        return commit
 
     async def _async_github_get(
         self, endpoint: str, params: dict[str, Any] | None = None
@@ -2526,39 +2487,6 @@ class Repository:
             raise
         return response.data
 
-    async def _async_drop_selected_tag_not_in_repository(
-        self, selected_tag: str
-    ) -> None:
-        """Forget a selected version that is not part of the repository.
-
-        Checked when it was picked, a commit can have left every branch since.
-        The install then goes on with the version it would pick without a
-        selection. That version needs no check, so a check GitHub fails does
-        not fail the install either.
-        """
-        try:
-            # A version on offer, also one released while installing, installs it
-            self.data.selected_tag = await self.async_ensure_repository_version(
-                selected_tag
-            )
-        except VersionNotInRepositoryError:
-            self.logger.warning(
-                "%s Selected version %s is not a branch, tag or commit of the "
-                "repository, installing without it",
-                self.string,
-                selected_tag,
-            )
-            self.data.selected_tag = None
-        except MarketplaceError as exception:
-            self.logger.warning(
-                "%s Selected version %s could not be checked, installing without "
-                "it: %s",
-                self.string,
-                selected_tag,
-                exception,
-            )
-            self.data.selected_tag = None
-
     async def _async_install_repository(self, ref: str | None) -> None:
         """Install a repository, one install at a time."""
         if ref:
@@ -2566,13 +2494,17 @@ class Repository:
             # The install forgets the stored selection, the refresh before
             # writing would read it
             self.data.selected_tag = None
-        elif (selected_tag := self.data.selected_tag) is not None:
-            # By version the newest one is installed, the refresh before writing
-            # must not read the selection either
-            if self.display_version_or_commit == "version":
-                self.data.selected_tag = None
-            else:
-                await self._async_drop_selected_tag_not_in_repository(selected_tag)
+        elif (selected_tag := self.data.selected_tag) is not None and (
+            # By version the newest one is installed, by commit the default
+            # branch or a tag on offer. Another selection is not checked, a
+            # release the refresh before writing finds would install it.
+            self.display_version_or_commit == "version"
+            or (
+                selected_tag != self.data.default_branch
+                and selected_tag not in self.data.published_tags
+            )
+        ):
+            self.data.selected_tag = None
 
         if (catalog_version := self._catalog_version(ref)) is not None:
             try:

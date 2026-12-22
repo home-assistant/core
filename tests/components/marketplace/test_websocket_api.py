@@ -434,7 +434,6 @@ async def test_commands_refuse_a_version_not_upstream(
     """Test a version only a fork holds, or nothing holds, is not used."""
     repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
     repository.data.selected_tag = "1.0.0"
-    repository.data.unchecked_selected_tag = COMMIT_ON_FEATURE
     client = await hass_ws_client(hass)
     aioclient_mock.mock_calls.clear()
 
@@ -448,7 +447,6 @@ async def test_commands_refuse_a_version_not_upstream(
     assert response["error"]["translation_key"] == "version_not_in_repository"
     assert content_requests(aioclient_mock) == []
     assert repository.data.selected_tag == "1.0.0"
-    assert repository.data.unchecked_selected_tag == COMMIT_ON_FEATURE
     assert not repository.data.installed
 
 
@@ -599,36 +597,13 @@ async def test_repository_version_refresh_failure(
     error: MarketplaceError,
     code: str,
 ) -> None:
-    """Test a version that could not be refreshed leaves the selections as they were."""
+    """Test a version that could not be refreshed leaves the selection as it was."""
     repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
-    # Installed, the check sees its selections
-    repository.data.installed = True
     repository.data.published_tags = ["1.5.0"]
     repository.data.selected_tag = "1.0.0"
-    repository.data.unchecked_selected_tag = COMMIT_ON_FEATURE
-    marketplace.async_schedule_unchecked_selected_tags_check()
-
-    waiting: list[str | None] = []
-    stored: list[tuple[str | None, str | None]] = []
-
-    # The check of the waiting selection must not take the place of this pick.
-    # Finding none left, it stops meanwhile.
-    async def update_repository(*, force: bool = False) -> None:
-        waiting.append(repository.data.unchecked_selected_tag)
-        await marketplace.async_check_unchecked_selected_tags()
-        assert marketplace._stop_checking_selected_tags is None
-        raise error
-
-    async def async_write(force: bool = False) -> None:
-        stored.append(
-            (repository.data.selected_tag, repository.data.unchecked_selected_tag)
-        )
 
     client = await hass_ws_client(hass)
-    with (
-        patch.object(repository, "update_repository", update_repository),
-        patch.object(marketplace.data, "async_write", async_write),
-    ):
+    with patch.object(repository, "update_repository", side_effect=error):
         await client.send_json_auto_id(
             {
                 "type": "marketplace/repository/version",
@@ -639,209 +614,7 @@ async def test_repository_version_refresh_failure(
         response = await client.receive_json()
 
     assert response["error"]["code"] == code
-    assert waiting == [None]
-    # A save meanwhile may have stored the pick, the selections are stored again
-    assert stored == [("1.0.0", COMMIT_ON_FEATURE)]
     assert repository.data.selected_tag == "1.0.0"
-    assert repository.data.unchecked_selected_tag == COMMIT_ON_FEATURE
-    # Put back, it is checked again
-    assert marketplace._stop_checking_selected_tags in marketplace.recurring_tasks
-
-
-async def test_repository_version_picks_run_one_by_one(
-    hass: HomeAssistant,
-    marketplace: MarketplaceManager,
-    hass_ws_client: WebSocketGenerator,
-) -> None:
-    """Test a failed version pick does not put back what a later pick replaced."""
-    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
-    repository.data.published_tags = ["1.5.0", "2.0.0"]
-    repository.data.selected_tag = "1.0.0"
-    repository.data.unchecked_selected_tag = COMMIT_ON_FEATURE
-
-    refreshing: list[str | None] = []
-    first_refreshing = asyncio.Event()
-    release_first = asyncio.Event()
-
-    async def update_repository(*, force: bool = False) -> None:
-        refreshing.append(repository.data.selected_tag)
-        if len(refreshing) == 1:
-            first_refreshing.set()
-            await release_first.wait()
-            raise MarketplaceError("Nope")
-
-    client = await hass_ws_client(hass)
-    with patch.object(repository, "update_repository", update_repository):
-        await client.send_json_auto_id(
-            {
-                "type": "marketplace/repository/version",
-                "repository": REPOSITORY_INTEGRATION_ID,
-                "version": "1.5.0",
-            }
-        )
-        await first_refreshing.wait()
-        await client.send_json_auto_id(
-            {
-                "type": "marketplace/repository/version",
-                "repository": REPOSITORY_INTEGRATION_ID,
-                "version": "2.0.0",
-            }
-        )
-        # Answered after the second pick was handed over
-        await client.send_json_auto_id({"type": "ping"})
-        assert (await client.receive_json())["type"] == "pong"
-        await hass.async_block_till_done()
-        # The second pick waits for the refresh of the first
-        assert refreshing == ["1.5.0"]
-
-        release_first.set()
-        first = await client.receive_json()
-        second = await client.receive_json()
-
-    assert first["error"]["code"] == "error"
-    assert second["success"]
-    assert refreshing == ["1.5.0", "2.0.0"]
-    assert repository.data.selected_tag == "2.0.0"
-    assert repository.data.unchecked_selected_tag is None
-
-
-async def test_repository_version_saved_before_the_next_pick(
-    hass: HomeAssistant,
-    marketplace: MarketplaceManager,
-    hass_ws_client: WebSocketGenerator,
-) -> None:
-    """Test a pick waiting for the lock is not stored with the one before it."""
-    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
-    repository.data.published_tags = ["1.5.0", "2.0.0"]
-
-    writing = asyncio.Event()
-    release_write = asyncio.Event()
-    stored: list[str | None] = []
-
-    async def update_repository(*, force: bool = False) -> None:
-        if repository.data.selected_tag == "2.0.0":
-            raise MarketplaceError("Nope")
-
-    async def async_write(force: bool = False) -> None:
-        writing.set()
-        await release_write.wait()
-        stored.append(repository.data.selected_tag)
-
-    client = await hass_ws_client(hass)
-    with (
-        patch.object(repository, "update_repository", update_repository),
-        patch.object(marketplace.data, "async_write", async_write),
-    ):
-        await client.send_json_auto_id(
-            {
-                "type": "marketplace/repository/version",
-                "repository": REPOSITORY_INTEGRATION_ID,
-                "version": "1.5.0",
-            }
-        )
-        await writing.wait()
-        await client.send_json_auto_id(
-            {
-                "type": "marketplace/repository/version",
-                "repository": REPOSITORY_INTEGRATION_ID,
-                "version": "2.0.0",
-            }
-        )
-        # Answered after the second pick was handed over
-        await client.send_json_auto_id({"type": "ping"})
-        assert (await client.receive_json())["type"] == "pong"
-        for _ in range(10):
-            await asyncio.sleep(0)
-
-        release_write.set()
-        first = await client.receive_json()
-        second = await client.receive_json()
-
-    assert first["success"]
-    assert second["error"]["code"] == "error"
-    # Stored by the first pick, then again by the rollback of the second
-    assert stored == ["1.5.0", "1.5.0"]
-    assert repository.data.selected_tag == "1.5.0"
-
-
-async def test_repository_version_refused_while_installing(
-    hass: HomeAssistant,
-    marketplace: MarketplaceManager,
-    hass_ws_client: WebSocketGenerator,
-) -> None:
-    """Test a version is not picked while the repository is being installed."""
-    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
-    repository.data.published_tags = ["1.5.0"]
-    repository.data.selected_tag = "1.0.0"
-
-    client = await hass_ws_client(hass)
-    async with repository._install_lock:
-        await client.send_json_auto_id(
-            {
-                "type": "marketplace/repository/version",
-                "repository": REPOSITORY_INTEGRATION_ID,
-                "version": "1.5.0",
-            }
-        )
-        response = await client.receive_json()
-
-    assert response["error"]["code"] == "repository_busy"
-    assert repository.data.selected_tag == "1.0.0"
-
-
-async def test_install_waits_for_a_version_pick(
-    hass: HomeAssistant,
-    marketplace: MarketplaceManager,
-    hass_ws_client: WebSocketGenerator,
-) -> None:
-    """Test a failed pick does not put back the selections an install forgot."""
-    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
-    repository.data.published_tags = ["1.5.0"]
-    repository.data.selected_tag = "1.0.0"
-    repository.data.unchecked_selected_tag = COMMIT_ON_FEATURE
-
-    refreshing = asyncio.Event()
-    release_refresh = asyncio.Event()
-    installed: list[str | None] = []
-
-    async def update_repository(*, force: bool = False) -> None:
-        refreshing.set()
-        await release_refresh.wait()
-        raise MarketplaceError("Nope")
-
-    async def install_repository(ref: str | None) -> None:
-        installed.append(repository.data.selected_tag)
-        repository._end_install()
-
-    client = await hass_ws_client(hass)
-    with (
-        patch.object(repository, "update_repository", update_repository),
-        patch.object(repository, "_async_install_repository", install_repository),
-    ):
-        await client.send_json_auto_id(
-            {
-                "type": "marketplace/repository/version",
-                "repository": REPOSITORY_INTEGRATION_ID,
-                "version": "1.5.0",
-            }
-        )
-        await refreshing.wait()
-        install = asyncio.create_task(repository.async_install_repository())
-        for _ in range(10):
-            await asyncio.sleep(0)
-        # The install waits for the refresh of the pick
-        assert not install.done()
-        assert installed == []
-
-        release_refresh.set()
-        response = await client.receive_json()
-        await install
-
-    assert response["error"]["code"] == "error"
-    # The install ran after the pick put back what it found
-    assert installed == ["1.0.0"]
-    assert repository.data.selected_tag is None
-    assert repository.data.unchecked_selected_tag is None
 
 
 async def test_repositories_list(
@@ -1312,7 +1085,8 @@ async def test_repository_version(
     assert repository.data.selected_tag == "1.5.0"
 
 
-@pytest.mark.parametrize("github_token", [TOKEN, None], ids=["github", "anonymous"])
+# Without an account only the default branch is compared, see the repository tests
+@pytest.mark.parametrize("github_token", [TOKEN], ids=["github"])
 @pytest.mark.parametrize(
     "version",
     [
@@ -1329,7 +1103,6 @@ async def test_repository_version_on_another_branch(
 ) -> None:
     """Test pinning a commit that only a branch other than the default holds."""
     repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
-    repository.data.unchecked_selected_tag = "refs/pull/1/head"
 
     client = await hass_ws_client(hass)
     with patch.object(repository, "update_repository"):
@@ -1344,8 +1117,6 @@ async def test_repository_version_on_another_branch(
 
     assert response["success"]
     assert repository.data.selected_tag == COMMIT_ON_FEATURE
-    # Picked again, the selection waiting for its check is not wanted anymore
-    assert repository.data.unchecked_selected_tag is None
 
 
 async def test_repository_version_check_failure(
@@ -1357,7 +1128,6 @@ async def test_repository_version_check_failure(
     """Test a version is not pinned when GitHub can not check it."""
     repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
     repository.data.selected_tag = "1.0.0"
-    repository.data.unchecked_selected_tag = COMMIT_ON_FEATURE
     url = "https://api.github.com/graphql"
     response_mocker.add(
         url,
@@ -1381,7 +1151,6 @@ async def test_repository_version_check_failure(
     assert not response["success"]
     assert response["error"]["translation_key"] == "github_failed"
     assert repository.data.selected_tag == "1.0.0"
-    assert repository.data.unchecked_selected_tag == COMMIT_ON_FEATURE
 
 
 @pytest.mark.parametrize("github_token", [None])
@@ -1394,7 +1163,6 @@ async def test_repository_version_check_rate_limited(
     """Test running out of anonymous requests while checking a version pins nothing."""
     repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
     repository.data.selected_tag = "1.0.0"
-    repository.data.unchecked_selected_tag = COMMIT_ON_FEATURE
     url = f"https://api.github.com/repos/{REPOSITORY_INTEGRATION}/git/ref/tags/2.0.0"
     response_mocker.add(
         url,
@@ -1414,7 +1182,6 @@ async def test_repository_version_check_rate_limited(
     assert not response["success"]
     assert response["error"]["code"] == "github_rate_limited"
     assert repository.data.selected_tag == "1.0.0"
-    assert repository.data.unchecked_selected_tag == COMMIT_ON_FEATURE
     assert not marketplace.system.disabled
 
 

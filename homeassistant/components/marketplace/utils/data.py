@@ -72,7 +72,6 @@ EXPORTED_INSTALLED_REPOSITORY_DATA: tuple[tuple[str, Any], ...] = (
     ("releases", False),
     ("selected_tag", None),
     ("show_beta", False),
-    ("unchecked_selected_tag", None),
 )
 
 
@@ -432,9 +431,6 @@ class MarketplaceData:
             "default_branch", repository.data.default_branch
         )
         repository.data.selected_tag = repository_data.get("selected_tag")
-        repository.data.unchecked_selected_tag = repository_data.get(
-            "unchecked_selected_tag"
-        )
         repository.data.show_beta = repository_data.get("show_beta", False)
         repository.data.last_version = repository_data.get("last_version")
         repository.data.prerelease = repository_data.get("prerelease")

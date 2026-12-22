@@ -8,26 +8,6 @@
     ),
     tuple(
       'get',
-      'https://api.github.com/repos/hacs-test-org/integration-basic/branches?per_page=100&page=1',
-      None,
-    ),
-    tuple(
-      'get',
-      'https://api.github.com/repos/hacs-test-org/integration-basic/compare/deadbee...3333333333333333333333333333333333333333?per_page=1',
-      None,
-    ),
-    tuple(
-      'get',
-      'https://api.github.com/repos/hacs-test-org/integration-basic/compare/docs...3333333333333333333333333333333333333333?per_page=1',
-      None,
-    ),
-    tuple(
-      'get',
-      'https://api.github.com/repos/hacs-test-org/integration-basic/compare/feature...3333333333333333333333333333333333333333?per_page=1',
-      None,
-    ),
-    tuple(
-      'get',
       'https://api.github.com/repos/hacs-test-org/integration-basic/branches/3333333333333333333333333333333333333333',
       None,
     ),
@@ -231,26 +211,6 @@
     ),
     tuple(
       'get',
-      'https://api.github.com/repos/hacs-test-org/integration-basic/branches?per_page=100&page=1',
-      None,
-    ),
-    tuple(
-      'get',
-      'https://api.github.com/repos/hacs-test-org/integration-basic/compare/deadbee...3333333?per_page=1',
-      None,
-    ),
-    tuple(
-      'get',
-      'https://api.github.com/repos/hacs-test-org/integration-basic/compare/docs...3333333?per_page=1',
-      None,
-    ),
-    tuple(
-      'get',
-      'https://api.github.com/repos/hacs-test-org/integration-basic/compare/feature...3333333?per_page=1',
-      None,
-    ),
-    tuple(
-      'get',
       'https://api.github.com/repos/hacs-test-org/integration-basic/branches/3333333',
       None,
     ),
@@ -343,69 +303,6 @@
     ),
   ])
 # ---
-# name: test_ensure_repository_version_upstream[commit_on_branch-anonymous]
-  list([
-    tuple(
-      'get',
-      'https://api.github.com/repos/hacs-test-org/integration-basic/compare/main...2222222222222222222222222222222222222222?per_page=1',
-      None,
-    ),
-    tuple(
-      'get',
-      'https://api.github.com/repos/hacs-test-org/integration-basic/branches?per_page=100&page=1',
-      None,
-    ),
-    tuple(
-      'get',
-      'https://api.github.com/repos/hacs-test-org/integration-basic/compare/deadbee...2222222222222222222222222222222222222222?per_page=1',
-      None,
-    ),
-    tuple(
-      'get',
-      'https://api.github.com/repos/hacs-test-org/integration-basic/compare/docs...2222222222222222222222222222222222222222?per_page=1',
-      None,
-    ),
-    tuple(
-      'get',
-      'https://api.github.com/repos/hacs-test-org/integration-basic/compare/feature...2222222222222222222222222222222222222222?per_page=1',
-      None,
-    ),
-  ])
-# ---
-# name: test_ensure_repository_version_upstream[commit_on_branch-github]
-  list([
-    tuple(
-      'post',
-      'https://api.github.com/graphql',
-      dict({
-        'branch': 'refs/heads/2222222222222222222222222222222222222222',
-        'name': 'integration-basic',
-        'owner': 'hacs-test-org',
-        'ref': '2222222222222222222222222222222222222222',
-        'tag': 'refs/tags/2222222222222222222222222222222222222222',
-      }),
-    ),
-    tuple(
-      'post',
-      'https://api.github.com/graphql',
-      dict({
-        'name': 'integration-basic',
-        'owner': 'hacs-test-org',
-        'ref': '2222222222222222222222222222222222222222',
-      }),
-    ),
-    tuple(
-      'post',
-      'https://api.github.com/graphql',
-      dict({
-        'cursor': None,
-        'name': 'integration-basic',
-        'owner': 'hacs-test-org',
-        'ref': '2222222222222222222222222222222222222222',
-      }),
-    ),
-  ])
-# ---
 # name: test_ensure_repository_version_upstream[commit_on_default_branch-anonymous]
   list([
     tuple(
@@ -445,69 +342,6 @@
 # ---
 # name: test_ensure_repository_version_upstream[default_branch-github]
   list([
-  ])
-# ---
-# name: test_ensure_repository_version_upstream[short_commit_on_branch-anonymous]
-  list([
-    tuple(
-      'get',
-      'https://api.github.com/repos/hacs-test-org/integration-basic/compare/main...2222222?per_page=1',
-      None,
-    ),
-    tuple(
-      'get',
-      'https://api.github.com/repos/hacs-test-org/integration-basic/branches?per_page=100&page=1',
-      None,
-    ),
-    tuple(
-      'get',
-      'https://api.github.com/repos/hacs-test-org/integration-basic/compare/deadbee...2222222?per_page=1',
-      None,
-    ),
-    tuple(
-      'get',
-      'https://api.github.com/repos/hacs-test-org/integration-basic/compare/docs...2222222?per_page=1',
-      None,
-    ),
-    tuple(
-      'get',
-      'https://api.github.com/repos/hacs-test-org/integration-basic/compare/feature...2222222?per_page=1',
-      None,
-    ),
-  ])
-# ---
-# name: test_ensure_repository_version_upstream[short_commit_on_branch-github]
-  list([
-    tuple(
-      'post',
-      'https://api.github.com/graphql',
-      dict({
-        'branch': 'refs/heads/2222222',
-        'name': 'integration-basic',
-        'owner': 'hacs-test-org',
-        'ref': '2222222',
-        'tag': 'refs/tags/2222222',
-      }),
-    ),
-    tuple(
-      'post',
-      'https://api.github.com/graphql',
-      dict({
-        'name': 'integration-basic',
-        'owner': 'hacs-test-org',
-        'ref': '2222222222222222222222222222222222222222',
-      }),
-    ),
-    tuple(
-      'post',
-      'https://api.github.com/graphql',
-      dict({
-        'cursor': None,
-        'name': 'integration-basic',
-        'owner': 'hacs-test-org',
-        'ref': '2222222222222222222222222222222222222222',
-      }),
-    ),
   ])
 # ---
 # name: test_ensure_repository_version_upstream[short_commit_on_default_branch-anonymous]
@@ -601,26 +435,6 @@
     tuple(
       'get',
       'https://api.github.com/repos/hacs-test-org/integration-basic/compare/main...20230101?per_page=1',
-      None,
-    ),
-    tuple(
-      'get',
-      'https://api.github.com/repos/hacs-test-org/integration-basic/branches?per_page=100&page=1',
-      None,
-    ),
-    tuple(
-      'get',
-      'https://api.github.com/repos/hacs-test-org/integration-basic/compare/deadbee...20230101?per_page=1',
-      None,
-    ),
-    tuple(
-      'get',
-      'https://api.github.com/repos/hacs-test-org/integration-basic/compare/docs...20230101?per_page=1',
-      None,
-    ),
-    tuple(
-      'get',
-      'https://api.github.com/repos/hacs-test-org/integration-basic/compare/feature...20230101?per_page=1',
       None,
     ),
     tuple(

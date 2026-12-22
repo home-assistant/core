@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 import sys
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, PropertyMock, call, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 import zipfile
 
 from aiogithubapi import GitHubAuthenticationException, GitHubReleaseAssetModel
@@ -4780,10 +4780,6 @@ def _requests_made(
         pytest.param(
             COMMIT_ON_MAIN[:7], COMMIT_ON_MAIN, id="short_commit_on_default_branch"
         ),
-        pytest.param(COMMIT_ON_FEATURE, COMMIT_ON_FEATURE, id="commit_on_branch"),
-        pytest.param(
-            COMMIT_ON_FEATURE[:7], COMMIT_ON_FEATURE, id="short_commit_on_branch"
-        ),
     ],
 )
 async def test_ensure_repository_version_upstream(
@@ -4801,6 +4797,51 @@ async def test_ensure_repository_version_upstream(
     assert await repository.async_ensure_repository_version(version) == resolved
 
     assert _requests_made(aioclient_mock) == snapshot
+
+
+COMMITS_ON_ANOTHER_BRANCH = [
+    pytest.param(COMMIT_ON_FEATURE, id="commit"),
+    pytest.param(COMMIT_ON_FEATURE[:7], id="short_commit"),
+]
+
+
+@pytest.mark.parametrize("github_token", [TOKEN])
+@pytest.mark.parametrize("version", COMMITS_ON_ANOTHER_BRANCH)
+async def test_ensure_repository_version_commit_on_another_branch(
+    marketplace: MarketplaceManager, version: str
+) -> None:
+    """Test a commit only another branch holds is accepted with a GitHub account."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.default_branch = "main"
+
+    assert (
+        await repository.async_ensure_repository_version(version) == COMMIT_ON_FEATURE
+    )
+
+
+@pytest.mark.parametrize("github_token", [None])
+@pytest.mark.parametrize("version", COMMITS_ON_ANOTHER_BRANCH)
+async def test_ensure_repository_version_commit_on_another_branch_anonymous(
+    marketplace: MarketplaceManager,
+    aioclient_mock: AiohttpClientMocker,
+    version: str,
+) -> None:
+    """Test without an account only the default branch is compared with a commit.
+
+    Comparing with every branch would use up the anonymous requests.
+    """
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.default_branch = "main"
+    aioclient_mock.mock_calls.clear()
+
+    with pytest.raises(VersionNotInRepositoryError):
+        await repository.async_ensure_repository_version(version)
+
+    assert not [
+        url
+        for _, url, _, _ in aioclient_mock.mock_calls
+        if url.path.endswith("/branches")
+    ]
 
 
 @pytest.mark.parametrize("github_token", [TOKEN, None], ids=["github", "anonymous"])
@@ -4953,31 +4994,6 @@ async def test_ensure_repository_version_graphql_pages(
 
 
 @pytest.mark.parametrize("github_token", [None])
-async def test_ensure_repository_version_rest_pages(
-    marketplace: MarketplaceManager,
-    response_mocker: MarketplaceResponses,
-) -> None:
-    """Test the branches are listed page by page until one holds the commit."""
-    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
-    repository.data.default_branch = "main"
-    api = f"https://api.github.com/repos/{REPOSITORY_INTEGRATION}"
-    others = [f"other-{index}" for index in range(99)]
-    for page, names in ((1, ["main", *others]), (2, ["feature"])):
-        url = f"{api}/branches?per_page=100&page={page}"
-        response_mocker.add(
-            url, mocked_response(url, json_content=[{"name": name} for name in names])
-        )
-    for name in others:
-        url = f"{api}/compare/{name}...{COMMIT_ON_FEATURE}?per_page=1"
-        response_mocker.add(url, mocked_response(url, json_content={"status": "ahead"}))
-
-    assert (
-        await repository.async_ensure_repository_version(COMMIT_ON_FEATURE)
-        == COMMIT_ON_FEATURE
-    )
-
-
-@pytest.mark.parametrize("github_token", [None])
 @pytest.mark.parametrize(
     ("status", "content", "error"),
     [
@@ -5019,63 +5035,44 @@ async def test_ensure_repository_version_check_fails(
 
 
 @pytest.mark.parametrize(
-    ("releases", "stored_tag", "installed", "warnings", "checked"),
+    ("releases", "stored_tag", "installed"),
     [
+        # By commit the default branch or a tag on offer is installed as selected
+        pytest.param(False, "main", ("github", "main"), id="by_commit_default_branch"),
+        pytest.param(False, "2.0.0", ("github", "2.0.0"), id="by_commit_tag"),
+        # Any other selection is forgotten, the catalog version is installed
         pytest.param(
-            False,
-            COMMIT_ON_FEATURE,
-            ("github", COMMIT_ON_FEATURE),
-            0,
-            True,
-            id="by_commit_upstream",
+            False, COMMIT_ON_FEATURE, ("catalog", "1.0.0"), id="by_commit_upstream"
         ),
-        # With a version on offer it would be installed, kept by its full SHA
-        pytest.param(
-            False,
-            COMMIT_ON_FEATURE[:7],
-            ("github", COMMIT_ON_FEATURE),
-            0,
-            True,
-            id="by_short_commit_upstream",
-        ),
-        # Without the selection the catalog version is installed
-        pytest.param(
-            False, COMMIT_ON_FORK, ("catalog", "1.0.0"), 1, True, id="by_commit_fork"
-        ),
+        pytest.param(False, COMMIT_ON_FORK, ("catalog", "1.0.0"), id="by_commit_fork"),
         # Its dot segments would collapse into the URLs of another repository
         pytest.param(
             False,
             "x/../../../../other/repo/branches/main",
             ("catalog", "1.0.0"),
-            1,
-            False,
             id="by_commit_path",
         ),
-        # By version the newest one is installed, the selection needs no check
-        pytest.param(
-            True, COMMIT_ON_FORK, ("catalog", "1.0.0"), 0, False, id="by_version_fork"
-        ),
+        # By version the newest one is installed
+        pytest.param(True, COMMIT_ON_FORK, ("catalog", "1.0.0"), id="by_version_fork"),
     ],
 )
-async def test_install_checks_the_stored_selected_tag(
+async def test_install_forgets_a_stored_selected_tag_it_would_not_install(
     marketplace: MarketplaceManager,
     aioclient_mock: AiohttpClientMocker,
-    caplog: pytest.LogCaptureFixture,
     releases: bool,
     stored_tag: str,
     installed: tuple[str, str | None],
-    warnings: int,
-    checked: bool,
 ) -> None:
-    """Test an install without a version only keeps a stored version upstream holds."""
+    """Test an install without a version keeps no stored version it does not check."""
     repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
     repository.data.default_branch = "main"
     repository.data.releases = releases
+    repository.data.published_tags = ["2.0.0"]
     repository.data.selected_tag = stored_tag
     aioclient_mock.mock_calls.clear()
     installs: list[tuple[str, str | None]] = []
 
-    # The stored version the install kept, by commit it installs the branch
+    # The stored version the install kept
     async def install_via_github(*, version: str | None) -> None:
         installs.append(("github", repository.data.selected_tag))
 
@@ -5093,17 +5090,8 @@ async def test_install_checks_the_stored_selected_tag(
         await repository.async_install_repository()
 
     assert installs == [installed]
-    assert bool(_requests_made(aioclient_mock)) is checked
-    assert (
-        len(
-            [
-                record
-                for record in caplog.records
-                if f"Selected version {stored_tag}" in record.getMessage()
-            ]
-        )
-        == warnings
-    )
+    # Nothing is asked of GitHub, a rate limit can not fail the install
+    assert _requests_made(aioclient_mock) == []
 
 
 async def test_install_by_version_refreshes_without_the_stored_selected_tag(
@@ -5129,278 +5117,6 @@ async def test_install_by_version_refreshes_without_the_stored_selected_tag(
         await repository.async_install_repository()
 
     assert refreshed == [None]
-
-
-@pytest.mark.parametrize("github_token", [TOKEN, None], ids=["github", "anonymous"])
-@pytest.mark.parametrize(
-    ("stored_tag", "kept"),
-    [
-        pytest.param(COMMIT_ON_FEATURE[:7], COMMIT_ON_FEATURE, id="upstream"),
-        pytest.param(COMMIT_ON_FORK, None, id="fork"),
-    ],
-)
-async def test_install_by_commit_without_a_version_on_offer_checks_the_selection(
-    marketplace: MarketplaceManager, stored_tag: str, kept: str | None
-) -> None:
-    """Test a stored commit is checked even when no version on offer installs it."""
-    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
-    repository.data.default_branch = "main"
-    repository.data.releases = False
-    repository.data.last_version = None
-    repository.data.selected_tag = stored_tag
-    stored: list[str | None] = []
-
-    # A release found by the refresh before writing would install the selection
-    async def install_via_github(*, version: str | None) -> None:
-        stored.append(repository.data.selected_tag)
-
-    with (
-        patch.object(marketplace.repositories, "is_default", return_value=False),
-        patch.object(repository, "_ensure_install_capabilities", AsyncMock()),
-        patch.object(repository, "_async_install_via_github_api", install_via_github),
-    ):
-        await repository.async_install_repository()
-
-    assert stored == [kept]
-
-
-@pytest.mark.parametrize("github_token", [TOKEN, None], ids=["github", "anonymous"])
-@pytest.mark.parametrize(
-    ("unchecked", "selected", "warned"),
-    [
-        pytest.param("main", "main", False, id="default_branch"),
-        pytest.param(
-            COMMIT_ON_FEATURE[:7], COMMIT_ON_FEATURE, False, id="upstream_commit"
-        ),
-        pytest.param(COMMIT_ON_FORK, None, True, id="fork_commit"),
-        pytest.param("refs/pull/1/head", None, True, id="pull_request"),
-    ],
-)
-async def test_check_unchecked_selected_tags(
-    marketplace: MarketplaceManager,
-    caplog: pytest.LogCaptureFixture,
-    unchecked: str,
-    selected: str | None,
-    warned: bool,
-) -> None:
-    """Test a selection stored before checking is selected again only if upstream."""
-    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
-    repository.data.installed = True
-    repository.data.default_branch = "main"
-    repository.data.unchecked_selected_tag = unchecked
-
-    with patch.object(marketplace.data, "async_write") as async_write:
-        await marketplace.async_check_unchecked_selected_tags()
-
-    assert repository.data.selected_tag == selected
-    assert repository.data.unchecked_selected_tag is None
-    assert ("it is no longer selected" in caplog.text) is warned
-    async_write.assert_awaited_once()
-
-
-@pytest.mark.parametrize("github_token", [None])
-@pytest.mark.parametrize(
-    ("status", "content"),
-    [
-        pytest.param(HTTPStatus.FORBIDDEN, RATE_LIMITED, id="rate_limited"),
-        pytest.param(
-            HTTPStatus.INTERNAL_SERVER_ERROR,
-            {"message": "Server Error"},
-            id="server_error",
-        ),
-    ],
-)
-async def test_check_unchecked_selected_tags_later(
-    marketplace: MarketplaceManager,
-    response_mocker: MarketplaceResponses,
-    status: HTTPStatus,
-    content: dict[str, Any],
-) -> None:
-    """Test a selection GitHub fails to check stays aside for a later check."""
-    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
-    repository.data.installed = True
-    repository.data.default_branch = "main"
-    repository.data.unchecked_selected_tag = COMMIT_ON_FEATURE
-    url = (
-        f"https://api.github.com/repos/{REPOSITORY_INTEGRATION}"
-        f"/compare/main...{COMMIT_ON_FEATURE}?per_page=1"
-    )
-    response_mocker.add(url, mocked_response(url, status=status, json_content=content))
-
-    with patch.object(marketplace.data, "async_write") as async_write:
-        await marketplace.async_check_unchecked_selected_tags()
-
-    assert repository.data.selected_tag is None
-    assert repository.data.unchecked_selected_tag == COMMIT_ON_FEATURE
-    async_write.assert_not_awaited()
-
-
-@pytest.mark.parametrize(
-    ("installed", "result", "checks", "unchecked", "stopped"),
-    [
-        pytest.param(
-            True, {"return_value": COMMIT_ON_FEATURE}, 1, None, True, id="checked"
-        ),
-        pytest.param(
-            True,
-            {"side_effect": MarketplaceError("Nope")},
-            1,
-            COMMIT_ON_FEATURE,
-            False,
-            id="left",
-        ),
-        # Its install clears the selection, there is nothing to check
-        pytest.param(False, {}, 0, COMMIT_ON_FEATURE, True, id="not_installed"),
-    ],
-)
-async def test_check_unchecked_selected_tags_stops_when_done(
-    marketplace: MarketplaceManager,
-    installed: bool,
-    result: dict[str, Any],
-    checks: int,
-    unchecked: str | None,
-    stopped: bool,
-) -> None:
-    """Test the recurring check stops once no selection is left to check."""
-    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
-    repository.data.installed = installed
-    repository.data.unchecked_selected_tag = COMMIT_ON_FEATURE
-    stop = MagicMock()
-    marketplace._stop_checking_selected_tags = stop
-    marketplace.recurring_tasks.append(stop)
-    ensure = AsyncMock(**result)
-
-    with patch.object(repository, "async_ensure_repository_version", ensure):
-        await marketplace.async_check_unchecked_selected_tags()
-
-    assert ensure.await_count == checks
-    assert repository.data.unchecked_selected_tag == unchecked
-    assert stop.called is stopped
-    assert (stop in marketplace.recurring_tasks) is not stopped
-    assert (marketplace._stop_checking_selected_tags is None) is stopped
-
-
-async def test_check_unchecked_selected_tags_stops_when_rate_limited(
-    marketplace: MarketplaceManager,
-) -> None:
-    """Test the checks stop at a rate limit, the others would run out too."""
-    ensure = AsyncMock(side_effect=GitHubAnonymousRateLimitError)
-    for full_name in (REPOSITORY_INTEGRATION, REPOSITORY_PLUGIN):
-        repository = marketplace.repositories.get_by_full_name(full_name)
-        repository.data.installed = True
-        repository.data.unchecked_selected_tag = COMMIT_ON_FEATURE
-    stop = MagicMock()
-    marketplace._stop_checking_selected_tags = stop
-
-    with patch.object(Repository, "async_ensure_repository_version", ensure):
-        await marketplace.async_check_unchecked_selected_tags()
-
-    assert ensure.await_count == 1
-    # Left for the next run
-    stop.assert_not_called()
-
-
-@pytest.mark.parametrize(
-    ("installed", "installing"),
-    [
-        pytest.param(False, False, id="not_installed"),
-        pytest.param(True, True, id="installing"),
-    ],
-)
-async def test_check_unchecked_selected_tags_skips(
-    marketplace: MarketplaceManager, installed: bool, installing: bool
-) -> None:
-    """Test a selection is left for later when not installed, or while installing."""
-    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
-    repository.data.installed = installed
-    repository.data.unchecked_selected_tag = COMMIT_ON_FEATURE
-    ensure = AsyncMock(return_value=COMMIT_ON_FEATURE)
-
-    with (
-        patch.object(repository, "async_ensure_repository_version", ensure),
-        patch.object(
-            type(repository), "installing", PropertyMock(return_value=installing)
-        ),
-        patch.object(marketplace.data, "async_write") as async_write,
-    ):
-        await marketplace.async_check_unchecked_selected_tags()
-
-    ensure.assert_not_awaited()
-    assert repository.data.unchecked_selected_tag == COMMIT_ON_FEATURE
-    async_write.assert_not_awaited()
-
-
-async def test_check_unchecked_selected_tags_after_a_new_pick(
-    marketplace: MarketplaceManager,
-) -> None:
-    """Test a version picked while the stored one is checked is not replaced."""
-    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
-    repository.data.installed = True
-    repository.data.unchecked_selected_tag = COMMIT_ON_FEATURE
-
-    async def ensure(version: str) -> str:
-        # What the version command does while the check waits for GitHub
-        repository.data.selected_tag = "2.0.0"
-        repository.data.unchecked_selected_tag = None
-        return version
-
-    with (
-        patch.object(repository, "async_ensure_repository_version", ensure),
-        patch.object(marketplace.data, "async_write") as async_write,
-    ):
-        await marketplace.async_check_unchecked_selected_tags()
-
-    assert repository.data.selected_tag == "2.0.0"
-    async_write.assert_not_awaited()
-
-
-async def test_check_unchecked_selected_tags_during_an_install(
-    marketplace: MarketplaceManager,
-) -> None:
-    """Test a check that ends during an install leaves the selection to it."""
-    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
-    repository.data.installed = True
-    repository.data.unchecked_selected_tag = COMMIT_ON_FEATURE
-    ensure = AsyncMock(return_value=COMMIT_ON_FEATURE)
-
-    # The install starts while the check waits for GitHub
-    with (
-        patch.object(repository, "async_ensure_repository_version", ensure),
-        patch.object(
-            type(repository), "installing", PropertyMock(side_effect=[False, True])
-        ),
-        patch.object(marketplace.data, "async_write") as async_write,
-    ):
-        await marketplace.async_check_unchecked_selected_tags()
-
-    assert repository.data.selected_tag is None
-    assert repository.data.unchecked_selected_tag == COMMIT_ON_FEATURE
-    async_write.assert_not_awaited()
-
-
-async def test_check_unchecked_selected_tags_stops_when_disabled(
-    marketplace: MarketplaceManager,
-) -> None:
-    """Test the checks stop once the Marketplace gets disabled while they run."""
-    for full_name in (REPOSITORY_INTEGRATION, REPOSITORY_PLUGIN):
-        repository = marketplace.repositories.get_by_full_name(full_name)
-        repository.data.installed = True
-        repository.data.unchecked_selected_tag = COMMIT_ON_FEATURE
-
-    # Like a GitHub account found invalid during the first check
-    async def ensure(version: str) -> str:
-        marketplace.system.disabled_reason = DisabledReason.INVALID_TOKEN
-        return version
-
-    stop = MagicMock()
-    marketplace._stop_checking_selected_tags = stop
-    ensure_mock = AsyncMock(side_effect=ensure)
-    with patch.object(Repository, "async_ensure_repository_version", ensure_mock):
-        await marketplace.async_check_unchecked_selected_tags()
-
-    assert ensure_mock.await_count == 1
-    # Left for the next run
-    stop.assert_not_called()
 
 
 class _RefreshDone(Exception):
@@ -5484,7 +5200,6 @@ async def test_install_of_a_version_forgets_the_stored_selected_tag(
     repository.data.default_branch = "main"
     repository.data.releases = False
     repository.data.selected_tag = "refs/pull/1/head"
-    repository.data.unchecked_selected_tag = "refs/pull/2/head"
     stored: list[str | None] = []
 
     # The refresh before writing picks its version from the stored selection
@@ -5498,36 +5213,3 @@ async def test_install_of_a_version_forgets_the_stored_selected_tag(
         await repository.async_install_repository(ref=COMMIT_ON_FEATURE)
 
     assert stored == [None]
-    # An install forgets the selection, also one waiting for its check
-    assert repository.data.unchecked_selected_tag is None
-
-
-@pytest.mark.parametrize("github_token", [None])
-async def test_install_without_the_stored_selected_tag_it_can_not_check(
-    marketplace: MarketplaceManager,
-    response_mocker: MarketplaceResponses,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Test a failed check of a stored version installs without it, not fails."""
-    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
-    repository.data.default_branch = "main"
-    repository.data.releases = False
-    repository.data.selected_tag = COMMIT_ON_FEATURE
-    url = (
-        f"https://api.github.com/repos/{REPOSITORY_INTEGRATION}"
-        f"/compare/main...{COMMIT_ON_FEATURE}?per_page=1"
-    )
-    response_mocker.add(
-        url,
-        mocked_response(url, status=HTTPStatus.FORBIDDEN, json_content=RATE_LIMITED),
-    )
-    install_from_catalog = AsyncMock()
-
-    with patch.object(
-        repository, "_async_install_catalog_version", install_from_catalog
-    ):
-        await repository.async_install_repository()
-
-    install_from_catalog.assert_awaited_once_with("1.0.0", requested=None)
-    assert repository.data.selected_tag is None
-    assert f"Selected version {COMMIT_ON_FEATURE} could not be checked" in caplog.text

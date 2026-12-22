@@ -22,6 +22,7 @@ from homeassistant.helpers import entity_registry as er
 
 from . import create_install_folders, setup_integration
 from .const import (
+    COMMIT_ON_FEATURE,
     REPOSITORY_INTEGRATION,
     REPOSITORY_INTEGRATION_ID,
     REPOSITORY_PLUGIN_ID,
@@ -368,10 +369,10 @@ async def test_restore_an_entry_with_an_unreadable_field(
 async def test_restore_keeps_what_checking_a_selection_needs(
     marketplace: MarketplaceManager, config_dir: Path
 ) -> None:
-    """Test a selection waiting for its check, and what it is checked with, survive."""
+    """Test the default branch a stored commit is checked with survives a restart."""
     create_install_folders(config_dir, RESTORED_REPOSITORIES)
     data = MarketplaceData(marketplace)
-    kept = {"default_branch": "main", "unchecked_selected_tag": "1.0.0"}
+    kept = {"default_branch": "main", "selected_tag": COMMIT_ON_FEATURE}
     stored = {
         entry: dict(repo_data) for entry, repo_data in RESTORED_REPOSITORIES.items()
     }

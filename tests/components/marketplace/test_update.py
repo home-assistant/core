@@ -649,7 +649,8 @@ async def test_install_refuses_a_version_not_upstream(
     assert repository.data.installed_version == "1.0.0"
 
 
-@pytest.mark.parametrize("github_token", [TOKEN, None], ids=["github", "anonymous"])
+# Without an account a commit only another branch holds is refused
+@pytest.mark.parametrize("github_token", [TOKEN])
 async def test_install_short_commit_by_its_full_sha(
     hass: HomeAssistant,
     integration_update_entity: str,
