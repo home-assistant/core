@@ -229,8 +229,18 @@ async def async_download_url(
     hass: HomeAssistant, url: str, options: DownloadOptions | None = None
 ) -> DownloadResult:
     """Download a URL from an action, checking the allowlist on every hop."""
-    return await _async_download_bytes(
-        hass, url, options or DownloadOptions(), check_allowlist=True
+    content = bytearray()
+
+    async def write(chunk: bytes) -> None:
+        content.extend(chunk)
+
+    info = await _async_download(hass, url, options or DownloadOptions(), write)
+    return DownloadResult(
+        url=info.url,
+        content_type=info.content_type,
+        filename=info.filename,
+        size=info.size,
+        content=bytes(content),
     )
 
 
@@ -304,57 +314,6 @@ def _async_discard_created_file(
         hass.async_add_executor_job(_discard_staging_file, future.result())
 
 
-async def _async_fetch_url(
-    hass: HomeAssistant,
-    url: str,
-    options: DownloadOptions | None = None,
-    *,
-    follow_redirects: bool = True,
-) -> DownloadResult:
-    """Download a URL with limits and no URL policy.
-
-    Private until it is opened for URLs from configuration, entities and devices.
-    """
-    return await _async_download_bytes(
-        hass,
-        url,
-        options or DownloadOptions(),
-        check_allowlist=False,
-        follow_redirects=follow_redirects,
-    )
-
-
-async def _async_download_bytes(
-    hass: HomeAssistant,
-    url: str,
-    options: DownloadOptions,
-    *,
-    check_allowlist: bool,
-    follow_redirects: bool = True,
-) -> DownloadResult:
-    """Download a URL into memory."""
-    content = bytearray()
-
-    async def write(chunk: bytes) -> None:
-        content.extend(chunk)
-
-    info = await _async_download(
-        hass,
-        url,
-        options,
-        write,
-        check_allowlist=check_allowlist,
-        follow_redirects=follow_redirects,
-    )
-    return DownloadResult(
-        url=info.url,
-        content_type=info.content_type,
-        filename=info.filename,
-        size=info.size,
-        content=bytes(content),
-    )
-
-
 async def _async_download_file(
     hass: HomeAssistant,
     url: str,
@@ -370,7 +329,7 @@ async def _async_download_file(
         except OSError as err:
             raise os_write_error(err, str(staging.path)) from err
 
-    info = await _async_download(hass, url, options, write, check_allowlist=True)
+    info = await _async_download(hass, url, options, write)
     try:
         await _async_run_file_job(hass, _finish_staging_file, staging, target)
     except OSError as err:
@@ -379,13 +338,13 @@ async def _async_download_file(
 
 
 async def _async_run_file_job[*_Ts](
-    hass: HomeAssistant, target: Callable[[*_Ts], None], *args: *_Ts
+    hass: HomeAssistant, job: Callable[[*_Ts], None], *args: *_Ts
 ) -> None:
     """Run a job on the staging file and let it finish also when cancelled.
 
     Cleanup closes the file, which must not happen while a job still uses it.
     """
-    future = hass.async_add_executor_job(target, *args)
+    future = hass.async_add_executor_job(job, *args)
     cancelled: asyncio.CancelledError | None = None
     # wait doesn't cancel the job, and it waits again after each cancellation
     while not future.done():
@@ -407,9 +366,6 @@ async def _async_download(
     url: str,
     options: DownloadOptions,
     write: Callable[[bytes], Coroutine[Any, Any, None]],
-    *,
-    check_allowlist: bool,
-    follow_redirects: bool = True,
 ) -> DownloadInfo:
     """Download a URL and give the body to write in chunks."""
     _validate_options(options)
@@ -417,13 +373,7 @@ async def _async_download(
     hops = [_parse_url(url)]
     try:
         async with asyncio.timeout(options.timeout):
-            response = await _async_request(
-                hass,
-                hops,
-                options,
-                check_allowlist=check_allowlist,
-                follow_redirects=follow_redirects,
-            )
+            response = await _async_request(hass, hops, options)
             async with response:
                 return await _async_read_response(response, options, write)
     # Not chained, as aiohttp errors can hold the whole URL
@@ -455,9 +405,6 @@ async def _async_request(
     hass: HomeAssistant,
     hops: list[URL],
     options: DownloadOptions,
-    *,
-    check_allowlist: bool,
-    follow_redirects: bool,
 ) -> aiohttp.ClientResponse:
     """Request the URL in hops and follow redirects, checking every hop.
 
@@ -501,9 +448,8 @@ async def _async_request(
     )
 
     for _ in range(options.max_redirects + 1):
-        if check_allowlist and (
-            _has_dot_segment(url)
-            or not hass.config.is_allowed_external_url(str(url.with_user(None)))
+        if _has_dot_segment(url) or not hass.config.is_allowed_external_url(
+            str(url.with_user(None))
         ):
             raise UrlNotAllowedError(url)
         _LOGGER.debug("Downloading from %s", _url_origin(url))
@@ -520,7 +466,7 @@ async def _async_request(
             # For example credentials in the URL and an Authorization header.
             # The error can hold the URL with its credentials.
             raise DownloadRequestInvalidError(url) from None
-        if not follow_redirects or response.status not in _REDIRECT_STATUSES:
+        if response.status not in _REDIRECT_STATUSES:
             return response
         location = response.headers.get(hdrs.LOCATION)
         response.release()

@@ -35,7 +35,6 @@ from homeassistant.helpers.url_download import (
     DownloadTooManyRedirectsError,
     DownloadUrlInvalidError,
     UrlNotAllowedError,
-    _async_fetch_url,
     async_download_url,
     async_download_url_to_file,
 )
@@ -237,17 +236,6 @@ async def test_url_credentials(hass: HomeAssistant, server: TestServer) -> None:
     assert result.url == _url(server, "/basic")
 
 
-async def test_fetch_url_without_allowlist(
-    hass: HomeAssistant, server: TestServer
-) -> None:
-    """Test that the private function doesn't check the allowlist."""
-    hass.config.allowlist_external_urls = set()
-
-    result = await _async_fetch_url(hass, _url(server, "/file"))
-
-    assert result.content == BODY
-
-
 @pytest.mark.parametrize(
     "url",
     [
@@ -344,20 +332,6 @@ async def test_redirect_without_location(
     """Test that a redirect without a Location header fails."""
     with pytest.raises(DownloadHttpError) as exc_info:
         await async_download_url(hass, _url(server, "/status/302"))
-
-    assert exc_info.value.status == 302
-
-
-async def test_fetch_url_no_follow_redirects(
-    hass: HomeAssistant, server: TestServer
-) -> None:
-    """Test that a redirect is an error when redirects aren't followed."""
-    with pytest.raises(DownloadHttpError) as exc_info:
-        await _async_fetch_url(
-            hass,
-            str(server.make_url("/redirect").with_query(to="/file")),
-            follow_redirects=False,
-        )
 
     assert exc_info.value.status == 302
 
@@ -505,7 +479,7 @@ async def test_error_hides_secrets(hass: HomeAssistant, server: TestServer) -> N
     url = server.make_url("/status/404").with_user(USERNAME).with_password(PASSWORD)
 
     with pytest.raises(DownloadError) as exc_info:
-        await _async_fetch_url(hass, str(url.with_query(token=TOKEN)))
+        await async_download_url(hass, str(url.with_query(token=TOKEN)))
 
     placeholders = exc_info.value.translation_placeholders
     assert placeholders is not None
@@ -637,7 +611,7 @@ async def test_request_invalid(
     host = f"{server.host}:{server.port}"
 
     with pytest.raises(DownloadRequestInvalidError):
-        await _async_fetch_url(hass, url.format(host=host), options)
+        await async_download_url(hass, url.format(host=host), options)
 
 
 def test_auth_repr_hides_password() -> None:
