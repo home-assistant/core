@@ -596,8 +596,10 @@ def _has_dot_segment(url: URL) -> bool:
     path = url.path
     for _ in range(_MAX_PATH_DECODES):
         if (decoded := unquote(path)) == path:
+            # Some servers drop ";" parameters from a segment before they resolve it
             return any(
-                segment in (".", "..") for segment in _PATH_SEPARATORS.split(path)
+                segment.partition(";")[0] in (".", "..")
+                for segment in _PATH_SEPARATORS.split(path)
             )
         path = decoded
     return True
