@@ -10,7 +10,6 @@ from aioesphomeapi import APIConnectionError, VoiceAssistantTimerEventType
 from homeassistant.components.timer_list import (
     LATE_FINISH,
     RestoreTimerListEntity,
-    TimerItem,
     TimerListEvent,
     TimerListEventType,
     TimerStatus,
@@ -81,6 +80,9 @@ class EsphomeTimerList(RestoreTimerListEntity):
         # Running timers the device was told about, to cancel there when they
         # end while it is disconnected
         self._device_timers: dict[str, str | None] = {}
+        # When the ones it missed the finish of ran out, and their total seconds.
+        # Kept apart from the timers, of which only the latest are archived.
+        self._missed_finishes: dict[str, tuple[datetime, int]] = {}
         self._attr_unique_id = f"{mac_address}-{TIMER_LIST_KEY}"
         self._attr_device_info = DeviceInfo(
             connections={(dr.CONNECTION_NETWORK_MAC, mac_address)}
@@ -129,14 +131,15 @@ class EsphomeTimerList(RestoreTimerListEntity):
                 TimerStatus.PAUSED,
             ):
                 continue
-            if timer is not None and self._rings_late(timer, now):
+            missed = self._missed_finishes.get(timer_id)
+            if missed is not None and now - missed[0] <= LATE_FINISH:
                 # Ran out while the device was away: it rings late, which the
                 # firmware does only for a finished timer
                 self._async_send(
                     VoiceAssistantTimerEventType.VOICE_ASSISTANT_TIMER_FINISHED,
                     timer_id,
                     name,
-                    math.ceil(timer.total_duration.total_seconds()),
+                    missed[1],
                     0,
                     False,
                 )
@@ -170,33 +173,31 @@ class EsphomeTimerList(RestoreTimerListEntity):
                 math.ceil(item.remaining_at(now).total_seconds()),
                 item.status == TimerStatus.ACTIVE,
             )
-        self._evict_archived()
 
-    def _rings_late(self, timer: TimerItem, now: datetime) -> bool:
-        """Return if the device missed that a timer finished and should ring it."""
-        return (
-            timer.timer_id in self._device_timers
-            and timer.status == TimerStatus.FINISHED
-            and timer.ended_at is not None
-            and now - timer.ended_at <= LATE_FINISH
-        )
-
-    @callback
     @override
-    def _evict_archived(self) -> None:
-        """Remove the oldest archived timers, unless the device has yet to ring one."""
-        now = dt_util.utcnow()
-        if not any(self._rings_late(timer, now) for timer in self.timers):
-            super()._evict_archived()
+    async def async_remove_timer(self, timer_id: str) -> None:
+        """Remove a timer, which the device then no longer rings late."""
+        await super().async_remove_timer(timer_id)
+        self._missed_finishes.pop(timer_id, None)
 
     @callback
     def _async_send_event(self, event: TimerListEvent) -> None:
         """Send a timer change to the device."""
+        item = event.item
+        if (
+            event.event_type == TimerListEventType.FINISHED
+            and item.timer_id in self._device_timers
+            and item.ended_at is not None
+        ):
+            # Missed until it is sent
+            self._missed_finishes[item.timer_id] = (
+                item.ended_at,
+                math.ceil(item.total_duration.total_seconds()),
+            )
         if not self._entry_data.voice_assistant_subscribed:
             # Caught up with once it listens again
             return
 
-        item = event.item
         if event.event_type == TimerListEventType.REMOVED:
             if item.status not in (TimerStatus.ACTIVE, TimerStatus.PAUSED):
                 return
@@ -248,5 +249,6 @@ class EsphomeTimerList(RestoreTimerListEntity):
             VoiceAssistantTimerEventType.VOICE_ASSISTANT_TIMER_FINISHED,
         ):
             self._device_timers.pop(timer_id, None)
+            self._missed_finishes.pop(timer_id, None)
         else:
             self._device_timers[timer_id] = name

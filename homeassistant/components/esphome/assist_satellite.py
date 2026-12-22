@@ -318,7 +318,8 @@ class EsphomeAssistSatellite(
         _LOGGER.debug(
             "Wake word audio %s", "wanted now" if wanted else "no longer wanted"
         )
-        self._async_unsubscribe_voice_assistant()
+        # Still recorded as subscribed: the device keeps its timers meanwhile
+        self._unsubscribe_voice_assistant()
         self._async_subscribe_voice_assistant()
 
     @override

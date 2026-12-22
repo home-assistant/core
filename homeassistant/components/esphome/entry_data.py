@@ -463,6 +463,8 @@ class RuntimeEntryData:
     @callback
     def async_set_voice_assistant_subscribed(self, subscribed: bool) -> None:
         """Record whether the satellite is subscribed to the voice assistant."""
+        if subscribed == self.voice_assistant_subscribed:
+            return
         self.voice_assistant_subscribed = subscribed
         if subscribed:
             for callback_ in self.voice_assistant_subscribed_callbacks.copy():

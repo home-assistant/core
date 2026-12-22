@@ -2,7 +2,7 @@
 
 from datetime import timedelta
 from typing import Any
-from unittest.mock import ANY, AsyncMock, call
+from unittest.mock import ANY, AsyncMock, call, patch
 
 from aioesphomeapi import (
     APIClient,
@@ -20,6 +20,8 @@ from pytest_homeassistant.common import (
     mock_restore_cache_with_extra_data,
 )
 
+from homeassistant.components import voice_support
+from homeassistant.components.esphome.assist_satellite import EsphomeAssistSatellite
 from homeassistant.components.esphome.const import DOMAIN
 from homeassistant.components.timer_list import DOMAIN as TIMER_LIST_DOMAIN
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, Platform, TargetKey
@@ -424,6 +426,8 @@ async def test_more_missed_timers_than_archived_ring_on_reconnect(
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
     mock_client.send_voice_assistant_timer_event.reset_mock()
+    result = await _call(hass, entity_id, "get_timers")
+    assert [timer["timer_id"] for timer in result["timers"]] == timer_ids[1:]
 
     await mock_device.mock_connect()
     await hass.async_block_till_done()
@@ -432,35 +436,61 @@ async def test_more_missed_timers_than_archived_ring_on_reconnect(
         call(FINISHED, timer_id, None, 10 + i, 0, False)
         for i, timer_id in enumerate(timer_ids)
     ]
-    # Once told, the archive is back to its limit
-    result = await _call(hass, entity_id, "get_timers")
-    assert [timer["timer_id"] for timer in result["timers"]] == timer_ids[1:]
 
 
-async def test_archive_limited_while_device_stays_away(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    mock_device: MockESPHomeDevice,
+@pytest.mark.usefixtures("freezer")
+async def test_missed_timer_removed_before_reconnect(
+    hass: HomeAssistant, mock_client: APIClient, mock_device: MockESPHomeDevice
 ) -> None:
-    """Test missed timers are archived as usual once it is too late to ring them."""
+    """Test a finished timer the user removed before the device is back does not ring."""
     entity_id = _timer_list_entity_id(hass, mock_device)
     assert entity_id is not None
-    for _ in range(MAX_ARCHIVED_TIMERS + 1):
-        await _call(hass, entity_id, "create_timer", duration={"seconds": 10})
+    result = await _call(hass, entity_id, "create_timer", duration={"seconds": 60})
+    timer_id = result["timer_id"]
     await mock_device.mock_disconnect(expected_disconnect=False)
     await hass.async_block_till_done()
-    freezer.tick(timedelta(seconds=10))
-    async_fire_time_changed(hass)
+    await _call(hass, entity_id, "finish_timer", timer_id=timer_id)
+    await _call(hass, entity_id, "remove_timer", timer_id=timer_id)
+    mock_client.send_voice_assistant_timer_event.reset_mock()
+
+    await mock_device.mock_connect()
     await hass.async_block_till_done()
-    result = await _call(hass, entity_id, "get_timers")
-    assert len(result["timers"]) == MAX_ARCHIVED_TIMERS + 1
 
-    freezer.tick(timedelta(minutes=15, seconds=1))
-    result = await _call(hass, entity_id, "create_timer", duration={"seconds": 10})
-    await _call(hass, entity_id, "cancel_timer", timer_id=result["timer_id"])
+    mock_client.send_voice_assistant_timer_event.assert_called_once_with(
+        CANCELLED, timer_id, None, 0, 0, False
+    )
 
-    result = await _call(hass, entity_id, "get_timers")
-    assert len(result["timers"]) == MAX_ARCHIVED_TIMERS
+
+@pytest.mark.usefixtures("freezer")
+@pytest.mark.parametrize(
+    "timer_flags",
+    [
+        TIMER_FLAGS
+        | VoiceAssistantFeature.API_AUDIO
+        | VoiceAssistantFeature.WAKE_WORD_AUDIO
+    ],
+)
+async def test_not_resent_when_subscribed_again_on_same_connection(
+    hass: HomeAssistant, mock_client: APIClient, mock_device: MockESPHomeDevice
+) -> None:
+    """Test asking the device for wake word audio does not resend its timers."""
+    entity_id = _timer_list_entity_id(hass, mock_device)
+    assert entity_id is not None
+    await _call(hass, entity_id, "create_timer", duration={"seconds": 60})
+    mock_client.send_voice_assistant_timer_event.reset_mock()
+    wanted = not mock_device.voice_assistant_wake_word_audio
+
+    with patch.object(
+        EsphomeAssistSatellite,
+        "_wake_word_audio_wanted",
+        property(lambda _self: wanted),
+    ):
+        voice_support._async_wake_words_changed(hass)
+        await hass.async_block_till_done()
+
+    assert mock_device.voice_assistant_wake_word_audio is wanted
+    assert mock_device.entry.runtime_data.voice_assistant_subscribed
+    mock_client.send_voice_assistant_timer_event.assert_not_called()
 
 
 @AUDIO_TRANSPORTS
