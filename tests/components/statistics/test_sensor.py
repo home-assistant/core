@@ -2184,7 +2184,7 @@ async def test_ratio_only_change_does_not_write_state(
             hass.states.async_set(
                 "sensor.test_monitored",
                 str(value),
-                {ATTR_UNIT_OF_MEASUREMENT: DEGREE},
+                {EntityStateAttribute.UNIT_OF_MEASUREMENT: DEGREE},
                 force_update=True,
             )
             await hass.async_block_till_done()
@@ -2205,7 +2205,7 @@ async def test_ratio_only_change_does_not_write_state(
         hass.states.async_set(
             "sensor.test_monitored",
             "20.0",
-            {ATTR_UNIT_OF_MEASUREMENT: DEGREE},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: DEGREE},
         )
         await hass.async_block_till_done()
 
@@ -2214,6 +2214,61 @@ async def test_ratio_only_change_does_not_write_state(
     assert state.state == "20.0"
     assert state.attributes["buffer_usage_ratio"] == round(6 / 20, 2)
     assert state.attributes["age_coverage_ratio"] == round(25 / 60, 2)
+
+
+async def test_removed_ratio_override_is_not_kept(hass: HomeAssistant) -> None:
+    """Test a removed YAML override of a ratio is replaced by the computed one.
+
+    A ratio only change writes the ratios of the last full write, so an
+    override that was removed from the customizations must not persist.
+    """
+    customize = EntityValues({"sensor.test": {"buffer_usage_ratio": 0.99}})
+    hass.data[DATA_CUSTOMIZE] = customize
+    assert await async_setup_component(
+        hass,
+        "sensor",
+        {
+            "sensor": [
+                {
+                    "platform": "statistics",
+                    "name": "test",
+                    "entity_id": "sensor.test_monitored",
+                    "state_characteristic": "value_max",
+                    "sampling_size": 20,
+                },
+            ]
+        },
+    )
+    await hass.async_block_till_done()
+
+    for value in (10.0, 5.0):
+        hass.states.async_set(
+            "sensor.test_monitored",
+            str(value),
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: DEGREE},
+            force_update=True,
+        )
+        await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.test")
+    assert state is not None
+    assert state.state == "10.0"
+    assert state.attributes["buffer_usage_ratio"] == 0.99
+
+    # The override is removed, as by reloading the core config
+    hass.data[DATA_CUSTOMIZE] = EntityValues({})
+    hass.states.async_set(
+        "sensor.test_monitored",
+        "5.0",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: DEGREE},
+        force_update=True,
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.test")
+    assert state is not None
+    assert state.state == "10.0"
+    assert state.attributes["buffer_usage_ratio"] != 0.99
 
 
 async def test_ratio_only_change_keeps_chained_sensor_fed(hass: HomeAssistant) -> None:
@@ -2254,7 +2309,7 @@ async def test_ratio_only_change_keeps_chained_sensor_fed(hass: HomeAssistant) -
             hass.states.async_set(
                 "sensor.test_monitored",
                 "10.0",
-                {ATTR_UNIT_OF_MEASUREMENT: DEGREE},
+                {EntityStateAttribute.UNIT_OF_MEASUREMENT: DEGREE},
             )
             await hass.async_block_till_done()
             current_time += timedelta(seconds=5)

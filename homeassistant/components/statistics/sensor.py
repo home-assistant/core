@@ -729,6 +729,8 @@ class StatisticsSensor(SensorEntity):
 
         self._update_listener: CALLBACK_TYPE | None = None
         self._preview_callback: Callable[[str, Mapping[str, Any]], None] | None = None
+        # Ratios from the last full write, before YAML customizations
+        self._written_ratios: dict[str, Any] = {}
 
     async def async_start_preview(
         self,
@@ -790,14 +792,13 @@ class StatisticsSensor(SensorEntity):
             ):
                 attributes = {**attributes, **custom}
             if _without_ratios(attributes) == _without_ratios(current.attributes):
+                # Use the computed ratios of the last full write, not the
+                # published ones, so a removed YAML override of a ratio
+                # is not carried over
                 latest = self._attr_extra_state_attributes
                 self._attr_extra_state_attributes = {
                     **latest,
-                    **{
-                        key: current.attributes[key]
-                        for key in _RATIO_ATTRIBUTES
-                        if key in current.attributes
-                    },
+                    **self._written_ratios,
                 }
                 try:
                     self.async_write_ha_state()
@@ -805,6 +806,11 @@ class StatisticsSensor(SensorEntity):
                     self._attr_extra_state_attributes = latest
                 return
         self.async_write_ha_state()
+        self._written_ratios = {
+            key: value
+            for key, value in self._attr_extra_state_attributes.items()
+            if key in _RATIO_ATTRIBUTES
+        }
 
     @callback
     def _async_stats_sensor_state_change_listener(
