@@ -15,10 +15,12 @@
   },
   "config": {
     "error": {
+      "away_mode_actions_required": "Actions on turn away mode on and off are required when an away mode is set, and must be set together.",
       "fan_speeds_required": "Fan speeds are required when a fan speed or the set fan speed action is set.",
       "hs_action_required": "Actions on set HS color are required when an HS color is set.",
       "level_action_required": "Actions on set level are required when a brightness level is set.",
       "set_fan_speed_required": "A set fan speed action is required when fan speeds are set.",
+      "set_temperature_required": "Actions on set temperature are required when a target temperature is set.",
       "source_list_required": "A source list is required when a source or the select source actions are set.",
       "temperature_action_required": "Actions on set color temperature are required when a color temperature is set.",
       "volume_up_and_down_required": "Volume up and volume down actions must be set together."
@@ -26,30 +28,14 @@
     "step": {
       "alarm_control_panel": {
         "data": {
-          "arm_away": "Actions on arm away",
-          "arm_custom_bypass": "Actions on arm custom bypass",
-          "arm_home": "Actions on arm home",
-          "arm_night": "Actions on arm night",
-          "arm_vacation": "Actions on arm vacation",
-          "code_arm_required": "Code arm required",
-          "code_format": "[%key:component::template::common::code_format%]",
           "device_id": "[%key:common::config_flow::data::device%]",
           "disarm": "Actions on disarm",
           "name": "[%key:common::config_flow::data::name%]",
-          "trigger": "Actions on trigger",
           "value_template": "[%key:component::template::common::state%]"
         },
         "data_description": {
-          "arm_away": "Defines actions to run when the alarm control panel is armed to `arm_away`. Receives variable `code`.",
-          "arm_custom_bypass": "Defines actions to run when the alarm control panel is armed to `arm_custom_bypass`. Receives variable `code`.",
-          "arm_home": "Defines actions to run when the alarm control panel is armed to `arm_home`. Receives variable `code`.",
-          "arm_night": "Defines actions to run when the alarm control panel is armed to `arm_night`. Receives variable `code`.",
-          "arm_vacation": "Defines actions to run when the alarm control panel is armed to `arm_vacation`. Receives variable `code`.",
-          "code_arm_required": "If true, the code is required to arm the alarm.",
-          "code_format": "One of `number`, `text` or `no_code`. Format for the code used to arm/disarm the alarm.",
           "device_id": "[%key:component::template::common::device_id_description%]",
           "disarm": "Defines actions to run when the alarm control panel is disarmed. Receives variable `code`.",
-          "trigger": "Defines actions to run when the alarm control panel is triggered. Receives variable `code`.",
           "value_template": "Defines a template to set the state of the alarm panel. Valid output values from the template are `armed_away`, `armed_home`, `armed_night`, `armed_vacation`, `arming`, `disarmed`, `pending`, and `triggered`."
         },
         "sections": {
@@ -61,6 +47,36 @@
               "availability": "[%key:component::template::common::availability_description%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "arm_actions": {
+            "data": {
+              "arm_away": "Actions on arm away",
+              "arm_custom_bypass": "Actions on arm custom bypass",
+              "arm_home": "Actions on arm home",
+              "arm_night": "Actions on arm night",
+              "arm_vacation": "Actions on arm vacation",
+              "trigger": "Actions on trigger"
+            },
+            "data_description": {
+              "arm_away": "Defines actions to run when the alarm control panel is armed to `arm_away`. Receives variable `code`.",
+              "arm_custom_bypass": "Defines actions to run when the alarm control panel is armed to `arm_custom_bypass`. Receives variable `code`.",
+              "arm_home": "Defines actions to run when the alarm control panel is armed to `arm_home`. Receives variable `code`.",
+              "arm_night": "Defines actions to run when the alarm control panel is armed to `arm_night`. Receives variable `code`.",
+              "arm_vacation": "Defines actions to run when the alarm control panel is armed to `arm_vacation`. Receives variable `code`.",
+              "trigger": "Defines actions to run when the alarm control panel is triggered. Receives variable `code`."
+            },
+            "name": "Arm actions"
+          },
+          "code_options": {
+            "data": {
+              "code_arm_required": "Code arm required",
+              "code_format": "[%key:component::template::common::code_format%]"
+            },
+            "data_description": {
+              "code_arm_required": "If true, the code is required to arm the alarm.",
+              "code_format": "One of `number`, `text` or `no_code`. Format for the code used to arm/disarm the alarm."
+            },
+            "name": "Code"
           }
         },
         "title": "Template alarm control panel"
@@ -79,16 +95,23 @@
         "sections": {
           "additional_options": {
             "data": {
-              "availability": "[%key:component::template::common::availability%]",
+              "availability": "[%key:component::template::common::availability%]"
+            },
+            "data_description": {
+              "availability": "[%key:component::template::common::availability_description%]"
+            },
+            "name": "[%key:component::template::common::additional_options%]"
+          },
+          "delay_options": {
+            "data": {
               "delay_off": "Delay off",
               "delay_on": "Delay on"
             },
             "data_description": {
-              "availability": "[%key:component::template::common::availability_description%]",
               "delay_off": "The amount of time the template state must not be met before this sensor switches to `off`.",
               "delay_on": "The amount of time the template state must be met before this sensor switches to `on`."
             },
-            "name": "[%key:component::template::common::additional_options%]"
+            "name": "Delays"
           }
         },
         "title": "Template binary sensor"
@@ -895,10 +918,12 @@
   },
   "options": {
     "error": {
+      "away_mode_actions_required": "[%key:component::template::config::error::away_mode_actions_required%]",
       "fan_speeds_required": "[%key:component::template::config::error::fan_speeds_required%]",
       "hs_action_required": "[%key:component::template::config::error::hs_action_required%]",
       "level_action_required": "[%key:component::template::config::error::level_action_required%]",
       "set_fan_speed_required": "[%key:component::template::config::error::set_fan_speed_required%]",
+      "set_temperature_required": "[%key:component::template::config::error::set_temperature_required%]",
       "source_list_required": "[%key:component::template::config::error::source_list_required%]",
       "temperature_action_required": "[%key:component::template::config::error::temperature_action_required%]",
       "volume_up_and_down_required": "[%key:component::template::config::error::volume_up_and_down_required%]"
@@ -906,29 +931,13 @@
     "step": {
       "alarm_control_panel": {
         "data": {
-          "arm_away": "[%key:component::template::config::step::alarm_control_panel::data::arm_away%]",
-          "arm_custom_bypass": "[%key:component::template::config::step::alarm_control_panel::data::arm_custom_bypass%]",
-          "arm_home": "[%key:component::template::config::step::alarm_control_panel::data::arm_home%]",
-          "arm_night": "[%key:component::template::config::step::alarm_control_panel::data::arm_night%]",
-          "arm_vacation": "[%key:component::template::config::step::alarm_control_panel::data::arm_vacation%]",
-          "code_arm_required": "[%key:component::template::config::step::alarm_control_panel::data::code_arm_required%]",
-          "code_format": "[%key:component::template::common::code_format%]",
           "device_id": "[%key:common::config_flow::data::device%]",
           "disarm": "[%key:component::template::config::step::alarm_control_panel::data::disarm%]",
-          "trigger": "[%key:component::template::config::step::alarm_control_panel::data::trigger%]",
           "value_template": "[%key:component::template::common::state%]"
         },
         "data_description": {
-          "arm_away": "[%key:component::template::config::step::alarm_control_panel::data_description::arm_away%]",
-          "arm_custom_bypass": "[%key:component::template::config::step::alarm_control_panel::data_description::arm_custom_bypass%]",
-          "arm_home": "[%key:component::template::config::step::alarm_control_panel::data_description::arm_home%]",
-          "arm_night": "[%key:component::template::config::step::alarm_control_panel::data_description::arm_night%]",
-          "arm_vacation": "[%key:component::template::config::step::alarm_control_panel::data_description::arm_vacation%]",
-          "code_arm_required": "[%key:component::template::config::step::alarm_control_panel::data_description::code_arm_required%]",
-          "code_format": "[%key:component::template::config::step::alarm_control_panel::data_description::code_format%]",
           "device_id": "[%key:component::template::common::device_id_description%]",
           "disarm": "[%key:component::template::config::step::alarm_control_panel::data_description::disarm%]",
-          "trigger": "[%key:component::template::config::step::alarm_control_panel::data_description::trigger%]",
           "value_template": "[%key:component::template::config::step::alarm_control_panel::data_description::value_template%]"
         },
         "sections": {
@@ -940,6 +949,36 @@
               "availability": "[%key:component::template::common::availability_description%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "arm_actions": {
+            "data": {
+              "arm_away": "[%key:component::template::config::step::alarm_control_panel::sections::arm_actions::data::arm_away%]",
+              "arm_custom_bypass": "[%key:component::template::config::step::alarm_control_panel::sections::arm_actions::data::arm_custom_bypass%]",
+              "arm_home": "[%key:component::template::config::step::alarm_control_panel::sections::arm_actions::data::arm_home%]",
+              "arm_night": "[%key:component::template::config::step::alarm_control_panel::sections::arm_actions::data::arm_night%]",
+              "arm_vacation": "[%key:component::template::config::step::alarm_control_panel::sections::arm_actions::data::arm_vacation%]",
+              "trigger": "[%key:component::template::config::step::alarm_control_panel::sections::arm_actions::data::trigger%]"
+            },
+            "data_description": {
+              "arm_away": "[%key:component::template::config::step::alarm_control_panel::sections::arm_actions::data_description::arm_away%]",
+              "arm_custom_bypass": "[%key:component::template::config::step::alarm_control_panel::sections::arm_actions::data_description::arm_custom_bypass%]",
+              "arm_home": "[%key:component::template::config::step::alarm_control_panel::sections::arm_actions::data_description::arm_home%]",
+              "arm_night": "[%key:component::template::config::step::alarm_control_panel::sections::arm_actions::data_description::arm_night%]",
+              "arm_vacation": "[%key:component::template::config::step::alarm_control_panel::sections::arm_actions::data_description::arm_vacation%]",
+              "trigger": "[%key:component::template::config::step::alarm_control_panel::sections::arm_actions::data_description::trigger%]"
+            },
+            "name": "[%key:component::template::config::step::alarm_control_panel::sections::arm_actions::name%]"
+          },
+          "code_options": {
+            "data": {
+              "code_arm_required": "[%key:component::template::config::step::alarm_control_panel::sections::code_options::data::code_arm_required%]",
+              "code_format": "[%key:component::template::common::code_format%]"
+            },
+            "data_description": {
+              "code_arm_required": "[%key:component::template::config::step::alarm_control_panel::sections::code_options::data_description::code_arm_required%]",
+              "code_format": "[%key:component::template::config::step::alarm_control_panel::sections::code_options::data_description::code_format%]"
+            },
+            "name": "[%key:component::template::config::step::alarm_control_panel::sections::code_options::name%]"
           }
         },
         "title": "[%key:component::template::config::step::alarm_control_panel::title%]"
@@ -957,16 +996,23 @@
         "sections": {
           "additional_options": {
             "data": {
-              "availability": "[%key:component::template::common::availability%]",
-              "delay_off": "[%key:component::template::config::step::binary_sensor::sections::additional_options::data::delay_off%]",
-              "delay_on": "[%key:component::template::config::step::binary_sensor::sections::additional_options::data::delay_on%]"
+              "availability": "[%key:component::template::common::availability%]"
             },
             "data_description": {
-              "availability": "[%key:component::template::common::availability_description%]",
-              "delay_off": "[%key:component::template::config::step::binary_sensor::sections::additional_options::data_description::delay_off%]",
-              "delay_on": "[%key:component::template::config::step::binary_sensor::sections::additional_options::data_description::delay_on%]"
+              "availability": "[%key:component::template::common::availability_description%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "delay_options": {
+            "data": {
+              "delay_off": "[%key:component::template::config::step::binary_sensor::sections::delay_options::data::delay_off%]",
+              "delay_on": "[%key:component::template::config::step::binary_sensor::sections::delay_options::data::delay_on%]"
+            },
+            "data_description": {
+              "delay_off": "[%key:component::template::config::step::binary_sensor::sections::delay_options::data_description::delay_off%]",
+              "delay_on": "[%key:component::template::config::step::binary_sensor::sections::delay_options::data_description::delay_on%]"
+            },
+            "name": "[%key:component::template::config::step::binary_sensor::sections::delay_options::name%]"
           }
         },
         "title": "[%key:component::template::config::step::binary_sensor::title%]"
