@@ -51,7 +51,7 @@ async def mock_repairs_integration(hass: HomeAssistant) -> None:
         if issue_id == "context_issue":
             return MockFixFlowContext()
         if issue_id == "issue_1":
-            return ConfirmRepairFlow()
+            return ConfirmRepairFlow()  # pylint: disable=home-assistant-tests-direct-flow-handler
         return MockFixFlowNextFlow()
 
     mock_platform(
