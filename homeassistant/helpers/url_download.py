@@ -386,12 +386,20 @@ async def _async_run_file_job[*_Ts](
     Cleanup closes the file, which must not happen while a job still uses it.
     """
     future = hass.async_add_executor_job(target, *args)
-    try:
-        await asyncio.shield(future)
-    except asyncio.CancelledError:
-        with suppress(Exception):
-            await future
-        raise
+    cancelled: asyncio.CancelledError | None = None
+    # wait doesn't cancel the job, and it waits again after each cancellation
+    while not future.done():
+        try:
+            await asyncio.wait((future,))
+        except asyncio.CancelledError as err:
+            cancelled = err
+    if cancelled is None:
+        future.result()
+        return
+    if not future.cancelled():
+        # The cancellation wins over an error of the job
+        future.exception()
+    raise cancelled
 
 
 async def _async_download(
@@ -479,8 +487,9 @@ async def _async_request(
             headers[hdrs.AUTHORIZATION] = aiohttp.encode_basic_auth(
                 auth.username, auth.password
             )
-        except ValueError as err:
-            raise DownloadRequestInvalidError(url) from err
+        except ValueError:
+            # The error can hold the credentials
+            raise DownloadRequestInvalidError(url) from None
     # Request middlewares replace the session's, which hold the SSRF redirect check
     middlewares = (
         (
@@ -507,9 +516,10 @@ async def _async_request(
             request_kwargs["middlewares"] = middlewares
         try:
             response = await session.get(url, **request_kwargs)
-        except ValueError as err:
-            # For example credentials in the URL and an Authorization header
-            raise DownloadRequestInvalidError(url) from err
+        except ValueError:
+            # For example credentials in the URL and an Authorization header.
+            # The error can hold the URL with its credentials.
+            raise DownloadRequestInvalidError(url) from None
         if not follow_redirects or response.status not in _REDIRECT_STATUSES:
             return response
         location = response.headers.get(hdrs.LOCATION)

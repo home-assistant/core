@@ -1093,8 +1093,9 @@ def test_staging_file_symlink_not_followed(tmp_path: Path) -> None:
     assert other.read_bytes() == b"keep"
 
 
+@pytest.mark.parametrize("cancel_count", [1, 2])
 async def test_cancel_waits_for_file_job(
-    hass: HomeAssistant, server: TestServer, tmp_path: Path
+    hass: HomeAssistant, server: TestServer, tmp_path: Path, cancel_count: int
 ) -> None:
     """Test that a cancelled download waits for a running write before cleanup."""
     started = threading.Event()
@@ -1124,13 +1125,45 @@ async def test_cancel_waits_for_file_job(
     ):
         task = hass.async_create_task(download())
         await hass.async_add_executor_job(started.wait)
+        for _ in range(cancel_count):
+            task.cancel()
+            await asyncio.sleep(0)
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    assert events == ["written", "discarded"]
+    assert not list(tmp_path.iterdir())
+
+
+async def test_cancel_with_failing_file_job(
+    hass: HomeAssistant, server: TestServer, tmp_path: Path
+) -> None:
+    """Test that a cancellation wins over a write that fails after it."""
+    started = threading.Event()
+    release = threading.Event()
+
+    def failing_write(file: io.FileIO, chunk: bytes) -> None:
+        started.set()
+        release.wait()
+        raise OSError(errno.EIO, "I/O error")
+
+    async def download() -> None:
+        async with async_download_url_to_file(hass, _url(server, "/file")):
+            pass
+
+    with (
+        patch.object(url_download.tempfile, "gettempdir", return_value=str(tmp_path)),
+        patch.object(url_download, "_write_chunk", failing_write),
+    ):
+        task = hass.async_create_task(download())
+        await hass.async_add_executor_job(started.wait)
         task.cancel()
         await asyncio.sleep(0)
         release.set()
         with pytest.raises(asyncio.CancelledError):
             await task
 
-    assert events == ["written", "discarded"]
     assert not list(tmp_path.iterdir())
 
 
