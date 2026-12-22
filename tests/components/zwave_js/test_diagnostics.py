@@ -151,15 +151,15 @@ async def test_device_diagnostics_error(
         await async_get_device_diagnostics(hass, integration, device)
 
 
-async def test_device_diagnostics_device_kept_after_node_replace(
+async def test_device_diagnostics_hardware_only_device(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     client: MagicMock,
     multisensor_6: Node,
     integration: MockConfigEntry,
 ) -> None:
-    """Test device diagnostics of a device kept after a node replace raises."""
-    # The device of the replaced node only keeps its hardware identifier.
+    """Test device diagnostics of a device with only a hardware identifier raises."""
+    # A leftover device that only has a hardware identifier.
     kept_device = device_registry.async_get_or_create(
         config_entry_id=integration.entry_id,
         identifiers={

@@ -1,6 +1,12 @@
 {
   "entity": {
     "binary_sensor": {
+      "evse_discharging_status": {
+        "default": "mdi:home-battery-outline",
+        "state": {
+          "on": "mdi:home-battery"
+        }
+      },
       "muted": {
         "default": "mdi:bell-off"
       }
@@ -8,6 +14,9 @@
     "button": {
       "ai_spatial_learning": {
         "default": "mdi:creation"
+      },
+      "calibrate_valve": {
+        "default": "mdi:tune-vertical"
       },
       "pause": {
         "default": "mdi:pause"
@@ -43,6 +52,15 @@
       }
     },
     "number": {
+      "all_buttons_led_off_white_tone": {
+        "default": "mdi:palette-outline"
+      },
+      "all_buttons_led_on_white_tone": {
+        "default": "mdi:palette-outline"
+      },
+      "auto_off_time": {
+        "default": "mdi:timer-outline"
+      },
       "cook_time": {
         "default": "mdi:microwave"
       },
@@ -54,6 +72,15 @@
       },
       "initial_brightness": {
         "default": "mdi:brightness-6"
+      },
+      "led_brightness_idle": {
+        "default": "mdi:brightness-5"
+      },
+      "led_brightness_max": {
+        "default": "mdi:brightness-7"
+      },
+      "led_brightness_min": {
+        "default": "mdi:brightness-4"
       },
       "mounting_height": {
         "default": "mdi:human-male-height"
@@ -69,6 +96,12 @@
       }
     },
     "select": {
+      "all_buttons_led_off_color": {
+        "default": "mdi:palette"
+      },
+      "all_buttons_led_on_color": {
+        "default": "mdi:palette"
+      },
       "approach_distance": {
         "default": "mdi:map-marker-distance"
       },
@@ -80,6 +113,21 @@
       },
       "laundry_washer_spin_speed": {
         "default": "mdi:reload"
+      },
+      "led_brightness_mode": {
+        "default": "mdi:brightness-auto"
+      },
+      "led_off_color": {
+        "default": "mdi:palette"
+      },
+      "led_off_white_tone": {
+        "default": "mdi:palette-outline"
+      },
+      "led_on_color": {
+        "default": "mdi:palette"
+      },
+      "led_on_white_tone": {
+        "default": "mdi:palette-outline"
       },
       "mounting_location": {
         "default": "mdi:screwdriver"
@@ -108,9 +156,6 @@
       },
       "air_quality": {
         "default": "mdi:air-filter"
-      },
-      "bat_replacement_description": {
-        "default": "mdi:battery-sync"
       },
       "battery_charge_state": {
         "default": "mdi:battery-charging"
@@ -166,12 +211,6 @@
       "evse_fault_state": {
         "default": "mdi:ev-station"
       },
-      "evse_state": {
-        "default": "mdi:ev-station"
-      },
-      "evse_supply_state": {
-        "default": "mdi:ev-station"
-      },
       "flow": {
         "default": "mdi:pipe"
       },
@@ -223,9 +262,6 @@
       "pump_speed": {
         "default": "mdi:speedometer"
       },
-      "pump_status": {
-        "default": "mdi:pump"
-      },
       "radon_concentration": {
         "default": "mdi:radioactive"
       },
@@ -243,6 +279,9 @@
       "tank_volume": {
         "default": "mdi:water-boiler"
       },
+      "valve_calibration_status": {
+        "default": "mdi:valve"
+      },
       "valve_position": {
         "default": "mdi:valve"
       }
@@ -250,6 +289,9 @@
     "switch": {
       "audible_alarm_enabled": {
         "default": "mdi:bullhorn"
+      },
+      "auto_off": {
+        "default": "mdi:timer-off-outline"
       },
       "child_lock": {
         "default": "mdi:lock",
@@ -261,6 +303,12 @@
       "evse_charging_switch": {
         "default": "mdi:ev-station"
       },
+      "evse_discharging_switch": {
+        "default": "mdi:home-lightning-bolt"
+      },
+      "led_idle_sensing": {
+        "default": "mdi:motion-sensor"
+      },
       "music_sync": {
         "default": "mdi:music",
         "state": {
@@ -269,6 +317,13 @@
       },
       "one_touch_locking": {
         "default": "mdi:gesture-tap-button"
+      },
+      "power_lock": {
+        "default": "mdi:lock",
+        "state": {
+          "off": "mdi:lock-open-variant",
+          "on": "mdi:lock"
+        }
       },
       "privacy_mode_button": {
         "default": "mdi:shield-lock"
