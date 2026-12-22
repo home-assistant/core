@@ -1256,6 +1256,41 @@ async def test_cleanup_error_keeps_download_error(
     assert "Could not remove the temporary download file" in caplog.text
 
 
+async def test_temp_file_remove_error(
+    hass: HomeAssistant, server: TestServer, tmp_path: Path
+) -> None:
+    """Test that a temporary file that can't be removed after use gives an error."""
+    with (
+        patch.object(url_download.tempfile, "gettempdir", return_value=str(tmp_path)),
+        patch.object(
+            Path, "unlink", side_effect=PermissionError(errno.EACCES, "denied")
+        ),
+        pytest.raises(HomeAssistantError),
+    ):
+        async with async_download_url_to_file(hass, _url(server, "/file")):
+            pass
+
+
+async def test_temp_file_remove_error_keeps_body_error(
+    hass: HomeAssistant,
+    server: TestServer,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test that a failed removal doesn't hide an error raised in the body."""
+    with (
+        patch.object(url_download.tempfile, "gettempdir", return_value=str(tmp_path)),
+        patch.object(
+            Path, "unlink", side_effect=PermissionError(errno.EACCES, "denied")
+        ),
+        pytest.raises(ValueError, match="body error"),
+    ):
+        async with async_download_url_to_file(hass, _url(server, "/file")):
+            raise ValueError("body error")
+
+    assert "Could not remove the temporary download file" in caplog.text
+
+
 async def test_temp_file_private(hass: HomeAssistant, server: TestServer) -> None:
     """Test that the temporary file can only be read by the owner."""
     async with async_download_url_to_file(hass, _url(server, "/file")) as download:

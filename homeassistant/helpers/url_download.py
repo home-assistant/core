@@ -280,9 +280,15 @@ async def async_download_url_to_file(
             size=info.size,
             path=path,
         )
-    finally:
+    except BaseException:
         if target is None:
+            await hass.async_add_executor_job(_remove_file_after_error, path)
+        raise
+    if target is None:
+        try:
             await hass.async_add_executor_job(_remove_file, path)
+        except OSError as err:
+            raise os_write_error(err, str(path)) from err
 
 
 @dataclass(slots=True, kw_only=True)
@@ -714,17 +720,22 @@ def _discard_staging_file(staging: _StagingFile) -> None:
     """Close and remove a staging file."""
     with suppress(OSError):
         staging.file.close()
-    _remove_file(staging.path)
+    _remove_file_after_error(staging.path)
 
 
 def _remove_file(path: Path) -> None:
-    """Remove a file if it exists.
+    """Remove a file if it exists."""
+    path.unlink(missing_ok=True)
+
+
+def _remove_file_after_error(path: Path) -> None:
+    """Remove a file if it exists, as cleanup after an error.
 
     A failure is logged and not raised, so it doesn't hide the error that led
     to the cleanup.
     """
     try:
-        path.unlink(missing_ok=True)
+        _remove_file(path)
     except OSError as err:
         _LOGGER.warning(
             "Could not remove the temporary download file %s: %s", path, err
