@@ -552,9 +552,8 @@ async def test_get_related_short_entry_ids(
     """Use the same unambiguous entry IDs as the config tools."""
     entry = MockConfigEntry(domain="test", entry_id="01J00000000000000000001001")
     entry.add_to_hass(hass)
-    MockConfigEntry(domain="test", entry_id="01J00000000000000000011001").add_to_hass(
-        hass
-    )
+    other = MockConfigEntry(domain="test", entry_id="01J00000000000000000011001")
+    other.add_to_hass(hass)
     entity = entity_registry.async_get_or_create(
         "sensor", "test", "temperature", config_entry=entry
     )
@@ -566,6 +565,15 @@ async def test_get_related_short_entry_ids(
     )
     assert result.data["config_entry"]["results"] == {"test:01001": entry.title}
 
+    ambiguous = await tool.async_call(
+        hass,
+        llm.ToolInput(tool.name, {"item_type": "config_entry", "item_id": "test:1001"}),
+        llm_context,
+    )
+    assert ambiguous.error
+
+    # The ID already returned to the model remains valid after the collision disappears.
+    await hass.config_entries.async_remove(other.entry_id)
     result = await tool.async_call(
         hass,
         llm.ToolInput(

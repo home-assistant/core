@@ -13,6 +13,7 @@ from homeassistant.components.llm import LLMTools
 from homeassistant.components.scene import DOMAIN as SCENE_DOMAIN
 from homeassistant.components.script import DOMAIN as SCRIPT_DOMAIN
 from homeassistant.core import HomeAssistant, State, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
@@ -28,7 +29,8 @@ from homeassistant.helpers.llm import (
     ToolAnnotations,
     ToolInput,
     ToolResult,
-    format_short_ids,
+    async_resolve_short_config_entry_id,
+    format_short_config_entry_ids,
     rank_name_match,
 )
 from homeassistant.util.json import JsonObjectType
@@ -268,13 +270,6 @@ class SearchTool(Tool):
         return ToolResult(data=result)
 
 
-def _short_entry_ids(hass: HomeAssistant) -> dict[str, str]:
-    """Include entries outside the results when checking for ambiguous suffixes."""
-    return format_short_ids(
-        (entry.domain, entry.entry_id) for entry in hass.config_entries.async_entries()
-    )
-
-
 def _name(hass: HomeAssistant, item_type: ItemType, item_id: str) -> str | None:
     """Return the name of an item.
 
@@ -378,19 +373,13 @@ class GetRelatedTool(Tool):
                 data={"error": "Set type to get more results of that type."},
                 error=True,
             )
-        if item_type is ItemType.CONFIG_ENTRY and ":" in item_id:
-            item_id = next(
-                (
-                    full_id
-                    for full_id, short_id in _short_entry_ids(hass).items()
-                    if short_id == item_id
-                ),
-                item_id,
-            )
 
         try:
-            _name(hass, item_type, item_id)
-        except KeyError:
+            if item_type is ItemType.CONFIG_ENTRY and ":" in item_id:
+                item_id = async_resolve_short_config_entry_id(hass, item_id).entry_id
+            else:
+                _name(hass, item_type, item_id)
+        except KeyError, HomeAssistantError:
             return ToolResult(
                 data={"error": f"The {item_type} '{item_id}' does not exist."},
                 error=True,
@@ -415,7 +404,9 @@ class GetRelatedTool(Tool):
                     # An automation can use an entity that does not exist
                     results[related_id] = None
             if type_ == ItemType.CONFIG_ENTRY:
-                short_ids = _short_entry_ids(hass)
+                short_ids = format_short_config_entry_ids(
+                    hass.config_entries.async_entries()
+                )
                 results = {
                     short_ids.get(key, key): name for key, name in results.items()
                 }

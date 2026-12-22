@@ -1,6 +1,6 @@
 """LLM tools for the config integration."""
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from contextlib import suppress
 import heapq
 from typing import TYPE_CHECKING, Any, Literal, override
@@ -49,6 +49,8 @@ from homeassistant.helpers.llm import (
     ToolAnnotations,
     ToolInput,
     ToolResult,
+    async_resolve_short_config_entry_id,
+    format_short_config_entry_ids,
     format_short_ids,
     substitute_translation_placeholders,
 )
@@ -94,28 +96,6 @@ _UPDATE_CORE_CONFIG_SCHEMA = probatio.Schema(UPDATE_CONFIG_SCHEMA)
 def _resolve_language(hass: HomeAssistant, language: str | None) -> str:
     """Resolve a translation language code from an LLMContext language."""
     return language if language and language != "*" else (hass.config.language or "en")
-
-
-def _format_short_entry_ids(entries: Iterable[ConfigEntry]) -> dict[str, str]:
-    """Return a mapping of full entry_id to short '<domain>:<suffix>' ID."""
-    return format_short_ids((entry.domain, entry.entry_id) for entry in entries)
-
-
-def _resolve_short_entry_id(hass: HomeAssistant, entry_id: str) -> ConfigEntry:
-    """Resolve a ConfigEntry from a '<domain>:<suffix>' short ID."""
-    domain, sep, suffix = entry_id.partition(":")
-    if not sep or not domain or len(suffix) < SHORT_ID_MIN_LENGTH:
-        raise HomeAssistantError(f"Config entry '{entry_id}' not found.")
-
-    matches = [
-        candidate
-        for candidate in hass.config_entries.async_entries(domain)
-        if candidate.entry_id.endswith(suffix)
-    ]
-    if len(matches) != 1:
-        raise HomeAssistantError(f"Config entry '{entry_id}' not found.")
-
-    return matches[0]
 
 
 def _resolve_short_subentry_id(entry: ConfigEntry, subentry_id: str) -> ConfigSubentry:
@@ -322,7 +302,7 @@ class GetConfigEntriesTool(Tool):
         if domain_filter is not None:
             entries = [entry for entry in entries if entry.domain in domain_filter]
 
-        short_ids = _format_short_entry_ids(entries)
+        short_ids = format_short_config_entry_ids(entries)
 
         if status_filter is not None:
             allowed_states = _STATUS_STATES[status_filter]
@@ -372,7 +352,7 @@ class ReloadConfigEntryTool(Tool):
         entry_id: str = args["entry_id"]
 
         try:
-            entry = _resolve_short_entry_id(hass, entry_id)
+            entry = async_resolve_short_config_entry_id(hass, entry_id)
         except HomeAssistantError as err:
             return _error_result(str(err))
 
@@ -627,7 +607,7 @@ async def _async_finalize_flow_step(
     if flow_type is data_entry_flow.FlowResultType.CREATE_ENTRY and isinstance(
         created_entry := result.get("result"), ConfigEntry
     ):
-        formatted["entry_id"] = _format_short_entry_ids(
+        formatted["entry_id"] = format_short_config_entry_ids(
             hass.config_entries.async_entries(created_entry.domain)
         )[created_entry.entry_id]
 
@@ -687,7 +667,7 @@ class GetFlowsInProgressTool(Tool):
         title_trans = await translation.async_get_translations(
             hass, lang, "title", handlers
         )
-        short_entry_ids = _format_short_entry_ids(
+        short_entry_ids = format_short_config_entry_ids(
             hass.config_entries.async_entries(
                 include_ignore=True, include_disabled=True
             )
@@ -872,7 +852,7 @@ class StartFlowTool(Tool):
                     f"'entry_id' is required when flow_type is '{flow_type}'."
                 )
             try:
-                entry = _resolve_short_entry_id(hass, entry_id)
+                entry = async_resolve_short_config_entry_id(hass, entry_id)
             except HomeAssistantError as err:
                 return _error_result(str(err))
             if entry.disabled_by is not None:
@@ -1714,7 +1694,7 @@ class GetEntityDetailsTool(Tool):
             subentry_ids.setdefault(device.config_entry_id, set())
             if device.config_subentry_id:
                 subentry_ids[device.config_entry_id].add(device.config_subentry_id)
-        short_ids = _format_short_entry_ids(
+        short_ids = format_short_config_entry_ids(
             hass.config_entries.async_entries(
                 include_ignore=True, include_disabled=True
             )
