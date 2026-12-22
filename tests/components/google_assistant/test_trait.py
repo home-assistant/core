@@ -4622,6 +4622,86 @@ async def test_channel(hass: HomeAssistant) -> None:
     assert len(media_player_calls) == 1
 
 
+@pytest.mark.parametrize(
+    ("change", "service", "expected_calls"),
+    [
+        pytest.param(1, MediaPlayerService.MEDIA_NEXT_TRACK, 1, id="up"),
+        pytest.param(-1, MediaPlayerService.MEDIA_PREVIOUS_TRACK, 1, id="down"),
+        pytest.param(3, MediaPlayerService.MEDIA_NEXT_TRACK, 3, id="up_three"),
+        pytest.param(-3, MediaPlayerService.MEDIA_PREVIOUS_TRACK, 3, id="down_three"),
+    ],
+)
+async def test_channel_relative(
+    hass: HomeAssistant,
+    change: int,
+    service: MediaPlayerService,
+    expected_calls: int,
+) -> None:
+    """Test relative channel changes step through the channels."""
+    trt = trait.ChannelTrait(
+        hass,
+        State(
+            "media_player.living_room_tv",
+            STATE_ON,
+            {
+                EntityStateAttribute.SUPPORTED_FEATURES: (
+                    MediaPlayerEntityFeature.PLAY_MEDIA
+                    | MediaPlayerEntityFeature.NEXT_TRACK
+                    | MediaPlayerEntityFeature.PREVIOUS_TRACK
+                )
+            },
+        ),
+        BASIC_CONFIG,
+    )
+    calls = async_mock_service(hass, media_player.DOMAIN, service)
+
+    await trt.execute(
+        trait.COMMAND_RELATIVE_CHANNEL,
+        BASIC_DATA,
+        {"relativeChannelChange": change},
+        {},
+    )
+
+    assert [call.data for call in calls] == [
+        {TargetKey.ENTITY_ID: "media_player.living_room_tv"}
+    ] * expected_calls
+
+
+@pytest.mark.parametrize(
+    ("change", "features"),
+    [
+        pytest.param(1, MediaPlayerEntityFeature.PREVIOUS_TRACK, id="up"),
+        pytest.param(-1, MediaPlayerEntityFeature.NEXT_TRACK, id="down"),
+    ],
+)
+async def test_channel_relative_not_supported(
+    hass: HomeAssistant, change: int, features: MediaPlayerEntityFeature
+) -> None:
+    """Test relative channel changes in a direction the TV cannot step."""
+    trt = trait.ChannelTrait(
+        hass,
+        State(
+            "media_player.living_room_tv",
+            STATE_ON,
+            {
+                EntityStateAttribute.SUPPORTED_FEATURES: (
+                    MediaPlayerEntityFeature.PLAY_MEDIA | features
+                )
+            },
+        ),
+        BASIC_CONFIG,
+    )
+
+    with pytest.raises(SmartHomeError, match="Command not supported") as err:
+        await trt.execute(
+            trait.COMMAND_RELATIVE_CHANNEL,
+            BASIC_DATA,
+            {"relativeChannelChange": change},
+            {},
+        )
+    assert err.value.code == const.ERR_NOT_SUPPORTED
+
+
 async def test_air_quality_description_for_aqi(hass: HomeAssistant) -> None:
     """Test air quality description for a given AQI value."""
     trt = trait.SensorStateTrait(
