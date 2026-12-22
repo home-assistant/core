@@ -311,12 +311,20 @@ async def test_single_region_not_found_sets_up(
     assert state.state == STATE_UNAVAILABLE
 
 
+@pytest.mark.parametrize(
+    "region_error",
+    [
+        pytest.param(ApiResponseError(HTTPStatus.NOT_FOUND), id="not-found"),
+        pytest.param(ApiError("Could not connect to Api"), id="connection-error"),
+    ],
+)
 async def test_region_recovers_after_error(
     hass: HomeAssistant,
     mock_config_entry_multiple_regions: MockConfigEntry,
     mock_nina_class: AsyncMock,
     nina_warnings: list[Warning],
     caplog: pytest.LogCaptureFixture,
+    region_error: ApiError,
 ) -> None:
     """Test a region failure during polling and its recovery."""
     caplog.set_level(logging.INFO, logger="homeassistant.components.nina")
@@ -337,7 +345,7 @@ async def test_region_recovers_after_error(
 
     mock_nina_class.update.return_value = {
         "083350000000": RegionUpdate(warnings=[]),
-        "010590000000": RegionUpdate(error=ApiResponseError(HTTPStatus.NOT_FOUND)),
+        "010590000000": RegionUpdate(error=region_error),
     }
     async_fire_time_changed(hass, utcnow() + SCAN_INTERVAL)
     await hass.async_block_till_done()
