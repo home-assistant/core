@@ -13,7 +13,7 @@ from homeassistant.helpers import device_registry as dr
 from .const import DOMAIN
 from .coordinator import TouchlineSLConfigEntry, TouchlineSLModuleCoordinator
 
-PLATFORMS: list[Platform] = [Platform.CLIMATE, Platform.SENSOR]
+PLATFORMS: list[Platform] = [Platform.CLIMATE, Platform.SELECT, Platform.SENSOR]
 
 
 def _migrate_device_identifiers(
