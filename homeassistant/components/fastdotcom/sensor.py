@@ -1,5 +1,7 @@
 """Support for Fast.com internet speed testing sensor."""
 
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import override
 
 from homeassistant.components.sensor import (
@@ -19,38 +21,51 @@ from .coordinator import FastdotcomConfigEntry, FastdotcomDataUpdateCoordinator
 
 DOWNLOAD_KEY = "download_speed"
 
-SENSORS: tuple[SensorEntityDescription, ...] = (
-    SensorEntityDescription(
+
+@dataclass(frozen=True, kw_only=True)
+class FastdotcomSensorEntityDescription(SensorEntityDescription):
+    """Describes a Fast.com sensor."""
+
+    value_fn: Callable[[dict[str, float]], float | None]
+
+
+SENSORS: tuple[FastdotcomSensorEntityDescription, ...] = (
+    FastdotcomSensorEntityDescription(
         key=DOWNLOAD_KEY,
         translation_key="download",
         device_class=SensorDeviceClass.DATA_RATE,
         native_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=2,
+        value_fn=lambda data: data["download_speed"],
     ),
-    SensorEntityDescription(
+    FastdotcomSensorEntityDescription(
         key="upload_speed",
         translation_key="upload",
         device_class=SensorDeviceClass.DATA_RATE,
         native_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=2,
+        value_fn=lambda data: data["upload_speed"],
     ),
-    SensorEntityDescription(
+    # The library reports a ping of 0 when it could not measure one
+    FastdotcomSensorEntityDescription(
         key="unloaded_ping",
         translation_key="unloaded_ping",
         device_class=SensorDeviceClass.DURATION,
         native_unit_of_measurement=UnitOfTime.MILLISECONDS,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
+        value_fn=lambda data: data["unloaded_ping"] or None,
     ),
-    SensorEntityDescription(
+    FastdotcomSensorEntityDescription(
         key="loaded_ping",
         translation_key="loaded_ping",
         device_class=SensorDeviceClass.DURATION,
         native_unit_of_measurement=UnitOfTime.MILLISECONDS,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
+        value_fn=lambda data: data["loaded_ping"] or None,
     ),
 )
 
@@ -70,13 +85,14 @@ async def async_setup_entry(
 class SpeedtestSensor(CoordinatorEntity[FastdotcomDataUpdateCoordinator], SensorEntity):
     """Implementation of a Fast.com sensor."""
 
+    entity_description: FastdotcomSensorEntityDescription
     _attr_has_entity_name = True
 
     def __init__(
         self,
         entry_id: str,
         coordinator: FastdotcomDataUpdateCoordinator,
-        description: SensorEntityDescription,
+        description: FastdotcomSensorEntityDescription,
     ) -> None:
         """Initialize the sensor."""
         super().__init__(coordinator)
@@ -101,4 +117,4 @@ class SpeedtestSensor(CoordinatorEntity[FastdotcomDataUpdateCoordinator], Sensor
         """Return the state of the sensor."""
         if self.coordinator.data is None:
             return None
-        return self.coordinator.data[self.entity_description.key]
+        return self.entity_description.value_fn(self.coordinator.data)
