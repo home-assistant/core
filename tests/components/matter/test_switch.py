@@ -5,6 +5,7 @@ from typing import Any
 from unittest.mock import MagicMock, call
 
 from chip.clusters import Objects as clusters
+from chip.clusters.ClusterObjects import ClusterAttributeDescriptor
 from chip.clusters.Objects import NullValue
 from matter_server.client.models.node import MatterNode
 from matter_server.common import custom_clusters
@@ -19,6 +20,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from .common import (
+    EVSE_V2X_ATTRIBUTES,
     set_node_attribute,
     snapshot_matter_entities,
     trigger_subscription_callback,
@@ -217,6 +219,25 @@ async def test_matter_exception_on_command(
 
 
 @pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
+@pytest.mark.parametrize("service", ["turn_on", "turn_off"])
+async def test_matter_exception_on_generic_command(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    service: str,
+) -> None:
+    """Test MatterError converts to HomeAssistantError for a command switch."""
+    matter_client.send_device_command.side_effect = MatterError("Boom")
+    with pytest.raises(HomeAssistantError, match="Boom"):
+        await hass.services.async_call(
+            "switch",
+            service,
+            {"entity_id": "switch.evse_enable_charging"},
+            blocking=True,
+        )
+
+
+@pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
 async def test_evse_sensor(
     hass: HomeAssistant,
     matter_client: MagicMock,
@@ -252,11 +273,63 @@ async def test_evse_sensor(
         endpoint_id=1,
         command=clusters.EnergyEvse.Commands.EnableCharging(
             chargingEnabledUntil=NullValue,
-            minimumChargeCurrent=0,
-            maximumChargeCurrent=0,
+            minimumChargeCurrent=6_000,
+            maximumChargeCurrent=32_000,
         ),
         timed_request_timeout_ms=3000,
     )
+
+
+@pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
+async def test_evse_charging_switch_circuit_capacity_below_minimum(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test the minimum charge current is capped at a circuit capacity below 6 A."""
+    set_node_attribute(matter_node, 1, 153, 5, 5_000)
+    await trigger_subscription_callback(hass, matter_client)
+
+    await hass.services.async_call(
+        "switch",
+        "turn_on",
+        {"entity_id": "switch.evse_enable_charging"},
+        blocking=True,
+    )
+    assert matter_client.send_device_command.call_args == call(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command=clusters.EnergyEvse.Commands.EnableCharging(
+            chargingEnabledUntil=NullValue,
+            minimumChargeCurrent=5_000,
+            maximumChargeCurrent=5_000,
+        ),
+        timed_request_timeout_ms=3000,
+    )
+
+
+@pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
+async def test_evse_charging_switch_without_circuit_capacity(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test enabling charging fails when the EVSE reports no circuit capacity."""
+    set_node_attribute(matter_node, 1, 153, 5, 0)
+    await trigger_subscription_callback(hass, matter_client)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            "switch",
+            "turn_on",
+            {"entity_id": "switch.evse_enable_charging"},
+            blocking=True,
+        )
+    assert exc_info.value.translation_key == "evse_circuit_capacity_unknown"
+    assert str(exc_info.value) == (
+        "Can't enable charging: the EVSE has no circuit capacity configured (it reports 0 A)"
+    )
+    assert matter_client.send_device_command.call_count == 0
 
 
 @pytest.mark.parametrize("node_fixture", ["ikea_klippbok_water_leak"])
@@ -733,7 +806,7 @@ async def test_aqara_led_strip_t2(
         node_id=matter_node.node_id,
         attribute_path=create_attribute_path_from_attribute(
             endpoint_id=1,
-            attribute=custom_clusters.AqaraLedStripCluster.Attributes.MusicSyncEnabled,
+            attribute=custom_clusters.AqaraLightingCluster.Attributes.EnableMusicSync,
         ),
         value=False,
     )
@@ -744,3 +817,174 @@ async def test_aqara_led_strip_t2(
     state = hass.states.get("switch.aqara_led_strip_t2_music_sync")
     assert state
     assert state.state == "off"
+
+
+@pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
+async def test_evse_discharging_switch_not_discovered_without_v2x(
+    hass: HomeAssistant,
+    matter_node: MatterNode,
+) -> None:
+    """Test the discharging switch is not created without the V2X feature."""
+    assert hass.states.get("switch.evse_enable_discharging") is None
+
+
+@pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
+@pytest.mark.parametrize(
+    "attributes", [{**EVSE_V2X_ATTRIBUTES, "1/153/65529": [1, 2, 5, 6, 7, 4]}]
+)
+@pytest.mark.usefixtures("matter_node")
+async def test_evse_discharging_switch_not_discovered_without_command(
+    hass: HomeAssistant,
+) -> None:
+    """Test the discharging switch is not created without the EnableDischarging command."""
+    assert hass.states.get("switch.evse_enable_discharging") is None
+    assert hass.states.get("switch.evse_enable_charging")
+
+
+@pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
+@pytest.mark.parametrize("attributes", [EVSE_V2X_ATTRIBUTES])
+async def test_evse_discharging_switch(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test the EVSE discharging switch."""
+    assert hass.states.get("switch.evse_enable_discharging").state == "on"
+    assert hass.states.get("switch.evse_enable_charging").state == "off"
+
+    await hass.services.async_call(
+        "switch",
+        "turn_off",
+        {"entity_id": "switch.evse_enable_discharging"},
+        blocking=True,
+    )
+    assert matter_client.send_device_command.call_args == call(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command=clusters.EnergyEvse.Commands.Disable(),
+        timed_request_timeout_ms=3000,
+    )
+
+    await hass.services.async_call(
+        "switch",
+        "turn_on",
+        {"entity_id": "switch.evse_enable_discharging"},
+        blocking=True,
+    )
+    # MaximumDischargeCurrent is 0, so the circuit capacity sets the limit
+    assert matter_client.send_device_command.call_args == call(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command=clusters.EnergyEvse.Commands.EnableDischarging(
+            dischargingEnabledUntil=NullValue,
+            maximumDischargeCurrent=32_000,
+        ),
+        timed_request_timeout_ms=3000,
+    )
+    assert matter_client.send_device_command.call_count == 2
+
+
+@pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
+@pytest.mark.parametrize("attributes", [EVSE_V2X_ATTRIBUTES])
+@pytest.mark.parametrize(
+    ("supply_state", "charging", "discharging"),
+    [
+        pytest.param(0, "off", "off", id="disabled"),
+        pytest.param(1, "on", "off", id="charging_enabled"),
+        pytest.param(2, "off", "on", id="discharging_enabled"),
+        pytest.param(3, "off", "off", id="disabled_error"),
+        pytest.param(4, "off", "off", id="disabled_diagnostics"),
+        pytest.param(5, "on", "on", id="enabled"),
+    ],
+)
+async def test_evse_switches_supply_state(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    supply_state: int,
+    charging: str,
+    discharging: str,
+) -> None:
+    """Test the EVSE charging and discharging switches follow the supply state."""
+    set_node_attribute(matter_node, 1, 153, 1, supply_state)
+    await trigger_subscription_callback(hass, matter_client)
+
+    assert hass.states.get("switch.evse_enable_charging").state == charging
+    assert hass.states.get("switch.evse_enable_discharging").state == discharging
+
+
+@pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
+@pytest.mark.parametrize("attributes", [EVSE_V2X_ATTRIBUTES])
+async def test_evse_discharging_switch_without_circuit_capacity(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test enabling discharging fails when the EVSE reports no circuit capacity."""
+    set_node_attribute(matter_node, 1, 153, 5, 0)
+    await trigger_subscription_callback(hass, matter_client)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            "switch",
+            "turn_on",
+            {"entity_id": "switch.evse_enable_discharging"},
+            blocking=True,
+        )
+    assert exc_info.value.translation_key == "evse_discharge_circuit_capacity_unknown"
+    assert matter_client.send_device_command.call_count == 0
+
+
+@pytest.mark.parametrize("node_fixture", ["zimi_smarter_switch_6_gang"])
+@pytest.mark.parametrize(
+    ("entity_id", "attribute"),
+    [
+        pytest.param(
+            "switch.smsw6_top_left_power_lock",
+            custom_clusters.ZimiSwitchCluster.Attributes.PowerLockEnable,
+            id="power_lock",
+        ),
+        pytest.param(
+            "switch.smsw6_top_left_auto_off",
+            custom_clusters.ZimiSwitchCluster.Attributes.AutoOffEnable,
+            id="auto_off",
+        ),
+    ],
+)
+async def test_zimi_switches(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    entity_id: str,
+    attribute: type[ClusterAttributeDescriptor],
+) -> None:
+    """Test switch entities on the Zimi Smarter Switch."""
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "off"
+
+    await hass.services.async_call(
+        "switch",
+        "turn_on",
+        {"entity_id": entity_id},
+        blocking=True,
+    )
+
+    assert matter_client.write_attribute.call_count == 1
+    assert matter_client.write_attribute.call_args == call(
+        node_id=matter_node.node_id,
+        attribute_path=create_attribute_path_from_attribute(
+            endpoint_id=1,
+            attribute=attribute,
+        ),
+        value=True,
+    )
+
+    set_node_attribute(
+        matter_node, 1, attribute.cluster_id, attribute.attribute_id, True
+    )
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "on"

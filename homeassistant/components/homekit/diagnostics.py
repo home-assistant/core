@@ -6,7 +6,7 @@ from pyhap.accessory_driver import AccessoryDriver
 from pyhap.state import State
 
 from homeassistant.components.diagnostics import async_redact_data
-from homeassistant.const import ATTR_CODE
+from homeassistant.const import CONF_CODE
 from homeassistant.core import HomeAssistant
 
 from .accessories import HomeAccessory, HomeBridge
@@ -14,7 +14,7 @@ from .const import CONF_STREAM_SOURCE
 from .models import HomeKitConfigEntry
 
 # Lock and alarm codes, and camera stream sources that can hold credentials
-TO_REDACT = {"access_token", "entity_picture", ATTR_CODE, CONF_STREAM_SOURCE}
+TO_REDACT = {"access_token", "entity_picture", CONF_CODE, CONF_STREAM_SOURCE}
 
 
 async def async_get_config_entry_diagnostics(

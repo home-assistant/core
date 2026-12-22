@@ -23,14 +23,17 @@ from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
 from .conftest import (
+    CONTROLLER_STATUS,
     DISCOVERED_CONTROLLER,
     ROOM_STATUS,
     TEST_HOST,
+    TEST_NAME,
     TEST_UNIQUE_ID,
+    TEST_URL,
     make_state,
 )
 
-TEST_DATA = {CONF_HOST: TEST_HOST}
+TEST_DATA = {CONF_HOST: TEST_URL}
 
 # Searching the network finds nothing unless a test says otherwise.
 pytestmark = pytest.mark.usefixtures("mock_discover_controllers")
@@ -56,13 +59,36 @@ async def test_form_success(
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == TEST_HOST
+    assert result["title"] == TEST_NAME
     assert result["data"] == TEST_DATA
     assert result["result"].unique_id == TEST_UNIQUE_ID
     assert len(mock_setup_entry.mock_calls) == 1
     mock_touchline_controller_class.assert_called_once_with(
-        url=TEST_HOST, client=get_async_client(hass, verify_ssl=False)
+        url=TEST_URL, client=get_async_client(hass, verify_ssl=False)
     )
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_form_title_without_hostname(
+    hass: HomeAssistant,
+    mock_touchline_controller: MagicMock,
+) -> None:
+    """Test the URL is the title when the controller reports no hostname."""
+    mock_touchline_controller.fetch_async.return_value = make_state(
+        ROOM_STATUS, controller=replace(CONTROLLER_STATUS, hostname=None)
+    )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=TEST_DATA
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == TEST_URL
+    assert result["data"] == TEST_DATA
+    assert result["result"].unique_id == TEST_UNIQUE_ID
 
 
 @pytest.mark.parametrize(
@@ -102,7 +128,7 @@ async def test_form_errors(
         user_input=TEST_DATA,
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == TEST_HOST
+    assert result["title"] == TEST_NAME
     assert result["data"] == TEST_DATA
     assert result["result"].unique_id == TEST_UNIQUE_ID
 
@@ -143,8 +169,46 @@ async def test_form_missing_controller_id(
     assert result["result"].unique_id == TEST_UNIQUE_ID
 
 
+@pytest.mark.parametrize(
+    ("user_host", "expected_url"),
+    [
+        pytest.param(TEST_HOST, TEST_URL, id="ip"),
+        pytest.param("1.2.3.4:8080", "http://1.2.3.4:8080", id="ip_with_port"),
+        pytest.param("roth.local", "http://roth.local", id="hostname"),
+        pytest.param("https://1.2.3.4", "https://1.2.3.4", id="https"),
+    ],
+)
+@pytest.mark.usefixtures("mock_touchline_controller", "mock_setup_entry")
+async def test_manual_entry_adds_scheme(
+    hass: HomeAssistant,
+    mock_touchline_controller_class: MagicMock,
+    user_host: str,
+    expected_url: str,
+) -> None:
+    """Test that http:// is added to an entered address without a scheme."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={CONF_HOST: user_host},
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == TEST_NAME
+    assert result["data"] == {CONF_HOST: expected_url}
+    assert result["result"].unique_id == TEST_UNIQUE_ID
+    mock_touchline_controller_class.assert_called_once_with(
+        url=expected_url, client=get_async_client(hass, verify_ssl=False)
+    )
+
+
+@pytest.mark.parametrize(
+    "user_host",
+    [pytest.param(TEST_URL, id="url"), pytest.param(TEST_HOST, id="without_scheme")],
+)
 async def test_already_configured_by_host(
-    hass: HomeAssistant, mock_touchline_controller: MagicMock
+    hass: HomeAssistant, mock_touchline_controller: MagicMock, user_host: str
 ) -> None:
     """Test abort when host is already configured."""
     MockConfigEntry(domain=DOMAIN, data=TEST_DATA).add_to_hass(hass)
@@ -156,11 +220,12 @@ async def test_already_configured_by_host(
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        user_input=TEST_DATA,
+        user_input={CONF_HOST: user_host},
     )
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+    mock_touchline_controller.fetch_async.assert_not_called()
 
 
 async def test_already_configured_by_unique_id(
@@ -190,7 +255,7 @@ async def test_already_configured_by_unique_id(
 DHCP_DISCOVERY = DhcpServiceInfo(
     ip=TEST_HOST, hostname="roth-008149", macaddress="5cc213008149"
 )
-DISCOVERED_HOST = f"http://{TEST_HOST}"
+DISCOVERED_HOST = TEST_URL
 
 
 async def test_dhcp_discovery(
@@ -213,7 +278,7 @@ async def test_dhcp_discovery(
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == DISCOVERED_HOST
+    assert result["title"] == TEST_NAME
     assert result["data"] == {CONF_HOST: DISCOVERED_HOST}
     assert result["result"].unique_id == TEST_UNIQUE_ID
     assert len(mock_setup_entry.mock_calls) == 1
@@ -380,7 +445,7 @@ async def test_pick_controller(
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == DISCOVERED_HOST
+    assert result["title"] == TEST_NAME
     assert result["data"] == {CONF_HOST: DISCOVERED_HOST}
     assert result["result"].unique_id == TEST_UNIQUE_ID
     assert len(mock_setup_entry.mock_calls) == 1
@@ -542,3 +607,99 @@ async def test_pick_already_configured(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+
+
+@pytest.mark.parametrize(
+    ("user_host", "stored_host"),
+    [
+        pytest.param("1.2.3.5", "http://1.2.3.5", id="ip"),
+        pytest.param("https://roth.local", "https://roth.local", id="url"),
+    ],
+)
+async def test_reconfigure(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_touchline_controller_class: MagicMock,
+    mock_touchline_controller: MagicMock,
+    user_host: str,
+    stored_host: str,
+) -> None:
+    """Test changing the URL of a configured controller."""
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+    assert result["errors"] == {}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_HOST: user_host}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert mock_config_entry.data == {CONF_HOST: stored_host}
+    mock_touchline_controller_class.assert_called_with(
+        url=stored_host, client=get_async_client(hass, verify_ssl=False)
+    )
+
+
+@pytest.mark.parametrize(
+    ("side_effect", "error"),
+    [
+        pytest.param(TouchlineConnectionError, "cannot_connect", id="cannot_connect"),
+        pytest.param(Exception, "unknown", id="unknown"),
+    ],
+)
+async def test_reconfigure_errors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_touchline_controller: MagicMock,
+    mock_setup_entry: MagicMock,
+    side_effect: type[Exception],
+    error: str,
+) -> None:
+    """Test the reconfigure flow recovers from an error."""
+    mock_config_entry.add_to_hass(hass)
+    mock_touchline_controller.fetch_async.side_effect = side_effect
+
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_HOST: "1.2.3.5"}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": error}
+
+    mock_touchline_controller.fetch_async.side_effect = None
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_HOST: "1.2.3.5"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert mock_config_entry.data == {CONF_HOST: "http://1.2.3.5"}
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reconfigure_wrong_controller(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_touchline_controller: MagicMock,
+) -> None:
+    """Test the URL is not changed when it points to another controller."""
+    mock_config_entry.add_to_hass(hass)
+    mock_touchline_controller.fetch_async.return_value = make_state(
+        replace(ROOM_STATUS, controller_id=2)
+    )
+
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_HOST: "1.2.3.5"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "wrong_controller"
+    assert mock_config_entry.data == {CONF_HOST: TEST_URL}

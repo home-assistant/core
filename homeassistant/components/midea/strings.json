@@ -655,6 +655,13 @@
       "humidity_compensate": {
         "name": "Humidity compensation"
       },
+      "humidity_level": {
+        "name": "Humidity level",
+        "state": {
+          "high": "[%key:common::state::high%]",
+          "low": "[%key:common::state::low%]"
+        }
+      },
       "humidity_raw": {
         "name": "Raw humidity"
       },
