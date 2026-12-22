@@ -19,14 +19,13 @@ from homeassistant.util.limited_size_dict import LimitedSizeDict
 
 from .agent_pipeline import _AgentPipelineProcessor
 from .const import (
-    CONF_DEBUG_RECORDING_DIR,
-    DATA_CONFIG,
     DATA_LAST_WAKE_UP,
     SAMPLE_CHANNELS,
     SAMPLE_RATE,
     SAMPLE_WIDTH,
     WAKE_WORD_COOLDOWN,
 )
+from .debug_recording import KEY_DEBUG_RECORDING
 from .default_pipeline import _DefaultPipelineProcessor
 from .error import (
     DuplicateWakeUpDetectedError,
@@ -324,8 +323,8 @@ class PipelineRun:
     def _start_debug_recording_thread(self) -> None:
         """Start the debug recording thread if configured."""
         assert self.debug_recording_thread is None
-        if debug_recording_dir := self.hass.data[DATA_CONFIG].get(
-            CONF_DEBUG_RECORDING_DIR
+        if debug_recording_dir := self.hass.data[KEY_DEBUG_RECORDING].directory_for_run(
+            self.pipeline.id
         ):
             if self._device_id is None:
                 run_recording_dir = (

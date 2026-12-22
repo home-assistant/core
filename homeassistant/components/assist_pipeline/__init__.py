@@ -23,6 +23,7 @@ from .const import (
     SAMPLES_PER_CHUNK,
     SATELLITE_ABORT,
 )
+from .debug_recording import KEY_DEBUG_RECORDING, DebugRecording
 from .error import PipelineNotFound
 from .models import (
     AudioSettings,
@@ -94,6 +95,7 @@ CONFIG_SCHEMA = probatio.Schema(
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Assist pipeline integration."""
     hass.data[DATA_CONFIG] = config.get(DOMAIN, {})
+    hass.data[KEY_DEBUG_RECORDING] = DebugRecording(hass)
 
     # wake_word_id -> timestamp of last detection (monotonic_ns)
     hass.data[DATA_LAST_WAKE_UP] = {}

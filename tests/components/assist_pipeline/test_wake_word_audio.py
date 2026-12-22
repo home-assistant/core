@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterable
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 import wave
@@ -14,6 +15,10 @@ from homeassistant.components.assist_pipeline.const import (
     CONF_DEBUG_RECORDING_DIR,
     DOMAIN,
     MS_PER_CHUNK,
+)
+from homeassistant.components.assist_pipeline.debug_recording import (
+    DEFAULT_RECORDING_DIR,
+    KEY_DEBUG_RECORDING,
 )
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.setup import async_setup_component
@@ -233,6 +238,29 @@ async def test_wake_word_audio_debug_recording(
         assert wake_wav.readframes(wake_wav.getnframes()) == WAKE + WORD
     with wave.open(str(files[stt_names[0]]), "rb") as stt_wav:
         assert stt_wav.readframes(stt_wav.getnframes()) == COMMAND
+
+
+@pytest.mark.parametrize(
+    ("minutes", "recorded"),
+    [pytest.param(5, True, id="on"), pytest.param(None, False, id="off")],
+)
+@pytest.mark.usefixtures("init_components", "mock_stt_provider_entity")
+async def test_debug_recording_switched_on_in_ui(
+    hass: HomeAssistant, tmp_path: Path, minutes: int | None, recorded: bool
+) -> None:
+    """Test runs record to the default directory only while recording is on."""
+    hass.config.config_dir = str(tmp_path)
+    if minutes is not None:
+        hass.data[KEY_DEBUG_RECORDING].enable(
+            assist_pipeline.async_get_pipeline(hass).id, timedelta(minutes=minutes)
+        )
+
+    await _async_run_pipeline(
+        hass, _audio_stream(WAKE, WORD, COMMAND), 2 * MS_PER_CHUNK
+    )
+    await hass.async_block_till_done()
+
+    assert (tmp_path / DEFAULT_RECORDING_DIR).exists() is recorded
 
 
 @pytest.mark.usefixtures("init_components")
