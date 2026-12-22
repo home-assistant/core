@@ -2,6 +2,7 @@
 
 from typing import override
 
+from pyimouapi.const import PARAM_STATE
 from pyimouapi.ha_device import ImouHaDevice
 
 from homeassistant.components.number import (
@@ -20,7 +21,6 @@ from .const import (
     imou_device_identifier,
 )
 from .coordinator import ImouConfigEntry, ImouDataUpdateCoordinator
-from .countdown import parse_countdown_minutes
 from .entity import ImouEntity
 from .helpers import async_wrap_imou_command
 
@@ -74,41 +74,33 @@ async def async_setup_entry(
 
 
 class ImouCountdownNumber(ImouEntity, NumberEntity):
-    """Plug switch delay in minutes; remaining counts down on this Home Assistant."""
+    """Plug switch delay in minutes reported by the cloud."""
 
     entity_description: NumberEntityDescription
 
     @property
     @override
     def native_value(self) -> float:
-        """Return remaining minutes from the local clock, else the device value."""
-        tracker = self.coordinator.countdown
-        if tracker.tracks(self._device_key):
-            return float(tracker.remaining_minutes(self._device_key))
-        return float(parse_countdown_minutes(self.device))
+        """Return remaining countdown minutes reported by the device."""
+        raw = self.device.texts.get(self.entity_description.key, {}).get(
+            PARAM_STATE, "0"
+        )
+        try:
+            return float(max(0, int(raw)))
+        except TypeError, ValueError:
+            return 0.0
 
     @override
     async def async_set_native_value(self, value: float) -> None:
-        """Write minutes to the device and start the local remaining clock."""
+        """Write countdown minutes to the device."""
         await self._async_set_countdown(int(value))
-
-    @override
-    async def async_added_to_hass(self) -> None:
-        """Continue a countdown that the last status refresh already reported."""
-        await super().async_added_to_hass()
-        self.coordinator.countdown.seed_if_idle(
-            self.hass, self.coordinator, self.device
-        )
 
     @async_wrap_imou_command("set_text_value_failed")
     async def _async_set_countdown(self, minutes: int) -> None:
-        """Call the vendor library and arm the local clock."""
+        """Call the vendor library and publish the written value."""
         await self.coordinator.device_manager.async_set_text_value(
             self.device,
-            PARAM_COUNT_DOWN_SWITCH,
+            self.entity_description.key,
             str(minutes),
-        )
-        self.coordinator.countdown.start_minutes(
-            self.hass, self.coordinator, self._device_key, minutes
         )
         self.async_write_ha_state()
