@@ -1,9 +1,15 @@
 """Fixtures for the OpenWrt (ubus) integration tests."""
 
 from collections.abc import Callable, Generator
-from unittest.mock import AsyncMock, MagicMock, patch
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
-from aioubus import HostapdClients, parse_dnsmasq_leases, parse_odhcpd_leases
+from aioubus import (
+    HostapdClients,
+    UbusClient,
+    parse_dnsmasq_leases,
+    parse_odhcpd_leases,
+)
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -25,6 +31,7 @@ from homeassistant.const import (
 )
 
 MOCK_HOST = "192.168.1.1"
+MOCK_AP_HOST = "192.168.1.2"
 
 MOCK_CONFIG = {
     CONF_HOST: MOCK_HOST,
@@ -99,3 +106,28 @@ def mock_ubus_client() -> Generator[MagicMock]:
             load_json_object_fixture("odhcpd_ipv4leases.json", DOMAIN)
         )
         yield mock_client
+
+
+@pytest.fixture
+def mock_ap_entry() -> MockConfigEntry:
+    """Return a config entry for an access point without a DHCP server."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        data={**MOCK_CONFIG, CONF_HOST: MOCK_AP_HOST, CONF_DHCP_SOFTWARE: "none"},
+        title=MOCK_AP_HOST,
+    )
+
+
+@pytest.fixture
+def mock_ap_client(mock_ubus_client: MagicMock) -> MagicMock:
+    """Mock the client of the access point, which starts without clients."""
+    router = mock_ubus_client.return_value
+    access_point = create_autospec(UbusClient, instance=True)
+    access_point.list_hostapd_interfaces.return_value = ("phy0-ap0",)
+    access_point.get_hostapd_clients.side_effect = authorized_on_all_interfaces()
+
+    def _create_client(host: str, *args: Any, **kwargs: Any) -> MagicMock:
+        return access_point if host == MOCK_AP_HOST else router
+
+    mock_ubus_client.side_effect = _create_client
+    return access_point

@@ -1,6 +1,7 @@
 """DataUpdateCoordinator for the OpenWrt (ubus) integration."""
 
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from ipaddress import ip_address
 import logging
@@ -17,10 +18,11 @@ from homeassistant.const import (
     CONF_USERNAME,
     CONF_VERIFY_SSL,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
+from homeassistant.util.hass_dict import HassKey
 
 from .const import CONF_DHCP_SOFTWARE, DEFAULT_SSL, DEFAULT_VERIFY_SSL, DOMAIN
 
@@ -29,7 +31,47 @@ _LOGGER = logging.getLogger(__name__)
 UPDATE_INTERVAL = timedelta(seconds=30)
 LEASE_REREAD_INTERVAL = timedelta(minutes=10)
 
+SIGNAL_CLIENTS_UPDATED = f"{DOMAIN}_clients_updated"
+
 type UbusConfigEntry = ConfigEntry[UbusDataUpdateCoordinator]
+
+
+@dataclass
+class UbusData:
+    """Clients seen by all loaded entries, so a roaming client keeps one tracker."""
+
+    coordinators: dict[str, UbusDataUpdateCoordinator] = field(default_factory=dict)
+    # MAC address -> ID of the entry which created its tracker.
+    owners: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def complete(self) -> bool:
+        """Return whether every loaded entry has current data."""
+        return all(
+            coordinator.last_update_success
+            for coordinator in self.coordinators.values()
+        )
+
+    @property
+    def clients(self) -> dict[str, str | None]:
+        """Return the clients connected to any loaded entry, with a hostname."""
+        clients: dict[str, str | None] = {}
+        for coordinator in self.coordinators.values():
+            if not coordinator.last_update_success:
+                continue
+            for mac, name in coordinator.data.items():
+                if name or mac not in clients:
+                    clients[mac] = name
+        return clients
+
+
+DATA_UBUS: HassKey[UbusData] = HassKey(DOMAIN)
+
+
+@callback
+def async_get_ubus_data(hass: HomeAssistant) -> UbusData:
+    """Return the data shared by all entries of the domain."""
+    return hass.data.setdefault(DATA_UBUS, UbusData())
 
 
 def async_create_client(hass: HomeAssistant, data: Mapping[str, Any]) -> UbusClient:

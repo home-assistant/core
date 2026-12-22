@@ -21,6 +21,8 @@ from homeassistant.const import (
     CONF_USERNAME,
     CONF_VERIFY_SSL,
     STATE_HOME,
+    STATE_NOT_HOME,
+    STATE_UNAVAILABLE,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
@@ -459,3 +461,227 @@ async def test_empty_lease_reread_keeps_known_hostnames(
     )
     assert phone is not None
     assert phone.name == "my-phone"
+
+
+async def _async_poll(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
+    """Let every loaded entry poll its router once."""
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def _async_setup_entries(hass: HomeAssistant, *entries: MockConfigEntry) -> None:
+    """Set up the config entries one after another."""
+    for entry in entries:
+        entry.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_roaming_client_keeps_one_tracker(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    mock_ap_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    mock_ap_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a client roaming between entries is home while any entry sees it."""
+    await _async_setup_entries(hass, mock_config_entry, mock_ap_entry)
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == STATE_HOME
+
+    router_clients = mock_ubus_client.return_value.get_hostapd_clients
+    ap_clients = mock_ap_client.get_hostapd_clients
+
+    # Seen by both while it roams, then only by the access point.
+    ap_clients.side_effect = authorized_on_all_interfaces(MAC_PHONE)
+    await _async_poll(hass, freezer)
+    assert hass.states.get(entity_id).state == STATE_HOME
+
+    router_clients.side_effect = authorized_on_all_interfaces(MAC_LAPTOP)
+    await _async_poll(hass, freezer)
+    assert hass.states.get(entity_id).state == STATE_HOME
+    # The access point has no hostname, which must not rename the device.
+    device = device_registry.async_get(entity_registry.async_get(entity_id).device_id)
+    assert device.name == "my-phone"
+    assert not er.async_entries_for_config_entry(
+        entity_registry, mock_ap_entry.entry_id
+    )
+    assert entity_registry.async_get(entity_id).config_entry_id == (
+        mock_config_entry.entry_id
+    )
+
+    ap_clients.side_effect = authorized_on_all_interfaces()
+    await _async_poll(hass, freezer)
+    assert hass.states.get(entity_id).state == STATE_NOT_HOME
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_client_first_seen_by_other_entry(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    mock_ap_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    mock_ap_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the entry which sees a client first owns its tracker."""
+    await _async_setup_entries(hass, mock_config_entry, mock_ap_entry)
+
+    mock_ap_client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(
+        MAC_GUEST
+    )
+    await _async_poll(hass, freezer)
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_GUEST
+    )
+    assert entity_id is not None
+    assert entity_registry.async_get(entity_id).config_entry_id == (
+        mock_ap_entry.entry_id
+    )
+
+    # Roaming to the router keeps the tracker with the access point.
+    mock_ap_client.get_hostapd_clients.side_effect = authorized_on_all_interfaces()
+    mock_ubus_client.return_value.get_hostapd_clients.side_effect = (
+        authorized_on_all_interfaces(MAC_GUEST)
+    )
+    await _async_poll(hass, freezer)
+    assert hass.states.get(entity_id).state == STATE_HOME
+    assert entity_registry.async_get(entity_id).config_entry_id == (
+        mock_ap_entry.entry_id
+    )
+    assert {
+        entry.unique_id
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, mock_config_entry.entry_id
+        )
+    } == {MAC_PHONE, MAC_LAPTOP}
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_owner_tracks_client_seen_by_other_entry_after_restart(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    mock_ap_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    mock_ap_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the owner creates its tracker for a client only another entry sees."""
+    await _async_setup_entries(hass, mock_config_entry)
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    mock_ubus_client.return_value.get_hostapd_clients.side_effect = (
+        authorized_on_all_interfaces(MAC_LAPTOP)
+    )
+    mock_ap_client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(
+        MAC_PHONE
+    )
+    await _async_setup_entries(hass, mock_ap_entry)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(entity_id).state == STATE_HOME
+    assert entity_registry.async_get(entity_id).config_entry_id == (
+        mock_config_entry.entry_id
+    )
+    assert not er.async_entries_for_config_entry(
+        entity_registry, mock_ap_entry.entry_id
+    )
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_unload_and_remove_owner(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    mock_ap_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    mock_ap_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test another entry takes over a client only once its owner is removed."""
+    await _async_setup_entries(hass, mock_config_entry, mock_ap_entry)
+    mock_ap_client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(
+        MAC_PHONE
+    )
+    await _async_poll(hass, freezer)
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    await _async_poll(hass, freezer)
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+    assert not er.async_entries_for_config_entry(
+        entity_registry, mock_ap_entry.entry_id
+    )
+
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_HOME
+
+    assert await hass.config_entries.async_remove(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    await _async_poll(hass, freezer)
+    entries = er.async_entries_for_config_entry(entity_registry, mock_ap_entry.entry_id)
+    assert [entry.entity_id for entry in entries] == [entity_id]
+    assert hass.states.get(entity_id).state == STATE_HOME
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_unreachable_entry(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    mock_ap_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    mock_ap_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test only clients another entry sees are home while an entry fails."""
+    await _async_setup_entries(hass, mock_config_entry, mock_ap_entry)
+    phone = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    laptop = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_LAPTOP
+    )
+    assert phone is not None
+    assert laptop is not None
+
+    mock_ap_client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(
+        MAC_PHONE
+    )
+    mock_ubus_client.return_value.get_hostapd_clients.side_effect = UbusConnectionError(
+        "boom"
+    )
+    await _async_poll(hass, freezer)
+    assert hass.states.get(phone).state == STATE_HOME
+    assert hass.states.get(laptop).state == STATE_UNAVAILABLE
+
+    mock_ap_client.get_hostapd_clients.side_effect = authorized_on_all_interfaces()
+    await _async_poll(hass, freezer)
+    assert hass.states.get(phone).state == STATE_UNAVAILABLE
+
+    mock_ubus_client.return_value.get_hostapd_clients.side_effect = (
+        authorized_on_all_interfaces(MAC_LAPTOP)
+    )
+    await _async_poll(hass, freezer)
+    assert hass.states.get(phone).state == STATE_NOT_HOME
+    assert hass.states.get(laptop).state == STATE_HOME

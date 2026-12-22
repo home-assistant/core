@@ -332,6 +332,64 @@ async def test_remove_config_entry_device(
     assert (hass.states.get(entity_id) is not None) is enabled
 
 
+async def test_remove_device_connected_to_other_entry(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    mock_ap_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    mock_ap_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    hass_ws_client: WebSocketGenerator,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a client another entry sees connected cannot be removed."""
+    for entry in (mock_config_entry, mock_ap_entry):
+        entry.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert await async_setup_component(hass, "config", {})
+    ws_client = await hass_ws_client(hass)
+    device_entry = device_registry.async_get_device_by_connection(
+        (dr.CONNECTION_NETWORK_MAC, MAC_PHONE), mock_config_entry.entry_id
+    )
+    assert device_entry is not None
+
+    mock_ubus_client.return_value.get_hostapd_clients.side_effect = (
+        authorized_on_all_interfaces(MAC_LAPTOP)
+    )
+    mock_ap_client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(
+        MAC_PHONE
+    )
+    freezer.tick(UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    response = await ws_client.remove_device(device_entry.id)
+    assert not response["success"]
+    assert device_registry.async_get(device_entry.id)
+
+    mock_ap_client.get_hostapd_clients.side_effect = authorized_on_all_interfaces()
+    freezer.tick(UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    response = await ws_client.remove_device(device_entry.id)
+    assert response["success"]
+    assert not device_registry.async_get(device_entry.id)
+
+    # The entry which sees the client next tracks it again.
+    mock_ap_client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(
+        MAC_PHONE
+    )
+    freezer.tick(UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert device_registry.async_get_device_by_connection(
+        (dr.CONNECTION_NETWORK_MAC, MAC_PHONE), mock_ap_entry.entry_id
+    )
+
+
 async def test_remove_config_entry_device_rejects_child_device(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,

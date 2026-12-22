@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, override
 import probatio
 
 from homeassistant.components.device_tracker import (
+    DOMAIN as DEVICE_TRACKER_DOMAIN,
     PLATFORM_SCHEMA as DEVICE_TRACKER_PLATFORM_SCHEMA,
     AsyncSeeCallback,
     ScannerEntity,
@@ -27,11 +28,12 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import (
     config_validation as cv,
     device_registry as dr,
+    entity_registry as er,
     issue_registry as ir,
 )
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
     CONF_DHCP_SOFTWARE,
@@ -41,7 +43,7 @@ from .const import (
     DHCP_SOFTWARES,
     DOMAIN,
 )
-from .coordinator import UbusConfigEntry, UbusDataUpdateCoordinator
+from .coordinator import SIGNAL_CLIENTS_UPDATED, UbusConfigEntry, async_get_ubus_data
 
 PLATFORM_SCHEMA = DEVICE_TRACKER_PLATFORM_SCHEMA.extend(
     {
@@ -116,23 +118,39 @@ async def async_setup_entry(
 ) -> None:
     """Set up the device tracker for a ubus config entry."""
     coordinator = config_entry.runtime_data
-    tracked: set[str] = set()
-
+    data = async_get_ubus_data(hass)
+    entry_id = config_entry.entry_id
     device_registry = dr.async_get(hass)
+    entity_registry = er.async_get(hass)
+
+    @callback
+    def _is_new_tracker(mac: str) -> bool:
+        """Return whether this entry creates the tracker of a connected client."""
+        if mac in data.owners:
+            return False
+        if entity_id := entity_registry.async_get_entity_id(
+            DEVICE_TRACKER_DOMAIN, DOMAIN, mac
+        ):
+            return entity_registry.entities[entity_id].config_entry_id == entry_id
+        # A client without a tracker belongs to the first entry which sees it.
+        return coordinator.last_update_success and mac in coordinator.data
 
     @callback
     def _async_update_devices() -> None:
-        new_macs = [mac for mac in coordinator.data if mac not in tracked]
-        tracked.update(new_macs)
+        clients = data.clients
+        new_macs = [mac for mac in clients if _is_new_tracker(mac)]
+        data.owners.update(dict.fromkeys(new_macs, entry_id))
         if new_macs:
-            async_add_entities(UbusScannerEntity(coordinator, mac) for mac in new_macs)
+            async_add_entities(
+                UbusScannerEntity(hass, entry_id, mac, clients[mac]) for mac in new_macs
+            )
         # Rename here, as trackers are disabled by default and get no updates.
-        for mac, name in coordinator.data.items():
+        for mac, name in clients.items():
             if (
                 name
                 and (
                     device_entry := device_registry.async_get_device_by_connection(
-                        (dr.CONNECTION_NETWORK_MAC, mac), config_entry.entry_id
+                        (dr.CONNECTION_NETWORK_MAC, mac), entry_id
                     )
                 )
                 and device_entry.name != name
@@ -147,22 +165,24 @@ async def async_setup_entry(
         if TYPE_CHECKING:
             assert event.data["action"] == "remove"
         connections = set(event.data["device"]["connections"])
-        tracked.difference_update(
-            [
-                mac
-                for mac in tracked
-                if (dr.CONNECTION_NETWORK_MAC, dr.format_mac(mac)) in connections
-            ]
-        )
+        for mac in [
+            mac
+            for mac, owner in data.owners.items()
+            if owner == entry_id
+            and (dr.CONNECTION_NETWORK_MAC, dr.format_mac(mac)) in connections
+        ]:
+            del data.owners[mac]
 
     @callback
     def _is_own_device_removed(event_data: dr.EventDeviceRegistryUpdatedData) -> bool:
         return (
             event_data["action"] == "remove"
-            and event_data["device"]["config_entry_id"] == config_entry.entry_id
+            and event_data["device"]["config_entry_id"] == entry_id
         )
 
-    config_entry.async_on_unload(coordinator.async_add_listener(_async_update_devices))
+    config_entry.async_on_unload(
+        async_dispatcher_connect(hass, SIGNAL_CLIENTS_UPDATED, _async_update_devices)
+    )
     config_entry.async_on_unload(
         hass.bus.async_listen(
             dr.EVENT_DEVICE_REGISTRY_UPDATED,
@@ -173,23 +193,41 @@ async def async_setup_entry(
     _async_update_devices()
 
 
-class UbusScannerEntity(CoordinatorEntity[UbusDataUpdateCoordinator], ScannerEntity):
-    """Representation of a device connected to an OpenWrt router."""
+class UbusScannerEntity(ScannerEntity):
+    """A client of any loaded OpenWrt router, owned by one config entry."""
 
-    def __init__(self, coordinator: UbusDataUpdateCoordinator, mac: str) -> None:
+    _attr_should_poll = False
+
+    def __init__(
+        self, hass: HomeAssistant, entry_id: str, mac: str, name: str | None
+    ) -> None:
         """Initialize the tracked device."""
-        super().__init__(coordinator)
+        self._data = async_get_ubus_data(hass)
         self._mac = mac
         connection = (dr.CONNECTION_NETWORK_MAC, mac)
-        if name := coordinator.data.get(mac):
+        if name:
             self._attr_device_info = dr.DeviceInfo(connections={connection}, name=name)
-        elif dr.async_get(coordinator.hass).async_get_device_by_connection(
-            connection, coordinator.config_entry.entry_id
-        ):
+        elif dr.async_get(hass).async_get_device_by_connection(connection, entry_id):
             # Without a hostname, keep the name of an existing device.
             self._attr_device_info = dr.DeviceInfo(connections={connection})
         else:
             self._attr_device_info = dr.DeviceInfo(connections={connection}, name=mac)
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Follow the updates of every loaded entry."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass, SIGNAL_CLIENTS_UPDATED, self.async_write_ha_state
+            )
+        )
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return whether the client is seen, or every router can be asked."""
+        return self._mac in self._data.clients or self._data.complete
 
     @property
     @override
@@ -200,11 +238,11 @@ class UbusScannerEntity(CoordinatorEntity[UbusDataUpdateCoordinator], ScannerEnt
     @property
     @override
     def is_connected(self) -> bool:
-        """Return whether the device is connected to the router."""
-        return self._mac in self.coordinator.data
+        """Return whether the device is connected to any loaded router."""
+        return self._mac in self._data.clients
 
     @property
     @override
     def hostname(self) -> str | None:
         """Return the hostname of the device."""
-        return self.coordinator.data.get(self._mac)
+        return self._data.clients.get(self._mac)
