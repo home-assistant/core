@@ -26,9 +26,10 @@ async def test_validation_grid_power_valid(
     """Test validating grid with valid power sensor."""
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_rate": "sensor.grid_power",
                 }
             ]
@@ -46,11 +47,8 @@ async def test_validation_grid_power_valid(
 
     result = await validate.async_validate(hass)
     assert result.as_dict() == {
-        "energy_sources": [[]],
-        "device_consumption": [],
-        "device_consumption_water": [],
-        "device_consumption_gas": [],
-        "device_consumption_heat": [],
+        "sources": [[]],
+        "devices": [],
         "fixed_costs": [],
     }
 
@@ -61,9 +59,10 @@ async def test_validation_grid_power_wrong_unit(
     """Test validating grid with power sensor having wrong unit."""
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_rate": "sensor.grid_power",
                 }
             ]
@@ -81,7 +80,7 @@ async def test_validation_grid_power_wrong_unit(
 
     result = await validate.async_validate(hass)
     assert result.as_dict() == {
-        "energy_sources": [
+        "sources": [
             [
                 {
                     "type": "entity_unexpected_unit_power",
@@ -90,10 +89,7 @@ async def test_validation_grid_power_wrong_unit(
                 }
             ]
         ],
-        "device_consumption": [],
-        "device_consumption_water": [],
-        "device_consumption_gas": [],
-        "device_consumption_heat": [],
+        "devices": [],
         "fixed_costs": [],
     }
 
@@ -125,9 +121,10 @@ async def test_validation_heat_power(
     """Test validating heat power sensor."""
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "heat",
+                    "resource": "heat",
+                    "type": "meter",
                     "stat_energy_from": "sensor.heat_consumption",
                     "stat_rate": "sensor.heat_power",
                 }
@@ -154,11 +151,8 @@ async def test_validation_heat_power(
     )
 
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [issues],
-        "device_consumption": [],
-        "device_consumption_water": [],
-        "device_consumption_gas": [],
-        "device_consumption_heat": [],
+        "sources": [issues],
+        "devices": [],
         "fixed_costs": [],
     }
 
@@ -204,8 +198,9 @@ async def test_validation_home_power(
     """Test validating the whole-home power sensor."""
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
+                    "resource": "electricity",
                     "type": "home",
                     "stat_energy_to": "sensor.home_energy",
                     "stat_rate": "sensor.home_power",
@@ -233,11 +228,8 @@ async def test_validation_home_power(
     )
 
     assert (await validate.async_validate(hass)).as_dict() == {
-        "energy_sources": [issues],
-        "device_consumption": [],
-        "device_consumption_water": [],
-        "device_consumption_gas": [],
-        "device_consumption_heat": [],
+        "sources": [issues],
+        "devices": [],
         "fixed_costs": [],
     }
 
@@ -248,9 +240,10 @@ async def test_validation_grid_power_wrong_state_class(
     """Test validating grid with power sensor having wrong state class."""
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_rate": "sensor.grid_power",
                 }
             ]
@@ -268,7 +261,7 @@ async def test_validation_grid_power_wrong_state_class(
 
     result = await validate.async_validate(hass)
     assert result.as_dict() == {
-        "energy_sources": [
+        "sources": [
             [
                 {
                     "type": "entity_unexpected_state_class",
@@ -277,10 +270,7 @@ async def test_validation_grid_power_wrong_state_class(
                 }
             ]
         ],
-        "device_consumption": [],
-        "device_consumption_water": [],
-        "device_consumption_gas": [],
-        "device_consumption_heat": [],
+        "devices": [],
         "fixed_costs": [],
     }
 
@@ -291,9 +281,10 @@ async def test_validation_grid_power_entity_missing(
     """Test validating grid with missing power sensor."""
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_rate": "sensor.missing_power",
                 }
             ]
@@ -302,7 +293,7 @@ async def test_validation_grid_power_entity_missing(
 
     result = await validate.async_validate(hass)
     assert result.as_dict() == {
-        "energy_sources": [
+        "sources": [
             [
                 {
                     "type": "statistics_not_defined",
@@ -316,10 +307,7 @@ async def test_validation_grid_power_entity_missing(
                 },
             ]
         ],
-        "device_consumption": [],
-        "device_consumption_water": [],
-        "device_consumption_gas": [],
-        "device_consumption_heat": [],
+        "devices": [],
         "fixed_costs": [],
     }
 
@@ -330,9 +318,10 @@ async def test_validation_grid_power_entity_unavailable(
     """Test validating grid with unavailable power sensor."""
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_rate": "sensor.unavailable_power",
                 }
             ]
@@ -342,7 +331,7 @@ async def test_validation_grid_power_entity_unavailable(
 
     result = await validate.async_validate(hass)
     assert result.as_dict() == {
-        "energy_sources": [
+        "sources": [
             [
                 {
                     "type": "entity_unavailable",
@@ -351,10 +340,7 @@ async def test_validation_grid_power_entity_unavailable(
                 }
             ]
         ],
-        "device_consumption": [],
-        "device_consumption_water": [],
-        "device_consumption_gas": [],
-        "device_consumption_heat": [],
+        "devices": [],
         "fixed_costs": [],
     }
 
@@ -365,9 +351,10 @@ async def test_validation_grid_power_entity_non_numeric(
     """Test validating grid with non-numeric power sensor."""
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_rate": "sensor.non_numeric_power",
                 }
             ]
@@ -385,7 +372,7 @@ async def test_validation_grid_power_entity_non_numeric(
 
     result = await validate.async_validate(hass)
     assert result.as_dict() == {
-        "energy_sources": [
+        "sources": [
             [
                 {
                     "type": "entity_state_non_numeric",
@@ -394,10 +381,7 @@ async def test_validation_grid_power_entity_non_numeric(
                 }
             ]
         ],
-        "device_consumption": [],
-        "device_consumption_water": [],
-        "device_consumption_gas": [],
-        "device_consumption_heat": [],
+        "devices": [],
         "fixed_costs": [],
     }
 
@@ -408,9 +392,10 @@ async def test_validation_grid_power_wrong_device_class(
     """Test validating grid with power sensor having wrong device class."""
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_rate": "sensor.wrong_device_class_power",
                 }
             ]
@@ -428,7 +413,7 @@ async def test_validation_grid_power_wrong_device_class(
 
     result = await validate.async_validate(hass)
     assert result.as_dict() == {
-        "energy_sources": [
+        "sources": [
             [
                 {
                     "type": "entity_unexpected_device_class",
@@ -439,10 +424,7 @@ async def test_validation_grid_power_wrong_device_class(
                 }
             ]
         ],
-        "device_consumption": [],
-        "device_consumption_water": [],
-        "device_consumption_gas": [],
-        "device_consumption_heat": [],
+        "devices": [],
         "fixed_costs": [],
     }
 
@@ -454,13 +436,15 @@ async def test_validation_grid_power_different_units(
     # With unified format, each grid has one power sensor, so we use two grids
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_rate": "sensor.power_watt",
                 },
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_rate": "sensor.power_milliwatt",
                 },
             ]
@@ -487,11 +471,8 @@ async def test_validation_grid_power_different_units(
 
     result = await validate.async_validate(hass)
     assert result.as_dict() == {
-        "energy_sources": [[], []],
-        "device_consumption": [],
-        "device_consumption_water": [],
-        "device_consumption_gas": [],
-        "device_consumption_heat": [],
+        "sources": [[], []],
+        "devices": [],
         "fixed_costs": [],
     }
 
@@ -504,9 +485,10 @@ async def test_validation_grid_power_external_statistics(
 
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_rate": "external:power_stat",
                 }
             ]
@@ -515,7 +497,7 @@ async def test_validation_grid_power_external_statistics(
 
     result = await validate.async_validate(hass)
     assert result.as_dict() == {
-        "energy_sources": [
+        "sources": [
             [
                 {
                     "type": "statistics_not_defined",
@@ -524,10 +506,7 @@ async def test_validation_grid_power_external_statistics(
                 }
             ]
         ],
-        "device_consumption": [],
-        "device_consumption_water": [],
-        "device_consumption_gas": [],
-        "device_consumption_heat": [],
+        "devices": [],
         "fixed_costs": [],
     }
 
@@ -540,9 +519,10 @@ async def test_validation_grid_power_recorder_untracked(
 
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_rate": "sensor.untracked_power",
                 }
             ]
@@ -551,7 +531,7 @@ async def test_validation_grid_power_recorder_untracked(
 
     result = await validate.async_validate(hass)
     assert result.as_dict() == {
-        "energy_sources": [
+        "sources": [
             [
                 {
                     "type": "recorder_untracked",
@@ -560,10 +540,7 @@ async def test_validation_grid_power_recorder_untracked(
                 }
             ]
         ],
-        "device_consumption": [],
-        "device_consumption_water": [],
-        "device_consumption_gas": [],
-        "device_consumption_heat": [],
+        "devices": [],
         "fixed_costs": [],
     }
 
@@ -609,16 +586,21 @@ async def test_validation_battery_direction_power(
     """Test validating the power sensors of a battery measured per direction."""
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from_solar": "sensor.battery_from_solar",
                     "stat_energy_to_home": "sensor.battery_to_home",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_to_home": "sensor.battery_to_home_power"
                     },
                 },
-                {"type": "solar", "stat_energy_from": "sensor.solar_production"},
+                {
+                    "resource": "electricity",
+                    "type": "production",
+                    "stat_energy_from": "sensor.solar_production",
+                },
             ]
         }
     )
@@ -643,4 +625,4 @@ async def test_validation_battery_direction_power(
     )
 
     result = (await validate.async_validate(hass)).as_dict()
-    assert result["energy_sources"][0] == issues
+    assert result["sources"][0] == issues

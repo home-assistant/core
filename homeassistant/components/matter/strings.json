@@ -1259,11 +1259,11 @@
       "evse_discharging_switch": {
         "name": "Enable discharging"
       },
+      "led_idle_sensing": {
+        "name": "LED idle sensing"
+      },
       "led_indicator": {
         "name": "LED indicator"
-      },
-      "led_proximity_dimming": {
-        "name": "LED proximity dimming"
       },
       "music_sync": {
         "name": "Music sync"

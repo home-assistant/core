@@ -45,6 +45,9 @@ AMS_SLOT_1_REMAINING = "sensor.ams_a_slot_1_remaining"
 AMS_HT_SLOT = "sensor.ht_a_slot"
 AMS_DRYING_FINISH = "sensor.ams_a_drying_finish"
 AMS_HT_DRYING_FINISH = "sensor.ht_a_drying_finish"
+EXTERNAL_SPOOL = "sensor.x1_carbon_external_spool"
+LEFT_EXTERNAL_SPOOL = "sensor.x1_carbon_left_external_spool"
+RIGHT_EXTERNAL_SPOOL = "sensor.x1_carbon_right_external_spool"
 MOUNTED_HOTEND = "sensor.x1_carbon_hotend_rack_mounted_hotend"
 HOTEND_1 = "sensor.x1_carbon_hotend_rack_hotend_1"
 HOTEND_2 = "sensor.x1_carbon_hotend_rack_hotend_2"
@@ -818,4 +821,106 @@ async def test_rack_removed(
     assert (state := hass.states.get(MOUNTED_HOTEND)) is not None
     assert state.state == STATE_UNAVAILABLE
     assert (state := hass.states.get(HOTEND_1)) is not None
+    assert state.state == STATE_UNAVAILABLE
+
+
+@pytest.mark.freeze_time("2026-11-15 12:00:00+00:00")
+@pytest.mark.usefixtures("mock_external_spool")
+async def test_external_spool_sensors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the sensors of a printer with an external spool."""
+    with patch("homeassistant.components.bambu_lab._PLATFORMS", [Platform.SENSOR]):
+        await setup_integration(hass, mock_config_entry)
+
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+
+async def test_external_spool_of_each_extruder(
+    hass: HomeAssistant,
+    mock_two_extruders: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a printer with two extruders has a sensor for the spool of each."""
+    mock_two_extruders.state = replace(
+        mock_two_extruders.state,
+        external_spools={
+            ExtruderPosition.RIGHT: ExternalSpool(
+                extruder=ExtruderPosition.RIGHT,
+                filament=Filament(type="PLA", name="PLA Basic"),
+            ),
+            ExtruderPosition.LEFT: ExternalSpool(extruder=ExtruderPosition.LEFT),
+        },
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert (state := hass.states.get(RIGHT_EXTERNAL_SPOOL)) is not None
+    assert state.state == "PLA Basic"
+    assert (state := hass.states.get(LEFT_EXTERNAL_SPOOL)) is not None
+    assert state.state == "empty"
+    assert hass.states.get(EXTERNAL_SPOOL) is None
+
+
+@pytest.mark.parametrize(
+    ("filament", "expected_state", "expected_color"),
+    [
+        pytest.param(None, "empty", None, id="empty"),
+        pytest.param(
+            Filament(type="ABS", name="ABS-GF", color="161616FF"),
+            "ABS-GF",
+            "#161616FF",
+            id="other_filament",
+        ),
+        pytest.param(
+            Filament(color="161616FF"),
+            STATE_UNKNOWN,
+            "#161616FF",
+            id="unknown_filament",
+        ),
+    ],
+)
+async def test_external_spool_update(
+    hass: HomeAssistant,
+    mock_external_spool: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    filament: Filament | None,
+    expected_state: str,
+    expected_color: str | None,
+) -> None:
+    """Test the sensor of an external spool follows the printer."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert (state := hass.states.get(EXTERNAL_SPOOL)) is not None
+    assert state.state == "PETG HF"
+
+    spools = mock_external_spool.state.external_spools
+    spool = replace(spools[ExtruderPosition.RIGHT], filament=filament)
+    mock_external_spool.state = replace(
+        mock_external_spool.state, external_spools={ExtruderPosition.RIGHT: spool}
+    )
+    push_update(mock_external_spool)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(EXTERNAL_SPOOL)) is not None
+    assert state.state == expected_state
+    assert state.attributes["color"] == expected_color
+
+
+async def test_external_spool_removed(
+    hass: HomeAssistant,
+    mock_external_spool: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the sensor is unavailable once the printer no longer reports the spool."""
+    await setup_integration(hass, mock_config_entry)
+
+    mock_external_spool.state = replace(mock_external_spool.state, external_spools={})
+    push_update(mock_external_spool)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(EXTERNAL_SPOOL)) is not None
     assert state.state == STATE_UNAVAILABLE
