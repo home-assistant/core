@@ -23,6 +23,7 @@ from homeassistant.components.hassio import (
     SupervisorError,
     get_supervisor_client,
 )
+from homeassistant.components.thread import async_register_border_router_manager
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_URL, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant, callback
@@ -55,7 +56,7 @@ from .helpers import (
 )
 from .models import MatterDeviceInfo
 from .services import async_setup_services
-from .thread_border_router import ThreadDatasetImporter
+from .thread_border_router import MatterBorderRouterManager, ThreadDatasetImporter
 
 if TYPE_CHECKING:
     from matter_ble_proxy import MatterBleProxy
@@ -242,6 +243,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: MatterConfigEntry) -> No
         await hass.config_entries.async_forward_entry_setups(entry, SUPPORTED_PLATFORMS)
         await matter.setup_nodes()
         thread_datasets.async_setup()
+        entry.async_on_unload(
+            async_register_border_router_manager(
+                hass, MatterBorderRouterManager(hass, entry.entry_id, matter_client)
+            )
+        )
     except Exception as err:  # noqa: BLE001
         # Platform/node setup raised. Cancel the listen task so the cleanup
         # block below tears down the matter client and BLE proxy alongside
