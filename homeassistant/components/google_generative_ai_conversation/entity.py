@@ -102,6 +102,14 @@ _GEMINI_TEXT_ALIASES = {
     "gemini-pro-latest",
     "gemini-flash-lite-latest",
 }
+_GEMINI_4_ELEMENTAL_MODELS = {
+    "helium",
+    "hydrogen",
+    "neon",
+    "carbon",
+    "argon",
+}
+_NON_TEXT_MODEL_TOKENS = {"tts", "image", "live", "transcribe", "embedding"}
 
 
 def _gemini_version(name: str) -> tuple[int, int] | None:
@@ -139,6 +147,27 @@ def supports_voice_library(model: str) -> bool:
     return version is not None and version >= (3, 8)
 
 
+def _is_gemini_4_elemental_model(name: str) -> bool:
+    """Check if the model is a Gemini 4 elemental text model."""
+    if name == "gemini-helium" or name.startswith("gemini-helium-"):
+        return not _NON_TEXT_MODEL_TOKENS.intersection(name.split("-")[2:])
+    if not name.startswith("gemini-4-"):
+        return False
+    tokens = name.split("-")[2:]
+    return (
+        bool(tokens)
+        and tokens[0] in _GEMINI_4_ELEMENTAL_MODELS
+        and not _NON_TEXT_MODEL_TOKENS.intersection(tokens[1:])
+    )
+
+
+def _supports_minimal_thinking_level(name: str) -> bool:
+    """Return whether a Gemini 4 elemental model supports minimal thinking."""
+    return name in {"gemini-helium", "gemini-4-helium"} or name.startswith(
+        ("gemini-helium-", "gemini-4-helium-")
+    )
+
+
 def _is_thinking_model(model: str) -> bool:
     """Check if the model uses the integration's thinking configuration."""
     name = model.removeprefix("models/")
@@ -146,6 +175,8 @@ def _is_thinking_model(model: str) -> bool:
     if name.endswith(("tts", "image", "image-preview")):
         return False
     if name in _GEMINI_TEXT_ALIASES:
+        return True
+    if _is_gemini_4_elemental_model(name):
         return True
     if (version := _gemini_version(name)) is None:
         return False
@@ -157,15 +188,17 @@ def _is_thinking_model(model: str) -> bool:
         version[0] > 3
         and bool(tokens)
         and tokens[0] in {"flash", "pro"}
-        and not {"tts", "image", "live", "transcribe", "embedding"}.intersection(tokens)
+        and not _NON_TEXT_MODEL_TOKENS.intersection(tokens)
     )
 
 
 def _is_gemini_3_model(model: str) -> bool:
     """Check if the model uses thinking levels rather than numeric budgets."""
     name = model.removeprefix("models/")
-    return name in _GEMINI_TEXT_ALIASES or (
-        (version := _gemini_version(name)) is not None and version[0] >= 3
+    return (
+        name in _GEMINI_TEXT_ALIASES
+        or _is_gemini_4_elemental_model(name)
+        or ((version := _gemini_version(name)) is not None and version[0] >= 3)
     )
 
 
@@ -215,9 +248,10 @@ def _create_thinking_config(
             "high": ThinkingLevel.HIGH,
         }
         version = _gemini_version(name)
-        if (
+        if not _supports_minimal_thinking_level(name) and (
             "pro" in name
             or name in _GEMINI_TEXT_ALIASES
+            or _is_gemini_4_elemental_model(name)
             or (
                 version is not None
                 and version >= (3, 6)
