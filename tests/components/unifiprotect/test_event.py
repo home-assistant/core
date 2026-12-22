@@ -2586,7 +2586,7 @@ async def test_detection_event_dedup_follows_library_cache(
     await hass.async_block_till_done()
     assert len(events) == 4
 
-    # A dropped id that shows up again is a new event.
+    # The dropped id was forgotten, so the memory stays bounded.
     _send(0)
     await hass.async_block_till_done()
     unsub()
