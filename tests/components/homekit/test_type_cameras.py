@@ -579,6 +579,128 @@ async def test_camera_stream_source_fails(hass: HomeAssistant, run_driver) -> No
         await _async_stop_all_streams(hass, acc)
 
 
+@pytest.fixture
+async def native_camera(
+    hass: HomeAssistant, run_driver: HomeDriver, request: pytest.FixtureRequest
+) -> AsyncGenerator[Camera]:
+    """Set up a camera with the optional native restream provider."""
+    await async_setup_component(hass, ffmpeg.DOMAIN, {ffmpeg.DOMAIN: {}})
+    await async_setup_component(hass, camera.DOMAIN, {camera.DOMAIN: {}})
+    await hass.async_block_till_done()
+    entity_id = "camera.demo_camera"
+    hass.states.async_set(entity_id, None)
+    await hass.async_block_till_done()
+    acc = Camera(hass, run_driver, "Camera", entity_id, 2, request.param)
+    acc.run()
+    await _async_setup_endpoints(hass, acc)
+    hass.config.components.add("go2rtc")
+    try:
+        yield acc
+    finally:
+        await _async_stop_all_streams(hass, acc)
+        hass.config.components.remove("go2rtc")
+
+
+@pytest.fixture
+def native_restream_mocks() -> Generator[tuple[MagicMock, AsyncMock, MagicMock]]:
+    """Mock the restream lease and the FFmpeg subprocess."""
+    lease = MagicMock()
+    lease.rtsp_url = "rtsp://127.0.0.1:18554/test-native-source"
+    lease.close = AsyncMock()
+    ffmpeg_mock = _get_working_mock_ffmpeg()
+    with (
+        patch(
+            "homeassistant.components.camera.async_get_stream_source",
+            return_value=None,
+        ),
+        patch(
+            "homeassistant.components.go2rtc.native_restream_adapter."
+            "async_create_ring_restream",
+            return_value=lease,
+        ) as acquire,
+        patch(
+            "homeassistant.components.homekit.type_cameras.HAFFmpeg",
+            return_value=ffmpeg_mock,
+        ),
+    ):
+        yield lease, acquire, ffmpeg_mock
+
+
+@pytest.mark.parametrize("native_camera", [{}], indirect=True)
+async def test_camera_native_restream_lifecycle(
+    hass: HomeAssistant,
+    native_camera: Camera,
+    native_restream_mocks: tuple[MagicMock, AsyncMock, MagicMock],
+) -> None:
+    """Use the native source only while a HomeKit stream is active."""
+    lease, acquire, ffmpeg_mock = native_restream_mocks
+    with patch(
+        "homeassistant.components.homekit.type_cameras.pid_is_alive", return_value=True
+    ):
+        await _async_start_streaming(hass, native_camera)
+        assert ffmpeg_mock.open.call_args.kwargs["input_source"] == (
+            f"-rtsp_transport tcp -i {lease.rtsp_url}"
+        )
+        acquire.assert_awaited_once_with(hass, native_camera.entity_id)
+        lease.close.assert_not_awaited()
+        await _async_stop_all_streams(hass, native_camera)
+        lease.close.assert_awaited_once()
+
+
+@pytest.mark.parametrize("native_camera", [{}], indirect=True)
+@pytest.mark.parametrize(
+    ("ffmpeg_open", "process_alive"),
+    [
+        pytest.param(False, True, id="open-failed"),
+        pytest.param(True, False, id="process-exited"),
+    ],
+)
+async def test_camera_native_restream_start_failure(
+    hass: HomeAssistant,
+    native_camera: Camera,
+    native_restream_mocks: tuple[MagicMock, AsyncMock, MagicMock],
+    ffmpeg_open: bool,
+    process_alive: bool,
+) -> None:
+    """Release the native lease when FFmpeg fails to start."""
+    lease, acquire, ffmpeg_mock = native_restream_mocks
+    ffmpeg_mock.open.return_value = ffmpeg_open
+    with patch(
+        "homeassistant.components.homekit.type_cameras.pid_is_alive",
+        return_value=process_alive,
+    ):
+        await _async_start_streaming(hass, native_camera)
+        acquire.assert_awaited_once_with(hass, native_camera.entity_id)
+        lease.close.assert_awaited_once()
+        await _async_stop_all_streams(hass, native_camera)
+        lease.close.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "native_camera",
+    [{CONF_STREAM_SOURCE: "rtsp://configured.example/stream"}],
+    indirect=True,
+)
+async def test_camera_configured_stream_has_priority(
+    hass: HomeAssistant,
+    native_camera: Camera,
+    native_restream_mocks: tuple[MagicMock, AsyncMock, MagicMock],
+) -> None:
+    """Do not allocate a native restream when the user configured a source."""
+    lease, acquire, ffmpeg_mock = native_restream_mocks
+    with patch(
+        "homeassistant.components.homekit.type_cameras.pid_is_alive", return_value=True
+    ):
+        await _async_start_streaming(hass, native_camera)
+        assert (
+            ffmpeg_mock.open.call_args.kwargs["input_source"]
+            == "-i rtsp://configured.example/stream"
+        )
+        acquire.assert_not_awaited()
+        await _async_stop_all_streams(hass, native_camera)
+        lease.close.assert_not_awaited()
+
+
 async def test_camera_with_no_stream(hass: HomeAssistant, run_driver) -> None:
     """Test a camera that cannot stream."""
     await async_setup_component(hass, ffmpeg.DOMAIN, {ffmpeg.DOMAIN: {}})

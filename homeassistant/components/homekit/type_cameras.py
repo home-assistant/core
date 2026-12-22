@@ -48,6 +48,7 @@ from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_track_time_interval,
 )
+from homeassistant.helpers.importlib import async_import_module
 from homeassistant.util.async_ import create_eager_task
 
 from .accessories import TYPES, HomeDriver
@@ -543,9 +544,49 @@ class Camera(HomeDoorbellAccessory, PyhapCamera):  # type: ignore[misc]
         if not self.homekit_camera_active:
             _LOGGER.debug("[%s] Camera is off in the Home app", self.entity_id)
             return False
-        if not (input_source := await self._async_get_stream_source()):
+        input_source = await self._async_get_stream_source()
+        if not input_source and "go2rtc" in self.hass.config.components:
+            # go2rtc is optional; do not import its dependencies until it is loaded.
+            adapter = await async_import_module(
+                self.hass, "homeassistant.components.go2rtc.native_restream_adapter"
+            )
+            try:
+                lease = await adapter.async_create_ring_restream(
+                    self.hass, self.entity_id
+                )
+            except HomeAssistantError:
+                _LOGGER.warning("Unable to create native camera restream")
+            else:
+                if lease is not None:
+                    # Do not keep a lease if the controller already removed the session.
+                    if self.sessions.get(session_info["id"]) is not session_info:
+                        await lease.close()
+                        return False
+                    session_info["native_restream"] = lease
+                    # The go2rtc RTSP server only supports TCP interleaving.
+                    input_source = f"-rtsp_transport tcp -i {lease.rtsp_url}"
+
+        if not input_source:
             _LOGGER.error("Camera has no stream source")
             return False
+
+        started = False
+        try:
+            started = await self._async_start_stream_with_input(
+                session_info, stream_config, input_source
+            )
+            return started
+        finally:
+            if not started:
+                await self._async_close_native_restream(session_info)
+
+    async def _async_start_stream_with_input(
+        self,
+        session_info: dict[str, Any],
+        stream_config: dict[str, Any],
+        input_source: str,
+    ) -> bool:
+        """Start the existing FFmpeg pipeline with a resolved input."""
         input_source = with_input_flag(input_source)
         video_profile = ""
         if self.config[CONF_VIDEO_CODEC] != VIDEO_CODEC_COPY:
@@ -677,7 +718,10 @@ class Camera(HomeDoorbellAccessory, PyhapCamera):  # type: ignore[misc]
 
         _LOGGER.warning("Streaming process ended unexpectedly - PID %d", ffmpeg_pid)
         self._async_stop_ffmpeg_watch(session_id)
-        self.set_streaming_available(self.sessions[session_id]["stream_idx"])
+        session_info = self.sessions[session_id]
+        self.set_streaming_available(session_info["stream_idx"])
+        await self._async_close_native_restream(session_info)
+
         return False
 
     @callback
@@ -942,7 +986,22 @@ class Camera(HomeDoorbellAccessory, PyhapCamera):  # type: ignore[misc]
             _LOGGER.debug("[%s] Recording ffmpeg: %s", self.entity_id, line)
             lines.append(line)
 
+    async def _async_close_native_restream(self, session_info: dict[str, Any]) -> None:
+        """Release native signaling and the ephemeral go2rtc source."""
+        if (lease := session_info.pop("native_restream", None)) is not None:
+            try:
+                await lease.close()
+            except HomeAssistantError, OSError, TimeoutError:
+                _LOGGER.warning("Unable to fully close native camera restream")
+
     async def stop_stream(self, session_info: dict[str, Any]) -> None:
+        """Stop FFmpeg and release a native restream even on failure."""
+        try:
+            await self._async_stop_stream_impl(session_info)
+        finally:
+            await self._async_close_native_restream(session_info)
+
+    async def _async_stop_stream_impl(self, session_info: dict[str, Any]) -> None:
         """Stop the stream for the given ``session_id``."""
         session_id = session_info["id"]
         if proxy := session_info.pop(AUDIO_PROXY, None):
