@@ -4702,6 +4702,45 @@ async def test_channel_relative_not_supported(
     assert err.value.code == const.ERR_NOT_SUPPORTED
 
 
+@pytest.mark.parametrize(
+    ("change", "service"),
+    [
+        pytest.param(21, MediaPlayerService.MEDIA_NEXT_TRACK, id="up"),
+        pytest.param(-21, MediaPlayerService.MEDIA_PREVIOUS_TRACK, id="down"),
+    ],
+)
+async def test_channel_relative_too_many_steps(
+    hass: HomeAssistant, change: int, service: MediaPlayerService
+) -> None:
+    """Test a relative channel change above the limit sends nothing to the TV."""
+    trt = trait.ChannelTrait(
+        hass,
+        State(
+            "media_player.living_room_tv",
+            STATE_ON,
+            {
+                EntityStateAttribute.SUPPORTED_FEATURES: (
+                    MediaPlayerEntityFeature.PLAY_MEDIA
+                    | MediaPlayerEntityFeature.NEXT_TRACK
+                    | MediaPlayerEntityFeature.PREVIOUS_TRACK
+                )
+            },
+        ),
+        BASIC_CONFIG,
+    )
+    calls = async_mock_service(hass, media_player.DOMAIN, service)
+
+    with pytest.raises(SmartHomeError, match="limited to 20 steps") as err:
+        await trt.execute(
+            trait.COMMAND_RELATIVE_CHANNEL,
+            BASIC_DATA,
+            {"relativeChannelChange": change},
+            {},
+        )
+    assert err.value.code == const.ERR_VALUE_OUT_OF_RANGE
+    assert not calls
+
+
 async def test_air_quality_description_for_aqi(hass: HomeAssistant) -> None:
     """Test air quality description for a given AQI value."""
     trt = trait.SensorStateTrait(

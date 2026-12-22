@@ -255,6 +255,8 @@ TRAITS: list[type[_Trait]] = []
 
 FAN_SPEED_MAX_SPEED_COUNT = 5
 
+MAX_RELATIVE_CHANNEL_CHANGE = 20
+
 COVER_VALVE_STATES = {
     COVER_DOMAIN: {
         "closed": cover.CoverState.CLOSED.value,
@@ -3171,6 +3173,13 @@ class ChannelTrait(_Trait):
 
         if not features & required_feature:
             raise SmartHomeError(ERR_NOT_SUPPORTED, "Command not supported")
+
+        # Every step is a separate service call
+        if abs(change) > MAX_RELATIVE_CHANNEL_CHANGE:
+            raise SmartHomeError(
+                ERR_VALUE_OUT_OF_RANGE,
+                f"Channel change is limited to {MAX_RELATIVE_CHANNEL_CHANGE} steps",
+            )
 
         for _ in range(abs(change)):
             await self.hass.services.async_call(
