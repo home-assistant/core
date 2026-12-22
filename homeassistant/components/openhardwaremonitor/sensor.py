@@ -24,7 +24,7 @@ from homeassistant.helpers.entity_platform import (
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.util import Throttle
 
-from .const import DEFAULT_PORT, DOMAIN, INTEGRATION_TITLE
+from .const import DEFAULT_PORT, DOMAIN, INTEGRATION_TITLE, REQUEST_TIMEOUT
 
 type OpenHardwareMonitorConfigEntry = ConfigEntry[OpenHardwareMonitorData]
 
@@ -149,7 +149,10 @@ class OpenHardwareMonitorData:
     def __init__(self, hass: HomeAssistant, host: str, port: int) -> None:
         """Initialize the Open Hardware Monitor data-handler."""
         self._client = OHMClient(
-            host, port=port, session=async_get_clientsession(hass), timeout=30.0
+            host,
+            port=port,
+            session=async_get_clientsession(hass),
+            timeout=REQUEST_TIMEOUT,
         )
         self._sensors: dict[tuple[int, ...], Sensor] = {}
         self.devices: list[OpenHardwareMonitorDevice] = []

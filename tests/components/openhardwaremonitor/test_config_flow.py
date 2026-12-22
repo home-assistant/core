@@ -92,7 +92,7 @@ async def test_form(
         ),
         pytest.param(
             OHMHTTPError(401, "http://localhost:8085/data.json"),
-            {"base": "invalid_host"},
+            {"base": "not_an_ohm_server"},
             id="http_error",
         ),
         pytest.param(

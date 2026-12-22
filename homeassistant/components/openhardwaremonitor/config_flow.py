@@ -17,7 +17,7 @@ from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .const import DEFAULT_PORT, DOMAIN
+from .const import DEFAULT_PORT, DOMAIN, REQUEST_TIMEOUT
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -37,7 +37,12 @@ async def _async_validate(hass: HomeAssistant, host: str, port: int) -> dict[str
     if not host:
         return {"base": "invalid_host"}
     try:
-        client = OHMClient(host, port=port, session=async_get_clientsession(hass))
+        client = OHMClient(
+            host,
+            port=port,
+            session=async_get_clientsession(hass),
+            timeout=REQUEST_TIMEOUT,
+        )
         await client.get_data()
     except OHMTimeoutError:
         return {"base": "timeout_connect"}
@@ -48,7 +53,8 @@ async def _async_validate(hass: HomeAssistant, host: str, port: int) -> dict[str
     except OHMError as err:
         if err.transient:
             return {"base": "cannot_connect"}
-        return {"base": "invalid_host"}
+        # The server responded, so the host is valid but not an OHM server
+        return {"base": "not_an_ohm_server"}
     except Exception:
         _LOGGER.exception("Unexpected error validating %s:%s", host, port)
         return {"base": "unknown"}
