@@ -265,3 +265,31 @@ async def test_reconfigure_transmitter_match(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == expected_reason
     assert entry.data[TRANSMITTER_KEY] == expected_transmitter
+
+
+@pytest.mark.parametrize(
+    ("transmitters", "expected_reason"),
+    [
+        pytest.param([], "no_transmitters", id="no_transmitters"),
+        pytest.param(
+            [MockRadioFrequencyEntity("incompatible_rf_transmitter", [])],
+            "no_compatible_transmitters",
+            id="no_compatible_transmitters",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("init_radio_frequency")
+async def test_reconfigure_abort_no_transmitters(
+    hass: HomeAssistant,
+    transmitters: list[MockRadioFrequencyEntity],
+    expected_reason: str,
+) -> None:
+    """Test the reconfigure flow aborts when no transmitter can send the commands."""
+    await hass.data[DATA_COMPONENT].async_add_entities(transmitters)
+    entry = MockConfigEntry(domain=TEST_DOMAIN, data={TRANSMITTER_KEY: ENTITY_ID})
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reconfigure_flow(hass)
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == expected_reason
