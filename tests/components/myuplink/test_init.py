@@ -656,9 +656,28 @@ async def test_deprecated_setting_sensor_issue_point_missing(
 
     # Still in use, so an unrelated change leaves the repair alone
     entity_registry.async_get_or_create(Platform.SENSOR, "test", "other")
-    entity_registry.async_remove("sensor.test_other")
-    await hass.async_block_till_done()
+    with patch(
+        "homeassistant.components.myuplink._async_check_deprecated_setting_sensors"
+    ) as mock_check:
+        entity_registry.async_update_entity(
+            "sensor.test_other", new_entity_id="sensor.test_renamed"
+        )
+        entity_registry.async_remove("sensor.test_renamed")
+        await hass.async_block_till_done()
+    mock_check.assert_not_called()
     assert len(issue_registry.issues) == 1
+
+    # Renaming the replacement still updates the repair
+    switch_id = entity_registry.async_get_entity_id(
+        Platform.SWITCH, DOMAIN, SG_READY_UNIQUE_ID
+    )
+    entity_registry.async_update_entity(switch_id, new_entity_id="switch.renamed")
+    await hass.async_block_till_done()
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"deprecated_setting_sensor_{SG_READY_UNIQUE_ID}"
+    )
+    assert issue is not None
+    assert issue.translation_placeholders["replacement_entity_id"] == "switch.renamed"
 
     if fix == "disable":
         entity_registry.async_update_entity(
