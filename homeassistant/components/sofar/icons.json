@@ -13,6 +13,11 @@
         "default": "mdi:alert-circle-outline"
       }
     },
+    "number": {
+      "battery_priority_cutoff_soc": {
+        "default": "mdi:battery-lock"
+      }
+    },
     "sensor": {
       "bat_config_capacity": {
         "default": "mdi:battery-check-outline"
@@ -46,6 +51,14 @@
       },
       "state_of_health": {
         "default": "mdi:battery-heart"
+      }
+    },
+    "switch": {
+      "battery_priority": {
+        "default": "mdi:battery-lock"
+      },
+      "grid_charging": {
+        "default": "mdi:transmission-tower-import"
       }
     }
   },

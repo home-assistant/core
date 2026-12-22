@@ -14,16 +14,8 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.growatt_server.coordinator import SCAN_INTERVAL
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNKNOWN,
-    Platform,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -56,8 +48,8 @@ async def test_switch_entities(
 @pytest.mark.parametrize(
     ("service", "expected_value"),
     [
-        (SERVICE_TURN_ON, 1),
-        (SERVICE_TURN_OFF, 0),
+        (SwitchService.TURN_ON, 1),
+        (SwitchService.TURN_OFF, 0),
     ],
 )
 async def test_switch_service_call_success(
@@ -70,7 +62,7 @@ async def test_switch_service_call_success(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "switch.min123456_charge_from_grid"},
+        {TargetKey.ENTITY_ID: "switch.min123456_charge_from_grid"},
         blocking=True,
     )
 
@@ -83,7 +75,7 @@ async def test_switch_service_call_success(
 @pytest.mark.usefixtures("entity_registry_enabled_by_default", "init_integration")
 @pytest.mark.parametrize(
     "service",
-    [SERVICE_TURN_ON, SERVICE_TURN_OFF],
+    [SwitchService.TURN_ON, SwitchService.TURN_OFF],
 )
 async def test_switch_service_call_api_error(
     hass: HomeAssistant,

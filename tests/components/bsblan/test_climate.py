@@ -17,28 +17,19 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.bsblan.const import DOMAIN
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
-    ATTR_PRESET_MODE,
     DEFAULT_MAX_TEMP,
     DEFAULT_MIN_TEMP,
     DOMAIN as CLIMATE_DOMAIN,
     PRESET_COMFORT,
     PRESET_ECO,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_TEMPERATURE,
     ClimateEntityFeature,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_TEMPERATURE,
-    STATE_UNAVAILABLE,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant, State as HassState
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -385,8 +376,11 @@ async def test_async_set_hvac_mode(
     # Call the service to set HVAC mode
     await hass.services.async_call(
         domain=CLIMATE_DOMAIN,
-        service=SERVICE_SET_HVAC_MODE,
-        service_data={ATTR_ENTITY_ID: ENTITY_ID, ATTR_HVAC_MODE: mode},
+        service=ClimateService.SET_HVAC_MODE,
+        service_data={
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.HVAC_MODE: mode,
+        },
         blocking=True,
     )
 
@@ -485,8 +479,11 @@ async def test_async_set_temperature(
 
     await hass.services.async_call(
         domain=CLIMATE_DOMAIN,
-        service=SERVICE_SET_TEMPERATURE,
-        service_data={ATTR_ENTITY_ID: ENTITY_ID, ATTR_TEMPERATURE: target_temp},
+        service=ClimateService.SET_TEMPERATURE,
+        service_data={
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.TEMPERATURE: target_temp,
+        },
         blocking=True,
     )
     # Assert that the thermostat method was called with the correct temperature
@@ -763,9 +760,12 @@ async def test_set_temperature_ignored_in_auto_or_off(
     """Test the target temperature is not written in auto or off."""
     mock_bsblan.state.return_value = _circuit_state(hvac_mode_int, "20.0")
     await setup_with_selected_platforms(hass, mock_config_entry, [Platform.CLIMATE])
-    service_data: dict[str, Any] = {ATTR_ENTITY_ID: ENTITY_ID, ATTR_TEMPERATURE: 19.5}
+    service_data: dict[str, Any] = {
+        TargetKey.ENTITY_ID: ENTITY_ID,
+        ClimateServiceArgument.TEMPERATURE: 19.5,
+    }
     if service_hvac_mode is not None:
-        service_data[ATTR_HVAC_MODE] = service_hvac_mode
+        service_data[ClimateServiceArgument.HVAC_MODE] = service_hvac_mode
 
     await hass.services.async_call(
         CLIMATE_DOMAIN, ClimateService.SET_TEMPERATURE, service_data, blocking=True
@@ -803,7 +803,10 @@ async def test_restore_scene_in_auto(
             HassState(
                 ENTITY_ID,
                 HVACMode.AUTO,
-                {ATTR_TEMPERATURE: temperature, ATTR_PRESET_MODE: preset},
+                {
+                    ClimateEntityStateAttribute.TARGET_TEMPERATURE: temperature,
+                    ClimateEntityStateAttribute.PRESET_MODE: preset,
+                },
             )
         ],
     )
@@ -825,7 +828,14 @@ async def test_restore_scene_in_off(
     await setup_with_selected_platforms(hass, mock_config_entry, [Platform.CLIMATE])
 
     await async_reproduce_state(
-        hass, [HassState(ENTITY_ID, HVACMode.OFF, {ATTR_TEMPERATURE: 8.0})]
+        hass,
+        [
+            HassState(
+                ENTITY_ID,
+                HVACMode.OFF,
+                {ClimateEntityStateAttribute.TARGET_TEMPERATURE: 8.0},
+            )
+        ],
     )
 
     mock_bsblan.thermostat.assert_called_once_with(hvac_mode=0, circuit=1)
@@ -847,7 +857,10 @@ async def test_restore_scene_in_permanent_reduced(
             HassState(
                 ENTITY_ID,
                 HVACMode.HEAT,
-                {ATTR_TEMPERATURE: 17.0, ATTR_PRESET_MODE: PRESET_ECO},
+                {
+                    ClimateEntityStateAttribute.TARGET_TEMPERATURE: 17.0,
+                    ClimateEntityStateAttribute.PRESET_MODE: PRESET_ECO,
+                },
             )
         ],
     )

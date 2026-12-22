@@ -10,9 +10,10 @@ from homeassistant.components.climate import (
     PRESET_SLEEP,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
@@ -172,7 +173,7 @@ class Touchline(CoordinatorEntity[TouchlineCoordinator], ClimateEntity):
         try:
             success = (
                 await self.coordinator.controller.set_room_target_temperature_async(
-                    self._room.index, kwargs[ATTR_TEMPERATURE]
+                    self._room.index, kwargs[ClimateServiceArgument.TEMPERATURE]
                 )
             )
         except TouchlineError as err:

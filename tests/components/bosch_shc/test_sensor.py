@@ -4,12 +4,20 @@ from collections.abc import Generator
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
-from boschshcpy import BatteryLevelService, SHCRoomThermostat2, TerminalConfiguration
+from boschshcpy import (
+    BatteryLevelService,
+    CommunicationQualityService,
+    SHCRoomThermostat2,
+    TerminalConfiguration,
+)
 from boschshcpy.services_impl import OutdoorSirenPowerSupplyService, ValveTappetService
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from homeassistant.components.sensor import ATTR_STATE_CLASS, SensorStateClass
+from homeassistant.components.sensor import (
+    SensorEntityCapabilityAttribute,
+    SensorStateClass,
+)
 from homeassistant.const import STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -19,9 +27,14 @@ from homeassistant.util import dt as dt_util
 from .conftest import (
     battery_only_device,
     light_control_device,
+    micromodule_blinds_device,
+    micromodule_shutter_control_device,
     motion_detector2_device,
     outdoor_siren_device,
     setup_integration,
+    shutter_contact2_device,
+    smart_plug_compact_device,
+    smart_plug_device,
     thermostat_device,
     thermostat_gen2_device,
     twinguard_device,
@@ -187,7 +200,10 @@ async def test_room_thermostat_sensors(
     assert hass.states.get("sensor.room_thermostat_2_temperature").state == "22.5"
     humidity = hass.states.get("sensor.room_thermostat_2_humidity")
     assert humidity.state == "45.0"
-    assert humidity.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert (
+        humidity.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
     assert hass.states.get("sensor.room_thermostat_2_floor_temperature").state == "28.5"
 
 
@@ -295,7 +311,10 @@ async def test_twinguard_humidity_is_measurement(
     humidity = hass.states.get("sensor.twinguard_humidity")
     assert humidity is not None
     assert humidity.state == "48.0"
-    assert humidity.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert (
+        humidity.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
 
 @pytest.mark.parametrize(
@@ -469,3 +488,88 @@ async def test_battery_level_disabled_by_default(
     assert entry is not None
     assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
     assert entry.unique_id == "serial-hdm:HomeMaticIP:motion1_battery_level"
+
+
+@pytest.mark.parametrize(
+    "device_buckets",
+    [
+        {
+            "shutter_contacts2": [
+                shutter_contact2_device(
+                    communication_quality=CommunicationQualityService.State.BAD
+                )
+            ],
+            "micromodule_blinds": [micromodule_blinds_device()],
+            "micromodule_shutter_controls": [micromodule_shutter_control_device()],
+            "smart_plugs_compact": [smart_plug_compact_device()],
+        }
+    ],
+    indirect=True,
+)
+@pytest.mark.usefixtures("mock_session")
+async def test_communication_quality_sensors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Devices that report their radio link quality get a sensor for it."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert (
+        hass.states.get("sensor.shutter_contact_communication_quality").state == "BAD"
+    )
+    assert hass.states.get("sensor.blinds_communication_quality").state == "GOOD"
+    assert (
+        hass.states.get("sensor.micromodule_shutter_communication_quality").state
+        == "GOOD"
+    )
+    assert (
+        hass.states.get("sensor.smart_plug_compact_communication_quality").state
+        == "GOOD"
+    )
+
+
+@pytest.mark.parametrize(
+    "device_buckets",
+    [
+        {
+            "smart_plugs": [
+                smart_plug_device(
+                    device_id="hdm:ZigBee:plug-pv",
+                    energy_yield=2500.0,
+                )
+            ],
+            "smart_plugs_compact": [
+                smart_plug_compact_device(
+                    device_id="hdm:ZigBee:compact-pv",
+                    name="Compact PV",
+                    energy_yield=500.0,
+                )
+            ],
+        }
+    ],
+    indirect=True,
+)
+@pytest.mark.usefixtures("mock_session")
+async def test_pv_yield_sensors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A plug in Mini-PV mode reports its yield energy."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get("sensor.smart_plug_energy_yield").state == "2.5"
+    assert hass.states.get("sensor.compact_pv_energy_yield").state == "0.5"
+
+
+@pytest.mark.parametrize(
+    "device_buckets", [{"smart_plugs": [smart_plug_device()]}], indirect=True
+)
+@pytest.mark.usefixtures("mock_session")
+async def test_plug_without_pv_has_no_yield_sensors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A plug that does not report a yield gets no yield entities."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get("sensor.smart_plug_energy_yield") is None

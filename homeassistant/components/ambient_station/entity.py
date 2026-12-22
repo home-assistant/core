@@ -51,7 +51,8 @@ class AmbientWeatherEntity(Entity):
         key = self.entity_description.key
         available_key = TYPE_SOLARRADIATION if key == TYPE_SOLARRADIATION_LX else key
         self._attr_available = last_data.get(available_key) is not None
-        self.update_from_latest_data()
+        if self._attr_available:
+            self.update_from_latest_data()
         self.async_write_ha_state()
 
     @override

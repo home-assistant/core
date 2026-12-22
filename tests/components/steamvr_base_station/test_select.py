@@ -11,8 +11,8 @@ from pytest_homeassistant.components.bluetooth import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.select import (
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
     SelectService,
     SelectServiceArgument,
 )
@@ -117,7 +117,9 @@ async def test_no_standby_on_legacy_firmware(
         BaseStationV2, "supports_standby", new_callable=PropertyMock, return_value=False
     ):
         init_integration.runtime_data.async_update_listeners()
-        assert hass.states.get(POWER_MODE).attributes[ATTR_OPTIONS] == ["on", "sleep"]
+        assert hass.states.get(POWER_MODE).attributes[
+            SelectEntityCapabilityAttribute.OPTIONS
+        ] == ["on", "sleep"]
 
 
 @pytest.mark.usefixtures("init_integration")

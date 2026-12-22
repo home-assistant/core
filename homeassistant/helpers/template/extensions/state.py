@@ -6,13 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from typing_extensions import Sentinel as sentinel
 
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_PERSONS,
-    STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
-    UnitOfLength,
-)
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, UnitOfLength
 from homeassistant.core import State, valid_entity_id
 from homeassistant.helpers import location as loc_helper
 from homeassistant.helpers.template.states import (
@@ -193,11 +187,20 @@ class StateExtension(BaseTemplateExtension):
             if domain == "group" or (
                 (source := sources.get(entity_id)) and source["domain"] == "group"
             ):
+                # Imported here to avoid a circular import
+                from homeassistant.components.group import GroupEntityStateAttribute  # noqa: PLC0415
+
                 # Collect state will be called in here since it's wrapped
-                if group_entities := entity.attributes.get(ATTR_ENTITY_ID):
+                if group_entities := entity.attributes.get(
+                    GroupEntityStateAttribute.ENTITY_ID
+                ):
                     search += group_entities
             elif domain == "zone":
-                if zone_entities := entity.attributes.get(ATTR_PERSONS):
+                from homeassistant.components.zone import ZoneEntityStateAttribute  # noqa: PLC0415
+
+                if zone_entities := entity.attributes.get(
+                    ZoneEntityStateAttribute.PERSONS
+                ):
                     search += zone_entities
             else:
                 _collect_state(hass, entity_id)
