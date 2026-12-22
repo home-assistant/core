@@ -298,6 +298,7 @@ class PipelineRun:
     @callback
     def capture_audio(self, audio_bytes: bytes | None) -> None:
         """Forward an audio chunk to Home Assistant capture mechanisms."""
+        self._stop_debug_recording_if_switched_off()
         if self.debug_recording_queue is not None:
             self.debug_recording_queue.put_nowait(audio_bytes)
 
@@ -319,6 +320,16 @@ class PipelineRun:
         """Start a new debug WAV file if recording is active."""
         if self.debug_recording_queue is not None:
             self.debug_recording_queue.put_nowait(name)
+
+    def _stop_debug_recording_if_switched_off(self) -> None:
+        """Finish the debug recording of a run once its pipeline stops recording."""
+        if (
+            self.debug_recording_queue is not None
+            and self.hass.data[KEY_DEBUG_RECORDING].directory_for_run(self.pipeline.id)
+            is None
+        ):
+            self.debug_recording_queue.put_nowait(None)
+            self.debug_recording_queue = None
 
     def _start_debug_recording_thread(self) -> None:
         """Start the debug recording thread if configured."""
@@ -349,7 +360,7 @@ class PipelineRun:
 
     async def _stop_debug_recording_thread(self) -> None:
         """Stop the debug recording thread."""
-        if self.debug_recording_thread is None or self.debug_recording_queue is None:
+        if self.debug_recording_thread is None:
             return
         await self.hass.async_add_executor_job(self.debug_recording_thread.join)
         self.debug_recording_queue = None

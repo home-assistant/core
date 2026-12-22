@@ -435,20 +435,19 @@ def websocket_set_debug_recording(
         return
 
     pipeline_id = msg["pipeline_id"]
-    try:
-        async_get_pipeline(hass, pipeline_id)
-    except PipelineNotFound:
-        connection.send_error(
-            msg["id"],
-            websocket_api.ERR_NOT_FOUND,
-            f"pipeline_id {pipeline_id} not found",
-        )
-        return
-
-    if msg["enabled"]:
-        debug_recording.enable(pipeline_id, timedelta(minutes=msg["minutes"]))
-    else:
+    if not msg["enabled"]:
         debug_recording.disable(pipeline_id)
+    else:
+        try:
+            async_get_pipeline(hass, pipeline_id)
+        except PipelineNotFound, ValueError:
+            connection.send_error(
+                msg["id"],
+                websocket_api.ERR_NOT_FOUND,
+                f"pipeline_id {pipeline_id} not found",
+            )
+            return
+        debug_recording.enable(pipeline_id, timedelta(minutes=msg["minutes"]))
     connection.send_result(msg["id"], _debug_recording_state(hass))
 
 

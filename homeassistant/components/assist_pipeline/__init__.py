@@ -6,6 +6,7 @@ from typing import Any
 import probatio
 
 from homeassistant.components import stt
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import chat_session
 from homeassistant.helpers.typing import ConfigType
@@ -95,7 +96,10 @@ CONFIG_SCHEMA = probatio.Schema(
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Assist pipeline integration."""
     hass.data[DATA_CONFIG] = config.get(DOMAIN, {})
-    hass.data[KEY_DEBUG_RECORDING] = DebugRecording(hass)
+    debug_recording = hass.data[KEY_DEBUG_RECORDING] = DebugRecording(hass)
+    hass.bus.async_listen_once(
+        EVENT_HOMEASSISTANT_STOP, lambda _: debug_recording.disable_all()
+    )
 
     # wake_word_id -> timestamp of last detection (monotonic_ns)
     hass.data[DATA_LAST_WAKE_UP] = {}

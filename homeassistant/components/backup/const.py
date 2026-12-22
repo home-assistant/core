@@ -25,6 +25,7 @@ EXCLUDE_FROM_BACKUP = [
     "tmp_backups/*.tar",
     "OZW_Log.txt",
     "tts/*",
+    "assist_pipeline_debug/*",
     ".cache/*",
 ]
 

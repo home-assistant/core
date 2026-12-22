@@ -18,6 +18,7 @@ from homeassistant.components.assist_pipeline.debug_recording import (
     DEFAULT_RECORDING_DIR,
     KEY_DEBUG_RECORDING,
 )
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 
 pytestmark = pytest.mark.usefixtures("init_components")
@@ -77,17 +78,15 @@ async def test_debug_recording_switch_on_and_off(
 
 
 async def test_debug_recording_pipelines_are_independent(
-    hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
-    freezer: FrozenDateTimeFactory,
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
 ) -> None:
     """Test switching off one pipeline keeps the other recording."""
     first = async_get_pipeline(hass).id
-    second = "second"
+    second = "conversation.home_assistant"
     client = await hass_ws_client(hass)
 
     assert (await _async_set(client, first, True))["success"]
-    hass.data[KEY_DEBUG_RECORDING].enable(second, timedelta(minutes=5))
+    assert (await _async_set(client, second, True))["success"]
 
     msg = await _async_set(client, first, False)
     assert set(msg["result"]["pipelines"]) == {second}
@@ -130,16 +129,55 @@ async def test_debug_recording_extended_by_switching_on_again(
     assert (await _async_get_state(client))["pipelines"].keys() == {pipeline_id}
 
 
+@pytest.mark.parametrize("pipeline_id", ["unknown", "conversation.missing"])
 async def test_debug_recording_unknown_pipeline(
-    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, pipeline_id: str
 ) -> None:
     """Test an unknown pipeline cannot be switched on."""
     client = await hass_ws_client(hass)
 
-    msg = await _async_set(client, "unknown", True)
+    msg = await _async_set(client, pipeline_id, True)
     assert not msg["success"]
     assert msg["error"]["code"] == "not_found"
     assert (await _async_get_state(client))["pipelines"] == {}
+
+
+async def test_debug_recording_switch_off_unknown_pipeline(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test a pipeline that no longer exists can still be switched off."""
+    client = await hass_ws_client(hass)
+
+    msg = await _async_set(client, "deleted", False)
+    assert msg["success"]
+    assert msg["result"]["pipelines"] == {}
+
+
+async def test_debug_recording_expires_without_timer(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test recording is off after the deadline even if the timer did not fire."""
+    client = await hass_ws_client(hass)
+    assert (await _async_set(client, async_get_pipeline(hass).id, True))["success"]
+
+    freezer.tick(timedelta(minutes=31))
+
+    assert (await _async_get_state(client))["pipelines"] == {}
+
+
+async def test_debug_recording_stops_on_shutdown(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test no recording timer outlives Home Assistant."""
+    client = await hass_ws_client(hass)
+    assert (await _async_set(client, async_get_pipeline(hass).id, True))["success"]
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+
+    assert hass.data[KEY_DEBUG_RECORDING].expires_at == {}
 
 
 async def test_debug_recording_yaml_is_read_only(

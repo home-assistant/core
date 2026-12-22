@@ -90,6 +90,7 @@ _EXPECTED_FILES = [
     "another_subdir/backups/not_backup",
     "another_subdir/tts",
     "another_subdir/tts/voice.mp3",
+    "assist_pipeline_debug",
     "backups",
     "backups/not_backup",
     "db",
