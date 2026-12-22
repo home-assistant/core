@@ -9,7 +9,8 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
-from requests.exceptions import ReadTimeout
+from requests import Response
+from requests.exceptions import HTTPError, ReadTimeout
 import requests_mock
 
 from homeassistant.components.smappee.const import DOMAIN, TOKEN_URL
@@ -219,7 +220,7 @@ async def test_update_request_error_retries(
         is_present=True,
         total_power=100,
         alwayson=50,
-        aggregated_values={},
+        aggregated_values={"power_today": 1000},
         measurements={},
         sensors={},
         actuators={},
@@ -231,9 +232,9 @@ async def test_update_request_error_retries(
         await hass.async_block_till_done()
     assert cloud_entry.state is ConfigEntryState.LOADED
 
-    entity_id = "sensor.home_total_consumption_active_power"
+    entity_id = "sensor.home_total_consumption_today"
     assert (state := hass.states.get(entity_id))
-    assert state.state == "100"
+    assert state.state == "1000"
 
     mock_update = smappee.update_trends_and_appliance_states
     mock_update.reset_mock()
@@ -244,14 +245,17 @@ async def test_update_request_error_retries(
     mock_update.assert_called_once_with()
     assert "Error while updating Smappee data" in caplog.text
 
-    mock_update.reset_mock(side_effect=True)
-    service_location.total_power = 200
+    def _update() -> None:
+        service_location.aggregated_values["power_today"] = 1100
+
+    mock_update.reset_mock()
+    mock_update.side_effect = _update
     freezer.tick(timedelta(seconds=31))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
     mock_update.assert_called_once_with()
     assert (state := hass.states.get(entity_id))
-    assert state.state == "200"
+    assert state.state == "1100"
 
 
 @pytest.mark.parametrize(
@@ -286,6 +290,52 @@ async def test_setup_error_closes_connections(
         await hass.async_block_till_done()
 
     assert cloud_entry.state is expected_state
+    mock_close.assert_called_once_with()
+
+
+async def test_setup_rejected_token_starts_reauth(
+    hass: HomeAssistant,
+    cloud_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test a token rejected by the Smappee API starts a reauth flow."""
+    aioclient_mock.post(TOKEN_URL["PRODUCTION"], json=MOCK_TOKEN_RESPONSE)
+    response = Response()
+    response.status_code = HTTPStatus.UNAUTHORIZED
+    with patch(
+        "pysmappee.Smappee.load_service_locations",
+        side_effect=HTTPError(response=response),
+    ):
+        await hass.config_entries.async_setup(cloud_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert cloud_entry.state is ConfigEntryState.SETUP_ERROR
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+    assert flows[0]["context"]["entry_id"] == cloud_entry.entry_id
+
+
+async def test_platform_setup_error_closes_connections(
+    hass: HomeAssistant,
+    cloud_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test an error while forwarding the platforms closes the MQTT connections."""
+    aioclient_mock.post(TOKEN_URL["PRODUCTION"], json=MOCK_TOKEN_RESPONSE)
+    with (
+        patch("pysmappee.Smappee.load_service_locations"),
+        patch("pysmappee.Smappee.close") as mock_close,
+        patch.object(
+            hass.config_entries,
+            "async_forward_entry_setups",
+            side_effect=RuntimeError("platform error"),
+        ),
+    ):
+        await hass.config_entries.async_setup(cloud_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert cloud_entry.state is ConfigEntryState.SETUP_ERROR
     mock_close.assert_called_once_with()
 
 
