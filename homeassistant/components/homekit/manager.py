@@ -296,6 +296,9 @@ class AppleHomeManager:
         self._removed_entities: set[str] = set()
         # Bridges a deleted button or doorbell left since the last reconcile
         self._push_pending: set[str] = set()
+        self._pause_lock = asyncio.Lock()
+        # Entries to set up again after pausing or resuming
+        self._pause_pending: set[str] = set()
         self._debouncer = Debouncer(
             hass,
             _LOGGER,
@@ -1616,15 +1619,25 @@ class AppleHomeManager:
 
         The bridges and accessories stay set up and paired, and only do not
         run while paused, so the integration still loads after a restart.
-        Ones the user switched off themselves stay off.
+        Ones the user switched off themselves stay off. Asking again finishes
+        what a failed attempt left.
         """
-        if self.data.paused is not enabled:
-            return
-        self.data.paused = not enabled
-        await self._store.async_save()
-        for entry in self.hass.config_entries.async_loaded_entries(DOMAIN):
-            # Setting up again starts it, or leaves it stopped while paused
-            await self.hass.config_entries.async_reload(entry.entry_id)
+        async with self._pause_lock:
+            if self.data.paused is enabled:
+                self.data.paused = not enabled
+                try:
+                    await self._store.async_save()
+                except Exception:
+                    self.data.paused = enabled
+                    raise
+                self._pause_pending = {
+                    entry.entry_id
+                    for entry in self.hass.config_entries.async_loaded_entries(DOMAIN)
+                }
+            for entry_id in list(self._pause_pending):
+                # Setting up again starts it, or leaves it stopped while paused
+                await self.hass.config_entries.async_reload(entry_id)
+                self._pause_pending.discard(entry_id)
         if enabled:
             # Add the bridge that was held back while switched off
             self.async_schedule_reconcile()
