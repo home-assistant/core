@@ -546,7 +546,7 @@ class CameraStreamTrait(_Trait):
             )
 
     def _execute_webrtc(self) -> None:
-        """Return the signaling URL for a WebRTC stream."""
+        """Set up a WebRTC signaling session and its stream info."""
         try:
             camera_entity = camera.get_camera_from_entity_id(
                 self.hass, self.state.entity_id
