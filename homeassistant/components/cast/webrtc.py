@@ -258,11 +258,14 @@ class CastWebRTCController(BaseController):
     @callback
     def _on_camera_message(self, message: WebRTCMessage) -> None:
         """Forward an answer, candidate or error from the camera to the receiver."""
+        self._hass.async_create_task(self._async_forward(message), eager_start=True)
+
+    async def _async_forward(self, message: WebRTCMessage) -> None:
+        """Send a message of the camera, and fail the stream after an error."""
+        await self._async_send(message.as_dict())
         if isinstance(message, WebRTCError):
+            # Only now, as failing makes the caller unregister the controller.
             self._fail(message.message)
-        self._hass.async_create_task(
-            self._async_send(message.as_dict()), eager_start=True
-        )
 
     async def _async_send(self, data: dict[str, Any]) -> None:
         """Send a message to the receiver, in order."""

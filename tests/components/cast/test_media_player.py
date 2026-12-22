@@ -2628,6 +2628,8 @@ class _Receiver:
     def register_handler(self, handler: BaseController) -> None:
         """Register a controller, like pychromecast does."""
         if isinstance(handler, CastWebRTCController):
+            # Overlapping calls are only safe while this runs on the event loop.
+            asyncio.get_running_loop()
             self.controllers.append(handler)
             self.registered.add(handler)
         handler.registered(self.socket_client)
@@ -2830,26 +2832,28 @@ async def test_play_media_camera_webrtc(
     assert receiver.controller.is_streaming
 
 
-async def test_show_camera_failed_after_replaced(
-    hass: HomeAssistant, receiver: _Receiver
+async def test_play_media_camera_failed_after_replaced(
+    hass: HomeAssistant, receiver: _Receiver, quick_play_mock: MagicMock
 ) -> None:
     """Test a camera that fails after a newer one took over leaves it alone."""
-    first = _show_camera(hass)
-    await receiver.async_app_started()
-    first_controller = receiver.controller
 
     def fail_while_replaced(handler: BaseController) -> None:
         # The receiver's message was on its way when the newer camera took over.
         receiver.say(type="failed", reason="ice_connection_failed")
         receiver.unregister_handler(handler)
 
-    receiver.chromecast.unregister_handler.side_effect = fail_while_replaced
-    second = _show_camera(hass)
-    with pytest.raises(HomeAssistantError):
-        await first
-    await receiver.async_cast(second)
+    with _patch_resolve_hls():
+        first = _play_camera(hass)
+        await receiver.async_app_started()
+        first_controller = receiver.controller
 
-    # The first camera's cleanup left the second one registered.
+        receiver.chromecast.unregister_handler.side_effect = fail_while_replaced
+        second = _show_camera(hass)
+        await first
+        await receiver.async_cast(second)
+
+    # The HLS player would have replaced the newer camera's receiver.
+    quick_play_mock.assert_not_called()
     receiver.chromecast.unregister_handler.assert_called_once_with(first_controller)
     assert receiver.registered == {receiver.controller}
 
@@ -3146,12 +3150,31 @@ async def test_play_media_camera_failure_of_the_camera(
 ) -> None:
     """Test a camera that fails doesn't keep the device from using WebRTC."""
     webrtc_camera.offer_error = HomeAssistantError("no stream source")
+    sent_before_unregister: list[str] = []
+    add_executor_job = hass.async_add_executor_job
+
+    async def busy_executor_job(target: Callable[..., Any], *args: Any) -> Any:
+        # As on a busy executor: the job starts after the loop has moved on.
+        for _ in range(10):
+            await asyncio.sleep(0)
+        return await add_executor_job(target, *args)
+
+    def unregister(handler: BaseController) -> None:
+        sent_before_unregister.extend(message["type"] for message in receiver.sent)
+        receiver.unregister_handler(handler)
+
+    receiver.chromecast.unregister_handler.side_effect = unregister
 
     with _patch_resolve_hls():
-        first = _play_camera(hass)
-        await receiver.async_app_started()
-        receiver.say(type="offer", sdp="offer-sdp")
-        await first
+        with patch.object(
+            hass,
+            "async_add_executor_job",
+            lambda *job: hass.async_create_task(busy_executor_job(*job)),
+        ):
+            first = _play_camera(hass)
+            await receiver.async_app_started()
+            receiver.say(type="offer", sdp="offer-sdp")
+            await first
         assert quick_play_mock.call_count == 1
 
         webrtc_camera.offer_error = None
@@ -3159,6 +3182,8 @@ async def test_play_media_camera_failure_of_the_camera(
 
     assert len(receiver.controllers) == 2
     assert quick_play_mock.call_count == 1
+    # The receiver only ends the failed stream if it hears of the camera's error.
+    assert "error" in sent_before_unregister
 
 
 async def _async_take_over_with_media(hass: HomeAssistant) -> None:

@@ -1206,6 +1206,8 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
             self._drop_webrtc(controller)
             raise
         except HomeAssistantError:
+            if self._webrtc_controller is not controller:
+                return  # A newer camera took over, so this is not a failure.
             if controller.device_failed and takeovers == self._takeovers:
                 self._webrtc_failed_at = dt_util.utcnow()
             self._drop_webrtc(controller)
