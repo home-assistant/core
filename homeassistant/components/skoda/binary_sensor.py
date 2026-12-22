@@ -99,6 +99,14 @@ def _charging_cable_value(vehicle: VehicleObject) -> bool | None:
     return _PLUG_CONNECTED_MAP.get(plug_state)
 
 
+def _charging_cable_lock_value(vehicle: VehicleObject) -> bool | None:
+    if vehicle.charging is None or vehicle.charging.status is None:
+        return None
+    if (lock_state := vehicle.charging.status.plug_lock_state) is None:
+        return None
+    return _UNLOCKED_MAP.get(lock_state)
+
+
 def _air_conditioning_value(vehicle: VehicleObject) -> bool | None:
     if vehicle.air_conditioning is None:
         return None
@@ -180,6 +188,15 @@ BINARY_SENSOR_TYPES: tuple[SkodaBinarySensorEntityDescription, ...] = (
         device_class=BinarySensorDeviceClass.PLUG,
         required_capabilities=frozenset({VehicleCapability.CHARGING}),
         is_on_fn=_charging_cable_value,
+    ),
+    SkodaBinarySensorEntityDescription(
+        key="charging_cable_lock",
+        translation_key="charging_cable_lock",
+        device_class=BinarySensorDeviceClass.LOCK,
+        # Can report unlocked when no cable is connected
+        entity_registry_enabled_default=False,
+        required_capabilities=frozenset({VehicleCapability.CHARGING}),
+        is_on_fn=_charging_cable_lock_value,
     ),
     SkodaBinarySensorEntityDescription(
         key="air_conditioning",
