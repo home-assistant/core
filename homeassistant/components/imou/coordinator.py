@@ -1,7 +1,7 @@
 """Provides the Imou DataUpdateCoordinator."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import timedelta
 import logging
 from typing import override
@@ -57,6 +57,13 @@ class ImouDataUpdateCoordinator(DataUpdateCoordinator[None]):
         return list(self.devices_by_key.values())
 
     @property
+    def active_device_keys(self) -> set[str]:
+        """Return registry keys for all active devices and multi-channel parents."""
+        return set(self.devices_by_key) | _multi_channel_device_ids(
+            self.devices_by_key.values()
+        )
+
+    @property
     def device_manager(self) -> ImouHaDeviceManager:
         """Return the device manager."""
         return self._device_manager
@@ -77,6 +84,54 @@ class ImouDataUpdateCoordinator(DataUpdateCoordinator[None]):
     def get_device(self, device_key: str) -> ImouHaDevice | None:
         """Return the current device for device_key, if still on the account."""
         return self.devices_by_key.get(device_key)
+
+    @callback
+    def async_register_devices(self) -> None:
+        """Register Imou devices in the device registry, parents before children."""
+        device_registry = dr.async_get(self.hass)
+        entry_id = self.config_entry.entry_id
+        devices = list(self.devices_by_key.values())
+        multi_channel_ids = _multi_channel_device_ids(devices)
+
+        seen_parents: set[str] = set()
+        for device in devices:
+            if (
+                device.device_id not in multi_channel_ids
+                or device.device_id in seen_parents
+            ):
+                continue
+            seen_parents.add(device.device_id)
+            device_registry.async_get_or_create(
+                config_entry_id=entry_id,
+                identifiers={(DOMAIN, device.device_id)},
+                name=device.device_name,
+                manufacturer=device.manufacturer,
+                model=device.model,
+                sw_version=device.swversion,
+                serial_number=device.device_id,
+            )
+
+        for device in sorted(devices, key=lambda item: bool(item.parent_device_id)):
+            parent_key = _parent_device_key(
+                self.devices_by_key, multi_channel_ids, device
+            )
+            via_device_id: str | None = None
+            if parent_key is not None and (
+                parent_entry := device_registry.async_get_device_by_identifier(
+                    (DOMAIN, parent_key), entry_id
+                )
+            ):
+                via_device_id = parent_entry.id
+            device_registry.async_get_or_create(
+                config_entry_id=entry_id,
+                identifiers={(DOMAIN, imou_device_identifier(device))},
+                name=device.channel_name or device.device_name,
+                manufacturer=device.manufacturer,
+                model=device.model,
+                sw_version=device.swversion,
+                serial_number=device.device_id,
+                via_device_id=via_device_id,
+            )
 
     @override
     async def _async_update_data(self) -> None:
@@ -160,9 +215,11 @@ class ImouDataUpdateCoordinator(DataUpdateCoordinator[None]):
         if current_keys == known_keys:
             return
 
+        old_multi_channel_ids = _multi_channel_device_ids(self.devices_by_key.values())
+        device_registry = dr.async_get(self.hass)
+
         if removed_keys := known_keys - current_keys:
             _LOGGER.debug("Removed Imou device(s): %s", ", ".join(removed_keys))
-            device_registry = dr.async_get(self.hass)
             for device_key in removed_keys:
                 del self.devices_by_key[device_key]
                 if device := device_registry.async_get_device_by_identifier(
@@ -170,14 +227,59 @@ class ImouDataUpdateCoordinator(DataUpdateCoordinator[None]):
                 ):
                     device_registry.async_remove_device(device.id)
 
+        new_devices: list[ImouHaDevice] = []
         if new_keys := current_keys - known_keys:
             _LOGGER.debug("New Imou device(s) found: %s", ", ".join(new_keys))
-            new_devices = []
             for device_key in new_keys:
                 self.devices_by_key[device_key] = fresh_by_key[device_key]
                 new_devices.append(fresh_by_key[device_key])
+
+        new_multi_channel_ids = _multi_channel_device_ids(self.devices_by_key.values())
+        for stale_parent_id in (old_multi_channel_ids - new_multi_channel_ids) - set(
+            self.devices_by_key
+        ):
+            if parent := device_registry.async_get_device_by_identifier(
+                (DOMAIN, stale_parent_id), self.config_entry.entry_id
+            ):
+                device_registry.async_remove_device(parent.id)
+
+        self.async_register_devices()
+
+        if new_devices:
             for new_device_callback in self.new_device_callbacks:
                 new_device_callback(new_devices)
+
+
+def _multi_channel_device_ids(devices: Iterable[ImouHaDevice]) -> set[str]:
+    """Return account device ids that have more than one channel."""
+    channels_by_id: dict[str, set[str]] = {}
+    for device in devices:
+        if device.channel_id is not None:
+            channels_by_id.setdefault(device.device_id, set()).add(device.channel_id)
+    return {
+        device_id for device_id, channels in channels_by_id.items() if len(channels) > 1
+    }
+
+
+def _parent_device_key(
+    devices_by_key: dict[str, ImouHaDevice],
+    multi_channel_ids: set[str],
+    device: ImouHaDevice,
+) -> str | None:
+    """Return the registry key of the device this one belongs to, or None."""
+    own_key = imou_device_identifier(device)
+    if parent_id := device.parent_device_id:
+        if parent_id != own_key and (
+            parent_id in devices_by_key or parent_id in multi_channel_ids
+        ):
+            return parent_id
+        for candidate_key, candidate in devices_by_key.items():
+            if candidate.device_id == parent_id and candidate_key != own_key:
+                return candidate_key
+        return None
+    if device.channel_id is not None and device.device_id in multi_channel_ids:
+        return device.device_id
+    return None
 
 
 def _quota_exceeded(error: ImouException) -> bool:
