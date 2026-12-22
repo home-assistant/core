@@ -601,15 +601,19 @@ async def test_next_setpoint_temperature(
     mock_session: MagicMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """The room climate reports its next scheduled setpoint and when it applies."""
+    """The room climate reports its next setpoint, change time and mode."""
     mock_session.room.return_value.name = "Living Room"
     await setup_integration(hass, mock_config_entry)
 
     state = hass.states.get("sensor.living_room_next_setpoint_temperature")
     assert state is not None
     assert state.state == "18.5"
-    assert state.attributes["next_change_at"] == "2026-11-25T22:00:00Z"
-    assert state.attributes["next_operation_mode"] == "MANUAL"
+    change = hass.states.get("sensor.living_room_next_setpoint_change")
+    assert change is not None
+    assert change.state == "2026-11-25T22:00:00+00:00"
+    mode = hass.states.get("sensor.living_room_next_operation_mode")
+    assert mode is not None
+    assert mode.state == "manual"
 
 
 @pytest.mark.parametrize(
@@ -629,4 +633,10 @@ async def test_next_setpoint_temperature_unknown(
     state = hass.states.get("sensor.living_room_next_setpoint_temperature")
     assert state is not None
     assert state.state == STATE_UNKNOWN
-    assert state.attributes["next_operation_mode"] is None
+    for entity_id in (
+        "sensor.living_room_next_setpoint_change",
+        "sensor.living_room_next_operation_mode",
+    ):
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_UNKNOWN

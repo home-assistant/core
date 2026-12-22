@@ -374,6 +374,16 @@
       "humidity_rating": {
         "name": "Humidity rating"
       },
+      "next_operation_mode": {
+        "name": "Next operation mode",
+        "state": {
+          "automatic": "[%key:common::state::auto%]",
+          "manual": "[%key:common::state::manual%]"
+        }
+      },
+      "next_setpoint_change": {
+        "name": "Next setpoint change"
+      },
       "next_setpoint_temperature": {
         "name": "Next setpoint temperature"
       },
