@@ -3790,6 +3790,108 @@
     'state': 'off',
   })
 # ---
+# name: test_switches[wago_home_relay_6a][switch.home_relay_6a_wi_fi_channel_1-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000054-MatterNodeDevice-1')]>,
+    'disabled_by': None,
+    'domain': 'switch',
+    'entity_category': None,
+    'entity_id': 'switch.home_relay_6a_wi_fi_channel_1',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': None,
+    'options': dict({
+    }),
+    'original_device_class': <SwitchDeviceClass.OUTLET: 'outlet'>,
+    'original_icon': None,
+    'original_name': None,
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'switch',
+    'unique_id': '00000000000004D2-0000000000000054-MatterNodeDevice-1-MatterPlug-6-0',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_switches[wago_home_relay_6a][switch.home_relay_6a_wi_fi_channel_1-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'outlet',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Channel 1',
+    }),
+    'context': <ANY>,
+    'entity_id': 'switch.home_relay_6a_wi_fi_channel_1',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_switches[wago_home_relay_6a][switch.home_relay_6a_wi_fi_channel_2-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000054-MatterNodeDevice-2')]>,
+    'disabled_by': None,
+    'domain': 'switch',
+    'entity_category': None,
+    'entity_id': 'switch.home_relay_6a_wi_fi_channel_2',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': None,
+    'options': dict({
+    }),
+    'original_device_class': <SwitchDeviceClass.OUTLET: 'outlet'>,
+    'original_icon': None,
+    'original_name': None,
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'switch',
+    'unique_id': '00000000000004D2-0000000000000054-MatterNodeDevice-2-MatterPlug-6-0',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_switches[wago_home_relay_6a][switch.home_relay_6a_wi_fi_channel_2-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'outlet',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Channel 2',
+    }),
+    'context': <ANY>,
+    'entity_id': 'switch.home_relay_6a_wi_fi_channel_2',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
 # name: test_switches[yandex_smart_socket][switch.yndx_00540-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -4499,7 +4601,7 @@
     'state': 'off',
   })
 # ---
-# name: test_switches[zimi_smarter_switch_6_gang][switch.smsw6_led_proximity_dimming-entry]
+# name: test_switches[zimi_smarter_switch_6_gang][switch.smsw6_led_idle_sensing-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -4513,7 +4615,7 @@
     'disabled_by': None,
     'domain': 'switch',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'switch.smsw6_led_proximity_dimming',
+    'entity_id': 'switch.smsw6_led_idle_sensing',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -4521,28 +4623,28 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'LED proximity dimming',
+    'object_id_base': 'LED idle sensing',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'LED proximity dimming',
+    'original_name': 'LED idle sensing',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': 'led_proximity_dimming',
+    'translation_key': 'led_idle_sensing',
     'unique_id': '00000000000004D2-0000000000000515-MatterNodeDevice-0-ZimiSenoaProxEnable-354614272-1',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_switches[zimi_smarter_switch_6_gang][switch.smsw6_led_proximity_dimming-state]
+# name: test_switches[zimi_smarter_switch_6_gang][switch.smsw6_led_idle_sensing-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'SMSW6 LED proximity dimming',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'SMSW6 LED idle sensing',
     }),
     'context': <ANY>,
-    'entity_id': 'switch.smsw6_led_proximity_dimming',
+    'entity_id': 'switch.smsw6_led_idle_sensing',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
