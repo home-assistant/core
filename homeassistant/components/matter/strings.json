@@ -191,6 +191,9 @@
       "ai_spatial_learning": {
         "name": "Start AI spatial learning"
       },
+      "calibrate_valve": {
+        "name": "Calibrate"
+      },
       "cancel_boost": {
         "name": "Cancel boost"
       },
@@ -936,6 +939,12 @@
       "energy_exported": {
         "name": "Energy exported"
       },
+      "energy_periodic": {
+        "name": "Periodic energy"
+      },
+      "energy_periodic_exported": {
+        "name": "Periodic energy exported"
+      },
       "esa_opt_out_state": {
         "name": "Energy optimization opt-out",
         "state": {
@@ -1208,6 +1217,14 @@
           "medium": "[%key:common::state::medium%]"
         }
       },
+      "valve_calibration_status": {
+        "name": "Calibration status",
+        "state": {
+          "calibrated": "Calibrated",
+          "in_progress": "In progress",
+          "not_calibrated": "Not calibrated"
+        }
+      },
       "valve_position": {
         "name": "Valve position"
       },
@@ -1242,11 +1259,11 @@
       "evse_discharging_switch": {
         "name": "Enable discharging"
       },
+      "led_idle_sensing": {
+        "name": "LED idle sensing"
+      },
       "led_indicator": {
         "name": "LED indicator"
-      },
-      "led_proximity_dimming": {
-        "name": "LED proximity dimming"
       },
       "music_sync": {
         "name": "Music sync"

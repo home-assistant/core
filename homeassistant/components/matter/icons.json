@@ -15,6 +15,9 @@
       "ai_spatial_learning": {
         "default": "mdi:creation"
       },
+      "calibrate_valve": {
+        "default": "mdi:tune-vertical"
+      },
       "pause": {
         "default": "mdi:pause"
       },
@@ -276,6 +279,9 @@
       "tank_volume": {
         "default": "mdi:water-boiler"
       },
+      "valve_calibration_status": {
+        "default": "mdi:valve"
+      },
       "valve_position": {
         "default": "mdi:valve"
       }
@@ -300,7 +306,7 @@
       "evse_discharging_switch": {
         "default": "mdi:home-lightning-bolt"
       },
-      "led_proximity_dimming": {
+      "led_idle_sensing": {
         "default": "mdi:motion-sensor"
       },
       "music_sync": {

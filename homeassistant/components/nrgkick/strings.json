@@ -359,7 +359,7 @@
       "message": "The device returned an invalid response."
     },
     "json_api_disabled": {
-      "message": "JSON API is disabled on the device. Enable it in the NRGkick mobile app under Extended \u2192 Local API \u2192 API Variants."
+      "message": "[%key:component::nrgkick::config::abort::json_api_disabled%]"
     },
     "timeout": {
       "message": "The NRGkick device did not respond in time. Make sure it is switched on and connected to your network."
