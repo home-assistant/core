@@ -3093,9 +3093,22 @@ class MediaStateTrait(_Trait):
     @override
     def query_attributes(self) -> dict[str, Any]:
         """Return the attributes of this trait for this entity."""
+        state = self.state.state
+        attrs = self.state.attributes
+        # Some TVs only report "on" while watching a channel
+        is_tuned_tv = (
+            state == STATE_ON
+            and attrs.get(EntityStateAttribute.DEVICE_CLASS)
+            == media_player.MediaPlayerDeviceClass.TV
+            and attrs.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE)
+            == MediaType.CHANNEL
+            and bool(attrs.get(MediaPlayerEntityStateAttribute.MEDIA_CHANNEL))
+        )
         return {
-            "activityState": self.activity_lookup.get(self.state.state, "INACTIVE"),
-            "playbackState": self.playback_lookup.get(self.state.state, "STOPPED"),
+            "activityState": "ACTIVE"
+            if is_tuned_tv
+            else self.activity_lookup.get(state, "INACTIVE"),
+            "playbackState": self.playback_lookup.get(state, "STOPPED"),
         }
 
 
