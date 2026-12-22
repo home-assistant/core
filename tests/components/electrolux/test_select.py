@@ -13,7 +13,7 @@ from homeassistant.components.select import (
     SelectService,
     SelectServiceArgument,
 )
-from homeassistant.const import Platform, TargetKey
+from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -218,6 +218,18 @@ async def test_select_oven_program(
             "true_fan",
             [{"upperOven": {"program": "TRUE_FAN"}}],
         ),
+        (
+            "guided_sous_vide",
+            [{"upperOven": {"program": "GUIDED_SOUS_VIDE"}}],
+        ),
+        (
+            "guided_airfry",
+            [{"upperOven": {"program": "GUIDED_AIRFRY"}}],
+        ),
+        (
+            "guided_airfryplus",
+            [{"upperOven": {"program": "GUIDED_AIRFRY_PLUS"}}],
+        ),
     ],
 )
 async def test_select_structured_oven_program(
@@ -402,3 +414,36 @@ async def command_test(
     assert appliances.send_command.mock_calls == [
         call(appliance_id, command) for command in commands
     ]
+
+
+@pytest.mark.parametrize("appliance_fixture", ["supex_structured_oven"])
+@pytest.mark.parametrize(
+    ("reported_program", "expected_state"),
+    [
+        pytest.param("GUIDED_SOUS_VIDE", "guided_sous_vide", id="capability_spelling"),
+        pytest.param("ASSIST_BAGUETTE", STATE_UNKNOWN, id="unmapped"),
+    ],
+)
+async def test_structured_oven_reported_program(
+    hass: HomeAssistant,
+    appliances: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    reported_program: str,
+    expected_state: str,
+) -> None:
+    """Test the reported program of a structured oven."""
+    await setup_integration(hass, mock_config_entry)
+
+    handle_event = appliances.add_listener.call_args.args[1]
+    handle_event(
+        {
+            "applianceId": get_appliance_id("supex_structured_oven"),
+            "property": "upperOven/program",
+            "value": reported_program,
+        }
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get("select.supex_oven_upper_cavity_program")
+    assert state is not None
+    assert state.state == expected_state
