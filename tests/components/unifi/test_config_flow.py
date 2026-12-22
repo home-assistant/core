@@ -1146,6 +1146,42 @@ async def test_flow_integration_discovery_matches_managed_console(
     assert result.get("reason") == expected_reason
 
 
+@pytest.mark.parametrize(
+    "network_device_payload",
+    [
+        [
+            {
+                "id": "90edff53-2df1-3c0a-be00-516fb6e88bdc",
+                "macAddress": INTEGRATION_DISCOVERY_INFO["hw_addr"],
+                "name": "Dream Machine Pro",
+                "model": "UDM Pro",
+                "state": "ONLINE",
+                "supported": True,
+            }
+        ]
+    ],
+)
+async def test_flow_integration_discovery_updates_api_key_entry(
+    hass: HomeAssistant,
+    network_api_config_entry_setup: MockConfigEntry,
+) -> None:
+    """Test rediscovery refreshes an API-key entry matched by device MAC."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_INTEGRATION_DISCOVERY},
+        data=INTEGRATION_DISCOVERY_INFO,
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert network_api_config_entry_setup.data[CONF_HOST] == "x.ui.direct"
+    assert network_api_config_entry_setup.data[CONF_VERIFY_SSL] is True
+    assert (
+        network_api_config_entry_setup.unique_id
+        == f"x.ui.direct:{DEFAULT_PORT}:{NETWORK_SITE_ID}"
+    )
+
+
 async def test_flow_integration_discovery_ignores_entry_without_host(
     hass: HomeAssistant,
 ) -> None:

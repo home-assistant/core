@@ -448,10 +448,22 @@ class UnifiFlowHandler(ConfigFlow, domain=DOMAIN):
         loaded_entries: list[UnifiConfigEntry] = (
             self.hass.config_entries.async_loaded_entries(DOMAIN)
         )
-        if any(
-            mac_address in entry.runtime_data.api.devices for entry in loaded_entries
-        ):
-            return self.async_abort(reason="already_configured")
+        for entry in loaded_entries:
+            if entry.runtime_data.config.uses_api_key:
+                if mac_address not in entry.runtime_data.api.network.devices:
+                    continue
+                return self.async_update_and_abort(
+                    entry,
+                    unique_id=_api_key_unique_id(
+                        host,
+                        entry.data[CONF_PORT],
+                        entry.data[CONF_NETWORK_SITE_ID],
+                    ),
+                    data_updates=self.config,
+                    reason="already_configured",
+                )
+            if mac_address in entry.runtime_data.api.devices:
+                return self.async_abort(reason="already_configured")
 
         self.context["title_placeholders"] = {
             "name": (
