@@ -698,6 +698,12 @@ async def test_fix_issue_next_flow_repair_flow(
     }
     assert data["type"] == data_entry_flow.FlowResultType.ABORT
     assert data["reason"] == "next_flow"
+    flow_mgr = repairs_flow_manager(hass)
+    flows = flow_mgr.async_progress_by_handler(
+        handler="fake_integration", match_context={"issue_id": "issue_1"}
+    )
+    assert len(flows) == 1
+    assert data["next_flow"] == [FlowType.REPAIRS_FLOW.value, flows[0]["flow_id"]]
     assert (
         issue_registry.async_get_issue("fake_integration", "repairs_flow_issue")
         is not None
