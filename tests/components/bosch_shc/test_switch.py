@@ -1526,6 +1526,7 @@ async def test_no_pre_alarm_without_support(
 
     assert hass.states.get("switch.smoke_detector_pre_alarm") is None
 
+
 @pytest.mark.parametrize(
     "device_buckets",
     [
