@@ -123,15 +123,29 @@ async def test_user_flow_without_serial(
 
 
 @pytest.mark.usefixtures("mock_setup_entry", "mock_keba")
-@pytest.mark.parametrize("source", [SOURCE_USER, SOURCE_IMPORT])
-async def test_single_station_only(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry, source: str
+async def test_user_flow_single_station_only(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
     """Test no second station can be added: 1.3.0 binds the UDP port per station."""
     mock_config_entry.add_to_hass(hass)
 
     result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": source}, data={CONF_HOST: "192.0.2.11"}
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "single_instance_allowed"
+
+
+@pytest.mark.usefixtures("mock_setup_entry", "mock_keba")
+async def test_import_flow_single_station_only(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test the import does not add a second station."""
+    mock_config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_IMPORT}, data={CONF_HOST: "192.0.2.11"}
     )
 
     assert result["type"] is FlowResultType.ABORT
