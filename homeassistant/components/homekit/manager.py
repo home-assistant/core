@@ -2134,11 +2134,14 @@ class AppleHomeManager:
         """Switch between Home Assistant and the user managing the bridges.
 
         Raises ChangeNotApplied when the preview the user confirmed is no
-        longer what switching does.
+        longer what switching does, or when Apple Home is paused.
         """
         data = self.data
         # Nothing else changes the bridges while they are planned and moved
         async with self._lock:
+            # Only running bridges are merged, and none runs while paused
+            if management == MANAGEMENT_AUTO and self.paused:
+                raise ChangeNotApplied(ERR_PAUSED)
             taking_over = (
                 management == MANAGEMENT_AUTO and data.management == MANAGEMENT_MANUAL
             )
