@@ -330,8 +330,9 @@ class RestoreTimerListEntity(InMemoryTimerListEntity, RestoreEntity):
             timer.status = TimerStatus.FINISHED
             timer.ended_at = timer.finishes_at
             timer.finishes_at = None
-        self._evict_archived()
+        # Before evicting, which may depend on it in a subclass
         self._restore_extra_data(stored)
+        self._evict_archived()
         # Automations attach their triggers just before the started event, so a
         # timer that finished earlier would not trigger them
         self.async_on_remove(async_at_started(self.hass, self._schedule_restored))

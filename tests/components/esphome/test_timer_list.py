@@ -896,3 +896,48 @@ async def test_late_ring_limit_after_restart(
     entry.runtime_data.async_set_voice_assistant_subscribed(True)
 
     assert mock_client.send_voice_assistant_timer_event.mock_calls == [expected_call]
+
+
+@pytest.mark.freeze_time("2026-11-25T12:00:00+00:00")
+async def test_more_missed_timers_than_archived_ring_after_restart(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+) -> None:
+    """Test every timer the device missed before a restart still rings after it."""
+    timer_ids = [f"timer {i:02}" for i in range(MAX_ARCHIVED_TIMERS + 1)]
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State("timer_list.test_timers", "0"),
+                {
+                    "timers": [
+                        {
+                            "timer_id": timer_id,
+                            "name": timer_id,
+                            "status": "finished",
+                            "created_duration": 60.0,
+                            "created_at": "2026-11-25T11:58:00+00:00",
+                            "total_duration": 60.0,
+                            "finishes_at": None,
+                            "paused_remaining": None,
+                            "ended_at": "2026-11-25T11:59:00+00:00",
+                        }
+                        for timer_id in timer_ids
+                    ],
+                    "device_timers": {timer_id: timer_id for timer_id in timer_ids},
+                },
+            )
+        ],
+    )
+
+    await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={"voice_assistant_feature_flags": TIMER_FLAGS},
+    )
+    await hass.async_block_till_done()
+
+    assert mock_client.send_voice_assistant_timer_event.mock_calls == [
+        call(FINISHED, timer_id, timer_id, 60, 0, False) for timer_id in timer_ids
+    ]
