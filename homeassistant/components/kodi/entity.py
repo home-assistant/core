@@ -17,7 +17,7 @@ def kodi_device_info(entry: KodiConfigEntry) -> DeviceInfo:
             host = f"[{host}]"
         scheme = "https" if entry.data[CONF_SSL] else "http"
         url = f"{scheme}://{host}:{entry.data[CONF_PORT]}"
-    return DeviceInfo(
+    device_info = DeviceInfo(
         identifiers={
             (DOMAIN, entry.entry_id if entry.unique_id is None else entry.unique_id)
         },
@@ -26,3 +26,7 @@ def kodi_device_info(entry: KodiConfigEntry) -> DeviceInfo:
         # None removes a link stored for an earlier host
         configuration_url=url,
     )
+    # Unset until read, as None would remove the stored version
+    if (version := entry.runtime_data.version) is not None:
+        device_info.sw_version = version
+    return device_info

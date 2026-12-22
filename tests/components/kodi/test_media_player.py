@@ -314,6 +314,36 @@ async def test_device_version(
     assert device.sw_version == expected_version
 
 
+@pytest.mark.usefixtures("mock_connection", "mock_kodi")
+@pytest.mark.parametrize(
+    "can_subscribe",
+    [pytest.param(True, id="websocket"), pytest.param(False, id="http")],
+)
+async def test_device_version_with_disabled_media_player(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the device gets the version when the media player is disabled."""
+    mock_config_entry.add_to_hass(hass)
+    entity_registry.async_get_or_create(
+        "media_player",
+        DOMAIN,
+        UUID,
+        config_entry=mock_config_entry,
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(ENTITY_ID) is None
+    (device,) = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert device.sw_version == "21.2"
+
+
 @pytest.mark.usefixtures("mock_connection")
 @pytest.mark.parametrize("error", POLL_ERRORS)
 async def test_http_version_after_outage(

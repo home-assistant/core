@@ -23,6 +23,7 @@ from homeassistant.const import ATTR_ENTITY_ID, CONF_DEVICE_ID, CONF_NAME, CONF_
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.network import is_internal_request
 from homeassistant.util import dt as dt_util
@@ -176,7 +177,11 @@ class KodiEntity(MediaPlayerEntity):
         # Asks a running refresh to read Kodi once more
         self._refresh_requested = False
 
-        self._attr_device_info = kodi_device_info(manager.entry)
+    @property
+    @override
+    def device_info(self) -> DeviceInfo:
+        """Return the device with the version Kodi reported so far."""
+        return kodi_device_info(self._manager.entry)
 
     @property
     def device_name(self) -> str:
@@ -262,8 +267,6 @@ class KodiEntity(MediaPlayerEntity):
         if self.device_entry:
             self._device_id = self.device_entry.id
         if not self._connection.can_subscribe:
-            # The first poll ran before the entity had its device entry
-            self._async_update_device()
             return
 
         for notification, handler in (
