@@ -221,6 +221,20 @@ async def test_user_flow_invalid_port(hass: HomeAssistant, port: int) -> None:
         )
 
 
+async def test_user_flow_malformed_host(hass: HomeAssistant) -> None:
+    """Test a host name that can't be encoded is reported as unreachable."""
+    result = await hass.config_entries.flow.async_init(
+        dynalite.DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    with _gateway() as mock_connect:
+        mock_connect.side_effect = UnicodeError("label empty")
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "gateway..local", CONF_PORT: 1234}
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "cannot_connect"
+
+
 async def test_user_flow_single_connection(hass: HomeAssistant) -> None:
     """Test adding a gateway leaves only the entry's connection open."""
     result = await hass.config_entries.flow.async_init(

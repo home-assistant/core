@@ -60,7 +60,8 @@ async def _async_can_connect(host: str, port: int) -> bool:
     try:
         async with asyncio.timeout(CONNECT_TIMEOUT):
             _, writer = await asyncio.open_connection(host, port)
-    except OSError, TimeoutError:
+    # A malformed host name raises UnicodeError, which is a ValueError
+    except OSError, TimeoutError, ValueError:
         LOGGER.debug("Unable to connect to %s:%s", host, port)
         return False
     writer.close()
