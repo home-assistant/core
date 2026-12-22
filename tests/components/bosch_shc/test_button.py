@@ -389,7 +389,11 @@ async def test_intrusion_alarm_mute_button(
     device_registry: dr.DeviceRegistry,
 ) -> None:
     """The mute button sits on the alarm system's device and mutes the alarm."""
-    await setup_integration(hass, mock_config_entry)
+    with patch(
+        "homeassistant.components.bosch_shc.PLATFORMS",
+        [Platform.ALARM_CONTROL_PANEL, Platform.BUTTON],
+    ):
+        await setup_integration(hass, mock_config_entry)
 
     entry = entity_registry.async_get("button.alarm_system_mute_alarm")
     assert entry is not None
@@ -397,6 +401,9 @@ async def test_intrusion_alarm_mute_button(
     device = device_registry.async_get(entry.device_id)
     assert device is not None
     assert device.identifiers == {(DOMAIN, "test-mac_com.bosch.tt.intrusion.system")}
+    panel = entity_registry.async_get("alarm_control_panel.alarm_system")
+    assert panel is not None
+    assert panel.device_id == entry.device_id
 
     await hass.services.async_call(
         BUTTON_DOMAIN,
