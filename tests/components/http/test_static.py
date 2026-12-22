@@ -1,6 +1,7 @@
 """The tests for http static files."""
 
 import asyncio
+import gzip
 from http import HTTPStatus
 from pathlib import Path
 from unittest.mock import patch
@@ -151,3 +152,24 @@ async def test_caching_static_resource_no_cache_header_when_deleted_after_check(
         resp = await mock_http_client.get("/static/ghost.js")
     assert resp.status == HTTPStatus.NOT_FOUND
     assert CACHE_CONTROL not in resp.headers
+
+
+async def test_caching_static_resource_compressed_only_asset(
+    mock_http_client: TestClient, static_dir: Path
+) -> None:
+    """Test a compressed-only asset still gets the cache header.
+
+    Only asset.js.gz exists, so the plain file check misses, but aiohttp
+    serves the precompressed variant to a client that accepts gzip. That
+    successful response must carry the cache header.
+    """
+    (static_dir / "asset.js.gz").write_bytes(
+        gzip.compress(b"console.log('compressed');")
+    )
+
+    resp = await mock_http_client.get(
+        "/static/asset.js", headers={"Accept-Encoding": "gzip"}
+    )
+    assert resp.status == HTTPStatus.OK
+    assert resp.headers[CACHE_CONTROL] == CACHE_HEADER
+    assert "compressed" in await resp.text()

@@ -64,11 +64,17 @@ class CachingStaticResource(StaticResource):
             return response
         file_path = response._path  # noqa: SLF001
         if not await hass.async_add_executor_job(file_path.is_file):
-            # The file does not exist; FileResponse.prepare() will answer
-            # with a 404. Don't learn the miss and don't set a cache
-            # header, otherwise clients cache the 404 (browsers honor
-            # max-age on error responses too).
-            return response
+            # The file itself does not exist, but a precompressed variant
+            # (asset.js.gz / asset.js.br) may still be served by
+            # FileResponse.prepare() when the client accepts that encoding,
+            # so return the cacheable subclass: it keeps the cache header
+            # on a successful compressed response and off a 404. Don't
+            # learn the miss in the response cache either way, otherwise
+            # a file created later at this path would not be picked up
+            # cleanly and a cached 404 could be served for it.
+            fallback = _CacheableFileResponse(file_path, chunk_size=self._chunk_size)
+            fallback.content_type = _GUESSER(file_path)[0] or FALLBACK_CONTENT_TYPE
+            return fallback
         # Build our own response so the cache header is attached from the
         # successful preparation path instead of up front: if the file is
         # deleted after this check, prepare() answers 404 and _start() skips
