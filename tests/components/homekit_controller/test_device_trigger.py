@@ -5,6 +5,7 @@ from collections.abc import Callable
 from aiohomekit.model import Accessory
 from aiohomekit.model.characteristics import CharacteristicsTypes
 from aiohomekit.model.services import ServicesTypes
+import pytest
 from pytest_homeassistant.common import async_get_device_automations
 from pytest_unordered import unordered
 
@@ -234,6 +235,7 @@ async def test_handle_events(
     entity_registry: er.EntityRegistry,
     get_next_aid: Callable[[], int],
     service_calls: list[ServiceCall],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test that events are handled."""
     helper = await setup_test_component(hass, get_next_aid(), create_remote)
@@ -299,6 +301,15 @@ async def test_handle_events(
     await hass.async_block_till_done()
     assert len(service_calls) == 1
     assert service_calls[0].data["some"] == "device - button1 - single_press - 0"
+
+    # Make sure a value outside of the HomeKit specification is ignored
+    helper.pairing.testing.update_named_service(
+        "Button 1", {CharacteristicsTypes.INPUT_EVENT: 110}
+    )
+
+    await hass.async_block_till_done()
+    assert len(service_calls) == 1
+    assert "Unhandled error when processing event" not in caplog.text
 
     # Make sure automation doesn't trigger for long press
     helper.pairing.testing.update_named_service(
