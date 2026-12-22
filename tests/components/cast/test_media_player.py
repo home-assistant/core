@@ -2729,14 +2729,36 @@ async def test_reload_while_connecting(
         return chromecast
 
     get_chromecast_mock.side_effect = _blocking_get_chromecast
-    info = get_fake_chromecast_info()
+    info = get_fake_chromecast_info(service=FAKE_HOST_SERVICE)
 
-    discover_cast, _, _ = await async_setup_cast_internal_discovery(hass)
-    discover_cast(FAKE_HOST_SERVICE, info)
+    # Set up without mocking the entity add, so the discovered entity is added
+    # and starts connecting.
+    browser = MagicMock(devices={}, zc={})
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={"ignore_cec": [], "known_hosts": [], "uuid": []}
+    )
+    entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.cast.discovery.pychromecast.discovery.CastBrowser",
+        return_value=browser,
+    ) as cast_browser:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    browser.devices[info.uuid] = pychromecast.discovery.CastInfo(
+        {FAKE_HOST_SERVICE},
+        info.uuid,
+        info.cast_info.model_name,
+        info.friendly_name,
+        info.cast_info.host,
+        info.cast_info.port,
+        info.cast_info.cast_type,
+        info.cast_info.manufacturer,
+    )
+    cast_browser.call_args[0][0].add_cast(info.uuid, "")
     await hass.async_block_till_done()
     assert await hass.async_add_executor_job(connect_started.wait, 5)
 
-    entry = hass.config_entries.async_entries(DOMAIN)[0]
     assert await hass.config_entries.async_reload(entry.entry_id)
     release_connect.set()
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -2817,3 +2839,55 @@ async def test_removed_dynamic_group_not_kept(
     await hass.async_block_till_done()
 
     get_chromecast_mock.return_value.disconnect.assert_called_once()
+
+
+async def test_dynamic_group_removal_during_unload(
+    hass: HomeAssistant,
+    get_multizone_status_mock,
+    get_chromecast_mock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test unload waits for a dynamic group teardown started by discovery."""
+    cast_info = get_fake_chromecast_info(host="host_1", port=23456, uuid=FakeUUID)
+    zconf = get_fake_zconf(host="host_1", port=23456)
+    dynamic_group = MagicMock()
+    dynamic_group.uuid = FakeUUID
+    get_multizone_status_mock.return_value.dynamic_groups = [dynamic_group]
+
+    discover_cast, remove_cast, _ = await async_setup_cast_internal_discovery(hass)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    with patch(
+        "homeassistant.components.cast.discovery.ChromeCastZeroconf.get_zeroconf",
+        return_value=zconf,
+    ):
+        discover_cast(pychromecast.discovery.MDNSServiceInfo("service"), cast_info)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert len(entry.runtime_data.dynamic_groups) == 1
+
+    disconnect_started = ThreadingEvent()
+    release_disconnect = ThreadingEvent()
+
+    def _blocking_disconnect(*args: Any) -> None:
+        disconnect_started.set()
+        release_disconnect.wait(5)
+
+    chromecast = get_chromecast_mock.return_value
+    chromecast.disconnect.side_effect = _blocking_disconnect
+
+    # Discovery removes the group, its teardown blocks while disconnecting
+    remove_cast("service", cast_info)
+    assert await hass.async_add_executor_job(disconnect_started.wait, 5)
+
+    unload_task = hass.async_create_task(
+        hass.config_entries.async_unload(entry.entry_id)
+    )
+    await asyncio.sleep(0.1)
+    assert not unload_task.done()
+
+    release_disconnect.set()
+    assert await unload_task
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.state is ConfigEntryState.NOT_LOADED
+    chromecast.disconnect.assert_called_once()
+    assert "AttributeError" not in caplog.text

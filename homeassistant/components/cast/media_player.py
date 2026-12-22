@@ -1180,6 +1180,7 @@ class DynamicCastGroup(CastDevice):
     """Representation of a Cast device on the network - for dynamic cast groups."""
 
     _mz_only = True
+    _tear_down_task: asyncio.Task[None] | None = None
 
     def async_setup(self):
         """Create chromecast object."""
@@ -1187,9 +1188,23 @@ class DynamicCastGroup(CastDevice):
 
     @override
     async def _async_tear_down(self) -> None:
-        """Disconnect chromecast object and stop tracking the dynamic group."""
-        self._config_entry.runtime_data.dynamic_groups.discard(self)
-        await super()._async_tear_down()
+        """Tear down the dynamic group.
+
+        Discovery removal and config entry unload can both tear down the group,
+        they share a single teardown so unload waits for one that is in progress.
+        """
+        if self._tear_down_task is None:
+            self._tear_down_task = self.hass.async_create_task(
+                self._async_tear_down_and_untrack(), "cast-dynamic-group-tear-down"
+            )
+        await self._tear_down_task
+
+    async def _async_tear_down_and_untrack(self) -> None:
+        """Disconnect chromecast object, then stop tracking the dynamic group."""
+        try:
+            await super()._async_tear_down()
+        finally:
+            self._config_entry.runtime_data.dynamic_groups.discard(self)
 
     @override
     async def _async_cast_removed(self, discover: ChromecastInfo):
