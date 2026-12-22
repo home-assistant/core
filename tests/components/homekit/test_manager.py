@@ -7,6 +7,7 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 
 from homeassistant.components.climate import ClimateEntityFeature
+from homeassistant.components.homekit import HomeKit
 from homeassistant.components.homekit.const import (
     DATA_MANAGER,
     DOMAIN,
@@ -259,3 +260,42 @@ async def test_removing_a_bridge_that_did_not_convert_shows_option_conflicts(
 
     assert manager.option_conflicts == {"light.lamp": [first.entry_id, second.entry_id]}
     assert issue_registry.async_get_issue(DOMAIN, "option_conflict_light.lamp")
+
+
+async def test_entity_options_reach_the_bridge_after_a_failed_reload(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test sending the same options again applies them when reloading failed."""
+    hass.states.async_set("light.lamp", "on")
+    bridge_id = await async_set_up_apple_home(hass, "recommended")
+    entry = hass.config_entries.async_get_entry(bridge_id)
+    assert entry is not None
+    homekit = entry.runtime_data.homekit
+
+    def _name() -> str:
+        assert homekit.bridge is not None
+        return next(
+            accessory.display_name
+            for accessory in homekit.bridge.accessories.values()
+            if accessory.entity_id == "light.lamp"
+        )
+
+    command = {
+        "type": "homekit/entity_config/update",
+        "entity_id": "light.lamp",
+        "changes": {CONF_NAME: "Reading"},
+    }
+    with patch.object(
+        HomeKit, "async_reload_accessories", side_effect=RuntimeError("Busy")
+    ):
+        await ws_client.command(**command)
+
+    assert _name() != "Reading"
+
+    await ws_client.command(**command)
+    await hass.async_block_till_done()
+
+    assert _name() == "Reading"
+    with patch.object(HomeKit, "async_reload_accessories") as reload:
+        await ws_client.command(**command)
+    reload.assert_not_called()
