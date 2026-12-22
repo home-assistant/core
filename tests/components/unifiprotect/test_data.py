@@ -83,7 +83,7 @@ def _has_entities(
 ) -> bool:
     """Return whether a device has entities."""
     return any(
-        entity.unique_id.startswith(f"{device.mac}_")
+        entity.unique_id.startswith(device.mac)
         for entity in entity_registry.entities.values()
     )
 
