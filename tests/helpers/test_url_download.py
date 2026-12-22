@@ -254,6 +254,15 @@ async def test_invalid_url(hass: HomeAssistant, url: str) -> None:
         await async_download_url(hass, url)
 
 
+async def test_invalid_url_error_not_chained(hass: HomeAssistant) -> None:
+    """Test that the parser error, which can hold credentials, isn't chained."""
+    with pytest.raises(DownloadUrlInvalidError) as exc_info:
+        await async_download_url(hass, f"http://user:{PASSWORD}@[invalid/")
+
+    assert exc_info.value.__cause__ is None
+    assert exc_info.value.__suppress_context__
+
+
 async def test_redirect_allowed(hass: HomeAssistant, server: TestServer) -> None:
     """Test following a redirect to an allowed URL."""
     target = _url(server, "/file")
@@ -314,6 +323,8 @@ async def test_redirect_invalid_location(
         )
 
     assert exc_info.value.status == 302
+    assert exc_info.value.__cause__ is None
+    assert exc_info.value.__suppress_context__
 
 
 async def test_too_many_redirects(hass: HomeAssistant, server: TestServer) -> None:
@@ -1283,7 +1294,10 @@ async def test_cancel_waits_for_temp_file_removal(
         assert await hass.async_add_executor_job(started.wait, 5)
         task.cancel()
         await asyncio.sleep(0)
-        release.set()
+        try:
+            assert not task.done()
+        finally:
+            release.set()
         with pytest.raises(asyncio.CancelledError):
             await task
 
