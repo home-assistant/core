@@ -30,7 +30,7 @@ async def test_setup_unload(
     client.get_weather.assert_awaited_once()
     entities = entity_registry.entities
     assert (
-        len([e for e in entities.values() if e.config_entry_id == entry.entry_id]) == 1
+        len([e for e in entities.values() if e.config_entry_id == entry.entry_id]) == 8
     )
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert entry.state is ConfigEntryState.NOT_LOADED

@@ -34,5 +34,30 @@
         "title": "Choose a location"
       }
     }
+  },
+  "exceptions": {
+    "air_quality_forecast_unavailable": {
+      "message": "The air quality forecast is unavailable for this location."
+    },
+    "alerts_unavailable": {
+      "message": "Weather bulletins are unavailable for this location."
+    },
+    "minute_forecast_unavailable": {
+      "message": "The minute forecast is unavailable for this location."
+    }
+  },
+  "services": {
+    "get_air_quality_forecast": {
+      "description": "Returns the cached daily and hourly air quality index forecasts with their separate publication times. Missing samples keep their position.",
+      "name": "Get air quality forecast"
+    },
+    "get_alerts": {
+      "description": "Returns the latest cached bulletins. Check their publication times and text, as Xiaomi may include expired alerts.",
+      "name": "Get weather alerts"
+    },
+    "get_minute_forecast": {
+      "description": "Returns the cached two-hour precipitation outlook. The samples have no confirmed physical unit. Probability values may be zero even during rain.",
+      "name": "Get minute forecast"
+    }
   }
 }
