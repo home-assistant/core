@@ -408,20 +408,23 @@ drop findings, keep lower tiers first: Bronze, then Silver, Gold, Platinum.
 ## Step 7: Summary comment
 
 Post one comment with `add_comment` when you posted no finding or left a
-selected rule unchecked. Use this format; the status line names the reviewed
-commit, the domains and the number of rules checked:
+selected rule unchecked. Use this format, also when no rule was selected:
 
 ```markdown
 ## Quality scale review
 
-✅ No issues found at ${{ needs.prepare.outputs.head_sha }}. Checked 5 `done`/`exempt` rules for `peblar`; none are violated by the changed lines.
+✅ LGTM.
 
 Not checked: `async-dependency` (library source not available).
+
+<details><summary>Metadata</summary>
+
+commit: ${{ needs.prepare.outputs.head_sha }}
+checked: `config-flow`, `entity-unique-id`, `test-before-setup` (`peblar`)
+</details>
 ```
 
-Count only the rules you checked. Leave out the "Not checked" line when you
-checked every selected rule. When you posted findings, use
-`Findings at ${{ needs.prepare.outputs.head_sha }} are posted as inline comments.`
-as the status line. When no rule was selected, use
-`✅ No issues found at ${{ needs.prepare.outputs.head_sha }}. No `done`/`exempt` rule for `peblar` concerns the changed lines.`
-instead.
+List the rules you checked on the `checked` line, one line per domain, or
+write `checked: none` when you checked no rule. Leave out the "Not checked"
+line when you checked every selected rule. When you posted findings, use
+`❌ Findings are posted as inline comments.` instead of `✅ LGTM.`.
