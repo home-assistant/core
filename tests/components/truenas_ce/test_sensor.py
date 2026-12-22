@@ -243,19 +243,25 @@ async def test_update_failure(
     assert mock_truenas_client.return_value.connect.await_count == 3
 
 
+@pytest.mark.parametrize(
+    "exception",
+    [
+        TrueNASHostUnknownError("unknown host"),
+        TrueNASTemporaryDnsError("dns temporarily failing"),
+    ],
+)
 async def test_update_connect_failure(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     mock_truenas_client: MagicMock,
     mock_truenas_system: AsyncMock,
     mock_config_entry: MockConfigEntry,
+    exception: Exception,
 ) -> None:
     """Test a host that no longer resolves is an outage, and polling recovers."""
     await setup_integration(hass, mock_config_entry)
 
-    mock_truenas_client.return_value.connect.side_effect = TrueNASHostUnknownError(
-        "unknown host"
-    )
+    mock_truenas_client.return_value.connect.side_effect = exception
     await _async_poll(hass, freezer)
 
     assert (state := hass.states.get("sensor.truenas_uptime"))
