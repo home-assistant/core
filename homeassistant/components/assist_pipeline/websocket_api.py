@@ -82,7 +82,7 @@ class DebugRecordingView(HomeAssistantView):
         path = run_debug.recording_dir / f"{name}.wav"
         if not await hass.async_add_executor_job(path.is_file):
             return web.Response(status=HTTPStatus.NOT_FOUND)
-        return web.FileResponse(path)
+        return web.FileResponse(path, headers={"Cache-Control": "no-store"})
 
 
 @callback

@@ -96,6 +96,9 @@ class PipelineRun:
     """Thread that records audio to debug_recording_dir."""
     debug_recording_queue: Queue[str | bytes | None] | None = None
     """Queue to communicate with the debug recording thread."""
+    _debug_recordings: dict[str, PipelineStage] = field(
+        init=False, default_factory=dict
+    )
     wake_word_verification: str | None = field(init=False, default=None)
     _device_id: str | None = None
     _satellite_id: str | None = None
@@ -320,9 +323,7 @@ class PipelineRun:
         """Start a new debug WAV file if recording is active."""
         if self.debug_recording_queue is not None:
             self.debug_recording_queue.put_nowait(name)
-            pipeline_data = self.hass.data[KEY_ASSIST_PIPELINE]
-            if run_debug := pipeline_data.pipeline_debug[self.pipeline.id].get(self.id):
-                run_debug.recordings[name] = stage
+            self._debug_recordings[name] = stage
 
     def _start_debug_recording_thread(self) -> None:
         """Start the debug recording thread if configured."""
@@ -359,6 +360,9 @@ class PipelineRun:
         await self.hass.async_add_executor_job(self.debug_recording_thread.join)
         self.debug_recording_queue = None
         self.debug_recording_thread = None
+        pipeline_data = self.hass.data[KEY_ASSIST_PIPELINE]
+        if run_debug := pipeline_data.pipeline_debug[self.pipeline.id].get(self.id):
+            run_debug.recordings.update(self._debug_recordings)
 
 
 @dataclass(kw_only=True)

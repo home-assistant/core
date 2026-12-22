@@ -281,9 +281,12 @@ async def test_debug_recordings_playback(
     assert recordings[stt_name]["stage"] == "stt"
 
     client = await hass_client()
-    resp = await client.get(recordings["00_wake-okay_nabu"]["url"])
+    resp = await client.get(
+        recordings["00_wake-okay_nabu"]["url"], headers={"Authorization": ""}
+    )
     assert resp.status == HTTPStatus.OK
     assert resp.content_type == "audio/vnd.wave"
+    assert resp.headers["Cache-Control"] == "no-store"
     with wave.open(io.BytesIO(await resp.read()), "rb") as wav:
         assert wav.readframes(wav.getnframes()) == WAKE + WORD
 
