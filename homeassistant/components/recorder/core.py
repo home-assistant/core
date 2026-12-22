@@ -195,6 +195,8 @@ class Recorder(threading.Thread):
         self.async_db_ready: asyncio.Future[bool] = hass.loop.create_future()
         # Database is ready to use and all migration steps completed (used by tests)
         self.async_recorder_ready = asyncio.Event()
+        # A retry can move startup statistics recovery behind a queue flush.
+        self.statistics_ready = threading.Event()
         self._queue_watch = threading.Event()
         self.engine: Engine | None = None
         self.max_backlog: int = MAX_QUEUE_BACKLOG_MIN_VALUE

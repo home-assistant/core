@@ -664,6 +664,7 @@ def compile_missing_statistics(instance: Recorder) -> bool:
                 periods_without_commit = 0
             start = end
 
+    instance.statistics_ready.set()
     return True
 
 

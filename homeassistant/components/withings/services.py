@@ -78,8 +78,7 @@ async def async_backfill_weight_statistics(call: ServiceCall) -> None:
             translation_domain=DOMAIN, translation_key="recorder_required"
         )
     recorder = get_instance(hass)
-    # Recorder queues missing statistics only after its startup migrations.
-    if not recorder.async_recorder_ready.is_set():
+    if not recorder.statistics_ready.is_set():
         raise HomeAssistantError(
             translation_domain=DOMAIN, translation_key="recorder_not_ready"
         )
@@ -126,7 +125,7 @@ async def async_backfill_weight_statistics(call: ServiceCall) -> None:
     if not hourly:
         return
 
-    # Include hours queued during startup in the check for existing statistics.
+    # Include earlier imports still in Recorder's queue.
     try:
         async with asyncio.timeout(RECORDER_TIMEOUT):
             await recorder.async_block_till_done()

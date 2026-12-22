@@ -48,6 +48,12 @@ pytestmark = pytest.mark.freeze_time("2023-10-21 12:30:00+00:00")
 
 
 @pytest.fixture
+def enable_missing_statistics() -> bool:
+    """Run Recorder's startup statistics recovery."""
+    return True
+
+
+@pytest.fixture
 def recorder_config() -> dict[str, Any]:
     """Record only the weight sensor, not every sensor Withings creates."""
     return {"include": {"entities": [ENTITY_ID, RENAMED_ENTITY_ID]}}
@@ -275,6 +281,64 @@ class BlockRecorderTask(RecorderTask):
     def run(self, instance: Recorder) -> None:
         """Wait for the action to reach the queue."""
         self.release.wait(10)
+
+
+async def test_backfill_during_recorder_retry(
+    hass: HomeAssistant,
+    async_setup_recorder_instance: RecorderInstanceGenerator,
+    recorder_config: dict[str, Any],
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+) -> None:
+    """Reject an import until Recorder finishes retrying missing statistics."""
+    retry_queued = asyncio.Event()
+    release = threading.Event()
+
+    def retry_later(instance: Recorder) -> bool:
+        instance.queue_task(BlockRecorderTask(release))
+        hass.loop.call_soon_threadsafe(retry_queued.set)
+        return False
+
+    with patch(
+        "homeassistant.components.recorder.tasks.statistics.compile_missing_statistics",
+        retry_later,
+    ):
+        recorder = await async_setup_recorder_instance(
+            hass, recorder_config, wait_recorder=False
+        )
+        await recorder.async_recorder_ready.wait()
+        await retry_queued.wait()
+
+    try:
+        await setup_integration(hass, polling_config_entry, False)
+        withings.get_measurement_in_period.reset_mock()
+        withings.get_measurement_in_period.return_value = []
+        with pytest.raises(HomeAssistantError, match="Recorder is not ready"):
+            await hass.services.async_call(
+                DOMAIN,
+                ACTION,
+                {ATTR_CONFIG_ENTRY_ID: polling_config_entry.entry_id},
+                blocking=True,
+            )
+        withings.get_measurement_in_period.assert_not_awaited()
+    finally:
+        release.set()
+        await async_wait_recording_done(hass)
+
+    withings.get_measurement_in_period.return_value = [
+        replace(load_measurements_fixture()[0], taken_at=START)
+    ]
+    await hass.services.async_call(
+        DOMAIN,
+        ACTION,
+        {ATTR_CONFIG_ENTRY_ID: polling_config_entry.entry_id},
+        blocking=True,
+    )
+    await async_wait_recording_done(hass)
+    rows = await recorder.async_add_executor_job(
+        statistics_during_period, hass, START, None, {ENTITY_ID}, "hour", None, {"mean"}
+    )
+    assert [row["mean"] for row in rows[ENTITY_ID]] == [70]
 
 
 async def test_backfill_preserves_queued_statistics(
