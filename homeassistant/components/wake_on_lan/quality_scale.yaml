@@ -1,0 +1,106 @@
+rules:
+  # Bronze
+  action-setup: done
+  appropriate-polling:
+    status: done
+    comment: Only the YAML switch polls (ping), using the default switch interval.
+  brands: done
+  common-modules:
+    status: exempt
+    comment: No coordinator or shared base entity is needed.
+  config-flow-test-coverage: done
+  config-flow: done
+  dependency-transparency: done
+  docs-actions: done
+  docs-conditions:
+    status: exempt
+    comment: The integration does not provide conditions.
+  docs-high-level-description: done
+  docs-installation-instructions: done
+  docs-removal-instructions: todo
+  docs-triggers:
+    status: exempt
+    comment: The integration does not provide triggers.
+  entity-event-setup:
+    status: exempt
+    comment: Entities do not subscribe to events.
+  entity-unique-id: done
+  has-entity-name: todo
+  runtime-data:
+    status: exempt
+    comment: There is no runtime data to store.
+  test-before-configure:
+    status: exempt
+    comment: Magic packets are fire-and-forget, the device cannot be verified.
+  test-before-setup:
+    status: exempt
+    comment: There is no connection to test during setup.
+  unique-config-entry: done
+
+  # Silver
+  action-exceptions: todo
+  config-entry-unloading: done
+  docs-configuration-parameters: done
+  docs-installation-parameters: done
+  entity-unavailable:
+    status: exempt
+    comment: The button is stateless and an unreachable host means the switch is off.
+  integration-owner: done
+  log-when-unavailable:
+    status: exempt
+    comment: Entities never become unavailable.
+  parallel-updates: todo
+  reauthentication-flow:
+    status: exempt
+    comment: The integration does not use authentication.
+  test-coverage: done
+
+  # Gold
+  devices: done
+  diagnostics: todo
+  discovery-update-info:
+    status: exempt
+    comment: Devices cannot be discovered.
+  discovery:
+    status: exempt
+    comment: Wake-on-LAN devices cannot be discovered.
+  docs-data-update: todo
+  docs-examples: done
+  docs-known-limitations: todo
+  docs-supported-devices: todo
+  docs-supported-functions: done
+  docs-troubleshooting: todo
+  docs-use-cases: todo
+  dynamic-devices:
+    status: exempt
+    comment: Each config entry represents a single device.
+  entity-category: done
+  entity-device-class:
+    status: exempt
+    comment: No device class fits a wake-up button or switch.
+  entity-disabled-by-default:
+    status: exempt
+    comment: Each entity is the primary feature of its device.
+  entity-translations:
+    status: exempt
+    comment: The button uses the device name and the switch a user-defined name.
+  exception-translations: todo
+  icon-translations:
+    status: exempt
+    comment: Entities use the default icons.
+  reconfiguration-flow: todo
+  repair-issues:
+    status: exempt
+    comment: There are no issues the user needs to repair.
+  stale-devices:
+    status: exempt
+    comment: The device is removed together with its config entry.
+
+  # Platinum
+  async-dependency:
+    status: exempt
+    comment: The integration does have a dependency.
+  inject-websession:
+    status: exempt
+    comment: The integration does not use HTTP.
+  strict-typing: done
