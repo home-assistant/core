@@ -196,11 +196,12 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             return
 
-        # Each refresh cycle costs 6 + len(zones) calls
+        # Each refresh cycle costs 6 calls plus one per zone
         # Also take 10% of the remaining calls as buffer
         self._current_interval = max(
             min_interval,
-            (self._time_until_reset * (6 + len(self.zones))) / (remaining_calls * 0.9),
+            (self._time_until_reset * (6 + len(self.data["zone"])))
+            / (remaining_calls * 0.9),
         )
 
         self._next_update = reset_time + timedelta(seconds=self._current_interval)

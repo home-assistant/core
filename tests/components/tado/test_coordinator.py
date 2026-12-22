@@ -4,9 +4,13 @@ from datetime import timedelta
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed
+from pytest_homeassistant.common import (
+    async_fire_time_changed,
+    async_load_json_object_fixture,
+)
 import requests_mock
 
+from homeassistant.components.tado.const import DOMAIN
 from homeassistant.core import HomeAssistant
 
 
@@ -61,6 +65,40 @@ async def test_refresh_interval_spreads_remaining_calls(
     init_integration.reset_mock()
 
     freezer.tick(timedelta(hours=2, minutes=35))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert not init_integration.request_history
+
+    freezer.tick(timedelta(minutes=2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert init_integration.request_history
+
+
+@pytest.mark.freeze_time("2026-01-15 12:30:00+00:00")
+async def test_refresh_interval_counts_added_zone(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    init_integration: requests_mock.Mocker,
+) -> None:
+    """Test a zone added after setup counts towards the update interval."""
+    zone_states = await async_load_json_object_fixture(hass, "zone_states.json", DOMAIN)
+    zone_states["zoneStates"]["7"] = zone_states["zoneStates"]["1"]
+    init_integration.get(
+        "https://my.tado.com/api/v2/homes/1/zoneStates", json=zone_states
+    )
+    init_integration.get(
+        "https://my.tado.com/api/v2/homes/1/zones/7/defaultOverlay",
+        json={"terminationCondition": {"type": "MANUAL"}},
+    )
+
+    freezer.tick(timedelta(hours=2, minutes=37))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    init_integration.reset_mock()
+
+    # The extra call makes the interval 11 minutes longer than with six zones.
+    freezer.tick(timedelta(hours=2, minutes=25))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert not init_integration.request_history
