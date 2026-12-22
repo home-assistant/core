@@ -352,21 +352,6 @@ class KodiEntity(MediaPlayerEntity):
         # The replies of a refresh that started before the reset are dropped.
         generation = self._state_generation
 
-        # Over HTTP Kodi could be updated during an outage
-        if not self._connection.can_subscribe and (
-            self._poll_failed or self._manager.version is None
-        ):
-            try:
-                await self._manager.async_read_version()
-            except TransportError, ProtocolError:
-                self._poll_failed = True
-                self._reset_state()
-                return
-            if generation != self._state_generation:
-                return
-            self._poll_failed = False
-            self._async_update_device()
-
         try:
             players = await self._kodi.get_players()
         except TransportError, ProtocolError:
@@ -378,6 +363,21 @@ class KodiEntity(MediaPlayerEntity):
 
         if generation != self._state_generation:
             return
+
+        # Over HTTP Kodi could be updated during an outage
+        if not self._connection.can_subscribe and (
+            self._poll_failed or self._manager.version is None
+        ):
+            try:
+                await self._manager.async_read_version()
+            except TransportError, ProtocolError:
+                # The next poll asks again
+                pass
+            else:
+                if generation != self._state_generation:
+                    return
+                self._poll_failed = False
+                self._async_update_device()
 
         if not players:
             self._reset_state(players)

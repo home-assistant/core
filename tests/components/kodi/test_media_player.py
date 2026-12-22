@@ -361,29 +361,26 @@ async def test_http_version_after_outage(
 
     mock_kodi.get_players.side_effect = error
     await advance_time(hass, freezer, SCAN_INTERVAL)
-    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.OFF
-    # Kodi was updated while it could not be reached, and the first poll
-    # after it reads the version but fails later
-    set_version(mock_kodi, {"major": 22, "minor": 0, "tag": "stable"})
     await advance_time(hass, freezer, SCAN_INTERVAL)
     assert hass.states.get(ENTITY_ID).state == MediaPlayerState.OFF
-    (device,) = dr.async_entries_for_config_entry(
-        device_registry, mock_config_entry.entry_id
-    )
-    assert device.sw_version == "22.0"
+    # No version request while Kodi cannot be reached
+    mock_kodi.get_application_properties.assert_awaited_once_with(["version"])
 
-    set_version(mock_kodi, {"major": 22, "minor": 1, "tag": "stable"})
+    # Kodi was updated while it could not be reached
+    set_version(mock_kodi, {"major": 22, "minor": 0, "tag": "stable"})
     mock_kodi.get_players.side_effect = None
     await advance_time(hass, freezer, SCAN_INTERVAL)
 
     assert hass.states.get(ENTITY_ID).state == MediaPlayerState.IDLE
-    device = device_registry.async_get(device.id)
-    assert device.sw_version == "22.1"
-    assert mock_kodi.get_application_properties.await_count == 3
+    (device,) = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert device.sw_version == "22.0"
+    assert mock_kodi.get_application_properties.await_count == 2
 
     await advance_time(hass, freezer, SCAN_INTERVAL)
 
-    assert mock_kodi.get_application_properties.await_count == 3
+    assert mock_kodi.get_application_properties.await_count == 2
 
 
 async def test_http_version_after_reload(
@@ -418,6 +415,7 @@ async def test_http_version_kept_while_kodi_is_away(
 ) -> None:
     """Test a setup that cannot reach Kodi keeps the version of the device."""
     await setup_integration(hass, mock_config_entry)
+    mock_kodi.get_players.side_effect = TransportError("Timed out")
     mock_kodi.get_application_properties.side_effect = TransportError("Timed out")
 
     await hass.config_entries.async_unload(mock_config_entry.entry_id)
@@ -444,13 +442,21 @@ async def test_http_failed_version_request(
     caplog: pytest.LogCaptureFixture,
     error: Exception,
 ) -> None:
-    """Test a failed version request fails the poll, and the next poll reads it."""
+    """Test a failed version request keeps the state, and the next poll reads it."""
     get_properties = mock_kodi.get_application_properties.side_effect
-    mock_kodi.get_application_properties.side_effect = error
+
+    def fail_version(properties: list[str]) -> dict[str, Any]:
+        if properties == ["version"]:
+            raise error
+        return get_properties(properties)
+
+    mock_kodi.get_application_properties.side_effect = fail_version
     await setup_integration(hass, mock_config_entry)
-    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.OFF
-    mock_kodi.get_players.assert_not_awaited()
-    # Like a failed player list, it is not logged as a refresh error
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.IDLE
+    (device,) = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert device.sw_version is None
     assert "Error refreshing" not in caplog.text
 
     mock_kodi.get_application_properties.side_effect = get_properties
@@ -461,6 +467,40 @@ async def test_http_failed_version_request(
         device_registry, mock_config_entry.entry_id
     )
     assert device.sw_version == "21.2"
+
+
+@pytest.mark.usefixtures("mock_connection")
+async def test_http_failed_version_request_after_outage(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_kodi: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the version is asked again after it failed on the first poll back."""
+    await setup_integration(hass, mock_config_entry)
+    mock_kodi.get_players.side_effect = TransportError("Connection lost")
+    await advance_time(hass, freezer, SCAN_INTERVAL)
+    get_properties = mock_kodi.get_application_properties.side_effect
+
+    def fail_version(properties: list[str]) -> dict[str, Any]:
+        if properties == ["version"]:
+            raise TransportError("Timed out")
+        return get_properties(properties)
+
+    mock_kodi.get_players.side_effect = None
+    mock_kodi.get_application_properties.side_effect = fail_version
+    await advance_time(hass, freezer, SCAN_INTERVAL)
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.IDLE
+
+    mock_kodi.get_application_properties.side_effect = get_properties
+    set_version(mock_kodi, {"major": 22, "minor": 0, "tag": "stable"})
+    await advance_time(hass, freezer, SCAN_INTERVAL)
+
+    (device,) = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert device.sw_version == "22.0"
 
 
 @pytest.mark.usefixtures("mock_connection")
