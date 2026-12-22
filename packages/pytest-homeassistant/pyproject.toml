@@ -46,7 +46,7 @@ bluetooth = [
   "bluetooth-data-tools==1.29.24",
   "serialx==1.15.1",
 ]
-infrared = ["infrared-protocols==10.10.0"]
+infrared = ["infrared-protocols==10.11.0"]
 radio-frequency = ["rf-protocols==4.3.0"]
 
 [project.urls]
