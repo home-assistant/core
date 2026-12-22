@@ -118,6 +118,11 @@ async def async_backfill_weight_statistics(call: ServiceCall) -> None:
     if not hourly:
         return
 
+    # After a restart, Recorder may still be compiling hours it missed. Wait for it, so
+    # those hours are found below instead of being overwritten by the import.
+    if commit_future := recorder.async_get_commit_future():
+        await commit_future
+
     metadata_by_id = await recorder.async_add_executor_job(
         partial(get_metadata, hass, statistic_ids={entity_id})
     )

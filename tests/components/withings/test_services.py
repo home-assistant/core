@@ -3,7 +3,8 @@
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 from functools import partial
-from typing import Any
+import time
+from typing import Any, override
 from unittest.mock import AsyncMock
 
 from aiowithings import Measurement, MeasurementAttribution, MeasurementType
@@ -22,6 +23,7 @@ from homeassistant.components.recorder.statistics import (
     get_metadata,
     statistics_during_period,
 )
+from homeassistant.components.recorder.tasks import RecorderTask
 from homeassistant.components.withings.const import DOMAIN
 from homeassistant.const import ATTR_CONFIG_ENTRY_ID, UnitOfMass
 from homeassistant.core import HomeAssistant
@@ -227,6 +229,62 @@ async def test_backfill_without_existing_statistics(
     )
     assert metadata[ENTITY_ID][1]["unit_of_measurement"] == unit
     assert metadata[ENTITY_ID][1]["source"] == "recorder"
+
+
+class SlowRecorderTask(RecorderTask):
+    """Keep Recorder busy while the action runs."""
+
+    @override
+    def run(self, instance: Recorder) -> None:
+        """Delay the tasks queued after this one."""
+        time.sleep(0.1)
+
+
+async def test_backfill_preserves_queued_statistics(
+    hass: HomeAssistant,
+    recorder_mock: Recorder,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+) -> None:
+    """Hours Recorder has queued but not stored yet are preserved."""
+    await setup_integration(hass, polling_config_entry, False)
+    group = load_measurements_fixture()[0]
+    measurements = [Measurement(MeasurementType.WEIGHT, 70)]
+    withings.get_measurement_in_period.return_value = [
+        replace(group, taken_at=START, measurements=measurements),
+        replace(
+            group,
+            group_id=2,
+            taken_at=START + timedelta(hours=1),
+            measurements=measurements,
+        ),
+    ]
+    recorder_mock.queue_task(SlowRecorderTask())
+    async_import_statistics(
+        hass,
+        StatisticMetaData(
+            statistic_id=ENTITY_ID,
+            source="recorder",
+            name=None,
+            mean_type=StatisticMeanType.ARITHMETIC,
+            has_sum=False,
+            unit_class="mass",
+            unit_of_measurement=UnitOfMass.KILOGRAMS,
+        ),
+        [{"start": START, "mean": 80, "min": 79, "max": 81}],
+    )
+
+    await hass.services.async_call(
+        DOMAIN,
+        ACTION,
+        {ATTR_CONFIG_ENTRY_ID: polling_config_entry.entry_id},
+        blocking=True,
+    )
+    await async_wait_recording_done(hass)
+    rows = await recorder_mock.async_add_executor_job(
+        statistics_during_period, hass, START, None, {ENTITY_ID}, "hour", None, {"mean"}
+    )
+    assert [row["mean"] for row in rows[ENTITY_ID]] == [80, 70]
 
 
 async def test_backfill_api_failure(
