@@ -472,8 +472,13 @@ async def test_water_alarm_mute_button(
     assert entry is not None
     assert entry.unique_id == "test-mac_/wateralarm_mute"
     device = device_registry.async_get(entry.device_id)
-    assert device is not None
+    assert isinstance(device, dr.DeviceEntry)
     assert device.identifiers == {(DOMAIN, "test-mac_/wateralarm")}
+    hub = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "test-mac"), mock_config_entry.entry_id
+    )
+    assert hub is not None
+    assert device.via_device_id == hub.id
 
     await hass.services.async_call(
         BUTTON_DOMAIN,
