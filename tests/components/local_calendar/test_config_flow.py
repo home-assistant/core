@@ -39,7 +39,7 @@ def mock_ics_content() -> bytes:
 
 @pytest.fixture
 def mock_process_uploaded_file(
-    tmp_path: Path, mock_ics_content: str
+    tmp_path: Path, mock_ics_content: bytes
 ) -> Generator[MagicMock]:
     """Mock upload ics file."""
     file_id_ics = str(uuid4())
