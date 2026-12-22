@@ -2,10 +2,12 @@
 
 import asyncio
 from collections.abc import Mapping
+from contextvars import ContextVar
 import logging
 import time
 from typing import Any, override
 
+from aiohttp import web
 import httpx2
 import probatio
 import yarl
@@ -17,6 +19,7 @@ from homeassistant.components.stream import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
+    CONTENT_TYPE_MULTIPART,
     CONF_AUTHENTICATION,
     CONF_NAME,
     CONF_PASSWORD,
@@ -43,6 +46,8 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+_last_fetch_failed: ContextVar[bool] = ContextVar("last_fetch_failed", default=False)
 
 
 async def async_setup_entry(
@@ -129,22 +134,90 @@ class GenericCamera(Camera):
         return not self._still_image_url
 
     @override
+    async def handle_async_still_stream(
+        self, request: web.Request, interval: float
+    ) -> web.StreamResponse:
+        """Generate an MJPEG stream, resending cached images after failed fetches."""
+        response = web.StreamResponse()
+        response.content_type = CONTENT_TYPE_MULTIPART.format("--frameboundary")
+        await response.prepare(request)
+
+        async def write_to_mjpeg_stream(img_bytes: bytes) -> None:
+            """Write image to stream."""
+            await response.write(
+                bytes(
+                    "--frameboundary\r\n"
+                    f"Content-Type: {self.content_type}\r\n"
+                    f"Content-Length: {len(img_bytes)}\r\n\r\n",
+                    "utf-8",
+                )
+                + img_bytes
+                + b"\r\n"
+            )
+
+        last_image: bytes | None = None
+        recovering = False
+        last_poll_failed = False
+
+        while True:
+            last_fetch = time.monotonic()
+            img_bytes = await self.async_camera_image()
+            if not img_bytes:
+                break
+
+            failed = _last_fetch_failed.get()
+            unchanged = img_bytes == last_image
+
+            if failed:
+                # A failed fetch returns the cached image. Resend it so
+                # Chromium paints it, including a newer image from another
+                # request. A non-failed poll starts a new outage.
+                if not last_poll_failed or not unchanged:
+                    await write_to_mjpeg_stream(img_bytes)
+                    if not unchanged:
+                        await write_to_mjpeg_stream(img_bytes)
+                    last_image = img_bytes
+                recovering = True
+            elif not unchanged:
+                await write_to_mjpeg_stream(img_bytes)
+                # Chromium paints the n-1 part. Duplicate the first frame and
+                # the first frame after failed fetches so they show.
+                # https://issues.chromium.org/issues/41199053
+                # https://issues.chromium.org/issues/40791855
+                if last_image is None or recovering:
+                    await write_to_mjpeg_stream(img_bytes)
+                last_image = img_bytes
+                recovering = False
+
+            last_poll_failed = failed
+
+            next_fetch = last_fetch + interval
+            now = time.monotonic()
+            if next_fetch > now:
+                await asyncio.sleep(next_fetch - now)
+
+        return response
+
+    @override
     async def async_camera_image(
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
         """Return a still image response from the camera."""
+        _last_fetch_failed.set(False)
         if not self._still_image_url:
             return None
         try:
             url = self._still_image_url.async_render(parse_result=False)
         # pylint: disable-next=home-assistant-action-swallowed-exception
         except TemplateError as err:
+            _last_fetch_failed.set(True)
             _LOGGER.error("Error parsing template %s: %s", self._still_image_url, err)
             return self._last_image
 
         try:
             probatio.Schema(probatio.Url())(url)
         except probatio.Invalid as err:
+            _last_fetch_failed.set(True)
             _LOGGER.warning("Invalid URL '%s': %s, returning last image", url, err)
             return self._last_image
 
@@ -173,9 +246,11 @@ class GenericCamera(Camera):
                 self._last_update = update_time
 
             except httpx2.TimeoutException:
+                _last_fetch_failed.set(True)
                 _LOGGER.error("Timeout getting camera image from %s", self._name)
                 return self._last_image
             except (httpx2.RequestError, httpx2.HTTPStatusError) as err:
+                _last_fetch_failed.set(True)
                 _LOGGER.error(
                     "Error getting new camera image from %s: %s", self._name, err
                 )

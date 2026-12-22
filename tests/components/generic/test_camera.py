@@ -18,7 +18,9 @@ from homeassistant.components.camera import (
     DEFAULT_CONTENT_TYPE,
     async_get_mjpeg_stream,
     async_get_stream_source,
+    get_camera_from_entity_id,
 )
+from homeassistant.components.generic.camera import _last_fetch_failed
 from homeassistant.components.generic.const import (
     CONF_CONTENT_TYPE,
     CONF_FRAMERATE,
@@ -611,8 +613,98 @@ async def test_frame_interval_property(hass: HomeAssistant) -> None:
 
     request = Mock()
     with patch(
-        "homeassistant.components.camera.entity.async_get_still_stream"
-    ) as mock_get_stream:
+        "homeassistant.components.generic.camera.GenericCamera.handle_async_still_stream"
+    ) as mock_handle_still_stream:
         await async_get_mjpeg_stream(hass, request, "camera.config_test")
 
-    assert mock_get_stream.call_args_list[0][0][3] == pytest.approx(0.2)
+    assert mock_handle_still_stream.call_args_list[0][0][1] == pytest.approx(0.2)
+
+
+async def test_stream_resends_cached_image_on_failure(
+    hass: HomeAssistant, hass_client: ClientSessionGenerator
+) -> None:
+    """Test cached resends and duplicated recovery across failure episodes."""
+    options = {
+        CONF_NAME: "config_test",
+        CONF_STILL_IMAGE_URL: "http://example.com/still.jpg",
+    }
+    await help_setup_mock_config_entry(hass, options)
+
+    results = iter(
+        [
+            (b"start", False),
+            (b"frame", True),
+            (b"frame", True),
+            (b"frame", False),
+            (b"frame", True),
+            (b"other", False),
+            (b"other", True),
+            (b"other", True),
+            (b"cached", True),
+            (b"final", False),
+            (None, False),
+        ]
+    )
+
+    async def _async_camera_image(self: Any, *args: Any, **kwargs: Any) -> bytes | None:
+        image, failed = next(results)
+        _last_fetch_failed.set(failed)
+        return image
+
+    client = await hass_client()
+    with patch(
+        "homeassistant.components.generic.camera.GenericCamera.async_camera_image",
+        _async_camera_image,
+    ):
+        response = await client.get(
+            "/api/camera_proxy_stream/camera.config_test?interval=0.5"
+        )
+        body = await response.read()
+
+    assert response.status == HTTPStatus.OK
+    parts = [
+        segment.split(b"\r\n\r\n", 1)[1].removesuffix(b"\r\n")
+        for segment in body.split(b"--frameboundary\r\n")[1:]
+    ]
+    assert parts == [
+        b"start",
+        b"start",
+        b"frame",
+        b"frame",
+        b"frame",
+        b"other",
+        b"other",
+        b"other",
+        b"cached",
+        b"cached",
+        b"final",
+        b"final",
+    ]
+
+
+@respx.mock
+async def test_camera_image_failure_flag(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    fakeimgbytes_png: bytes,
+) -> None:
+    """Test real fetch failures set the flag and successful fetches clear it."""
+    options = {
+        CONF_NAME: "config_test",
+        CONF_STILL_IMAGE_URL: "http://example.com/still.jpg",
+        CONF_FRAMERATE: 20,
+    }
+    await help_setup_mock_config_entry(hass, options)
+    camera = get_camera_from_entity_id(hass, "camera.config_test")
+
+    respx.get("http://example.com/still.jpg").side_effect = [
+        httpx2.TimeoutException,
+        httpx2.Response(200, content=fakeimgbytes_png),
+    ]
+
+    assert await camera.async_camera_image() is None
+    assert _last_fetch_failed.get() is True
+
+    freezer.tick(timedelta(seconds=0.1))
+    assert await camera.async_camera_image() == fakeimgbytes_png
+    assert _last_fetch_failed.get() is False
