@@ -202,6 +202,7 @@ async def test_url_not_allowed(hass: HomeAssistant, server: TestServer) -> None:
         pytest.param("/allowed/..%5Cprivate", id="encoded_backslash"),
         pytest.param("/allowed/.%2Fprivate", id="dot"),
         pytest.param("/allowed/%252e%252e%252fprivate", id="double_encoded"),
+        pytest.param(f"/allowed/%{'25' * 10}41", id="deeply_encoded"),
     ],
 )
 async def test_url_dot_segment_not_allowed(

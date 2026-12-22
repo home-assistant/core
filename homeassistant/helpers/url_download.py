@@ -47,6 +47,7 @@ _CONNECT_TIMEOUT = 10.0
 _READ_TIMEOUT = 30.0
 _CHUNK_SIZE = 64 * 1024
 _PATH_SEPARATORS = re.compile(r"[/\\]")
+_MAX_PATH_DECODES = 5
 
 _ALLOWED_SCHEMES = frozenset({"http", "https"})
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
@@ -586,13 +587,18 @@ def _has_dot_segment(url: URL) -> bool:
 
     yarl removes these segments from the path, but not when the slashes around
     them are encoded. A server that decodes the slashes can then serve a path
-    outside the allowlisted path prefix. The path is decoded until it doesn't
-    change, for servers that decode more than once.
+    outside the allowlisted path prefix. The path is decoded again, for servers
+    that decode more than once. A path that is still encoded after
+    _MAX_PATH_DECODES rounds is treated as having a dot segment.
     """
     path = url.path
-    while (decoded := unquote(path)) != path:
+    for _ in range(_MAX_PATH_DECODES):
+        if (decoded := unquote(path)) == path:
+            return any(
+                segment in (".", "..") for segment in _PATH_SEPARATORS.split(path)
+            )
         path = decoded
-    return any(segment in (".", "..") for segment in _PATH_SEPARATORS.split(path))
+    return True
 
 
 def _is_same_origin(url: URL, origin: URL) -> bool:
