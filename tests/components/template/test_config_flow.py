@@ -25,6 +25,7 @@ from homeassistant.components.template.vacuum import (
     DEPRECATED_HELPER_INCOMPLETE_FAN_SPEED_ISSUE_ID,
 )
 from homeassistant.components.update import UpdateEntityFeature
+from homeassistant.components.vacuum import VacuumEntityFeature
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
@@ -2248,8 +2249,81 @@ async def test_options_media_player_sections(hass: HomeAssistant) -> None:
     )
 
 
+async def test_options_vacuum_sections(hass: HomeAssistant) -> None:
+    """Test the vacuum options are grouped in sections."""
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "name": "My template",
+            "template_type": "vacuum",
+            "state": "{{ 'cleaning' }}",
+            "start": [],
+            "fan_speed": "{{ 'low' }}",
+            "fan_speeds": ["low", "high"],
+            "set_fan_speed": [],
+            "stop": [],
+            "locate": [],
+        },
+        title="My template",
+        version=3,
+        minor_version=1,
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("vacuum.my_template")
+    assert state.attributes["fan_speed"] == "low"
+    assert state.attributes["supported_features"] & VacuumEntityFeature.LOCATE
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    schema = result["data_schema"].schema
+    assert schema["fan_speed_options"].options == {"collapsed": True}
+    assert schema["command_actions"].options == {"collapsed": True}
+    assert get_schema_suggested_value(
+        schema["fan_speed_options"].schema.schema, "fan_speeds"
+    ) == ["low", "high"]
+    assert (
+        get_schema_suggested_value(schema["command_actions"].schema.schema, "stop")
+        == []
+    )
+
+    # The fan speed is changed and the locate action is cleared
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "state": "{{ 'cleaning' }}",
+            "start": [],
+            "fan_speed_options": {
+                "fan_speed": "{{ 'high' }}",
+                "fan_speeds": ["low", "high"],
+                "set_fan_speed": [],
+            },
+            "command_actions": {"stop": []},
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "name": "My template",
+        "template_type": "vacuum",
+        "state": "{{ 'cleaning' }}",
+        "start": [],
+        "fan_speed": "{{ 'high' }}",
+        "fan_speeds": ["low", "high"],
+        "set_fan_speed": [],
+        "stop": [],
+    }
+    await hass.async_block_till_done()
+
+    state = hass.states.get("vacuum.my_template")
+    assert state.attributes["fan_speed"] == "high"
+    assert not state.attributes["supported_features"] & VacuumEntityFeature.LOCATE
+
+
 @pytest.mark.parametrize(
-    "user_input",
+    "fan_speed_input",
     [
         pytest.param(
             {"fan_speeds": ["high"], "set_fan_speed": []}, id="complete_group"
@@ -2260,7 +2334,7 @@ async def test_options_media_player_sections(hass: HomeAssistant) -> None:
 async def test_options_vacuum_incomplete_fan_speed(
     hass: HomeAssistant,
     issue_registry: ir.IssueRegistry,
-    user_input: dict[str, Any],
+    fan_speed_input: dict[str, Any],
 ) -> None:
     """Test editing a vacuum helper with incomplete fan speed options."""
     config_entry = MockConfigEntry(
@@ -2285,13 +2359,17 @@ async def test_options_vacuum_incomplete_fan_speed(
     result = await hass.config_entries.options.async_init(config_entry.entry_id)
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
-        user_input={"start": [], "set_fan_speed": [], "fan_speeds": []},
+        user_input={
+            "start": [],
+            "fan_speed_options": {"set_fan_speed": [], "fan_speeds": []},
+        },
     )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "fan_speeds_required"}
 
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], user_input={"start": [], **user_input}
+        result["flow_id"],
+        user_input={"start": [], "fan_speed_options": fan_speed_input},
     )
     await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -2299,7 +2377,7 @@ async def test_options_vacuum_incomplete_fan_speed(
         "name": "My template",
         "template_type": "vacuum",
         "start": [],
-        **user_input,
+        **fan_speed_input,
     }
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
@@ -2664,13 +2742,16 @@ REQUIRED_OPTION_ERROR = (
         (
             "vacuum",
             "",
-            {"start": [], "fan_speed": "{{ 'high' }}"},
+            {"start": [], "fan_speed_options": {"fan_speed": "{{ 'high' }}"}},
             {"fan_speed": REQUIRED_OPTION_ERROR.format("fan_speeds", "fan_speed")},
         ),
         (
             "vacuum",
             "",
-            {"start": [], "set_fan_speed": [], "fan_speeds": []},
+            {
+                "start": [],
+                "fan_speed_options": {"set_fan_speed": [], "fan_speeds": []},
+            },
             {
                 "set_fan_speed": REQUIRED_OPTION_ERROR.format(
                     "fan_speeds", "set_fan_speed"
@@ -2680,7 +2761,7 @@ REQUIRED_OPTION_ERROR = (
         (
             "vacuum",
             "",
-            {"start": [], "fan_speeds": ["high"]},
+            {"start": [], "fan_speed_options": {"fan_speeds": ["high"]}},
             {"fan_speeds": REQUIRED_OPTION_ERROR.format("set_fan_speed", "fan_speeds")},
         ),
         (
@@ -2910,34 +2991,6 @@ LIGHT_REQUIRED_ACTIONS = pytest.mark.parametrize(
 @pytest.mark.parametrize(
     ("template_type", "user_input", "error", "missing_option"),
     [
-        pytest.param(
-            "vacuum",
-            {"start": [], "fan_speed": "{{ 'high' }}", "set_fan_speed": []},
-            "fan_speeds_required",
-            {"fan_speeds": ["high"]},
-            id="fan_speed_without_fan_speeds",
-        ),
-        pytest.param(
-            "vacuum",
-            {"start": [], "set_fan_speed": []},
-            "fan_speeds_required",
-            {"fan_speeds": ["high"]},
-            id="set_fan_speed_without_fan_speeds",
-        ),
-        pytest.param(
-            "vacuum",
-            {"start": [], "set_fan_speed": [], "fan_speeds": []},
-            "fan_speeds_required",
-            {"fan_speeds": ["high"]},
-            id="set_fan_speed_with_empty_fan_speeds",
-        ),
-        pytest.param(
-            "vacuum",
-            {"start": [], "fan_speeds": ["high"]},
-            "set_fan_speed_required",
-            {"set_fan_speed": []},
-            id="fan_speeds_without_set_fan_speed",
-        ),
         pytest.param(
             "water_heater",
             {**WATER_HEATER_REQUIRED, "target_temperature": "{{ 50 }}"},
@@ -3219,6 +3272,75 @@ async def test_config_flow_required_options_in_sections(
         "name": "My template",
         "template_type": template_type,
         **options,
+    }
+
+
+@pytest.mark.parametrize(
+    ("user_input", "error", "missing_option"),
+    [
+        pytest.param(
+            {"fan_speed": "{{ 'high' }}", "set_fan_speed": []},
+            "fan_speeds_required",
+            {"fan_speeds": ["high"]},
+            id="fan_speed_without_fan_speeds",
+        ),
+        pytest.param(
+            {"set_fan_speed": []},
+            "fan_speeds_required",
+            {"fan_speeds": ["high"]},
+            id="set_fan_speed_without_fan_speeds",
+        ),
+        pytest.param(
+            {"set_fan_speed": [], "fan_speeds": []},
+            "fan_speeds_required",
+            {"fan_speeds": ["high"]},
+            id="set_fan_speed_with_empty_fan_speeds",
+        ),
+        pytest.param(
+            {"fan_speeds": ["high"]},
+            "set_fan_speed_required",
+            {"set_fan_speed": []},
+            id="fan_speeds_without_set_fan_speed",
+        ),
+    ],
+)
+async def test_config_flow_vacuum_required_options(
+    hass: HomeAssistant,
+    user_input: dict[str, Any],
+    error: str,
+    missing_option: dict[str, Any],
+) -> None:
+    """Test vacuum fan speed options are rejected without the option they require."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"next_step_id": "vacuum"},
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"name": "My template", "start": [], "fan_speed_options": user_input},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": error}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            "name": "My template",
+            "start": [],
+            "fan_speed_options": {**user_input, **missing_option},
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["options"] == {
+        "name": "My template",
+        "template_type": "vacuum",
+        "start": [],
+        **user_input,
+        **missing_option,
     }
 
 
