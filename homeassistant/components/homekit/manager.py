@@ -677,6 +677,13 @@ class AppleHomeManager:
             }
         )
 
+    def entity_options(self, entry_id: str, entity_id: str) -> dict[str, Any]:
+        """Return the options a bridge or accessory uses for an entity, to read."""
+        overrides = self.data.entity_config_overrides.get(entry_id, {})
+        if entity_id in overrides:
+            return overrides[entity_id]
+        return self.data.entity_config.get(entity_id, {})
+
     def _shared_by(self, entity_id: str) -> list[str]:
         """Return the bridges and accessory sharing an entity."""
         # Setups from before Apple Home can pair one more than once
@@ -702,12 +709,7 @@ class AppleHomeManager:
             # something shares it again
             if not sharing:
                 continue
-            used = [
-                overrides.get(entry_id, {}).get(
-                    entity_id, data.entity_config.get(entity_id, {})
-                )
-                for entry_id in sharing
-            ]
+            used = [self.entity_options(entry_id, entity_id) for entry_id in sharing]
             if any(
                 not _same_options(entity_id, options, used[0]) for options in used[1:]
             ):
@@ -739,9 +741,7 @@ class AppleHomeManager:
     ) -> None:
         """Use the options a bridge or accessory has of an entity everywhere."""
         data = self.data
-        options = data.entity_config_overrides.get(entry_id, {}).get(
-            entity_id, data.entity_config.get(entity_id, {})
-        )
+        options = self.entity_options(entry_id, entity_id)
         if options:
             data.entity_config[entity_id] = options
         else:
