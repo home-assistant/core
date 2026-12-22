@@ -139,7 +139,7 @@ class RepairsFlow(
                 config_flow = self.hass.config_entries.options.async_get(flow_id)
                 entry_id = config_flow["handler"]
             case FlowType.REPAIRS_FLOW:
-                # Local import to avoid circular import
+                # Local import to avoid circular import and refactor
                 from . import repairs_flow_manager  # noqa: PLC0415
 
                 flow_mgr = repairs_flow_manager(self.hass)
