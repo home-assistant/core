@@ -2,7 +2,12 @@
 
 from typing import Any, override
 
-from androidtvremote2 import AndroidTVRemote, ConnectionClosed
+from androidtvremote2 import (
+    AndroidTVRemote,
+    CannotConnect,
+    ConnectionClosed,
+    InvalidAuth,
+)
 
 from homeassistant.const import CONF_MAC, CONF_NAME
 from homeassistant.core import callback
@@ -10,7 +15,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.entity import Entity
 
-from .const import CONF_APPS, DOMAIN
+from .const import CONF_APPS, CONF_WAKE_PORT, DOMAIN
 from .helpers import AndroidTVRemoteConfigEntry
 
 
@@ -26,24 +31,31 @@ class AndroidTVRemoteBaseEntity(Entity):
     ) -> None:
         """Initialize the entity."""
         self._api = api
+        self._config_entry = config_entry
+        self._has_wake_port = CONF_WAKE_PORT in config_entry.data
         self._apps: dict[str, Any] = config_entry.options.get(CONF_APPS, {})
         self._attr_unique_id = config_entry.unique_id
-        self._attr_is_on = api.is_on
+        self._attr_is_on = (
+            False if api.is_on is None and self._has_wake_port else api.is_on
+        )
         device_info = api.device_info
         assert config_entry.unique_id
-        assert device_info
         self._attr_device_info = DeviceInfo(
             connections={(CONNECTION_NETWORK_MAC, config_entry.data[CONF_MAC])},
             identifiers={(DOMAIN, config_entry.unique_id)},
             name=config_entry.data[CONF_NAME],
-            manufacturer=device_info["manufacturer"],
-            model=device_info["model"],
+            manufacturer=device_info["manufacturer"] if device_info else None,
+            model=device_info["model"] if device_info else None,
         )
 
     @callback
     def _is_available_updated(self, is_available: bool) -> None:
         """Update the state when the device is ready or unavailable."""
-        self._attr_available = is_available
+        if not is_available and self._has_wake_port:
+            self._attr_available = True
+            self._attr_is_on = False
+        else:
+            self._attr_available = is_available
         self.async_write_ha_state()
 
     @callback
@@ -63,6 +75,20 @@ class AndroidTVRemoteBaseEntity(Entity):
         """Remove callbacks."""
         self._api.remove_is_available_updated_callback(self._is_available_updated)
         self._api.remove_is_on_updated_callback(self._is_on_updated)
+
+    async def _async_turn_on(self) -> None:
+        """Turn the Android TV on, waking via the wake port if disconnected."""
+        try:
+            await self._api.async_turn_on()
+        except InvalidAuth as exc:
+            self._config_entry.async_start_reauth(self.hass)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="connection_closed"
+            ) from exc
+        except (CannotConnect, ConnectionClosed, TimeoutError) as exc:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="connection_closed"
+            ) from exc
 
     def _send_key_command(self, key_code: str, direction: str = "SHORT") -> None:
         """Send a key press to Android TV.

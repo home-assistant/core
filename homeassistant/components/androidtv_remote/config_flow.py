@@ -30,7 +30,14 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
-from .const import CONF_APP_ICON, CONF_APP_NAME, CONF_APPS, CONF_ENABLE_IME, DOMAIN
+from .const import (
+    CONF_APP_ICON,
+    CONF_APP_NAME,
+    CONF_APPS,
+    CONF_ENABLE_IME,
+    CONF_WAKE_PORT,
+    DOMAIN,
+)
 from .helpers import AndroidTVRemoteConfigEntry, create_api, get_enable_ime
 
 _LOGGER = logging.getLogger(__name__)
@@ -38,6 +45,7 @@ _LOGGER = logging.getLogger(__name__)
 APPS_NEW_ID = "add_new"
 CONF_APP_DELETE = "app_delete"
 CONF_APP_ID = "app_id"
+_ZEROCONF_PROP_WAKE_PORT = "wp"
 
 _EXAMPLE_APP_ID = "com.plexapp.android"
 _EXAMPLE_APP_PLAY_STORE_URL = (
@@ -51,6 +59,18 @@ STEP_PAIR_DATA_SCHEMA = probatio.Schema(
 )
 
 
+def _parse_wake_port(properties: Mapping[str, str | None]) -> int | None:
+    """Parse TCP wake port from the Zeroconf ``wp`` TXT property."""
+    raw = properties.get(_ZEROCONF_PROP_WAKE_PORT)
+    if not raw:
+        return None
+    try:
+        port = int(raw.strip())
+    except ValueError:
+        return None
+    return port if 1 <= port <= 65535 else None
+
+
 class AndroidTVRemoteConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Android TV Remote."""
 
@@ -60,6 +80,7 @@ class AndroidTVRemoteConfigFlow(ConfigFlow, domain=DOMAIN):
     host: str
     name: str
     mac: str
+    wake_port: int | None = None
 
     @override
     async def async_step_user(
@@ -81,13 +102,17 @@ class AndroidTVRemoteConfigFlow(ConfigFlow, domain=DOMAIN):
                 await self.async_set_unique_id(format_mac(self.mac))
                 if self.source == SOURCE_RECONFIGURE:
                     self._abort_if_unique_id_mismatch()
+                    reconfigure_entry = self._get_reconfigure_entry()
+                    data: dict[str, Any] = {
+                        CONF_HOST: self.host,
+                        CONF_NAME: self.name,
+                        CONF_MAC: self.mac,
+                    }
+                    if CONF_WAKE_PORT in reconfigure_entry.data:
+                        data[CONF_WAKE_PORT] = reconfigure_entry.data[CONF_WAKE_PORT]
                     return self.async_update_reload_and_abort(
-                        self._get_reconfigure_entry(),
-                        data={
-                            CONF_HOST: self.host,
-                            CONF_NAME: self.name,
-                            CONF_MAC: self.mac,
-                        },
+                        reconfigure_entry,
+                        data=data,
                     )
                 self._abort_if_unique_id_configured(updates={CONF_HOST: self.host})
                 try:
@@ -151,13 +176,16 @@ class AndroidTVRemoteConfigFlow(ConfigFlow, domain=DOMAIN):
                         self._get_reauth_entry(), reload_even_if_entry_is_unchanged=True
                     )
 
+                data: dict[str, Any] = {
+                    CONF_HOST: self.host,
+                    CONF_NAME: self.name,
+                    CONF_MAC: self.mac,
+                }
+                if self.wake_port is not None:
+                    data[CONF_WAKE_PORT] = self.wake_port
                 return self.async_create_entry(
                     title=self.name,
-                    data={
-                        CONF_HOST: self.host,
-                        CONF_NAME: self.name,
-                        CONF_MAC: self.mac,
-                    },
+                    data=data,
                 )
         return self.async_show_form(
             step_id="pair",
@@ -177,6 +205,7 @@ class AndroidTVRemoteConfigFlow(ConfigFlow, domain=DOMAIN):
         if not (mac := discovery_info.properties.get("bt")):
             return self.async_abort(reason="cannot_connect")
         self.mac = mac
+        self.wake_port = _parse_wake_port(discovery_info.properties)
         existing_config_entry = await self.async_set_unique_id(format_mac(mac))
         # Sometimes, devices send an invalid zeroconf message with multiple addresses
         # and one of them, which could end up being in discovery_info.host, is from a
@@ -189,14 +218,14 @@ class AndroidTVRemoteConfigFlow(ConfigFlow, domain=DOMAIN):
             and len(discovery_info.ip_addresses) > 1
         ):
             existing_host = existing_config_entry.data[CONF_HOST]
-            if existing_host != self.host:
-                if existing_host in [
-                    str(ip_address) for ip_address in discovery_info.ip_addresses
-                ]:
-                    self.host = existing_host
-        self._abort_if_unique_id_configured(
-            updates={CONF_HOST: self.host, CONF_NAME: self.name}
-        )
+            if existing_host != self.host and existing_host in [
+                str(ip_address) for ip_address in discovery_info.ip_addresses
+            ]:
+                self.host = existing_host
+        updates: dict[str, Any] = {CONF_HOST: self.host, CONF_NAME: self.name}
+        if self.wake_port is not None:
+            updates[CONF_WAKE_PORT] = self.wake_port
+        self._abort_if_unique_id_configured(updates=updates)
         _LOGGER.debug("New Android TV device found via zeroconf: %s", self.name)
         self.context.update({"title_placeholders": {"name": self.name}})
         return await self.async_step_zeroconf_confirm()

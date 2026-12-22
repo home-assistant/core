@@ -4,6 +4,7 @@ from ipaddress import ip_address
 from unittest.mock import AsyncMock, MagicMock
 
 from androidtvremote2 import CannotConnect, ConnectionClosed, InvalidAuth
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
@@ -17,6 +18,7 @@ from homeassistant.components.androidtv_remote.const import (
     CONF_APP_NAME,
     CONF_APPS,
     CONF_ENABLE_IME,
+    CONF_WAKE_PORT,
     DOMAIN,
 )
 from homeassistant.config_entries import ConfigEntryState
@@ -1327,3 +1329,165 @@ async def test_reconfigure_flow_unique_id_mismatch(
     assert result["reason"] == "unique_id_mismatch"
     assert mock_config_entry.data["host"] == "1.2.3.4"
     assert len(mock_setup_entry.mock_calls) == 0
+
+
+async def test_zeroconf_flow_stores_wake_port(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_api: MagicMock,
+) -> None:
+    """Test zeroconf discovery stores advertised wp property as wake_port."""
+    host = "1.2.3.4"
+    name = "My Android TV"
+    mac = "1A:2B:3C:4D:5E:6F"
+    pin = "123456"
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_ZEROCONF},
+        data=ZeroconfServiceInfo(
+            ip_address=ip_address(host),
+            ip_addresses=[ip_address(host)],
+            port=6466,
+            hostname=host,
+            type="mock_type",
+            name=name + "._androidtvremote2._tcp.local.",
+            properties={"bt": mac, "wp": "6465"},
+        ),
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "zeroconf_confirm"
+
+    mock_api.async_generate_cert_if_missing = AsyncMock(return_value=True)
+    mock_api.async_start_pairing = AsyncMock(return_value=None)
+    mock_api.async_finish_pairing = AsyncMock(return_value=None)
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"pin": pin}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == "1a:2b:3c:4d:5e:6f"
+    assert result["data"] == {
+        "host": host,
+        "name": name,
+        "mac": mac,
+        CONF_WAKE_PORT: 6465,
+    }
+    await hass.async_block_till_done()
+    assert len(mock_setup_entry.mock_calls) == 1
+
+
+@pytest.mark.parametrize(
+    "wp_value",
+    [
+        pytest.param("not-a-port", id="non_numeric"),
+        pytest.param("0", id="zero"),
+        pytest.param("70000", id="above_max"),
+    ],
+)
+async def test_zeroconf_flow_ignores_invalid_wake_port(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_api: MagicMock,
+    wp_value: str,
+) -> None:
+    """Test invalid wp values are ignored during zeroconf discovery."""
+    host = "1.2.3.4"
+    name = "My Android TV"
+    mac = "1A:2B:3C:4D:5E:6F"
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_ZEROCONF},
+        data=ZeroconfServiceInfo(
+            ip_address=ip_address(host),
+            ip_addresses=[ip_address(host)],
+            port=6466,
+            hostname=host,
+            type="mock_type",
+            name=name + "._androidtvremote2._tcp.local.",
+            properties={"bt": mac, "wp": wp_value},
+        ),
+    )
+    mock_api.async_generate_cert_if_missing = AsyncMock(return_value=True)
+    mock_api.async_start_pairing = AsyncMock(return_value=None)
+    mock_api.async_finish_pairing = AsyncMock(return_value=None)
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"pin": "123456"}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == "1a:2b:3c:4d:5e:6f"
+    assert CONF_WAKE_PORT not in result["data"]
+
+
+async def test_zeroconf_updates_existing_entry_wake_port(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_unload_entry: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test zeroconf updates wake_port on an existing entry and reloads."""
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_ZEROCONF},
+        data=ZeroconfServiceInfo(
+            ip_address=ip_address(mock_config_entry.data["host"]),
+            ip_addresses=[ip_address(mock_config_entry.data["host"])],
+            port=6466,
+            hostname=mock_config_entry.data["host"],
+            type="mock_type",
+            name=mock_config_entry.data["name"] + "._androidtvremote2._tcp.local.",
+            properties={"bt": mock_config_entry.data["mac"], "wp": "6465"},
+        ),
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+    await hass.async_block_till_done()
+    assert mock_config_entry.data[CONF_WAKE_PORT] == 6465
+    assert len(mock_unload_entry.mock_calls) == 1
+    assert len(mock_setup_entry.mock_calls) == 2
+
+
+async def test_reconfigure_flow_preserves_wake_port(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_setup_entry: AsyncMock,
+    mock_api: MagicMock,
+) -> None:
+    """Test reconfigure preserves an existing wake_port in entry data."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        data={**mock_config_entry.data, CONF_WAKE_PORT: 6465},
+    )
+
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+
+    mock_api.async_generate_cert_if_missing = AsyncMock(return_value=True)
+    mock_api.async_get_name_and_mac = AsyncMock(
+        return_value=(mock_config_entry.data["name"], mock_config_entry.data["mac"])
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"host": "4.3.2.1"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert mock_config_entry.data["host"] == "4.3.2.1"
+    assert mock_config_entry.data[CONF_WAKE_PORT] == 6465
+    assert len(mock_setup_entry.mock_calls) == 1

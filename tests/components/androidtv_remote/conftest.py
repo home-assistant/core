@@ -38,6 +38,7 @@ def mock_api() -> Generator[MagicMock]:
     ) as mock_api_cl:
         mock_api = mock_api_cl.return_value
         mock_api.async_connect = AsyncMock(return_value=None)
+        mock_api.async_turn_on = AsyncMock(return_value=None)
         mock_api.device_info = {
             "manufacturer": "My Android TV manufacturer",
             "model": "My Android TV model",
