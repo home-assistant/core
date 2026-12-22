@@ -686,10 +686,11 @@ async def test_multiple_sensors_using_same_db(
 
 
 async def test_engine_is_disposed_at_stop(
-    recorder_mock: Recorder, hass: HomeAssistant
+    recorder_mock: Recorder, hass: HomeAssistant, tmp_path: Path
 ) -> None:
     """Test we dispose of the engine at stop."""
-    config = {CONF_DB_URL: "sqlite:///"}
+    db_url = f"sqlite:///{tmp_path / 'test.db'}"
+    config = {CONF_DB_URL: db_url}
     options = {
         CONF_QUERY: "SELECT 5 as value",
         CONF_COLUMN_NAME: "value",
@@ -831,10 +832,12 @@ async def test_query_recover_from_rollback(
     assert state.attributes.get("value") == 5
 
 
-async def test_setup_without_recorder(hass: HomeAssistant) -> None:
+async def test_setup_without_recorder(hass: HomeAssistant, tmp_path: Path) -> None:
     """Test the SQL sensor without recorder."""
+    db_url = f"sqlite:///{tmp_path / 'test.db'}"
+    config = {"sql": {**YAML_CONFIG["sql"], CONF_DB_URL: db_url}}
 
-    assert await async_setup_component(hass, DOMAIN, YAML_CONFIG)
+    assert await async_setup_component(hass, DOMAIN, config)
     await hass.async_block_till_done()
 
     state = hass.states.get("sensor.get_value")
@@ -844,10 +847,12 @@ async def test_setup_without_recorder(hass: HomeAssistant) -> None:
 async def test_availability_blocks_value_template(
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
 ) -> None:
     """Test availability blocks value_template from rendering."""
     error = "Error parsing value for sensor.get_value: 'x' is undefined"
-    config = YAML_CONFIG
+    db_url = f"sqlite:///{tmp_path / 'test.db'}"
+    config = {"sql": {**YAML_CONFIG["sql"], CONF_DB_URL: db_url}}
     config["sql"][CONF_VALUE_TEMPLATE] = "{{ x - 0 }}"
     config["sql"]["availability"] = '{{ states("sensor.input1")=="on" }}'
 

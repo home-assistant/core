@@ -85,8 +85,12 @@ async def test_query_service_external_db(hass: HomeAssistant, tmp_path: Path) ->
     }
 
 
-async def test_query_service_rollback_on_error(hass: HomeAssistant) -> None:
+async def test_query_service_rollback_on_error(
+    hass: HomeAssistant, tmp_path: Path
+) -> None:
     """Test the query service."""
+    db_url = f"sqlite:///{tmp_path / 'test.db'}"
+
     await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done()
 
@@ -105,7 +109,7 @@ async def test_query_service_rollback_on_error(hass: HomeAssistant) -> None:
             SQLService.QUERY,
             {
                 "query": "SELECT name, age FROM users ORDER BY age",
-                "db_url": "sqlite:///",
+                "db_url": db_url,
             },
             blocking=True,
             return_response=True,
