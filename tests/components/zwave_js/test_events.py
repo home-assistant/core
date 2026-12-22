@@ -1,11 +1,13 @@
 """Test Z-Wave JS events."""
 
-from unittest.mock import AsyncMock
+from copy import deepcopy
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from pytest_homeassistant.common import async_capture_events
+from pytest_homeassistant.common import MockConfigEntry, async_capture_events
 from zwave_js_server.const import CommandClass
 from zwave_js_server.event import Event
+from zwave_js_server.model.node import Node, NodeDataType
 
 from homeassistant.components.zwave_js.helpers import get_device_id
 from homeassistant.const import Platform
@@ -437,3 +439,116 @@ async def test_unknown_notification(
     node.receive_event(event)
 
     assert not notification_events
+
+
+async def test_node_events_fire_once_after_reinterview(
+    hass: HomeAssistant,
+    client: MagicMock,
+    vision_security_zl7432: Node,
+    vision_security_zl7432_state: NodeDataType,
+    integration: MockConfigEntry,
+) -> None:
+    """Test that a re-interviewed node fires each bus event once.
+
+    The driver emits "ready" again after every re-interview. A value notification,
+    a notification and an update of an assumed state value must each fire one bus
+    event afterwards.
+    """
+    node = vision_security_zl7432
+    value_notification_events = async_capture_events(
+        hass, "zwave_js_value_notification"
+    )
+    notification_events = async_capture_events(hass, "zwave_js_notification")
+    value_updated_events = async_capture_events(hass, "zwave_js_value_updated")
+
+    # Re-interview the node twice
+    for _ in range(2):
+        client.driver.receive_event(
+            Event(
+                type="ready",
+                data={
+                    "source": "node",
+                    "event": "ready",
+                    "nodeId": node.node_id,
+                    "nodeState": deepcopy(vision_security_zl7432_state),
+                },
+            )
+        )
+        await hass.async_block_till_done()
+
+    # Send a value notification
+    node.receive_event(
+        Event(
+            type="value notification",
+            data={
+                "source": "node",
+                "event": "value notification",
+                "nodeId": node.node_id,
+                "args": {
+                    "commandClassName": "Basic",
+                    "commandClass": 32,
+                    "endpoint": 0,
+                    "property": "event",
+                    "propertyName": "event",
+                    "value": 255,
+                    "metadata": {
+                        "type": "number",
+                        "readable": True,
+                        "writeable": False,
+                        "min": 0,
+                        "max": 255,
+                        "label": "Event value",
+                    },
+                    "ccVersion": 1,
+                },
+            },
+        )
+    )
+
+    # Send a notification
+    node.receive_event(
+        Event(
+            type="notification",
+            data={
+                "source": "node",
+                "event": "notification",
+                "nodeId": node.node_id,
+                "endpointIndex": 0,
+                "ccId": 115,
+                "args": {
+                    "commandClassName": "Powerlevel",
+                    "commandClass": 115,
+                    "testNodeId": 1,
+                    "status": 0,
+                    "acknowledgedFrames": 2,
+                },
+            },
+        )
+    )
+
+    # Update the value of an assumed state switch
+    node.receive_event(
+        Event(
+            type="value updated",
+            data={
+                "source": "node",
+                "event": "value updated",
+                "nodeId": node.node_id,
+                "args": {
+                    "commandClassName": "Switch Binary",
+                    "commandClass": 37,
+                    "endpoint": 1,
+                    "property": "currentValue",
+                    "newValue": 1,
+                    "prevValue": 0,
+                    "propertyName": "currentValue",
+                },
+            },
+        )
+    )
+    await hass.async_block_till_done()
+
+    # Each node event fired one bus event
+    assert len(value_notification_events) == 1
+    assert len(notification_events) == 1
+    assert len(value_updated_events) == 1
