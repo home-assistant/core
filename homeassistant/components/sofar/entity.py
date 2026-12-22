@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple, override
 
-from sofar_modbus import BatteryPack
+from sofar_modbus import BatteryPack, SofarInverter
 
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
@@ -71,7 +71,7 @@ def async_remove_unserved_entities(
             registry.async_remove(entity_id)
 
 
-class SofarEntity(CoordinatorEntity[SofarDataUpdateCoordinator]):
+class SofarEntity(CoordinatorEntity[SofarDataUpdateCoordinator[SofarInverter]]):
     """Defines a base Sofar entity."""
 
     _attr_has_entity_name = True
