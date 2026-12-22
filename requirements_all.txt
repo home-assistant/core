@@ -1758,7 +1758,7 @@ mozart-api==6.5.0.26.0
 mullvad-api==1.0.0
 
 # homeassistant.components.music_assistant
-music-assistant-client==1.10.0
+music-assistant-client==1.11.1
 
 # homeassistant.components.tts
 mutagen==1.48.1
@@ -3447,7 +3447,7 @@ uasiren==0.0.1
 uhooapi==1.2.8
 
 # homeassistant.components.unifiprotect
-uiprotect==25.9.8
+uiprotect==25.9.12
 
 # homeassistant.components.landisgyr_heat_meter
 ultraheat-api==0.6.1
