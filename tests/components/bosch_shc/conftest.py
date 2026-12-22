@@ -695,17 +695,13 @@ def intrusion_system_device(
     return device
 
 
-def water_alarm_system_device() -> SHCWaterAlarmSystem:
-    """Build a minimal double for session.water_alarm_system."""
-    device = create_autospec(SHCWaterAlarmSystem, instance=True, spec_set=True)
-    device.id = "com.bosch.tt.wateralarm.system"
-    device.name = "Water Alarm System"
-    device.root_device_id = "test-mac"
-    device.manufacturer = "Bosch"
-    device.device_model = "WATER_ALARM"
-    device.deleted = False
-    device.available = True
-    return device
+def water_alarm_system_device(api: MagicMock | None = None) -> SHCWaterAlarmSystem:
+    """Build session.water_alarm_system on a mocked API, without a MAC."""
+    return SHCWaterAlarmSystem(
+        api=api or MagicMock(),
+        raw_domain_state={"available": True, "state": "ALARM_OFF"},
+        root_device_id=None,
+    )
 
 
 def micromodule_dimmer_device(

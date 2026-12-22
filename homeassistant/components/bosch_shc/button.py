@@ -228,7 +228,10 @@ async def async_setup_entry(
     if (water_alarm := session.water_alarm_system) is not None:
         entities.append(
             SHCWaterAlarmMuteButton(
-                hass=hass, device=water_alarm, entry_id=config_entry.entry_id
+                hass=hass,
+                device=water_alarm,
+                parent_id=shc_info.unique_id,
+                entry_id=config_entry.entry_id,
             )
         )
     async_add_entities(entities)
@@ -325,11 +328,15 @@ class SHCWaterAlarmMuteButton(ButtonEntity):
     _attr_translation_key = "water_alarm_mute"
 
     def __init__(
-        self, hass: HomeAssistant, device: SHCWaterAlarmSystem, entry_id: str
+        self,
+        hass: HomeAssistant,
+        device: SHCWaterAlarmSystem,
+        parent_id: str,
+        entry_id: str,
     ) -> None:
         """Initialize the mute button on the water alarm system's device."""
         self._device = device
-        system_id = f"{device.root_device_id}_{device.id}"
+        system_id = f"{parent_id}_{device.id}"
         self._attr_unique_id = f"{system_id}_mute"
         device_info = DeviceInfo(
             identifiers={(DOMAIN, system_id)},
@@ -337,10 +344,8 @@ class SHCWaterAlarmMuteButton(ButtonEntity):
             manufacturer=device.manufacturer,
             model=device.device_model,
         )
-        if device.root_device_id is not None and (
-            hub := dr.async_get(hass).async_get_device_by_identifier(
-                (DOMAIN, device.root_device_id), entry_id
-            )
+        if hub := dr.async_get(hass).async_get_device_by_identifier(
+            (DOMAIN, parent_id), entry_id
         ):
             device_info.via_device_id = hub.id
         self._attr_device_info = device_info

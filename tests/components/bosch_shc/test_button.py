@@ -464,15 +464,16 @@ async def test_water_alarm_mute_button(
     device_registry: dr.DeviceRegistry,
 ) -> None:
     """The mute button sits on the water alarm system's device and mutes it."""
-    mock_session.water_alarm_system = water_alarm_system_device()
+    api = MagicMock()
+    mock_session.water_alarm_system = water_alarm_system_device(api)
     await setup_integration(hass, mock_config_entry)
 
     entry = entity_registry.async_get("button.water_alarm_system_mute_alarm")
     assert entry is not None
-    assert entry.unique_id == "test-mac_com.bosch.tt.wateralarm.system_mute"
+    assert entry.unique_id == "test-mac_/wateralarm_mute"
     device = device_registry.async_get(entry.device_id)
     assert device is not None
-    assert device.identifiers == {(DOMAIN, "test-mac_com.bosch.tt.wateralarm.system")}
+    assert device.identifiers == {(DOMAIN, "test-mac_/wateralarm")}
 
     await hass.services.async_call(
         BUTTON_DOMAIN,
@@ -481,7 +482,7 @@ async def test_water_alarm_mute_button(
         blocking=True,
     )
 
-    mock_session.water_alarm_system.mute.assert_called_once_with()
+    api.post_domain_action.assert_called_once_with("wateralarm/actions/mute")
 
 
 async def test_water_alarm_mute_button_availability(
@@ -497,16 +498,16 @@ async def test_water_alarm_mute_button_availability(
     entity_id = "button.water_alarm_system_mute_alarm"
     assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
 
-    callback = system.subscribe_callback.call_args.args[1]
-    system.available = False
-    callback()
-    await hass.async_block_till_done()
-    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+    for available in (False, True):
+        system.process_long_polling_poll_result(
+            {"@type": "waterAlarmSystemState", "available": available}
+        )
+        await hass.async_block_till_done()
+        state = hass.states.get(entity_id).state
+        assert (state != STATE_UNAVAILABLE) is available
 
-    system.available = True
-    callback()
-    await hass.async_block_till_done()
-    assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
-
-    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
-    system.unsubscribe_callback.assert_called_once()
+    with patch.object(
+        system, "unsubscribe_callback", wraps=system.unsubscribe_callback
+    ) as unsubscribe:
+        assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    unsubscribe.assert_called_once()
