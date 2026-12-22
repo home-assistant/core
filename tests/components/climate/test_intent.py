@@ -9,6 +9,7 @@ from pytest_homeassistant.common import (
     MockConfigEntry,
     MockModule,
     MockPlatform,
+    MockUser,
     mock_config_flow,
     mock_integration,
     mock_platform,
@@ -26,7 +27,8 @@ from homeassistant.components.climate import (
 )
 from homeassistant.config_entries import ConfigEntry, ConfigFlow
 from homeassistant.const import Platform, UnitOfTemperature
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers import (
     area_registry as ar,
     entity_registry as er,
@@ -374,6 +376,30 @@ async def test_set_temperature(
             assistant=conversation.DOMAIN,
         )
     assert err.value.result.no_match_reason is intent.MatchFailedReason.MULTIPLE_TARGETS
+
+
+async def test_set_temperature_read_only_user(
+    hass: HomeAssistant, hass_read_only_user: MockUser
+) -> None:
+    """A read-only user cannot set the target temperature."""
+    assert await async_setup_component(hass, "homeassistant", {})
+    await climate_intent.async_setup_intents(hass)
+    climate = MockClimateEntity()
+    climate._attr_name = "Thermostat"
+    climate._attr_native_target_temperature = 18
+    await create_mock_platform(hass, [climate])
+
+    with pytest.raises(intent.IntentUnexpectedError) as err:
+        await intent.async_handle(
+            hass,
+            "test",
+            climate_intent.INTENT_SET_TEMPERATURE,
+            {"temperature": {"value": 20}},
+            assistant=conversation.DOMAIN,
+            context=Context(user_id=hass_read_only_user.id),
+        )
+    assert isinstance(err.value.__cause__, Unauthorized)
+    assert climate.native_target_temperature == 18
 
 
 async def test_set_temperature_no_entities(
