@@ -3100,7 +3100,7 @@ rokuecp==0.19.5
 romy==0.0.10
 
 # homeassistant.components.roomba
-roombapy==2.0.2
+roombapy==2.0.3
 
 # homeassistant.components.roon
 roonapi==0.1.6
