@@ -831,8 +831,10 @@ class AppleHomeManager:
                 " start; Home Assistant tries again when it starts next",
                 entry.title,
             )
-            self._not_converted.add(entry.entry_id)
-            async_create_not_converted_issue(self.hass, entry)
+            # Removed while it converted, so there is nothing left to convert
+            if self.hass.config_entries.async_get_entry(entry.entry_id) is not None:
+                self._not_converted.add(entry.entry_id)
+                async_create_not_converted_issue(self.hass, entry)
             return
         if entry.entry_id in self._not_converted:
             self._not_converted.discard(entry.entry_id)
@@ -1424,6 +1426,8 @@ class AppleHomeManager:
     @callback
     def _async_drop_bridge(self, entry_id: str) -> None:
         async_delete_bridge_issues(self.hass, entry_id)
+        # Also one that failed to convert, which holds back the option repairs
+        self._not_converted.discard(entry_id)
         if self.data.bridges.pop(entry_id, None) is None:
             return
         self._rules_cache.pop(entry_id, None)
