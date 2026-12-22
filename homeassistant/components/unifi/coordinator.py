@@ -176,7 +176,11 @@ class UnifiDataUpdateCoordinator[HandlerT: UnifiApiHandler](
         except aiounifi.Unauthorized as err:
             if self._uses_api_key:
                 raise ConfigEntryAuthFailed from err
-            raise UpdateFailed(str(err)) from err
+            if not self._supports_websocket or (
+                not initial_refresh and self._update_generation == update_generation
+            ):
+                raise UpdateFailed(str(err)) from err
+            self.logger.warning("Error fetching %s data: %s", self.name, err)
         except SESSION_CHECK_ERRORS as err:
             if self._uses_api_key:
                 raise UpdateFailed(str(err) or type(err).__name__) from err
