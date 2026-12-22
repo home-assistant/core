@@ -242,8 +242,13 @@ _REQUIRED_OPTIONS: dict[str, tuple[tuple[str, str, str], ...]] = {
     ),
 }
 
+_ALARM_CONTROL_PANEL_ARM_SECTION = "arm_actions"
+_ALARM_CONTROL_PANEL_CODE_SECTION = "code_options"
+_BINARY_SENSOR_DELAY_SECTION = "delay_options"
 _CLIMATE_HVAC_MODE_SECTION = "hvac_mode_options"
 _CLIMATE_TEMPERATURE_SECTION = "temperature_options"
+_COVER_POSITION_SECTION = "position_options"
+_FAN_SPEED_SECTION = "speed_options"
 _LIGHT_BRIGHTNESS_SECTION = "brightness_options"
 _LIGHT_HS_SECTION = "hs_options"
 _LIGHT_COLOR_TEMPERATURE_SECTION = "color_temperature_options"
@@ -274,23 +279,35 @@ def generate_schema(
         schema |= {
             probatio.Optional(CONF_VALUE_TEMPLATE): selector.TemplateSelector(),
             probatio.Optional(CONF_DISARM_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_ARM_AWAY_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_ARM_CUSTOM_BYPASS_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_ARM_HOME_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_ARM_NIGHT_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_ARM_VACATION_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_TRIGGER_ACTION): selector.ActionSelector(),
-            probatio.Optional(
-                CONF_CODE_ARM_REQUIRED, default=True
-            ): selector.BooleanSelector(),
-            probatio.Optional(
-                CONF_CODE_FORMAT, default=TemplateCodeFormat.number.name
-            ): selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=[e.name for e in TemplateCodeFormat],
-                    mode=selector.SelectSelectorMode.DROPDOWN,
-                    translation_key="alarm_control_panel_code_format",
-                )
+            probatio.Optional(_ALARM_CONTROL_PANEL_ARM_SECTION): _section(
+                {
+                    probatio.Optional(CONF_ARM_AWAY_ACTION): selector.ActionSelector(),
+                    probatio.Optional(
+                        CONF_ARM_CUSTOM_BYPASS_ACTION
+                    ): selector.ActionSelector(),
+                    probatio.Optional(CONF_ARM_HOME_ACTION): selector.ActionSelector(),
+                    probatio.Optional(CONF_ARM_NIGHT_ACTION): selector.ActionSelector(),
+                    probatio.Optional(
+                        CONF_ARM_VACATION_ACTION
+                    ): selector.ActionSelector(),
+                    probatio.Optional(CONF_TRIGGER_ACTION): selector.ActionSelector(),
+                }
+            ),
+            probatio.Optional(_ALARM_CONTROL_PANEL_CODE_SECTION): _section(
+                {
+                    probatio.Optional(
+                        CONF_CODE_ARM_REQUIRED, default=True
+                    ): selector.BooleanSelector(),
+                    probatio.Optional(
+                        CONF_CODE_FORMAT, default=TemplateCodeFormat.number.name
+                    ): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=[e.name for e in TemplateCodeFormat],
+                            mode=selector.SelectSelectorMode.DROPDOWN,
+                            translation_key="alarm_control_panel_code_format",
+                        )
+                    ),
+                }
             ),
         }
 
@@ -299,13 +316,15 @@ def generate_schema(
             probatio.Optional(CONF_DEVICE_CLASS): selector.DeviceClassSelector(
                 selector.DeviceClassSelectorConfig(domain=Platform.BINARY_SENSOR),
             ),
-        }
-        additional_options |= {
-            probatio.Optional(CONF_DELAY_ON): selector.DurationSelector(
-                selector.DurationSelectorConfig(allow_negative=False)
-            ),
-            probatio.Optional(CONF_DELAY_OFF): selector.DurationSelector(
-                selector.DurationSelectorConfig(allow_negative=False)
+            probatio.Optional(_BINARY_SENSOR_DELAY_SECTION): _section(
+                {
+                    probatio.Optional(CONF_DELAY_ON): selector.DurationSelector(
+                        selector.DurationSelectorConfig(allow_negative=False)
+                    ),
+                    probatio.Optional(CONF_DELAY_OFF): selector.DurationSelector(
+                        selector.DurationSelectorConfig(allow_negative=False)
+                    ),
+                }
             ),
         }
 
@@ -370,8 +389,12 @@ def generate_schema(
                 CLOSE_ACTION, CONF_OPEN_AND_CLOSE
             ): selector.ActionSelector(),
             probatio.Optional(STOP_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_POSITION): selector.TemplateSelector(),
-            probatio.Optional(POSITION_ACTION): selector.ActionSelector(),
+            probatio.Optional(_COVER_POSITION_SECTION): _section(
+                {
+                    probatio.Optional(CONF_POSITION): selector.TemplateSelector(),
+                    probatio.Optional(POSITION_ACTION): selector.ActionSelector(),
+                }
+            ),
         }
 
     if domain == Platform.DEVICE_TRACKER:
@@ -395,12 +418,21 @@ def generate_schema(
             probatio.Optional(CONF_STATE): selector.TemplateSelector(),
             probatio.Required(CONF_ON_ACTION): selector.ActionSelector(),
             probatio.Required(CONF_OFF_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_PERCENTAGE): selector.TemplateSelector(),
-            probatio.Optional(CONF_SET_PERCENTAGE_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_SPEED_COUNT): selector.NumberSelector(
-                selector.NumberSelectorConfig(
-                    min=1, max=100, step=1, mode=selector.NumberSelectorMode.BOX
-                ),
+            probatio.Optional(_FAN_SPEED_SECTION): _section(
+                {
+                    probatio.Optional(CONF_PERCENTAGE): selector.TemplateSelector(),
+                    probatio.Optional(
+                        CONF_SET_PERCENTAGE_ACTION
+                    ): selector.ActionSelector(),
+                    probatio.Optional(CONF_SPEED_COUNT): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=1,
+                            max=100,
+                            step=1,
+                            mode=selector.NumberSelectorMode.BOX,
+                        ),
+                    ),
+                }
             ),
         }
 
