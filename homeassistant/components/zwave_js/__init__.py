@@ -57,7 +57,7 @@ from homeassistant.const import (
     EVENT_LOGGING_CHANGED,
     Platform,
 )
-from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.exceptions import (
     ConfigEntryError,
     ConfigEntryNotReady,
@@ -819,6 +819,7 @@ class ControllerEvents:
 
         self.node_events.value_updates_disc_info.pop(node.node_id, None)
         self.node_events.endpoint_devices_by_node.pop(node.node_id, None)
+        self.node_events.async_remove_node_listeners(node.node_id)
         self.remove_device(device)
 
     @callback
@@ -1034,6 +1035,20 @@ class NodeEvents:
         self.endpoint_devices_by_node: dict[
             int, dict[str, Endpoint | EndpointGroup]
         ] = {}
+        self._node_listener_unsubs: dict[int, list[CALLBACK_TYPE]] = defaultdict(list)
+        self.config_entry.async_on_unload(self._async_remove_all_node_listeners)
+
+    @callback
+    def async_remove_node_listeners(self, node_id: int) -> None:
+        """Remove the listeners that NodeEvents added to a node."""
+        for unsub in self._node_listener_unsubs.pop(node_id, ()):
+            unsub()
+
+    @callback
+    def _async_remove_all_node_listeners(self) -> None:
+        """Remove the listeners that NodeEvents added to all nodes."""
+        for node_id in list(self._node_listener_unsubs):
+            self.async_remove_node_listeners(node_id)
 
     async def async_on_node_ready(self, node: ZwaveNode) -> None:
         """Handle node ready event."""
@@ -1072,6 +1087,10 @@ class NodeEvents:
         real_disc_infos = [i for i in all_disc_infos if not i.discovery_suppressed]
         endpoint_device_by_value_id = endpoint_devices(node, real_disc_infos)
         self.endpoint_devices_by_node[node.node_id] = endpoint_device_by_value_id
+
+        # Remove the node listeners of an earlier ready event. This must run before
+        # pass 2 because pass 2 adds a listener.
+        self.async_remove_node_listeners(node.node_id)
 
         # Pass 2: set the resolved placement on each disc_info and dispatch.
         for disc_info in real_disc_infos:
@@ -1119,7 +1138,7 @@ class NodeEvents:
 
         # add listeners to handle new values that get added later
         for event in (EVENT_VALUE_ADDED, EVENT_VALUE_UPDATED, EVENT_METADATA_UPDATED):
-            self.config_entry.async_on_unload(
+            self._node_listener_unsubs[node.node_id].append(
                 node.on(
                     event,
                     lambda event: self.async_on_value_added(
@@ -1129,7 +1148,7 @@ class NodeEvents:
             )
 
         # add listener for stateless node value notification events
-        self.config_entry.async_on_unload(
+        self._node_listener_unsubs[node.node_id].append(
             node.on(
                 "value notification",
                 lambda event: self.async_on_value_notification(
@@ -1139,7 +1158,7 @@ class NodeEvents:
         )
 
         # add listener for stateless node notification events
-        self.config_entry.async_on_unload(
+        self._node_listener_unsubs[node.node_id].append(
             node.on("notification", self.async_on_notification)
         )
 
@@ -1218,7 +1237,7 @@ class NodeEvents:
         if len(value_updates_disc_info) != 1:
             return
         # add listener for value updated events
-        self.config_entry.async_on_unload(
+        self._node_listener_unsubs[disc_info.node.node_id].append(
             disc_info.node.on(
                 EVENT_VALUE_UPDATED,
                 lambda event: self.async_on_value_updated_fire_event(

@@ -4012,9 +4012,9 @@ async def test_remove_entity_on_value_removed(
                 "commandClassName": "Wake Up",
                 "commandClass": 132,
                 "endpoint": 0,
-                "property": "wakeUpInterval",
-                "prevValue": 3600,
-                "propertyName": "wakeUpInterval",
+                "property": "controllerNodeId",
+                "prevValue": 1,
+                "propertyName": "controllerNodeId",
             },
         },
     )

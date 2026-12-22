@@ -4,9 +4,9 @@ import asyncio
 from dataclasses import dataclass
 from datetime import datetime
 import re
-from typing import Any, override
+from typing import override
 
-from pynina import ApiError, Nina
+from pynina import Nina, RegionUpdate, Warning
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -41,7 +41,7 @@ class NinaWarningData:
     affected_areas_short: str
     affected_areas: str
     more_info_url: str
-    sent: datetime
+    sent: datetime | None
     start: datetime | None
     expires: datetime | None
     is_valid: bool
@@ -72,6 +72,8 @@ class NINADataUpdateCoordinator(
         for region in regions:
             self._nina.add_region(region)
 
+        self._logged_warning_errors: set[tuple[str, str]] = set()
+
         super().__init__(
             hass,
             LOGGER,
@@ -84,49 +86,58 @@ class NINADataUpdateCoordinator(
     async def _async_update_data(self) -> dict[str, list[NinaWarningData]]:
         """Update data."""
         async with asyncio.timeout(10):
-            try:
-                await self._nina.update()
-            except ApiError as err:
-                raise UpdateFailed(
-                    translation_domain=DOMAIN,
-                    translation_key="update_failed",
-                ) from err
-            return self._parse_data()
+            updates = await self._nina.update()
+            current_warning_errors: set[tuple[str, str]] = set()
+            for region_id, region_update in updates.items():
+                if region_update.error is not None:
+                    self._logged_warning_errors.update(current_warning_errors)
+                    raise UpdateFailed(
+                        translation_domain=DOMAIN,
+                        translation_key="update_failed",
+                    ) from region_update.error
+                for warning_id, error in region_update.warning_errors.items():
+                    error_key = (region_id, warning_id)
+                    current_warning_errors.add(error_key)
+                    log = (
+                        LOGGER.debug
+                        if error_key in self._logged_warning_errors
+                        else LOGGER.warning
+                    )
+                    log(
+                        "Could not fetch full warning %s for region %s: %s",
+                        warning_id,
+                        region_id,
+                        error,
+                    )
+            self._logged_warning_errors = current_warning_errors
+            return self._parse_data(updates)
 
     @staticmethod
-    def _remove_duplicate_warnings(
-        warnings: dict[str, list[Any]],
-    ) -> dict[str, list[Any]]:
+    def _remove_duplicate_warnings(warnings: list[Warning]) -> list[Warning]:
         """Remove warnings with the same title and expires timestamp in a region."""
-        all_filtered_warnings: dict[str, list[Any]] = {}
+        filtered_warnings: list[Warning] = []
+        processed_details: list[tuple[str, datetime | None]] = []
 
-        for region_id, raw_warnings in warnings.items():
-            filtered_warnings: list[Any] = []
-            processed_details: list[tuple[str, str]] = []
+        for raw_warn in warnings:
+            if (raw_warn.headline, raw_warn.expires) in processed_details:
+                continue
 
-            for raw_warn in raw_warnings:
-                if (raw_warn.headline, raw_warn.expires) in processed_details:
-                    continue
+            processed_details.append((raw_warn.headline, raw_warn.expires))
+            filtered_warnings.append(raw_warn)
 
-                processed_details.append((raw_warn.headline, raw_warn.expires))
+        return filtered_warnings
 
-                filtered_warnings.append(raw_warn)
-
-            all_filtered_warnings[region_id] = filtered_warnings
-
-        return all_filtered_warnings
-
-    def _parse_data(self) -> dict[str, list[NinaWarningData]]:
+    def _parse_data(
+        self, updates: dict[str, RegionUpdate]
+    ) -> dict[str, list[NinaWarningData]]:
         """Parse warning data."""
 
         return_data: dict[str, list[NinaWarningData]] = {}
 
-        for region_id, raw_warnings in self._remove_duplicate_warnings(
-            self._nina.warnings
-        ).items():
+        for region_id, region_update in updates.items():
             warnings_for_regions: list[NinaWarningData] = []
 
-            for raw_warn in raw_warnings:
+            for raw_warn in self._remove_duplicate_warnings(region_update.warnings):
                 if re.search(
                     self.headline_filter, raw_warn.headline, flags=re.IGNORECASE
                 ):
@@ -168,18 +179,16 @@ class NINADataUpdateCoordinator(
                 warning_data: NinaWarningData = NinaWarningData(
                     raw_warn.id,
                     raw_warn.headline,
-                    raw_warn.description,
+                    raw_warn.description or "",
                     raw_warn.sender or "",
                     severity,
                     " ".join([str(action) for action in raw_warn.recommended_actions]),
                     shortened_affected_areas,
                     affected_areas_string,
                     raw_warn.web or "",
-                    datetime.fromisoformat(raw_warn.sent),
-                    datetime.fromisoformat(raw_warn.start) if raw_warn.start else None,
-                    datetime.fromisoformat(raw_warn.expires)
-                    if raw_warn.expires
-                    else None,
+                    raw_warn.sent,
+                    raw_warn.start,
+                    raw_warn.expires,
                     raw_warn.is_valid,
                 )
                 warnings_for_regions.append(warning_data)

@@ -217,6 +217,20 @@
       "boiler_internal_pump_target_modulation": {
         "name": "Internal pump target modulation"
       },
+      "boiler_operating_phase": {
+        "name": "Boiler operating phase",
+        "state": {
+          "cleaning": "Cleaning",
+          "cleaning_grate": "Cleaning grate",
+          "fill_combustion_chamber": "Filling combustion chamber",
+          "filltime_ignition": "Igniting",
+          "flush_combustion_chamber": "Flushing combustion chamber",
+          "load": "Load operation",
+          "off": "[%key:common::state::off%]",
+          "refill_ignition": "Re-igniting",
+          "trailing_load": "Run-on"
+        }
+      },
       "boiler_supply_temperature": {
         "name": "Boiler supply temperature"
       },
