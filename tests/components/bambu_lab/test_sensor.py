@@ -96,10 +96,13 @@ def mock_two_extruders(mock_bambu_lab_client: MagicMock) -> MagicMock:
         mock_bambu_lab_client.state,
         extruders={
             ExtruderPosition.LEFT: Extruder(
-                position=ExtruderPosition.LEFT, temperature=38
+                position=ExtruderPosition.LEFT, temperature=38, target_temperature=0
             ),
             ExtruderPosition.RIGHT: Extruder(
-                position=ExtruderPosition.RIGHT, temperature=220, active=True
+                position=ExtruderPosition.RIGHT,
+                temperature=218,
+                target_temperature=220,
+                active=True,
             ),
         },
     )
@@ -154,6 +157,7 @@ async def test_no_extruders(
 
     assert hass.states.get("sensor.x1_carbon_bed_temperature") is not None
     assert hass.states.get("sensor.x1_carbon_nozzle_temperature") is None
+    assert hass.states.get("sensor.x1_carbon_nozzle_target_temperature") is None
 
 
 async def test_update(
@@ -176,6 +180,42 @@ async def test_update(
     assert hass.states.get(PRINT_STATUS).state == "paused"
     assert hass.states.get(CURRENT_STAGE).state == "paused_filament_runout"
     assert hass.states.get("sensor.x1_carbon_print_progress").state == "43"
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        pytest.param(0, "0", id="not_heating"),
+        pytest.param(100, "100", id="heating"),
+        pytest.param(None, STATE_UNKNOWN, id="not_reported"),
+    ],
+)
+async def test_target_temperatures(
+    hass: HomeAssistant,
+    mock_bambu_lab_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    target: int | None,
+    expected: str,
+) -> None:
+    """Test the target temperatures follow what the printer pushes."""
+    await setup_integration(hass, mock_config_entry)
+
+    mock_bambu_lab_client.state = replace(
+        mock_bambu_lab_client.state,
+        extruders={
+            ExtruderPosition.RIGHT: Extruder(
+                position=ExtruderPosition.RIGHT, target_temperature=target
+            )
+        },
+        bed_target_temperature=target,
+    )
+    push_update(mock_bambu_lab_client)
+    await hass.async_block_till_done()
+
+    assert (
+        hass.states.get("sensor.x1_carbon_nozzle_target_temperature").state == expected
+    )
+    assert hass.states.get("sensor.x1_carbon_bed_target_temperature").state == expected
 
 
 async def test_current_stage_unknown(
