@@ -4,7 +4,7 @@ from datetime import timedelta
 from unittest.mock import MagicMock
 
 from aioasuswrt.asuswrt import Device as LegacyDevice
-from asusrouter.modules.clients import ARClientsSource
+from asusrouter.modules.clients import ARClientsSource, ARClientsSourceUniversal
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
@@ -137,6 +137,38 @@ async def test_client_fetch_fails_http(
 
     assert config_entry.state is ConfigEntryState.LOADED
     assert "Error connecting to ASUS router" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("data", "count"),
+    [
+        pytest.param(None, "2", id="no_data"),
+        pytest.param({ARClientsSourceUniversal: {}}, "0", id="no_clients"),
+    ],
+)
+async def test_no_clients_http(
+    hass: HomeAssistant,
+    connect_http: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    data: dict[ARClientsSource, dict] | None,
+    count: str,
+) -> None:
+    """Test missing client data is not read as an empty client list."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data=CONFIG_DATA_HTTP, unique_id=ROUTER_MAC_ADDR
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    connect_http.return_value.async_fetch_data.side_effect = None
+    connect_http.return_value.async_fetch_data.return_value = data
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.myrouter_asuswrt_com_devices_connected")
+    assert state.state == count
 
 
 @pytest.mark.parametrize(
