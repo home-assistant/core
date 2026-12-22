@@ -67,6 +67,9 @@
     "router_dataset_changed": {
       "message": "The border router's Thread dataset changed while the change was being prepared, so it was not sent. Try again."
     },
+    "router_dataset_conflict": {
+      "message": "The border router and {other} run different datasets of this network at the same timestamp, so its devices may be split between them, and a channel change through it would not reach all of them."
+    },
     "router_dataset_invalid": {
       "message": "The OTBR returned a dataset that could not be parsed"
     },
@@ -75,6 +78,9 @@
     },
     "router_has_no_dataset": {
       "message": "The OTBR is not part of a Thread network"
+    },
+    "router_not_loaded": {
+      "message": "The OpenThread Border Router {router} is no longer loaded."
     },
     "router_reloaded": {
       "message": "The border router was unloaded or set up again while the change was being prepared, so it was not sent. Try again."

@@ -1709,7 +1709,8 @@ async def test_a_router_unloaded_while_its_write_waits_is_not_written(
             "set_channel",
             "python_otbr_api.OTBR.get_active_dataset_tlvs",
             DATASET_CH16,
-            "router_reloaded",
+            # The check for pending datasets elsewhere finds it unlisted.
+            "router_unlisted",
             "set_pending_dataset_tlvs",
         ),
     ],

@@ -1,5 +1,6 @@
 """The OpenThread Border Router integration."""
 
+from functools import partial
 import logging
 
 import aiohttp
@@ -16,6 +17,7 @@ from homeassistant.components.thread import (
     async_get_propagation_windows,
     async_get_store,
     async_get_unconfirmed_changes,
+    async_register_border_router_manager,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
@@ -28,6 +30,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
 from . import homeassistant_hardware, websocket_api
+from .border_router_manager import OTBRBorderRouterManager
 from .const import API_TIMEOUT, DOMAIN
 from .types import OTBRConfigEntry
 from .util import (
@@ -46,6 +49,7 @@ CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the OpenThread Border Router component."""
     websocket_api.async_setup(hass)
+    async_register_border_router_manager(hass, OTBRBorderRouterManager(hass))
 
     async_register_firmware_info_provider(hass, DOMAIN, homeassistant_hardware)
 
@@ -111,11 +115,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: OTBRConfigEntry) -> None
 
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
     entry.runtime_data = otbrdata
-    entry.async_on_unload(otbrdata.async_call_read_backs_off)
+    entry.async_on_unload(partial(otbrdata.async_hand_read_backs_over, hass))
 
     # A change of the network, one written before a restart too, may still
     # be spreading: the router runs it once the window closes. One through
-    # but not yet followed by the store is read back at once.
+    # but not yet followed by the store is read back at once. Whether it
+    # landed, thread tells from every managed router of the network.
     if dataset_tlvs and (
         xpan := parse_dataset(dataset_tlvs).get(MeshcopTLVType.EXTPANID)
     ):

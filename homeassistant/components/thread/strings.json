@@ -13,11 +13,17 @@
     "invalid_dataset": {
       "message": "Invalid dataset"
     },
+    "pending_dataset_in_place": {
+      "message": "{router} has a change to its network scheduled already. Try again once it has taken place."
+    },
     "pending_dataset_write_timed_out": {
       "message": "The border router did not answer the Thread network change in time. It may still take it."
     },
     "preferred_extended_address_required": {
       "message": "Must set preferred extended address with preferred border agent ID"
+    },
+    "router_unlisted": {
+      "message": "A border router Home Assistant manages could not be read, so it may hold a pending dataset. Try again once it can be read."
     },
     "stopping": {
       "message": "Home Assistant is stopping, so the Thread network was left as it is."
