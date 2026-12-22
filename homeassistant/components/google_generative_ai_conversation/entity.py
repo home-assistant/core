@@ -102,7 +102,7 @@ _GEMINI_TEXT_ALIASES = {
     "gemini-pro-latest",
     "gemini-flash-lite-latest",
 }
-_GEMINI_4_ELEMENTAL_MODELS = {
+_GEMINI_ELEMENTAL_MODELS = {
     "helium",
     "hydrogen",
     "neon",
@@ -147,24 +147,39 @@ def supports_voice_library(model: str) -> bool:
     return version is not None and version >= (3, 8)
 
 
-def _is_gemini_4_elemental_model(name: str) -> bool:
-    """Check if the model is a Gemini 4 elemental text model."""
-    if name == "gemini-helium" or name.startswith("gemini-helium-"):
-        return not _NON_TEXT_MODEL_TOKENS.intersection(name.split("-")[2:])
-    if not name.startswith("gemini-4-"):
-        return False
-    tokens = name.split("-")[2:]
-    return (
-        bool(tokens)
-        and tokens[0] in _GEMINI_4_ELEMENTAL_MODELS
+def _gemini_elemental_family(name: str) -> str | None:
+    """Return the elemental family for a Gemini 4+ elemental text model."""
+    if (version := _gemini_version(name)) is not None:
+        if version[0] < 4:
+            return None
+        tokens = name.split("-")[2:]
+    elif name.startswith("gemini-"):
+        tokens = name.split("-")[1:]
+    else:
+        return None
+    if (
+        tokens
+        and tokens[0] in _GEMINI_ELEMENTAL_MODELS
         and not _NON_TEXT_MODEL_TOKENS.intersection(tokens[1:])
-    )
+    ):
+        return tokens[0]
+    return None
 
 
-def _supports_minimal_thinking_level(name: str) -> bool:
-    """Return whether a Gemini 4 elemental model supports minimal thinking."""
-    return name in {"gemini-helium", "gemini-4-helium"} or name.startswith(
-        ("gemini-helium-", "gemini-4-helium-")
+def _supports_minimal_thinking(name: str) -> bool:
+    """Return whether a thinking-level Gemini model supports minimal thinking."""
+    if "pro" in name or name in _GEMINI_TEXT_ALIASES:
+        return False
+    if (elemental_family := _gemini_elemental_family(name)) is not None:
+        return elemental_family == "helium"
+    version = _gemini_version(name)
+    return version is not None and (
+        version < (3, 6)
+        or (
+            version == (3, 6)
+            and name.startswith("gemini-3.6-flash")
+            and "lite" not in name.split("-")
+        )
     )
 
 
@@ -176,7 +191,7 @@ def _is_thinking_model(model: str) -> bool:
         return False
     if name in _GEMINI_TEXT_ALIASES:
         return True
-    if _is_gemini_4_elemental_model(name):
+    if _gemini_elemental_family(name) is not None:
         return True
     if (version := _gemini_version(name)) is None:
         return False
@@ -197,7 +212,7 @@ def _is_gemini_3_model(model: str) -> bool:
     name = model.removeprefix("models/")
     return (
         name in _GEMINI_TEXT_ALIASES
-        or _is_gemini_4_elemental_model(name)
+        or _gemini_elemental_family(name) is not None
         or ((version := _gemini_version(name)) is not None and version[0] >= 3)
     )
 
@@ -221,9 +236,9 @@ def _create_thinking_config(
             -1 = automatic (default behavior),
             0 = disable thinking,
             >0 = custom token budget (Gemini 2.5 only).
-        thinking_level: The user-configured thinking level for Gemini 3 and
-            Gemma 4 models: "auto" = automatic (default), "minimal", "low",
-            "medium", "high".
+        thinking_level: The user-configured thinking level for Gemini 3,
+            Gemini 4, and Gemma 4 models: "auto" = automatic (default),
+            "minimal", "low", "medium", "high".
 
     """
     if _is_gemma_4_model(model):
@@ -247,21 +262,7 @@ def _create_thinking_config(
             "medium": ThinkingLevel.MEDIUM,
             "high": ThinkingLevel.HIGH,
         }
-        version = _gemini_version(name)
-        if not _supports_minimal_thinking_level(name) and (
-            "pro" in name
-            or name in _GEMINI_TEXT_ALIASES
-            or _is_gemini_4_elemental_model(name)
-            or (
-                version is not None
-                and version >= (3, 6)
-                and not (
-                    version == (3, 6)
-                    and name.startswith("gemini-3.6-flash")
-                    and "lite" not in name.split("-")
-                )
-            )
-        ):
+        if not _supports_minimal_thinking(name):
             level_map.pop("minimal")
         if thinking_level and thinking_level in level_map:
             return ThinkingConfig(
