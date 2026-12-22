@@ -1226,7 +1226,8 @@ async def test_tilt_actions_with_tilt_capabilities(
         ),
         pytest.param(
             {**TILT_COVER_ACTIONS, "tilt_start_angle": "{{ -90 }}"},
-            "some but not all values in the same group of inclusion 'tilt_angles'",
+            "Required option: 'tilt_end_angle' is missing for option"
+            " 'tilt_start_angle'",
             id="one_angle",
         ),
     ],
@@ -1780,6 +1781,82 @@ async def test_setup_config_entry(
     state = hass.states.get("cover.my_template")
     assert state is not None
     assert state == snapshot
+
+
+async def test_setup_config_entry_with_yaml_options(hass: HomeAssistant) -> None:
+    """Test a config entry accepts all cover options."""
+    template_config_entry = MockConfigEntry(
+        data={},
+        domain=template.DOMAIN,
+        options={
+            "name": "My template",
+            "open_cover": [],
+            "close_cover": [],
+            "set_cover_tilt_position": [],
+            "optimistic": True,
+            "tilt": "{{ 30 }}",
+            "tilt_optimistic": False,
+            "open_tilt_position": "{{ 80 }}",
+            "tilt_start_angle": "{{ -45 }}",
+            "tilt_end_angle": "{{ 45 }}",
+            "supported_speeds": TEST_SPEEDS,
+            "template_type": COVER_DOMAIN,
+        },
+        title="My template",
+    )
+    template_config_entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(template_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("cover.my_template")
+    assert state is not None
+    assert state.attributes["assumed_state"] is True
+    assert state.attributes["current_tilt_position"] == 30
+    assert state.attributes["open_tilt_position"] == 80
+    assert state.attributes["tilt_start_angle"] == -45
+    assert state.attributes["tilt_end_angle"] == 45
+    assert state.attributes["supported_speeds"] == TEST_SPEEDS
+
+
+@pytest.mark.parametrize(
+    "tilt_options",
+    [
+        pytest.param({"open_tilt_position": "{{ 80 }}"}, id="open_tilt_position"),
+        pytest.param(
+            {"closed_tilt_positions": "{{ [0] }}"}, id="closed_tilt_positions"
+        ),
+        pytest.param(
+            {"tilt_start_angle": "{{ -45 }}", "tilt_end_angle": "{{ 45 }}"},
+            id="tilt_angles",
+        ),
+    ],
+)
+async def test_config_entry_tilt_option_requires_tilt_action(
+    hass: HomeAssistant,
+    tilt_options: dict[str, str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a config entry with a tilt option and no tilt action has no entity."""
+    template_config_entry = MockConfigEntry(
+        data={},
+        domain=template.DOMAIN,
+        options={
+            "name": "My template",
+            "open_cover": [],
+            "close_cover": [],
+            **tilt_options,
+            "template_type": COVER_DOMAIN,
+        },
+        title="My template",
+    )
+    template_config_entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(template_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("cover.my_template") is None
+    assert "Required option: 'set_cover_tilt_position' is missing" in caplog.text
 
 
 async def test_flow_preview(

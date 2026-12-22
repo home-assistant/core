@@ -1865,6 +1865,143 @@ async def test_options_cover_sections(hass: HomeAssistant) -> None:
     assert not state.attributes["supported_features"] & CoverEntityFeature.SET_POSITION
 
 
+async def test_config_flow_cover_tilt_and_additional_options(
+    hass: HomeAssistant,
+) -> None:
+    """Test creating a cover with the tilt and additional options."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "cover"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    tilt_section = result["data_schema"].schema["tilt_options"]
+    assert tilt_section.options == {"collapsed": True}
+    assert [key.schema for key in tilt_section.schema.schema] == [
+        "tilt",
+        "set_cover_tilt_position",
+        "tilt_optimistic",
+        "open_tilt_position",
+        "closed_tilt_positions",
+        "tilt_start_angle",
+        "tilt_end_angle",
+    ]
+    additional_section = result["data_schema"].schema["additional_options"]
+    assert [key.schema for key in additional_section.schema.schema] == [
+        "availability",
+        "optimistic",
+    ]
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            "name": "My template",
+            **COVER_OPEN_CLOSE_INPUT,
+            "tilt_options": {
+                "tilt": "{{ 30 }}",
+                "set_cover_tilt_position": [],
+                "tilt_optimistic": True,
+                "open_tilt_position": "{{ 80 }}",
+                "closed_tilt_positions": "{{ [0, 100] }}",
+                "tilt_start_angle": "{{ -90 }}",
+                "tilt_end_angle": "{{ 90 }}",
+            },
+            "additional_options": {
+                "optimistic": "on",
+            },
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["options"] == {
+        "name": "My template",
+        "template_type": "cover",
+        **COVER_OPEN_CLOSE_INPUT,
+        "tilt": "{{ 30 }}",
+        "set_cover_tilt_position": [],
+        "tilt_optimistic": True,
+        "open_tilt_position": "{{ 80 }}",
+        "closed_tilt_positions": "{{ [0, 100] }}",
+        "tilt_start_angle": "{{ -90 }}",
+        "tilt_end_angle": "{{ 90 }}",
+        "optimistic": "on",
+    }
+    await hass.async_block_till_done()
+
+    state = hass.states.get("cover.my_template")
+    assert state.attributes["assumed_state"] is True
+    assert state.attributes["current_tilt_position"] == 30
+    assert state.attributes["open_tilt_position"] == 80
+    assert state.attributes["closed_tilt_positions"] == [0, 100]
+    assert state.attributes["tilt_start_angle"] == -90
+    assert state.attributes["tilt_end_angle"] == 90
+    assert state.attributes["supported_features"] & CoverEntityFeature.SET_TILT_POSITION
+
+
+@pytest.mark.parametrize(
+    ("optimistic", "assumed_state"),
+    [
+        pytest.param({}, True, id="not_set_without_state_template"),
+        pytest.param({"optimistic": "off"}, None, id="off"),
+    ],
+)
+async def test_options_cover_tilt_and_additional_options(
+    hass: HomeAssistant,
+    optimistic: dict[str, str],
+    assumed_state: bool | None,
+) -> None:
+    """Test editing and clearing the cover tilt and additional options."""
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "name": "My template",
+            "template_type": "cover",
+            **COVER_OPEN_CLOSE_INPUT,
+            "tilt": "{{ 30 }}",
+            "set_cover_tilt_position": [],
+            "optimistic": "on",
+        },
+        title="My template",
+        version=3,
+        minor_version=1,
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    tilt_schema = result["data_schema"].schema["tilt_options"].schema.schema
+    assert get_schema_suggested_value(tilt_schema, "tilt") == "{{ 30 }}"
+    assert get_schema_suggested_value(tilt_schema, "set_cover_tilt_position") == []
+    additional_schema = result["data_schema"].schema["additional_options"].schema.schema
+    assert get_schema_suggested_value(additional_schema, "optimistic") == "on"
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            **COVER_OPEN_CLOSE_INPUT,
+            "tilt_options": {},
+            "additional_options": optimistic,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "name": "My template",
+        "template_type": "cover",
+        **COVER_OPEN_CLOSE_INPUT,
+        **optimistic,
+    }
+    await hass.async_block_till_done()
+
+    state = hass.states.get("cover.my_template")
+    assert state.attributes.get("assumed_state") is assumed_state
+    assert not (
+        state.attributes["supported_features"] & CoverEntityFeature.SET_TILT_POSITION
+    )
+
+
 async def test_options_fan_sections(hass: HomeAssistant) -> None:
     """Test the fan speed options are grouped in a section."""
     config_entry = MockConfigEntry(
@@ -2967,6 +3104,7 @@ WATER_HEATER_REQUIRED = {
 CLIMATE_HVAC_MODE_INPUT = {
     "hvac_mode_options": {"hvac_modes": "{{ ['off', 'heat'] }}", "set_hvac_mode": []}
 }
+COVER_OPEN_CLOSE_INPUT = {"open_cover": [], "close_cover": []}
 REQUIRED_OPTION_ERROR = (
     "Required option: '{0}' is missing for option '{1}'. "
     "Remove '{1}' from your config or add '{0}'."
@@ -2986,6 +3124,41 @@ REQUIRED_OPTION_ERROR = (
                 "open_cover": (
                     "at least one of ['open_cover', 'set_cover_position'] is required"
                 )
+            },
+        ),
+        (
+            "cover",
+            "{{ 'open' }}",
+            {
+                **COVER_OPEN_CLOSE_INPUT,
+                "tilt_options": {
+                    "tilt_start_angle": "{{ -45 }}",
+                    "tilt_end_angle": "{{ 45 }}",
+                },
+            },
+            {
+                "tilt_start_angle": REQUIRED_OPTION_ERROR.format(
+                    "set_cover_tilt_position", "tilt_start_angle"
+                ),
+                "tilt_end_angle": REQUIRED_OPTION_ERROR.format(
+                    "set_cover_tilt_position", "tilt_end_angle"
+                ),
+            },
+        ),
+        (
+            "cover",
+            "{{ 'open' }}",
+            {
+                **COVER_OPEN_CLOSE_INPUT,
+                "tilt_options": {
+                    "set_cover_tilt_position": [],
+                    "tilt_start_angle": "{{ -45 }}",
+                },
+            },
+            {
+                "tilt_start_angle": REQUIRED_OPTION_ERROR.format(
+                    "tilt_end_angle", "tilt_start_angle"
+                ),
             },
         ),
         (
@@ -3402,6 +3575,53 @@ async def test_config_flow_media_player_required_options(
             },
             {"state": "{{ 'open' }}", "set_cover_position": []},
             id="cover_without_open_or_position_action",
+        ),
+        pytest.param(
+            "cover",
+            {
+                **COVER_OPEN_CLOSE_INPUT,
+                "tilt_options": {"open_tilt_position": "{{ 80 }}"},
+            },
+            "tilt_action_required",
+            {
+                **COVER_OPEN_CLOSE_INPUT,
+                "tilt_options": {
+                    "open_tilt_position": "{{ 80 }}",
+                    "set_cover_tilt_position": [],
+                },
+            },
+            {
+                **COVER_OPEN_CLOSE_INPUT,
+                "open_tilt_position": "{{ 80 }}",
+                "set_cover_tilt_position": [],
+            },
+            id="cover_tilt_option_without_tilt_action",
+        ),
+        pytest.param(
+            "cover",
+            {
+                **COVER_OPEN_CLOSE_INPUT,
+                "tilt_options": {
+                    "set_cover_tilt_position": [],
+                    "tilt_end_angle": "{{ 45 }}",
+                },
+            },
+            "tilt_angles_required",
+            {
+                **COVER_OPEN_CLOSE_INPUT,
+                "tilt_options": {
+                    "set_cover_tilt_position": [],
+                    "tilt_start_angle": "{{ -45 }}",
+                    "tilt_end_angle": "{{ 45 }}",
+                },
+            },
+            {
+                **COVER_OPEN_CLOSE_INPUT,
+                "set_cover_tilt_position": [],
+                "tilt_start_angle": "{{ -45 }}",
+                "tilt_end_angle": "{{ 45 }}",
+            },
+            id="cover_one_tilt_angle",
         ),
         pytest.param(
             "climate",
@@ -4023,6 +4243,46 @@ async def test_option_flow_preview(
         "state": template_state,
     }
     assert len(hass.states.async_all()) == 3
+
+
+async def test_option_flow_preview_cover_stored_device_class(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test the options flow preview keeps the device class the form does not show."""
+    client = await hass_ws_client(hass)
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "name": "My template",
+            "template_type": "cover",
+            "state": "{{ 'open' }}",
+            **COVER_OPEN_CLOSE_INPUT,
+            "device_class": "garage",
+        },
+        title="My template",
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert "device_class" not in result["data_schema"].schema
+
+    await client.send_json_auto_id(
+        {
+            "type": "template/start_preview",
+            "flow_id": result["flow_id"],
+            "flow_type": "options_flow",
+            "user_input": {"state": "{{ 'closed' }}", **COVER_OPEN_CLOSE_INPUT},
+        }
+    )
+    msg = await client.receive_json()
+    assert msg["success"]
+
+    msg = await client.receive_json()
+    assert msg["event"]["state"] == "closed"
+    assert msg["event"]["attributes"]["device_class"] == "garage"
 
 
 async def test_option_flow_preview_light_deprecated_temperature(

@@ -6,6 +6,7 @@
     "code_format": "Code format",
     "device_class": "Device class",
     "device_id_description": "Select a device to link to this entity.",
+    "optimistic": "Optimistic",
     "state": "State",
     "temperature_unit": "Temperature unit",
     "temperature_unit_description": "The unit for any temperature template output. One of `°C`, `°F`, or `K`.",
@@ -24,6 +25,8 @@
       "set_temperature_required": "Actions on set temperature are required when a target temperature is set.",
       "source_list_required": "A source list is required when a source or the select source actions are set.",
       "temperature_action_required": "Actions on set color temperature are required when a color temperature is set.",
+      "tilt_action_required": "Actions on set tilt position are required when an open tilt position, closed tilt positions or tilt angles are set.",
+      "tilt_angles_required": "The tilt start angle and the tilt end angle must be set together.",
       "volume_up_and_down_required": "Volume up and volume down actions must be set together."
     },
     "step": {
@@ -214,10 +217,12 @@
         "sections": {
           "additional_options": {
             "data": {
-              "availability": "[%key:component::template::common::availability%]"
+              "availability": "[%key:component::template::common::availability%]",
+              "optimistic": "[%key:component::template::common::optimistic%]"
             },
             "data_description": {
-              "availability": "[%key:component::template::common::availability_description%]"
+              "availability": "[%key:component::template::common::availability_description%]",
+              "optimistic": "Defines whether the cover updates its position right away when an action runs, without waiting for the templates. If not set, the cover is optimistic when it has no state and no position template."
             },
             "name": "[%key:component::template::common::additional_options%]"
           },
@@ -231,6 +236,27 @@
               "set_cover_position": "Defines actions to run when the cover is given a `set_cover_position` command. Receives variable `position`."
             },
             "name": "Position"
+          },
+          "tilt_options": {
+            "data": {
+              "closed_tilt_positions": "Closed tilt positions",
+              "open_tilt_position": "Open tilt position",
+              "set_cover_tilt_position": "Actions on set tilt position",
+              "tilt": "Tilt position",
+              "tilt_end_angle": "Tilt end angle",
+              "tilt_optimistic": "Optimistic tilt",
+              "tilt_start_angle": "Tilt start angle"
+            },
+            "data_description": {
+              "closed_tilt_positions": "Defines a template to get the tilt positions where the slats are closed. Valid values are `[0]`, `[100]` or `[0, 100]`. If not set, the ends where the slats lie the flattest are used when the tilt angles are set, otherwise `[0]`, or `[100]` if the open tilt position is `0`.",
+              "open_tilt_position": "Defines a template to get the tilt position where the slats are open. Valid values are numbers between `0` and `100`. If not set, the position where the slats are at `0` degrees is used when the tilt angles are set, otherwise `100`.",
+              "set_cover_tilt_position": "Defines actions to run when the cover is given a `set_cover_tilt_position`, `open_cover_tilt` or `close_cover_tilt` command. Receives variable `tilt`, which is the open or closed tilt position for the open and close tilt commands.",
+              "tilt": "Defines a template to get the tilt position of the cover. Valid values are numbers between `0` and `100`.",
+              "tilt_end_angle": "Defines a template to get the angle of the slats at tilt position `100`. Valid values are numbers between `-90` and `90` degrees, different from the tilt start angle. Must be set together with the tilt start angle.",
+              "tilt_optimistic": "Updates the tilt position right away when the set tilt position action runs, even when a tilt position template is set. Without a tilt position template, the tilt position is always updated right away.",
+              "tilt_start_angle": "Defines a template to get the angle of the slats at tilt position `0`. Valid values are numbers between `-90` and `90` degrees, different from the tilt end angle. Must be set together with the tilt end angle."
+            },
+            "name": "Tilt"
           }
         },
         "title": "Template cover"
@@ -1026,6 +1052,8 @@
       "set_temperature_required": "[%key:component::template::config::error::set_temperature_required%]",
       "source_list_required": "[%key:component::template::config::error::source_list_required%]",
       "temperature_action_required": "[%key:component::template::config::error::temperature_action_required%]",
+      "tilt_action_required": "[%key:component::template::config::error::tilt_action_required%]",
+      "tilt_angles_required": "[%key:component::template::config::error::tilt_angles_required%]",
       "volume_up_and_down_required": "[%key:component::template::config::error::volume_up_and_down_required%]"
     },
     "step": {
@@ -1210,10 +1238,12 @@
         "sections": {
           "additional_options": {
             "data": {
-              "availability": "[%key:component::template::common::availability%]"
+              "availability": "[%key:component::template::common::availability%]",
+              "optimistic": "[%key:component::template::common::optimistic%]"
             },
             "data_description": {
-              "availability": "[%key:component::template::common::availability_description%]"
+              "availability": "[%key:component::template::common::availability_description%]",
+              "optimistic": "[%key:component::template::config::step::cover::sections::additional_options::data_description::optimistic%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
           },
@@ -1227,6 +1257,27 @@
               "set_cover_position": "[%key:component::template::config::step::cover::sections::position_options::data_description::set_cover_position%]"
             },
             "name": "[%key:component::template::config::step::cover::sections::position_options::name%]"
+          },
+          "tilt_options": {
+            "data": {
+              "closed_tilt_positions": "[%key:component::template::config::step::cover::sections::tilt_options::data::closed_tilt_positions%]",
+              "open_tilt_position": "[%key:component::template::config::step::cover::sections::tilt_options::data::open_tilt_position%]",
+              "set_cover_tilt_position": "[%key:component::template::config::step::cover::sections::tilt_options::data::set_cover_tilt_position%]",
+              "tilt": "[%key:component::template::config::step::cover::sections::tilt_options::data::tilt%]",
+              "tilt_end_angle": "[%key:component::template::config::step::cover::sections::tilt_options::data::tilt_end_angle%]",
+              "tilt_optimistic": "[%key:component::template::config::step::cover::sections::tilt_options::data::tilt_optimistic%]",
+              "tilt_start_angle": "[%key:component::template::config::step::cover::sections::tilt_options::data::tilt_start_angle%]"
+            },
+            "data_description": {
+              "closed_tilt_positions": "[%key:component::template::config::step::cover::sections::tilt_options::data_description::closed_tilt_positions%]",
+              "open_tilt_position": "[%key:component::template::config::step::cover::sections::tilt_options::data_description::open_tilt_position%]",
+              "set_cover_tilt_position": "[%key:component::template::config::step::cover::sections::tilt_options::data_description::set_cover_tilt_position%]",
+              "tilt": "[%key:component::template::config::step::cover::sections::tilt_options::data_description::tilt%]",
+              "tilt_end_angle": "[%key:component::template::config::step::cover::sections::tilt_options::data_description::tilt_end_angle%]",
+              "tilt_optimistic": "[%key:component::template::config::step::cover::sections::tilt_options::data_description::tilt_optimistic%]",
+              "tilt_start_angle": "[%key:component::template::config::step::cover::sections::tilt_options::data_description::tilt_start_angle%]"
+            },
+            "name": "[%key:component::template::config::step::cover::sections::tilt_options::name%]"
           }
         },
         "title": "[%key:component::template::config::step::cover::title%]"
@@ -1858,6 +1909,12 @@
         "no_code": "No code format",
         "number": "Number",
         "text": "Text"
+      }
+    },
+    "optimistic": {
+      "options": {
+        "off": "Never",
+        "on": "Always"
       }
     },
     "update_device_class": {

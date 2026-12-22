@@ -19,10 +19,16 @@ from homeassistant.components.cover import (
     CoverState,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_DEVICE_CLASS, CONF_NAME, CONF_STATE, Platform
+from homeassistant.const import (
+    CONF_DEVICE_CLASS,
+    CONF_NAME,
+    CONF_OPTIMISTIC,
+    CONF_STATE,
+    Platform,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import TemplateError
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, selector
 from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
     AddEntitiesCallback,
@@ -31,7 +37,7 @@ from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
 from . import validators as tcv
-from .const import DEFAULT_NAMES, DOMAIN
+from .const import CONF_ADDITIONAL_OPTIONS, DEFAULT_NAMES, DOMAIN
 from .coordinator import TriggerUpdateCoordinator
 from .entity import AbstractTemplateEntity
 from .helpers import (
@@ -39,11 +45,7 @@ from .helpers import (
     async_setup_template_platform,
     async_setup_template_preview,
 )
-from .schemas import (
-    TEMPLATE_ENTITY_COMMON_CONFIG_ENTRY_SCHEMA,
-    TEMPLATE_ENTITY_OPTIMISTIC_SCHEMA,
-    make_template_entity_common_schema,
-)
+from .options import OPTIMISTIC_SELECTOR, Rule, TemplateOption, TemplatePlatformOptions
 from .template_entity import TemplateEntity
 from .trigger_entity import TriggerEntity
 
@@ -67,7 +69,6 @@ CONF_OPEN_TILT_POSITION = "open_tilt_position"
 CONF_CLOSED_TILT_POSITIONS = "closed_tilt_positions"
 CONF_TILT_START_ANGLE = "tilt_start_angle"
 CONF_TILT_END_ANGLE = "tilt_end_angle"
-CONF_TILT_ANGLES = "tilt_angles"
 
 CONF_OPEN_AND_CLOSE = "open_or_close"
 
@@ -95,56 +96,99 @@ TILT_CAPABILITY_ATTRIBUTES = {
 
 DEFAULT_NAME = DEFAULT_NAMES[Platform.COVER]
 
-COVER_COMMON_SCHEMA = probatio.Schema(
-    {
-        probatio.Inclusive(CLOSE_ACTION, CONF_OPEN_AND_CLOSE): cv.SCRIPT_SCHEMA,
-        probatio.Inclusive(OPEN_ACTION, CONF_OPEN_AND_CLOSE): cv.SCRIPT_SCHEMA,
-        probatio.Optional(CONF_DEVICE_CLASS): DEVICE_CLASSES_SCHEMA,
-        probatio.Optional(CONF_POSITION): cv.template,
-        probatio.Optional(CONF_STATE): cv.template,
-        probatio.Optional(CONF_TILT): cv.template,
-        probatio.Optional(POSITION_ACTION): cv.SCRIPT_SCHEMA,
-        probatio.Optional(STOP_ACTION): cv.SCRIPT_SCHEMA,
-        probatio.Optional(TILT_ACTION): cv.SCRIPT_SCHEMA,
-    }
-)
-
 _BLOCKED_ATTRIBUTES = tcv.BlockedTemplateAttributes(
     attributes=(CoverEntityCapabilityAttribute, CoverEntityStateAttribute),
     device_class=True,
 )
 
-COVER_YAML_SCHEMA = probatio.All(
-    probatio.Schema(
-        {
-            probatio.Optional(CONF_SUPPORTED_SPEEDS): probatio.All(
-                probatio.EnsureList(), [cv.string]
+_POSITION_SECTION = "position_options"
+_TILT_SECTION = "tilt_options"
+
+COVER_OPTIONS = TemplatePlatformOptions(
+    domain=Platform.COVER,
+    options={
+        CONF_STATE: TemplateOption(selector=selector.TemplateSelector()),
+        OPEN_ACTION: TemplateOption(
+            selector=selector.ActionSelector(), inclusive=CONF_OPEN_AND_CLOSE
+        ),
+        CLOSE_ACTION: TemplateOption(
+            selector=selector.ActionSelector(), inclusive=CONF_OPEN_AND_CLOSE
+        ),
+        STOP_ACTION: TemplateOption(selector=selector.ActionSelector()),
+        CONF_POSITION: TemplateOption(
+            selector=selector.TemplateSelector(), section=_POSITION_SECTION
+        ),
+        POSITION_ACTION: TemplateOption(
+            selector=selector.ActionSelector(), section=_POSITION_SECTION
+        ),
+        CONF_TILT: TemplateOption(
+            selector=selector.TemplateSelector(), section=_TILT_SECTION
+        ),
+        TILT_ACTION: TemplateOption(
+            selector=selector.ActionSelector(), section=_TILT_SECTION
+        ),
+        CONF_TILT_OPTIMISTIC: TemplateOption(
+            selector=selector.BooleanSelector(), section=_TILT_SECTION
+        ),
+        CONF_OPEN_TILT_POSITION: TemplateOption(
+            selector=selector.TemplateSelector(), section=_TILT_SECTION
+        ),
+        CONF_CLOSED_TILT_POSITIONS: TemplateOption(
+            selector=selector.TemplateSelector(), section=_TILT_SECTION
+        ),
+        CONF_TILT_START_ANGLE: TemplateOption(
+            selector=selector.TemplateSelector(), section=_TILT_SECTION
+        ),
+        CONF_TILT_END_ANGLE: TemplateOption(
+            selector=selector.TemplateSelector(), section=_TILT_SECTION
+        ),
+        CONF_DEVICE_CLASS: TemplateOption(
+            selector=selector.DeviceClassSelector(
+                selector.DeviceClassSelectorConfig(domain=Platform.COVER)
             ),
-            probatio.Optional(CONF_TILT_OPTIMISTIC): cv.boolean,
-            probatio.Optional(CONF_OPEN_TILT_POSITION): cv.template,
-            probatio.Optional(CONF_CLOSED_TILT_POSITIONS): cv.template,
-            probatio.Inclusive(CONF_TILT_START_ANGLE, CONF_TILT_ANGLES): cv.template,
-            probatio.Inclusive(CONF_TILT_END_ANGLE, CONF_TILT_ANGLES): cv.template,
-        }
-    )
-    .extend(COVER_COMMON_SCHEMA.schema)
-    .extend(TEMPLATE_ENTITY_OPTIMISTIC_SCHEMA)
-    .extend(
-        make_template_entity_common_schema(
-            COVER_DOMAIN, DEFAULT_NAME, _BLOCKED_ATTRIBUTES
-        ).schema
-    ),
-    probatio.AtLeastOne(OPEN_ACTION, POSITION_ACTION),
-    *(
-        tcv.requires_option(option, TILT_ACTION)
-        for option in TILT_CAPABILITY_ATTRIBUTES
+            validator=DEVICE_CLASSES_SCHEMA,
+            reconfigurable=False,
+        ),
+        CONF_OPTIMISTIC: TemplateOption(
+            selector=OPTIMISTIC_SELECTOR,
+            validator=cv.boolean,
+            section=CONF_ADDITIONAL_OPTIONS,
+        ),
+        CONF_SUPPORTED_SPEEDS: TemplateOption(
+            validator=probatio.All(probatio.EnsureList(), [cv.string])
+        ),
+    },
+    rules=(
+        Rule(
+            validator=probatio.AtLeastOne(OPEN_ACTION, POSITION_ACTION),
+            error="open_or_position_action_required",
+            field=OPEN_ACTION,
+        ),
+        *(
+            Rule(
+                validator=tcv.requires_option(option, TILT_ACTION),
+                error="tilt_action_required",
+                field=option,
+            )
+            for option in TILT_CAPABILITY_ATTRIBUTES
+        ),
+        *(
+            Rule(
+                validator=tcv.requires_option(option, required_option),
+                error="tilt_angles_required",
+                field=option,
+            )
+            for option, required_option in (
+                (CONF_TILT_START_ANGLE, CONF_TILT_END_ANGLE),
+                (CONF_TILT_END_ANGLE, CONF_TILT_START_ANGLE),
+            )
+        ),
     ),
 )
 
-COVER_CONFIG_ENTRY_SCHEMA = probatio.All(
-    COVER_COMMON_SCHEMA.extend(TEMPLATE_ENTITY_COMMON_CONFIG_ENTRY_SCHEMA.schema),
-    probatio.AtLeastOne(OPEN_ACTION, POSITION_ACTION),
-)
+COVER_YAML_SCHEMA = COVER_OPTIONS.yaml_schema(DEFAULT_NAME, _BLOCKED_ATTRIBUTES)
+
+COVER_CONFIG_ENTRY_SCHEMA = COVER_OPTIONS.config_entry_schema()
 
 
 async def async_setup_platform(
