@@ -7,9 +7,11 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
     async_fire_time_changed,
+    async_mock_service,
     mock_restore_cache_with_extra_data,
 )
 
+from homeassistant.components import automation
 from homeassistant.components.timer_list import (
     RestoreTimerListEntity,
     TimerListEvent,
@@ -17,7 +19,9 @@ from homeassistant.components.timer_list import (
     TimerStatus,
 )
 from homeassistant.components.timer_list.const import DATA_COMPONENT
-from homeassistant.core import HomeAssistant, State
+from homeassistant.const import CONF_PLATFORM, CONF_TARGET, TargetKey
+from homeassistant.core import CoreState, HomeAssistant, State
+from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from . import create_mock_platform
@@ -193,3 +197,75 @@ async def test_restore_timer_that_just_ran_out(hass: HomeAssistant) -> None:
     (timer,) = entity.timers
     assert timer.status == TimerStatus.FINISHED
     assert hass.states.get(TEST_ENTITY_ID).state == "0"
+
+
+@pytest.mark.freeze_time(NOW)
+@pytest.mark.parametrize(
+    "finishes_at",
+    [
+        pytest.param("2026-11-25T11:59:30+00:00", id="ran_out_before_startup"),
+        pytest.param("2026-11-25T12:00:10+00:00", id="runs_out_during_startup"),
+    ],
+)
+async def test_finish_during_startup_triggers_automation(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, finishes_at: str
+) -> None:
+    """Test a timer finishes only once automations are listening at startup."""
+    service_calls = async_mock_service(hass, "test", "automation")
+    hass.set_state(CoreState.not_running)
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: {
+                "triggers": [
+                    {
+                        CONF_PLATFORM: "timer_list.timer_finished",
+                        CONF_TARGET: {TargetKey.ENTITY_ID: TEST_ENTITY_ID},
+                    }
+                ],
+                "action": {
+                    "service": "test.automation",
+                    "data": {"timer_id": "{{ trigger.timer.timer_id }}"},
+                },
+            }
+        },
+    )
+    entity, events = await _setup(
+        hass, [_stored("late", "active", finishes_at=finishes_at)]
+    )
+    freezer.tick(timedelta(seconds=20))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert events == []
+    (timer,) = entity.timers
+    assert timer.status == TimerStatus.ACTIVE
+
+    await hass.async_start()
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert [(event.event_type, event.item.timer_id) for event in events] == [
+        (TimerListEventType.FINISHED, "late")
+    ]
+    assert [service_call.data for service_call in service_calls] == [
+        {"timer_id": "late"}
+    ]
+    assert timer.ended_at == dt_util.parse_datetime(finishes_at)
+
+
+@pytest.mark.freeze_time(NOW)
+async def test_removed_during_startup(hass: HomeAssistant) -> None:
+    """Test a list removed before startup is done finishes nothing."""
+    hass.set_state(CoreState.not_running)
+    entity, events = await _setup(
+        hass, [_stored("late", "active", finishes_at="2026-11-25T11:59:30+00:00")]
+    )
+    await entity.async_remove()
+
+    await hass.async_start()
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert events == []

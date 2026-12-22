@@ -6,10 +6,11 @@ from functools import partial
 import math
 from typing import Any, override
 
-from homeassistant.core import CALLBACK_TYPE, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
+from homeassistant.helpers.start import async_at_started
 from homeassistant.util import dt as dt_util, ulid as ulid_util
 
 from .const import DOMAIN, TimerListEntityFeature, TimerListEventType, TimerStatus
@@ -286,7 +287,8 @@ class RestoreTimerListEntity(InMemoryTimerListEntity, RestoreEntity):
     An active timer that should have finished while the list was not set up
     finishes as soon as it is restored, with its event, when that was at most
     ``LATE_FINISH`` ago, and is archived without an event when it was longer ago.
-    Either way it ended at the time it should have finished.
+    Either way it ended at the time it should have finished. While Home Assistant
+    starts, no restored timer finishes before automations listen for the event.
     """
 
     @property
@@ -324,12 +326,19 @@ class RestoreTimerListEntity(InMemoryTimerListEntity, RestoreEntity):
             if timer.status != TimerStatus.ACTIVE or timer.finishes_at is None:
                 continue
             if timer.finishes_at >= now - LATE_FINISH:
-                # Finishes when it should, or right away and late, with the
-                # event it would have had
-                self._schedule(timer, timer.finishes_at)
                 continue
             timer.status = TimerStatus.FINISHED
             timer.ended_at = timer.finishes_at
             timer.finishes_at = None
         self._evict_archived()
         self._restore_extra_data(stored)
+        # Automations attach their triggers just before the started event, so a
+        # timer that finished earlier would not trigger them
+        self.async_on_remove(async_at_started(self.hass, self._schedule_restored))
+
+    @callback
+    def _schedule_restored(self, hass: HomeAssistant) -> None:
+        """Let restored timers finish when they should, or right away and late."""
+        for timer in self._timers.values():
+            if timer.finishes_at and timer.timer_id not in self._cancel_callbacks:
+                self._schedule(timer, timer.finishes_at)
