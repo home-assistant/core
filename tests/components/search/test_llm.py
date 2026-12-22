@@ -359,7 +359,7 @@ async def setup_related(
     return {
         search_item_ids["device"]: "<device>",
         search_item_ids["child_device"]: "<child device>",
-        hass.config_entries.async_entries("test")[0].entry_id: "<config entry>",
+        f"test:{hass.config_entries.async_entries('test')[0].entry_id[-4:]}": "<config entry>",
     }
 
 
@@ -544,6 +544,36 @@ async def test_get_related_of_type(
 ) -> None:
     """Test getting the related items of one type."""
     assert await _get_related(hass, llm_context, setup_related, tool_args) == expected
+
+
+async def test_get_related_short_entry_ids(
+    hass: HomeAssistant, llm_context: llm.LLMContext, entity_registry: er.EntityRegistry
+) -> None:
+    """Use the same unambiguous entry IDs as the config tools."""
+    entry = MockConfigEntry(domain="test", entry_id="01J00000000000000000001001")
+    entry.add_to_hass(hass)
+    MockConfigEntry(domain="test", entry_id="01J00000000000000000011001").add_to_hass(
+        hass
+    )
+    entity = entity_registry.async_get_or_create(
+        "sensor", "test", "temperature", config_entry=entry
+    )
+    tool = GetRelatedTool()
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(tool.name, {"item_type": "entity", "item_id": entity.entity_id}),
+        llm_context,
+    )
+    assert result.data["config_entry"]["results"] == {"test:01001": entry.title}
+
+    result = await tool.async_call(
+        hass,
+        llm.ToolInput(
+            tool.name, {"item_type": "config_entry", "item_id": "test:01001"}
+        ),
+        llm_context,
+    )
+    assert result.data["entity"]["results"] == {entity.entity_id: None}
 
 
 async def test_get_related_pages(

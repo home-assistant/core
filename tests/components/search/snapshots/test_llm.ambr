@@ -49,7 +49,7 @@
         'type': 'boolean',
       }),
       'item_id': dict({
-        'description': 'The ID of the item. This is the entity_id for an entity, automation, script, scene, group or person, the domain for an integration, and the path for a blueprint.',
+        'description': 'The ID of the item. This is the entity_id for an entity, automation, script, scene, group or person, the entry_id from config__get_config_entries for a config entry, the domain for an integration, and the path for a blueprint.',
         'type': 'string',
       }),
       'item_type': dict({

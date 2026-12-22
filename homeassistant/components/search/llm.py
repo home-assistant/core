@@ -28,6 +28,7 @@ from homeassistant.helpers.llm import (
     ToolAnnotations,
     ToolInput,
     ToolResult,
+    format_short_ids,
     rank_name_match,
 )
 from homeassistant.util.json import JsonObjectType
@@ -267,6 +268,13 @@ class SearchTool(Tool):
         return ToolResult(data=result)
 
 
+def _short_entry_ids(hass: HomeAssistant) -> dict[str, str]:
+    """Include entries outside the results when checking for ambiguous suffixes."""
+    return format_short_ids(
+        (entry.domain, entry.entry_id) for entry in hass.config_entries.async_entries()
+    )
+
+
 def _name(hass: HomeAssistant, item_type: ItemType, item_id: str) -> str | None:
     """Return the name of an item.
 
@@ -330,8 +338,9 @@ class GetRelatedTool(Tool):
                 "item_id",
                 description=(
                     "The ID of the item. This is the entity_id for an entity, "
-                    "automation, script, scene, group or person, the domain for "
-                    "an integration, and the path for a blueprint."
+                    "automation, script, scene, group or person, the entry_id "
+                    "from config__get_config_entries for a config entry, the "
+                    "domain for an integration, and the path for a blueprint."
                 ),
             ): probatio.All(str, probatio.NonEmpty()),
             probatio.Optional(
@@ -369,6 +378,16 @@ class GetRelatedTool(Tool):
                 data={"error": "Set type to get more results of that type."},
                 error=True,
             )
+        if item_type is ItemType.CONFIG_ENTRY and ":" in item_id:
+            item_id = next(
+                (
+                    full_id
+                    for full_id, short_id in _short_entry_ids(hass).items()
+                    if short_id == item_id
+                ),
+                item_id,
+            )
+
         try:
             _name(hass, item_type, item_id)
         except KeyError:
@@ -395,6 +414,11 @@ class GetRelatedTool(Tool):
                 except KeyError:
                     # An automation can use an entity that does not exist
                     results[related_id] = None
+            if type_ == ItemType.CONFIG_ENTRY:
+                short_ids = _short_entry_ids(hass)
+                results = {
+                    short_ids.get(key, key): name for key, name in results.items()
+                }
             group: JsonObjectType = {"total": len(item_ids), "results": results}
             if (next_offset := offset + _RELATED_LIMIT) < len(item_ids):
                 group["next_offset"] = next_offset
