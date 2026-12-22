@@ -499,7 +499,7 @@ def _send_node_events(node: Node) -> None:
                 "event": "value updated",
                 "nodeId": node.node_id,
                 "args": {
-                    "commandClassName": "Switch Binary",
+                    "commandClassName": "Binary Switch",
                     "commandClass": 37,
                     "endpoint": 1,
                     "property": "currentValue",
