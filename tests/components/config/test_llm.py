@@ -629,15 +629,26 @@ async def test_config_entry_disable_requires_restart(
     hass: HomeAssistant, llm_api: llm.APIInstance, mock_config_entry: MockConfigEntry
 ) -> None:
     """Report a restart when the integration cannot unload."""
-    with patch.object(hass.config_entries, "async_reload", return_value=False):
-        result = await llm_api.async_call_tool(
-            llm.ToolInput(
-                "config__set_config_entry_enabled",
-                {"entry_id": SHORT_ENTRY_ID, "enabled": False},
-            )
+    mock_integration(hass, MockModule(mock_config_entry.domain))
+    hass.config.components.add(mock_config_entry.domain)
+    result = await llm_api.async_call_tool(
+        llm.ToolInput(
+            "config__set_config_entry_enabled",
+            {"entry_id": SHORT_ENTRY_ID, "enabled": False},
         )
+    )
     assert result.data["result"]["require_restart"] is True
     assert mock_config_entry.disabled_by is ConfigEntryDisabler.USER
+    assert mock_config_entry.state is ConfigEntryState.FAILED_UNLOAD
+
+    result = await llm_api.async_call_tool(
+        llm.ToolInput(
+            "config__set_config_entry_enabled",
+            {"entry_id": SHORT_ENTRY_ID, "enabled": True},
+        )
+    )
+    assert result.data["result"]["require_restart"] is True
+    assert mock_config_entry.disabled_by is None
 
 
 @pytest.mark.parametrize(
@@ -688,7 +699,7 @@ async def test_config_entry_removed_during_disable(
     """Handle a config entry that disappears during reload."""
     with patch.object(
         hass.config_entries,
-        "async_set_enabled",
+        "async_set_disabled_by",
         side_effect=config_entries.UnknownEntry,
     ):
         assert await llm_api.async_call_tool(

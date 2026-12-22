@@ -2819,17 +2819,14 @@ class ConfigEntries:
         finally:
             entry._async_delete_stale_reauth_issue(self.hass)  # noqa: SLF001
 
-    async def async_set_enabled(self, entry_id: str, enabled: bool) -> bool:
-        """Enable or disable a config entry and return whether a restart is required."""
-        disabled_by = None if enabled else ConfigEntryDisabler.USER
-        try:
-            success = await self.async_set_disabled_by(entry_id, disabled_by)
-        except OperationNotAllowed:
-            return True
-
+    @callback
+    def async_reload_requires_restart(
+        self, entry_id: str, reload_success: bool
+    ) -> bool:
+        """Check whether a config entry needs a restart after a reload attempt."""
         # The entry may have been removed while it was reloading.
         entry = self.async_get_known_entry(entry_id)
-        return not success and entry.state not in (
+        return not reload_success and entry.state not in (
             ConfigEntryState.SETUP_RETRY,
             ConfigEntryState.SETUP_ERROR,
         )
@@ -2837,9 +2834,9 @@ class ConfigEntries:
     async def async_set_disabled_by(
         self, entry_id: str, disabled_by: ConfigEntryDisabler | None
     ) -> bool:
-        """Disable an entry.
+        """Enable or disable an entry.
 
-        If disabled_by is changed, the config entry will be reloaded.
+        Return True if the entry was unchanged or reloaded successfully.
         """
         entry = self.async_get_known_entry(entry_id)
 

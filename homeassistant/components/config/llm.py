@@ -442,10 +442,18 @@ class SetConfigEntryEnabledTool(Tool):
         if entry.source == config_entries.SOURCE_IGNORE:
             return _error_result(f"Config entry '{entry_id}' is ignored.")
 
+        disabled_by = (
+            None if args["enabled"] else config_entries.ConfigEntryDisabler.USER
+        )
         try:
-            require_restart = await hass.config_entries.async_set_enabled(
-                entry.entry_id, enabled=args["enabled"]
+            success = await hass.config_entries.async_set_disabled_by(
+                entry.entry_id, disabled_by
             )
+            require_restart = hass.config_entries.async_reload_requires_restart(
+                entry.entry_id, success
+            )
+        except config_entries.OperationNotAllowed:
+            require_restart = True
         except config_entries.UnknownEntry:
             return _error_result(f"Config entry '{entry_id}' not found.")
 

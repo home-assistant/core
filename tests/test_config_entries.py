@@ -4654,22 +4654,31 @@ async def test_entry_reload_error(
     assert entry.state is state
 
 
-async def test_set_enabled_without_unload_support(
-    hass: HomeAssistant, manager: config_entries.ConfigEntries
+@pytest.mark.parametrize(
+    ("state", "success", "require_restart"),
+    [
+        (config_entries.ConfigEntryState.NOT_LOADED, True, False),
+        (config_entries.ConfigEntryState.NOT_LOADED, False, True),
+        (config_entries.ConfigEntryState.FAILED_UNLOAD, False, True),
+        (config_entries.ConfigEntryState.SETUP_RETRY, False, False),
+        (config_entries.ConfigEntryState.SETUP_ERROR, False, False),
+    ],
+)
+async def test_reload_requires_restart(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+    state: config_entries.ConfigEntryState,
+    success: bool,
+    require_restart: bool,
 ) -> None:
-    """Report a restart when the entry cannot unload or reload."""
-    mock_integration(hass, MockModule("comp"))
-    hass.config.components.add("comp")
-    entry = MockConfigEntry(domain="comp", state=config_entries.ConfigEntryState.LOADED)
+    """Only some reload failures require a restart."""
+    entry = MockConfigEntry(domain="comp", state=state)
     entry.add_to_hass(hass)
 
-    assert await manager.async_set_enabled(entry.entry_id, enabled=False) is True
-    assert entry.disabled_by is config_entries.ConfigEntryDisabler.USER
-    assert entry.state is config_entries.ConfigEntryState.FAILED_UNLOAD
-
-    assert await manager.async_set_enabled(entry.entry_id, enabled=True) is True
-    assert entry.disabled_by is None
-    assert await manager.async_set_enabled(entry.entry_id, enabled=True) is False
+    assert (
+        manager.async_reload_requires_restart(entry.entry_id, success)
+        is require_restart
+    )
 
 
 async def test_entry_disable_succeed(
