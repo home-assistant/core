@@ -418,6 +418,8 @@ async def test_more_missed_timers_than_archived_ring_on_reconnect(
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
     mock_client.send_voice_assistant_timer_event.reset_mock()
+    result = await _call(hass, entity_id, "get_timers")
+    assert [timer["timer_id"] for timer in result["timers"]] == timer_ids[1:]
 
     await mock_device.mock_connect()
     await hass.async_block_till_done()
@@ -426,35 +428,29 @@ async def test_more_missed_timers_than_archived_ring_on_reconnect(
         call(FINISHED, timer_id, None, 10 + i, 0, False)
         for i, timer_id in enumerate(timer_ids)
     ]
-    # Once told, the archive is back to its limit
-    result = await _call(hass, entity_id, "get_timers")
-    assert [timer["timer_id"] for timer in result["timers"]] == timer_ids[1:]
 
 
-async def test_archive_limited_while_device_stays_away(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    mock_device: MockESPHomeDevice,
+@pytest.mark.usefixtures("freezer")
+async def test_missed_timer_removed_before_reconnect(
+    hass: HomeAssistant, mock_client: APIClient, mock_device: MockESPHomeDevice
 ) -> None:
-    """Test missed timers are archived as usual once it is too late to ring them."""
+    """Test a finished timer the user removed before the device is back does not ring."""
     entity_id = _timer_list_entity_id(hass, mock_device)
     assert entity_id is not None
-    for _ in range(MAX_ARCHIVED_TIMERS + 1):
-        await _call(hass, entity_id, "create_timer", duration={"seconds": 10})
+    result = await _call(hass, entity_id, "create_timer", duration={"seconds": 60})
+    timer_id = result["timer_id"]
     await mock_device.mock_disconnect(expected_disconnect=False)
     await hass.async_block_till_done()
-    freezer.tick(timedelta(seconds=10))
-    async_fire_time_changed(hass)
+    await _call(hass, entity_id, "finish_timer", timer_id=timer_id)
+    await _call(hass, entity_id, "remove_timer", timer_id=timer_id)
+    mock_client.send_voice_assistant_timer_event.reset_mock()
+
+    await mock_device.mock_connect()
     await hass.async_block_till_done()
-    result = await _call(hass, entity_id, "get_timers")
-    assert len(result["timers"]) == MAX_ARCHIVED_TIMERS + 1
 
-    freezer.tick(timedelta(minutes=15, seconds=1))
-    result = await _call(hass, entity_id, "create_timer", duration={"seconds": 10})
-    await _call(hass, entity_id, "cancel_timer", timer_id=result["timer_id"])
-
-    result = await _call(hass, entity_id, "get_timers")
-    assert len(result["timers"]) == MAX_ARCHIVED_TIMERS
+    mock_client.send_voice_assistant_timer_event.assert_called_once_with(
+        CANCELLED, timer_id, None, 0, 0, False
+    )
 
 
 @AUDIO_TRANSPORTS
