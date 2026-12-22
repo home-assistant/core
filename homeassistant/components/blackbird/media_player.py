@@ -42,6 +42,8 @@ SOURCE_SCHEMA = vol.Schema({vol.Required(CONF_NAME): cv.string})
 
 CONF_ZONES = "zones"
 CONF_SOURCES = "sources"
+CONF_IR_CONTROL = "ir_control"
+DEFAULT_IR_CONTROL = True
 
 DATA_BLACKBIRD = "blackbird"
 
@@ -64,6 +66,7 @@ PLATFORM_SCHEMA = vol.All(
         {
             vol.Exclusive(CONF_PORT, CONF_TYPE): cv.string,
             vol.Exclusive(CONF_HOST, CONF_TYPE): cv.string,
+            vol.Optional(CONF_IR_CONTROL,default=DEFAULT_IR_CONTROL): cv.boolean,
             vol.Required(CONF_ZONES): vol.Schema({ZONE_IDS: ZONE_SCHEMA}),
             vol.Required(CONF_SOURCES): vol.Schema({SOURCE_IDS: SOURCE_SCHEMA}),
         }
@@ -83,11 +86,12 @@ def setup_platform(
 
     port = config.get(CONF_PORT)
     host = config.get(CONF_HOST)
+    ir_control = config.get(CONF_IR_CONTROL, DEFAULT_IR_CONTROL) 
 
     connection = None
     if port is not None:
         try:
-            blackbird = get_blackbird(port)
+            blackbird = get_blackbird(port, ir_control=ir_control)
             connection = port
         except SerialException:
             _LOGGER.error("Error connecting to the Blackbird controller")
@@ -95,7 +99,7 @@ def setup_platform(
 
     if host is not None:
         try:
-            blackbird = get_blackbird(host, False)
+            blackbird = get_blackbird(host, use_serial=False, ir_control=ir_control)
             connection = host
         except socket.timeout:
             _LOGGER.error("Error connecting to the Blackbird controller")
