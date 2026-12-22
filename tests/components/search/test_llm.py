@@ -21,6 +21,7 @@ from homeassistant.helpers import (
     label_registry as lr,
     llm,
 )
+from homeassistant.helpers.entity import entity_sources
 from homeassistant.setup import async_setup_component
 from homeassistant.util.json import JsonObjectType, JsonValueType
 
@@ -447,27 +448,13 @@ async def test_get_related(
             id="device_include_disabled",
         ),
         pytest.param(
-            # The entities of a config entry include the disabled entities
             {"item_type": "config_entry", "item_id": "<config entry>"},
-            {
-                "light.child_disabled": "Mock Title Child",
-                "light.child_enabled": "Mock Title Child",
-                "light.disabled": "Mock Title",
-                "light.disabled_area_override": "Disabled area override",
-                "light.enabled": "Mock Title",
-            },
+            {"light.child_enabled": "Mock Title Child", "light.enabled": "Mock Title"},
             id="config_entry",
         ),
         pytest.param(
-            # The entities of a config entry include the disabled entities
-            {"item_type": "integration", "item_id": "test"},
-            {
-                "light.child_disabled": "Mock Title Child",
-                "light.child_enabled": "Mock Title Child",
-                "light.disabled": "Mock Title",
-                "light.disabled_area_override": "Disabled area override",
-                "light.enabled": "Mock Title",
-            },
+            {"item_type": "integration", "item_id": "test", "include_disabled": False},
+            {"light.child_enabled": "Mock Title Child", "light.enabled": "Mock Title"},
             id="integration",
         ),
     ],
@@ -492,6 +479,16 @@ async def test_get_related_entities(
             {"item_type": "script", "item_id": "script.wake", "type": "device"},
             {"device": {"total": 1, "results": {"<device>": "Mock Title"}}},
             id="device_of_script",
+        ),
+        pytest.param(
+            {"item_type": "entity", "item_id": "script.wake", "type": "automation"},
+            {
+                "automation": {
+                    "total": 1,
+                    "results": {"automation.light_on": "Light on"},
+                }
+            },
+            id="automation_calling_script",
         ),
         pytest.param(
             {"item_type": "device", "item_id": "<device>", "type": "script"},
@@ -544,6 +541,50 @@ async def test_get_related_of_type(
 ) -> None:
     """Test getting the related items of one type."""
     assert await _get_related(hass, llm_context, setup_related, tool_args) == expected
+
+
+async def test_get_related_group(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    entity_registry: er.EntityRegistry,
+    setup_related: dict[str, str],
+) -> None:
+    """Look up a light group from one of its members and back."""
+    entry = MockConfigEntry(domain="group", options={"entities": ["light.enabled"]})
+    entry.add_to_hass(hass)
+    entity_registry.async_get_or_create(
+        "light", "group", "bedroom", config_entry=entry, suggested_object_id="bedroom"
+    )
+    hass.states.async_set("light.bedroom", "on", {"entity_id": ["light.enabled"]})
+
+    assert await _get_related(
+        hass,
+        llm_context,
+        setup_related,
+        {"item_type": "entity", "item_id": "light.enabled", "type": "group"},
+    ) == {"group": {"total": 1, "results": {"light.bedroom": "bedroom"}}}
+    assert await _get_related(
+        hass,
+        llm_context,
+        setup_related,
+        {"item_type": "group", "item_id": "light.bedroom", "type": "entity"},
+    ) == {"entity": {"total": 1, "results": {"light.enabled": "Mock Title"}}}
+
+
+async def test_get_related_yaml_integration(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+) -> None:
+    """Look up an integration loaded only through a YAML platform."""
+    hass.config.components.add("random.sensor")
+    entity_sources(hass)["sensor.random"] = {"domain": "random"}
+    hass.states.async_set("sensor.random", "1")
+    assert await _get_related(
+        hass,
+        llm_context,
+        {},
+        {"item_type": "integration", "item_id": "random", "type": "entity"},
+    ) == {"entity": {"total": 1, "results": {"sensor.random": "random"}}}
 
 
 async def test_get_related_short_entry_ids(
@@ -607,14 +648,11 @@ async def test_get_related_pages(
         hass, llm.ToolInput(tool.name, tool_args), llm_context
     )
     assert result.error is False
-    assert result.data["entity"]["total"] == 60
+    assert result.data["entity"]["total"] == 57
     assert list(result.data["entity"]["results"]) == [
-        "light.child_disabled",
         "light.child_enabled",
-        "light.disabled",
-        "light.disabled_area_override",
         "light.enabled",
-        *(f"sensor.sensor_{index:02}" for index in range(45)),
+        *(f"sensor.sensor_{index:02}" for index in range(48)),
     ]
     assert result.data["entity"]["next_offset"] == 50
     assert result.data["instructions"] == (
@@ -631,9 +669,9 @@ async def test_get_related_pages(
     assert result == llm.ToolResult(
         data={
             "entity": {
-                "total": 60,
+                "total": 57,
                 "results": {
-                    f"sensor.sensor_{index:02}": None for index in range(45, 55)
+                    f"sensor.sensor_{index:02}": None for index in range(48, 55)
                 },
             }
         }

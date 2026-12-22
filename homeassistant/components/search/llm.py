@@ -289,15 +289,19 @@ def _name(hass: HomeAssistant, item_type: ItemType, item_id: str) -> str | None:
             if entry := hass.config_entries.async_get_entry(item_id):
                 return entry.title
         case ItemType.INTEGRATION:
-            if item_id in hass.config.components or hass.config_entries.async_entries(
-                item_id
+            if (
+                item_id in hass.config.all_components
+                or hass.config_entries.async_has_entries(item_id)
             ):
                 return None
         case ItemType.AUTOMATION_BLUEPRINT | ItemType.SCRIPT_BLUEPRINT:
             # A blueprint is a file, it is only known when something uses it
             return None
         case _:
-            if item_type != ItemType.ENTITY and not item_id.startswith(f"{item_type}."):
+            if item_type not in (
+                ItemType.ENTITY,
+                ItemType.GROUP,
+            ) and not item_id.startswith(f"{item_type}."):
                 raise KeyError(item_id)
             if state := hass.states.get(item_id):
                 return state.name
@@ -316,7 +320,8 @@ class GetRelatedTool(Tool):
         "floor or label: the automations, scripts, scenes and groups that use it. "
         "For an automation, script or scene: the entities, devices and areas that "
         "it uses. For a config entry or an integration: its devices and entities. "
-        "Use this before you delete or rename an item, to find what depends on it. "
+        "Before renaming or deleting an entity, use item_type='entity' to find "
+        "what references it, even for an automation, script or scene. "
         "Dashboards are not searched. Returns the ID and name of each related "
         "item, grouped by type."
     )
@@ -393,9 +398,22 @@ class GetRelatedTool(Tool):
 
         result: JsonObjectType = {}
         has_more = False
+        entity_registry = er.async_get(hass)
         for type_, item_ids in sorted(related.items()):
             if related_type is not None and type_ != related_type:
                 continue
+            # Searcher filters disabled entities only when it traverses a device.
+            if not args["include_disabled"] and (
+                type_ == ItemType.ENTITY or type_ in Searcher.EXIST_AS_ENTITY
+            ):
+                item_ids = {
+                    entity_id
+                    for entity_id in item_ids
+                    if (entry := entity_registry.async_get(entity_id)) is None
+                    or not entry.disabled
+                }
+                if not item_ids:
+                    continue
             results: JsonObjectType = {}
             for related_id in sorted(item_ids)[offset : offset + _RELATED_LIMIT]:
                 try:
