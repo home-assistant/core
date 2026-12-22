@@ -433,6 +433,56 @@ async def test_app_options(
     ]
 
 
+async def test_app_options_name_taken(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_lametric: MagicMock,
+) -> None:
+    """Test a numbered name another widget already has is skipped.
+
+    With widgets named Clock, Clock 2 and Clock, the last one becomes Clock 3,
+    instead of taking the place of the widget named Clock 2.
+    """
+    apps = mock_lametric.apps.return_value
+    apps["com.lametric.weather"].widgets["2_com.lametric.weather"].settings = {
+        "_title": "Clock 2"
+    }
+    apps["com.lametric.custommessage"].widgets[
+        "3_com.lametric.custommessage"
+    ].settings = {"_title": "Clock"}
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_APP)
+    assert state
+    assert state.attributes.get(SelectEntityCapabilityAttribute.OPTIONS) == [
+        "Clock",
+        "Clock 2",
+        "Clock 3",
+        "Radio",
+        "Stopwatch",
+        "Timer",
+    ]
+
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SelectService.SELECT_OPTION,
+        {
+            TargetKey.ENTITY_ID: ENTITY_APP,
+            SelectServiceArgument.OPTION: "Clock 2",
+        },
+        blocking=True,
+    )
+
+    mock_lametric.activate_widget.assert_called_once_with(
+        package="com.lametric.weather", widget_id="2_com.lametric.weather"
+    )
+    state = hass.states.get(ENTITY_APP)
+    assert state
+    assert state.state == "Clock 2"
+
+
 async def test_app_nothing_visible(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,

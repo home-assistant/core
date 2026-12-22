@@ -1,6 +1,5 @@
 """Support for LaMetric selects."""
 
-from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, override
@@ -220,16 +219,19 @@ class LaMetricAppSelect(LaMetricEntity, SelectEntity):
         """Return the widgets, keyed by option, in order.
 
         Widgets go by their own name, or the title of their app when they have
-        none. Should several share a name, the later ones get a number added.
+        none. Should a name be taken already, the widget gets the first free
+        number added, also when another widget is named like that.
         """
         apps = self.coordinator.apps
         widgets: dict[str, AppWidget] = {}
-        titles: Counter[str] = Counter()
         for widget in widgets_in_order(apps):
             app = apps[widget.package]
             title = app.widgets[widget.widget_id].title or app.title
-            titles[title] += 1
-            option = title if titles[title] == 1 else f"{title} {titles[title]}"
+            option = title
+            number = 1
+            while option in widgets:
+                number += 1
+                option = f"{title} {number}"
             widgets[option] = widget
         return widgets
 
