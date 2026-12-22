@@ -23,7 +23,13 @@ from homeassistant.config_entries import (
     ConfigEntryChange,
     ConfigEntryState,
 )
-from homeassistant.const import CONF_DEVICES, CONF_NAME, MATCH_ALL, STATE_UNAVAILABLE
+from homeassistant.const import (
+    CONF_DEVICES,
+    CONF_NAME,
+    EVENT_STATE_CHANGED,
+    MATCH_ALL,
+    STATE_UNAVAILABLE,
+)
 from homeassistant.core import (
     CALLBACK_TYPE,
     CoreState,
@@ -59,6 +65,7 @@ from homeassistant.helpers.event import (
 )
 from homeassistant.helpers.start import async_at_started
 
+from .accessories import RELOAD_ON_CHANGE_ATTRS
 from .aidmanager import AccessoryAidStorage
 from .const import (
     CONF_ENTITY_CONFIG,
@@ -399,6 +406,20 @@ class AppleHomeManager:
                 )
             _schedule(event)
 
+        @callback
+        def _support_may_change(event_data: EventStateChangedData) -> bool:
+            # What HomeKit supports of an entity, as its accessories reload on
+            old_state = event_data["old_state"]
+            new_state = event_data["new_state"]
+            return (
+                old_state is not None
+                and new_state is not None
+                and any(
+                    old_state.attributes.get(attr) != new_state.attributes.get(attr)
+                    for attr in RELOAD_ON_CHANGE_ATTRS
+                )
+            )
+
         # Removing a floor updates its areas, so area events cover floors
         @callback
         def _area_matters(event_data: ar.EventAreaRegistryUpdatedData) -> bool:
@@ -407,6 +428,9 @@ class AppleHomeManager:
         self._unsubs = [
             async_track_state_added_domain(hass, MATCH_ALL, _state_added),
             async_track_state_removed_domain(hass, MATCH_ALL, _schedule),
+            hass.bus.async_listen(
+                EVENT_STATE_CHANGED, _schedule, event_filter=_support_may_change
+            ),
             hass.bus.async_listen(
                 er.EVENT_ENTITY_REGISTRY_UPDATED,
                 _entity_updated,
