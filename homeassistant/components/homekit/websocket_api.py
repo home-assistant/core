@@ -538,10 +538,6 @@ async def ws_management_set(
 ) -> None:
     """Switch between Home Assistant and the user managing the bridges."""
     manager = hass.data[DATA_MANAGER]
-    # Only running bridges are merged, and none runs while switched off
-    if manager.paused and msg["management"] == MANAGEMENT_AUTO:
-        connection.send_error(msg["id"], ERR_PAUSED, "Apple Home is switched off")
-        return
     try:
         await manager.async_set_management(msg["management"], msg.get("preview"))
     except ChangeNotApplied as err:
