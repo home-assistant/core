@@ -355,6 +355,7 @@ def async_matching_states(hass: HomeAssistant, rules: Rules) -> set[str]:
 class Preview:
     """What a change of the rules does."""
 
+    # Entities the rules pick, also those that wait for room on a bridge
     added: list[str]
     no_longer_matching: list[str]
     # Paired entities that move to another bridge, and bridges that go away
