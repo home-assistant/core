@@ -269,3 +269,26 @@ async def test_removed_during_startup(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     assert events == []
+
+
+@pytest.mark.freeze_time(NOW)
+async def test_late_limit_passed_during_startup(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a timer that passes LATE_FINISH during startup is archived silently."""
+    hass.set_state(CoreState.not_running)
+    entity, events = await _setup(
+        hass, [_stored("late", "active", finishes_at="2026-11-25T11:45:10+00:00")]
+    )
+    assert hass.states.get(TEST_ENTITY_ID).state == "1"
+    freezer.tick(timedelta(seconds=20))
+
+    await hass.async_start()
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert events == []
+    assert hass.states.get(TEST_ENTITY_ID).state == "0"
+    (timer,) = entity.timers
+    assert timer.status == TimerStatus.FINISHED
+    assert timer.ended_at == dt_util.parse_datetime("2026-11-25T11:45:10+00:00")

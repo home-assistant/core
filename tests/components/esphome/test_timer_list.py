@@ -23,7 +23,7 @@ from pytest_homeassistant.common import (
 from homeassistant.components.esphome.const import DOMAIN
 from homeassistant.components.timer_list import DOMAIN as TIMER_LIST_DOMAIN
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, Platform, TargetKey
-from homeassistant.core import HomeAssistant, State
+from homeassistant.core import CoreState, HomeAssistant, State
 from homeassistant.helpers import device_registry as dr, entity_registry as er, intent
 
 from .common import get_satellite_entity
@@ -942,3 +942,56 @@ async def test_more_missed_timers_than_archived_ring_after_restart(
     assert mock_client.send_voice_assistant_timer_event.mock_calls == [
         call(FINISHED, timer_id, timer_id, 60, 0, False) for timer_id in timer_ids
     ]
+
+
+@pytest.mark.freeze_time("2026-11-25T12:00:00+00:00")
+async def test_late_ring_limit_passed_during_startup(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+) -> None:
+    """Test a connected device drops a timer that got too late during startup."""
+    hass.set_state(CoreState.not_running)
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State("timer_list.test_timers", "1"),
+                {
+                    "timers": [
+                        {
+                            "timer_id": "late",
+                            "name": "late",
+                            "status": "active",
+                            "created_duration": 60.0,
+                            "created_at": "2026-11-25T11:44:10+00:00",
+                            "total_duration": 60.0,
+                            "finishes_at": "2026-11-25T11:45:10+00:00",
+                            "paused_remaining": None,
+                            "ended_at": None,
+                        }
+                    ],
+                    "device_timers": {"late": "late"},
+                },
+            )
+        ],
+    )
+    await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={"voice_assistant_feature_flags": TIMER_FLAGS},
+    )
+    await hass.async_block_till_done()
+    mock_client.send_voice_assistant_timer_event.assert_called_once_with(
+        UPDATED, "late", "late", 60, 0, True
+    )
+    mock_client.send_voice_assistant_timer_event.reset_mock()
+    freezer.tick(timedelta(seconds=20))
+
+    await hass.async_start()
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    mock_client.send_voice_assistant_timer_event.assert_called_once_with(
+        CANCELLED, "late", "late", 0, 0, False
+    )

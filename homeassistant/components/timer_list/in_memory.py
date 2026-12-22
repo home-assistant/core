@@ -314,32 +314,37 @@ class RestoreTimerListEntity(InMemoryTimerListEntity, RestoreEntity):
         if (extra_data := await self.async_get_last_extra_data()) is None:
             return
         stored = extra_data.as_dict()
-        now = dt_util.utcnow()
         for data in stored.get("timers", []):
             try:
                 timer = _timer_from_stored(data)
             except KeyError, TypeError, ValueError:
                 continue
-            if timer.timer_id in self._timers:
-                continue
-            self._timers[timer.timer_id] = timer
-            if timer.status != TimerStatus.ACTIVE or timer.finishes_at is None:
-                continue
-            if timer.finishes_at >= now - LATE_FINISH:
-                continue
-            timer.status = TimerStatus.FINISHED
-            timer.ended_at = timer.finishes_at
-            timer.finishes_at = None
-        # Before evicting, which may depend on it in a subclass
+            self._timers.setdefault(timer.timer_id, timer)
+        # Before archiving, which may depend on it in a subclass
         self._restore_extra_data(stored)
-        self._evict_archived()
+        self._archive_missed()
         # Automations attach their triggers just before the started event, so a
         # timer that finished earlier would not trigger them
         self.async_on_remove(async_at_started(self.hass, self._schedule_restored))
 
     @callback
+    def _archive_missed(self) -> None:
+        """Archive timers that ran out too long ago to finish late, without an event."""
+        limit = dt_util.utcnow() - LATE_FINISH
+        for timer in self._timers.values():
+            if timer.finishes_at is None or timer.finishes_at >= limit:
+                continue
+            timer.status = TimerStatus.FINISHED
+            timer.ended_at = timer.finishes_at
+            timer.finishes_at = None
+        self._evict_archived()
+
+    @callback
     def _schedule_restored(self, hass: HomeAssistant) -> None:
         """Let restored timers finish when they should, or right away and late."""
+        # Again, as startup may have taken some of them past the limit
+        self._archive_missed()
+        self.async_write_ha_state()
         for timer in self._timers.values():
             if timer.finishes_at and timer.timer_id not in self._cancel_callbacks:
                 self._schedule(timer, timer.finishes_at)

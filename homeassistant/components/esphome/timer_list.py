@@ -110,8 +110,16 @@ class EsphomeTimerList(RestoreTimerListEntity):
         self._device_timers.update(data.get("device_timers", {}))
 
     @callback
-    def _async_sync_device(self) -> None:
-        """Bring the device up to date with the timers."""
+    @override
+    def _schedule_restored(self, hass: HomeAssistant) -> None:
+        """Drop timers on the device that got too late to ring during startup."""
+        super()._schedule_restored(hass)
+        if self._entry_data.voice_assistant_subscribed:
+            self._async_send_ended()
+
+    @callback
+    def _async_send_ended(self) -> None:
+        """Tell the device to ring or drop the timers that ended without it."""
         now = dt_util.utcnow()
         timers = {timer.timer_id: timer for timer in self.timers}
         for timer_id, name in list(self._device_timers.items()):
@@ -143,12 +151,15 @@ class EsphomeTimerList(RestoreTimerListEntity):
                 0,
                 False,
             )
-        running = {
-            timer_id: timer
-            for timer_id, timer in timers.items()
-            if timer.status in (TimerStatus.ACTIVE, TimerStatus.PAUSED)
-        }
-        for item in running.values():
+
+    @callback
+    def _async_sync_device(self) -> None:
+        """Bring the device up to date with the timers."""
+        self._async_send_ended()
+        now = dt_util.utcnow()
+        for item in self.timers:
+            if item.status not in (TimerStatus.ACTIVE, TimerStatus.PAUSED):
+                continue
             # The device may have missed changes or restarted and lost the
             # timer; an update adds a timer it does not know.
             self._async_send(
