@@ -2632,6 +2632,48 @@ async def test_detection_event_dedup_evicts_oldest(
     assert len(events) == _MAX_TRACKED_EVENTS + 2
 
 
+async def test_ring_not_fired_again_when_stale_events_end(
+    hass: HomeAssistant,
+    ufp: MockUFPFixture,
+    doorbell: Camera,
+    unadopted_camera: Camera,
+    fixed_now: datetime,
+) -> None:
+    """Rings the library ends later as stale do not fire a second time."""
+    setup_public_camera(ufp)
+    await init_entry(hass, ufp, [doorbell, unadopted_camera])
+    _, entity_id = await ids_from_device_description(
+        hass, Platform.EVENT, doorbell, EVENT_DESCRIPTIONS[0]
+    )
+    events: list[HAEvent] = []
+    unsub = async_track_state_change_event(hass, entity_id, events.append)
+
+    def _send_all(end: datetime | None, change: EventChange) -> None:
+        for index in range(20):
+            ufp.events_msg(
+                ProtectEvent(
+                    id=f"ring-{index}",
+                    type=EventType.RING,
+                    channel=ProtectEventChannel.DETECTION,
+                    device_id=doorbell.id,
+                    device_mac=doorbell.mac,
+                    start=fixed_now,
+                    end=end,
+                ),
+                change,
+            )
+
+    _send_all(None, EventChange.STARTED)
+    await hass.async_block_till_done()
+    assert len(events) == 20
+
+    _send_all(fixed_now + timedelta(minutes=30), EventChange.ENDED)
+    await hass.async_block_till_done()
+    unsub()
+
+    assert len(events) == 20
+
+
 async def test_event_entities_unavailable_on_events_ws_disconnect(
     hass: HomeAssistant,
     ufp: MockUFPFixture,

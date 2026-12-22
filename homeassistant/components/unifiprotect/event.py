@@ -19,6 +19,7 @@ from uiprotect.data import (
     SmartDetectObjectType,
 )
 from uiprotect.data.nvr import Event, EventDetectedThumbnail
+from uiprotect.data.public_bootstrap import DEFAULT_PUBLIC_EVENT_CACHE_SIZE
 from uiprotect.data.public_devices import PublicSensor, SensorFeatureCapability
 from uiprotect.data.types import (
     AlarmHubInputStatus,
@@ -68,9 +69,9 @@ PARALLEL_UPDATES = 0
 ATTR_INPUT = "input"
 ATTR_STATUS = "status"
 
-# Per-entity cap on tracked event ids for fire dedup (far above realistic
-# concurrent/recent events per camera per category).
-_MAX_TRACKED_EVENTS = 16
+# Per-entity cap on tracked event ids for fire dedup. Not below the library's
+# event cache: it ends stale events itself, and a forgotten one would fire again.
+_MAX_TRACKED_EVENTS = DEFAULT_PUBLIC_EVENT_CACHE_SIZE
 
 
 # Select best thumbnail
