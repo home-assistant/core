@@ -11,7 +11,7 @@ from pyopenhwmon.parsing import parse_data
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_load_fixture
 
-from homeassistant.components.openhardwaremonitor.const import DOMAIN
+from homeassistant.components.openhardwaremonitor.const import DOMAIN, INTEGRATION_TITLE
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_ENTITY_NAMESPACE, CONF_HOST, CONF_PORT
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
@@ -494,6 +494,87 @@ async def test_yaml_import_failure(
         DOMAIN, "deprecated_yaml_import_issue_not_an_ohm_server"
     )
     assert issue is not None
+
+
+async def test_yaml_import_failure_clears_shared_issue(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test that a failed YAML import removes the shared deprecation issue."""
+    ir.async_create_issue(
+        hass,
+        HOMEASSISTANT_DOMAIN,
+        f"deprecated_yaml_{DOMAIN}",
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="deprecated_yaml",
+        translation_placeholders={
+            "domain": DOMAIN,
+            "integration_title": INTEGRATION_TITLE,
+        },
+    )
+
+    with patch(
+        "homeassistant.components.openhardwaremonitor.config_flow.OHMClient.get_data",
+        new=AsyncMock(
+            side_effect=OHMNotFoundError(404, "http://localhost:8085/data.json")
+        ),
+    ):
+        await async_setup_component(hass, "sensor", CONFIG)
+        await hass.async_block_till_done()
+
+    # The import issue was created
+    issue = issue_registry.async_get_issue(
+        DOMAIN, "deprecated_yaml_import_issue_not_an_ohm_server"
+    )
+    assert issue is not None
+
+    # The shared issue was removed because this YAML cannot be imported
+    issue = issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
+    )
+    assert issue is None
+
+
+async def test_yaml_import_success_suppressed_when_other_failed(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test that a successful import skips the shared issue if another failed."""
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        "deprecated_yaml_import_issue_not_an_ohm_server",
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="deprecated_yaml_import_issue_not_an_ohm_server",
+        translation_placeholders={
+            "domain": DOMAIN,
+            "integration_title": INTEGRATION_TITLE,
+        },
+    )
+
+    fixture = await async_load_fixture(
+        hass, "openhardwaremonitor.json", "openhardwaremonitor"
+    )
+    ohm_data = parse_data(json.loads(fixture))
+
+    with patch(
+        "homeassistant.components.openhardwaremonitor.config_flow.OHMClient.get_data",
+        new=AsyncMock(return_value=ohm_data),
+    ):
+        await async_setup_component(hass, "sensor", CONFIG)
+        await hass.async_block_till_done()
+
+    # The entry was created
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert len(entries) == 1
+
+    # The shared issue was not created because another import failed
+    issue = issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
+    )
+    assert issue is None
 
 
 async def test_yaml_import_retryable(
