@@ -25,6 +25,7 @@ from homeassistant.helpers import (
 
 from .common import (
     EVE_ENERGY_LIGHT_PART_ATTRIBUTES,
+    MOCK_COMPOSED_BRIDGE_MEASURED_OUTLETS,
     MOCK_COMPOSED_BRIDGE_PHASE_SENSORS,
     TAPO_STRIP_NUMBER_TAG_ATTRIBUTES,
     create_node_from_fixture,
@@ -1485,6 +1486,74 @@ async def test_power_topology_endpoint_gone_while_unloaded(
     switch_entry = entity_registry.async_get(TAPO_STRIP_SWITCH_1)
     assert switch_entry is not None
     assert switch_entry.device_id == parent.id
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_composed_bridge"])
+@pytest.mark.parametrize(
+    "attributes",
+    [
+        {
+            **MOCK_COMPOSED_BRIDGE_MEASURED_OUTLETS,
+            "6/29/1": [29, 156, 1026],
+            "6/1026/0": 2100,
+        }
+    ],
+)
+async def test_power_topology_part_gone_while_unloaded_on_bridge(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test entities of a gone measurement part aren't moved to the bridged device.
+
+    Outlet 3 stops splitting and its measurement part 6 is gone when the config
+    entry is set up again.
+    """
+    entry_id = hass.config_entries.async_entries(DOMAIN)[0].entry_id
+    bridged_device = device_registry.async_get_device_by_identifier(
+        identifier_for(matter_client, matter_node, 2), entry_id
+    )
+    assert bridged_device is not None
+    outlet_child = device_registry.async_get_child_device_by_identifier(
+        (
+            DOMAIN,
+            f"{ID_TYPE_DEVICE_ID}_"
+            f"{get_child_device_id(matter_client.server_info, matter_node.endpoints[3])}",
+        ),
+        entry_id,
+    )
+    assert outlet_child is not None
+    part_prefix = (
+        f"{get_device_id(matter_client.server_info, matter_node.endpoints[6])}-6-"
+    )
+    outlet_prefix = (
+        f"{get_device_id(matter_client.server_info, matter_node.endpoints[3])}-3-"
+    )
+    part_entries = [
+        entry
+        for entry in er.async_entries_for_device(entity_registry, outlet_child.id)
+        if entry.unique_id.startswith(part_prefix)
+    ]
+    assert part_entries
+
+    assert await hass.config_entries.async_unload(entry_id)
+    for endpoint_id in (4, 5, 6):
+        matter_node.endpoints.pop(endpoint_id)
+    assert await hass.config_entries.async_setup(entry_id)
+    await hass.async_block_till_done()
+
+    assert not dr.async_entries_for_parent_device(device_registry, bridged_device.id)
+    for entry in part_entries:
+        assert entity_registry.async_get(entry.entity_id) is None
+    outlet_entries = [
+        entry
+        for entry in er.async_entries_for_config_entry(entity_registry, entry_id)
+        if entry.unique_id.startswith(outlet_prefix)
+    ]
+    assert outlet_entries
+    assert all(entry.device_id == bridged_device.id for entry in outlet_entries)
 
 
 @pytest.mark.parametrize("node_fixture", ["tapo_smart_wi_fi_power_strip"])

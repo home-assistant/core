@@ -736,6 +736,41 @@ def test_names_distinct_on_node_device(
     assert get_child_device_names(node) == expected
 
 
+def test_measuring_outlets_dont_link_to_phase_sensors() -> None:
+    """Test a type filtered out by Power Topology doesn't link groups.
+
+    The composed outlets 3 and 4 also advertise Electrical Sensor, but their
+    Power Topology names another endpoint, so they don't split by that type.
+    The phase sensors 5 and 6, visited after the outlets, mustn't join the
+    outlet group through it, as the merged group couldn't be named.
+    """
+    outlet_attributes: dict[str, Any] = {}
+    for endpoint_id, number in ((3, 1), (4, 2)):
+        outlet_attributes |= {
+            f"{endpoint_id}/29/0": [{"0": 266, "1": 1}, {"0": 1296, "1": 1}],
+            f"{endpoint_id}/29/4": _number(number),
+            f"{endpoint_id}/156/0": [5],
+            f"{endpoint_id}/156/65532": 4,
+        }
+    node = create_node_from_fixture(
+        "mock_composed_bridge",
+        {
+            "2/29/3": [3, 4, 5, 6],
+            **outlet_attributes,
+            "5/29/0": [{"0": 1296, "1": 1}],
+            "5/29/4": _phase(AC_PHASE_1),
+            **_composed_part(6, 1296, [], AC_PHASE_2),
+        },
+    )
+
+    assert get_child_device_names(node) == {
+        3: _channel("1"),
+        4: _channel("2"),
+        5: _phase_name("1"),
+        6: _phase_name("2"),
+    }
+
+
 def test_child_device_names_cached_until_invalidated() -> None:
     """Test the names of a node are cached until they are invalidated."""
     node = create_node_from_fixture(

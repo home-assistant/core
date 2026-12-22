@@ -375,19 +375,17 @@ class MatterAdapter:
         server_info = cast(ServerInfoMessage, self.matter_client.server_info)
         device_registry = dr.async_get(self.hass)
         # A child device is parented to the node device, or to the bridged device
-        # of the compose parent it splits off from.
+        # of the compose parent it splits off from. Each parent device is kept
+        # with the unique_id prefix of the entities of its endpoints.
         parent_devices = {
-            device.id: device
-            for device_endpoint in {
-                get_device_endpoint(endpoint) for endpoint in node.endpoints.values()
+            device.id: (device, f"{parent_device_id}-")
+            for parent_device_id in {
+                get_device_id(server_info, endpoint)
+                for endpoint in node.endpoints.values()
             }
             if (
                 device := device_registry.async_get_device_by_identifier(
-                    (
-                        DOMAIN,
-                        f"{ID_TYPE_DEVICE_ID}_"
-                        f"{get_device_id(server_info, device_endpoint)}",
-                    ),
+                    (DOMAIN, f"{ID_TYPE_DEVICE_ID}_{parent_device_id}"),
                     self.config_entry.entry_id,
                 )
             )
@@ -402,12 +400,11 @@ class MatterAdapter:
             current_child_identifiers.add(child_identifier)
             if endpoint_requires_child_device(endpoint):
                 expected_child_identifiers.add(child_identifier)
-        node_unique_id_prefix = f"{get_device_id(server_info, node.endpoints[0])}-"
         current_unique_id_prefixes = _get_unique_id_prefixes(
             server_info, node, node.endpoints
         )
         moved_entities = False
-        for parent_device in parent_devices.values():
+        for parent_device, parent_unique_id_prefix in parent_devices.values():
             for child_device in dr.async_entries_for_parent_device(
                 device_registry, parent_device.id
             ):
@@ -417,7 +414,7 @@ class MatterAdapter:
                     child_device,
                     expected_child_identifiers,
                     current_child_identifiers,
-                    node_unique_id_prefix,
+                    parent_unique_id_prefix,
                     current_unique_id_prefixes,
                 )
         if moved_entities and node_was_set_up:
@@ -430,7 +427,7 @@ class MatterAdapter:
         child_device: dr.ChildDeviceEntry,
         expected_child_identifiers: set[tuple[str, str]],
         current_child_identifiers: set[tuple[str, str]],
-        node_unique_id_prefix: str,
+        parent_unique_id_prefix: str,
         current_unique_id_prefixes: tuple[str, ...],
     ) -> bool:
         """Prune one stale child device of `_prune_node_child_devices`.
@@ -451,7 +448,7 @@ class MatterAdapter:
                 # Entities of an endpoint that vanished while unloaded, e.g. a
                 # Power Topology measurement endpoint, aren't moved.
                 if entity_entry.unique_id.startswith(
-                    node_unique_id_prefix
+                    parent_unique_id_prefix
                 ) and not entity_entry.unique_id.startswith(current_unique_id_prefixes):
                     entity_registry.async_remove(entity_entry.entity_id)
                     continue

@@ -307,7 +307,7 @@ def _resolve_child_device_names(node: MatterNode) -> dict[int, ChildDeviceName]:
             group
             for group_scope, group in groups
             if group_scope == scope
-            and any(splittable_types & other.device_types for other in group)
+            and any(splittable_types & _splittable_types(other) for other in group)
         ]
         groups = [
             (group_scope, group) for group_scope, group in groups if group not in linked
