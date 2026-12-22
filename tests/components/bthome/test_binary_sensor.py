@@ -17,10 +17,10 @@ from homeassistant.components.bluetooth import (
 )
 from homeassistant.components.bthome.const import DOMAIN
 from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
@@ -111,7 +111,10 @@ async def test_v1_binary_sensors(
         binary_sensor = hass.states.get(meas["binary_sensor_entity"])
         binary_sensor_attr = binary_sensor.attributes
         assert binary_sensor.state == meas["expected_state"]
-        assert binary_sensor_attr[ATTR_FRIENDLY_NAME] == meas["friendly_name"]
+        assert (
+            binary_sensor_attr[EntityStateAttribute.FRIENDLY_NAME]
+            == meas["friendly_name"]
+        )
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 
@@ -197,7 +200,10 @@ async def test_v2_binary_sensors(
         binary_sensor = hass.states.get(meas["binary_sensor_entity"])
         binary_sensor_attr = binary_sensor.attributes
         assert binary_sensor.state == meas["expected_state"]
-        assert binary_sensor_attr[ATTR_FRIENDLY_NAME] == meas["friendly_name"]
+        assert (
+            binary_sensor_attr[EntityStateAttribute.FRIENDLY_NAME]
+            == meas["friendly_name"]
+        )
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 

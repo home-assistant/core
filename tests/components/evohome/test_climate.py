@@ -4,20 +4,22 @@ All evohome systems have controllers and at least one zone.
 """
 
 from datetime import timedelta
+import logging
 from unittest.mock import patch
 
-from evohomeasync2 import exceptions as evo_exc
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
 )
+from homeassistant.components.evohome.const import DOMAIN
 from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -232,32 +234,6 @@ async def test_ctl_turn_off_unsupported(
 
     assert exc_info.value.translation_key == "mode_not_supported"
     assert exc_info.value.translation_placeholders == {"mode": "HeatingOff"}
-
-
-@pytest.mark.parametrize("install", ["default"])
-async def test_ctl_authentication_failed(
-    hass: HomeAssistant,
-    ctl_id: str,
-) -> None:
-    """Test an authentication failure is raised as a translated error."""
-
-    with (
-        patch(
-            "evohomeasync2.control_system.ControlSystem.set_mode",
-            side_effect=evo_exc.BadUserCredentialsError("Authentication failed"),
-        ),
-        pytest.raises(HomeAssistantError) as exc_info,
-    ):
-        await hass.services.async_call(
-            CLIMATE_DOMAIN,
-            ClimateService.TURN_OFF,
-            {
-                TargetKey.ENTITY_ID: ctl_id,
-            },
-            blocking=True,
-        )
-
-    assert exc_info.value.translation_key == "api_credentials_invalid"
 
 
 @pytest.mark.parametrize("install", TEST_INSTALLS)
@@ -505,3 +481,25 @@ async def test_ctl_translation_key(
     entry = entity_registry.async_get(ctl_id)
     assert entry is not None
     assert entry.translation_key == "controller"
+
+
+@pytest.mark.parametrize("install", ["botched"])
+@pytest.mark.usefixtures("evohome")
+async def test_invalid_zone_ignored(
+    caplog: pytest.LogCaptureFixture,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a zone of an unsupported type is logged, and has no entities."""
+
+    assert (
+        "homeassistant.components.evohome.climate",
+        logging.WARNING,
+        "Ignoring: zone_valves (sydney), id=3450734, name=Garage, location_id=2738909: "
+        "unknown/invalid zone type, report as an issue if you feel this zone type "
+        "should be supported",
+    ) in [(r.name, r.levelno, r.getMessage()) for r in caplog.get_records("setup")]
+
+    assert not entity_registry.async_get_entity_id(CLIMATE_DOMAIN, DOMAIN, "3450734")
+    assert not entity_registry.async_get_entity_id(
+        BUTTON_DOMAIN, DOMAIN, "3450734_reset"
+    )

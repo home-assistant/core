@@ -1,4 +1,4 @@
-"""BleBox devices setup tests."""
+"""BleBox setup tests."""
 
 from unittest.mock import PropertyMock
 

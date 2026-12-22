@@ -10,8 +10,9 @@ from homeassistant.components.water_heater import (
     STATE_PERFORMANCE,
     WaterHeaterEntity,
     WaterHeaterEntityFeature,
+    WaterHeaterServiceArgument,
 )
-from homeassistant.const import ATTR_TEMPERATURE, STATE_OFF, STATE_ON, UnitOfTemperature
+from homeassistant.const import STATE_OFF, STATE_ON, UnitOfTemperature
 
 from ..coordinator import OverkizDataUpdateCoordinator
 from ..entity import OverkizEntity
@@ -242,7 +243,7 @@ class DomesticHotWaterProduction(OverkizEntity, WaterHeaterEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        target_temperature = kwargs[ATTR_TEMPERATURE]
+        target_temperature = kwargs[WaterHeaterServiceArgument.TEMPERATURE]
 
         if self.device.supports_command(OverkizCommand.SET_TARGET_TEMPERATURE):
             await self.executor.async_execute_command(

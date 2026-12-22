@@ -96,6 +96,26 @@ async def test_entry_setup_connection_error(
     assert entry.state is ConfigEntryState.SETUP_RETRY
 
 
+@pytest.mark.parametrize(
+    "support_check",
+    [
+        pytest.param("has_responsive_air", id="responsive_air"),
+        pytest.param("has_favsleepnumber", id="favorite_firmness"),
+    ],
+)
+async def test_feature_support_timeout(
+    hass: HomeAssistant,
+    mock_asyncsleepiq: MagicMock,
+    mock_bed: MagicMock,
+    support_check: str,
+) -> None:
+    """Test a timeout while checking feature support retries setup."""
+    getattr(mock_bed.sleepers[0], support_check).side_effect = SleepIQTimeoutException
+    entry = await setup_platform(hass, None)
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+
+
 async def test_update_interval(hass: HomeAssistant, mock_asyncsleepiq) -> None:
     """Test update interval."""
     await setup_platform(hass, "sensor")
@@ -139,6 +159,12 @@ FETCH_PARAMS = [
         "number",
         LONGER_UPDATE_INTERVAL,
         id="favorite_firmness",
+    ),
+    pytest.param(
+        lambda client, bed: bed.sleepers[0].fetch_responsive_air,
+        "switch",
+        LONGER_UPDATE_INTERVAL,
+        id="responsive_air",
     ),
     pytest.param(
         lambda client, bed: bed.sleepers[0].fetch_sleep_data,

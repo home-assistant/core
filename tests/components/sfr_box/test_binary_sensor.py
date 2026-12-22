@@ -19,7 +19,12 @@ from homeassistant.helpers import entity_registry as er
 WAN_STATUS_ENTITY_ID = "binary_sensor.sfr_box_wan_status"
 
 pytestmark = pytest.mark.usefixtures(
-    "system_get_info", "dsl_get_info", "ftth_get_info", "voip_get_info", "wan_get_info"
+    "system_get_info",
+    "dsl_get_info",
+    "ftth_get_info",
+    "voip_get_info",
+    "voip_get_call_history_list",
+    "wan_get_info",
 )
 
 

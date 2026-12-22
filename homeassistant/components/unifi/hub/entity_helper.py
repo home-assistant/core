@@ -2,9 +2,8 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
-from copy import deepcopy
 from datetime import datetime, timedelta
-from typing import Any, cast
+from typing import Any
 
 import aiounifi
 from aiounifi.interfaces.api_handlers import APIHandler
@@ -76,12 +75,13 @@ class UnifiEntityHelper:
         obj_id: str,
         *,
         enabled: bool | None = None,
-        schedule_fn: Callable[[Mapping[str, Any]], FirewallPolicySchedule]
+        schedule_fn: Callable[[Mapping[str, Any]], FirewallPolicySchedule | None]
         | None = None,
     ) -> None:
         """Save a change to a firewall policy.
 
-        schedule_fn builds the new schedule from the current one.
+        schedule_fn builds the new schedule from the current one, or returns
+        None when the current one needs no change.
         """
         policies = self.api.firewall_policies
 
@@ -89,16 +89,9 @@ class UnifiEntityHelper:
             schedule = None
             if schedule_fn is not None:
                 schedule = schedule_fn(policy.schedule or {})
-            response = await policies.save(policy, enabled=enabled, schedule=schedule)
-            if not response.get("data"):
-                # The controller accepted the change without sending the policy
-                # back. Cache what was sent, so the next write builds on it.
-                saved = cast(dict[str, Any], deepcopy(policy.raw))
-                if enabled is not None:
-                    saved["enabled"] = enabled
-                if schedule is not None:
-                    saved["schedule"] = schedule
-                policies.process_raw([saved])
+                if schedule is None and enabled is None:
+                    return
+            await policies.save(policy, enabled=enabled, schedule=schedule)
 
         await self._object_command.write(policies, obj_id, save)
 

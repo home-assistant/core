@@ -35,7 +35,9 @@ def feedparser_fixture(feed_one_event: bytes) -> Mock:
 def setup_entry_fixture(feed_one_event: bytes) -> Mock:
     """Patch libraries."""
     with (
-        patch("homeassistant.components.feedreader.async_setup_entry") as setup_entry,
+        patch(
+            "homeassistant.components.feedreader.async_setup_entry", return_value=None
+        ) as setup_entry,
     ):
         yield setup_entry
 
@@ -65,7 +67,7 @@ async def test_user(hass: HomeAssistant, feedparser, setup_entry) -> None:
 async def test_user_errors(
     hass: HomeAssistant, feedparser, setup_entry, feed_one_event
 ) -> None:
-    """Test starting a flow by user which results in an URL error."""
+    """Test starting a flow by user which results in a URL error."""
     # init user flow
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
@@ -147,7 +149,7 @@ async def test_reconfigure(hass: HomeAssistant, feedparser) -> None:
 async def test_reconfigure_errors(
     hass: HomeAssistant, feedparser, setup_entry, feed_one_event
 ) -> None:
-    """Test starting a reconfigure flow by user which results in an URL error."""
+    """Test starting a reconfigure flow by user which results in a URL error."""
     entry = create_mock_entry(VALID_CONFIG_DEFAULT)
     entry.add_to_hass(hass)
 

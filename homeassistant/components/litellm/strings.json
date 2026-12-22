@@ -32,6 +32,30 @@
     }
   },
   "config_subentries": {
+    "ai_task_evaluate": {
+      "abort": {
+        "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+        "entry_not_loaded": "[%key:component::litellm::config_subentries::conversation::abort::entry_not_loaded%]",
+        "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+        "unknown": "[%key:common::config_flow::error::unknown%]"
+      },
+      "entry_type": "AI task evaluation",
+      "initiate_flow": {
+        "reconfigure": "Reconfigure AI task evaluation",
+        "user": "Add AI task evaluation"
+      },
+      "step": {
+        "init": {
+          "data": {
+            "model": "[%key:common::generic::model%]"
+          },
+          "data_description": {
+            "model": "The decision model that answers evaluation questions"
+          },
+          "description": "Select the decision model. The list shows the models with the `decisions` or `evaluation` mode, and the models without a mode."
+        }
+      }
+    },
     "conversation": {
       "abort": {
         "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
@@ -49,12 +73,14 @@
           "data": {
             "llm_hass_api": "[%key:common::config_flow::data::llm_hass_api%]",
             "model": "[%key:common::generic::model%]",
-            "prompt": "[%key:common::config_flow::data::prompt%]"
+            "prompt": "[%key:common::config_flow::data::prompt%]",
+            "web_search": "Web search"
           },
           "data_description": {
             "llm_hass_api": "[%key:common::config_flow::data_description::llm_hass_api%]",
             "model": "The model to use for the conversation agent",
-            "prompt": "Instruct how the LLM should respond. This can be a template."
+            "prompt": "Instruct how the LLM should respond. This can be a template.",
+            "web_search": "Let the model search the web. The LiteLLM proxy runs the search server-side, so it needs a search tool configured and the `websearch_interception` callback enabled."
           },
           "description": "Configure the conversation agent"
         }
@@ -63,7 +89,7 @@
     "stt": {
       "abort": {
         "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-        "entry_not_loaded": "The main integration entry is not loaded. Please ensure the integration is loaded before reconfiguring.",
+        "entry_not_loaded": "[%key:component::litellm::config_subentries::conversation::abort::entry_not_loaded%]",
         "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
         "unknown": "[%key:common::config_flow::error::unknown%]"
       },
@@ -93,7 +119,7 @@
     "tts": {
       "abort": {
         "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-        "entry_not_loaded": "[%key:component::litellm::config_subentries::stt::abort::entry_not_loaded%]",
+        "entry_not_loaded": "[%key:component::litellm::config_subentries::conversation::abort::entry_not_loaded%]",
         "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
         "unknown": "[%key:common::config_flow::error::unknown%]"
       },

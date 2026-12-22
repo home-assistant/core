@@ -5,6 +5,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, override
 
 from boschshcpy import (
+    BatteryLevelService,
+    CommunicationQualityMixin,
+    PowerMeterMixin,
+    SHCBatteryDevice,
     SHCLightControl,
     SHCLightSwitchBSM,
     SHCMicromoduleShutterControl,
@@ -60,6 +64,7 @@ class SHCSensorEntityDescription[_DeviceT: SHCDevice](SensorEntityDescription):
 type _PowerMeterDevice = (
     SHCSmartPlug | SHCLightSwitchBSM | SHCLightControl | SHCMicromoduleShutterControl
 )
+type _YieldDevice = PowerMeterMixin
 
 TEMPERATURE_SENSOR = "temperature"
 HUMIDITY_SENSOR = "humidity"
@@ -72,11 +77,13 @@ HUMIDITY_RATING_SENSOR = "humidity_rating"
 PURITY_RATING_SENSOR = "purity_rating"
 POWER_SENSOR = "power"
 ENERGY_SENSOR = "energy"
+ENERGY_YIELD_SENSOR = "energy_yield"
 COMMUNICATION_QUALITY_SENSOR = "communication_quality"
 FLOOR_TEMPERATURE_SENSOR = "floor_temperature"
 SIREN_BATTERY_SENSOR = "siren_battery"
 SIREN_MAIN_POWER_SENSOR = "siren_main_power"
 SIREN_SOLAR_CHARGING_SENSOR = "siren_solar_charging"
+BATTERY_LEVEL_SENSOR = "battery_level"
 
 _FLOOR_SENSOR_TERMINAL_TYPES = {
     TerminalConfiguration.Type.FLOOR_SENSOR_CONNECTED,
@@ -186,6 +193,27 @@ _FLOOR_TEMPERATURE_DESCRIPTION: SHCSensorEntityDescription[SHCRoomThermostat2] =
         value_fn=lambda device: device.terminal_temperature,
     )
 )
+_BATTERY_LEVEL_STATES: dict[BatteryLevelService.State, str] = {
+    BatteryLevelService.State.OK: "ok",
+    BatteryLevelService.State.LOW_BATTERY: "low_battery",
+    BatteryLevelService.State.CRITICAL_LOW: "critically_low_battery",
+    BatteryLevelService.State.CRITICALLY_LOW_BATTERY: "critically_low_battery",
+}
+_BATTERY_LEVEL_DESCRIPTION: SHCSensorEntityDescription[SHCBatteryDevice] = (
+    SHCSensorEntityDescription(
+        key=BATTERY_LEVEL_SENSOR,
+        translation_key=BATTERY_LEVEL_SENSOR,
+        device_class=SensorDeviceClass.ENUM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        options=[
+            "ok",
+            "low_battery",
+            "critically_low_battery",
+        ],
+        value_fn=lambda device: _BATTERY_LEVEL_STATES.get(device.batterylevel),
+    )
+)
 _TWINGUARD_TEMPERATURE_DESCRIPTION: SHCSensorEntityDescription[SHCTwinguard] = (
     SHCSensorEntityDescription(
         key=TEMPERATURE_SENSOR,
@@ -260,6 +288,19 @@ _ENERGY_DESCRIPTION: SHCSensorEntityDescription[_PowerMeterDevice] = (
         value_fn=lambda device: device.energyconsumption / 1000.0,
     )
 )
+_ENERGY_YIELD_DESCRIPTION: SHCSensorEntityDescription[_YieldDevice] = (
+    SHCSensorEntityDescription(
+        key=ENERGY_YIELD_SENSOR,
+        translation_key=ENERGY_YIELD_SENSOR,
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=2,
+        value_fn=lambda device: (
+            None if device.energy_yield is None else device.energy_yield / 1000.0
+        ),
+    )
+)
 _COMPACT_POWER_DESCRIPTION: SHCSensorEntityDescription[SHCSmartPlugCompact] = (
     SHCSensorEntityDescription(
         key=POWER_SENSOR,
@@ -277,12 +318,12 @@ _COMPACT_ENERGY_DESCRIPTION: SHCSensorEntityDescription[SHCSmartPlugCompact] = (
         value_fn=lambda device: device.energyconsumption / 1000.0,
     )
 )
-_COMMUNICATION_QUALITY_DESCRIPTION: SHCSensorEntityDescription[SHCSmartPlugCompact] = (
-    SHCSensorEntityDescription(
-        key=COMMUNICATION_QUALITY_SENSOR,
-        translation_key=COMMUNICATION_QUALITY_SENSOR,
-        value_fn=lambda device: device.communicationquality.name,
-    )
+_COMMUNICATION_QUALITY_DESCRIPTION: SHCSensorEntityDescription[
+    CommunicationQualityMixin
+] = SHCSensorEntityDescription(
+    key=COMMUNICATION_QUALITY_SENSOR,
+    translation_key=COMMUNICATION_QUALITY_SENSOR,
+    value_fn=lambda device: device.communicationquality.name,
 )
 
 
@@ -416,6 +457,31 @@ async def async_setup_entry(
         )
     )
 
+    entities.extend(
+        SHCSensor(
+            hass,
+            device,
+            _BATTERY_LEVEL_DESCRIPTION,
+            shc_info.unique_id,
+            config_entry.entry_id,
+        )
+        for device in (
+            *session.device_helper.motion_detectors,
+            *session.device_helper.motion_detectors2,
+            *session.device_helper.shutter_contacts,
+            *session.device_helper.shutter_contacts2,
+            *session.device_helper.smoke_detectors,
+            *session.device_helper.thermostats,
+            *session.device_helper.twinguards,
+            *session.device_helper.universal_switches,
+            *session.device_helper.wallthermostats,
+            *session.device_helper.roomthermostats,
+            *session.device_helper.water_leakage_detectors,
+            *session.device_helper.outdoor_sirens,
+        )
+        if device.supports_batterylevel
+    )
+
     power_meter_devices: list[_PowerMeterDevice] = [
         *session.device_helper.smart_plugs,
         *session.device_helper.light_switches_bsm,
@@ -435,6 +501,26 @@ async def async_setup_entry(
         for description in (_POWER_DESCRIPTION, _ENERGY_DESCRIPTION)
     )
 
+    # Smart Plug [+M] in Mini-PV mode reports PV production separately.
+    yield_devices: list[_YieldDevice] = [
+        device
+        for device in (
+            *session.device_helper.smart_plugs,
+            *session.device_helper.smart_plugs_compact,
+        )
+        if device.supports_energy_yield
+    ]
+    entities.extend(
+        SHCSensor(
+            hass,
+            device,
+            _ENERGY_YIELD_DESCRIPTION,
+            shc_info.unique_id,
+            config_entry.entry_id,
+        )
+        for device in yield_devices
+    )
+
     entities.extend(
         SHCSensor(
             hass,
@@ -447,8 +533,24 @@ async def async_setup_entry(
         for description in (
             _COMPACT_POWER_DESCRIPTION,
             _COMPACT_ENERGY_DESCRIPTION,
-            _COMMUNICATION_QUALITY_DESCRIPTION,
         )
+    )
+
+    communication_quality_devices: list[CommunicationQualityMixin] = [
+        *session.device_helper.smart_plugs_compact,
+        *session.device_helper.micromodule_shutter_controls,
+        *session.device_helper.micromodule_blinds,
+        *session.device_helper.shutter_contacts2,
+    ]
+    entities.extend(
+        SHCSensor(
+            hass,
+            device,
+            _COMMUNICATION_QUALITY_DESCRIPTION,
+            shc_info.unique_id,
+            config_entry.entry_id,
+        )
+        for device in communication_quality_devices
     )
 
     entities.extend(

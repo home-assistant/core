@@ -8,6 +8,7 @@ import logging
 import time
 from typing import override
 
+from bosch_shc_camera_client.actions import soft_reset
 from bosch_shc_camera_client.cameras import (
     BoschCameraAuthError,
     BoschCameraConnectionError,
@@ -17,9 +18,12 @@ from bosch_shc_camera_client.cameras import (
 )
 from bosch_shc_camera_client.client import BoschCameraClient
 from bosch_shc_camera_client.cloud import cloud_set_camera_light
+from bosch_shc_camera_client.settings import AudioSettings
 from bosch_shc_camera_client.states import (
     CameraAccountStates,
+    FirmwareStatus,
     LightState,
+    get_firmware_status,
     get_light_state,
     get_wifi_info,
 )
@@ -44,6 +48,9 @@ _LOGGER = logging.getLogger(__name__)
 # The camera list only changes when the user adds or removes a camera.
 SCAN_INTERVAL = timedelta(minutes=5)
 
+# Firmware updates are rolled out over days.
+FIRMWARE_SCAN_INTERVAL = timedelta(hours=6)
+
 # The signal strength fluctuates, but a diagnostic value needs no tight polling.
 WIFI_SCAN_INTERVAL = timedelta(minutes=10)
 
@@ -59,6 +66,7 @@ class BoschCameraCoordinator(DataUpdateCoordinator[dict[str, Camera]]):
     config_entry: BoschCameraConfigEntry
     _oauth_session: OAuth2Session
     _client: BoschCameraClient
+    firmware: BoschFirmwareCoordinator
 
     def __init__(
         self, hass: HomeAssistant, config_entry: BoschCameraConfigEntry
@@ -76,7 +84,13 @@ class BoschCameraCoordinator(DataUpdateCoordinator[dict[str, Camera]]):
         self._light_writes: defaultdict[str, int] = defaultdict(int)
         self._light_unreachable: set[str] = set()
         self._write_seq = 0
-        self._written_at: dict[str, int] = {}
+        self._written_at: dict[tuple[str, str], int] = {}
+        self.audio_settings: dict[str, AudioSettings] = {}
+        self._audio_writes: defaultdict[str, int] = defaultdict(int)
+        self._audio_unreachable: set[str] = set()
+        self.motion_states: dict[str, bool] = {}
+        self._motion_writes: defaultdict[str, int] = defaultdict(int)
+        self._motion_unreachable: set[str] = set()
         self._snapshots: dict[str, tuple[float, bytes | None]] = {}
         self._snapshot_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self.live_sessions = LiveSessions(self)
@@ -120,18 +134,31 @@ class BoschCameraCoordinator(DataUpdateCoordinator[dict[str, Camera]]):
             raise UpdateFailed(
                 translation_domain=DOMAIN, translation_key="cannot_connect"
             ) from err
-        # A response that predates a write must not undo it.
-        for camera_id, written in self._written_at.items():
-            if written > started and camera_id in self.account_states:
-                states[camera_id] = self.account_states[camera_id]
+        # A response that predates a write must not undo it, even when it omits
+        # the state of a camera that is still listed.
+        listed = {camera.id for camera in cameras}
+        for (camera_id, field), written in self._written_at.items():
+            if (
+                written <= started
+                or (cached := self.account_states.get(camera_id)) is None
+            ):
+                continue
+            if camera_id in states:
+                states[camera_id] = replace(
+                    states[camera_id], **{field: getattr(cached, field)}
+                )
+            elif camera_id in listed:
+                states[camera_id] = cached
         self.account_states = states
         self._written_at = {
-            camera_id: written
-            for camera_id, written in self._written_at.items()
+            key: written
+            for key, written in self._written_at.items()
             if written > started
         }
         data = {camera.id: camera for camera in cameras}
+        await self._async_update_audio_settings(cameras)
         await self._async_update_light_states(cameras)
+        await self._async_update_motion_states(cameras)
         for camera_id in self._snapshots.keys() - data.keys():
             del self._snapshots[camera_id]
             self._snapshot_locks.pop(camera_id, None)
@@ -139,6 +166,50 @@ class BoschCameraCoordinator(DataUpdateCoordinator[dict[str, Camera]]):
             await self.live_sessions.async_close(camera_id)
         self._sync_devices(data)
         return data
+
+    async def _async_update_motion_states(self, cameras: list[Camera]) -> None:
+        """Poll the motion detection of each camera, isolating failures."""
+        # Forget removed cameras so a camera that comes back is logged again.
+        listed = {camera.id for camera in cameras}
+        self._motion_unreachable &= listed
+        for camera_id in self._motion_writes.keys() - listed:
+            del self._motion_writes[camera_id]
+        polled: dict[str, tuple[int, bool | None]] = {}
+        for camera in cameras:
+            writes = self._motion_writes[camera.id]
+            try:
+                settings = await self._client.get_motion_settings(camera.id)
+            except BoschCameraAuthError as err:
+                raise ConfigEntryAuthFailed(
+                    translation_domain=DOMAIN, translation_key="auth_failed"
+                ) from err
+            except BoschCameraConnectionError, BoschCameraInvalidResponseError:
+                if camera.id not in self._motion_unreachable:
+                    self._motion_unreachable.add(camera.id)
+                    _LOGGER.info(
+                        "The motion detection of %s is unreachable", camera.title
+                    )
+                _LOGGER.debug(
+                    "Unable to read the motion detection of a camera", exc_info=True
+                )
+                enabled = None
+            else:
+                if camera.id in self._motion_unreachable:
+                    self._motion_unreachable.discard(camera.id)
+                    _LOGGER.info(
+                        "The motion detection of %s is reachable again", camera.title
+                    )
+                enabled = settings.enabled
+            polled[camera.id] = (writes, enabled)
+        # A write that finished while polling outdates the polled state, also
+        # for cameras polled before the write.
+        states: dict[str, bool] = {}
+        for camera_id, (writes, enabled) in polled.items():
+            if writes != self._motion_writes[camera_id]:
+                enabled = self.motion_states.get(camera_id)
+            if enabled is not None:
+                states[camera_id] = enabled
+        self.motion_states = states
 
     async def async_get_snapshot(self, camera_id: str) -> bytes | None:
         """Return the image of the camera's latest event, cached briefly."""
@@ -241,6 +312,79 @@ class BoschCameraCoordinator(DataUpdateCoordinator[dict[str, Camera]]):
         )
         self.async_update_listeners()
 
+    def _written_state(self, camera_id: str) -> CameraAccountStates | None:
+        """Return the state to apply a write to, None if the camera was removed."""
+        if (state := self.account_states.get(camera_id)) is not None:
+            return state
+        # A poll may omit the state of a camera that is still listed.
+        if camera_id in self.data:
+            return CameraAccountStates(None, None)
+        return None
+
+    async def _async_update_audio_settings(self, cameras: list[Camera]) -> None:
+        """Poll the audio settings of each camera, isolating failures."""
+        # Forget removed cameras so a camera that comes back is logged again.
+        listed = {camera.id for camera in cameras}
+        self._audio_unreachable &= listed
+        for camera_id in self._audio_writes.keys() - listed:
+            del self._audio_writes[camera_id]
+        polled: dict[str, tuple[int, AudioSettings | None]] = {}
+        for camera in cameras:
+            writes = self._audio_writes[camera.id]
+            try:
+                settings = await self._client.get_audio_settings(camera.id)
+            except BoschCameraAuthError as err:
+                raise ConfigEntryAuthFailed(
+                    translation_domain=DOMAIN, translation_key="auth_failed"
+                ) from err
+            except BoschCameraConnectionError, BoschCameraInvalidResponseError:
+                if camera.id not in self._audio_unreachable:
+                    self._audio_unreachable.add(camera.id)
+                    _LOGGER.info(
+                        "The audio settings of %s are unreachable", camera.title
+                    )
+                _LOGGER.debug("Unable to read the audio settings", exc_info=True)
+                settings = None
+            else:
+                if camera.id in self._audio_unreachable:
+                    self._audio_unreachable.discard(camera.id)
+                    _LOGGER.info(
+                        "The audio settings of %s are reachable again", camera.title
+                    )
+            polled[camera.id] = (writes, settings)
+        # A write that finished while polling makes the polled state outdated,
+        # also for cameras polled before the write.
+        current: dict[str, AudioSettings] = {}
+        for camera_id, (writes, settings) in polled.items():
+            if writes != self._audio_writes[camera_id]:
+                settings = self.audio_settings.get(camera_id)
+            if settings is not None:
+                current[camera_id] = settings
+        self.audio_settings = current
+
+    async def async_set_speaker_level(self, camera_id: str, level: int) -> None:
+        """Set the speaker level of a camera and update the cached settings."""
+        try:
+            await self._client.set_audio_settings(camera_id, speaker_level=level)
+        except BoschCameraAuthError as err:
+            self.config_entry.async_start_reauth_if_available(self.hass)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="auth_failed"
+            ) from err
+        except (BoschCameraConnectionError, BoschCameraInvalidResponseError) as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="speaker_level_failed"
+            ) from err
+        # The camera may have been removed while the write was running.
+        if camera_id not in self.data:
+            return
+        self._audio_writes[camera_id] += 1
+        known = self.audio_settings.get(camera_id) or AudioSettings(
+            None, None, None, {}
+        )
+        self.audio_settings[camera_id] = replace(known, speaker_level=level)
+        self.async_update_listeners()
+
     async def async_set_privacy_mode(self, camera_id: str, enabled: bool) -> None:
         """Switch the privacy mode of a camera and update the cached state."""
         result = await self._client.set_privacy_mode(camera_id, enabled)
@@ -253,13 +397,79 @@ class BoschCameraCoordinator(DataUpdateCoordinator[dict[str, Camera]]):
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="privacy_mode_failed"
             )
-        # The camera may have been removed while the write was running.
-        if (state := self.account_states.get(camera_id)) is None:
+        if (state := self._written_state(camera_id)) is None:
             return
         # The camera list is only polled every few minutes.
         self._write_seq += 1
-        self._written_at[camera_id] = self._write_seq
+        self._written_at[camera_id, "privacy_mode"] = self._write_seq
         self.account_states[camera_id] = replace(state, privacy_mode=enabled)
+        self.async_update_listeners()
+
+    async def async_restart_camera(self, camera_id: str) -> None:
+        """Restart a camera through the Bosch cloud."""
+        await self._oauth_session.async_ensure_token_valid()
+        try:
+            result = await soft_reset(
+                async_get_clientsession(self.hass),
+                str(self._oauth_session.token[CONF_ACCESS_TOKEN]),
+                camera_id,
+            )
+        except BoschCameraAuthError as err:
+            self.config_entry.async_start_reauth_if_available(self.hass)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="auth_failed"
+            ) from err
+        except BoschCameraConnectionError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="restart_failed"
+            ) from err
+        if not result.ok:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="restart_failed"
+            )
+
+    async def async_set_notifications(self, camera_id: str, enabled: bool) -> None:
+        """Switch the push notifications of a camera and update the cached state."""
+        result = await self._client.set_notifications(camera_id, enabled)
+        if result.status in (401, 403):
+            self.config_entry.async_start_reauth_if_available(self.hass)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="auth_failed"
+            )
+        if not result.ok:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="notifications_failed"
+            )
+        if (state := self._written_state(camera_id)) is None:
+            return
+        # The camera list is only polled every few minutes.
+        self._write_seq += 1
+        self._written_at[camera_id, "notifications_status"] = self._write_seq
+        self.account_states[camera_id] = replace(
+            state,
+            notifications_status="FOLLOW_CAMERA_SCHEDULE" if enabled else "ALWAYS_OFF",
+        )
+        self.async_update_listeners()
+
+    async def async_set_motion_detection(self, camera_id: str, enabled: bool) -> None:
+        """Switch the motion detection of a camera and update the cached state."""
+        try:
+            await self._client.set_motion_enabled(camera_id, enabled)
+        except BoschCameraAuthError as err:
+            self.config_entry.async_start_reauth_if_available(self.hass)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="auth_failed"
+            ) from err
+        except (BoschCameraConnectionError, BoschCameraInvalidResponseError) as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="motion_detection_failed"
+            ) from err
+        # The camera may have been removed while the write was running.
+        if camera_id not in self.data:
+            return
+        # The camera may revert the write within a second, so the next poll wins.
+        self._motion_writes[camera_id] += 1
+        self.motion_states[camera_id] = enabled
         self.async_update_listeners()
 
     async def async_get_access_token(self) -> str:
@@ -340,3 +550,54 @@ class BoschWifiCoordinator(DataUpdateCoordinator[dict[str, int | None]]):
                 continue
             data[camera_id] = info.signal_strength
         return data
+
+
+class BoschFirmwareCoordinator(DataUpdateCoordinator[dict[str, FirmwareStatus]]):
+    """Fetch the firmware status of every camera of the account."""
+
+    config_entry: BoschCameraConfigEntry
+    cameras: BoschCameraCoordinator
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: BoschCameraConfigEntry,
+        cameras: BoschCameraCoordinator,
+    ) -> None:
+        """Initialize the coordinator."""
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=config_entry,
+            name=f"{DOMAIN} firmware",
+            update_interval=FIRMWARE_SCAN_INTERVAL,
+        )
+        self.cameras = cameras
+        self._unavailable: set[str] = set()
+        # Entities are added even when the first refresh fails.
+        self.data = {}
+
+    @override
+    async def _async_update_data(self) -> dict[str, FirmwareStatus]:
+        """Fetch the firmware status of the known cameras."""
+        session = async_get_clientsession(self.hass)
+        token = await self.cameras.async_get_access_token()
+        statuses: dict[str, FirmwareStatus] = {}
+        for camera_id in self.cameras.data:
+            try:
+                statuses[camera_id] = await get_firmware_status(
+                    session, token, camera_id
+                )
+                if camera_id in self._unavailable:
+                    self._unavailable.discard(camera_id)
+                    _LOGGER.info("Firmware status of %s is back", camera_id)
+            except BoschCameraAuthError as err:
+                raise ConfigEntryAuthFailed(
+                    translation_domain=DOMAIN, translation_key="auth_failed"
+                ) from err
+            except BoschCameraConnectionError, BoschCameraInvalidResponseError:
+                # Only this camera's entity goes unavailable.
+                if camera_id not in self._unavailable:
+                    self._unavailable.add(camera_id)
+                    _LOGGER.info("Firmware status of %s is unavailable", camera_id)
+        return statuses

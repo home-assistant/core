@@ -5,6 +5,11 @@
         "default": "mdi:water-thermometer"
       }
     },
+    "select": {
+      "ventilation_mode": {
+        "default": "mdi:fan-auto"
+      }
+    },
     "sensor": {
       "active_fan_level": {
         "default": "mdi:fan"
@@ -21,7 +26,7 @@
       "extract_air_fan_actual_speed": {
         "default": "mdi:fan"
       },
-      "extract_air_fan_speed": {
+      "extract_air_fan_output": {
         "default": "mdi:fan"
       },
       "fine_dust_filter_operating_hours": {
@@ -36,13 +41,13 @@
       "heat_pump_status": {
         "default": "mdi:heat-pump"
       },
-      "heat_pump_status_remaining_time": {
+      "heat_pump_status_end": {
         "default": "mdi:heat-pump"
       },
       "supply_air_fan_actual_speed": {
         "default": "mdi:fan"
       },
-      "supply_air_fan_speed": {
+      "supply_air_fan_output": {
         "default": "mdi:fan"
       }
     }

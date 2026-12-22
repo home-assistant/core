@@ -14,9 +14,9 @@ from homeassistant.components.event import (
     EventEntityStateAttribute,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant
@@ -74,7 +74,9 @@ async def test_events_created(
     state = hass.states.get(MOTION_ENTITY_ID)
     assert state is not None
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_DEVICE_CLASS] == EventDeviceClass.MOTION
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == EventDeviceClass.MOTION
+    )
     assert state.attributes[EventEntityCapabilityAttribute.EVENT_TYPES] == [
         "triggered",
         "human",
@@ -258,6 +260,33 @@ async def test_event_fires_for_a_trip_that_ends_before_the_loop_runs(
     state = hass.states.get(MOTION_ENTITY_ID)
     assert state is not None
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "human"
+
+
+async def test_event_ignores_update_queued_before_it_was_disabled(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a disabled event entity ignores a late pyhik callback."""
+    await setup_integration(hass, mock_config_entry)
+    callbacks = get_callbacks(mock_hikcamera)
+
+    # pyhik calls back from a copy of its callbacks, so one taken just before
+    # the entity is disabled can still be called after it is removed.
+    entity_registry.async_update_entity(
+        MOTION_ENTITY_ID, disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(MOTION_ENTITY_ID) is None
+
+    set_event_state(mock_hikcamera, True, "human")
+    callbacks[MOTION_CALLBACK_ID]("motion detected")
+    await hass.async_block_till_done()
+
+    assert "is incorrectly being triggered for updates" not in caplog.text
+    assert hass.states.get(MOTION_ENTITY_ID) is None
 
 
 @pytest.mark.parametrize("amount_of_channels", [2])

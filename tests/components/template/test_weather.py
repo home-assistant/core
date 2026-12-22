@@ -14,25 +14,25 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import template
-from homeassistant.components.template.const import CONF_PICTURE, DOMAIN
-from homeassistant.components.template.repairs import (
-    DEPRECATED_TEMPLATE_OPTIONS_ISSUE_ID,
+from homeassistant.components.template.const import (
+    CONF_PICTURE,
+    DOMAIN,
+    WEATHER_DEPRECATED_OPTIONS,
 )
 from homeassistant.components.template.weather import DEFAULT_NAME
 from homeassistant.components.weather import (
     DOMAIN as WEATHER_DOMAIN,
     Forecast,
     WeatherEntityCapabilityAttribute,
+    WeatherEntityFeature,
     WeatherEntityStateAttribute,
     WeatherService,
 )
 from homeassistant.const import (
-    ATTR_ATTRIBUTION,
-    ATTR_ENTITY_PICTURE,
-    ATTR_ICON,
     CONF_ICON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import Context, HomeAssistant, State
 from homeassistant.helpers import issue_registry as ir
@@ -228,7 +228,7 @@ async def test_template_state_text(hass: HomeAssistant) -> None:
             WeatherEntityStateAttribute.APPARENT_TEMPERATURE,
             25,
         ),
-        ("sensor.attribution", ATTR_ATTRIBUTION, "Custom"),
+        ("sensor.attribution", EntityStateAttribute.ATTRIBUTION, "Custom"),
         ("sensor.cloud_coverage", WeatherEntityStateAttribute.CLOUD_COVERAGE, 75),
         ("sensor.dew_point", WeatherEntityStateAttribute.DEW_POINT, 2.2),
         ("sensor.humidity", WeatherEntityStateAttribute.HUMIDITY, 60),
@@ -741,6 +741,9 @@ async def test_restore_state(
         initial_state,
     )
 
+    await hass.async_start()
+    await hass.async_block_till_done()
+
     await async_trigger(hass, "sensor.condition", "cloudy")
     await async_trigger(hass, "sensor.temperature", 15)
     await async_trigger(hass, "sensor.humidity", 25)
@@ -942,7 +945,7 @@ async def test_trigger_entity_restore_state_fail(
                 ),
                 **TEST_LEGACY_REQUIRED,
             },
-            ATTR_ICON,
+            EntityStateAttribute.ICON,
             "mdi:check",
         ),
         (
@@ -953,7 +956,7 @@ async def test_trigger_entity_restore_state_fail(
                 ),
                 **TEST_LEGACY_REQUIRED,
             },
-            ATTR_ENTITY_PICTURE,
+            EntityStateAttribute.ENTITY_PICTURE,
             "check.jpg",
         ),
     ],
@@ -1026,10 +1029,17 @@ async def test_flow_preview(
             "condition": "{{ 'sunny' }}",
             "humidity": "{{ 50 }}",
             "temperature": "{{ 20 }}",
+            "forecast_options": {
+                "forecast_daily": "{{ [] }}",
+                "forecast_hourly": "{{ [] }}",
+            },
         },
     )
 
     assert state["state"] == "sunny"
+    assert state["attributes"]["supported_features"] == (
+        WeatherEntityFeature.FORECAST_DAILY | WeatherEntityFeature.FORECAST_HOURLY
+    )
 
 
 @pytest.mark.parametrize(
@@ -1143,6 +1153,8 @@ async def test_deprecated_template_options_issue(
 ) -> None:
     """Test a repair issue is created only for deprecated *_template options."""
     assert (
-        get_issues_with_prefix(issue_registry, DEPRECATED_TEMPLATE_OPTIONS_ISSUE_ID)
+        get_issues_with_prefix(
+            issue_registry, WEATHER_DEPRECATED_OPTIONS.translation_key
+        )
         == snapshot
     )

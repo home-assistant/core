@@ -63,9 +63,10 @@ class BoschAlarmAreaEntity(BoschAlarmEntity):
         area_id: int,
         unique_id: str,
         config_entry_id: str,
-        observe_alarms: bool,
-        observe_ready: bool,
-        observe_status: bool,
+        *,
+        observe_alarms: bool = False,
+        observe_ready: bool = False,
+        observe_status: bool = False,
     ) -> None:
         """Set up a area related entity for a bosch alarm panel."""
         super().__init__(panel, unique_id)

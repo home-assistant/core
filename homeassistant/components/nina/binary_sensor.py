@@ -39,7 +39,7 @@ async def async_setup_entry(
     coordinator = config_entry.runtime_data
 
     regions: dict[str, str] = config_entry.data[CONF_REGIONS]
-    message_slots: int = config_entry.data[CONF_MESSAGE_SLOTS]
+    message_slots: int = config_entry.options[CONF_MESSAGE_SLOTS]
 
     async_add_entities(
         NINAMessage(coordinator, ent, regions[ent], i + 1)
@@ -108,7 +108,7 @@ class NINAMessage(NinaEntity, BinarySensorEntity):
             SERVICE_DATA_AFFECTED_AREAS: data.affected_areas,
             SERVICE_DATA_WEB: data.more_info_url,
             SERVICE_DATA_ID: data.id,
-            SERVICE_DATA_SENT: data.sent.isoformat(),
+            SERVICE_DATA_SENT: data.sent.isoformat() if data.sent else "",
             SERVICE_DATA_START: data.start.isoformat() if data.start else "",
             SERVICE_DATA_EXPIRES: data.expires.isoformat() if data.expires else "",
         }

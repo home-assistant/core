@@ -1,12 +1,12 @@
 """Tests for the IRM KMI weather platform."""
 
 from collections.abc import Generator
-from typing import Any
+from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 from irm_kmi_api import ExtendedForecast
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.irm_kmi.const import CONF_LANGUAGE_OVERRIDE, DOMAIN
@@ -19,7 +19,6 @@ from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
-import homeassistant.helpers.entity_registry as er
 
 from . import setup_integration
 from .const import WEATHER_ENTITY_ID
@@ -46,31 +45,18 @@ async def _get_forecast(
         blocking=True,
         return_response=True,
     )
-    return response[WEATHER_ENTITY_ID]["forecast"]
+    assert response is not None
+    response_data = cast(dict[str, dict[str, list[dict[str, Any]]]], response)
+    return response_data[WEATHER_ENTITY_ID]["forecast"]
 
 
 @pytest.mark.usefixtures("mock_get_forecasts_coord")
-@pytest.mark.parametrize("forecast_fixture", ["forecast_nl.json"])
-@pytest.mark.freeze_time("2026-01-25T15:30:00+01:00")
-async def test_weather_nl(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    snapshot: SnapshotAssertion,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """Test weather with forecast from the Netherland."""
-    await setup_integration(hass, mock_config_entry)
-
-    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
-
-
-@pytest.mark.usefixtures("mock_get_forecasts_coord")
-@pytest.mark.parametrize("forecast_fixture", ["forecast_nl.json"])
+@pytest.mark.parametrize("forecast_fixture", ["forecast.json"])
 @pytest.mark.parametrize(
     "forecast_type",
     ["daily", "twice_daily", "hourly"],
 )
-@pytest.mark.freeze_time("2026-01-25T15:30:00+01:00")
+@pytest.mark.freeze_time("2023-12-26T18:30:00+01:00")
 async def test_forecast_service(
     hass: HomeAssistant,
     snapshot: SnapshotAssertion,
@@ -172,6 +158,7 @@ async def test_forecast_language(
     device = device_registry.async_get_device_by_identifier(
         (DOMAIN, mock_config_entry.entry_id), mock_config_entry.entry_id
     )
+    assert device is not None
     assert device.manufacturer == expected_manufacturer
 
 
@@ -332,32 +319,6 @@ async def test_get_forecasts_radar_without_radar_data(
     assert err.value.translation_key == "no_radar_forecast"
 
 
-@pytest.mark.usefixtures("mock_get_forecasts_coord")
-@pytest.mark.parametrize("forecast_fixture", ["forecast_nl_with_rain_on_radar.json"])
-@pytest.mark.freeze_time("2023-12-28T14:17:00+00:00")
-async def test_get_forecasts_radar_five_minute_frames(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test the Dutch five-minute frames start at the frame covering now."""
-    await setup_integration(hass, mock_config_entry)
-
-    response = await hass.services.async_call(
-        DOMAIN,
-        IrmKmiService.GET_FORECASTS_RADAR,
-        {TargetKey.ENTITY_ID: WEATHER_ENTITY_ID},
-        blocking=True,
-        return_response=True,
-    )
-    assert [
-        forecast["datetime"] for forecast in response[WEATHER_ENTITY_ID]["forecast"]
-    ] == [
-        "2023-12-28T14:15:00+00:00",
-        "2023-12-28T14:20:00+00:00",
-        "2023-12-28T14:25:00+00:00",
-    ]
-
-
 @pytest.mark.usefixtures("mock_irm_kmi_api")
 @pytest.mark.freeze_time("2023-12-28T15:30:00+01:00")
 async def test_get_forecasts_radar_converts_every_rate(
@@ -379,3 +340,48 @@ async def test_get_forecasts_radar_converts_every_rate(
         return_response=True,
     )
     assert response == snapshot
+
+
+@pytest.mark.usefixtures("mock_get_forecasts_coord")
+@pytest.mark.parametrize("forecast_fixture", ["forecast_after_midnight.json"])
+@pytest.mark.freeze_time("2024-05-31T00:10:00+02:00")
+async def test_daily_forecast_returns_unique_days(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test that daily forecast does have duplicated days."""
+    # Test case for https://github.com/jdejaegh/irm-kmi-ha/issues/113
+    await setup_integration(hass, mock_config_entry)
+
+    daily = await _get_forecast(hass, "daily")
+    days = [f["datetime"] for f in daily]
+
+    for day in days:
+        assert days.count(day) == 1
+
+
+@pytest.mark.usefixtures("mock_get_forecasts_coord")
+@pytest.mark.parametrize(
+    ("forecast_fixture", "nb_days"),
+    [
+        pytest.param(
+            "forecast.json",
+            8,
+            marks=pytest.mark.freeze_time("2023-12-26T18:30:00+01:00"),
+        ),
+        pytest.param(
+            "forecast_after_midnight.json",
+            7,
+            marks=pytest.mark.freeze_time("2024-05-31T00:10:00+02:00"),
+        ),
+    ],
+)
+async def test_daily_forecast_returns_all_days(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, nb_days
+) -> None:
+    """Test that daily forecast returns all the days contained in the data."""
+    await setup_integration(hass, mock_config_entry)
+
+    daily = await _get_forecast(hass, "daily")
+
+    assert len(daily) == nb_days

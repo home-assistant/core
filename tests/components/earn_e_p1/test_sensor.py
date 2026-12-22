@@ -16,9 +16,9 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.earn_e_p1.coordinator import NO_DATA_TIMEOUT
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE
+from homeassistant.const import STATE_UNAVAILABLE, CommonServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -356,8 +356,8 @@ async def test_update_entity_keeps_fresh_sensor_available(
 
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: POWER_IMPORTED_ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: POWER_IMPORTED_ENTITY_ID},
         blocking=True,
     )
 
@@ -383,8 +383,8 @@ async def test_update_entity_keeps_silent_sensor_unavailable(
 
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: POWER_IMPORTED_ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: POWER_IMPORTED_ENTITY_ID},
         blocking=True,
     )
     assert hass.states.get(POWER_IMPORTED_ENTITY_ID).state == STATE_UNAVAILABLE

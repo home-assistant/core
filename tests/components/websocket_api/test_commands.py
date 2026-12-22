@@ -1,7 +1,8 @@
 """Tests for WebSocket API commands."""
 
 import asyncio
-from copy import deepcopy
+from collections.abc import Callable
+from copy import copy, deepcopy
 import io
 import logging
 import math
@@ -30,7 +31,10 @@ from pytest_homeassistant.typing import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant import loader
-from homeassistant.components.device_automation import toggle_entity
+from homeassistant.components.device_automation import (
+    InvalidDeviceAutomationConfig,
+    toggle_entity,
+)
 from homeassistant.components.group import DOMAIN as GROUP_DOMAIN
 from homeassistant.components.light import LightEntityFeature
 from homeassistant.components.logger import DOMAIN as LOGGER_DOMAIN
@@ -51,12 +55,15 @@ from homeassistant.components.websocket_api.commands import (
 )
 from homeassistant.components.websocket_api.const import FEATURE_COALESCE_MESSAGES, URL
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import (
-    CONF_EXTERNAL_URL,
-    SIGNAL_BOOTSTRAP_INTEGRATIONS,
-    EntityCategory,
+from homeassistant.const import CONF_EXTERNAL_URL, EntityCategory
+from homeassistant.core import (
+    Context,
+    HomeAssistant,
+    ServiceCall,
+    State,
+    SupportsResponse,
+    callback,
 )
-from homeassistant.core import Context, HomeAssistant, State, SupportsResponse, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import (
     area_registry as ar,
@@ -66,20 +73,18 @@ from homeassistant.helpers import (
     system_state,
     trace,
 )
-from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.bootstrap_progress import (
+    BootstrapIntegrationsProgress,
+    BootstrapPhase,
+    BootstrapProgress,
+    _async_set_bootstrap_progress_source,
+)
 from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_track_time_interval,
 )
 from homeassistant.loader import Integration, async_get_integration
-from homeassistant.setup import (
-    BootstrapIntegrationsProgress,
-    BootstrapPhase,
-    BootstrapProgress,
-    _async_set_bootstrap_progress_source,
-    async_set_domains_to_be_loaded,
-    async_setup_component,
-)
+from homeassistant.setup import async_set_domains_to_be_loaded, async_setup_component
 from homeassistant.util.json import json_loads
 from homeassistant.util.yaml.loader import JSON_TYPE, parse_yaml
 
@@ -878,6 +883,71 @@ async def test_call_service_error(
     assert msg["error"]["code"] == "unknown_error"
     assert msg["error"]["message"] == "value_error"
     assert "Traceback" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("call_data", "log_message"),
+    [
+        pytest.param(
+            {},
+            "Error during service call to domain_test.ha_error: device did not respond",
+            id="no_target",
+        ),
+        pytest.param(
+            {"service_data": {"brightness": 10}},
+            "Error during service call to domain_test.ha_error: device did not respond",
+            id="no_target_in_service_data",
+        ),
+        pytest.param(
+            {"target": {"entity_id": "light.kitchen"}},
+            "Error during service call to domain_test.ha_error with target "
+            "{'entity_id': ['light.kitchen']}: device did not respond",
+            id="target",
+        ),
+        pytest.param(
+            {"service_data": {"entity_id": "light.kitchen", "brightness": 10}},
+            "Error during service call to domain_test.ha_error with target "
+            "{'entity_id': 'light.kitchen'}: device did not respond",
+            id="target_in_service_data",
+        ),
+        pytest.param(
+            {
+                "target": {"area_id": "kitchen"},
+                "service_data": {"device_id": "abc123"},
+            },
+            "Error during service call to domain_test.ha_error with target "
+            "{'device_id': 'abc123', 'area_id': ['kitchen']}: device did not respond",
+            id="target_and_service_data",
+        ),
+    ],
+)
+async def test_call_service_error_logs_target(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    websocket_client: MockHAClientWebSocket,
+    call_data: dict[str, Any],
+    log_message: str,
+) -> None:
+    """Test the error log of a failed service call names the target."""
+
+    @callback
+    def ha_error_call(_: ServiceCall) -> None:
+        raise HomeAssistantError("device did not respond")
+
+    hass.services.async_register("domain_test", "ha_error", ha_error_call)
+
+    await websocket_client.send_json_auto_id(
+        {
+            "type": "call_service",
+            "domain": "domain_test",
+            "service": "ha_error",
+            **call_data,
+        }
+    )
+
+    msg = await websocket_client.receive_json()
+    assert msg["success"] is False
+    assert log_message in caplog.text
 
 
 async def test_subscribe_unsubscribe_events(
@@ -2813,12 +2883,12 @@ async def test_subscribe_trigger(
                 "message": "Invalid trigger 'nonexistent' specified at 'trigger[1]'",
             },
         ),
-        # Unknown device, raised as a HomeAssistantError by the platform validator
+        # Unknown device, raised as an InvalidDeviceAutomationConfig
         (
             {"platform": "device", "domain": "light", "device_id": "nonexistent"},
             {
-                "code": "home_assistant_error",
-                "message": "Unknown device 'nonexistent'",
+                "code": "invalid_format",
+                "message": "Unknown device 'nonexistent' at 'trigger[0]'",
             },
         ),
         # Empty device or domain of a device trigger, raised as probatio.Invalid
@@ -3053,8 +3123,7 @@ async def test_test_condition_template_error(
             {
                 "code": "invalid_format",
                 "message": (
-                    "at least one of ['before', 'after'] is required"
-                    " at 'condition.options'"
+                    "at least one of ['before', 'after'] is required at 'condition'"
                 ),
             },
         ),
@@ -3520,8 +3589,7 @@ async def test_subscribe_condition_error(
             {
                 "code": "invalid_format",
                 "message": (
-                    "at least one of ['before', 'after'] is required"
-                    " at 'condition.options'"
+                    "at least one of ['before', 'after'] is required at 'condition'"
                 ),
             },
         ),
@@ -3599,6 +3667,100 @@ async def test_subscribe_condition_config_error(
 
     # The expected error is not logged by the default websocket error handler
     assert "Error handling message" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("config", "error"),
+    [
+        (
+            {"condition": "state", "entity_id": "sensor.fixture_", "state": "on"},
+            "Entity sensor.fixture_ is neither a valid entity ID nor a valid UUID"
+            " at 'condition.entity_id'. Got 'sensor.fixture_'",
+        ),
+        (
+            {
+                "condition": "state",
+                "entity_id": "sensor.fixture",
+                "state": "on",
+                "password": "fixture-secret",
+            },
+            "not a valid option at 'condition.password'. Got '**REDACTED**'",
+        ),
+        (
+            "{{ states(",
+            "Expected a dictionary at 'condition'. Got '{{ states('",
+        ),
+    ],
+    ids=["incomplete_entity_id", "redacted_invalid_value", "incomplete_template"],
+)
+async def test_subscribe_condition_schema_error_logging(
+    websocket_client: MockHAClientWebSocket,
+    caplog: pytest.LogCaptureFixture,
+    config: dict[str, str] | str,
+    error: str,
+) -> None:
+    """Report invalid conditions with details while logging only at debug."""
+    logger = "homeassistant.components.websocket_api.commands"
+    caplog.set_level(logging.DEBUG, logger=logger)
+    await websocket_client.send_json_auto_id(
+        {"type": "subscribe_condition", "condition": config}
+    )
+    msg = await websocket_client.receive_json()
+    assert msg["type"] == const.TYPE_RESULT
+    assert not msg["success"]
+    assert msg["error"] == {"code": const.ERR_INVALID_FORMAT, "message": error}
+    assert [
+        record.levelno
+        for record in caplog.records
+        if record.name == logger
+        and record.getMessage() == f"Invalid condition subscription: {error}"
+    ] == [logging.DEBUG]
+    assert "Error handling message" not in caplog.text
+
+
+async def test_subscribe_condition_shorthand_template(
+    websocket_client: MockHAClientWebSocket,
+) -> None:
+    """Test subscribing to a shorthand template condition."""
+    await websocket_client.send_json_auto_id(
+        {"type": "subscribe_condition", "condition": "{{ true }}"}
+    )
+
+    msg = await websocket_client.receive_json()
+    assert msg["type"] == const.TYPE_RESULT
+    assert msg["success"]
+
+    msg = await websocket_client.receive_json()
+    assert msg["event"] == {"result": True}
+
+
+@pytest.mark.parametrize(
+    ("message", "error"),
+    [
+        pytest.param({}, "required key not provided", id="missing"),
+        pytest.param(
+            {"condition": 5}, "expected dict or str at 'condition'", id="invalid_type"
+        ),
+    ],
+)
+async def test_subscribe_condition_invalid_envelope(
+    websocket_client: MockHAClientWebSocket,
+    caplog: pytest.LogCaptureFixture,
+    message: dict[str, Any],
+    error: str,
+) -> None:
+    """A malformed envelope still uses the generic error handler."""
+    await websocket_client.send_json_auto_id({"type": "subscribe_condition", **message})
+    msg = await websocket_client.receive_json()
+    assert msg["type"] == const.TYPE_RESULT
+    assert not msg["success"]
+    assert msg["error"]["code"] == const.ERR_INVALID_FORMAT
+    assert error in msg["error"]["message"]
+    assert [
+        record.levelno
+        for record in caplog.records
+        if "Error handling message" in record.getMessage()
+    ] == [logging.ERROR]
 
 
 async def test_execute_script(
@@ -3836,10 +3998,13 @@ async def test_execute_script_with_dynamically_validated_action(
                 {"device_id": "nonexistent", "domain": "light"},
             ],
             {
-                "code": "home_assistant_error",
-                "message": "Unknown device 'nonexistent'",
+                "code": "invalid_format",
+                "message": (
+                    "Unknown device 'nonexistent' at 'sequence[1]'. "
+                    "Got {'device_id': 'nonexistent', 'domain': 'light'}"
+                ),
             },
-            id="homeassistant_error",
+            id="device_automation_error",
         ),
     ],
 )
@@ -3859,28 +4024,171 @@ async def test_execute_script_config_error(
     assert msg["error"] == expected_error
 
 
-async def test_subscribe_unsubscribe_bootstrap_integrations(
-    hass: HomeAssistant,
-    websocket_client: MockHAClientWebSocket,
-    hass_admin_user: MockUser,
-) -> None:
-    """Test subscribe/unsubscribe bootstrap_integrations."""
-    await websocket_client.send_json_auto_id(
-        {"type": "subscribe_bootstrap_integrations"}
-    )
+def _raise_copy(error: Exception) -> Callable[..., None]:
+    """Return a side effect which raises a new copy of error on each call."""
 
-    msg = await websocket_client.receive_json()
-    subscription = msg["id"]
+    def raise_copy(*args: Any) -> None:
+        raise copy(error)
+
+    return raise_copy
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_message"),
+    [
+        pytest.param(
+            InvalidDeviceAutomationConfig("Device has no such trigger"),
+            "Device has no such trigger",
+            id="untranslated",
+        ),
+        pytest.param(
+            InvalidDeviceAutomationConfig(
+                translation_domain="homeassistant",
+                translation_key="service_not_found",
+                translation_placeholders={"domain": "test", "service": "missing"},
+            ),
+            "Action test.missing not found",
+            id="translated",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("command", "validator", "expected_location"),
+    [
+        pytest.param(
+            {
+                "type": "subscribe_trigger",
+                "trigger": {
+                    "platform": "device",
+                    "domain": "light",
+                    "device_id": "abc",
+                },
+            },
+            "trigger",
+            " at 'trigger[0]'",
+            id="subscribe_trigger",
+        ),
+        pytest.param(
+            {
+                "type": "test_condition",
+                "condition": {
+                    "condition": "device",
+                    "domain": "light",
+                    "device_id": "abc",
+                },
+            },
+            "condition",
+            " at 'condition'",
+            id="test_condition",
+        ),
+        pytest.param(
+            {
+                "type": "subscribe_condition",
+                "condition": {
+                    "condition": "device",
+                    "domain": "light",
+                    "device_id": "abc",
+                },
+            },
+            "condition",
+            " at 'condition'",
+            id="subscribe_condition",
+        ),
+        pytest.param(
+            {
+                "type": "execute_script",
+                "sequence": [{"device_id": "abc", "domain": "light"}],
+            },
+            "action",
+            " at 'sequence[0]'. Got {'device_id': 'abc', 'domain': 'light'}",
+            id="execute_script",
+        ),
+    ],
+)
+async def test_device_automation_config_error(
+    websocket_client: MockHAClientWebSocket,
+    command: dict[str, Any],
+    validator: str,
+    expected_location: str,
+    error: InvalidDeviceAutomationConfig,
+    expected_message: str,
+) -> None:
+    """Test a device automation config error is reported as invalid format."""
+    with patch(
+        f"homeassistant.components.device_automation.{validator}"
+        ".async_validate_device_automation_config",
+        side_effect=_raise_copy(error),
+    ):
+        await websocket_client.send_json_auto_id(command)
+        msg = await websocket_client.receive_json()
+
+    assert msg["type"] == const.TYPE_RESULT
+    assert not msg["success"]
+    # An invalid format error carries no translation
+    assert msg["error"] == {
+        "code": "invalid_format",
+        "message": f"{expected_message}{expected_location}",
+    }
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_error"),
+    [
+        pytest.param(
+            InvalidDeviceAutomationConfig("Device has no such trigger"),
+            {
+                "message": "Device has no such trigger",
+                "path": [0],
+                "code": None,
+                "translation_key": None,
+                "translation_domain": None,
+                "translation_placeholders": {},
+            },
+            id="untranslated",
+        ),
+        pytest.param(
+            InvalidDeviceAutomationConfig(
+                path=["device_id"],
+                translation_domain="homeassistant",
+                translation_key="service_not_found",
+                translation_placeholders={"domain": "test", "service": "missing"},
+            ),
+            {
+                "message": "Action test.missing not found",
+                "path": [0, "device_id"],
+                "code": None,
+                "translation_key": "service_not_found",
+                "translation_domain": "homeassistant",
+                "translation_placeholders": {"domain": "test", "service": "missing"},
+            },
+            id="translated",
+        ),
+    ],
+)
+async def test_validate_config_device_automation_error(
+    websocket_client: MockHAClientWebSocket,
+    error: InvalidDeviceAutomationConfig,
+    expected_error: dict[str, Any],
+) -> None:
+    """Test a device automation config error keeps its translation and path."""
+    with patch(
+        "homeassistant.components.device_automation.trigger"
+        ".async_validate_device_automation_config",
+        side_effect=_raise_copy(error),
+    ):
+        await websocket_client.send_json_auto_id(
+            {
+                "type": "validate_config",
+                "triggers": [
+                    {"platform": "device", "domain": "light", "device_id": "abc"}
+                ],
+            }
+        )
+        msg = await websocket_client.receive_json()
+
     assert msg["type"] == const.TYPE_RESULT
     assert msg["success"]
-
-    message = {"august": 12.5, "isy994": 12.8}
-
-    async_dispatcher_send(hass, SIGNAL_BOOTSTRAP_INTEGRATIONS, message)
-    msg = await websocket_client.receive_json()
-    assert msg["id"] == subscription
-    assert msg["type"] == "event"
-    assert msg["event"] == message
+    assert msg["result"]["triggers"]["errors"] == [expected_error]
 
 
 async def test_subscribe_bootstrap_progress(
@@ -4016,7 +4324,7 @@ async def test_integration_setup_info(
     websocket_client: MockHAClientWebSocket,
     hass_admin_user: MockUser,
 ) -> None:
-    """Test subscribe/unsubscribe bootstrap_integrations."""
+    """Test integration setup info."""
     with patch(
         "homeassistant.components.websocket_api.commands.async_get_setup_timings",
         return_value={
@@ -4047,6 +4355,49 @@ async def test_integration_setup_info(
         (
             "conditions",
             [{"condition": "state", "entity_id": "hello.world", "state": "paulus"}],
+        ),
+        (
+            "conditions",
+            [
+                {
+                    "condition": "state",
+                    "options": {"entity_id": "hello.world", "state": "paulus"},
+                },
+                {
+                    "or": [
+                        {
+                            "condition": "numeric_state",
+                            "options": {"entity_id": "hello.world", "above": 5},
+                        },
+                        {
+                            "condition": "template",
+                            "enabled": "{{ true }}",
+                            "options": {"value_template": "{{ true }}"},
+                        },
+                        {"condition": "time", "options": {"after": "10:00"}},
+                        {"condition": "trigger", "options": {"id": "hello"}},
+                    ]
+                },
+            ],
+        ),
+        (
+            "actions",
+            [
+                {
+                    "if": [
+                        {
+                            "condition": "state",
+                            "options": {"entity_id": "hello.world", "state": "paulus"},
+                        }
+                    ],
+                    "then": [
+                        {
+                            "condition": "state",
+                            "options": {"entity_id": "hello.world", "state": "paulus"},
+                        }
+                    ],
+                }
+            ],
         ),
         ("actions", {"service": "domain_test.test_service"}),
         ("actions", [{"service": "domain_test.test_service"}]),
@@ -4101,6 +4452,10 @@ _VALID_ACTION = {"delay": 1}
         pytest.param(
             {"triggers": [{"platform": "state"}]},
             id="trigger_list_with_path",
+        ),
+        pytest.param(
+            {"triggers": [{"platform": "time_pattern", "hours": None}]},
+            id="time_pattern_wrong_value_type",
         ),
         pytest.param(
             {"triggers": {"triggers": [_VALID_TRIGGER, {"platform": "x"}]}},
@@ -4260,6 +4615,81 @@ _VALID_ACTION = {"delay": 1}
             },
             id="errors_in_two_keys",
         ),
+        pytest.param(
+            {
+                "triggers": [
+                    {
+                        "trigger": "state",
+                        "alias": "outer",
+                        "options": {
+                            "entity_id": "light.test",
+                            "alias": "inner",
+                            "id": "inner",
+                        },
+                    },
+                    {
+                        "triggers": [
+                            {
+                                "trigger": "state",
+                                "options": {"platform": "time", "at": "10:00:00"},
+                            }
+                        ]
+                    },
+                ],
+                "actions": [
+                    {
+                        "wait_for_trigger": [
+                            {
+                                "trigger": "time",
+                                "options": {"at": "10:00:00", "enabled": False},
+                            }
+                        ]
+                    }
+                ],
+            },
+            id="trigger_base_keys_in_options",
+        ),
+        pytest.param(
+            {
+                "triggers": [{"trigger": 5}, {"triggers": [{"trigger": 5}]}],
+                "actions": [{"wait_for_trigger": [{"trigger": 5}]}],
+            },
+            id="trigger_not_string",
+        ),
+        pytest.param(
+            {
+                "conditions": [
+                    {"condition": "state", "options": {"state": "on"}},
+                    {
+                        "and": [
+                            {
+                                "condition": "numeric_state",
+                                "options": {
+                                    "entity_id": "sensor.test",
+                                    "above": "invalid",
+                                },
+                            }
+                        ]
+                    },
+                    {
+                        "condition": "state",
+                        "options": {
+                            "entity_id": "7d18a157b7c00adbf2982ea7de0d0362",
+                            "state": "on",
+                        },
+                    },
+                ],
+                "actions": [
+                    {
+                        "if": [{"condition": "template", "options": {}}],
+                        "then": [
+                            {"condition": "time", "options": {"after": "invalid"}}
+                        ],
+                    }
+                ],
+            },
+            id="condition_options",
+        ),
     ],
 )
 async def test_validate_config_invalid(
@@ -4274,6 +4704,87 @@ async def test_validate_config_invalid(
     assert msg["type"] == const.TYPE_RESULT
     assert msg["success"]
     assert msg["result"] == snapshot
+
+
+@pytest.mark.parametrize(
+    ("key", "base_config"),
+    [
+        pytest.param("triggers", {"platform": "device"}, id="trigger"),
+        pytest.param("conditions", {"condition": "device"}, id="condition"),
+        pytest.param("actions", {}, id="action"),
+    ],
+)
+async def test_validate_config_device_automation_non_string_entity_id(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    websocket_client: MockHAClientWebSocket,
+    snapshot: SnapshotAssertion,
+    key: str,
+    base_config: dict[str, Any],
+) -> None:
+    """Test a device automation with a non-string entity ID is a validation error."""
+    config_entry = MockConfigEntry(domain="test")
+    config_entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "12:34:56:AB:CD:EF")},
+    )
+    config = base_config | {
+        "device_id": device.id,
+        "domain": "light",
+        "entity_id": 5,
+        "type": "turn_on",
+    }
+
+    await websocket_client.send_json_auto_id({"type": "validate_config", key: [config]})
+
+    msg = await websocket_client.receive_json()
+    assert msg["type"] == const.TYPE_RESULT
+    assert msg["success"]
+    assert msg["result"] == snapshot
+
+
+async def test_validate_config_validator_unexpected_error(
+    hass: HomeAssistant, websocket_client: MockHAClientWebSocket
+) -> None:
+    """Test a validator raising an unexpected exception gives a validation error."""
+    mock_integration(hass, MockModule("test"))
+    mock_platform(
+        hass,
+        "test.trigger",
+        Mock(
+            spec=["async_validate_trigger_config"],
+            async_validate_trigger_config=AsyncMock(side_effect=KeyError("subtype")),
+        ),
+    )
+
+    await websocket_client.send_json_auto_id(
+        {"type": "validate_config", "triggers": [{"trigger": "test"}]}
+    )
+
+    msg = await websocket_client.receive_json()
+    assert msg["type"] == const.TYPE_RESULT
+    assert msg["success"]
+    assert msg["result"] == {
+        "triggers": {
+            "valid": False,
+            "error": (
+                "Unexpected error during validation: KeyError('subtype') at '[0]'"
+            ),
+            "errors": [
+                {
+                    "message": (
+                        "Unexpected error during validation: KeyError('subtype')"
+                    ),
+                    "path": [0],
+                    "code": None,
+                    "translation_key": None,
+                    "translation_domain": None,
+                    "translation_placeholders": {},
+                }
+            ],
+        }
+    }
 
 
 async def test_message_coalescing(
@@ -5460,6 +5971,159 @@ async def test_get_triggers_conditions_for_target(
                 "switch.turned_on",
             ],
         )
+
+
+@patch("annotatedyaml.loader.load_yaml")
+@pytest.mark.parametrize("automation_component", ["trigger", "condition"])
+@pytest.mark.parametrize(
+    ("capability_attributes", "expected"),
+    [
+        pytest.param({}, ["component1.match_all"], id="no_capabilities"),
+        pytest.param(
+            {"event_types": None}, ["component1.match_all"], id="capability_is_none"
+        ),
+        pytest.param(
+            {"event_types": ["other"]}, ["component1.match_all"], id="other_value"
+        ),
+        pytest.param(
+            {"event_types": ["press_start"]},
+            ["component1.any_value", "component1.match_all"],
+            id="one_of_any",
+        ),
+        pytest.param(
+            {"event_types": ["long_press_start"]},
+            ["component1.match_all"],
+            id="one_of_all",
+        ),
+        pytest.param(
+            {"event_types": ["long_press_start", "long_press_end", "other"]},
+            ["component1.all_values", "component1.match_all"],
+            id="all_of_all",
+        ),
+        pytest.param(
+            {"mode": "auto"},
+            ["component1.match_all", "component1.scalar_value"],
+            id="scalar",
+        ),
+        pytest.param({"mode": "other"}, ["component1.match_all"], id="other_scalar"),
+        pytest.param(
+            {"mode": {"auto": "Auto"}},
+            ["component1.match_all"],
+            id="unhashable_scalar",
+        ),
+        pytest.param(
+            {"event_types": ["single_press", {"press_start": "Press start"}]},
+            ["component1.any_value", "component1.match_all"],
+            id="unhashable_in_list",
+        ),
+        pytest.param(
+            {"event_types": ["single_press"], "mode": "auto"},
+            [
+                "component1.any_value",
+                "component1.match_all",
+                "component1.multiple_capabilities",
+                "component1.scalar_value",
+            ],
+            id="multiple_capabilities",
+        ),
+    ],
+)
+async def test_get_triggers_conditions_for_target_capabilities(
+    mock_load_yaml: Mock,
+    hass: HomeAssistant,
+    websocket_client: MockHAClientWebSocket,
+    automation_component: str,
+    capability_attributes: dict[str, Any],
+    expected: list[str],
+) -> None:
+    """Test get triggers/conditions for target with a capabilities filter."""
+    mock_platform(
+        hass,
+        f"component1.{automation_component}",
+        Mock(
+            **{
+                f"async_get_{automation_component}s": AsyncMock(
+                    return_value={
+                        "match_all": Mock,
+                        "any_value": Mock,
+                        "all_values": Mock,
+                        "scalar_value": Mock,
+                        "multiple_capabilities": Mock,
+                    }
+                )
+            }
+        ),
+    )
+
+    descriptions = """
+        match_all:
+          target:
+            entity:
+              domain: event
+        any_value:
+          target:
+            entity:
+              domain: event
+              capabilities:
+                event_types:
+                  - single_press
+                  - press_start
+        all_values:
+          target:
+            entity:
+              domain: event
+              capabilities:
+                event_types: # both required values
+                  - - long_press_start
+                    - long_press_end
+        scalar_value:
+          target:
+            entity:
+              domain: event
+              capabilities:
+                mode:
+                  - auto
+                  - manual
+        multiple_capabilities:
+          target:
+            entity:
+              domain: event
+              capabilities: # both required capabilities
+                event_types:
+                  - single_press
+                mode:
+                  - auto
+    """
+
+    def _load_yaml(fname: str, secrets: Any = None) -> JSON_TYPE:
+        with io.StringIO(descriptions) as file:
+            return parse_yaml(file)
+
+    mock_load_yaml.side_effect = _load_yaml
+
+    event_platform = MockEntityPlatform(hass, domain="event", platform_name="test")
+    await event_platform.async_add_entities(
+        [
+            MockEntity(
+                entity_id="event.test", capability_attributes=capability_attributes
+            )
+        ]
+    )
+
+    with patch.object(Integration, f"has_{automation_component}s", return_value=True):
+        assert await async_setup_component(hass, "component1", {})
+        await hass.async_block_till_done()
+
+        await websocket_client.send_json_auto_id(
+            {
+                "type": f"get_{automation_component}s_for_target",
+                "target": {"entity_id": ["event.test"]},
+            }
+        )
+        msg = await websocket_client.receive_json()
+
+    assert msg["success"]
+    assert sorted(msg["result"]) == expected
 
 
 @pytest.mark.usefixtures("target_entities")

@@ -136,6 +136,11 @@ def _entity(hass: HomeAssistant, entity_id: str = ENTITY_ID):
     return hass.data[DATA_COMPONENT].get_entity(entity_id)
 
 
+def _view(stream: Stream) -> None:
+    """Add a viewer who stays active however far the test moves the clock."""
+    stream.add_provider("hls").idle_timer.clear()
+
+
 async def _watch(
     hass: HomeAssistant, *, viewer: bool = True, preload: bool = False
 ) -> Stream:
@@ -143,7 +148,7 @@ async def _watch(
     assert await async_setup_component(hass, "stream", {})
     stream = await _entity(hass).async_create_stream()
     if viewer:
-        stream.add_provider("hls")
+        _view(stream)
     stream.dynamic_stream_settings.preload_stream = preload
     return stream
 
@@ -262,7 +267,7 @@ async def test_viewer_in_the_last_minutes_gets_a_renewed_session(
     await _fire(hass, freezer)
     mock_live.open.assert_awaited_once()
 
-    stream.add_provider("hls")
+    _view(stream)
     await _fire(hass, freezer, EXPIRY)
 
     assert mock_live.open.await_count == 2

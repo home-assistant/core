@@ -13,6 +13,7 @@ from aioamazondevices.exceptions import (
     CannotConnect,
     CannotRetrieveData,
     CannotSetFeature,
+    InvalidInputError,
     NoOnlineDevicesError,
 )
 from aioamazondevices.structures import (
@@ -36,6 +37,7 @@ from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryNotReady,
     HomeAssistantError,
+    ServiceValidationError,
 )
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.debounce import Debouncer
@@ -78,6 +80,11 @@ async def alexa_api_call(
             translation_domain=DOMAIN,
             translation_key="cannot_retrieve_data_with_error",
             translation_placeholders={"error": repr(err)},
+        ) from err
+    except InvalidInputError as err:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="invalid_user_input",
         ) from err
     except CannotSetFeature as err:
         raise HomeAssistantError(
@@ -389,9 +396,15 @@ class AmazonDevicesCoordinator(DataUpdateCoordinator[dict[str, AmazonDevice]]):
                     # List was newly created after initial sync
                     self._todo_list_items[list_event.list_id] = {}
 
-                self._todo_list_items[list_event.list_id][list_event.item_id] = (
-                    list_event.items
-                )
+                list_items = self._todo_list_items[list_event.list_id]
+                if list_event.item_id in list_items:
+                    list_items[list_event.item_id] = list_event.items
+                else:
+                    # Amazon lists the newest items first
+                    self._todo_list_items[list_event.list_id] = {
+                        list_event.item_id: list_event.items,
+                        **list_items,
+                    }
 
         self.async_update_listeners()
 
@@ -460,10 +473,6 @@ class AmazonDevicesCoordinator(DataUpdateCoordinator[dict[str, AmazonDevice]]):
         """Handle pushed dnd events."""
         self._dnd_states = dict(dnd_states)
         self.async_update_listeners()
-
-    def set_dnd_state(self, serial_num: str, state: bool) -> None:
-        """Set the local DND state; caller writes its own state, so listeners aren't notified."""
-        self._dnd_states[serial_num] = state
 
     @property
     def dnd_states(self) -> Mapping[str, bool]:
