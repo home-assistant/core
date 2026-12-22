@@ -18,6 +18,7 @@ from aiotruenas import (
     TrueNASError,
     TrueNASHostUnknownError,
     TrueNASSystem,
+    TrueNASTemporaryDnsError,
     TrueNASTimeoutError,
 )
 
@@ -44,6 +45,7 @@ UNREACHABLE_ERRORS = (
     TrueNASConnectionClosedError,
     TrueNASConnectionRefusedError,
     TrueNASHostUnknownError,
+    TrueNASTemporaryDnsError,
     TrueNASTimeoutError,
 )
 

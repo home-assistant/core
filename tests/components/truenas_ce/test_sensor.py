@@ -11,6 +11,7 @@ from aiotruenas import (
     TrueNASConnectionClosedError,
     TrueNASConnectionRefusedError,
     TrueNASHostUnknownError,
+    TrueNASTemporaryDnsError,
 )
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -204,6 +205,7 @@ async def test_cpu_temperature_added_later(
         (TrueNASCallTimeoutError("timed out"), UpdateFailedUnreachable),
         (TrueNASConnectionRefusedError("refused"), UpdateFailedUnreachable),
         (TrueNASHostUnknownError("unknown host"), UpdateFailedUnreachable),
+        (TrueNASTemporaryDnsError("dns temporarily failing"), UpdateFailedUnreachable),
         (
             TrueNASConnectionClosedError("closed", phase="call"),
             UpdateFailedUnreachable,
