@@ -318,6 +318,39 @@ async def test_reconfigure(hass: HomeAssistant) -> None:
     mock_reset.assert_called_once()
 
 
+async def test_reconfigure_port_only(hass: HomeAssistant) -> None:
+    """Test changing only the port connects to the gateway again."""
+    entry = MockConfigEntry(
+        domain=dynalite.DOMAIN, data={CONF_HOST: "1.2.3.4", CONF_PORT: 12345}
+    )
+    await _setup_entry(hass, entry)
+    bridge = entry.runtime_data
+
+    result = await entry.start_reconfigure_flow(hass)
+    with (
+        _gateway(),
+        patch(
+            "homeassistant.components.dynalite.bridge.DynaliteDevices.async_setup",
+            return_value=True,
+        ) as mock_setup,
+        patch(
+            "homeassistant.components.dynalite.bridge.DynaliteDevices.async_reset"
+        ) as mock_reset,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "1.2.3.4", CONF_PORT: 4321}
+        )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data == {CONF_HOST: "1.2.3.4", CONF_PORT: 4321}
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.runtime_data is not bridge
+    assert entry.runtime_data.port == 4321
+    mock_setup.assert_called_once()
+    mock_reset.assert_called_once()
+
+
 async def test_reconfigure_keeps_custom_title(hass: HomeAssistant) -> None:
     """Test a title the user changed is not replaced by the new host."""
     entry = MockConfigEntry(
