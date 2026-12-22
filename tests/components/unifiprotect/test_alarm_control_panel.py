@@ -109,13 +109,13 @@ def _nvr_frame(ufp: MockUFPFixture, nvr: NVR) -> None:
     ufp.devices_ws_subscription(msg)
 
 
-async def test_alarm_panel_created_with_public_bootstrap(
+async def test_alarm_panel_created(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     ufp: MockUFPFixture,
     nvr: NVR,
 ) -> None:
-    """Alarm panel entity IS created when has_public_bootstrap is True."""
+    """The alarm panel is created when the NVR reports an arm mode."""
     arm_mode = _make_arm_mode(NvrArmModeStatus.DISABLED)
     pb = _make_public_bootstrap(arm_mode)
     ufp.api.has_public_bootstrap = True

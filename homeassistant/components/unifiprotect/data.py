@@ -391,10 +391,8 @@ class ProtectData:
         platform. Dedup happens here so platforms can add without their own
         duplicate checks.
         """
-        api = self.api
         if (
-            not api.has_public_bootstrap
-            or not self._async_uses_public_add(device)
+            not self._async_uses_public_add(device)
             or device.mac in self._known_public_macs
         ):
             return
@@ -437,7 +435,6 @@ class ProtectData:
             self._async_signal_public_update(new_obj.mac, new_obj)
             if (
                 isinstance(new_obj, Relay)
-                and self.api.has_public_bootstrap
                 and new_obj.id in self.api.public_bootstrap.relays
             ):
                 async_dispatcher_send(self._hass, self.relay_signal, new_obj)
@@ -455,8 +452,6 @@ class ProtectData:
     @callback
     def _async_offer_chimes(self) -> None:
         """Offer every public chime so its missing ring volumes are added."""
-        if not self.api.has_public_bootstrap:
-            return
         for chime in list(self.api.public_bootstrap.chimes.values()):
             async_dispatcher_send(self._hass, self.chime_signal, chime)
 
@@ -602,6 +597,7 @@ class ProtectData:
     @callback
     def _async_process_public_updates(self) -> None:
         """Re-signal public-API entities after a public websocket state change."""
+        # The websocket can connect before the first public fetch completes.
         if not self.api.has_public_bootstrap:
             return
         self._async_signal_nvr_update()
