@@ -83,10 +83,8 @@ class LiteLLMTTSEntity(LiteLLMEntity, TextToSpeechEntity):
         self._backend_format, self._extension = _resolve_format(
             subentry.data.get(CONF_TTS_PREFERRED_FORMAT, DEFAULT_TTS_FORMAT)
         )
-        # Keep the synthesis format out of default_options so override media
-        # stays on the TTS manager passthrough path.
-        # The TTS cache key holds the options, so a new model or format must
-        # change them.
+        # Key the cache by backend format without setting a default output
+        # format, so Assist override sounds can still pass through unchanged.
         self._attr_default_options = {
             CONF_MODEL: self.model,
             TextToSpeechCommonOption.VOICE: subentry.data[CONF_TTS_VOICE],

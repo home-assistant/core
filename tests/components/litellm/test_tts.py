@@ -272,6 +272,20 @@ async def test_tts_default_options(hass: HomeAssistant) -> None:
     assert TextToSpeechCommonOption.PREFERRED_FORMAT not in entity.default_options
 
 
+@pytest.mark.usefixtures("mock_openai_client")
+async def test_tts_override_media_passthrough(
+    hass: HomeAssistant,
+    tmp_path: Path,
+) -> None:
+    """Test Assist override media keeps the passthrough path."""
+    await _setup_tts_entry(hass, {CONF_TTS_PREFERRED_FORMAT: "wav"})
+    stream = tts.async_create_stream(hass, ENTITY_ID)
+    override_path = tmp_path / "acknowledge.mp3"
+    stream.async_override_result(override_path)
+
+    assert stream.async_get_media_path() == override_path
+
+
 async def test_tts_profile_format_used_for_backend(
     hass: HomeAssistant,
     mock_openai_client: AsyncMock,
