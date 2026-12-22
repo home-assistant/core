@@ -1124,6 +1124,42 @@ async def test_announce_timeout(
 
 
 @pytest.mark.usefixtures("socket_enabled")
+async def test_announce_cancelled(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    satellite: VoipAssistSatellite,
+) -> None:
+    """Test cancelling an announcement cancels the SIP call and cleans up."""
+    mock_tts_result_stream = MockResultStream(hass, "wav", _empty_wav())
+    announcement = assist_satellite.AssistSatelliteAnnouncement(
+        message="test announcement",
+        media_id=_MEDIA_ID,
+        tts_token=mock_tts_result_stream.token,
+        original_media_id=_MEDIA_ID,
+        media_id_source="tts",
+    )
+
+    call_info = Mock()
+    mock_protocol: AsyncMock = config_entry.runtime_data.domain_data.protocol
+    mock_protocol.outgoing_call = Mock(return_value=call_info)
+    mock_protocol.cancel_call = Mock()
+
+    announce_task = hass.async_create_background_task(
+        satellite.async_announce(announcement), "voip_announce"
+    )
+    await asyncio.sleep(0)
+    mock_protocol.outgoing_call.assert_called_once()
+
+    announce_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await announce_task
+
+    mock_protocol.cancel_call.assert_called_once_with(call_info)
+    assert satellite._check_announcement_pickup_task is None
+    assert satellite._announcement is None
+
+
+@pytest.mark.usefixtures("socket_enabled")
 async def test_announce_disconnect(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,

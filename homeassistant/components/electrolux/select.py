@@ -765,6 +765,7 @@ class ElectroluxBaseSelect[T: ApplianceData, **P](
 
         already_seen_options = set()
         read_only_options = set()
+        self._logged_unmapped_options: set[str] = set()
 
         for electrolux_option in supported_electrolux_options:
             ha_option = description.electrolux_ha_map.get(electrolux_option)
@@ -774,11 +775,7 @@ class ElectroluxBaseSelect[T: ApplianceData, **P](
                 already_seen_options.add(ha_option)
                 electrolux_to_ha_map[electrolux_option] = ha_option
             else:
-                _LOGGER.warning(
-                    "Unmapped Electrolux option found for %s: %s",
-                    self.entity_description.key,
-                    electrolux_option,
-                )
+                self._log_unmapped_option(electrolux_option)
 
         self._electrolux_to_ha_map = electrolux_to_ha_map
         self._ha_to_electrolux_map = {
@@ -810,12 +807,19 @@ class ElectroluxBaseSelect[T: ApplianceData, **P](
             return None
         ha_option = self._electrolux_to_ha_map.get(electrolux_option)
         if ha_option is None:
-            _LOGGER.warning(
-                "Unmapped Electrolux option found for %s: %s",
-                self.entity_description.key,
-                electrolux_option,
-            )
+            self._log_unmapped_option(electrolux_option)
         return ha_option
+
+    def _log_unmapped_option(self, electrolux_option: str) -> None:
+        """Log an unmapped Electrolux option once per entity."""
+        if electrolux_option in self._logged_unmapped_options:
+            return
+        self._logged_unmapped_options.add(electrolux_option)
+        _LOGGER.warning(
+            "Unmapped Electrolux option found for %s: %s",
+            self.entity_description.key,
+            electrolux_option,
+        )
 
     @abstractmethod
     def _get_supported_electrolux_options(self) -> list[str]:
