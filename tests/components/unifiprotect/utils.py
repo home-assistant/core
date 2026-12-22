@@ -993,7 +993,7 @@ async def adopt_devices(
 ):
     """Emit WS to re-adopt give Protect devices.
 
-    A console lists an adopted device in its public API as well, unless
+    A console announces an adopted device over its public API as well, unless
     ``known_publicly`` is false because that is still to come.
     """
 
@@ -1008,7 +1008,11 @@ async def adopt_devices(
         # Add to id_lookup so get_device_from_id works
         add_device_ref(ufp.api.bootstrap, ufp_device)
         if known_publicly:
-            add_public_device(ufp, ufp_device)
+            ufp.devices_ws_subscription(
+                public_device_ws_message(
+                    add_public_device(ufp, ufp_device), action=WSAction.ADD
+                )
+            )
 
         mock_msg = Mock()
         mock_msg.changed_data = {}

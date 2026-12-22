@@ -80,9 +80,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: UFPConfigEntry) -> None:
     if hasattr(entry, "runtime_data"):
         data_service = entry.runtime_data
         data_service.api = protect
-        # The retained object may carry the previous attempt's add-dedup
-        # baseline, taken against another snapshot or another mode.
-        data_service.async_reset_known_devices()
     else:
         data_service = ProtectData(hass, protect, SCAN_INTERVAL, entry)
         entry.runtime_data = data_service
@@ -215,7 +212,7 @@ async def _async_setup_public_only_entry(
     data_service.async_setup()
 
     try:
-        await data_service.async_update_public()
+        await data_service.api.update_public()
     except NotAuthorized as err:
         await data_service.async_stop()
         _raise_buffered_public_auth_error(data_service, err)
@@ -260,6 +257,7 @@ async def _async_setup_public_only_entry(
     )
     data_service.nvr_device_id = nvr_device.id
 
+    data_service.async_set_known_devices()
     await hass.config_entries.async_forward_entry_setups(entry, PUBLIC_ONLY_PLATFORMS)
     public_bootstrap = protect.public_bootstrap
     async_remove_sense_setting_mirrors(
@@ -292,7 +290,7 @@ async def _async_setup_entry(
     # streams depend on it, so a failed prime retries instead of building
     # streamless cameras.
     try:
-        await data_service.async_update_public()
+        await data_service.api.update_public()
     except NotAuthorized as err:
         # A public 401 means a bad/revoked API key (independent of the private
         # session); route to reauth instead of retrying forever.
@@ -333,6 +331,7 @@ async def _async_setup_entry(
     )
     data_service.nvr_device_id = nvr_device.id
 
+    data_service.async_set_known_devices()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # The replacement entities only exist once platforms are set
     # up, so these migrations run here rather than with the others above.

@@ -1105,25 +1105,24 @@ async def test_public_only_manual_refresh_revoked_key_triggers_reauth(
     assert _reauth_flow_started(hass)
 
 
-async def test_public_only_setup_retakes_add_baseline(
+async def test_public_only_setup_forgets_earlier_attempt(
     hass: HomeAssistant,
     light: Light,
     ufp_public_only: MockUFPFixture,
     setup_public_only: Callable[[], Coroutine[Any, Any, None]],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A ProtectData kept from an earlier attempt retakes the add baseline.
+    """A ProtectData kept from an earlier attempt takes over the current devices.
 
     HA only drops ``runtime_data`` after a successful unload, so an entry that
-    never loaded keeps its ProtectData. Its baseline does not have the light that
-    was adopted since, and reusing it would re-offer the enumerated light on its
-    next add frame.
+    never loaded keeps its ProtectData. It does not know the light that was adopted
+    since, and would offer the enumerated light again on its next add frame.
     """
     api = ufp_public_only.api
 
-    # The object the earlier attempt leaves behind: baseline taken, no macs.
+    # The object the earlier attempt leaves behind, without the light.
     stale = ProtectData(hass, api, SCAN_INTERVAL, ufp_public_only.entry)
-    await stale.async_update_public()
+    stale.async_set_known_devices()
     ufp_public_only.entry.runtime_data = stale
     api.public_bootstrap.lights = {light.id: make_public_light(light)}
 

@@ -48,6 +48,9 @@ DEVICES_FOR_SUBSCRIBE = DEVICES_WITH_ENTITIES | {ModelType.EVENT}
 # the public API devices WebSocket.
 DEVICES_WS_SUBSCRIBED_MODELS: set[ModelType] = set()
 
+# Seconds an adopted device waits for the public API before it is set up without.
+PUBLIC_DEVICE_TIMEOUT = 30
+
 MIN_REQUIRED_PROTECT_V = Version("7.2.105")
 OUTDATED_LOG_MESSAGE = (
     "You are running v%s of UniFi Protect. Minimum required version is v%s. Please"

@@ -38,7 +38,7 @@ from homeassistant.helpers.dispatcher import (
     async_dispatcher_connect,
     async_dispatcher_send,
 )
-from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
 
 from .const import (
     AUTH_RETRIES,
@@ -54,6 +54,7 @@ from .const import (
     DISPATCH_PUBLIC_ADD,
     DISPATCH_RELAYS,
     DOMAIN,
+    PUBLIC_DEVICE_TIMEOUT,
 )
 from .utils import async_get_devices_by_type
 
@@ -155,7 +156,10 @@ class ProtectData:
         self._pending_camera_ids: set[str] = set()
         # Devices the platforms already have, by mac.
         self._known_macs: set[str] = set()
-        self._baseline_taken = False
+        # Devices the public API announced, and adopted devices that wait for
+        # this, by id.
+        self._public_ids: set[str] = set()
+        self._waiting_ids: set[str] = set()
         self._unsubs: list[CALLBACK_TYPE] = []
         self._auth_failures = 0
         self.auth_retries = 0
@@ -344,38 +348,28 @@ class ProtectData:
         """
         self._unsubs.append(self.api.subscribe_events(self._async_process_public_event))
 
-    async def async_update_public(self) -> None:
-        """Refresh the public bootstrap through the library.
+    @callback
+    def async_set_known_devices(self) -> None:
+        """Remember the devices that the platforms enumerate at setup.
 
-        The first successful refresh fixes the baseline of known devices: the
-        platforms enumerate them at setup, so only devices appearing later are
-        offered to them.
+        Only devices appearing later are offered to the platforms.
         """
-        await self.api.update_public()
-        if self._baseline_taken:
-            return
-        self._baseline_taken = True
-        self._known_macs.update(
-            device.mac
+        public_devices = [
+            device
             for device in self.api.public_bootstrap.all_devices()
             if isinstance(device, PublicDeviceModel)
-            and self._async_uses_public_add(device)
-        )
+        ]
+        self._waiting_ids = set()
+        self._public_ids = {device.id for device in public_devices}
+        self._known_macs = {
+            device.mac
+            for device in public_devices
+            if self._async_uses_public_add(device)
+        }
         if not self.api.is_public_only:
             self._known_macs.update(
                 device.mac for device in self.get_by_types(DEVICES_THAT_ADOPT)
             )
-
-    @callback
-    def async_reset_known_devices(self) -> None:
-        """Drop the baseline of known devices so the next refresh retakes it.
-
-        The baseline belongs to one setup generation, but this object outlives
-        a setup that never loaded (HA only drops ``runtime_data`` after a
-        successful unload), including one whose mode changed in between.
-        """
-        self._baseline_taken = False
-        self._known_macs.clear()
 
     @callback
     def async_forget_devices(self, macs: Iterable[str]) -> None:
@@ -399,9 +393,9 @@ class ProtectData:
         platform. Dedup happens here so platforms can add without their own
         duplicate checks.
         """
+        self._public_ids.add(device.id)
         if not self._async_uses_public_add(device):
-            if private := self.api.bootstrap.get_device_from_id(device.id):
-                self._async_offer_adopted_device(private)
+            self._async_offer_waiting_device(device.id)
             return
         if device.mac in self._known_macs:
             return
@@ -409,22 +403,45 @@ class ProtectData:
         async_dispatcher_send(self._hass, self.public_add_signal, device)
 
     @callback
-    def _async_offer_adopted_device(
-        self, device: ProtectAdoptableDeviceModel, *, wait_for_public: bool = True
+    def _async_announce_adopted_device(
+        self, device: ProtectAdoptableDeviceModel
     ) -> None:
-        """Offer an adopted device to the platforms, once per mac.
+        """Offer an adopted device once the public API announced it as well.
 
-        Both APIs learn of a device on their own and in any order, so whichever
-        comes second offers it. Without the public object, a sensor would get
-        entities for capabilities it does not have.
+        Most entities read the public object. The library announces a sensor
+        only when its capabilities are complete, so a cached object is not
+        enough.
         """
-        if device.mac in self._known_macs or not device.is_adopted_by_us:
-            return
         if (
-            wait_for_public
-            and device.model in DEVICES_THAT_ADOPT
-            and self.async_get_public_device(device) is None
+            device.model not in DEVICES_THAT_ADOPT
+            or not device.is_adopted_by_us
+            or device.mac in self._known_macs
+            or device.id in self._waiting_ids
         ):
+            return
+        self._waiting_ids.add(device.id)
+        if device.id in self._public_ids:
+            self._async_offer_waiting_device(device.id)
+            return
+        # The public websocket can be down, or the API key lack a permission.
+        self._unsubs.append(
+            async_call_later(
+                self._hass,
+                PUBLIC_DEVICE_TIMEOUT,
+                partial(self._async_offer_waiting_device, device.id),
+            )
+        )
+
+    @callback
+    def _async_offer_waiting_device(
+        self, device_id: str, _now: datetime | None = None
+    ) -> None:
+        """Offer an adopted device to the platforms, once per mac."""
+        if device_id not in self._waiting_ids:
+            return
+        self._waiting_ids.remove(device_id)
+        device = self.api.bootstrap.get_device_from_id(device_id)
+        if device is None or not device.is_adopted_by_us:
             return
         self._known_macs.add(device.mac)
         _LOGGER.debug("Device adopted: %s", device.id)
@@ -457,6 +474,8 @@ class ProtectData:
         if new_obj is None:
             old_obj = message.old_obj
             if isinstance(old_obj, PublicDeviceModel):
+                if message.action is WSAction.REMOVE:
+                    self._public_ids.discard(old_obj.id)
                 self._async_signal_public_update(old_obj.mac, None)
             return
         if new_obj.model is ModelType.NVR:
@@ -680,7 +699,7 @@ class ProtectData:
             # The private ``update()`` cannot run without a session; refresh
             # the public snapshot and re-render its subscribers instead.
             try:
-                await self.async_update_public()
+                await self.api.update_public()
             except NotAuthorized:
                 # Buffer transient 401s like the private path; a persistently
                 # revoked API key cannot self-recover and needs reauth.
@@ -716,12 +735,9 @@ class ProtectData:
             self._async_update_change(False, exception=ex)
         else:
             self._async_update_change(True, force_update=True)
-            # The refresh sends no message for a device it found. While the public
-            # websocket is down, the public object is still to come.
+            # The refresh sends no message for a device it found.
             for device in list(self.get_by_types(DEVICES_THAT_ADOPT)):
-                self._async_offer_adopted_device(
-                    device, wait_for_public=not self.last_public_update_success
-                )
+                self._async_announce_adopted_device(device)
 
     @callback
     def async_add_pending_camera_id(self, camera_id: str) -> None:
@@ -737,12 +753,13 @@ class ProtectData:
     def _async_add_device(self, device: ProtectAdoptableDeviceModel) -> None:
         if not device.is_adopted_by_us:
             _LOGGER.debug("New device detected: %s", device.id)
+            self._known_macs.discard(device.mac)
             async_dispatcher_send(self._hass, self.add_signal, device)
         elif device.mac in self._known_macs:
             # A console restart announces the known devices again.
             self._async_signal_device_update(device)
         else:
-            self._async_offer_adopted_device(device)
+            self._async_announce_adopted_device(device)
 
     async def _async_adopt_ptz_camera(self, camera: Camera) -> None:
         """Load PTZ patrol data and dispatch adopt signal for a PTZ camera."""
