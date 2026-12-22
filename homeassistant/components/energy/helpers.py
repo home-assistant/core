@@ -8,15 +8,15 @@ from homeassistant.helpers import entity_registry as er
 from .const import BATTERY_DIRECTIONS
 
 if TYPE_CHECKING:
-    from .data import PowerConfig
+    from .data import RateConfig
 
 
-def _direction_sensors(config: PowerConfig) -> list[str | None]:
+def _direction_sensors(config: RateConfig) -> list[str | None]:
     """Return the battery direction power sensors in a fixed order."""
     return [config.get(power_key) for _, power_key in BATTERY_DIRECTIONS]
 
 
-def power_transform_sensors(config: PowerConfig) -> list[str]:
+def power_transform_sensors(config: RateConfig) -> list[str]:
     """Return the source sensors of a power transform config, if complete."""
     if "stat_rate_inverted" in config:
         return [config["stat_rate_inverted"]]
@@ -25,7 +25,7 @@ def power_transform_sensors(config: PowerConfig) -> list[str]:
     return [sensor for sensor in _direction_sensors(config) if sensor]
 
 
-def generate_power_sensor_unique_id(source_type: str, config: PowerConfig) -> str:
+def generate_power_sensor_unique_id(source_type: str, config: RateConfig) -> str:
     """Generate a unique ID for a power transform sensor."""
     if "stat_rate_inverted" in config:
         sensor_id = config["stat_rate_inverted"].replace(".", "_")
@@ -50,7 +50,7 @@ def _sensor_object_id(sensor: str) -> str:
     return sensor.lower().removeprefix("sensor.").replace(".", "_")
 
 
-def generate_power_sensor_entity_id(source_type: str, config: PowerConfig) -> str:
+def generate_power_sensor_entity_id(source_type: str, config: RateConfig) -> str:
     """Generate an entity ID for a power transform sensor."""
     if "stat_rate_inverted" in config:
         # Use source sensor name with _inverted suffix
@@ -70,11 +70,11 @@ def generate_power_sensor_entity_id(source_type: str, config: PowerConfig) -> st
 
 
 def cost_sensor_unique_id(
-    hass: HomeAssistant, stat_energy: str, source_type: str, suffix: str = "cost"
+    hass: HomeAssistant, stat_energy: str, id_prefix: str, suffix: str = "cost"
 ) -> str:
     """Return the unique ID of the cost sensor generated for an energy statistic."""
     if registry_entry := er.async_get(hass).async_get(stat_energy):
         prefix = registry_entry.id
     else:
         prefix = stat_energy
-    return f"{prefix}_{source_type}_{suffix}"
+    return f"{prefix}_{id_prefix}_{suffix}"

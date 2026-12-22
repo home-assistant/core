@@ -1,6 +1,8 @@
 """Tests for the Google Generative AI Conversation integration conversation platform."""
 
 import datetime as dt
+import logging
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 from freezegun import freeze_time
@@ -1215,6 +1217,27 @@ async def test_generation_sampling_request(
         ("gemini-3.10-flash", "low", ThinkingLevel.LOW),
         ("gemini-4-flash", "high", ThinkingLevel.HIGH),
         ("gemini-4-pro", "minimal", None),
+        ("gemini-helium", "minimal", ThinkingLevel.MINIMAL),
+        ("gemini-helium", "low", ThinkingLevel.LOW),
+        ("gemini-helium", "medium", ThinkingLevel.MEDIUM),
+        ("gemini-helium", "high", ThinkingLevel.HIGH),
+        ("gemini-helium", "auto", None),
+        ("gemini-4-helium", "minimal", ThinkingLevel.MINIMAL),
+        ("gemini-4-helium", "low", ThinkingLevel.LOW),
+        ("gemini-4.5-helium", "minimal", ThinkingLevel.MINIMAL),
+        ("gemini-helium-pro", "minimal", None),
+        ("gemini-4-hydrogen", "minimal", None),
+        ("gemini-4-hydrogen", "low", ThinkingLevel.LOW),
+        ("gemini-4-neon", "minimal", None),
+        ("gemini-4-neon", "medium", ThinkingLevel.MEDIUM),
+        ("gemini-4.5-neon", "minimal", None),
+        ("gemini-4.5-neon", "medium", ThinkingLevel.MEDIUM),
+        ("gemini-neon", "minimal", None),
+        ("gemini-neon", "low", ThinkingLevel.LOW),
+        ("gemini-4-carbon", "minimal", None),
+        ("gemini-4-carbon", "high", ThinkingLevel.HIGH),
+        ("gemini-4-argon", "minimal", None),
+        ("gemini-4-argon", "low", ThinkingLevel.LOW),
         ("gemini-10-pro", "medium", ThinkingLevel.MEDIUM),
         ("gemini-30-flash", "low", ThinkingLevel.LOW),
         ("gemini-3.5-transcribe", "low", ThinkingLevel.LOW),
@@ -1258,6 +1281,16 @@ async def test_generation_thinking_levels(
         "gemini-4-flash-tts-preview",
         "gemini-4-flash-image-preview",
         "gemini-4-live",
+        "gemini-4-live-translate",
+        "gemini-2.0-helium",
+        "gemini-helium-tts",
+        "gemini-helium-tts-preview",
+        "gemini-heliumx",
+        "gemini-4-helium-image",
+        "gemini-4-helium-live",
+        "gemini-4-heliumx",
+        "gemini-transcribe-1",
+        "gemini-nano-banana-3",
         "gemini-robotics-er-2-preview",
         "gemini-nano-banana-2.1",
         "custom-latest",
@@ -1270,7 +1303,8 @@ def test_no_new_specialized_thinking(model: str) -> None:
 
 @pytest.mark.usefixtures("mock_init_component")
 @pytest.mark.parametrize(
-    "model", ["gemini-3.8-flash", "gemini-flash-latest", "gemini-4-flash"]
+    "model",
+    ["gemini-3.8-flash", "gemini-flash-latest", "gemini-4-flash", "gemini-helium"],
 )
 async def test_conversation_wire_tool_continuation(
     hass: HomeAssistant,
@@ -1335,3 +1369,109 @@ async def test_conversation_wire_tool_continuation(
         .kwargs["http_request"]
         .data["contents"][-1]["parts"][0]
     )
+
+
+@pytest.mark.parametrize(
+    "empty_reply",
+    [
+        {"content": {"parts": [], "role": "model"}, "finish_reason": "STOP"},
+        {
+            "content": {"parts": [{"text": ""}], "role": "model"},
+            "finish_reason": "STOP",
+        },
+        {"finish_reason": "STOP"},
+    ],
+    ids=["no_parts", "empty_text", "no_content"],
+)
+@pytest.mark.usefixtures("mock_init_component")
+@pytest.mark.usefixtures("mock_ulid_tools")
+async def test_empty_reply_after_function_call(
+    hass: HomeAssistant,
+    mock_config_entry_with_assist: MockConfigEntry,
+    mock_chat_log: MockChatLog,  # noqa: F811
+    mock_send_message_stream: AsyncMock,
+    caplog: pytest.LogCaptureFixture,
+    empty_reply: dict[str, Any],
+) -> None:
+    """Test an empty reply to the tool results ends the turn silently.
+
+    A chat only sends the new parts of a turn, and the SDK rejects an empty
+    message with "content parts are required".
+    """
+    agent_id = "conversation.google_ai_conversation"
+    stream = mock_send_message_stream.side_effect
+
+    def send_message_stream(**kwargs: Any) -> Any:
+        if not kwargs["message"]:
+            raise ValueError("content parts are required.")
+        return stream(**kwargs)
+
+    mock_send_message_stream.side_effect = send_message_stream
+    mock_send_message_stream.return_value = [
+        [
+            GenerateContentResponse(
+                candidates=[
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "function_call": {
+                                        "name": "test_tool",
+                                        "args": {"param1": "test_value"},
+                                    }
+                                }
+                            ],
+                            "role": "model",
+                        },
+                        "finish_reason": "STOP",
+                    }
+                ]
+            ),
+        ],
+        [GenerateContentResponse(candidates=[empty_reply])],
+    ]
+    mock_chat_log.mock_tool_results({"mock-tool-call": {"result": "Test response"}})
+
+    result = await conversation.async_converse(
+        hass,
+        "Please call the test function",
+        mock_chat_log.conversation_id,
+        Context(),
+        agent_id=agent_id,
+        device_id="test_device",
+    )
+
+    assert result.response.response_type is intent.IntentResponseType.ACTION_DONE
+    assert result.response.as_dict()["speech"]["plain"]["speech"] == ""
+    assert mock_send_message_stream.call_count == 2
+    assert isinstance(mock_chat_log.content[-1], AssistantContent)
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+
+    # The silent response doesn't leave an empty content in the history
+    with patch(
+        "google.genai.chats.AsyncChats.create", return_value=AsyncMock()
+    ) as mock_create:
+        mock_create.return_value.send_message_stream = mock_send_message_stream
+        mock_send_message_stream.return_value = [
+            [
+                GenerateContentResponse(
+                    candidates=[
+                        {
+                            "content": {"parts": [{"text": "OK"}], "role": "model"},
+                            "finish_reason": "STOP",
+                        }
+                    ]
+                ),
+            ],
+        ]
+        await conversation.async_converse(
+            hass,
+            "Thank you!",
+            mock_chat_log.conversation_id,
+            Context(),
+            agent_id=agent_id,
+            device_id="test_device",
+        )
+
+    history = mock_create.call_args[1]["history"]
+    assert all(content.parts for content in history)

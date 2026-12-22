@@ -20,8 +20,9 @@ from .const import DOMAIN
 from .data import (
     EnergyManager,
     EnergyPreferencesUpdate,
-    GasSourceType,
+    MeterSourceType,
     async_get_manager,
+    is_source,
 )
 from .helpers import cost_sensor_unique_id
 
@@ -58,10 +59,14 @@ async def _async_get_units(
     return units
 
 
-def _gas_sources(manager: EnergyManager) -> list[GasSourceType]:
+def _gas_sources(manager: EnergyManager) -> list[MeterSourceType]:
     """Return the gas sources of the preferences."""
-    sources = manager.data["energy_sources"] if manager.data else []
-    return [source for source in sources if source["type"] == "gas"]
+    sources = manager.data["sources"] if manager.data else []
+    return [
+        cast(MeterSourceType, source)
+        for source in sources
+        if is_source(source, "gas", "meter")
+    ]
 
 
 async def async_check_gas_in_energy_units(
@@ -139,7 +144,9 @@ async def async_migrate_gas_to_heat(hass: HomeAssistant, stat_energy_from: str) 
     while True:
         if (prefs := manager.data) is None:
             return False
-        all_gas_devices = prefs.get("device_consumption_gas", [])
+        all_gas_devices = [
+            device for device in prefs["devices"] if device["resource"] == "gas"
+        ]
         stats = {
             stat_energy_from,
             *(device["stat_consumption"] for device in all_gas_devices),
@@ -166,9 +173,8 @@ async def async_migrate_gas_to_heat(hass: HomeAssistant, stat_energy_from: str) 
         return False
 
     last_gas_source = len(gas_sources) == 1
-    gas_devices = prefs.get("device_consumption_gas", []) if last_gas_source else []
-    heat_source = {**_without_flow_rate(source, units), "type": "heat"}
-    # Removed in 2022.10, only the gas schema still drops it
+    heat_source = {**_without_flow_rate(source, units), "resource": "heat"}
+    # Removed in 2022.10
     heat_source.pop("entity_energy_from", None)
     # A gas price is per unit of the meter, a heat price per kWh
     if (price := heat_source.get("number_energy_price")) is not None and (
@@ -180,28 +186,23 @@ async def async_migrate_gas_to_heat(hass: HomeAssistant, stat_energy_from: str) 
 
     _async_move_cost_sensor(hass, stat_energy_from)
     update: dict[str, Any] = {
-        "energy_sources": [
-            heat_source if item is source else item for item in prefs["energy_sources"]
+        "sources": [
+            heat_source if item is source else item for item in prefs["sources"]
         ]
     }
     if last_gas_source:
-        heat_devices = [
-            device
-            for device in gas_devices
-            if units.get(device["stat_consumption"]) in _ENERGY_UNITS
-        ]
-        update["device_consumption_gas"] = [
-            device for device in gas_devices if device not in heat_devices
-        ]
-        update["device_consumption_heat"] = [
-            *prefs.get("device_consumption_heat", []),
-            *(_without_flow_rate(device, units) for device in heat_devices),
+        update["devices"] = [
+            {**_without_flow_rate(device, units), "resource": "heat"}
+            if device["resource"] == "gas"
+            and units.get(device["stat_consumption"]) in _ENERGY_UNITS
+            else device
+            for device in prefs["devices"]
         ]
         update["fixed_costs"] = [
-            {**fixed_cost, "type": "heat"}
-            if fixed_cost["type"] == "gas"
+            {**fixed_cost, "resource": "heat"}
+            if fixed_cost["resource"] == "gas"
             else fixed_cost
-            for fixed_cost in prefs.get("fixed_costs", [])
+            for fixed_cost in prefs["fixed_costs"]
         ]
     await manager.async_update(cast(EnergyPreferencesUpdate, update))
     return True

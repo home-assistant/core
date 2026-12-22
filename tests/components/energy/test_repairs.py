@@ -15,14 +15,16 @@ from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerat
 
 from homeassistant.components import recorder
 from homeassistant.components.energy import DOMAIN, async_get_manager
-from homeassistant.components.energy.data import ENERGY_SOURCE_SCHEMA, EnergyManager
+from homeassistant.components.energy.data import EnergyManager
+from homeassistant.components.energy.resources import ENERGY_SOURCE_SCHEMA
 from homeassistant.components.recorder import Recorder
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.setup import async_setup_component
 
 GAS_SOURCE = {
-    "type": "gas",
+    "resource": "gas",
+    "type": "meter",
     "stat_energy_from": "sensor.district_heating",
     "stat_cost": None,
     "entity_energy_price": None,
@@ -30,7 +32,8 @@ GAS_SOURCE = {
     "name": "District heating",
 }
 GAS_M3_SOURCE = {
-    "type": "gas",
+    "resource": "gas",
+    "type": "meter",
     "stat_energy_from": "sensor.gas_m3",
     "stat_cost": None,
     "entity_energy_price": None,
@@ -39,13 +42,17 @@ GAS_M3_SOURCE = {
 ISSUE_ID = "gas_in_energy_units_sensor.district_heating"
 GAS_FIXED_COST = {
     "id": "gas_standing_charge",
-    "type": "gas",
+    "resource": "gas",
     "name": "Standing charge",
     "number_amount": 0.5,
     "entity_amount": None,
     "period": "day",
 }
-GRID_FIXED_COST = {**GAS_FIXED_COST, "id": "grid_standing_charge", "type": "grid"}
+GRID_FIXED_COST = {
+    **GAS_FIXED_COST,
+    "id": "grid_standing_charge",
+    "resource": "electricity",
+}
 UNITS = {
     "sensor.district_heating": "kWh",
     "sensor.gas_m3": "m³",
@@ -103,11 +110,11 @@ async def test_issue_per_gas_source_in_energy_units(
     """Test only gas sources measured in energy units, but therms, raise an issue."""
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 GAS_SOURCE,
                 GAS_M3_SOURCE,
                 {**GAS_M3_SOURCE, "stat_energy_from": "sensor.gas_therm"},
-                {**GAS_SOURCE, "type": "heat", "stat_energy_from": "sensor.boiler"},
+                {**GAS_SOURCE, "resource": "heat", "stat_energy_from": "sensor.boiler"},
             ]
         }
     )
@@ -120,7 +127,7 @@ async def test_issue_per_gas_source_in_energy_units(
     assert issue.translation_placeholders == {"name": "District heating"}
     assert issue.learn_more_url == "https://www.home-assistant.io/docs/energy/"
 
-    await manager.async_update({"energy_sources": [GAS_M3_SOURCE]})
+    await manager.async_update({"sources": [GAS_M3_SOURCE]})
 
     assert not issue_registry.issues
 
@@ -134,10 +141,10 @@ async def test_issue_on_start(
     """Test the issue is raised for the stored preferences."""
     mock_get_metadata["sensor.district_heating"] = (1, {"unit_of_measurement": "GJ"})
     hass_storage[DOMAIN] = {
-        "version": 1,
-        "minor_version": 7,
+        "version": 2,
+        "minor_version": 1,
         "key": DOMAIN,
-        "data": {**EnergyManager.default_preferences(), "energy_sources": [GAS_SOURCE]},
+        "data": {**EnergyManager.default_preferences(), "sources": [GAS_SOURCE]},
     }
 
     assert await async_setup_component(hass, DOMAIN, {})
@@ -161,7 +168,7 @@ async def test_issue_from_entity_unit(
     )
     source = {key: value for key, value in GAS_SOURCE.items() if key != "name"}
 
-    await manager.async_update({"energy_sources": [source]})
+    await manager.async_update({"sources": [source]})
 
     issue = issue_registry.async_get_issue(DOMAIN, ISSUE_ID)
     assert issue is not None
@@ -177,21 +184,21 @@ async def test_ignore(
     mock_get_metadata: dict[str, Any],
 ) -> None:
     """Test ignoring the issue keeps the source and survives later checks."""
-    await manager.async_update({"energy_sources": [GAS_SOURCE]})
+    await manager.async_update({"sources": [GAS_SOURCE]})
 
     result = await _async_fix(hass, hass_client, "ignore")
 
     assert result["type"] == "abort"
     assert result["reason"] == "issue_ignored"
     assert manager.data is not None
-    assert manager.data["energy_sources"] == [GAS_SOURCE]
+    assert manager.data["sources"] == [GAS_SOURCE]
 
-    await manager.async_update({"energy_sources": [GAS_SOURCE, GAS_M3_SOURCE]})
+    await manager.async_update({"sources": [GAS_SOURCE, GAS_M3_SOURCE]})
     # Statistics that are missing or without a unit keep the issue too
     mock_get_metadata["sensor.district_heating"] = None
-    await manager.async_update({"energy_sources": [GAS_SOURCE]})
+    await manager.async_update({"sources": [GAS_SOURCE]})
     mock_get_metadata["sensor.district_heating"] = (1, {"unit_of_measurement": None})
-    await manager.async_update({"energy_sources": [GAS_SOURCE]})
+    await manager.async_update({"sources": [GAS_SOURCE]})
 
     issue = issue_registry.async_get_issue(DOMAIN, ISSUE_ID)
     assert issue is not None
@@ -210,26 +217,32 @@ async def test_migrate(
     manager: EnergyManager,
 ) -> None:
     """Test moving the last gas source moves gas devices and fixed costs too."""
-    heat_device = {"stat_consumption": "sensor.floor_heating"}
+    heat_device = {"resource": "heat", "stat_consumption": "sensor.floor_heating"}
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {**GAS_SOURCE, "stat_rate": "sensor.gas_flow"},
-                {**GAS_SOURCE, "type": "heat", "stat_energy_from": "sensor.boiler"},
+                {**GAS_SOURCE, "resource": "heat", "stat_energy_from": "sensor.boiler"},
             ],
-            "device_consumption_gas": [
+            "devices": [
+                heat_device,
                 {
+                    "resource": "gas",
                     "stat_consumption": "sensor.boiler",
                     "stat_rate": "sensor.boiler_flow",
                 },
                 {
+                    "resource": "gas",
                     "stat_consumption": "sensor.radiator",
                     "stat_rate": "sensor.radiator_power",
                 },
-                {"stat_consumption": "sensor.stove"},
-                {"stat_consumption": "sensor.floor", "stat_rate": "sensor.new_power"},
+                {"resource": "gas", "stat_consumption": "sensor.stove"},
+                {
+                    "resource": "gas",
+                    "stat_consumption": "sensor.floor",
+                    "stat_rate": "sensor.new_power",
+                },
             ],
-            "device_consumption_heat": [heat_device],
             "fixed_costs": [GAS_FIXED_COST, GRID_FIXED_COST],
         }
     )
@@ -238,24 +251,27 @@ async def test_migrate(
 
     assert result["type"] == "create_entry"
     assert manager.data == {
-        "energy_sources": [
-            {**GAS_SOURCE, "type": "heat"},
-            {**GAS_SOURCE, "type": "heat", "stat_energy_from": "sensor.boiler"},
+        "sources": [
+            {**GAS_SOURCE, "resource": "heat"},
+            {**GAS_SOURCE, "resource": "heat", "stat_energy_from": "sensor.boiler"},
         ],
-        "device_consumption": [],
-        "device_consumption_water": [],
-        "device_consumption_gas": [{"stat_consumption": "sensor.stove"}],
-        "device_consumption_heat": [
+        "devices": [
             heat_device,
-            {"stat_consumption": "sensor.boiler"},
+            {"resource": "heat", "stat_consumption": "sensor.boiler"},
             {
+                "resource": "heat",
                 "stat_consumption": "sensor.radiator",
                 "stat_rate": "sensor.radiator_power",
             },
+            {"resource": "gas", "stat_consumption": "sensor.stove"},
             # A rate sensor of unknown unit is kept
-            {"stat_consumption": "sensor.floor", "stat_rate": "sensor.new_power"},
+            {
+                "resource": "heat",
+                "stat_consumption": "sensor.floor",
+                "stat_rate": "sensor.new_power",
+            },
         ],
-        "fixed_costs": [{**GAS_FIXED_COST, "type": "heat"}, GRID_FIXED_COST],
+        "fixed_costs": [{**GAS_FIXED_COST, "resource": "heat"}, GRID_FIXED_COST],
     }
     assert not issue_registry.issues
 
@@ -276,13 +292,13 @@ async def test_migrate_converts_price_to_kwh(
     """Test a gas price per unit of the meter becomes a heat price per kWh."""
     mock_get_metadata["sensor.district_heating"] = (1, {"unit_of_measurement": unit})
     await manager.async_update(
-        {"energy_sources": [{**GAS_SOURCE, "number_energy_price": price}]}
+        {"sources": [{**GAS_SOURCE, "number_energy_price": price}]}
     )
 
     await _async_fix(hass, hass_client, "migrate")
 
     assert manager.data is not None
-    assert manager.data["energy_sources"][0]["number_energy_price"] == pytest.approx(
+    assert manager.data["sources"][0]["number_energy_price"] == pytest.approx(
         heat_price
     )
 
@@ -294,8 +310,8 @@ async def test_migrate_preferences_changed_during_lookup(
     manager: EnergyManager,
 ) -> None:
     """Test the units are looked up again for preferences saved meanwhile."""
-    await manager.async_update({"energy_sources": [GAS_SOURCE]})
-    radiator = {"stat_consumption": "sensor.radiator"}
+    await manager.async_update({"sources": [GAS_SOURCE]})
+    radiator = {"resource": "gas", "stat_consumption": "sensor.radiator"}
     lookup_started = threading.Event()
     resume = threading.Event()
     get_metadata = recorder.statistics.get_metadata
@@ -322,17 +338,17 @@ async def test_migrate_preferences_changed_during_lookup(
         )
         await hass.async_add_executor_job(lookup_started.wait, 5)
         await ws_client.send_json(
-            {"id": 1, "type": "energy/save_prefs", "device_consumption_gas": [radiator]}
+            {"id": 1, "type": "energy/save_prefs", "devices": [radiator]}
         )
         async with asyncio.timeout(5):
-            while manager.data and not manager.data["device_consumption_gas"]:
+            while manager.data and not manager.data["devices"]:
                 await asyncio.sleep(0)
         resume.set()
         await migrate
         assert (await ws_client.receive_json())["success"]
 
     assert manager.data is not None
-    assert manager.data["device_consumption_heat"] == [radiator]
+    assert manager.data["devices"] == [{**radiator, "resource": "heat"}]
 
 
 async def test_migrate_with_other_gas_source(
@@ -341,14 +357,14 @@ async def test_migrate_with_other_gas_source(
     manager: EnergyManager,
 ) -> None:
     """Test gas devices and fixed costs stay while another gas source is left."""
-    gas_devices = [{"stat_consumption": "sensor.radiator"}]
+    gas_devices = [{"resource": "gas", "stat_consumption": "sensor.radiator"}]
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 GAS_M3_SOURCE,
                 {**GAS_SOURCE, "stat_rate": "sensor.heat_power"},
             ],
-            "device_consumption_gas": gas_devices,
+            "devices": gas_devices,
             "fixed_costs": [GAS_FIXED_COST],
         }
     )
@@ -356,12 +372,11 @@ async def test_migrate_with_other_gas_source(
     await _async_fix(hass, hass_client, "migrate")
 
     assert manager.data is not None
-    assert manager.data["energy_sources"] == [
+    assert manager.data["sources"] == [
         GAS_M3_SOURCE,
-        {**GAS_SOURCE, "type": "heat", "stat_rate": "sensor.heat_power"},
+        {**GAS_SOURCE, "resource": "heat", "stat_rate": "sensor.heat_power"},
     ]
-    assert manager.data["device_consumption_gas"] == gas_devices
-    assert manager.data["device_consumption_heat"] == []
+    assert manager.data["devices"] == gas_devices
     assert manager.data["fixed_costs"] == [GAS_FIXED_COST]
 
 
@@ -370,10 +385,10 @@ async def test_migrate_source_already_removed(
     manager: EnergyManager,
 ) -> None:
     """Test the flow aborts when the gas source is gone."""
-    await manager.async_update({"energy_sources": [GAS_SOURCE]})
+    await manager.async_update({"sources": [GAS_SOURCE]})
     client = await hass_client()
     result = await start_repair_fix_flow(client, DOMAIN, ISSUE_ID)
-    await manager.async_update({"energy_sources": [GAS_M3_SOURCE]})
+    await manager.async_update({"sources": [GAS_M3_SOURCE]})
 
     result = await process_repair_fix_flow(
         client, result["flow_id"], {"next_step_id": "migrate"}
@@ -382,7 +397,7 @@ async def test_migrate_source_already_removed(
     assert result["type"] == "abort"
     assert result["reason"] == "source_not_found"
     assert manager.data is not None
-    assert manager.data["energy_sources"] == [GAS_M3_SOURCE]
+    assert manager.data["sources"] == [GAS_M3_SOURCE]
 
 
 async def test_ignore_issue_already_removed(
@@ -390,10 +405,10 @@ async def test_ignore_issue_already_removed(
     manager: EnergyManager,
 ) -> None:
     """Test ignoring aborts when the issue is gone."""
-    await manager.async_update({"energy_sources": [GAS_SOURCE]})
+    await manager.async_update({"sources": [GAS_SOURCE]})
     client = await hass_client()
     result = await start_repair_fix_flow(client, DOMAIN, ISSUE_ID)
-    await manager.async_update({"energy_sources": [GAS_M3_SOURCE]})
+    await manager.async_update({"sources": [GAS_M3_SOURCE]})
 
     result = await process_repair_fix_flow(
         client, result["flow_id"], {"next_step_id": "ignore"}
@@ -412,16 +427,12 @@ async def test_migrate_price_with_entity_unit(
     hass.states.async_set(
         "sensor.district_heating", "1", {"unit_of_measurement": "MWh"}
     )
-    await manager.async_update(
-        {"energy_sources": [{**GAS_SOURCE, "number_energy_price": 80}]}
-    )
+    await manager.async_update({"sources": [{**GAS_SOURCE, "number_energy_price": 80}]})
 
     await _async_fix(hass, hass_client, "migrate")
 
     assert manager.data is not None
-    assert manager.data["energy_sources"][0]["number_energy_price"] == pytest.approx(
-        0.08
-    )
+    assert manager.data["sources"][0]["number_energy_price"] == pytest.approx(0.08)
 
 
 async def test_migrate_legacy_source(
@@ -432,9 +443,10 @@ async def test_migrate_legacy_source(
     """Test an old stored gas source moves to a heat source that saves."""
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "gas",
+                    "resource": "gas",
+                    "type": "meter",
                     "stat_energy_from": "sensor.district_heating",
                     "entity_energy_from": "sensor.district_heating",
                     "name": "District heating",
@@ -446,14 +458,15 @@ async def test_migrate_legacy_source(
     await _async_fix(hass, hass_client, "migrate")
 
     assert manager.data is not None
-    assert manager.data["energy_sources"] == [
+    assert manager.data["sources"] == [
         {
-            "type": "heat",
+            "resource": "heat",
+            "type": "meter",
             "stat_energy_from": "sensor.district_heating",
             "name": "District heating",
         }
     ]
-    ENERGY_SOURCE_SCHEMA(manager.data["energy_sources"])
+    ENERGY_SOURCE_SCHEMA(manager.data["sources"])
 
 
 async def test_migrate_keeps_cost_sensor(
@@ -476,7 +489,7 @@ async def test_migrate_keeps_cost_sensor(
             "state_class": "total_increasing",
         },
     )
-    await manager.async_update({"energy_sources": [GAS_SOURCE]})
+    await manager.async_update({"sources": [GAS_SOURCE]})
     await hass.async_block_till_done()
     cost_entity_id = "sensor.district_heating_cost"
     assert entity_registry.async_get(cost_entity_id).unique_id == (

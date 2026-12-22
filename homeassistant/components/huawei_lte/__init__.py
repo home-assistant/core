@@ -21,7 +21,6 @@ from requests.exceptions import Timeout
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    ATTR_CONFIG_ENTRY_ID,
     CONF_MAC,
     CONF_NAME,
     CONF_PASSWORD,
@@ -51,6 +50,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from .const import (
     ALL_KEYS,
+    CONF_CONFIG_ENTRY_ID,
     CONF_MANUFACTURER,
     CONF_UNAUTHENTICATED_MODE,
     CONF_UPNP_UDN,
@@ -306,8 +306,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: HuaweiLteConfigEntry) ->
     # Set up router
     router = Router(hass, entry, connection, url)
 
-    # Do initial data update
-    await hass.async_add_executor_job(router.update)
+    def _initial_update() -> None:
+        """Do initial data update, clean up if it times out."""
+        try:
+            router.update()
+        except Timeout as ex:
+            router.cleanup()
+            raise ConfigEntryNotReady from ex
+
+    await hass.async_add_executor_job(_initial_update)
 
     # Check that we found required information
     router_info = router.data.get(KEY_DEVICE_INFORMATION)
@@ -400,7 +407,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HuaweiLteConfigEntry) ->
         Platform.NOTIFY,
         DOMAIN,
         {
-            ATTR_CONFIG_ENTRY_ID: entry.entry_id,
+            CONF_CONFIG_ENTRY_ID: entry.entry_id,
             CONF_NAME: entry.options.get(CONF_NAME, DEFAULT_NOTIFY_SERVICE_NAME),
             CONF_RECIPIENT: entry.options.get(CONF_RECIPIENT),
         },

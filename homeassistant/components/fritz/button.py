@@ -151,7 +151,12 @@ class FritzBoxWOLButton(FritzDeviceBase, ButtonEntity):
         """Initialize Fritz!Box WOL button."""
         super().__init__(avm_wrapper, device)
         self._attr_unique_id = f"{self._mac}_wake_on_lan"
-        self._is_available = True
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return True, waking a device does not depend on the last data update."""
+        return True
 
     @override
     async def async_press(self) -> None:
