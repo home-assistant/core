@@ -2412,6 +2412,42 @@ async def test_replacement_node_excluded_before_ready(
     assert device.identifiers == {node_device_id, _device_id_ext(home_id, state)}
 
 
+async def test_excluded_node_repair_issue_deleted(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    issue_registry: ir.IssueRegistry,
+    multisensor_6: Node,
+    multisensor_6_state: NodeDataType,
+    client: MagicMock,
+    integration: MockConfigEntry,
+) -> None:
+    """Test the device config file repair issue is deleted with an excluded node."""
+    device = device_registry.async_get_device_by_identifier(
+        get_device_id(client.driver, multisensor_6), integration.entry_id
+    )
+    assert device
+    issue_id = f"device_config_file_changed.{device.id}"
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        is_fixable=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="device_config_file_changed",
+        translation_placeholders={"device_name": "Multisensor 6"},
+    )
+    # The event models require string name/location (the fixture leaves them null).
+    removed_state = deepcopy(multisensor_6_state)
+    removed_state["name"] = ""
+    removed_state["location"] = ""
+
+    await _exclude_node(
+        hass, client, removed_state=removed_state, reason=RemoveNodeReason.EXCLUDED
+    )
+
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
 async def test_excluded_node_without_hardware_identifier(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,

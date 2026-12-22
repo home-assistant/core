@@ -716,6 +716,7 @@ class ControllerEvents:
         if device_id_ext is not None:
             self.dev_reg.async_update_device(device.id, new_identifiers={device_id_ext})
         self.remove_device(device)
+        async_delete_issue(self.hass, DOMAIN, f"device_config_file_changed.{device.id}")
 
     async def async_on_node_added(
         self, node: ZwaveNode, provisioning_entry: ProvisioningEntry | None
