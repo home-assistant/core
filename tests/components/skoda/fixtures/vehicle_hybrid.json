@@ -16,6 +16,7 @@
         "chargePowerInKw": 0.0,
         "state": "CONSERVING",
         "plugConnectionState": "CONNECTED",
+        "plugLockState": "LOCKED",
         "chargeType": "OFF",
         "battery": {
           "remainingCruisingRangeInMeters": 61000,
