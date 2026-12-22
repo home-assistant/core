@@ -2,7 +2,7 @@
 
 from datetime import timedelta
 from typing import Any
-from unittest.mock import ANY, call
+from unittest.mock import ANY, call, patch
 
 from aioesphomeapi import (
     APIClient,
@@ -14,6 +14,8 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 
+from homeassistant.components import voice_support
+from homeassistant.components.esphome.assist_satellite import EsphomeAssistSatellite
 from homeassistant.components.esphome.const import DOMAIN
 from homeassistant.components.timer_list import DOMAIN as TIMER_LIST_DOMAIN
 from homeassistant.const import Platform, TargetKey
@@ -451,6 +453,38 @@ async def test_missed_timer_removed_before_reconnect(
     mock_client.send_voice_assistant_timer_event.assert_called_once_with(
         CANCELLED, timer_id, None, 0, 0, False
     )
+
+
+@pytest.mark.usefixtures("freezer")
+@pytest.mark.parametrize(
+    "timer_flags",
+    [
+        TIMER_FLAGS
+        | VoiceAssistantFeature.API_AUDIO
+        | VoiceAssistantFeature.WAKE_WORD_AUDIO
+    ],
+)
+async def test_not_resent_when_subscribed_again_on_same_connection(
+    hass: HomeAssistant, mock_client: APIClient, mock_device: MockESPHomeDevice
+) -> None:
+    """Test asking the device for wake word audio does not resend its timers."""
+    entity_id = _timer_list_entity_id(hass, mock_device)
+    assert entity_id is not None
+    await _call(hass, entity_id, "create_timer", duration={"seconds": 60})
+    mock_client.send_voice_assistant_timer_event.reset_mock()
+    wanted = not mock_device.voice_assistant_wake_word_audio
+
+    with patch.object(
+        EsphomeAssistSatellite,
+        "_wake_word_audio_wanted",
+        property(lambda _self: wanted),
+    ):
+        voice_support._async_wake_words_changed(hass)
+        await hass.async_block_till_done()
+
+    assert mock_device.voice_assistant_wake_word_audio is wanted
+    assert mock_device.entry.runtime_data.voice_assistant_subscribed
+    mock_client.send_voice_assistant_timer_event.assert_not_called()
 
 
 @AUDIO_TRANSPORTS
