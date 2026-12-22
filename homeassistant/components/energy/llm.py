@@ -22,34 +22,42 @@ from homeassistant.util.json import JsonObjectType, json_loads_object
 from .const import BATTERY_DIRECTIONS, DOMAIN
 from .data import (
     DEVICE_CONSUMPTION_SCHEMA,
-    ENERGY_SOURCE_SCHEMA,
-    FIXED_COSTS_SCHEMA,
     EnergyManager,
     EnergyPreferences,
     EnergyPreferencesUpdate,
     FixedCostType,
     async_get_manager,
 )
+from .resources import (
+    ENERGY_RESOURCES,
+    ENERGY_SOURCE_SCHEMA,
+    FIXED_COSTS_SCHEMA,
+    ElectricityResource,
+    EnergyResource,
+)
 from .validate import async_validate
 
 _SOURCE_KEYS = {
-    "grid": "grid_sources",
-    "solar": "solar_sources",
-    "battery": "battery_sources",
-    "gas": "gas_sources",
-    "water": "water_sources",
-    "heat": "heat_sources",
-    "home": "home_sources",
+    source_type: f"{source_type}_sources"
+    for resource in ENERGY_RESOURCES.values()
+    for source_type in resource.source_schemas()
 }
-_DEVICE_KEYS = (
-    "device_consumption",
-    "device_consumption_water",
-    "device_consumption_gas",
-    "device_consumption_heat",
+_DEVICE_KEYS = tuple(
+    resource.device_consumption_key for resource in ENERGY_RESOURCES.values()
 )
+_METER_RESOURCES = tuple(
+    resource
+    for resource in ENERGY_RESOURCES.values()
+    if not isinstance(resource, ElectricityResource)
+)
+_FIXED_COST_TYPES = [
+    resource.fixed_cost_type
+    for resource in ENERGY_RESOURCES.values()
+    if resource.supports_fixed_cost
+]
 
 # The tool parameters only declare the fields, so every LLM can fill them in.
-# The schemas of data.py validate the values in async_call.
+# The energy schemas validate the values in async_call.
 _STR_OR_NONE = probatio.Any(None, str)
 _FLOAT_OR_NONE = probatio.Any(None, probatio.Coerce(float))
 
@@ -118,6 +126,25 @@ _HOME_SOURCE: VolDictType = {
     probatio.Optional("stat_rate"): str,
     probatio.Optional("name"): str,
 }
+
+
+def _meter_description(resource: EnergyResource) -> str:
+    """Return the description of the meter sources of a resource."""
+    name = resource.key
+    unit = ""
+    price = ""
+    if len(resource.usage_unit_classes) == 1 and not (
+        resource.default_price_unit_from_system
+    ):
+        spec = resource.usage_unit_classes[0]
+        unit = f", in {spec.unit_class} units"
+        price = f" The price is per {spec.default_metric}."
+    return (
+        f"{name.capitalize()} meters. stat_energy_from is the meter of the used "
+        f"{name}{unit}. {_COSTS_DESCRIPTION}{price}"
+    )
+
+
 _DEVICE_DESCRIPTION = (
     "devices. stat_consumption is the meter of the device, included_in_stat the "
     "stat_consumption of a device whose meter also measures this device."
@@ -163,50 +190,31 @@ _PARAMETERS = probatio.Schema(
                 "with the usable capacity."
             ),
         ): [_BATTERY_SOURCE],
-        probatio.Optional(
-            "gas_sources",
-            description=(
-                "Gas meters. stat_energy_from is the meter of the used gas. "
-                f"{_COSTS_DESCRIPTION}"
-            ),
-        ): [_METER_SOURCE],
-        probatio.Optional(
-            "water_sources",
-            description=(
-                "Water meters. stat_energy_from is the meter of the used water. "
-                f"{_COSTS_DESCRIPTION}"
-            ),
-        ): [_METER_SOURCE],
-        probatio.Optional(
-            "heat_sources",
-            description=(
-                "Heat meters. stat_energy_from is the meter of the used heat, in "
-                f"energy units. {_COSTS_DESCRIPTION} The price is per kWh."
-            ),
-        ): [_METER_SOURCE],
+        **{
+            probatio.Optional(
+                f"{resource.key}_sources", description=_meter_description(resource)
+            ): [_METER_SOURCE]
+            for resource in _METER_RESOURCES
+        },
         probatio.Optional(
             "home_sources",
             description=(
                 "At most one meter of all the energy the home uses, in stat_energy_to."
             ),
         ): [_HOME_SOURCE],
-        probatio.Optional(
-            "device_consumption", description=f"Electricity {_DEVICE_DESCRIPTION}"
-        ): [DEVICE_CONSUMPTION_SCHEMA],
-        probatio.Optional(
-            "device_consumption_water", description=f"Water {_DEVICE_DESCRIPTION}"
-        ): [DEVICE_CONSUMPTION_SCHEMA],
-        probatio.Optional(
-            "device_consumption_gas", description=f"Gas {_DEVICE_DESCRIPTION}"
-        ): [DEVICE_CONSUMPTION_SCHEMA],
-        probatio.Optional(
-            "device_consumption_heat", description=f"Heat {_DEVICE_DESCRIPTION}"
-        ): [DEVICE_CONSUMPTION_SCHEMA],
+        **{
+            probatio.Optional(
+                resource.device_consumption_key,
+                description=f"{resource.key.capitalize()} {_DEVICE_DESCRIPTION}",
+            ): [DEVICE_CONSUMPTION_SCHEMA]
+            for resource in ENERGY_RESOURCES.values()
+        },
         probatio.Optional(
             "fixed_costs",
             description=(
                 "Fixed costs, like standing charges, that are charged at the start "
-                "of each period. type is grid, gas, water or heat, and period is "
+                f"of each period. type is {', '.join(_FIXED_COST_TYPES[:-1])} or "
+                f"{_FIXED_COST_TYPES[-1]}, and period is "
                 "day, month or year. The amount per period, in the currency of Home "
                 "Assistant, is the number in number_amount or the state of the "
                 "entity in entity_amount. id identifies an existing fixed cost: "

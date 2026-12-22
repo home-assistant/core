@@ -7,8 +7,6 @@ import pytest
 
 from homeassistant.components.energy.data import (
     BATTERY_SOURCE_SCHEMA,
-    ENERGY_SOURCE_SCHEMA,
-    FIXED_COSTS_SCHEMA,
     FLOW_FROM_GRID_SOURCE_SCHEMA,
     FLOW_TO_GRID_SOURCE_SCHEMA,
     GAS_SOURCE_SCHEMA,
@@ -17,6 +15,10 @@ from homeassistant.components.energy.data import (
     STORAGE_MINOR_VERSION,
     WATER_SOURCE_SCHEMA,
     EnergyManager,
+)
+from homeassistant.components.energy.resources import (
+    ENERGY_SOURCE_SCHEMA,
+    FIXED_COSTS_SCHEMA,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er, storage
