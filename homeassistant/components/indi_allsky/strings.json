@@ -32,8 +32,8 @@
           "username": "[%key:common::config_flow::data::username%]"
         },
         "data_description": {
-          "password": "Password for your INDI Allsky user account.",
-          "username": "Username for your INDI Allsky user account."
+          "password": "[%key:component::indi_allsky::config::step::credentials::data_description::password%]",
+          "username": "[%key:component::indi_allsky::config::step::credentials::data_description::username%]"
         },
         "description": "Please enter updated credentials for INDI Allsky."
       },
@@ -47,12 +47,12 @@
           "verify_ssl": "[%key:common::config_flow::data::verify_ssl%]"
         },
         "data_description": {
-          "host": "The hostname or IP address of your INDI Allsky server.",
-          "password": "Password for your INDI Allsky user account, if authentication is enabled.",
-          "port": "The port number of your INDI Allsky web server.",
-          "ssl": "Connect using SSL/HTTPS.",
-          "username": "Username for your INDI Allsky user account, if authentication is enabled.",
-          "verify_ssl": "Verify the SSL certificate of the INDI Allsky server."
+          "host": "[%key:component::indi_allsky::config::step::user::data_description::host%]",
+          "password": "[%key:component::indi_allsky::config::step::user::data_description::password%]",
+          "port": "[%key:component::indi_allsky::config::step::user::data_description::port%]",
+          "ssl": "[%key:component::indi_allsky::config::step::user::data_description::ssl%]",
+          "username": "[%key:component::indi_allsky::config::step::user::data_description::username%]",
+          "verify_ssl": "[%key:component::indi_allsky::config::step::user::data_description::verify_ssl%]"
         },
         "description": "Update the connection details for your INDI Allsky instance."
       },

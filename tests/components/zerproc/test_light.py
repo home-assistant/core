@@ -1,5 +1,6 @@
 """Test the zerproc lights."""
 
+import asyncio
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -18,11 +19,8 @@ from homeassistant.components.light import (
     LightEntityStateAttribute,
     LightServiceArgument,
 )
-from homeassistant.components.zerproc.const import (
-    DATA_ADDRESSES,
-    DATA_DISCOVERY_SUBSCRIPTION,
-    DOMAIN,
-)
+from homeassistant.components.zerproc.const import DOMAIN
+from homeassistant.components.zerproc.light import DISCOVERY_INTERVAL
 from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
@@ -111,10 +109,12 @@ async def test_init(
     assert mock_light_1.disconnect.called
     assert mock_light_2.disconnect.called
 
-    assert hass.data[DOMAIN]["addresses"] == {"AA:BB:CC:DD:EE:FF", "11:22:33:44:55:66"}
+    assert mock_entry.runtime_data == {"AA:BB:CC:DD:EE:FF", "11:22:33:44:55:66"}
 
 
-async def test_discovery_exception(hass: HomeAssistant, mock_entry) -> None:
+async def test_discovery_exception(
+    hass: HomeAssistant, mock_entry: MockConfigEntry
+) -> None:
     """Test platform setup."""
 
     mock_entry.add_to_hass(hass)
@@ -127,19 +127,64 @@ async def test_discovery_exception(hass: HomeAssistant, mock_entry) -> None:
         await hass.async_block_till_done()
 
     # The exception should be captured and no entities should be added
-    assert len(hass.data[DOMAIN]["addresses"]) == 0
+    assert mock_entry.runtime_data == set()
 
 
-async def test_remove_entry(hass: HomeAssistant, mock_light, mock_entry) -> None:
+async def test_remove_entry(
+    hass: HomeAssistant, mock_light: MagicMock, mock_entry: MockConfigEntry
+) -> None:
     """Test platform setup."""
-    assert hass.data[DOMAIN][DATA_ADDRESSES] == {"AA:BB:CC:DD:EE:FF"}
-    assert DATA_DISCOVERY_SUBSCRIPTION in hass.data[DOMAIN]
+    assert mock_entry.runtime_data == {"AA:BB:CC:DD:EE:FF"}
 
     with patch.object(mock_light, "disconnect") as mock_disconnect:
         await hass.config_entries.async_remove(mock_entry.entry_id)
 
     assert mock_disconnect.called
-    assert DOMAIN not in hass.data
+    assert not hasattr(mock_entry, "runtime_data")
+
+    with patch(
+        "homeassistant.components.zerproc.light.pyzerproc.discover"
+    ) as mock_discover:
+        async_fire_time_changed(hass, dt_util.utcnow() + DISCOVERY_INTERVAL)
+        await hass.async_block_till_done()
+
+    mock_discover.assert_not_called()
+
+
+async def test_discovery_in_flight_across_unload(
+    hass: HomeAssistant, mock_entry: MockConfigEntry
+) -> None:
+    """Test that an in-flight discovery finishing after unload adds no entities."""
+    mock_entry.add_to_hass(hass)
+
+    light = MagicMock(spec=pyzerproc.Light)
+    light.address = "AA:BB:CC:DD:EE:FF"
+    light.name = "LEDBlue-CCDDEEFF"
+    light.is_connected.return_value = True
+    light.get_state.return_value = pyzerproc.LightState(False, (0, 0, 0))
+
+    discovery_started = asyncio.Event()
+    allow_discovery_finish = asyncio.Event()
+
+    async def slow_discover() -> list[MagicMock]:
+        discovery_started.set()
+        await allow_discovery_finish.wait()
+        return [light]
+
+    with patch(
+        "homeassistant.components.zerproc.light.pyzerproc.discover",
+        side_effect=slow_discover,
+    ):
+        assert await hass.config_entries.async_setup(mock_entry.entry_id)
+        await discovery_started.wait()
+
+        assert await hass.config_entries.async_unload(mock_entry.entry_id)
+        allow_discovery_finish.set()
+        await hass.async_block_till_done()
+
+    assert hass.states.get("light.ledblue_ccddeeff") is None
+    assert not hasattr(mock_entry, "runtime_data")
+    light.get_state.assert_not_called()
 
 
 async def test_remove_entry_exceptions_caught(
