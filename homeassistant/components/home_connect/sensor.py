@@ -765,6 +765,8 @@ class HomeConnectProgramSensor(HomeConnectSensor):
     def program_running(self) -> bool:
         """Return whether a program is running, paused or finished."""
         status = self.appliance.status.get(StatusKey.BSH_COMMON_OPERATION_STATE)
+        # Not DelayedStart: during the wait, the progress may count the wait
+        # and the finish time leaves the wait out.
         return status is not None and status.value in [
             BSH_OPERATION_STATE_RUN,
             BSH_OPERATION_STATE_PAUSE,
