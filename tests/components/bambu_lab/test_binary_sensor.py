@@ -3,13 +3,19 @@
 from dataclasses import replace
 from unittest.mock import MagicMock, patch
 
-from aiobambulab import AmsFeature, PrinterFeature
+from aiobambulab import AmsFeature, ExtruderPosition, PrinterFeature, TrayState
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
-from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, Platform
+from homeassistant.const import (
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    Platform,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -19,6 +25,7 @@ DOOR = "binary_sensor.x1_carbon_door"
 TOP_COVER = "binary_sensor.x1_carbon_top_cover"
 AMS_DRYING = "binary_sensor.ams_a_drying"
 AMS_HT_DRYING = "binary_sensor.ht_a_drying"
+EXTERNAL_SPOOL_LOADED = "binary_sensor.x1_carbon_external_spool_loaded"
 
 
 @pytest.fixture
@@ -181,3 +188,50 @@ async def test_ams_drying_update(
 
     assert (state := hass.states.get(AMS_DRYING)) is not None
     assert state.state == expected
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_external_spool")
+async def test_external_spool_binary_sensors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the binary sensors of a printer with an external spool."""
+    with patch(
+        "homeassistant.components.bambu_lab._PLATFORMS", [Platform.BINARY_SENSOR]
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_external_spool_loaded_update(
+    hass: HomeAssistant,
+    mock_external_spool: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the external spool tells whether its filament is loaded."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert (state := hass.states.get(EXTERNAL_SPOOL_LOADED)) is not None
+    assert state.state == STATE_OFF
+
+    spools = mock_external_spool.state.external_spools
+    spool = replace(spools[ExtruderPosition.RIGHT], state=TrayState.LOADED)
+    mock_external_spool.state = replace(
+        mock_external_spool.state, external_spools={ExtruderPosition.RIGHT: spool}
+    )
+    push_update(mock_external_spool)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(EXTERNAL_SPOOL_LOADED)) is not None
+    assert state.state == STATE_ON
+
+    mock_external_spool.state = replace(mock_external_spool.state, external_spools={})
+    push_update(mock_external_spool)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(EXTERNAL_SPOOL_LOADED)) is not None
+    assert state.state == STATE_UNAVAILABLE

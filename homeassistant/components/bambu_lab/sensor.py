@@ -11,6 +11,7 @@ from aiobambulab import (
     BambuLabClient,
     Extruder,
     ExtruderPosition,
+    Filament,
     NozzleModel,
     PrinterState,
     PrintState,
@@ -38,6 +39,7 @@ from .entity import (
     BambuLabAmsEntity,
     BambuLabAmsSlotEntity,
     BambuLabEntity,
+    BambuLabExternalSpoolEntity,
     BambuLabLoadedFilamentEntity,
     BambuLabRackEntity,
     BambuLabRackSlotEntity,
@@ -54,6 +56,7 @@ PRINT_FINISH_VARIANCE = timedelta(minutes=2)
 PRINT_IN_PROGRESS = {PrintState.PREPARING, PrintState.PRINTING, PrintState.PAUSED}
 
 SLOT_EMPTY = "empty"
+EXTERNAL_SPOOL_EMPTY = "empty"
 RACK_SLOT_EMPTY = "empty"
 RACK_NONE_MOUNTED = "none"
 NO_FILAMENT_LOADED = "none"
@@ -253,6 +256,10 @@ async def async_setup_entry(
                 BambuLabAmsSlotSensor(client, printer_device_id, ams, tray_id),
                 BambuLabAmsSlotRemainingSensor(client, printer_device_id, ams, tray_id),
             )
+    entities += (
+        BambuLabExternalSpoolSensor(client, printer_device_id, position)
+        for position in client.state.external_spools
+    )
     if rack := client.state.nozzle_rack:
         entities.append(BambuLabRackActiveSensor(client, printer_device_id))
         entities += (
@@ -447,6 +454,44 @@ class BambuLabAmsSlotRemainingSensor(BambuLabAmsSlotEntity, SensorEntity):
     def native_value(self) -> int | None:
         """Return what remains of the filament, as a percentage."""
         return None if (filament := self._filament) is None else filament.remaining
+
+
+class BambuLabExternalSpoolSensor(BambuLabExternalSpoolEntity, SensorEntity):
+    """The filament of an external spool."""
+
+    _attr_name = None
+    _attr_translation_key = "external_spool"
+    _unrecorded_attributes = frozenset({"color"})
+
+    def __init__(
+        self,
+        client: BambuLabClient,
+        printer_device_id: str,
+        position: ExtruderPosition,
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(client, printer_device_id, position)
+        self._attr_unique_id = self._spool_key
+
+    @property
+    def _filament(self) -> Filament | None:
+        """Return the filament of the spool, or None if the printer knows of none."""
+        return self._spool.filament
+
+    @override
+    @property
+    def native_value(self) -> str | None:
+        """Return the name of the filament, or that there is no spool."""
+        if (filament := self._filament) is None:
+            return EXTERNAL_SPOOL_EMPTY
+        return filament.label
+
+    @override
+    @property
+    def extra_state_attributes(self) -> dict[str, str | None]:
+        """Return the color of the filament."""
+        filament = self._filament
+        return {"color": f"#{filament.color}" if filament and filament.color else None}
 
 
 class BambuLabRackActiveSensor(BambuLabRackEntity, SensorEntity):
