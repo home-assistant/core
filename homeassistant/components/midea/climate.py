@@ -9,6 +9,7 @@ from midealocal.devices.c3 import DeviceAttributes as C3Attributes, MideaC3Devic
 from midealocal.devices.cc import DeviceAttributes as CCAttributes, MideaCCDevice
 from midealocal.devices.cf import DeviceAttributes as CFAttributes, MideaCFDevice
 from midealocal.devices.fb import DeviceAttributes as FBAttributes, MideaFBDevice
+from propcache.api import cached_property
 
 from homeassistant.components.climate import (
     FAN_AUTO,
@@ -197,12 +198,10 @@ class MideaClimate(MideaEntity, ClimateEntity):
             return self._protocol_hvac_modes[mode]
         return None
 
-    def _hvac_to_protocol_mode(self, hvac_mode: HVACMode) -> int:
-        """Convert Home Assistant HVAC mode to protocol mode value."""
-        for key, value in self._protocol_hvac_modes.items():
-            if value == hvac_mode:
-                return key
-        raise ValueError(f"Unsupported HVAC mode: {hvac_mode}")  # pragma: no cover
+    @cached_property
+    def _hvac_to_protocol_modes(self) -> dict[HVACMode, int]:
+        """Map Home Assistant HVAC modes to protocol mode values."""
+        return {mode: key for key, mode in self._protocol_hvac_modes.items()}
 
     @property
     @override
@@ -270,7 +269,7 @@ class MideaClimate(MideaEntity, ClimateEntity):
             with midea_api_call():
                 self._device.set_attribute(
                     attr="mode",
-                    value=self._hvac_to_protocol_mode(hvac_mode),
+                    value=self._hvac_to_protocol_modes[hvac_mode],
                 )
 
     @override

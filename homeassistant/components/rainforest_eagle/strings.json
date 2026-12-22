@@ -16,12 +16,12 @@
     "step": {
       "reconfigure": {
         "data": {
-          "cloud_id": "Cloud ID",
+          "cloud_id": "[%key:component::rainforest_eagle::config::step::user::data::cloud_id%]",
           "host": "[%key:common::config_flow::data::host%]",
-          "install_code": "Installation code"
+          "install_code": "[%key:component::rainforest_eagle::config::step::user::data::install_code%]"
         },
         "data_description": {
-          "host": "The hostname or IP address of your Rainforest gateway."
+          "host": "[%key:component::rainforest_eagle::config::step::user::data_description::host%]"
         },
         "description": "The Cloud ID identifies your Rainforest Eagle gateway and cannot be changed. If you are replacing the gateway, add it as a new Rainforest Eagle entry."
       },
