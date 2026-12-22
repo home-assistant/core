@@ -42,6 +42,7 @@ class SHCSwitchEntityDescription(SwitchEntityDescription):
     on_key: str
     on_value: bool | Enum
     should_poll: bool
+    inverted: bool = False
 
 
 SWITCH_TYPES: dict[str, SHCSwitchEntityDescription] = {
@@ -174,6 +175,16 @@ SWITCH_TYPES: dict[str, SHCSwitchEntityDescription] = {
         on_value=True,
         should_poll=False,
     ),
+    "rcd_warning": SHCSwitchEntityDescription(
+        key="rcd_warning",
+        translation_key="rcd_warning",
+        device_class=SwitchDeviceClass.SWITCH,
+        entity_category=EntityCategory.CONFIG,
+        on_key="warning_suppressed",
+        on_value=False,
+        inverted=True,
+        should_poll=False,
+    ),
     "humidity_warning_enabled": SHCSwitchEntityDescription(
         key="humidity_warning_enabled",
         translation_key="humidity_warning_enabled",
@@ -215,6 +226,15 @@ SWITCH_TYPES: dict[str, SHCSwitchEntityDescription] = {
         device_class=SwitchDeviceClass.SWITCH,
         entity_category=EntityCategory.CONFIG,
         on_key="tamper_protection_enabled",
+        on_value=True,
+        should_poll=False,
+    ),
+    "pre_alarm_enabled": SHCSwitchEntityDescription(
+        key="pre_alarm_enabled",
+        translation_key="pre_alarm_enabled",
+        device_class=SwitchDeviceClass.SWITCH,
+        entity_category=EntityCategory.CONFIG,
+        on_key="pre_alarm_enabled",
         on_value=True,
         should_poll=False,
     ),
@@ -576,6 +596,32 @@ async def async_setup_entry(
             device=switch,
             parent_id=shc_info.unique_id,
             entry_id=config_entry.entry_id,
+            description=SWITCH_TYPES["pre_alarm_enabled"],
+            unique_id_suffix="pre_alarm",
+        )
+        for switch in session.device_helper.twinguards
+        if switch.supports_smoke_sensitivity
+    )
+
+    entities.extend(
+        SHCSwitch(
+            hass=hass,
+            device=switch,
+            parent_id=shc_info.unique_id,
+            entry_id=config_entry.entry_id,
+            description=SWITCH_TYPES["pre_alarm_enabled"],
+            unique_id_suffix="pre_alarm",
+        )
+        for switch in session.device_helper.smoke_detectors
+        if switch.supports_smoke_sensitivity
+    )
+
+    entities.extend(
+        SHCSwitch(
+            hass=hass,
+            device=switch,
+            parent_id=shc_info.unique_id,
+            entry_id=config_entry.entry_id,
             description=SWITCH_TYPES["energy_saving_mode_enabled"],
             unique_id_suffix="energy_saving_mode",
         )
@@ -594,6 +640,32 @@ async def async_setup_entry(
         )
         for switch in session.device_helper.smart_plugs_compact
         if switch.supports_energy_saving_mode
+    )
+
+    entities.extend(
+        SHCSwitch(
+            hass=hass,
+            device=switch,
+            parent_id=shc_info.unique_id,
+            entry_id=config_entry.entry_id,
+            description=SWITCH_TYPES["rcd_warning"],
+            unique_id_suffix="rcd_warning",
+        )
+        for switch in session.device_helper.smart_plugs
+        if switch.supports_power_switch_warning
+    )
+
+    entities.extend(
+        SHCSwitch(
+            hass=hass,
+            device=switch,
+            parent_id=shc_info.unique_id,
+            entry_id=config_entry.entry_id,
+            description=SWITCH_TYPES["rcd_warning"],
+            unique_id_suffix="rcd_warning",
+        )
+        for switch in session.device_helper.smart_plugs_compact
+        if switch.supports_power_switch_warning
     )
 
     entities.extend(
@@ -687,12 +759,20 @@ class SHCSwitch(SHCEntity, SwitchEntity):
     @override
     def turn_on(self, **kwargs: Any) -> None:
         """Turn the switch on."""
-        setattr(self._device, self.entity_description.on_key, True)
+        setattr(
+            self._device,
+            self.entity_description.on_key,
+            not self.entity_description.inverted,
+        )
 
     @override
     def turn_off(self, **kwargs: Any) -> None:
         """Turn the switch off."""
-        setattr(self._device, self.entity_description.on_key, False)
+        setattr(
+            self._device,
+            self.entity_description.on_key,
+            self.entity_description.inverted,
+        )
 
     @property
     @override

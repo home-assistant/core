@@ -301,7 +301,7 @@
     'state': '4.2',
   })
 # ---
-# name: test_sensors[sensor.main_street_1_1000_brussels_electricity_offtake_price_excl_vat_weekend-entry]
+# name: test_sensors[sensor.main_street_1_1000_brussels_electricity_ean_0002_electricity_offtake_price_excl_vat_weekend-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -313,11 +313,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('engie_be', '000000000001')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('engie_be', '541448820000000002_ID1')]>,
     'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.main_street_1_1000_brussels_electricity_offtake_price_excl_vat_weekend',
+    'entity_id': 'sensor.main_street_1_1000_brussels_electricity_ean_0002_electricity_offtake_price_excl_vat_weekend',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -343,23 +343,23 @@
     'unit_of_measurement': 'EUR/kWh',
   })
 # ---
-# name: test_sensors[sensor.main_street_1_1000_brussels_electricity_offtake_price_excl_vat_weekend-state]
+# name: test_sensors[sensor.main_street_1_1000_brussels_electricity_ean_0002_electricity_offtake_price_excl_vat_weekend-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main street 1, 1000 Brussels Electricity offtake price excl. VAT (weekend)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Electricity (EAN …0002) Electricity offtake price excl. VAT (weekend)',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'EUR/kWh',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.main_street_1_1000_brussels_electricity_offtake_price_excl_vat_weekend',
+    'entity_id': 'sensor.main_street_1_1000_brussels_electricity_ean_0002_electricity_offtake_price_excl_vat_weekend',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.141509',
   })
 # ---
-# name: test_sensors[sensor.main_street_1_1000_brussels_electricity_offtake_price_weekend-entry]
+# name: test_sensors[sensor.main_street_1_1000_brussels_electricity_ean_0002_electricity_offtake_price_weekend-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -371,11 +371,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('engie_be', '000000000001')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('engie_be', '541448820000000002_ID1')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.main_street_1_1000_brussels_electricity_offtake_price_weekend',
+    'entity_id': 'sensor.main_street_1_1000_brussels_electricity_ean_0002_electricity_offtake_price_weekend',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -401,23 +401,23 @@
     'unit_of_measurement': 'EUR/kWh',
   })
 # ---
-# name: test_sensors[sensor.main_street_1_1000_brussels_electricity_offtake_price_weekend-state]
+# name: test_sensors[sensor.main_street_1_1000_brussels_electricity_ean_0002_electricity_offtake_price_weekend-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main street 1, 1000 Brussels Electricity offtake price (weekend)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Electricity (EAN …0002) Electricity offtake price (weekend)',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'EUR/kWh',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.main_street_1_1000_brussels_electricity_offtake_price_weekend',
+    'entity_id': 'sensor.main_street_1_1000_brussels_electricity_ean_0002_electricity_offtake_price_weekend',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.15',
   })
 # ---
-# name: test_sensors[sensor.main_street_1_1000_brussels_electricity_peak_injection_price-entry]
+# name: test_sensors[sensor.main_street_1_1000_brussels_electricity_ean_0002_electricity_peak_injection_price-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -429,11 +429,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('engie_be', '000000000001')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('engie_be', '541448820000000002_ID1')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.main_street_1_1000_brussels_electricity_peak_injection_price',
+    'entity_id': 'sensor.main_street_1_1000_brussels_electricity_ean_0002_electricity_peak_injection_price',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -459,23 +459,23 @@
     'unit_of_measurement': 'EUR/kWh',
   })
 # ---
-# name: test_sensors[sensor.main_street_1_1000_brussels_electricity_peak_injection_price-state]
+# name: test_sensors[sensor.main_street_1_1000_brussels_electricity_ean_0002_electricity_peak_injection_price-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main street 1, 1000 Brussels Electricity peak injection price',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Electricity (EAN …0002) Electricity peak injection price',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'EUR/kWh',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.main_street_1_1000_brussels_electricity_peak_injection_price',
+    'entity_id': 'sensor.main_street_1_1000_brussels_electricity_ean_0002_electricity_peak_injection_price',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.05',
   })
 # ---
-# name: test_sensors[sensor.main_street_1_1000_brussels_electricity_peak_injection_price_excl_vat-entry]
+# name: test_sensors[sensor.main_street_1_1000_brussels_electricity_ean_0002_electricity_peak_injection_price_excl_vat-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -487,11 +487,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('engie_be', '000000000001')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('engie_be', '541448820000000002_ID1')]>,
     'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.main_street_1_1000_brussels_electricity_peak_injection_price_excl_vat',
+    'entity_id': 'sensor.main_street_1_1000_brussels_electricity_ean_0002_electricity_peak_injection_price_excl_vat',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -517,23 +517,23 @@
     'unit_of_measurement': 'EUR/kWh',
   })
 # ---
-# name: test_sensors[sensor.main_street_1_1000_brussels_electricity_peak_injection_price_excl_vat-state]
+# name: test_sensors[sensor.main_street_1_1000_brussels_electricity_ean_0002_electricity_peak_injection_price_excl_vat-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main street 1, 1000 Brussels Electricity peak injection price excl. VAT',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Electricity (EAN …0002) Electricity peak injection price excl. VAT',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'EUR/kWh',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.main_street_1_1000_brussels_electricity_peak_injection_price_excl_vat',
+    'entity_id': 'sensor.main_street_1_1000_brussels_electricity_ean_0002_electricity_peak_injection_price_excl_vat',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.04717',
   })
 # ---
-# name: test_sensors[sensor.main_street_1_1000_brussels_electricity_peak_offtake_price-entry]
+# name: test_sensors[sensor.main_street_1_1000_brussels_electricity_ean_0002_electricity_peak_offtake_price-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -545,11 +545,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('engie_be', '000000000001')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('engie_be', '541448820000000002_ID1')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.main_street_1_1000_brussels_electricity_peak_offtake_price',
+    'entity_id': 'sensor.main_street_1_1000_brussels_electricity_ean_0002_electricity_peak_offtake_price',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -575,23 +575,23 @@
     'unit_of_measurement': 'EUR/kWh',
   })
 # ---
-# name: test_sensors[sensor.main_street_1_1000_brussels_electricity_peak_offtake_price-state]
+# name: test_sensors[sensor.main_street_1_1000_brussels_electricity_ean_0002_electricity_peak_offtake_price-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main street 1, 1000 Brussels Electricity peak offtake price',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Electricity (EAN …0002) Electricity peak offtake price',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'EUR/kWh',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.main_street_1_1000_brussels_electricity_peak_offtake_price',
+    'entity_id': 'sensor.main_street_1_1000_brussels_electricity_ean_0002_electricity_peak_offtake_price',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.18',
   })
 # ---
-# name: test_sensors[sensor.main_street_1_1000_brussels_electricity_peak_offtake_price_excl_vat-entry]
+# name: test_sensors[sensor.main_street_1_1000_brussels_electricity_ean_0002_electricity_peak_offtake_price_excl_vat-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -603,11 +603,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('engie_be', '000000000001')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('engie_be', '541448820000000002_ID1')]>,
     'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.main_street_1_1000_brussels_electricity_peak_offtake_price_excl_vat',
+    'entity_id': 'sensor.main_street_1_1000_brussels_electricity_ean_0002_electricity_peak_offtake_price_excl_vat',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -633,16 +633,16 @@
     'unit_of_measurement': 'EUR/kWh',
   })
 # ---
-# name: test_sensors[sensor.main_street_1_1000_brussels_electricity_peak_offtake_price_excl_vat-state]
+# name: test_sensors[sensor.main_street_1_1000_brussels_electricity_ean_0002_electricity_peak_offtake_price_excl_vat-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main street 1, 1000 Brussels Electricity peak offtake price excl. VAT',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Electricity (EAN …0002) Electricity peak offtake price excl. VAT',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'EUR/kWh',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.main_street_1_1000_brussels_electricity_peak_offtake_price_excl_vat',
+    'entity_id': 'sensor.main_street_1_1000_brussels_electricity_ean_0002_electricity_peak_offtake_price_excl_vat',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -1095,7 +1095,7 @@
     'state': '0.1525',
   })
 # ---
-# name: test_sensors[sensor.main_street_1_1000_brussels_gas_offtake_price-entry]
+# name: test_sensors[sensor.main_street_1_1000_brussels_gas_ean_0001_gas_offtake_price-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1107,11 +1107,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('engie_be', '000000000001')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('engie_be', '541448820000000001_ID1')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.main_street_1_1000_brussels_gas_offtake_price',
+    'entity_id': 'sensor.main_street_1_1000_brussels_gas_ean_0001_gas_offtake_price',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1137,23 +1137,23 @@
     'unit_of_measurement': 'EUR/kWh',
   })
 # ---
-# name: test_sensors[sensor.main_street_1_1000_brussels_gas_offtake_price-state]
+# name: test_sensors[sensor.main_street_1_1000_brussels_gas_ean_0001_gas_offtake_price-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main street 1, 1000 Brussels Gas offtake price',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Gas (EAN …0001) Gas offtake price',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'EUR/kWh',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.main_street_1_1000_brussels_gas_offtake_price',
+    'entity_id': 'sensor.main_street_1_1000_brussels_gas_ean_0001_gas_offtake_price',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.123456',
   })
 # ---
-# name: test_sensors[sensor.main_street_1_1000_brussels_gas_offtake_price_excl_vat-entry]
+# name: test_sensors[sensor.main_street_1_1000_brussels_gas_ean_0001_gas_offtake_price_excl_vat-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1165,11 +1165,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('engie_be', '000000000001')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('engie_be', '541448820000000001_ID1')]>,
     'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.main_street_1_1000_brussels_gas_offtake_price_excl_vat',
+    'entity_id': 'sensor.main_street_1_1000_brussels_gas_ean_0001_gas_offtake_price_excl_vat',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1195,23 +1195,23 @@
     'unit_of_measurement': 'EUR/kWh',
   })
 # ---
-# name: test_sensors[sensor.main_street_1_1000_brussels_gas_offtake_price_excl_vat-state]
+# name: test_sensors[sensor.main_street_1_1000_brussels_gas_ean_0001_gas_offtake_price_excl_vat-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main street 1, 1000 Brussels Gas offtake price excl. VAT',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Gas (EAN …0001) Gas offtake price excl. VAT',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'EUR/kWh',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.main_street_1_1000_brussels_gas_offtake_price_excl_vat',
+    'entity_id': 'sensor.main_street_1_1000_brussels_gas_ean_0001_gas_offtake_price_excl_vat',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.116468',
   })
 # ---
-# name: test_sensors[sensor.main_street_1_1000_brussels_gas_offtake_price_per_m3-entry]
+# name: test_sensors[sensor.main_street_1_1000_brussels_gas_ean_0001_gas_offtake_price_per_m3-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1223,11 +1223,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('engie_be', '000000000001')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('engie_be', '541448820000000001_ID1')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.main_street_1_1000_brussels_gas_offtake_price_per_m3',
+    'entity_id': 'sensor.main_street_1_1000_brussels_gas_ean_0001_gas_offtake_price_per_m3',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1253,23 +1253,23 @@
     'unit_of_measurement': 'EUR/m³',
   })
 # ---
-# name: test_sensors[sensor.main_street_1_1000_brussels_gas_offtake_price_per_m3-state]
+# name: test_sensors[sensor.main_street_1_1000_brussels_gas_ean_0001_gas_offtake_price_per_m3-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main street 1, 1000 Brussels Gas offtake price per m³',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Gas (EAN …0001) Gas offtake price per m³',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'EUR/m³',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.main_street_1_1000_brussels_gas_offtake_price_per_m3',
+    'entity_id': 'sensor.main_street_1_1000_brussels_gas_ean_0001_gas_offtake_price_per_m3',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '1.419744',
   })
 # ---
-# name: test_sensors[sensor.main_street_1_1000_brussels_gas_offtake_price_per_m3_excl_vat-entry]
+# name: test_sensors[sensor.main_street_1_1000_brussels_gas_ean_0001_gas_offtake_price_per_m3_excl_vat-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1281,11 +1281,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('engie_be', '000000000001')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('engie_be', '541448820000000001_ID1')]>,
     'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.main_street_1_1000_brussels_gas_offtake_price_per_m3_excl_vat',
+    'entity_id': 'sensor.main_street_1_1000_brussels_gas_ean_0001_gas_offtake_price_per_m3_excl_vat',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1311,23 +1311,23 @@
     'unit_of_measurement': 'EUR/m³',
   })
 # ---
-# name: test_sensors[sensor.main_street_1_1000_brussels_gas_offtake_price_per_m3_excl_vat-state]
+# name: test_sensors[sensor.main_street_1_1000_brussels_gas_ean_0001_gas_offtake_price_per_m3_excl_vat-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main street 1, 1000 Brussels Gas offtake price per m³ excl. VAT',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Gas (EAN …0001) Gas offtake price per m³ excl. VAT',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'EUR/m³',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.main_street_1_1000_brussels_gas_offtake_price_per_m3_excl_vat',
+    'entity_id': 'sensor.main_street_1_1000_brussels_gas_ean_0001_gas_offtake_price_per_m3_excl_vat',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '1.339382',
   })
 # ---
-# name: test_tou_slot_sensors[sensor.main_street_1_1000_brussels_supplier_injection_slot-entry]
+# name: test_tou_slot_sensors[sensor.main_street_1_1000_brussels_electricity_ean_0002_supplier_injection_slot-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1346,11 +1346,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('engie_be', '000000000001')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('engie_be', '541448820000000002_ID1')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.main_street_1_1000_brussels_supplier_injection_slot',
+    'entity_id': 'sensor.main_street_1_1000_brussels_electricity_ean_0002_supplier_injection_slot',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1373,12 +1373,12 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_tou_slot_sensors[sensor.main_street_1_1000_brussels_supplier_injection_slot-state]
+# name: test_tou_slot_sensors[sensor.main_street_1_1000_brussels_electricity_ean_0002_supplier_injection_slot-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main street 1, 1000 Brussels Supplier injection slot',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Electricity (EAN …0002) Supplier injection slot',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'peak',
         'offpeak',
@@ -1389,14 +1389,14 @@
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.main_street_1_1000_brussels_supplier_injection_slot',
+    'entity_id': 'sensor.main_street_1_1000_brussels_electricity_ean_0002_supplier_injection_slot',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'offpeak',
   })
 # ---
-# name: test_tou_slot_sensors[sensor.main_street_1_1000_brussels_supplier_offtake_slot-entry]
+# name: test_tou_slot_sensors[sensor.main_street_1_1000_brussels_electricity_ean_0002_supplier_offtake_slot-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1415,11 +1415,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('engie_be', '000000000001')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('engie_be', '541448820000000002_ID1')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.main_street_1_1000_brussels_supplier_offtake_slot',
+    'entity_id': 'sensor.main_street_1_1000_brussels_electricity_ean_0002_supplier_offtake_slot',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1442,12 +1442,12 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_tou_slot_sensors[sensor.main_street_1_1000_brussels_supplier_offtake_slot-state]
+# name: test_tou_slot_sensors[sensor.main_street_1_1000_brussels_electricity_ean_0002_supplier_offtake_slot-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main street 1, 1000 Brussels Supplier offtake slot',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Electricity (EAN …0002) Supplier offtake slot',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'peak',
         'offpeak',
@@ -1458,7 +1458,7 @@
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.main_street_1_1000_brussels_supplier_offtake_slot',
+    'entity_id': 'sensor.main_street_1_1000_brussels_electricity_ean_0002_supplier_offtake_slot',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
