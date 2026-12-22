@@ -1,22 +1,6 @@
 {
   "entity": {
     "sensor": {
-      "attachment_status": {
-        "default": "mdi:eye",
-        "state": {
-          "attached": "mdi:check-bold",
-          "detached": "mdi:close",
-          "unknown": "mdi:help"
-        }
-      },
-      "connection_status": {
-        "default": "mdi:eye",
-        "state": {
-          "connected": "mdi:check-bold",
-          "disconnected": "mdi:close",
-          "unknown": "mdi:help"
-        }
-      },
       "pin_status": {
         "default": "mdi:eye",
         "state": {

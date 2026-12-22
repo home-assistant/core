@@ -29,6 +29,7 @@ from .climate import DISCOVERY_SCHEMAS as CLIMATE_SCHEMAS
 from .const import (
     BASIC_TARGET_VALUE_SCHEMA,
     LOGGER,
+    SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
     SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
     SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA,
     WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA,
@@ -132,10 +133,6 @@ class ZWaveDiscoverySchema:
     discovery_suppressed: bool = False
 
 
-SWITCH_BINARY_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
-    command_class={CommandClass.SWITCH_BINARY}, property={CURRENT_VALUE_PROPERTY}
-)
-
 COLOR_SWITCH_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
     command_class={CommandClass.SWITCH_COLOR},
     property={CURRENT_COLOR_PROPERTY},
@@ -146,94 +143,6 @@ COLOR_SWITCH_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
 # https://github.com/zwave-js/node-zwave-js/blob/master/packages/config/config/
 DISCOVERY_SCHEMAS = [
     # ====== START OF DEVICE SPECIFIC MAPPING SCHEMAS =======
-    # Fibaro Shutter Fibaro FGR222
-    # Operating mode (10) set to roller blind (0, 1)
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="shutter",
-        manufacturer_id={0x010F},
-        product_type={0x0301, 0x0302},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        required_values=[
-            ZWaveValueDiscoverySchema(
-                command_class={CommandClass.CONFIGURATION},
-                property={10},
-                endpoint={0},
-                value={0, 1},
-            )
-        ],
-    ),
-    # Fibaro Shutter Fibaro FGR222
-    # Operating mode (10) set to gate (3, 4)
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="gate",
-        manufacturer_id={0x010F},
-        product_type={0x0301, 0x0302},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        required_values=[
-            ZWaveValueDiscoverySchema(
-                command_class={CommandClass.CONFIGURATION},
-                property={10},
-                endpoint={0},
-                value={3, 4},
-            )
-        ],
-    ),
-    # Fibaro Shutter Fibaro FGR222
-    # Operating mode (10) set to venetian blind (2)
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="blind_tilt",
-        manufacturer_id={0x010F},
-        product_id={0x1000, 0x1001},
-        product_type={0x0301, 0x0302},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        data_template=CoverTiltDataTemplate(
-            current_tilt_value_id=ZwaveValueID(
-                property_="fibaro",
-                command_class=CommandClass.MANUFACTURER_PROPRIETARY,
-                endpoint=0,
-                property_key="venetianBlindsTilt",
-            ),
-            target_tilt_value_id=ZwaveValueID(
-                property_="fibaro",
-                command_class=CommandClass.MANUFACTURER_PROPRIETARY,
-                endpoint=0,
-                property_key="venetianBlindsTilt",
-            ),
-        ),
-        required_values=[
-            ZWaveValueDiscoverySchema(
-                command_class={CommandClass.MANUFACTURER_PROPRIETARY},
-                property={"fibaro"},
-                property_key={"venetianBlindsTilt"},
-            ),
-            ZWaveValueDiscoverySchema(
-                command_class={CommandClass.CONFIGURATION},
-                property={10},
-                endpoint={0},
-                value={2},
-            ),
-        ],
-    ),
-    # Fibaro Shutter Fibaro FGR222
-    # Operating mode (10) set to venetian blind (2)
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="blind",
-        manufacturer_id={0x010F},
-        product_type={0x0301, 0x0302},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        required_values=[
-            ZWaveValueDiscoverySchema(
-                command_class={CommandClass.CONFIGURATION},
-                property={10},
-                endpoint={0},
-                value={2},
-            )
-        ],
-    ),
     # Fibaro Shutter Fibaro FGR223
     # Combine both switch_multilevel endpoints into blind_tilt
     # if operating mode (151) is set to venetian blind (2)
@@ -394,101 +303,6 @@ DISCOVERY_SCHEMAS = [
         product_id={0x0082, 0x0083, 0x0085},
         product_type={0x0003},
         primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-    ),
-    # Aeotec Nano Shutter ZW141
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="shutter",
-        manufacturer_id={0x0371},
-        product_id={0x008D},
-        product_type={0x0003, 0x0103, 0x0203},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-    ),
-    # Qubino flush shutter
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="shutter",
-        manufacturer_id={0x0159},
-        product_id={0x0052, 0x0053},
-        product_type={0x0003},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-    ),
-    # Graber/Bali/Spring Fashion Covers
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="blind",
-        manufacturer_id={0x026E},
-        product_id={0x5A31},
-        product_type={0x4353},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-    ),
-    # iBlinds v2 window blind motor
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="blind",
-        manufacturer_id={0x0287},
-        product_id={0x000D},
-        product_type={0x0003},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-    ),
-    # Merten 507801 Connect Roller Shutter
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="shutter",
-        manufacturer_id={0x007A},
-        product_id={0x0001},
-        product_type={0x8003},
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.SWITCH_MULTILEVEL},
-            property={CURRENT_VALUE_PROPERTY},
-            endpoint={0, 1},
-            type={ValueType.NUMBER},
-        ),
-        assumed_state=True,
-    ),
-    # Merten 507801 Connect Roller Shutter.
-    # Disable endpoint 2, as it has no practical function. CC: Switch_Multilevel
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="shutter",
-        manufacturer_id={0x007A},
-        product_id={0x0001},
-        product_type={0x8003},
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.SWITCH_MULTILEVEL},
-            property={CURRENT_VALUE_PROPERTY},
-            endpoint={2},
-            type={ValueType.NUMBER},
-        ),
-        assumed_state=True,
-        entity_registry_enabled_default=False,
-    ),
-    # ZVIDAR Z-CM-V01 (SmartWings/Deyi WM25L/V Z-Wave Motor for Roller Shade)
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="shade",
-        manufacturer_id={0x045A},
-        product_id={0x0507},
-        product_type={0x0904},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-    ),
-    # Simon IO: Roller Blind (700 Series)
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="shutter",
-        manufacturer_id={0x0267},
-        product_id={0x0000},
-        product_type={0x0102},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-    ),
-    # Vision Security ZL7432 In Wall Dual Relay Switch
-    ZWaveDiscoverySchema(
-        platform=Platform.SWITCH,
-        manufacturer_id={0x0109},
-        product_id={0x1711, 0x1717},
-        product_type={0x2017},
-        primary_value=SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
-        assumed_state=True,
     ),
     # ZWA-2, discover LED control as configuration, default disabled
     ## Production firmware (1.0) -> Color Switch CC

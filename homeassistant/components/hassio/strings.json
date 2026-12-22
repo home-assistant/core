@@ -597,14 +597,18 @@
       "disk_used": "Disk used",
       "docker_version": "Docker version",
       "healthy": "Healthy",
+      "host_connectivity": "Host connectivity",
       "host_os": "Host operating system",
       "installed_addons": "Installed apps",
       "nameservers": "Nameservers",
+      "ntp_synchronized": "NTP synchronized",
       "supervisor_api": "Supervisor API",
+      "supervisor_connectivity": "Supervisor connectivity",
       "supervisor_version": "Supervisor version",
       "supported": "Supported",
       "update_channel": "Update channel",
-      "version_api": "Version API"
+      "version_api": "Version API",
+      "virtualization": "Virtualization"
     }
   }
 }

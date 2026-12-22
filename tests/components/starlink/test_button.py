@@ -3,13 +3,17 @@
 from unittest.mock import patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from starlink_grpc import GrpcError
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
-from homeassistant.const import TargetKey
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+
+from . import setup_integration
 
 ENTITY_ID = "button.starlink_restart"
 REBOOT_TARGET = "homeassistant.components.starlink.coordinator.reboot"
@@ -41,3 +45,16 @@ async def test_reboot_error(hass: HomeAssistant) -> None:
             {TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
         )
+
+
+async def test_all_entities(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test all button entities."""
+    with patch("homeassistant.components.starlink.PLATFORMS", [Platform.BUTTON]):
+        await setup_integration(hass, mock_config_entry)
+
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
