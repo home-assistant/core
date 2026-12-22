@@ -7,7 +7,7 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 from aioamazondevices.const.schedules import TIMER_STATUS_PAUSED, TIMER_STATUS_RUNNING
-from aioamazondevices.structures import AmazonTimer, TimerChange
+from aioamazondevices.structures import AmazonTimer
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
@@ -405,28 +405,18 @@ async def test_timer_cancel_concurrent_is_safe(
     assert state.state == "0"
 
 
-@pytest.mark.parametrize(
-    ("service", "payload_seconds", "applied"),
-    [
-        pytest.param(TimerListService.ADD_TIME, 30, timedelta(seconds=30), id="add"),
-        pytest.param(
-            TimerListService.SUBTRACT_TIME,
-            600,
-            timedelta(seconds=-119),
-            id="subtract_clamped",
-        ),
-    ],
-)
-async def test_timer_add_time_to_paused_reports_applied_delta(
+async def test_timer_add_time_to_paused_reports_unpaused_only(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     mock_amazon_devices_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
-    service: TimerListService,
-    payload_seconds: int,
-    applied: timedelta,
 ) -> None:
-    """Test adding time to a paused timer reports unpaused and the applied delta."""
+    """Test adding time to a paused timer reports only unpaused.
+
+    Amazon re-arms (resumes) the paused timer to apply the change, so the push
+    is indistinguishable from a plain resume and the amount cannot be derived
+    across the pause; no time change is emitted for it.
+    """
     await setup_integration(hass, mock_config_entry)
 
     ws_client = await hass_ws_client(hass)
@@ -438,43 +428,38 @@ async def test_timer_add_time_to_paused_reports_applied_delta(
 
     event_handler = mock_amazon_devices_client.on_timers_event.append.call_args.args[0]
 
-    # Amazon re-arms (resumes) the paused timer to apply the change
+    await hass.services.async_call(
+        TIMER_LIST_DOMAIN,
+        TimerListService.ADD_TIME,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ATTR_TIMER_ID: TEST_TIMER_PAUSED_ID,
+            ATTR_DURATION: {"seconds": 30},
+        },
+        blocking=True,
+    )
+    mock_amazon_devices_client.change_timer.assert_awaited_once_with(
+        TEST_TIMER_PAUSED_ID, timedelta(seconds=30)
+    )
+
+    # Amazon re-arms the timer and pushes it back running
     resumed = deepcopy(TEST_TIMERS)
     paused = resumed[TEST_DEVICE_1_SN][1]
     paused.status = TIMER_STATUS_RUNNING
     paused.finishes_at = datetime(2023, 10, 1, 7, 7, 30, tzinfo=UTC)
     paused.remaining_duration = None
-
-    # The library reports the delta it actually applied, which is smaller than
-    # the request when a subtraction is clamped to the minimum remaining.
-    mock_amazon_devices_client.change_timer.side_effect = None
-    mock_amazon_devices_client.change_timer.return_value = TimerChange(
-        timer=deepcopy(paused), applied=applied
-    )
-
-    await hass.services.async_call(
-        TIMER_LIST_DOMAIN,
-        service,
-        {
-            TargetKey.ENTITY_ID: ENTITY_ID,
-            ATTR_TIMER_ID: TEST_TIMER_PAUSED_ID,
-            ATTR_DURATION: {"seconds": payload_seconds},
-        },
-        blocking=True,
-    )
-
-    # Amazon re-arms the timer and pushes it back resumed
-    await event_handler(deepcopy(resumed))
+    await event_handler(resumed)
 
     unpaused = await ws_client.receive_json()
     assert unpaused["event"]["event_type"] == "unpaused"
+    assert unpaused["event"]["timer"]["timer_id"] == TEST_TIMER_PAUSED_ID
 
-    time_changed = await ws_client.receive_json()
-    assert time_changed["event"]["event_type"] == "time_changed"
-    assert time_changed["event"]["timer"]["timer_id"] == TEST_TIMER_PAUSED_ID
-    # The delta the library applied, not the amount requested, carried across
-    # the pause boundary
-    assert time_changed["event"]["delta"] == applied.total_seconds()
+    # Re-pausing the timer is the next event seen, proving no time change was
+    # emitted for the re-arm above.
+    await event_handler(deepcopy(TEST_TIMERS))
+    repaused = await ws_client.receive_json()
+    assert repaused["event"]["event_type"] == "paused"
+    assert repaused["event"]["timer"]["timer_id"] == TEST_TIMER_PAUSED_ID
 
 
 async def test_timer_cancel_survives_unrelated_update(
@@ -662,6 +647,57 @@ async def test_timer_time_delta_past_deadline(
     assert msg["event"]["event_type"] == "time_changed"
     # Full 10 minutes, not clamped by the elapsed deadline
     assert msg["event"]["delta"] == 600.0
+
+
+async def test_timer_subtract_time_running_reports_clamped_delta(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test subtracting more than remaining reports the clamped delta observed.
+
+    Amazon floors the new deadline just ahead of now rather than finishing the
+    timer, and the time change reports that clamped amount read from the two
+    deadlines, not the larger amount requested.
+    """
+    await setup_integration(hass, mock_config_entry)
+
+    ws_client = await hass_ws_client(hass)
+    await ws_client.send_json_auto_id(
+        {"type": "timer_list/item/subscribe", "entity_id": ENTITY_ID}
+    )
+    assert (await ws_client.receive_json())["success"]
+    assert (await ws_client.receive_json())["event"]["type"] == "timers"
+
+    event_handler = mock_amazon_devices_client.on_timers_event.append.call_args.args[0]
+
+    await hass.services.async_call(
+        TIMER_LIST_DOMAIN,
+        TimerListService.SUBTRACT_TIME,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ATTR_TIMER_ID: TEST_TIMER_RUNNING_ID,
+            ATTR_DURATION: {"seconds": 600},
+        },
+        blocking=True,
+    )
+    mock_amazon_devices_client.change_timer.assert_awaited_once_with(
+        TEST_TIMER_RUNNING_ID, timedelta(seconds=-600)
+    )
+
+    # 300s remained at 07:05; a 600s subtraction is floored to a deadline 1s out
+    clamped = deepcopy(TEST_TIMERS)
+    clamped[TEST_DEVICE_1_SN][0].finishes_at = datetime(
+        2023, 10, 1, 7, 5, 1, tzinfo=UTC
+    )
+    await event_handler(clamped)
+
+    msg = await ws_client.receive_json()
+    assert msg["event"]["event_type"] == "time_changed"
+    assert msg["event"]["timer"]["timer_id"] == TEST_TIMER_RUNNING_ID
+    # 07:05:01 - 07:10:00, the clamped change, not the 600s requested
+    assert msg["event"]["delta"] == -299.0
 
 
 async def test_timer_finished_when_deadline_passes(

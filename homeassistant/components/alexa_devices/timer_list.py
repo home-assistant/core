@@ -25,9 +25,9 @@ from .coordinator import AmazonConfigEntry, AmazonDevicesCoordinator, alexa_api_
 from .entity import AmazonEntity
 
 # Serialize action service calls: the device re-arms a timer from its cached
-# remaining, so overlapping changes to one timer would lose an update and race
-# the pending delta; reads come from the coordinator and are unaffected. Voice
-# intents bypass this semaphore, so mutations also take a per-entity lock.
+# remaining, so overlapping changes to one timer could interleave and lose an
+# update; reads come from the coordinator and are unaffected. Voice intents
+# bypass this semaphore, so mutations also take a per-entity lock.
 PARALLEL_UPDATES = 1
 
 
@@ -125,7 +125,6 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
         # bypassing the PARALLEL_UPDATES service semaphore, so two calls could
         # otherwise interleave across their remote awaits.
         self._action_lock = asyncio.Lock()
-        self._pending_add_time: dict[str, timedelta] = {}
         self._cancelling: set[str] = set()
         self._finished: set[str] = set()
         # Normalize the initial snapshot the same way a push is reconciled so a
@@ -202,12 +201,12 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
     async def async_add_time(self, timer_id: str, duration: timedelta) -> None:
         """Add (or, with a negative duration, subtract) time on a timer.
 
-        Amazon re-arms the timer to apply the change, so adding time to a paused
-        timer resumes it. The reconcile reports that as unpaused and cannot
-        derive the delta across the pause, so the delta the library reports as
-        actually applied is held for the next push to emit as the time change.
-        That applied delta also keeps a subtraction clamped to the minimum
-        remaining from being reported as the larger amount requested.
+        Only sends the command; the reconcile reads the resulting deadline from
+        the next push and emits TIME_CHANGED with the delta it observes. For a
+        running timer that delta is the exact (clamped) change. Amazon re-arms a
+        paused timer to apply the change, so adding time to a paused timer also
+        resumes it: that push is reported as unpaused only, since the amount
+        cannot be told apart from a plain resume across the pause.
         """
         if not duration:
             return
@@ -218,11 +217,7 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
             ):
                 return
             async with alexa_api_call(self.coordinator):
-                change = await self.coordinator.api.change_timer(timer_id, duration)
-            # Held for the push that applies the change to emit as TIME_CHANGED;
-            # a change clamped to nothing emits no event and is not held.
-            if change.applied:
-                self._pending_add_time[timer_id] = change.applied
+                await self.coordinator.api.change_timer(timer_id, duration)
 
     @override
     async def async_cancel_timer(self, timer_id: str) -> None:
@@ -262,7 +257,6 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
 
         for timer_id in self._timers.keys() - current.keys():
             self._finished.discard(timer_id)
-            self._pending_add_time.pop(timer_id, None)
             removed = self._timers.pop(timer_id)
             if timer_id in self._cancelling:
                 # A cancel we sent has taken effect: report the disappearance as
@@ -306,24 +300,19 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
                 self._notify(TimerListEventType.CREATED, item)
                 continue
 
-            status_changed = previous.status != item.status
-            if status_changed:
+            if previous.status != item.status:
                 event_type = (
                     TimerListEventType.UNPAUSED
                     if item.status == TimerStatus.ACTIVE
                     else TimerListEventType.PAUSED
                 )
                 self._notify(event_type, item)
-
-            # An add_time of ours emits the delta the library applied, even when
-            # it crossed a pause boundary above; a change seen from elsewhere
-            # falls back to the delta observed between snapshots.
-            observed = None if status_changed else self._time_delta(previous, item)
-            if status_changed or observed is not None:
-                pending = self._pending_add_time.pop(timer_id, None)
-                delta = pending if pending is not None else observed
-                if delta is not None:
-                    self._notify(TimerListEventType.TIME_CHANGED, item, delta=delta)
+            elif (delta := self._time_delta(previous, item)) is not None:
+                # A time change while the status is unchanged (add-time on a
+                # running timer) is read straight from the two deadlines. A
+                # re-arm that crosses the pause boundary is reported as the
+                # status change only, since the amount cannot be derived there.
+                self._notify(TimerListEventType.TIME_CHANGED, item, delta=delta)
 
         # Written unconditionally so an availability change is reflected even
         # when no timer changed
