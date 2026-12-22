@@ -605,29 +605,33 @@ async def config_entry_disable(
         disabled_by = config_entries.ConfigEntryDisabler(disabled_by)
 
     try:
-        success = await hass.config_entries.async_set_disabled_by(
-            msg["entry_id"], disabled_by
+        require_restart = await async_set_config_entry_disabled_by(
+            hass, msg["entry_id"], disabled_by
         )
-        # The entry may have been removed while it was reloading
-        entry = hass.config_entries.async_get_known_entry(msg["entry_id"])
-    except config_entries.OperationNotAllowed:
-        # Failed to unload the config entry
-        connection.send_result(msg["id"], {"require_restart": True})
-        return
     except config_entries.UnknownEntry:
         send_entry_not_found(connection, msg["id"])
         return
 
-    result = {
-        "require_restart": not success
-        and entry.state
-        not in (
-            config_entries.ConfigEntryState.SETUP_RETRY,
-            config_entries.ConfigEntryState.SETUP_ERROR,
-        )
-    }
+    connection.send_result(msg["id"], {"require_restart": require_restart})
 
-    connection.send_result(msg["id"], result)
+
+async def async_set_config_entry_disabled_by(
+    hass: HomeAssistant,
+    entry_id: str,
+    disabled_by: config_entries.ConfigEntryDisabler | None,
+) -> bool:
+    """Enable or disable a config entry and return whether a restart is required."""
+    try:
+        success = await hass.config_entries.async_set_disabled_by(entry_id, disabled_by)
+        # The entry may have been removed while it was reloading
+        entry = hass.config_entries.async_get_known_entry(entry_id)
+    except config_entries.OperationNotAllowed:
+        return True
+
+    return not success and entry.state not in (
+        config_entries.ConfigEntryState.SETUP_RETRY,
+        config_entries.ConfigEntryState.SETUP_ERROR,
+    )
 
 
 @websocket_api.require_admin
