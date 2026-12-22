@@ -1040,13 +1040,13 @@ class NodeEvents:
 
     @callback
     def async_remove_node_listeners(self, node_id: int) -> None:
-        """Remove the listeners that the ready event handler added to a node."""
+        """Remove the listeners that NodeEvents added to a node."""
         for unsub in self._node_listener_unsubs.pop(node_id, ()):
             unsub()
 
     @callback
     def _async_remove_all_node_listeners(self) -> None:
-        """Remove the listeners that the ready event handler added to all nodes."""
+        """Remove the listeners that NodeEvents added to all nodes."""
         for node_id in list(self._node_listener_unsubs):
             self.async_remove_node_listeners(node_id)
 

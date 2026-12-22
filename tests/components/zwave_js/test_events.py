@@ -1,6 +1,5 @@
 """Test Z-Wave JS events."""
 
-from copy import deepcopy
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -442,7 +441,10 @@ async def test_unknown_notification(
 
 
 def _send_node_events(node: Node) -> None:
-    """Send a value notification, a notification and an assumed state value update."""
+    """Send a value notification, a notification and an assumed state value update.
+
+    The value update is for the Binary Switch on endpoint 1 of the Vision ZL7432.
+    """
     node.receive_event(
         Event(
             type="value notification",
@@ -523,6 +525,7 @@ async def test_node_events_fire_once_after_reinterview(
     a notification and an update of an assumed state value must each fire one bus
     event afterwards.
     """
+    # Capture the three bus events
     node = vision_security_zl7432
     value_notification_events = async_capture_events(
         hass, "zwave_js_value_notification"
@@ -539,7 +542,7 @@ async def test_node_events_fire_once_after_reinterview(
                     "source": "node",
                     "event": "ready",
                     "nodeId": node.node_id,
-                    "nodeState": deepcopy(vision_security_zl7432_state),
+                    "nodeState": vision_security_zl7432_state,
                 },
             )
         )
@@ -555,12 +558,95 @@ async def test_node_events_fire_once_after_reinterview(
     assert len(value_updated_events) == 1
 
 
+async def test_value_added_after_reinterview_fires_value_updated_once(
+    hass: HomeAssistant,
+    client: MagicMock,
+    vision_security_zl7432: Node,
+    vision_security_zl7432_state: NodeDataType,
+    integration: MockConfigEntry,
+) -> None:
+    """Test an assumed state value that a re-interviewed node adds later.
+
+    An update of that value must fire one zwave_js_value_updated event.
+    """
+    # Capture the bus event
+    node = vision_security_zl7432
+    value_updated_events = async_capture_events(hass, "zwave_js_value_updated")
+
+    # Re-interview the node twice
+    for _ in range(2):
+        client.driver.receive_event(
+            Event(
+                type="ready",
+                data={
+                    "source": "node",
+                    "event": "ready",
+                    "nodeId": node.node_id,
+                    "nodeState": vision_security_zl7432_state,
+                },
+            )
+        )
+        await hass.async_block_till_done()
+
+    # Add a Binary Switch value on endpoint 3
+    node.receive_event(
+        Event(
+            type="value added",
+            data={
+                "source": "node",
+                "event": "value added",
+                "nodeId": node.node_id,
+                "args": {
+                    "commandClassName": "Binary Switch",
+                    "commandClass": 37,
+                    "endpoint": 3,
+                    "property": "currentValue",
+                    "propertyName": "currentValue",
+                    "metadata": {
+                        "type": "boolean",
+                        "readable": True,
+                        "writeable": False,
+                        "label": "Current value",
+                    },
+                    "value": False,
+                },
+            },
+        )
+    )
+
+    # Update the added value
+    node.receive_event(
+        Event(
+            type="value updated",
+            data={
+                "source": "node",
+                "event": "value updated",
+                "nodeId": node.node_id,
+                "args": {
+                    "commandClassName": "Binary Switch",
+                    "commandClass": 37,
+                    "endpoint": 3,
+                    "property": "currentValue",
+                    "newValue": True,
+                    "prevValue": False,
+                    "propertyName": "currentValue",
+                },
+            },
+        )
+    )
+    await hass.async_block_till_done()
+
+    # The update fired one bus event
+    assert len(value_updated_events) == 1
+
+
 async def test_node_events_fire_no_bus_events_after_unload(
     hass: HomeAssistant,
     vision_security_zl7432: Node,
     integration: MockConfigEntry,
 ) -> None:
     """Test that a node fires no bus events after its config entry is unloaded."""
+    # Capture the three bus events
     node = vision_security_zl7432
     value_notification_events = async_capture_events(
         hass, "zwave_js_value_notification"
