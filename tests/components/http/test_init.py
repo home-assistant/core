@@ -4019,24 +4019,37 @@ async def _setup_http_with_ssl(
     await hass.async_block_till_done()
 
 
+async def _run_ssl_reload_checks(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, count: int
+) -> None:
+    """Let the periodic check of the certificate files run count times."""
+    for _ in range(count):
+        freezer.tick(SSL_RELOAD_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+
 async def test_ssl_certificate_reloaded_when_renewed(
     hass: HomeAssistant,
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
+    freezer: FrozenDateTimeFactory,
     hass_storage: dict[str, Any],
 ) -> None:
     """Test a certificate renewed on disk is served without a restart."""
     await _setup_http_with_ssl(hass, hass_storage, tmp_path / "ssl")
     assert await _served_common_name(hass) == "first"
 
-    async_fire_time_changed(hass, dt_util.utcnow() + SSL_RELOAD_INTERVAL)
-    await hass.async_block_till_done(wait_background_tasks=True)
+    await _run_ssl_reload_checks(hass, freezer, 2)
     assert "Reloaded SSL certificate" not in caplog.text
 
     await hass.async_add_executor_job(_write_ssl_pem_files, tmp_path / "ssl", "second")
-    async_fire_time_changed(hass, dt_util.utcnow() + SSL_RELOAD_INTERVAL * 2)
-    await hass.async_block_till_done(wait_background_tasks=True)
 
+    # The first check after a change only notes it
+    await _run_ssl_reload_checks(hass, freezer, 1)
+    assert await _served_common_name(hass) == "first"
+
+    await _run_ssl_reload_checks(hass, freezer, 1)
     assert "Reloaded SSL certificate" in caplog.text
     assert await _served_common_name(hass) == "second"
 
@@ -4045,6 +4058,7 @@ async def test_ssl_certificate_kept_when_renewal_is_unusable(
     hass: HomeAssistant,
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
+    freezer: FrozenDateTimeFactory,
     hass_storage: dict[str, Any],
 ) -> None:
     """Test the loaded certificate is kept until the files are usable again."""
@@ -4052,14 +4066,18 @@ async def test_ssl_certificate_kept_when_renewal_is_unusable(
 
     cert_path = tmp_path / "ssl" / "cert.pem"
     await hass.async_add_executor_job(cert_path.write_text, "garbage")
-    async_fire_time_changed(hass, dt_util.utcnow() + SSL_RELOAD_INTERVAL)
-    await hass.async_block_till_done(wait_background_tasks=True)
+    await _run_ssl_reload_checks(hass, freezer, 2)
 
     assert "Could not use SSL certificate" in caplog.text
     assert await _served_common_name(hass) == "first"
 
+    await hass.async_add_executor_job(cert_path.unlink)
+    await _run_ssl_reload_checks(hass, freezer, 1)
+
+    assert "No such file or directory" in caplog.text
+    assert await _served_common_name(hass) == "first"
+
     await hass.async_add_executor_job(_write_ssl_pem_files, tmp_path / "ssl", "second")
-    async_fire_time_changed(hass, dt_util.utcnow() + SSL_RELOAD_INTERVAL * 2)
-    await hass.async_block_till_done(wait_background_tasks=True)
+    await _run_ssl_reload_checks(hass, freezer, 2)
 
     assert await _served_common_name(hass) == "second"

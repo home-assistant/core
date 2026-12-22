@@ -328,7 +328,8 @@ class HomeAssistantHTTP:
         # A certificate renewed on disk is loaded into a new context, which
         # new connections are switched to as they come in.
         self._reloaded_context: ssl.SSLContext | None = None
-        self._ssl_mtimes: tuple[int, ...] | None = None
+        self._ssl_files_loaded: tuple[tuple[int, int, int], ...] | None = None
+        self._ssl_files_seen: tuple[tuple[int, int, int], ...] | None = None
         self._ssl_reload_unsub: CALLBACK_TYPE | None = None
         self._server: asyncio.Server | None = None
         # Redirect the previous default port to the active one, bound to
@@ -577,39 +578,43 @@ class HomeAssistantHTTP:
 
         return context
 
-    def _ssl_files_mtime(self) -> tuple[int, ...] | None:
-        """Return when the certificate and key files were last written."""
-        try:
-            return tuple(
-                os.stat(path).st_mtime_ns
-                for path in (self.ssl_certificate, self.ssl_key)
-                if path
-            )
-        except OSError:
-            return None
+    def _ssl_files_state(self) -> tuple[tuple[int, int, int], ...]:
+        """Return what tells one version of the certificate files from another."""
+        stats = [os.stat(path) for path in (self.ssl_certificate, self.ssl_key) if path]
+        return tuple((stat.st_ino, stat.st_size, stat.st_mtime_ns) for stat in stats)
 
     def _load_ssl_context(self) -> ssl.SSLContext | None:
-        """Create the SSL context and note when its files were last written."""
-        self._ssl_mtimes = self._ssl_files_mtime()
+        """Create the SSL context and note which files it was made from."""
+        try:
+            self._ssl_files_loaded = self._ssl_files_state()
+        except OSError:
+            # Creating the context reports the file that cannot be read
+            self._ssl_files_loaded = None
         return self._create_ssl_context()
 
     def _reload_ssl_context(self) -> ssl.SSLContext | None:
         """Return a context with the certificate on disk, if it changed."""
-        mtimes = self._ssl_files_mtime()
-        if mtimes is None or mtimes == self._ssl_mtimes:
+        state = self._ssl_files_state()
+        if state == self._ssl_files_loaded:
+            self._ssl_files_seen = None
+            return None
+        if state != self._ssl_files_seen:
+            # Load the files once they are the same at two checks in a row,
+            # so a renewal that is still being written is not loaded half way.
+            self._ssl_files_seen = state
             return None
         context = self._create_ssl_context()
-        self._ssl_mtimes = mtimes
+        self._ssl_files_loaded = state
         return context
 
     async def _async_reload_ssl_context(self, _now: dt.datetime) -> None:
         """Pick up a renewed certificate without a restart."""
         try:
             context = await self.hass.async_add_executor_job(self._reload_ssl_context)
-        except HomeAssistantError as err:
-            # The renewal may be half written. Keep serving the certificate
-            # we have and try again at the next check.
-            _LOGGER.warning("%s", err)
+        except (OSError, HomeAssistantError) as err:
+            # Keep serving the certificate we have and try again at the next
+            # check.
+            _LOGGER.warning("Could not reload SSL certificate: %s", err)
             return
         if context is not None:
             self._reloaded_context = context
