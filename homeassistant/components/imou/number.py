@@ -13,9 +13,10 @@ from homeassistant.components.number import (
 )
 from homeassistant.const import EntityCategory, UnitOfTime
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import imou_device_identifier
+from .const import DOMAIN, imou_device_identifier
 from .coordinator import ImouConfigEntry, ImouDataUpdateCoordinator
 from .entity import ImouEntity
 from .helpers import async_wrap_imou_command
@@ -78,19 +79,25 @@ class ImouCountdownNumber(ImouEntity, NumberEntity):
 
     @property
     @override
-    def native_value(self) -> float:
+    def native_value(self) -> float | None:
         """Return remaining countdown minutes reported by the device."""
-        raw = self.device.texts.get(self.entity_description.key, {}).get(
-            PARAM_STATE, "0"
-        )
+        raw = self.device.texts.get(self.entity_description.key, {}).get(PARAM_STATE)
+        if raw is None:
+            return None
         try:
             return float(max(0, int(raw)))
         except TypeError, ValueError:
-            return 0.0
+            return None
 
     @override
     async def async_set_native_value(self, value: float) -> None:
         """Write countdown minutes to the device."""
+        if not value.is_integer():
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_countdown_minutes",
+                translation_placeholders={"value": str(value)},
+            )
         await self._async_set_countdown(int(value))
 
     @async_wrap_imou_command("set_text_value_failed")

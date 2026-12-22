@@ -206,6 +206,9 @@
     "invalid_auth": {
       "message": "Imou rejected the App ID and App secret"
     },
+    "invalid_countdown_minutes": {
+      "message": "Countdown duration must be a whole number of minutes, got {value}"
+    },
     "press_button_failed": {
       "message": "Imou rejected the button press"
     },

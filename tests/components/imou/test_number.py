@@ -22,9 +22,9 @@ from homeassistant.components.number import (
     NumberServiceArgument,
 )
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 from .const import UNKNOWN_TEXT_KEY, create_online_device, number_mock_devices
@@ -177,24 +177,82 @@ async def test_countdown_updates_from_cloud_poll(
                 "d1",
                 "Device 1",
                 button_keys=(),
-                texts={PARAM_COUNT_DOWN_SWITCH: {PARAM_STATE: raw_value}},
+                texts={PARAM_COUNT_DOWN_SWITCH: text_payload},
             )
         ]
-        for raw_value in ("invalid", None, "-5")
+        for text_payload in (
+            {},
+            {PARAM_STATE: None},
+            {PARAM_STATE: "invalid"},
+        )
     ],
     indirect=True,
 )
 @pytest.mark.usefixtures("init_integration")
-async def test_countdown_invalid_or_negative_value_falls_back_to_zero(
+async def test_countdown_missing_or_invalid_value_is_unknown(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Malformed or negative cloud values are reported as 0."""
+    """Missing or unparsable cloud values are reported as unknown."""
+    entity_id = entity_registry.async_get_entity_id(
+        NUMBER_DOMAIN, "imou", f"d1${PARAM_COUNT_DOWN_SWITCH}"
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == STATE_UNKNOWN
+
+
+@pytest.mark.parametrize("platforms", [[Platform.NUMBER]], indirect=True)
+@pytest.mark.parametrize(
+    "imou_mock_devices",
+    [
+        [
+            create_online_device(
+                "d1",
+                "Device 1",
+                button_keys=(),
+                texts={PARAM_COUNT_DOWN_SWITCH: {PARAM_STATE: "-5"}},
+            )
+        ]
+    ],
+    indirect=True,
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_countdown_negative_value_clamped_to_zero(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Negative cloud values are clamped to 0."""
     entity_id = entity_registry.async_get_entity_id(
         NUMBER_DOMAIN, "imou", f"d1${PARAM_COUNT_DOWN_SWITCH}"
     )
     assert entity_id is not None
     assert hass.states.get(entity_id).state == "0.0"
+
+
+@pytest.mark.parametrize("platforms", [[Platform.NUMBER]], indirect=True)
+@pytest.mark.parametrize("imou_mock_devices", [number_mock_devices], indirect=True)
+@pytest.mark.usefixtures("init_integration")
+async def test_set_value_rejects_fractional_minutes(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_imou_ha_device_manager: MagicMock,
+) -> None:
+    """Fractional minute values raise a validation error instead of truncating."""
+    entity_id = entity_registry.async_get_entity_id(
+        NUMBER_DOMAIN, "imou", f"d1${PARAM_COUNT_DOWN_SWITCH}"
+    )
+    assert entity_id is not None
+
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            NUMBER_DOMAIN,
+            NumberService.SET_VALUE,
+            {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: 0.98},
+            blocking=True,
+        )
+
+    assert err.value.translation_key == "invalid_countdown_minutes"
+    mock_imou_ha_device_manager.async_set_text_value.assert_not_awaited()
 
 
 @pytest.mark.parametrize("platforms", [[Platform.NUMBER]], indirect=True)
