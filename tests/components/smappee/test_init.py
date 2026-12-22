@@ -255,20 +255,28 @@ async def test_update_request_error_retries(
 
 
 @pytest.mark.parametrize(
-    "error",
+    ("error", "expected_state"),
     [
-        ReadTimeout("read timed out"),
-        ConnectionRefusedError("MQTT connection refused"),
-        OAuth2TokenRequestConnectionError(domain=DOMAIN),
+        (ReadTimeout("read timed out"), ConfigEntryState.SETUP_RETRY),
+        (
+            ConnectionRefusedError("MQTT connection refused"),
+            ConfigEntryState.SETUP_RETRY,
+        ),
+        (
+            OAuth2TokenRequestConnectionError(domain=DOMAIN),
+            ConfigEntryState.SETUP_RETRY,
+        ),
+        (TypeError("unexpected response"), ConfigEntryState.SETUP_ERROR),
     ],
 )
-async def test_setup_error_closes_and_retries(
+async def test_setup_error_closes_connections(
     hass: HomeAssistant,
     cloud_entry: MockConfigEntry,
     aioclient_mock: AiohttpClientMocker,
     error: Exception,
+    expected_state: ConfigEntryState,
 ) -> None:
-    """Test a connection error during setup closes the instance and retries."""
+    """Test an error during setup closes the MQTT connections."""
     aioclient_mock.post(TOKEN_URL["PRODUCTION"], json=MOCK_TOKEN_RESPONSE)
     with (
         patch("pysmappee.Smappee.load_service_locations", side_effect=error),
@@ -277,7 +285,7 @@ async def test_setup_error_closes_and_retries(
         await hass.config_entries.async_setup(cloud_entry.entry_id)
         await hass.async_block_till_done()
 
-    assert cloud_entry.state is ConfigEntryState.SETUP_RETRY
+    assert cloud_entry.state is expected_state
     mock_close.assert_called_once_with()
 
 
