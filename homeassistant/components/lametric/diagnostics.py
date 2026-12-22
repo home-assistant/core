@@ -40,4 +40,4 @@ async def async_get_config_entry_diagnostics(
         }
         for package, app in coordinator.apps.items()
     }
-    return async_redact_data(data, TO_REDACT)
+    return async_redact_data(data, TO_REDACT)  # type: ignore[no-any-return]

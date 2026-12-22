@@ -1,7 +1,6 @@
 """Config flow for izone."""
 
 import asyncio
-from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 import logging
@@ -88,7 +87,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
             return False
         return self_uid == other_uid
 
-    # -- User-visible and internal steps (roughly: import → user → discovery UI → HK → fan-out → confirm)
+    # -- User-visible and internal steps (roughly: import → user → discovery UI → HK → confirm)
 
     async def async_step_import(
         self, _import_data: dict[str, Any] | None = None
@@ -177,10 +176,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors={"base": "no_devices_found"}
             )
         if len(candidates) == 1:
-            return self.async_abort(
-                reason="continue_setup",
-                next_flow=(FlowType.CONFIG_FLOW, candidates[0].flow_id),
-            )
+            return self._async_handoff_to_shelf(candidates[0])
 
         selection_schema = probatio.Schema(
             {
@@ -222,10 +218,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
             candidate.uid: candidate for candidate in self._async_user_candidates()
         }
         if (selected := by_uid.get(selected_uid)) is not None:
-            return self.async_abort(
-                reason="continue_setup",
-                next_flow=(FlowType.CONFIG_FLOW, selected.flow_id),
-            )
+            return self._async_handoff_to_shelf(selected)
         if selected_uid in self._async_current_ids(include_ignore=True):
             return self.async_abort(reason="already_configured")
         return self.async_abort(reason="no_devices_found")
@@ -331,7 +324,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_homekit(
         self, discovery_info: ZeroconfServiceInfo
     ) -> ConfigFlowResult:
-        """Map HomeKit ``md`` to an iZone UID, discover LAN controllers, then confirm."""
+        """Map HomeKit ``md`` to an iZone UID, look it up on the LAN, then confirm."""
         model = discovery_info.properties.get("md", "")
         if not model.startswith("iZone "):
             return self.async_abort(reason="no_devices_found")
@@ -347,14 +340,9 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
 
         # A HomeKit advertisement implies a specific UID is on the LAN.  Wait for it.
         try:
-            endpoints = await izone_discovery.async_discover_all_endpoints(self.hass)
-            endpoint = endpoints.get(device_uid)
-            if endpoint is None:
-                endpoint = await izone_discovery.async_discover_endpoint(
-                    self.hass, device_uid
-                )
-                if endpoint is not None:
-                    endpoints = {**endpoints, endpoint.uid: endpoint}
+            endpoint = await izone_discovery.async_discover_endpoint(
+                self.hass, device_uid
+            )
         except pizone.EndpointVerifyError as err:
             _LOGGER.debug("iZone controller did not verify: %s", err)
             return self.async_abort(reason=VERIFY_FAILURE_KEYS[err.failure])
@@ -370,18 +358,13 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
         # Re-check after awaiting discovery to catch mid-flight configuration.
         self._abort_if_unique_id_configured()
 
-        self._async_fan_out_discovered_endpoints(
-            endpoints.values(),
-            selected_uid=device_uid,
-        )
-
         return await self.async_step_confirm()
 
     @override
     async def async_step_integration_discovery(
         self, discovery_info: DiscoveryInfoType
     ) -> ConfigFlowResult:
-        """Handle fan-out, YAML import secondaries, and runtime discovery."""
+        """Handle a controller offered by discovery or shelved from a typed host."""
         uid = self.context["unique_id"]
         host = discovery_info[CONF_HOST]
         await self.async_set_unique_id(uid)
@@ -583,23 +566,3 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
             title=self._entry_title(endpoint.uid),
             data={CONF_HOST: endpoint.host},
         )
-
-    @callback
-    def _async_fan_out_discovered_endpoints(
-        self,
-        endpoints: Iterable[pizone.ControllerEndpoint],
-        *,
-        selected_uid: str,
-    ) -> None:
-        """Start confirm flows for every other discovered UID (import uses its own path)."""
-        current_ids = self._async_current_ids(include_ignore=True)
-        in_progress_ids = {
-            flow["context"].get("unique_id")
-            for flow in self._async_in_progress(include_uninitialized=True)
-        }
-        for candidate in endpoints:
-            if candidate.uid == selected_uid:
-                continue
-            if candidate.uid in current_ids or candidate.uid in in_progress_ids:
-                continue
-            izone_discovery.async_note_integration_discovery(self.hass, candidate)

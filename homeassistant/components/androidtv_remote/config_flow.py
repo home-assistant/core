@@ -1,5 +1,6 @@
 """Config flow for Android TV Remote integration."""
 
+from asyncio import timeout
 from collections.abc import Mapping
 import logging
 from typing import Any, override
@@ -13,6 +14,7 @@ from androidtvremote2 import (
 import probatio
 
 from homeassistant.config_entries import (
+    SOURCE_IGNORE,
     SOURCE_REAUTH,
     SOURCE_RECONFIGURE,
     ConfigFlow,
@@ -29,6 +31,7 @@ from homeassistant.helpers.selector import (
     SelectSelectorMode,
 )
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
+from homeassistant.util.network import is_ipv4_address
 
 from .const import CONF_APP_ICON, CONF_APP_NAME, CONF_APPS, CONF_ENABLE_IME, DOMAIN
 from .helpers import AndroidTVRemoteConfigEntry, create_api, get_enable_ime
@@ -55,6 +58,7 @@ class AndroidTVRemoteConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Android TV Remote."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     api: AndroidTVRemote
     host: str
@@ -178,28 +182,48 @@ class AndroidTVRemoteConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="cannot_connect")
         self.mac = mac
         existing_config_entry = await self.async_set_unique_id(format_mac(mac))
+        if existing_config_entry and existing_config_entry.source == SOURCE_IGNORE:
+            return self.async_abort(reason="already_configured")
         # Sometimes, devices send an invalid zeroconf message with multiple addresses
         # and one of them, which could end up being in discovery_info.host, is from a
         # different device. If any of the discovery_info.ip_addresses matches the
-        # existing host, don't update the host.
+        # existing host, don't update the host, unless the device at the new host
+        # is this device: when a device gets a new IP address, its old address is
+        # usually still cached, so it is listed next to the new one.
+        if existing_config_entry and len(discovery_info.ip_addresses) > 1:
+            existing_host = existing_config_entry.data[CONF_HOST]
+            if (
+                existing_host != self.host
+                and existing_host
+                in [str(ip_address) for ip_address in discovery_info.ip_addresses]
+                and not await self._async_is_same_device(self.host)
+            ):
+                self.host = existing_host
+        # Right after a reboot, a device can announce only its IPv6 address. Don't
+        # replace a configured IPv4 host with it, since IPv6 may not be reachable
+        # from Home Assistant.
         if (
             existing_config_entry
-            # Ignored entries don't have host
-            and CONF_HOST in existing_config_entry.data
-            and len(discovery_info.ip_addresses) > 1
+            and discovery_info.ip_address.version == 6
+            and is_ipv4_address(existing_config_entry.data[CONF_HOST])
         ):
-            existing_host = existing_config_entry.data[CONF_HOST]
-            if existing_host != self.host:
-                if existing_host in [
-                    str(ip_address) for ip_address in discovery_info.ip_addresses
-                ]:
-                    self.host = existing_host
+            self.host = existing_config_entry.data[CONF_HOST]
         self._abort_if_unique_id_configured(
             updates={CONF_HOST: self.host, CONF_NAME: self.name}
         )
         _LOGGER.debug("New Android TV device found via zeroconf: %s", self.name)
         self.context.update({"title_placeholders": {"name": self.name}})
         return await self.async_step_zeroconf_confirm()
+
+    async def _async_is_same_device(self, host: str) -> bool:
+        """Return whether the Android TV at host has this flow's MAC address."""
+        api = create_api(self.hass, host, enable_ime=False)
+        try:
+            async with timeout(5.0):
+                _, mac = await api.async_get_name_and_mac()
+        except CannotConnect, InvalidAuth, TimeoutError:
+            return False
+        return format_mac(mac) == self.unique_id
 
     async def async_step_zeroconf_confirm(
         self, user_input: dict[str, Any] | None = None

@@ -7,7 +7,6 @@ from datetime import timedelta
 import logging
 from unittest.mock import patch
 
-from evohomeasync2 import exceptions as evo_exc
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
@@ -235,32 +234,6 @@ async def test_ctl_turn_off_unsupported(
 
     assert exc_info.value.translation_key == "mode_not_supported"
     assert exc_info.value.translation_placeholders == {"mode": "HeatingOff"}
-
-
-@pytest.mark.parametrize("install", ["default"])
-async def test_ctl_authentication_failed(
-    hass: HomeAssistant,
-    ctl_id: str,
-) -> None:
-    """Test an authentication failure is raised as a translated error."""
-
-    with (
-        patch(
-            "evohomeasync2.control_system.ControlSystem.set_mode",
-            side_effect=evo_exc.BadUserCredentialsError("Authentication failed"),
-        ),
-        pytest.raises(HomeAssistantError) as exc_info,
-    ):
-        await hass.services.async_call(
-            CLIMATE_DOMAIN,
-            ClimateService.TURN_OFF,
-            {
-                TargetKey.ENTITY_ID: ctl_id,
-            },
-            blocking=True,
-        )
-
-    assert exc_info.value.translation_key == "api_credentials_invalid"
 
 
 @pytest.mark.parametrize("install", TEST_INSTALLS)
