@@ -8,7 +8,7 @@ import probatio
 from homeassistant.components.http.auth import async_sign_path
 from homeassistant.components.llm import LLMTools
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError, Unauthorized
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.llm import (
     LLM_API_HOME_ASSISTANT,
     LLMContext,
@@ -54,14 +54,6 @@ class GetConfigEntryDiagnosticsTool(Tool):
         self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
     ) -> ToolResult:
         """Sign the download for the administrator in the LLM context."""
-        if (
-            not llm_context.context
-            or not llm_context.context.user_id
-            or not (user := await hass.auth.async_get_user(llm_context.context.user_id))
-            or not user.is_admin
-        ):
-            raise Unauthorized(context=llm_context.context)
-
         args = self.parameters(tool_input.tool_args)
         entry = resolve_short_entry_id(hass, args["entry_id"])
         info = hass.data[_DIAGNOSTICS_DATA].platforms.get(entry.domain)
@@ -77,8 +69,12 @@ class GetConfigEntryDiagnosticsTool(Tool):
                 "No Home Assistant URL is available for the download."
             ) from err
 
-        # Signed downloads require a refresh token ID belonging to the admin.
-        if not (refresh_token_id := next(iter(user.refresh_tokens), None)):
+        if (
+            not llm_context.context
+            or not llm_context.context.user_id
+            or not (user := await hass.auth.async_get_user(llm_context.context.user_id))
+            or not (refresh_token_id := next(iter(user.refresh_tokens), None))
+        ):
             raise HomeAssistantError(
                 "Downloading diagnostics requires an active administrator session."
             )

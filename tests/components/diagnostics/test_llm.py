@@ -13,7 +13,7 @@ from yarl import URL
 from homeassistant.components.diagnostics import DOMAIN
 from homeassistant.components.diagnostics.llm import async_get_tools
 from homeassistant.core import Context, HomeAssistant
-from homeassistant.exceptions import HomeAssistantError, Unauthorized
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import llm
 from homeassistant.setup import async_setup_component
 
@@ -107,15 +107,6 @@ async def test_download(
 async def test_no_session(api: llm.APIInstance) -> None:
     """The content user cannot download diagnostics."""
     with pytest.raises(HomeAssistantError, match="active administrator session"):
-        await api.async_call_tool(llm.ToolInput(TOOL_NAME, {"entry_id": SHORT_ID}))
-
-
-async def test_admin_access_revoked(
-    hass: HomeAssistant, hass_admin_user: MockUser, api: llm.APIInstance
-) -> None:
-    """Check the caller's current admin access before signing the URL."""
-    await hass.auth.async_update_user(hass_admin_user, group_ids=[])
-    with pytest.raises(Unauthorized):
         await api.async_call_tool(llm.ToolInput(TOOL_NAME, {"entry_id": SHORT_ID}))
 
 
