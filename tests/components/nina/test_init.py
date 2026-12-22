@@ -159,7 +159,7 @@ async def test_sensors_connection_error(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test the creation and values of the NINA sensors with no connected."""
-    caplog.set_level(logging.WARNING, logger="homeassistant.components.nina")
+    caplog.set_level(logging.DEBUG, logger="homeassistant.components.nina")
     mock_nina_class.update.return_value = {
         region: RegionUpdate(error=ApiError("Could not connect to Api"))
         for region in mock_config_entry.data[CONF_REGIONS]
@@ -267,7 +267,7 @@ async def test_region_not_found_logged_once(
     nina_warnings: list[Warning],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test persistent region errors only log a warning once."""
+    """Test persistent region errors only log an info message once."""
     caplog.set_level(logging.DEBUG, logger="homeassistant.components.nina")
     mock_nina_class.update.return_value = {
         "083350000000": RegionUpdate(warnings=deepcopy(nina_warnings)),
@@ -287,7 +287,7 @@ async def test_region_not_found_logged_once(
         and "Could not fetch region 010590000000" in record.getMessage()
     ]
     assert [record.levelno for record in records] == [
-        logging.WARNING,
+        logging.INFO,
         logging.DEBUG,
     ]
 
@@ -316,8 +316,10 @@ async def test_region_recovers_after_error(
     mock_config_entry_multiple_regions: MockConfigEntry,
     mock_nina_class: AsyncMock,
     nina_warnings: list[Warning],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test a region failure during polling and its recovery."""
+    caplog.set_level(logging.INFO, logger="homeassistant.components.nina")
     mock_nina_class.update.return_value = {
         region: RegionUpdate(warnings=deepcopy(nina_warnings))
         for region in mock_config_entry_multiple_regions.data[CONF_REGIONS]
@@ -360,3 +362,14 @@ async def test_region_recovers_after_error(
     state = hass.states.get("binary_sensor.test_stadt_warning_1")
     assert state is not None
     assert state.state == STATE_ON
+
+    async_fire_time_changed(hass, utcnow() + SCAN_INTERVAL * 3)
+    await hass.async_block_till_done()
+
+    records = [
+        record
+        for record in caplog.records
+        if record.name == "homeassistant.components.nina"
+        and "Region 010590000000 is available again" in record.getMessage()
+    ]
+    assert [record.levelno for record in records] == [logging.INFO]

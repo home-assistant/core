@@ -91,11 +91,14 @@ class NINADataUpdateCoordinator(
         return self._failed_regions
 
     def _log_region_error(self, region_id: str, error: ApiError) -> None:
-        """Log a region error once as warning, then as debug."""
-        log = (
-            LOGGER.debug if region_id in self._logged_region_errors else LOGGER.warning
-        )
+        """Log a region error once as info, then as debug."""
+        log = LOGGER.debug if region_id in self._logged_region_errors else LOGGER.info
         log("Could not fetch region %s: %s", region_id, error)
+
+    @staticmethod
+    def _log_region_recovered(region_id: str) -> None:
+        """Log a region recovery."""
+        LOGGER.info("Region %s is available again", region_id)
 
     def _log_warning_error(
         self, region_id: str, warning_id: str, error: ApiError
@@ -143,7 +146,8 @@ class NINADataUpdateCoordinator(
             for region_id, error in failed_updates:
                 current_region_errors.add(region_id)
                 self._log_region_error(region_id, error)
-
+            for region_id in self._logged_region_errors - current_region_errors:
+                self._log_region_recovered(region_id)
             for region_id, region_update in successful_updates.items():
                 for warning_id, error in region_update.warning_errors.items():
                     current_warning_errors.add((region_id, warning_id))
