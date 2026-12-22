@@ -412,12 +412,7 @@ class ProtectData:
         only when its capabilities are complete, so a cached object is not
         enough.
         """
-        if (
-            device.model not in DEVICES_THAT_ADOPT
-            or not device.is_adopted_by_us
-            or device.mac in self._known_macs
-            or device.id in self._waiting_ids
-        ):
+        if device.mac in self._known_macs or device.id in self._waiting_ids:
             return
         self._waiting_ids.add(device.id)
         if device.id in self._public_ids:

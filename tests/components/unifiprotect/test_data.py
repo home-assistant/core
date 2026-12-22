@@ -196,18 +196,23 @@ async def test_unadopted_device_not_offered(
     assert not _has_entities(entity_registry, light)
 
 
+@pytest.mark.parametrize("removed", [False, True])
 async def test_device_gone_while_waiting(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     ufp: MockUFPFixture,
     light: Light,
     freezer: FrozenDateTimeFactory,
+    removed: bool,
 ) -> None:
-    """A device removed before the public API announced it is not offered."""
+    """A device removed or unadopted while it waits is not offered."""
     await init_entry(hass, ufp, [])
     light._api = ufp.api
     await adopt_devices(hass, ufp, [light], known_publicly=False)
-    await remove_entities(hass, ufp, [light])
+    if removed:
+        await remove_entities(hass, ufp, [light])
+    else:
+        light.is_adopted = False
 
     await _pass_time(hass, freezer, timedelta(seconds=PUBLIC_DEVICE_TIMEOUT + 1))
     assert not _has_entities(entity_registry, light)
@@ -235,6 +240,23 @@ async def test_known_device_announced_again(
     state = hass.states.get("select.test_camera_recording_mode")
     assert state
     assert state.state == STATE_UNAVAILABLE
+
+
+async def test_known_devices_not_offered_by_refresh(
+    hass: HomeAssistant,
+    ufp: MockUFPFixture,
+    new_device: ProtectAdoptableDeviceModel,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The periodic refresh adds nothing for the devices known since setup."""
+    await init_entry(hass, ufp, [new_device], regenerate_ids=False)
+    entity_ids = hass.states.async_entity_ids()
+
+    await _pass_time(hass, freezer, SCAN_INTERVAL)
+    await _pass_time(hass, freezer, timedelta(seconds=PUBLIC_DEVICE_TIMEOUT + 1))
+    assert hass.states.async_entity_ids() == entity_ids
+    assert "does not generate unique IDs" not in caplog.text
 
 
 async def test_device_announced_during_setup(
