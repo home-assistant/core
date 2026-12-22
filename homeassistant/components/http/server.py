@@ -355,11 +355,8 @@ class HomeAssistantHTTP:
         ``OSError`` if the configured address cannot be bound.
         """
         if self.ssl_certificate:
-            self._ssl_mtimes = await self.hass.async_add_executor_job(
-                self._ssl_files_mtime
-            )
             self.context = await self.hass.async_add_executor_job(
-                self._create_ssl_context
+                self._load_ssl_context
             )
         self._server = await self._async_create_server()
 
@@ -590,6 +587,11 @@ class HomeAssistantHTTP:
             )
         except OSError:
             return None
+
+    def _load_ssl_context(self) -> ssl.SSLContext | None:
+        """Create the SSL context and note when its files were last written."""
+        self._ssl_mtimes = self._ssl_files_mtime()
+        return self._create_ssl_context()
 
     def _reload_ssl_context(self) -> ssl.SSLContext | None:
         """Return a context with the certificate on disk, if it changed."""
