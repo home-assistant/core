@@ -218,5 +218,7 @@ async def test_entry_diagnostics_api_key(
 
     assert diagnostics["config"]["data"][CONF_API_KEY] == REDACTED
     assert diagnostics["config"]["data"][CONF_HOST] == REDACTED
+    assert diagnostics["config"]["unique_id"] == REDACTED
     assert diagnostics["role_is_admin"] is True
     assert DEFAULT_API_KEY not in json.dumps(diagnostics)
+    assert network_api_config_entry_setup.data[CONF_HOST] not in json.dumps(diagnostics)

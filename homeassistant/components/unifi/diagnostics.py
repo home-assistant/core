@@ -10,6 +10,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import format_mac
 
 from . import UnifiConfigEntry
+from .const import CONF_CONNECTION_MODE, CONNECTION_MODE_API_KEY
 
 TO_REDACT = {CONF_API_KEY, CONF_PASSWORD}
 REDACT_CONFIG = {CONF_API_KEY, CONF_HOST, CONF_PASSWORD, CONF_USERNAME}
@@ -91,6 +92,8 @@ async def async_get_config_entry_diagnostics(
     diag["config"] = async_redact_data(
         async_replace_dict_data(config_entry.as_dict(), macs_to_redact), REDACT_CONFIG
     )
+    if config_entry.data.get(CONF_CONNECTION_MODE) == CONNECTION_MODE_API_KEY:
+        diag["config"]["unique_id"] = REDACTED
     diag["role_is_admin"] = hub.is_admin
     diag["clients"] = {
         macs_to_redact[k]: async_redact_data(
