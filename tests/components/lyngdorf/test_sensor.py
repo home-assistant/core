@@ -38,7 +38,7 @@ async def test_sensor_none_values(
     mock_receiver: MagicMock,
 ) -> None:
     """Test a sensor shows unknown when the device reports nothing."""
-    mock_receiver.audio_information_reading.value = None
+    mock_receiver.audio_information.value = None
     notify_receiver_update(mock_receiver)
     await hass.async_block_till_done()
 
@@ -53,8 +53,8 @@ async def test_enum_sensor_ignores_unknown_device_value(
     mock_receiver: MagicMock,
 ) -> None:
     """Test an input the library could not name is reported as unknown."""
-    mock_receiver.audio_input_reading.options = ["optical"]
-    mock_receiver.audio_input_reading.value = "audio-37"
+    mock_receiver.audio_input.options = ["optical"]
+    mock_receiver.audio_input.value = "audio-37"
 
     notify_receiver_update(mock_receiver)
     await hass.async_block_till_done()
@@ -67,13 +67,13 @@ async def test_enum_sensor_ignores_unknown_device_value(
     [
         pytest.param(
             "sensor.mock_lyngdorf_video_input",
-            "video_input_reading",
+            "video_input",
             ["DP"],
             id="video",
         ),
         pytest.param(
             "sensor.mock_lyngdorf_streaming_source",
-            "streaming_source_reading",
+            "streaming_source",
             ["Spotify"],
             id="stream",
         ),
@@ -101,8 +101,8 @@ async def test_zone_b_sensors_read_the_zone_readings(
     mock_receiver: MagicMock,
 ) -> None:
     """Test the Zone B sensors follow the zone's readings."""
-    mock_receiver.zone_b.audio_input_reading.value = "optical"
-    mock_receiver.zone_b.streaming_source_reading.value = "AirPlay"
+    mock_receiver.zone_b.audio_input.value = "optical"
+    mock_receiver.zone_b.streaming_source.value = "AirPlay"
     notify_receiver_update(mock_receiver)
     await hass.async_block_till_done()
 
@@ -119,15 +119,15 @@ async def test_enum_options_follow_the_device(
     mock_receiver: MagicMock,
 ) -> None:
     """Test enum options track the lists the device reports."""
-    mock_receiver.audio_input_reading.options = ["HDMI", "optical"]
-    mock_receiver.audio_input_reading.value = "HDMI"
+    mock_receiver.audio_input.options = ["HDMI", "optical"]
+    mock_receiver.audio_input.value = "HDMI"
     notify_receiver_update(mock_receiver)
     await hass.async_block_till_done()
 
     state = hass.states.get("sensor.mock_lyngdorf_audio_input")
     assert state.attributes["options"] == ["HDMI", "optical"]
 
-    mock_receiver.audio_input_reading.options = ["HDMI", "optical", "ARC"]
+    mock_receiver.audio_input.options = ["HDMI", "optical", "ARC"]
     notify_receiver_update(mock_receiver)
     await hass.async_block_till_done()
 
