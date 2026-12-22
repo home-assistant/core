@@ -36,15 +36,15 @@
   },
   "issues": {
     "validation_failed_blueprint": {
-      "description": "The blueprinted script \"{name}\" (`{entity_id}`) failed to set up.\n\nError:`{error}`.\n\nTo fix this error, [edit the script]({edit}) to correct it, then save and reload the script configuration.",
+      "description": "The blueprinted script \"{name}\" (`{entity_id}`) failed to set up.\n\nError:\n\n```\n{error}\n```\n\nTo fix this error, [edit the script]({edit}) to correct it, then save and reload the script configuration.",
       "title": "[%key:component::script::common::validation_failed_title%]"
     },
     "validation_failed_schema": {
-      "description": "The script \"{name}\" (`{entity_id}`) is not active because the configuration has errors.\n\nError:`{error}`.\n\nTo fix this error, [edit the script]({edit}) to correct it, then save and reload the script configuration.",
+      "description": "The script \"{name}\" (`{entity_id}`) is not active because the configuration has errors.\n\nError:\n\n```\n{error}\n```\n\nTo fix this error, [edit the script]({edit}) to correct it, then save and reload the script configuration.",
       "title": "[%key:component::script::common::validation_failed_title%]"
     },
     "validation_failed_sequence": {
-      "description": "The script \"{name}\" (`{entity_id}`) is not active because its sequence could not be set up.\n\nError:`{error}`.\n\nTo fix this error, [edit the script]({edit}) to correct it, then save and reload the script configuration.",
+      "description": "The script \"{name}\" (`{entity_id}`) is not active because its sequence could not be set up.\n\nError:\n\n```\n{error}\n```\n\nTo fix this error, [edit the script]({edit}) to correct it, then save and reload the script configuration.",
       "title": "[%key:component::script::common::validation_failed_title%]"
     }
   },

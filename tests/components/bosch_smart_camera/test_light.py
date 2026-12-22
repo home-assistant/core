@@ -26,8 +26,8 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.bosch_smart_camera.coordinator import SCAN_INTERVAL
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
     LightService,
 )
 from homeassistant.config_entries import ConfigEntryState
@@ -486,7 +486,7 @@ async def test_gen2_light_entities(
     assert hass.states.get(TOP).state == STATE_OFF
     bottom = hass.states.get(BOTTOM)
     assert bottom.state == STATE_ON
-    assert bottom.attributes[ATTR_BRIGHTNESS] == 153
+    assert bottom.attributes[LightEntityStateAttribute.BRIGHTNESS] == 153
     assert entity_registry.async_get(TOP).unique_id == f"{CAMERA_ID}_top_led"
 
 
@@ -503,7 +503,9 @@ async def test_gen2_front_light(
     await _call(hass, LightService.TURN_ON, FRONT)
     assert _written(mock_set_group) == {"front": LightGroup(100, white_balance=-1.0)}
     assert mock_enable.await_args.args[3:] == (LightSwitchGroup.FRONT, True)
-    assert hass.states.get(FRONT).attributes[ATTR_BRIGHTNESS] == 255
+    assert (
+        hass.states.get(FRONT).attributes[LightEntityStateAttribute.BRIGHTNESS] == 255
+    )
 
     await _call(hass, LightService.TURN_ON, FRONT, brightness=64)
     assert _written(mock_set_group) == {"front": LightGroup(25, white_balance=-1.0)}
@@ -632,7 +634,9 @@ async def test_gen2_poll_started_before_a_write_does_not_overwrite_it(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    assert hass.states.get(FRONT).attributes[ATTR_BRIGHTNESS] == 102
+    assert (
+        hass.states.get(FRONT).attributes[LightEntityStateAttribute.BRIGHTNESS] == 102
+    )
 
 
 @pytest.mark.usefixtures("mock_gen2", "mock_set_group", "mock_enable")
@@ -656,7 +660,9 @@ async def test_gen2_write_during_poll_keeps_polled_untouched_groups(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    assert hass.states.get(FRONT).attributes[ATTR_BRIGHTNESS] == 102
+    assert (
+        hass.states.get(FRONT).attributes[LightEntityStateAttribute.BRIGHTNESS] == 102
+    )
     assert hass.states.get(TOP).state == STATE_ON
 
 
@@ -710,17 +716,23 @@ async def test_gen2_failed_poll_during_the_toggle_keeps_the_lights(
     mock_config_entry: MockConfigEntry,
     mock_lighting_switch: AsyncMock,
     mock_enable: AsyncMock,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test a poll failing while the toggle is sent keeps the written state."""
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data
 
     async def failing_poll(*args: Any, **kwargs: Any) -> None:
         mock_lighting_switch.side_effect = BoschCameraConnectionError("offline")
-        await coordinator.async_refresh()
+        polls = mock_lighting_switch.await_count
+        freezer.tick(SCAN_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert mock_lighting_switch.await_count > polls
 
     mock_enable.side_effect = failing_poll
     await _call(hass, LightService.TURN_ON, FRONT, brightness=102)
 
     assert hass.states.get(FRONT).state == STATE_ON
-    assert hass.states.get(FRONT).attributes[ATTR_BRIGHTNESS] == 102
+    assert (
+        hass.states.get(FRONT).attributes[LightEntityStateAttribute.BRIGHTNESS] == 102
+    )

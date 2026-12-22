@@ -10,9 +10,11 @@ from homeassistant.components.climate import (
     PRESET_SLEEP,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
+    HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
@@ -127,6 +129,14 @@ class Touchline(CoordinatorEntity[TouchlineCoordinator], ClimateEntity):
 
     @property
     @override
+    def hvac_action(self) -> HVACAction | None:
+        """Return whether the thermostat is calling for heat."""
+        if (heating := self._room.heating) is None:
+            return None
+        return HVACAction.HEATING if heating else HVACAction.IDLE
+
+    @property
+    @override
     def native_target_temperature(self) -> float | None:
         """Return the target temperature."""
         return self._room.target_temperature
@@ -172,7 +182,7 @@ class Touchline(CoordinatorEntity[TouchlineCoordinator], ClimateEntity):
         try:
             success = (
                 await self.coordinator.controller.set_room_target_temperature_async(
-                    self._room.index, kwargs[ATTR_TEMPERATURE]
+                    self._room.index, kwargs[ClimateServiceArgument.TEMPERATURE]
                 )
             )
         except TouchlineError as err:

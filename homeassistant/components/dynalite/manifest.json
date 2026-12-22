@@ -6,12 +6,12 @@
     "lighting.lighting_systems",
     "hubs_protocols.building_automation"
   ],
-  "codeowners": ["@ziv1234"],
+  "codeowners": ["@ziv1234", "@sdunster"],
   "config_flow": true,
   "connectivity": ["network"],
   "dependencies": ["http", "websocket_api"],
   "documentation": "https://www.home-assistant.io/integrations/dynalite",
   "iot_class": "local_push",
   "loggers": ["dynalite_devices_lib"],
-  "requirements": ["dynalite-devices==0.1.47", "dynalite-panel==0.0.4"]
+  "requirements": ["dynalite-devices==0.1.49", "dynalite-panel==0.0.4"]
 }

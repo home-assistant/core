@@ -21,11 +21,11 @@ from homeassistant.components.homekit.const import (
 )
 from homeassistant.components.homekit.type_fans import Fan
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     EVENT_HOMEASSISTANT_START,
     STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import CoreState, Event, HomeAssistant
@@ -36,7 +36,9 @@ async def test_fan_basic(hass: HomeAssistant, hk_driver, events: list[Event]) ->
     """Test fan with char state."""
     entity_id = "fan.demo"
 
-    hass.states.async_set(entity_id, STATE_ON, {ATTR_SUPPORTED_FEATURES: 0})
+    hass.states.async_set(
+        entity_id, STATE_ON, {EntityStateAttribute.SUPPORTED_FEATURES: 0}
+    )
     await hass.async_block_till_done()
     acc = Fan(hass, hk_driver, "Fan", entity_id, 1, None)
     hk_driver.add_accessory(acc)
@@ -52,7 +54,9 @@ async def test_fan_basic(hass: HomeAssistant, hk_driver, events: list[Event]) ->
     await hass.async_block_till_done()
     assert acc.char_active.value == 1
 
-    hass.states.async_set(entity_id, STATE_OFF, {ATTR_SUPPORTED_FEATURES: 0})
+    hass.states.async_set(
+        entity_id, STATE_OFF, {EntityStateAttribute.SUPPORTED_FEATURES: 0}
+    )
     await hass.async_block_till_done()
     assert acc.char_active.value == 0
 
@@ -70,7 +74,7 @@ async def test_fan_basic(hass: HomeAssistant, hk_driver, events: list[Event]) ->
 
     char_active_iid = acc.char_active.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -91,7 +95,7 @@ async def test_fan_basic(hass: HomeAssistant, hk_driver, events: list[Event]) ->
     hass.states.async_set(entity_id, STATE_ON)
     await hass.async_block_till_done()
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -120,7 +124,7 @@ async def test_fan_direction(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.DIRECTION,
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.DIRECTION,
             FanEntityStateAttribute.DIRECTION: DIRECTION_FORWARD,
         },
     )
@@ -138,7 +142,7 @@ async def test_fan_direction(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.DIRECTION,
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.DIRECTION,
             FanEntityStateAttribute.DIRECTION: DIRECTION_REVERSE,
         },
     )
@@ -150,7 +154,7 @@ async def test_fan_direction(
 
     char_direction_iid = acc.char_direction.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -169,7 +173,7 @@ async def test_fan_direction(
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == DIRECTION_FORWARD
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -200,7 +204,7 @@ async def test_fan_oscillate(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.OSCILLATE,
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.OSCILLATE,
             FanEntityStateAttribute.OSCILLATING: False,
         },
     )
@@ -218,7 +222,7 @@ async def test_fan_oscillate(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.OSCILLATE,
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.OSCILLATE,
             FanEntityStateAttribute.OSCILLATING: True,
         },
     )
@@ -230,7 +234,7 @@ async def test_fan_oscillate(
 
     char_swing_iid = acc.char_swing.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -250,7 +254,7 @@ async def test_fan_oscillate(
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] is False
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -279,7 +283,7 @@ async def test_fan_speed(hass: HomeAssistant, hk_driver, events: list[Event]) ->
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED,
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED,
             FanEntityStateAttribute.PERCENTAGE: 0,
             FanEntityStateAttribute.PERCENTAGE_STEP: 25,
         },
@@ -301,7 +305,7 @@ async def test_fan_speed(hass: HomeAssistant, hk_driver, events: list[Event]) ->
         STATE_ON,
         {
             FanEntityStateAttribute.PERCENTAGE_STEP: 25,
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED,
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED,
             FanEntityStateAttribute.PERCENTAGE: 100,
         },
     )
@@ -314,7 +318,7 @@ async def test_fan_speed(hass: HomeAssistant, hk_driver, events: list[Event]) ->
     char_speed_iid = acc.char_speed.to_HAP()[HAP_REPR_IID]
     char_active_iid = acc.char_active.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -343,7 +347,7 @@ async def test_fan_speed(hass: HomeAssistant, hk_driver, events: list[Event]) ->
         STATE_OFF,
         {
             FanEntityStateAttribute.PERCENTAGE_STEP: 25,
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED,
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED,
             FanEntityStateAttribute.PERCENTAGE: 42,
         },
     )
@@ -353,7 +357,7 @@ async def test_fan_speed(hass: HomeAssistant, hk_driver, events: list[Event]) ->
 
     call_turn_on = async_mock_service(hass, FAN_DOMAIN, "turn_on")
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -383,7 +387,7 @@ async def test_fan_set_all_one_shot(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED
             | FanEntityFeature.OSCILLATE
             | FanEntityFeature.DIRECTION,
             FanEntityStateAttribute.PERCENTAGE: 0,
@@ -405,7 +409,7 @@ async def test_fan_set_all_one_shot(
         entity_id,
         STATE_OFF,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED
             | FanEntityFeature.OSCILLATE
             | FanEntityFeature.DIRECTION,
             FanEntityStateAttribute.PERCENTAGE: 0,
@@ -428,7 +432,7 @@ async def test_fan_set_all_one_shot(
     char_swing_iid = acc.char_swing.to_HAP()[HAP_REPR_IID]
     char_speed_iid = acc.char_speed.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -476,7 +480,7 @@ async def test_fan_set_all_one_shot(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED
             | FanEntityFeature.OSCILLATE
             | FanEntityFeature.DIRECTION,
             FanEntityStateAttribute.PERCENTAGE: 0,
@@ -486,7 +490,7 @@ async def test_fan_set_all_one_shot(
     )
     await hass.async_block_till_done()
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -531,7 +535,7 @@ async def test_fan_set_all_one_shot(
     assert events[-2].data[ATTR_VALUE] == DIRECTION_REVERSE
     assert events[-1].data[ATTR_VALUE] == 42
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -620,7 +624,7 @@ async def test_fan_multiple_preset_modes(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE,
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE,
             FanEntityStateAttribute.PRESET_MODE: "auto",
             FanEntityCapabilityAttribute.PRESET_MODES: ["auto", "smart"],
         },
@@ -642,7 +646,7 @@ async def test_fan_multiple_preset_modes(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE,
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE,
             FanEntityStateAttribute.PRESET_MODE: "smart",
             FanEntityCapabilityAttribute.PRESET_MODES: ["auto", "smart"],
         },
@@ -657,7 +661,7 @@ async def test_fan_multiple_preset_modes(
 
     char_auto_iid = acc.preset_mode_chars["auto"].to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -676,7 +680,7 @@ async def test_fan_multiple_preset_modes(
     assert len(events) == 1
     assert events[-1].data["service"] == "set_preset_mode"
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -705,7 +709,7 @@ async def test_fan_single_preset_mode(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE
             | FanEntityFeature.SET_SPEED,
             FanEntityStateAttribute.PERCENTAGE: 42,
             FanEntityStateAttribute.PRESET_MODE: "smart",
@@ -727,7 +731,7 @@ async def test_fan_single_preset_mode(
 
     char_target_fan_state_iid = acc.char_target_fan_state.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -746,7 +750,7 @@ async def test_fan_single_preset_mode(
     assert len(events) == 1
     assert events[-1].data["service"] == "turn_on"
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -769,7 +773,7 @@ async def test_fan_single_preset_mode(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE
             | FanEntityFeature.SET_SPEED,
             FanEntityStateAttribute.PERCENTAGE: 42,
             FanEntityStateAttribute.PRESET_MODE: None,
