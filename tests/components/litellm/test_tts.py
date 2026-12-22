@@ -12,7 +12,11 @@ from pytest_homeassistant.common import MockConfigEntry, async_mock_service
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components import tts
-from homeassistant.components.litellm.const import CONF_TTS_VOICE, DOMAIN
+from homeassistant.components.litellm.const import (
+    CONF_TTS_PREFERRED_FORMAT,
+    CONF_TTS_VOICE,
+    DOMAIN,
+)
 from homeassistant.components.media_player import (
     DOMAIN as MP_DOMAIN,
     MediaPlayerService,
@@ -138,6 +142,114 @@ async def test_tts(
     assert await _speak(hass, hass_client, calls, options) == HTTPStatus.OK
     mock_openai_client.audio.speech.create.assert_awaited_once_with(
         model="tts-1", voice=voice, input=MESSAGE, response_format="mp3"
+    )
+
+
+@pytest.mark.usefixtures("tts_config_entry")
+@pytest.mark.parametrize(
+    ("format_options", "expected_format"),
+    [
+        pytest.param({}, "mp3", id="default"),
+        pytest.param(
+            {TextToSpeechCommonOption.PREFERRED_FORMAT: "mp3"},
+            "mp3",
+            id="mp3",
+        ),
+        pytest.param(
+            {TextToSpeechCommonOption.PREFERRED_FORMAT: "opus"},
+            "opus",
+            id="opus",
+        ),
+        pytest.param(
+            {TextToSpeechCommonOption.PREFERRED_FORMAT: "aac"},
+            "aac",
+            id="aac",
+        ),
+        pytest.param(
+            {TextToSpeechCommonOption.PREFERRED_FORMAT: "flac"},
+            "flac",
+            id="flac",
+        ),
+        pytest.param(
+            {TextToSpeechCommonOption.PREFERRED_FORMAT: "wav"},
+            "wav",
+            id="wav",
+        ),
+        pytest.param(
+            {TextToSpeechCommonOption.PREFERRED_FORMAT: "pcm"},
+            "pcm",
+            id="pcm",
+        ),
+        pytest.param(
+            {TextToSpeechCommonOption.PREFERRED_FORMAT: "ogg"},
+            "opus",
+            id="ogg-alias",
+        ),
+        pytest.param(
+            {TextToSpeechCommonOption.PREFERRED_FORMAT: "oga"},
+            "opus",
+            id="oga-alias",
+        ),
+        pytest.param(
+            {TextToSpeechCommonOption.PREFERRED_FORMAT: "raw"},
+            "pcm",
+            id="raw-alias",
+        ),
+        pytest.param(
+            {TextToSpeechCommonOption.PREFERRED_FORMAT: "wma"},
+            "mp3",
+            id="unsupported-fallback",
+        ),
+    ],
+)
+async def test_tts_preferred_format(
+    hass: HomeAssistant,
+    mock_openai_client: AsyncMock,
+    format_options: dict[str, str],
+    expected_format: str,
+) -> None:
+    """Test the preferred format is resolved, sent, and returned."""
+    mock_openai_client.audio.speech.create = AsyncMock(
+        return_value=MagicMock(content=b"mock audio")
+    )
+    entity = hass.data[tts.DOMAIN].get_entity(ENTITY_ID)
+    assert entity is not None
+    options = {**entity.default_options, **format_options}
+
+    assert await entity.async_get_tts_audio(MESSAGE, "en-US", options) == (
+        expected_format,
+        b"mock audio",
+    )
+    mock_openai_client.audio.speech.create.assert_awaited_once_with(
+        model="tts-1",
+        voice="alloy",
+        input=MESSAGE,
+        response_format=expected_format,
+    )
+
+
+async def test_tts_subentry_preferred_format(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_openai_client: AsyncMock,
+    calls: list[ServiceCall],
+    tts_config_entry: MockConfigEntry,
+) -> None:
+    """Test the preferred format configured on the subentry is used."""
+    mock_openai_client.audio.speech.create = AsyncMock(
+        return_value=MagicMock(content=b"mock audio")
+    )
+    subentry = tts_config_entry.subentries["TTS"]
+    hass.config_entries.async_update_subentry(
+        tts_config_entry,
+        subentry,
+        data={**subentry.data, CONF_TTS_PREFERRED_FORMAT: "wav"},
+    )
+    await hass.async_block_till_done()
+
+    assert await _speak(hass, hass_client, calls, {}) == HTTPStatus.OK
+    mock_openai_client.audio.speech.create.assert_awaited_once_with(
+        model="tts-1", voice="alloy", input=MESSAGE, response_format="wav"
     )
 
 

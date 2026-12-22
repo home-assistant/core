@@ -1,6 +1,6 @@
 """Text-to-speech support for LiteLLM."""
 
-from typing import Any, override
+from typing import Any, Literal, cast, override
 
 from openai import (
     APIConnectionError,
@@ -20,11 +20,29 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import CONF_TTS_VOICE, SUPPORTED_LANGUAGES
+from .const import (
+    CONF_TTS_PREFERRED_FORMAT,
+    CONF_TTS_VOICE,
+    DEFAULT_TTS_FORMAT,
+    SUPPORTED_LANGUAGES,
+    SUPPORTED_TTS_FORMATS,
+)
 from .coordinator import LiteLLMConfigEntry
 from .entity import LiteLLMEntity
 
 PARALLEL_UPDATES = 0
+
+type TtsFormat = Literal["mp3", "opus", "aac", "flac", "wav", "pcm"]
+
+_FORMAT_ALIASES = {"ogg": "opus", "oga": "opus", "raw": "pcm"}
+
+
+def _resolve_format(preferred_format: str) -> TtsFormat:
+    """Resolve aliases and fall back to the default format."""
+    response_format = _FORMAT_ALIASES.get(preferred_format, preferred_format)
+    if response_format not in SUPPORTED_TTS_FORMATS:
+        return cast(TtsFormat, DEFAULT_TTS_FORMAT)
+    return cast(TtsFormat, response_format)
 
 
 async def async_setup_entry(
@@ -48,7 +66,10 @@ class LiteLLMTTSEntity(LiteLLMEntity, TextToSpeechEntity):
     _attr_supported_languages = SUPPORTED_LANGUAGES
     # Unused, the speech endpoint takes no language
     _attr_default_language = "en-US"
-    _attr_supported_options = [TextToSpeechCommonOption.VOICE]
+    _attr_supported_options = [
+        TextToSpeechCommonOption.VOICE,
+        TextToSpeechCommonOption.PREFERRED_FORMAT,
+    ]
 
     def __init__(self, entry: LiteLLMConfigEntry, subentry: ConfigSubentry) -> None:
         """Initialize the entity."""
@@ -58,6 +79,9 @@ class LiteLLMTTSEntity(LiteLLMEntity, TextToSpeechEntity):
         self._attr_default_options = {
             CONF_MODEL: self.model,
             TextToSpeechCommonOption.VOICE: subentry.data[CONF_TTS_VOICE],
+            TextToSpeechCommonOption.PREFERRED_FORMAT: subentry.data.get(
+                CONF_TTS_PREFERRED_FORMAT, DEFAULT_TTS_FORMAT
+            ),
         }
 
     @override
@@ -66,12 +90,15 @@ class LiteLLMTTSEntity(LiteLLMEntity, TextToSpeechEntity):
     ) -> TtsAudioType:
         """Generate speech with the speech endpoint."""
         coordinator = self.entry.runtime_data
+        response_format = _resolve_format(
+            options[TextToSpeechCommonOption.PREFERRED_FORMAT]
+        )
         try:
             response = await coordinator.client.audio.speech.create(
                 model=options[CONF_MODEL],
                 voice=options[TextToSpeechCommonOption.VOICE],
                 input=message,
-                response_format="mp3",
+                response_format=response_format,
             )
         except (AuthenticationError, PermissionDeniedError) as err:
             await coordinator.async_request_refresh()
@@ -84,4 +111,4 @@ class LiteLLMTTSEntity(LiteLLMEntity, TextToSpeechEntity):
             raise HomeAssistantError(f"Error during TTS: {err}") from err
 
         coordinator.async_set_updated_data(None)
-        return "mp3", response.content
+        return response_format, response.content
