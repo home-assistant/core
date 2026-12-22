@@ -51,8 +51,12 @@ def _with_username(data: Mapping[str, Any]) -> dict[str, Any]:
 
 async def _async_validate_input(
     data: Mapping[str, Any],
-) -> tuple[dict[str, str], str | None, str | None]:
-    """Connect to TrueNAS and return the errors, the system id and the hostname."""
+) -> tuple[dict[str, str], str | None, str | None, str | None]:
+    """Connect to TrueNAS.
+
+    Return the errors, the system id, the hostname and the username that owns the
+    API key, as far as the login had to look it up.
+    """
     try:
         client = TrueNASClient(
             data[CONF_HOST],
@@ -62,7 +66,7 @@ async def _async_validate_input(
         )
     except ValueError:
         # The host contains a scheme or a path.
-        return {CONF_HOST: "invalid_host"}, None, None
+        return {CONF_HOST: "invalid_host"}, None, None, None
     try:
         await client.connect()
         system = TrueNASSystem(client)
@@ -86,10 +90,10 @@ async def _async_validate_input(
         _LOGGER.exception("Unexpected exception")
         error = "unknown"
     else:
-        return {}, system_id, info.hostname
+        return {}, system_id, info.hostname, client.username
     finally:
         await client.close()
-    return {"base": error}, None, None
+    return {"base": error}, None, None, None
 
 
 class TrueNASConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -105,13 +109,18 @@ class TrueNASConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             self._async_abort_entries_match({CONF_HOST: user_input[CONF_HOST]})
-            errors, system_id, hostname = await _async_validate_input(user_input)
+            errors, system_id, hostname, username = await _async_validate_input(
+                user_input
+            )
             if not errors:
                 await self.async_set_unique_id(system_id)
                 self._abort_if_unique_id_configured()
+                data = _with_username(user_input)
+                # Keep the owner the login looked up, so setup does not repeat it.
+                if username and CONF_USERNAME not in data:
+                    data[CONF_USERNAME] = username
                 return self.async_create_entry(
-                    title=hostname or user_input[CONF_HOST],
-                    data=_with_username(user_input),
+                    title=hostname or user_input[CONF_HOST], data=data
                 )
 
         return self.async_show_form(

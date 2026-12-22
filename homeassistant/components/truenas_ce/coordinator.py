@@ -16,6 +16,7 @@ from aiotruenas import (
     TrueNASConnectionClosedError,
     TrueNASConnectionRefusedError,
     TrueNASError,
+    TrueNASHostUnknownError,
     TrueNASSystem,
     TrueNASTimeoutError,
 )
@@ -24,6 +25,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailed,
@@ -41,6 +43,7 @@ SCAN_INTERVAL = timedelta(seconds=60)
 UNREACHABLE_ERRORS = (
     TrueNASConnectionClosedError,
     TrueNASConnectionRefusedError,
+    TrueNASHostUnknownError,
     TrueNASTimeoutError,
 )
 
@@ -113,7 +116,17 @@ class TrueNASCoordinator(DataUpdateCoordinator[TrueNASData]):
                 translation_domain=DOMAIN,
                 translation_key="update_failed",
             ) from err
+        self._async_update_device_version(info.version)
         return TrueNASData(info=info, interfaces=interfaces, stats=stats)
+
+    def _async_update_device_version(self, version: str | None) -> None:
+        """Show the version TrueNAS reports now, e.g. after an update."""
+        registry = dr.async_get(self.hass)
+        device = registry.async_get_device_by_identifier(
+            (DOMAIN, self.system_id), self.config_entry.entry_id
+        )
+        if device is not None and device.sw_version != version:
+            registry.async_update_device(device.id, sw_version=version)
 
     def _async_store_username(self) -> None:
         """Keep the key's owner that the client looked up, for later logins."""

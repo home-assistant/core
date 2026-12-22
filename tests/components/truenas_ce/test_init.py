@@ -1,5 +1,6 @@
 """Tests for the TrueNAS integration setup."""
 
+from dataclasses import replace
 from unittest.mock import AsyncMock, MagicMock
 
 from aiotruenas import (
@@ -7,18 +8,20 @@ from aiotruenas import (
     TrueNASCallError,
     TrueNASConnectionRefusedError,
 )
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.truenas_ce.const import DOMAIN
+from homeassistant.components.truenas_ce.coordinator import SCAN_INTERVAL
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
 from . import setup_integration
-from .const import SYSTEM_ID
+from .const import SYSTEM_ID, SYSTEM_INFO
 
 
 @pytest.mark.usefixtures("mock_truenas_system")
@@ -40,6 +43,37 @@ async def test_setup_and_unload(
 
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
     mock_truenas_client.return_value.close.assert_awaited_once()
+
+
+@pytest.mark.usefixtures("mock_truenas_client")
+async def test_device_version_follows_update(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+    mock_truenas_system: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the device shows the new version after TrueNAS was updated."""
+    await setup_integration(hass, mock_config_entry)
+
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, SYSTEM_ID), mock_config_entry.entry_id
+    )
+    assert device is not None
+    assert device.sw_version == SYSTEM_INFO.version
+
+    mock_truenas_system.get_system_info.return_value = replace(
+        SYSTEM_INFO, version="25.10.2"
+    )
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, SYSTEM_ID), mock_config_entry.entry_id
+    )
+    assert device is not None
+    assert device.sw_version == "25.10.2"
 
 
 @pytest.mark.usefixtures("mock_truenas_system")

@@ -90,6 +90,29 @@ async def test_full_flow_username(
     )
 
 
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_full_flow_learned_username(
+    hass: HomeAssistant,
+    mock_truenas_client: MagicMock,
+    mock_truenas_system: AsyncMock,
+) -> None:
+    """Test the owner the login looked up is stored when the field was left blank."""
+    mock_truenas_client.return_value.username = "admin"
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], USER_INPUT
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {**USER_INPUT, CONF_USERNAME: "admin"}
+    assert result["result"].unique_id == SYSTEM_ID
+    mock_truenas_client.assert_called_once_with(
+        "192.168.1.10", "1-abcdef", verify_ssl=False, username=None
+    )
+
+
 @pytest.mark.usefixtures("mock_setup_entry", "mock_truenas_client")
 async def test_title_falls_back_to_host(
     hass: HomeAssistant, mock_truenas_system: AsyncMock

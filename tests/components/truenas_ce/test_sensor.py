@@ -10,6 +10,7 @@ from aiotruenas import (
     TrueNASCallTimeoutError,
     TrueNASConnectionClosedError,
     TrueNASConnectionRefusedError,
+    TrueNASHostUnknownError,
 )
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -202,6 +203,7 @@ async def test_cpu_temperature_added_later(
     [
         (TrueNASCallTimeoutError("timed out"), UpdateFailedUnreachable),
         (TrueNASConnectionRefusedError("refused"), UpdateFailedUnreachable),
+        (TrueNASHostUnknownError("unknown host"), UpdateFailedUnreachable),
         (
             TrueNASConnectionClosedError("closed", phase="call"),
             UpdateFailedUnreachable,
@@ -237,6 +239,34 @@ async def test_update_failure(
     assert state.state != STATE_UNAVAILABLE
     # Every poll (re)connects first, which recovers a dropped connection.
     assert mock_truenas_client.return_value.connect.await_count == 3
+
+
+async def test_update_connect_failure(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_truenas_client: MagicMock,
+    mock_truenas_system: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a host that no longer resolves is an outage, and polling recovers."""
+    await setup_integration(hass, mock_config_entry)
+
+    mock_truenas_client.return_value.connect.side_effect = TrueNASHostUnknownError(
+        "unknown host"
+    )
+    await _async_poll(hass, freezer)
+
+    assert (state := hass.states.get("sensor.truenas_uptime"))
+    assert state.state == STATE_UNAVAILABLE
+    assert (
+        type(mock_config_entry.runtime_data.last_exception) is UpdateFailedUnreachable
+    )
+
+    mock_truenas_client.return_value.connect.side_effect = None
+    await _async_poll(hass, freezer)
+
+    assert (state := hass.states.get("sensor.truenas_uptime"))
+    assert state.state != STATE_UNAVAILABLE
 
 
 async def test_update_auth_failed(
