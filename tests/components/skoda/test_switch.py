@@ -1,6 +1,7 @@
 """Test the Škoda switch platform."""
 
 from collections.abc import Generator
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -18,7 +19,11 @@ from skoda_public_api.api_layer.exceptions import (
     OpenApiTimeoutError,
     OpenApiUnsupportedError,
 )
-from skoda_public_api.models.enums import ChargingState, VentilationState
+from skoda_public_api.models.enums import (
+    ChargingState,
+    MaxChargeCurrentAcState,
+    VentilationState,
+)
 from skoda_public_api.models.vehicle import VehicleResponse
 from syrupy.assertion import SnapshotAssertion
 
@@ -32,6 +37,8 @@ from homeassistant.helpers import entity_registry as er
 
 from . import setup_integration
 from .conftest import VIN
+
+REDUCED_CHARGING_CURRENT_ENTITY_ID = "switch.superb_reduced_charging_current"
 
 
 @pytest.fixture(autouse=True)
@@ -89,6 +96,80 @@ async def test_switch_when_operations_unavailable(
 
     assert (state := hass.states.get("switch.superb_charging"))
     assert state.state == STATE_ON
+
+
+@pytest.mark.parametrize(
+    "operations",
+    [
+        pytest.param(
+            [
+                {
+                    "name": "setChargingCurrent",
+                    "vehicleDependentParameters": [
+                        {"name": "maxChargingCurrentAmpere"}
+                    ],
+                }
+            ],
+            id="ampere_only",
+        ),
+        pytest.param(
+            [{"name": "setChargingCurrent", "vehicleDependentParameters": []}],
+            id="parameters_undetermined",
+        ),
+        pytest.param(
+            [{"name": "setChargingCurrent"}],
+            id="parameters_not_reported",
+        ),
+        pytest.param(None, id="operations_unavailable"),
+    ],
+)
+async def test_no_reduced_charging_current_when_unsupported(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_skoda_client: AsyncMock,
+    operations: list[dict[str, Any]] | None,
+) -> None:
+    """Test the switch is only created when the vehicle lists its parameter."""
+    vehicle = await async_load_json_object_fixture(hass, "vehicle_hybrid.json", DOMAIN)
+    vehicle["vehicle"]["operations"] = operations
+    mock_skoda_client.get_vehicle.return_value = VehicleResponse.model_validate(vehicle)
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert not hass.states.get(REDUCED_CHARGING_CURRENT_ENTITY_ID)
+
+
+@pytest.mark.parametrize(
+    ("service", "reduced", "expected_state"),
+    [
+        (SwitchService.TURN_OFF, False, STATE_OFF),
+        (SwitchService.TURN_ON, True, STATE_ON),
+    ],
+)
+@pytest.mark.parametrize("vehicle_fixture", ["vehicle_hybrid.json"])
+async def test_reduced_charging_current_actions(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_skoda_client: AsyncMock,
+    service: str,
+    reduced: bool,
+    expected_state: str,
+) -> None:
+    """Test the switch sets the charging current to reduced or maximum."""
+    await setup_integration(hass, mock_config_entry)
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        service,
+        {TargetKey.ENTITY_ID: REDUCED_CHARGING_CURRENT_ENTITY_ID},
+        blocking=True,
+    )
+
+    mock_skoda_client.set_charging_current_reduced.assert_awaited_once_with(
+        VIN, reduced
+    )
+    assert (state := hass.states.get(REDUCED_CHARGING_CURRENT_ENTITY_ID))
+    assert state.state == expected_state
 
 
 @pytest.mark.parametrize(
@@ -244,9 +325,41 @@ async def test_active_ventilation_updates_from_vehicle(
 
 
 @pytest.mark.parametrize(
+    ("max_charge_current_ac", "expected_state"),
+    [
+        (MaxChargeCurrentAcState.MAXIMUM, STATE_OFF),
+        (MaxChargeCurrentAcState.UNKNOWN, STATE_UNKNOWN),
+    ],
+)
+@pytest.mark.parametrize("vehicle_fixture", ["vehicle_hybrid.json"])
+async def test_reduced_charging_current_updates_from_vehicle(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_skoda_client: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    max_charge_current_ac: MaxChargeCurrentAcState,
+    expected_state: str,
+) -> None:
+    """Test the switch follows the charging current reported by the vehicle."""
+    await setup_integration(hass, mock_config_entry)
+    assert (state := hass.states.get(REDUCED_CHARGING_CURRENT_ENTITY_ID))
+    assert state.state == STATE_ON
+
+    vehicle = mock_skoda_client.get_vehicle.return_value.vehicle
+    vehicle.charging.settings.max_charge_current_ac = max_charge_current_ac
+    freezer.tick(UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(REDUCED_CHARGING_CURRENT_ENTITY_ID))
+    assert state.state == expected_state
+
+
+@pytest.mark.parametrize(
     ("vehicle_fixture", "entity_id"),
     [
         ("vehicle_electric.json", "switch.enyaq_coupe_charging"),
+        ("vehicle_hybrid.json", REDUCED_CHARGING_CURRENT_ENTITY_ID),
         ("vehicle_combustion.json", "switch.octavia_active_ventilation"),
     ],
 )
