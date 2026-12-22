@@ -13,6 +13,7 @@ from homeassistant import config_entries
 from homeassistant.components.alarm_control_panel import AlarmControlPanelEntityFeature
 from homeassistant.components.cover import CoverEntityFeature
 from homeassistant.components.fan import FanEntityFeature
+from homeassistant.components.media_player import MediaPlayerEntityFeature
 from homeassistant.components.template import DOMAIN, async_setup_entry
 from homeassistant.components.template.config_flow import (
     OPTIONS_FLOW,
@@ -2148,6 +2149,105 @@ async def test_options_light_deprecated_temperature(
     }
 
 
+async def test_options_media_player_sections(hass: HomeAssistant) -> None:
+    """Test the media player options are grouped in sections."""
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "name": "My template",
+            "template_type": "media_player",
+            "state": "{{ 'playing' }}",
+            "volume_level": "{{ 0.5 }}",
+            "volume_set": [],
+            "is_volume_muted": "{{ False }}",
+            "volume_mute": [],
+            "source": "{{ 'TV' }}",
+            "source_list": "{{ ['TV', 'Radio'] }}",
+            "select_source": [],
+            "media_play": [],
+        },
+        title="My template",
+        version=3,
+        minor_version=1,
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("media_player.my_template")
+    assert state.attributes["volume_level"] == 0.5
+    assert state.attributes["is_volume_muted"] is False
+    assert state.attributes["source"] == "TV"
+    assert state.attributes["supported_features"] & MediaPlayerEntityFeature.VOLUME_MUTE
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    schema = result["data_schema"].schema
+    assert schema["volume_options"].options == {"collapsed": True}
+    assert schema["mute_options"].options == {"collapsed": True}
+    assert schema["source_options"].options == {"collapsed": True}
+    assert schema["playback_options"].options == {"collapsed": True}
+    assert (
+        get_schema_suggested_value(
+            schema["volume_options"].schema.schema, "volume_level"
+        )
+        == "{{ 0.5 }}"
+    )
+    assert (
+        get_schema_suggested_value(
+            schema["mute_options"].schema.schema, "is_volume_muted"
+        )
+        == "{{ False }}"
+    )
+    assert (
+        get_schema_suggested_value(schema["source_options"].schema.schema, "source")
+        == "{{ 'TV' }}"
+    )
+    assert (
+        get_schema_suggested_value(
+            schema["playback_options"].schema.schema, "media_play"
+        )
+        == []
+    )
+
+    # The volume and source are changed and the mute options are cleared
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "state": "{{ 'playing' }}",
+            "volume_options": {"volume_level": "{{ 0.8 }}", "volume_set": []},
+            "mute_options": {},
+            "source_options": {
+                "source": "{{ 'Radio' }}",
+                "source_list": "{{ ['TV', 'Radio'] }}",
+                "select_source": [],
+            },
+            "playback_options": {"media_play": []},
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "name": "My template",
+        "template_type": "media_player",
+        "state": "{{ 'playing' }}",
+        "volume_level": "{{ 0.8 }}",
+        "volume_set": [],
+        "source": "{{ 'Radio' }}",
+        "source_list": "{{ ['TV', 'Radio'] }}",
+        "select_source": [],
+        "media_play": [],
+    }
+    await hass.async_block_till_done()
+
+    state = hass.states.get("media_player.my_template")
+    assert state.attributes["volume_level"] == 0.8
+    assert state.attributes["source"] == "Radio"
+    assert not (
+        state.attributes["supported_features"] & MediaPlayerEntityFeature.VOLUME_MUTE
+    )
+
+
 @pytest.mark.parametrize(
     "user_input",
     [
@@ -2548,13 +2648,13 @@ REQUIRED_OPTION_ERROR = (
         (
             "media_player",
             "",
-            {"source": "{{ 'TV' }}"},
+            {"source_options": {"source": "{{ 'TV' }}"}},
             {"source": REQUIRED_OPTION_ERROR.format("source_list", "source")},
         ),
         (
             "media_player",
             "",
-            {"select_source": []},
+            {"source_options": {"select_source": []}},
             {
                 "select_source": REQUIRED_OPTION_ERROR.format(
                     "source_list", "select_source"
@@ -2586,13 +2686,13 @@ REQUIRED_OPTION_ERROR = (
         (
             "media_player",
             "",
-            {"volume_up": []},
+            {"volume_options": {"volume_up": []}},
             {"volume_up": REQUIRED_OPTION_ERROR.format("volume_down", "volume_up")},
         ),
         (
             "media_player",
             "",
-            {"volume_down": []},
+            {"volume_options": {"volume_down": []}},
             {"volume_down": REQUIRED_OPTION_ERROR.format("volume_up", "volume_down")},
         ),
         (
@@ -2811,34 +2911,6 @@ LIGHT_REQUIRED_ACTIONS = pytest.mark.parametrize(
     ("template_type", "user_input", "error", "missing_option"),
     [
         pytest.param(
-            "media_player",
-            {"source": "{{ 'TV' }}"},
-            "source_list_required",
-            {"source_list": "{{ ['TV'] }}"},
-            id="source_without_list",
-        ),
-        pytest.param(
-            "media_player",
-            {"select_source": []},
-            "source_list_required",
-            {"source_list": "{{ ['TV'] }}"},
-            id="select_source_without_list",
-        ),
-        pytest.param(
-            "media_player",
-            {"volume_up": []},
-            "volume_up_and_down_required",
-            {"volume_down": []},
-            id="volume_up_only",
-        ),
-        pytest.param(
-            "media_player",
-            {"volume_down": []},
-            "volume_up_and_down_required",
-            {"volume_up": []},
-            id="volume_down_only",
-        ),
-        pytest.param(
             "vacuum",
             {"start": [], "fan_speed": "{{ 'high' }}", "set_fan_speed": []},
             "fan_speeds_required",
@@ -2948,6 +3020,75 @@ async def test_config_flow_light_required_actions(
         "name": "My template",
         "template_type": "light",
         **LIGHT_ACTIONS,
+        **user_input,
+        **missing_option,
+    }
+
+
+@pytest.mark.parametrize(
+    ("section", "user_input", "error", "missing_option"),
+    [
+        pytest.param(
+            "source_options",
+            {"source": "{{ 'TV' }}"},
+            "source_list_required",
+            {"source_list": "{{ ['TV'] }}"},
+            id="source_without_list",
+        ),
+        pytest.param(
+            "source_options",
+            {"select_source": []},
+            "source_list_required",
+            {"source_list": "{{ ['TV'] }}"},
+            id="select_source_without_list",
+        ),
+        pytest.param(
+            "volume_options",
+            {"volume_up": []},
+            "volume_up_and_down_required",
+            {"volume_down": []},
+            id="volume_up_only",
+        ),
+        pytest.param(
+            "volume_options",
+            {"volume_down": []},
+            "volume_up_and_down_required",
+            {"volume_up": []},
+            id="volume_down_only",
+        ),
+    ],
+)
+async def test_config_flow_media_player_required_options(
+    hass: HomeAssistant,
+    section: str,
+    user_input: dict[str, Any],
+    error: str,
+    missing_option: dict[str, Any],
+) -> None:
+    """Test media player options are rejected without the option they require."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"next_step_id": "media_player"},
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"name": "My template", section: user_input},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": error}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"name": "My template", section: {**user_input, **missing_option}},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["options"] == {
+        "name": "My template",
+        "template_type": "media_player",
         **user_input,
         **missing_option,
     }
