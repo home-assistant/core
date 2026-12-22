@@ -1096,6 +1096,25 @@ async def test_incorrect_internal_external_url(
     assert "Invalid internal_url set" in caplog.text
 
 
+async def test_unparsable_internal_external_url(
+    hass: HomeAssistant, hass_storage: dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test that we warn when a stored internal/external url cannot be parsed."""
+    config = Config(hass, "/test/ha-config")
+    config.async_initialize()
+
+    hass_storage[CORE_STORAGE_KEY] = {
+        "version": 1,
+        "data": {
+            "internal_url": "http://192.168.1.10::8123",
+            "external_url": "http://example.com::8123",
+        },
+    }
+    await config.async_load()
+    assert "Invalid external_url set, it will be ignored" in caplog.text
+    assert "Invalid internal_url set, it will be ignored" in caplog.text
+
+
 async def test_top_level_components(hass: HomeAssistant) -> None:
     """Test top level components are updated when components change."""
     hass.config.components.add("homeassistant")

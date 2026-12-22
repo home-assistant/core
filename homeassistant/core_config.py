@@ -803,6 +803,15 @@ class Config:
         ):
             _LOGGER.warning("Invalid internal_url set. It's not allowed to have a path")
 
+        # URLs stored before validation was tightened can be unparsable.
+        for key in ("external_url", "internal_url"):
+            if not data.get(key):
+                continue
+            try:
+                yarl.URL(data[key])
+            except ValueError as err:
+                _LOGGER.warning("Invalid %s set, it will be ignored: %s", key, err)
+
         await self._async_update(
             source=ConfigSource.STORAGE,
             latitude=data.get("latitude"),
