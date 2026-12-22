@@ -221,6 +221,30 @@
       }
     }
   },
+  "entity": {
+    "sensor": {
+      "cache_write_input_tokens": {
+        "name": "Cache write input tokens",
+        "unit_of_measurement": "tokens"
+      },
+      "cached_input_tokens": {
+        "name": "Cached input tokens",
+        "unit_of_measurement": "[%key:component::openai_conversation::entity::sensor::cache_write_input_tokens::unit_of_measurement%]"
+      },
+      "input_tokens": {
+        "name": "Input tokens",
+        "unit_of_measurement": "[%key:component::openai_conversation::entity::sensor::cache_write_input_tokens::unit_of_measurement%]"
+      },
+      "output_tokens": {
+        "name": "Output tokens",
+        "unit_of_measurement": "[%key:component::openai_conversation::entity::sensor::cache_write_input_tokens::unit_of_measurement%]"
+      },
+      "reasoning_tokens": {
+        "name": "Reasoning tokens",
+        "unit_of_measurement": "[%key:component::openai_conversation::entity::sensor::cache_write_input_tokens::unit_of_measurement%]"
+      }
+    }
+  },
   "issues": {
     "organization_verification_required": {
       "description": "Your organization must be verified to use this model. Please go to {platform_settings} and select Verify Organization. If you just verified, it can take up to 15 minutes for access to propagate.",

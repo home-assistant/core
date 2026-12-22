@@ -74,18 +74,12 @@ rules:
     status: exempt
     comment: |
       Service integration, no devices.
-  entity-category:
-    status: exempt
-    comment: |
-      No entities with categories.
+  entity-category: done
   entity-device-class:
     status: exempt
     comment: |
       No entities with device classes.
-  entity-disabled-by-default:
-    status: exempt
-    comment: |
-      No entities disabled by default.
+  entity-disabled-by-default: done
   entity-translations: done
   exception-translations: todo
   icon-translations: done

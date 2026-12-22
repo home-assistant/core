@@ -17,6 +17,7 @@ from openai.types.responses import (
     ResponseInProgressEvent,
     ResponseOutputItemDoneEvent,
     ResponseTextConfig,
+    ResponseUsage,
 )
 from openai.types.responses.response import IncompleteDetails
 import pytest
@@ -190,6 +191,9 @@ def mock_create_stream() -> Generator[AsyncMock]:
         response.status = "completed"
 
         for value in events:
+            if isinstance(value, ResponseUsage):
+                response.usage = value
+                continue
             if isinstance(value, ResponseOutputItemDoneEvent):
                 response.output.append(value.item)
             elif isinstance(value, IncompleteDetails):
