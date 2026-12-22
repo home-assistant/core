@@ -34,15 +34,18 @@ PARALLEL_UPDATES = 0
 
 type TtsFormat = Literal["mp3", "opus", "aac", "flac", "wav", "pcm"]
 
-_FORMAT_ALIASES = {"ogg": "opus", "oga": "opus", "raw": "pcm"}
 
-
-def _resolve_format(preferred_format: str) -> TtsFormat:
-    """Resolve aliases and fall back to the default format."""
-    response_format = _FORMAT_ALIASES.get(preferred_format, preferred_format)
-    if response_format not in SUPPORTED_TTS_FORMATS:
-        return cast(TtsFormat, DEFAULT_TTS_FORMAT)
-    return cast(TtsFormat, response_format)
+def _resolve_format(preferred_format: str) -> tuple[TtsFormat, str]:
+    """Resolve the API codec and audio extension for a preferred format."""
+    if preferred_format in ("ogg", "oga"):
+        return "opus", preferred_format
+    if preferred_format == "raw":
+        return "pcm", "pcm"
+    if preferred_format not in SUPPORTED_TTS_FORMATS:
+        default_format = cast(TtsFormat, DEFAULT_TTS_FORMAT)
+        return default_format, default_format
+    response_format = cast(TtsFormat, preferred_format)
+    return response_format, response_format
 
 
 async def async_setup_entry(
@@ -75,13 +78,16 @@ class LiteLLMTTSEntity(LiteLLMEntity, TextToSpeechEntity):
         """Initialize the entity."""
         super().__init__(entry, subentry)
         self._attr_name = subentry.title
+        # The subentry format is what the backend supports; the TTS manager
+        # converts to any format requested at runtime.
+        self._backend_format, self._extension = _resolve_format(
+            subentry.data.get(CONF_TTS_PREFERRED_FORMAT, DEFAULT_TTS_FORMAT)
+        )
         # The TTS cache key holds the options, so a new model must change them
         self._attr_default_options = {
             CONF_MODEL: self.model,
             TextToSpeechCommonOption.VOICE: subentry.data[CONF_TTS_VOICE],
-            TextToSpeechCommonOption.PREFERRED_FORMAT: subentry.data.get(
-                CONF_TTS_PREFERRED_FORMAT, DEFAULT_TTS_FORMAT
-            ),
+            TextToSpeechCommonOption.PREFERRED_FORMAT: self._extension,
         }
 
     @override
@@ -90,15 +96,12 @@ class LiteLLMTTSEntity(LiteLLMEntity, TextToSpeechEntity):
     ) -> TtsAudioType:
         """Generate speech with the speech endpoint."""
         coordinator = self.entry.runtime_data
-        response_format = _resolve_format(
-            options[TextToSpeechCommonOption.PREFERRED_FORMAT]
-        )
         try:
             response = await coordinator.client.audio.speech.create(
                 model=options[CONF_MODEL],
                 voice=options[TextToSpeechCommonOption.VOICE],
                 input=message,
-                response_format=response_format,
+                response_format=self._backend_format,
             )
         except (AuthenticationError, PermissionDeniedError) as err:
             await coordinator.async_request_refresh()
@@ -111,4 +114,4 @@ class LiteLLMTTSEntity(LiteLLMEntity, TextToSpeechEntity):
             raise HomeAssistantError(f"Error during TTS: {err}") from err
 
         coordinator.async_set_updated_data(None)
-        return response_format, response.content
+        return self._extension, response.content

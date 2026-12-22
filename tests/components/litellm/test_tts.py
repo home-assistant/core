@@ -70,9 +70,8 @@ async def calls(hass: HomeAssistant) -> list[ServiceCall]:
     return async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
 
-@pytest.fixture
-async def tts_config_entry(
-    hass: HomeAssistant, mock_openai_client: AsyncMock
+async def _setup_tts_entry(
+    hass: HomeAssistant, format_data: dict[str, str]
 ) -> MockConfigEntry:
     """Set up a LiteLLM entry with a TTS subentry."""
     entry = MockConfigEntry(
@@ -81,7 +80,11 @@ async def tts_config_entry(
         data={CONF_URL: TEST_URL, CONF_API_KEY: "bla"},
         subentries_data=[
             ConfigSubentryData(
-                data={CONF_MODEL: "tts-1", CONF_TTS_VOICE: "alloy"},
+                data={
+                    CONF_MODEL: "tts-1",
+                    CONF_TTS_VOICE: "alloy",
+                    **format_data,
+                },
                 subentry_id="TTS",
                 subentry_type="tts",
                 title="tts-1",
@@ -91,6 +94,14 @@ async def tts_config_entry(
     )
     await setup_integration(hass, entry)
     return entry
+
+
+@pytest.fixture
+async def tts_config_entry(
+    hass: HomeAssistant, mock_openai_client: AsyncMock
+) -> MockConfigEntry:
+    """Set up a LiteLLM entry with a TTS subentry."""
+    return await _setup_tts_entry(hass, {})
 
 
 async def _speak(
@@ -145,58 +156,22 @@ async def test_tts(
     )
 
 
-@pytest.mark.usefixtures("tts_config_entry")
 @pytest.mark.parametrize(
-    ("format_options", "expected_format"),
+    ("format_data", "expected_codec", "expected_extension"),
     [
-        pytest.param({}, "mp3", id="default"),
+        pytest.param({}, "mp3", "mp3", id="default"),
+        pytest.param({CONF_TTS_PREFERRED_FORMAT: "mp3"}, "mp3", "mp3", id="mp3"),
+        pytest.param({CONF_TTS_PREFERRED_FORMAT: "opus"}, "opus", "opus", id="opus"),
+        pytest.param({CONF_TTS_PREFERRED_FORMAT: "aac"}, "aac", "aac", id="aac"),
+        pytest.param({CONF_TTS_PREFERRED_FORMAT: "flac"}, "flac", "flac", id="flac"),
+        pytest.param({CONF_TTS_PREFERRED_FORMAT: "wav"}, "wav", "wav", id="wav"),
+        pytest.param({CONF_TTS_PREFERRED_FORMAT: "pcm"}, "pcm", "pcm", id="pcm"),
+        pytest.param({CONF_TTS_PREFERRED_FORMAT: "ogg"}, "opus", "ogg", id="ogg-alias"),
+        pytest.param({CONF_TTS_PREFERRED_FORMAT: "oga"}, "opus", "oga", id="oga-alias"),
+        pytest.param({CONF_TTS_PREFERRED_FORMAT: "raw"}, "pcm", "pcm", id="raw-alias"),
         pytest.param(
-            {TextToSpeechCommonOption.PREFERRED_FORMAT: "mp3"},
+            {CONF_TTS_PREFERRED_FORMAT: "wma"},
             "mp3",
-            id="mp3",
-        ),
-        pytest.param(
-            {TextToSpeechCommonOption.PREFERRED_FORMAT: "opus"},
-            "opus",
-            id="opus",
-        ),
-        pytest.param(
-            {TextToSpeechCommonOption.PREFERRED_FORMAT: "aac"},
-            "aac",
-            id="aac",
-        ),
-        pytest.param(
-            {TextToSpeechCommonOption.PREFERRED_FORMAT: "flac"},
-            "flac",
-            id="flac",
-        ),
-        pytest.param(
-            {TextToSpeechCommonOption.PREFERRED_FORMAT: "wav"},
-            "wav",
-            id="wav",
-        ),
-        pytest.param(
-            {TextToSpeechCommonOption.PREFERRED_FORMAT: "pcm"},
-            "pcm",
-            id="pcm",
-        ),
-        pytest.param(
-            {TextToSpeechCommonOption.PREFERRED_FORMAT: "ogg"},
-            "opus",
-            id="ogg-alias",
-        ),
-        pytest.param(
-            {TextToSpeechCommonOption.PREFERRED_FORMAT: "oga"},
-            "opus",
-            id="oga-alias",
-        ),
-        pytest.param(
-            {TextToSpeechCommonOption.PREFERRED_FORMAT: "raw"},
-            "pcm",
-            id="raw-alias",
-        ),
-        pytest.param(
-            {TextToSpeechCommonOption.PREFERRED_FORMAT: "wma"},
             "mp3",
             id="unsupported-fallback",
         ),
@@ -205,26 +180,85 @@ async def test_tts(
 async def test_tts_preferred_format(
     hass: HomeAssistant,
     mock_openai_client: AsyncMock,
-    format_options: dict[str, str],
-    expected_format: str,
+    format_data: dict[str, str],
+    expected_codec: str,
+    expected_extension: str,
 ) -> None:
     """Test the preferred format is resolved, sent, and returned."""
     mock_openai_client.audio.speech.create = AsyncMock(
         return_value=MagicMock(content=b"mock audio")
     )
+    await _setup_tts_entry(hass, format_data)
     entity = hass.data[tts.DOMAIN].get_entity(ENTITY_ID)
     assert entity is not None
-    options = {**entity.default_options, **format_options}
+
+    assert await entity.async_get_tts_audio(
+        MESSAGE, "en-US", dict(entity.default_options)
+    ) == (expected_extension, b"mock audio")
+    mock_openai_client.audio.speech.create.assert_awaited_once_with(
+        model="tts-1",
+        voice="alloy",
+        input=MESSAGE,
+        response_format=expected_codec,
+    )
+
+
+@pytest.mark.parametrize(
+    ("configured_format", "expected_codec"),
+    [
+        pytest.param("ogg", "opus", id="ogg"),
+        pytest.param("oga", "opus", id="oga"),
+        pytest.param("raw", "pcm", id="raw"),
+    ],
+)
+async def test_tts_alias_service(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_openai_client: AsyncMock,
+    calls: list[ServiceCall],
+    configured_format: str,
+    expected_codec: str,
+) -> None:
+    """Test alias formats work with the TTS manager."""
+    mock_openai_client.audio.speech.create = AsyncMock(
+        return_value=MagicMock(content=b"mock audio")
+    )
+    await _setup_tts_entry(hass, {CONF_TTS_PREFERRED_FORMAT: configured_format})
+
+    assert await _speak(hass, hass_client, calls, {}) == HTTPStatus.OK
+    mock_openai_client.audio.speech.create.assert_awaited_once_with(
+        model="tts-1",
+        voice="alloy",
+        input=MESSAGE,
+        response_format=expected_codec,
+    )
+
+
+async def test_tts_profile_format_used_for_backend(
+    hass: HomeAssistant,
+    mock_openai_client: AsyncMock,
+) -> None:
+    """Test the profile format is used even when a runtime format is requested."""
+    mock_openai_client.audio.speech.create = AsyncMock(
+        return_value=MagicMock(content=b"mock audio")
+    )
+    await _setup_tts_entry(hass, {CONF_TTS_PREFERRED_FORMAT: "wav"})
+    entity = hass.data[tts.DOMAIN].get_entity(ENTITY_ID)
+    assert entity is not None
+    options = {
+        **entity.default_options,
+        TextToSpeechCommonOption.PREFERRED_FORMAT: "mp3",
+    }
 
     assert await entity.async_get_tts_audio(MESSAGE, "en-US", options) == (
-        expected_format,
+        "wav",
         b"mock audio",
     )
     mock_openai_client.audio.speech.create.assert_awaited_once_with(
         model="tts-1",
         voice="alloy",
         input=MESSAGE,
-        response_format=expected_format,
+        response_format="wav",
     )
 
 
