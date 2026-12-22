@@ -42,9 +42,9 @@
       "encrypted_choose_method": {
         "description": "An encrypted SwitchBot device can be set up by signing in with OAuth, entering your SwitchBot app username and password, or entering the encryption key manually. Credentials and OAuth tokens are only used during setup and are not saved.",
         "menu_options": {
-          "encrypted_auth": "Sign in with username and password",
+          "encrypted_auth": "[%key:component::switchbot::config::step::user::menu_options::cloud_login%]",
           "encrypted_key": "Enter encryption key manually",
-          "encrypted_oauth": "Sign in with SwitchBot OAuth (recommended)"
+          "encrypted_oauth": "[%key:component::switchbot::config::step::user::menu_options::oauth_login%]"
         }
       },
       "encrypted_key": {
@@ -502,9 +502,6 @@
     "device_not_found_error": {
       "message": "Could not find Switchbot {sensor_type} with address {address}: {reason}"
     },
-    "device_without_config_entry": {
-      "message": "The device ID {device_id} is not associated with a config entry."
-    },
     "keypad_info_unavailable": {
       "message": "Unable to retrieve information from the keypad."
     },
@@ -512,7 +509,7 @@
       "message": "Could not determine the model of Switchbot {sensor_type} with address {address} from its Bluetooth advertisements; an actively scanning Bluetooth adapter or proxy in range may be required: {reason}"
     },
     "not_keypad_vision_device": {
-      "message": "This service is only supported for SwitchBot Keypad Vision devices."
+      "message": "This action is only supported for SwitchBot Keypad Vision devices."
     },
     "operation_error": {
       "message": "An error occurred while performing the action: {error}"
@@ -542,10 +539,10 @@
   },
   "services": {
     "add_password": {
-      "description": "Add a password to your keypad vision device.",
+      "description": "Adds a password to your Keypad Vision device.",
       "fields": {
         "device_id": {
-          "description": "The device ID of the keypad vision device",
+          "description": "The device ID of the Keypad Vision device",
           "name": "Device ID"
         },
         "password": {
@@ -556,11 +553,11 @@
       "name": "Add password"
     },
     "get_keypad_info": {
-      "description": "Retrieve keypad settings, firmware and hardware versions, and aggregate credential counts from a keypad vision device.",
+      "description": "Retrieves keypad settings, firmware and hardware versions, and aggregate credential counts from a Keypad Vision device.",
       "fields": {
         "device_id": {
-          "description": "The device ID of the keypad vision device",
-          "name": "Device ID"
+          "description": "[%key:component::switchbot::services::add_password::fields::device_id::description%]",
+          "name": "[%key:component::switchbot::services::add_password::fields::device_id::name%]"
         }
       },
       "name": "Get keypad information"

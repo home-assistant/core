@@ -15,13 +15,12 @@ from hassil.intents import WildcardSlotList
 
 from homeassistant.components import conversation, media_source, stt, tts
 from homeassistant.components.assist_pipeline import (
-    OPTION_PREFERRED,
     AudioSettings,
     PipelineEvent,
     PipelineEventType,
     PipelineStage,
     async_get_pipeline,
-    async_get_pipelines,
+    async_get_selected_pipeline_id,
     async_pipeline_from_audio_stream,
     vad,
 )
@@ -36,6 +35,9 @@ from .const import DOMAIN, PREANNOUNCE_URL, AssistSatelliteEntityFeature
 from .errors import AssistSatelliteError, SatelliteBusyError
 
 _LOGGER = logging.getLogger(__name__)
+
+# Time that the user has to answer a question, in seconds
+ANSWER_TIMEOUT = 60
 
 
 class AssistSatelliteState(StrEnum):
@@ -223,6 +225,10 @@ class AssistSatelliteEntity(entity.Entity):
 
         Calls async_announce with message and media id.
         """
+        # A busy satellite keeps its pipeline, which can hold the answer to a question
+        if self._is_announcing:
+            raise SatelliteBusyError
+
         await self._cancel_running_pipeline()
 
         if message is None:
@@ -275,6 +281,10 @@ class AssistSatelliteEntity(entity.Entity):
 
         Calls async_start_conversation.
         """
+        # A busy satellite keeps its pipeline, which can hold the answer to a question
+        if self._is_announcing:
+            raise SatelliteBusyError
+
         await self._cancel_running_pipeline()
 
         # The Home Assistant built-in agent doesn't support conversations.
@@ -345,7 +355,7 @@ class AssistSatelliteEntity(entity.Entity):
         preannounce: bool = True,
         preannounce_media_id: str = PREANNOUNCE_URL,
         answers: list[dict[str, Any]] | None = None,
-    ) -> AssistSatelliteAnswer | None:
+    ) -> AssistSatelliteAnswer:
         """Ask a question and get a user's response from the satellite.
 
         If question_media_id is not provided, question is synthesized to audio
@@ -359,6 +369,10 @@ class AssistSatelliteEntity(entity.Entity):
 
         Calls async_start_conversation.
         """
+        # A busy satellite keeps its pipeline, which can hold the answer to a question
+        if self._is_announcing:
+            raise SatelliteBusyError
+
         await self._cancel_running_pipeline()
 
         if question is None:
@@ -382,7 +396,14 @@ class AssistSatelliteEntity(entity.Entity):
             await self.async_start_conversation(announcement)
 
             # Wait for response text
-            response_text = await self._ask_question_future
+            response_text: str | None = None
+            try:
+                async with asyncio.timeout(ANSWER_TIMEOUT):
+                    response_text = await self._ask_question_future
+            except TimeoutError:
+                # A run for the answer can still wait for audio
+                await self._cancel_running_pipeline()
+
             if response_text is None:
                 raise HomeAssistantError(
                     translation_domain=DOMAIN,
@@ -637,28 +658,17 @@ class AssistSatelliteEntity(entity.Entity):
         if not (pipeline_entity_id := self.pipeline_entity_id):
             return None
 
-        if (pipeline_entity_state := self.hass.states.get(pipeline_entity_id)) is None:
-            raise RuntimeError("Pipeline entity not found")
-
-        if pipeline_entity_state.state != OPTION_PREFERRED:
-            # Resolve pipeline by name
-            for pipeline in async_get_pipelines(self.hass):
-                if pipeline.name == pipeline_entity_state.state:
-                    return pipeline.id
-
-        return None
+        return async_get_selected_pipeline_id(self.hass, pipeline_entity_id)
 
     @callback
     def _resolve_vad_sensitivity(self) -> float:
         """Resolve VAD sensitivity from select entity to enum."""
         vad_sensitivity = vad.VadSensitivity.DEFAULT
 
-        if vad_sensitivity_entity_id := self.vad_sensitivity_entity_id:
-            if (
-                vad_sensitivity_state := self.hass.states.get(vad_sensitivity_entity_id)
-            ) is None:
-                raise RuntimeError("VAD sensitivity entity not found")
-
+        # A disabled select entity has no state
+        if (vad_sensitivity_entity_id := self.vad_sensitivity_entity_id) and (
+            vad_sensitivity_state := self.hass.states.get(vad_sensitivity_entity_id)
+        ):
             vad_sensitivity = vad.VadSensitivity(vad_sensitivity_state.state)
 
         return vad.VadSensitivity.to_seconds(vad_sensitivity)

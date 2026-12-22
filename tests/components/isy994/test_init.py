@@ -15,6 +15,7 @@ from pyisy.helpers import EventEmitter, NodeProperty
 from pyisy.variables import Variable
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_capture_events
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.isy994.const import DOMAIN, EVENT_ISY994_CONTROL
 from homeassistant.config_entries import ConfigEntryState
@@ -28,11 +29,13 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity_component import DATA_INSTANCES
+from homeassistant.setup import async_setup_component
 
 from . import entity_listeners
 from .conftest import MOCK_UUID as MOCK_ISY_UUID
 
 MOCK_UUID = "ce:fb:72:31:b7:b9"
+REJECTED = "Failed to remove device entry, rejected by integration"
 
 
 async def test_migrate_minor_version_drops_tls(
@@ -142,6 +145,73 @@ async def test_node_device_linked_to_isy_device(
     assert isy_device is not None
     assert node_device is not None
     assert node_device.via_device_id == isy_device.id
+
+
+async def test_stale_device_removed_on_setup(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_isy: MagicMock,
+    mock_node: Callable[..., Any],
+) -> None:
+    """Test devices no longer on the ISY are removed on setup."""
+    mock_config_entry.add_to_hass(hass)
+    stale_device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, f"{mock_isy.uuid}_33 33 33 1")},
+    )
+
+    node = mock_node(mock_isy, "22 22 22 1", "Test Node", "GenericNode")
+    mock_isy.nodes.__iter__.return_value = [("Test Node", node)]
+
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert device_registry.async_get(stale_device.id) is None
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, mock_isy.uuid), mock_config_entry.entry_id
+    )
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{mock_isy.uuid}_{node.address}"), mock_config_entry.entry_id
+    )
+
+
+async def test_remove_device(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    hass_ws_client: WebSocketGenerator,
+    mock_config_entry: MockConfigEntry,
+    mock_isy: MagicMock,
+    mock_node: Callable[..., Any],
+) -> None:
+    """Test only devices no longer on the ISY can be removed."""
+    assert await async_setup_component(hass, "config", {})
+    mock_config_entry.add_to_hass(hass)
+
+    node = mock_node(mock_isy, "22 22 22 1", "Test Node", "GenericNode")
+    mock_isy.nodes.__iter__.return_value = [("Test Node", node)]
+
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    client = await hass_ws_client(hass)
+
+    for identifier in (mock_isy.uuid, f"{mock_isy.uuid}_{node.address}"):
+        live_device = device_registry.async_get_device_by_identifier(
+            (DOMAIN, identifier), mock_config_entry.entry_id
+        )
+        assert live_device is not None
+        response = await client.remove_device(live_device.id)
+        assert not response["success"]
+        assert response["error"]["message"] == REJECTED
+        assert device_registry.async_get(live_device.id) is not None
+
+    stale_device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, f"{mock_isy.uuid}_33 33 33 1")},
+    )
+    response = await client.remove_device(stale_device.id)
+    assert response["success"]
+    assert device_registry.async_get(stale_device.id) is None
 
 
 @pytest.mark.parametrize(

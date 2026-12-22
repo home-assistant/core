@@ -98,4 +98,5 @@ class FuelPricesDKCoordinator(DataUpdateCoordinator[dict[int, FuelPricesDKStatio
                 name=item["station"]["name"], prices=item["prices"]
             )
             for item in data
+            if not item.get("inactive", False)
         }

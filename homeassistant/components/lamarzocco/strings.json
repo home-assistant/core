@@ -198,6 +198,14 @@
       "machine_firmware": {
         "name": "Machine firmware"
       }
+    },
+    "water_heater": {
+      "coffee_boiler": {
+        "name": "Coffee boiler"
+      },
+      "steam_boiler": {
+        "name": "Steam boiler"
+      }
     }
   },
   "exceptions": {
@@ -231,11 +239,17 @@
     "select_option_error": {
       "message": "Error while setting select option {option} for {key}"
     },
+    "set_temperature_error": {
+      "message": "Error while setting the target temperature to {temperature}"
+    },
     "switch_off_error": {
       "message": "Error while turning off switch {key}"
     },
     "switch_on_error": {
       "message": "Error while turning on switch {key}"
+    },
+    "temperature_out_of_range": {
+      "message": "The target temperature {temperature} is outside the allowed range of {min_temp} to {max_temp}"
     },
     "update_failed": {
       "message": "Error while updating {key}"
