@@ -125,7 +125,8 @@ async def test_hub_connect_invalid_certificate_fails_setup(
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
-    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == "invalid_certificate"
 
 
 @pytest.mark.parametrize(
@@ -307,49 +308,40 @@ async def test_connection_lost_during_refresh_raises_update_failed(
     assert isinstance(coordinator.last_exception, UpdateFailed)
 
 
+@pytest.mark.parametrize(
+    ("error", "translation_key"),
+    [
+        pytest.param(OSError(), "cannot_connect", id="cannot_connect"),
+        pytest.param(
+            ssl.SSLCertVerificationError(),
+            "invalid_certificate",
+            id="invalid_certificate",
+        ),
+    ],
+)
 async def test_hub_reconnect_error_during_refresh_raises_update_failed(
     hass: HomeAssistant,
     mock_api: MagicMock,
     mock_config_entry: MockConfigEntryFactory,
+    error: Exception,
+    translation_key: str,
 ) -> None:
-    """Test a dropped connection with a failed reconnect is treated as UpdateFailed."""
-    entry = mock_config_entry()
-    await setup_integration(hass, entry, command_responses={})
-    assert entry.state is ConfigEntryState.LOADED
-
-    coordinator = entry.runtime_data
-
-    mock_api.side_effect = ConnectionClosed()
-
-    with patch("librouteros.connect", side_effect=OSError()):
-        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
-        await hass.async_block_till_done(wait_background_tasks=True)
-
-    assert entry.state is ConfigEntryState.LOADED
-    assert coordinator.last_update_success is False
-    assert isinstance(coordinator.last_exception, UpdateFailed)
-
-
-async def test_reconnect_with_invalid_certificate_is_update_failed(
-    hass: HomeAssistant,
-    mock_api: MagicMock,
-    mock_config_entry: MockConfigEntryFactory,
-) -> None:
-    """Test a certificate error on reconnect is reported as UpdateFailed."""
-    entry = mock_config_entry()
+    """Test a failed reconnect is reported with the matching error."""
+    entry = mock_config_entry(data={**MOCK_DATA, CONF_VERIFY_SSL: True})
     await setup_integration(hass, entry, command_responses={})
     assert entry.state is ConfigEntryState.LOADED
 
     coordinator = entry.runtime_data
     mock_api.side_effect = ConnectionClosed()
 
-    with patch("librouteros.connect", side_effect=ssl.SSLCertVerificationError()):
+    with patch("librouteros.connect", side_effect=error):
         async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
         await hass.async_block_till_done(wait_background_tasks=True)
 
     assert entry.state is ConfigEntryState.LOADED
     assert coordinator.last_update_success is False
     assert isinstance(coordinator.last_exception, UpdateFailed)
+    assert coordinator.last_exception.translation_key == translation_key
 
 
 @pytest.mark.parametrize(

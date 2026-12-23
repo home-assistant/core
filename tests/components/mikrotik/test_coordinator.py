@@ -16,6 +16,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 import pytest
 
+from homeassistant.components.mikrotik import coordinator
 from homeassistant.components.mikrotik.coordinator import get_api
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_VERIFY_SSL
 from homeassistant.util import dt as dt_util
@@ -161,7 +162,8 @@ def _wrapper_for_host(
     host: str, trust_store: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Callable[[socket.socket], ssl.SSLSocket]:
     """Return the SSL wrapper get_api builds for an entry for host."""
-    monkeypatch.setenv("SSL_CERT_FILE", str(trust_store))
+    context = ssl.create_default_context(cafile=str(trust_store))
+    monkeypatch.setattr(coordinator, "client_context", lambda: context)
     entry = create_mock_config_entry(
         data={
             **MOCK_DATA,

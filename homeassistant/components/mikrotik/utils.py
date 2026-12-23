@@ -8,7 +8,6 @@ from librouteros.exceptions import ConnectionClosed, LibRouterosError
 
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
-    ConfigEntryError,
     ConfigEntryNotReady,
     HomeAssistantError,
 )
@@ -89,7 +88,7 @@ def mikrotik_config_entry_errors(
         yield
     except InvalidCertificate as err:
         if during_setup:
-            raise ConfigEntryError(
+            raise ConfigEntryNotReady(
                 translation_domain=DOMAIN,
                 translation_key="invalid_certificate",
             ) from err

@@ -134,7 +134,7 @@
       "message": "[%key:common::config_flow::error::invalid_auth%]"
     },
     "invalid_certificate": {
-      "message": "The TLS certificate of the router could not be verified. Use the hostname that the certificate is issued for, or install a certificate from a trusted certificate authority."
+      "message": "[%key:component::mikrotik::config::error::invalid_certificate%]"
     },
     "mikrotik_api_error": {
       "message": "Mikrotik API error: {error}"

@@ -15,6 +15,7 @@ from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME, CONF_VE
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
+from homeassistant.util.ssl import client_context
 
 from .const import (
     ARP,
@@ -473,7 +474,7 @@ def get_api(entry: dict[str, Any]) -> librouteros.Api:
     kwargs = {"port": entry["port"], "encoding": "utf8"}
 
     if entry[CONF_VERIFY_SSL]:
-        ssl_context = ssl.create_default_context()
+        ssl_context = client_context()
         kwargs["ssl_wrapper"] = partial(
             ssl_context.wrap_socket, server_hostname=entry[CONF_HOST]
         )
