@@ -273,6 +273,9 @@
     "boolean:202": {
       "value": true
     },
+    "boolean:203": {
+      "value": true
+    },
     "bthome": {},
     "cloud": {
       "connected": false
