@@ -262,7 +262,7 @@ async def websocket_set_network(
     {
         "type": "otbr/set_channel",
         probatio.Required("extended_address"): str,
-        probatio.Required("channel"): int,
+        probatio.Required("channel"): probatio.All(int, probatio.Range(min=11, max=26)),
     }
 )
 @websocket_api.require_admin

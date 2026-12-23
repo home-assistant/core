@@ -304,6 +304,57 @@
     'state': 'off',
   })
 # ---
+# name: test_all_entities[binary_sensor.starlink_power_supply_thermal_throttle-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('starlink', 'ut00000000-00000000-000000aa')]>,
+    'disabled_by': None,
+    'domain': 'binary_sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'binary_sensor.starlink_power_supply_thermal_throttle',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Power supply thermal throttle',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.PROBLEM: 'problem'>,
+    'original_icon': None,
+    'original_name': 'Power supply thermal throttle',
+    'platform': 'starlink',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'power_supply_thermal_throttle',
+    'unique_id': 'ut00000000-00000000-000000aa_power_supply_thermal_throttle',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities[binary_sensor.starlink_power_supply_thermal_throttle-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'problem',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Starlink Power supply thermal throttle',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.starlink_power_supply_thermal_throttle',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
 # name: test_all_entities[binary_sensor.starlink_roaming_mode-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -354,6 +405,57 @@
     'state': 'off',
   })
 # ---
+# name: test_all_entities[binary_sensor.starlink_signal_lower_than_predicted-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('starlink', 'ut00000000-00000000-000000aa')]>,
+    'disabled_by': None,
+    'domain': 'binary_sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'binary_sensor.starlink_signal_lower_than_predicted',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Signal lower than predicted',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.PROBLEM: 'problem'>,
+    'original_icon': None,
+    'original_name': 'Signal lower than predicted',
+    'platform': 'starlink',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'lower_signal_than_predicted',
+    'unique_id': 'ut00000000-00000000-000000aa_lower_signal_than_predicted',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities[binary_sensor.starlink_signal_lower_than_predicted-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'problem',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Starlink Signal lower than predicted',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.starlink_signal_lower_than_predicted',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
 # name: test_all_entities[binary_sensor.starlink_sleep-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -398,6 +500,57 @@
     }),
     'context': <ANY>,
     'entity_id': 'binary_sensor.starlink_sleep',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_all_entities[binary_sensor.starlink_thermal_shutdown-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('starlink', 'ut00000000-00000000-000000aa')]>,
+    'disabled_by': None,
+    'domain': 'binary_sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'binary_sensor.starlink_thermal_shutdown',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Thermal shutdown',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.PROBLEM: 'problem'>,
+    'original_icon': None,
+    'original_name': 'Thermal shutdown',
+    'platform': 'starlink',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'thermal_shutdown',
+    'unique_id': 'ut00000000-00000000-000000aa_thermal_shutdown',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities[binary_sensor.starlink_thermal_shutdown-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'problem',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Starlink Thermal shutdown',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.starlink_thermal_shutdown',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
