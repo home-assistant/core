@@ -946,7 +946,7 @@ dwdwfsapi==1.2.1
 dynalite-devices==0.1.49
 
 # homeassistant.components.dynalite
-dynalite-panel==0.0.4
+dynalite-panel==0.0.6
 
 # homeassistant.components.e3dc
 e3dc-ess-modbus==0.3.0
