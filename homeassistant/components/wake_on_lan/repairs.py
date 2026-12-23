@@ -138,7 +138,7 @@ class MigrateSwitchFlow(RepairsFlow):
                     entry.options.get(key) == template_config.get(key)
                     for key in (CONF_ON_ACTION, CONF_OFF_ACTION, CONF_VALUE_TEMPLATE)
                 )
-                and not entry.options.get("additional_options", {}).get("availability")
+                and not entry.options.get("availability")
             )
 
         template_entry_id, template_created = await self._async_get_or_import_entry(

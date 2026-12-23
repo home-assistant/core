@@ -4782,7 +4782,7 @@ async def test_config_flow_switch_with_same_actions_as_existing(
                 "template_type": "switch",
                 "name": "Other",
                 "turn_on": SWITCH_TURN_ON,
-                "additional_options": {"availability": "{{ False }}"},
+                "availability": "{{ False }}",
             },
             FlowResultType.CREATE_ENTRY,
             id="availability",
