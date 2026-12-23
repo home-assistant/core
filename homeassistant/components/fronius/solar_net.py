@@ -138,7 +138,9 @@ class FroniusSolarNet:
 
     async def _rescan_devices(self) -> None:
         """Look for devices that were not found so far."""
-        await self._init_devices_inverter()
+        if not await self._init_devices_inverter():
+            # host not reachable - look again on the next re-scan
+            return
         await self._init_devices_optional()
 
     async def _init_devices_optional(self) -> None:
@@ -188,12 +190,15 @@ class FroniusSolarNet:
         )
         return solar_net_device
 
-    async def _init_devices_inverter(self, _now: datetime | None = None) -> None:
-        """Get available inverters and set up coordinators for new found devices."""
+    async def _init_devices_inverter(self) -> bool:
+        """Set up coordinators for new found inverters.
+
+        Return whether the host answered.
+        """
         _inverter_infos = await self._get_inverter_infos()
 
         _LOGGER.debug("Processing inverters for: %s", _inverter_infos)
-        for _inverter_info in _inverter_infos:
+        for _inverter_info in _inverter_infos or ():
             _inverter_name = (
                 f"{DOMAIN}_inverter_{_inverter_info.solar_net_id}_{self.host}"
             )
@@ -237,8 +242,13 @@ class FroniusSolarNet:
         for inverter_coordinator in self.inverter_coordinators:
             await self.modbus.async_init_inverter(inverter_coordinator.inverter_info)
 
-    async def _get_inverter_infos(self) -> list[FroniusDeviceInfo]:
-        """Get information about the inverters in the SolarNet system."""
+        return _inverter_infos is not None
+
+    async def _get_inverter_infos(self) -> list[FroniusDeviceInfo] | None:
+        """Get information about the inverters in the SolarNet system.
+
+        Return None if the host doesn't answer on a re-scan.
+        """
         inverter_infos: list[FroniusDeviceInfo] = []
 
         try:
@@ -247,7 +257,7 @@ class FroniusSolarNet:
             if self.config_entry.state is ConfigEntryState.LOADED:
                 # During a re-scan we will attempt again as per schedule.
                 _LOGGER.debug("Re-scan failed for %s", self.host)
-                return inverter_infos
+                return None
 
             raise ConfigEntryNotReady(
                 translation_domain=DOMAIN,

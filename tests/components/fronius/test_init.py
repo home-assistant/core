@@ -182,7 +182,7 @@ async def test_meter_offline_at_startup_rescan(
     mock_responses(aioclient_mock)
     freezer.tick(timedelta(minutes=SOLAR_NET_RESCAN_TIMER))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     state = hass.states.get("sensor.smart_meter_63a_real_power")
     assert state
@@ -208,10 +208,60 @@ async def test_power_flow_unavailable_at_startup_rescan(
 
     freezer.tick(timedelta(minutes=SOLAR_NET_RESCAN_TIMER))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get("sensor.solarnet_power_grid")
     assert hass.states.get("binary_sensor.solarnet_backup_mode")
+
+
+async def test_rescan_host_unreachable(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a re-scan skips optional devices while the host is unreachable."""
+    mock_responses(
+        aioclient_mock,
+        override_data={"symo/GetMeterRealtimeData.json": [(["Body", "Data"], {})]},
+    )
+    config_entry = await setup_fronius_integration(hass)
+    assert config_entry.state is ConfigEntryState.LOADED
+    solar_net = config_entry.runtime_data
+    # only the re-scan is of interest, not the updates of the devices found
+    for coordinator in solar_net.coordinators:
+        await coordinator.async_shutdown()
+
+    caplog.clear()
+    with (
+        patch(
+            "fronius_solarapi.FroniusSolarApi.inverter_info", side_effect=FroniusError
+        ),
+        patch(
+            "fronius_solarapi.FroniusSolarApi.system_meter_data",
+            side_effect=FroniusError,
+        ) as mock_meter,
+        patch(
+            "fronius_solarapi.FroniusSolarApi.system_ohmpilot_data",
+            side_effect=FroniusError,
+        ),
+        patch(
+            "fronius_solarapi.FroniusSolarApi.system_storage_data",
+            side_effect=FroniusError,
+        ),
+    ):
+        freezer.tick(timedelta(minutes=SOLAR_NET_RESCAN_TIMER))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert not [r for r in caplog.records if r.levelname == "ERROR"]
+    mock_meter.assert_not_called()
+
+    # the host and the meter are back
+    mock_responses(aioclient_mock)
+    freezer.tick(timedelta(minutes=SOLAR_NET_RESCAN_TIMER))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("sensor.smart_meter_63a_real_power")
 
 
 async def test_rescan_cancelled_on_unload(
