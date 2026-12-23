@@ -200,7 +200,7 @@ async def test_debug_recording_yaml_is_read_only(
     assert msg["error"]["code"] == "not_allowed"
 
 
-@pytest.mark.parametrize("minutes", [0, 24 * 60 + 1])
+@pytest.mark.parametrize("minutes", [0, 7 * 24 * 60 + 1])
 async def test_debug_recording_invalid_duration(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator, minutes: int
 ) -> None:
