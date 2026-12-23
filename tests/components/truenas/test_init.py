@@ -13,8 +13,8 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.truenas_ce.const import DOMAIN
-from homeassistant.components.truenas_ce.coordinator import SCAN_INTERVAL
+from homeassistant.components.truenas.const import DOMAIN
+from homeassistant.components.truenas.coordinator import SCAN_INTERVAL
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_USERNAME
 from homeassistant.core import HomeAssistant

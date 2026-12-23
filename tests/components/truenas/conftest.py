@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.truenas_ce.const import DOMAIN
+from homeassistant.components.truenas.const import DOMAIN
 from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_USERNAME, CONF_VERIFY_SSL
 
 from .const import NETWORK_INTERFACES, SYSTEM_ID, SYSTEM_INFO, SYSTEM_STATS
@@ -16,7 +16,7 @@ from .const import NETWORK_INTERFACES, SYSTEM_ID, SYSTEM_INFO, SYSTEM_STATS
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Override async_setup_entry."""
     with patch(
-        "homeassistant.components.truenas_ce.async_setup_entry", return_value=None
+        "homeassistant.components.truenas.async_setup_entry", return_value=None
     ) as mock_setup_entry:
         yield mock_setup_entry
 
@@ -26,10 +26,10 @@ def mock_truenas_client() -> Generator[MagicMock]:
     """Mock the TrueNAS client class."""
     with (
         patch(
-            "homeassistant.components.truenas_ce.TrueNASClient", autospec=True
+            "homeassistant.components.truenas.TrueNASClient", autospec=True
         ) as mock_client,
         patch(
-            "homeassistant.components.truenas_ce.config_flow.TrueNASClient",
+            "homeassistant.components.truenas.config_flow.TrueNASClient",
             new=mock_client,
         ),
     ):
@@ -42,11 +42,11 @@ def mock_truenas_system() -> Generator[AsyncMock]:
     """Mock the TrueNAS system reader."""
     with (
         patch(
-            "homeassistant.components.truenas_ce.coordinator.TrueNASSystem",
+            "homeassistant.components.truenas.coordinator.TrueNASSystem",
             autospec=True,
         ) as mock_system_class,
         patch(
-            "homeassistant.components.truenas_ce.config_flow.TrueNASSystem",
+            "homeassistant.components.truenas.config_flow.TrueNASSystem",
             new=mock_system_class,
         ),
     ):

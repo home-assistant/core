@@ -904,7 +904,7 @@ FLOWS = {
         "triggercmd",
         "trimlight",
         "trmnl",
-        "truenas_ce",
+        "truenas",
         "tuya",
         "twentemilieu",
         "twilio",

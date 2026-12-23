@@ -13,7 +13,7 @@ from aiotruenas import (
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.truenas_ce.const import DOMAIN
+from homeassistant.components.truenas.const import DOMAIN
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_USERNAME, CONF_VERIFY_SSL
 from homeassistant.core import HomeAssistant

@@ -1,10 +1,10 @@
 {
-  "domain": "truenas_ce",
-  "name": "TrueNAS CE",
+  "domain": "truenas",
+  "name": "TrueNAS",
   "categories": ["computers_network.nas_servers"],
   "codeowners": ["@kayl-codes"],
   "config_flow": true,
-  "documentation": "https://www.home-assistant.io/integrations/truenas_ce",
+  "documentation": "https://www.home-assistant.io/integrations/truenas",
   "integration_type": "device",
   "iot_class": "local_polling",
   "loggers": ["aiotruenas"],

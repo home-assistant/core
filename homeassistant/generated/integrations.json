@@ -16012,8 +16012,8 @@
       "config_flow": true,
       "iot_class": "cloud_polling"
     },
-    "truenas_ce": {
-      "name": "TrueNAS CE",
+    "truenas": {
+      "name": "TrueNAS",
       "integration_type": "device",
       "categories": [
         "computers_network.nas_servers"
