@@ -98,15 +98,30 @@ async def test_sensors_update(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_empty_satellite_report(
+async def test_satellite_report(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     setup_entry: MockConfigEntry,
     mock_gpsd_client: FakeGPSDClient,
 ) -> None:
-    """Test an empty satellite report reports zero satellites."""
+    """Test satellite counts for omitted and empty satellite lists."""
     entry_id = setup_entry.entry_id
 
+    # A SKY report without a satellite list leaves the counts unknown.
+    await _send_message(
+        hass,
+        mock_gpsd_client,
+        {"class": "SKY", "hdop": 1.2, "pdop": 2.0},
+    )
+
+    assert _state(hass, entity_registry, entry_id, "total_satellites").state == (
+        STATE_UNKNOWN
+    )
+    assert _state(hass, entity_registry, entry_id, "used_satellites").state == (
+        STATE_UNKNOWN
+    )
+
+    # An explicitly empty list reports zero.
     await _send_message(
         hass,
         mock_gpsd_client,

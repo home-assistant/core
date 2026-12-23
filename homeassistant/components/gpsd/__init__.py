@@ -45,7 +45,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: GPSDConfigEntry) -> None
                 if isinstance(message, str):
                     continue
                 message_class = message.get("class")
-                if message_class == "SKY":
+                if message_class == "SKY" and message.get("satellites") is not None:
                     data.satellites_received = True
                 if message_class in ("SKY", "TPV"):
                     async_dispatcher_send(hass, f"{SIGNAL_UPDATE}-{entry.entry_id}")
