@@ -155,6 +155,14 @@ class UrlNotAllowedError(DownloadError, ServiceValidationError):
         super().__init__("download_url_not_allowed", url)
 
 
+class DownloadTargetNotAllowedError(DownloadError, ServiceValidationError):
+    """The target is not in allowlist_external_dirs."""
+
+    def __init__(self, url: URL | str, target: Path) -> None:
+        """Initialize the error."""
+        super().__init__("download_target_not_allowed", url, path=str(target))
+
+
 class DownloadUrlInvalidError(DownloadError, ServiceValidationError):
     """The URL is not an absolute http or https URL."""
 
@@ -257,17 +265,18 @@ async def async_download_url_to_file(
 
     Without a target, the download goes to a temporary file that is removed on
     exit. With a target, the download goes to a temporary file next to it, which
-    replaces the target only when the download is complete. The caller checks
-    that the target is a path that may be written. A target that is a link is
-    resolved first, so the file the link points to is replaced, as
-    hass.config.is_allowed_path checks it.
+    replaces the target only when the download is complete. The target must be
+    in allowlist_external_dirs. A target that is a link is resolved first, and
+    the file the link points to is checked and replaced.
 
     Errors are DownloadError subclasses, and the translated HomeAssistantError
     from homeassistant.helpers.os_error when the file can't be written.
     """
     options = options or DownloadOptions()
     if target is not None:
-        target = await hass.async_add_executor_job(_resolve_target, target)
+        target = await hass.async_add_executor_job(
+            _resolve_allowed_target, hass, url, target
+        )
     staging = await _async_create_staging_file(
         hass, None if target is None else target.parent
     )
@@ -653,11 +662,24 @@ def _sanitize_file_name(name: str) -> str | None:
     return name
 
 
-def _resolve_target(target: Path) -> Path:
-    """Resolve the target in the same way as hass.config.is_allowed_path."""
-    if target.exists():
-        return target.resolve()
-    return target.parent.resolve() / target.name
+def _resolve_allowed_target(hass: HomeAssistant, url: str, target: Path) -> Path:
+    """Resolve the target and check it against allowlist_external_dirs.
+
+    The target is resolved in the same way as hass.config.is_allowed_path, and
+    the resolved path is the path that is written, so a link that changes after
+    the check can't move the download.
+    """
+    try:
+        if target.exists():
+            resolved = target.resolve()
+        else:
+            resolved = target.parent.resolve() / target.name
+    except OSError, RuntimeError:
+        raise DownloadTargetNotAllowedError(url, target) from None
+    for allowed_dir in hass.config.allowlist_external_dirs:
+        if resolved.is_relative_to(allowed_dir):
+            return resolved
+    raise DownloadTargetNotAllowedError(url, target)
 
 
 def _create_staging_file(directory: Path | None) -> _StagingFile:

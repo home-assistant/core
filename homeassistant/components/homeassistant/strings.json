@@ -77,6 +77,9 @@
     "download_request_invalid": {
       "message": "Can't download from {origin}. The URL, the credentials or the headers are not valid."
     },
+    "download_target_not_allowed": {
+      "message": "Writing the download from {origin} to {path} is not allowed. To allow it, add the folder to `allowlist_external_dirs` in the `homeassistant` configuration."
+    },
     "download_timeout": {
       "message": "The download from {origin} timed out."
     },

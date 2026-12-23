@@ -30,6 +30,7 @@ from homeassistant.helpers.url_download import (
     DownloadHttpError,
     DownloadOptions,
     DownloadRequestInvalidError,
+    DownloadTargetNotAllowedError,
     DownloadTimeoutError,
     DownloadTooLargeError,
     DownloadTooManyRedirectsError,
@@ -146,6 +147,12 @@ def _make_app() -> web.Application:
     app.router.add_get("/digest", _digest)
     app.router.add_get("/disposition", _disposition)
     return app
+
+
+@pytest.fixture(autouse=True)
+def allow_tmp_path(hass: HomeAssistant, tmp_path: Path) -> None:
+    """Allow downloads to the temporary test folder."""
+    hass.config.allowlist_external_dirs = {str(tmp_path.resolve())}
 
 
 @pytest.fixture
@@ -1408,6 +1415,7 @@ async def test_download_to_link_replaces_link_target(
     file.write_bytes(b"old")
     link = tmp_path / "link.txt"
     link.symlink_to(file)
+    hass.config.allowlist_external_dirs = {str(allowed.resolve())}
 
     async with async_download_url_to_file(
         hass, _url(server, "/file"), target=link
@@ -1433,6 +1441,7 @@ async def test_download_to_dangling_link_replaces_link(
     allowed.mkdir()
     link = allowed / "download.txt"
     link.symlink_to(outside / "missing.txt")
+    hass.config.allowlist_external_dirs = {str(allowed.resolve())}
 
     async with async_download_url_to_file(
         hass, _url(server, "/file"), target=link
@@ -1442,6 +1451,65 @@ async def test_download_to_dangling_link_replaces_link(
     assert not link.is_symlink()
     assert link.read_bytes() == BODY
     assert not any(outside.iterdir())
+
+
+async def test_target_not_allowed(
+    hass: HomeAssistant, server: TestServer, tmp_path: Path
+) -> None:
+    """Test that a target outside allowlist_external_dirs is rejected."""
+    hass.config.allowlist_external_dirs = set()
+    target = tmp_path / "download.txt"
+
+    with pytest.raises(DownloadTargetNotAllowedError) as exc_info:
+        async with async_download_url_to_file(
+            hass, _url(server, "/file"), target=target
+        ):
+            pass
+
+    assert exc_info.value.translation_key == "download_target_not_allowed"
+    assert exc_info.value.translation_placeholders == {
+        "origin": str(server.make_url("/").origin()),
+        "path": str(target),
+    }
+    assert not any(tmp_path.iterdir())
+
+
+async def test_link_target_outside_not_allowed(
+    hass: HomeAssistant, server: TestServer, tmp_path: Path
+) -> None:
+    """Test that a link in an allowed folder to a file outside it is rejected."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    file = outside / "download.txt"
+    file.write_bytes(b"old")
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    link = allowed / "download.txt"
+    link.symlink_to(file)
+    hass.config.allowlist_external_dirs = {str(allowed.resolve())}
+
+    with pytest.raises(DownloadTargetNotAllowedError):
+        async with async_download_url_to_file(hass, _url(server, "/file"), target=link):
+            pass
+
+    assert file.read_bytes() == b"old"
+    assert sorted(path.name for path in allowed.iterdir()) == ["download.txt"]
+
+
+async def test_target_resolve_error(
+    hass: HomeAssistant, server: TestServer, tmp_path: Path
+) -> None:
+    """Test that a target that can't be resolved is rejected."""
+    with (
+        patch.object(Path, "resolve", side_effect=RuntimeError("Symlink loop")),
+        pytest.raises(DownloadTargetNotAllowedError) as exc_info,
+    ):
+        async with async_download_url_to_file(
+            hass, _url(server, "/file"), target=tmp_path / "download.txt"
+        ):
+            pass
+
+    assert exc_info.value.__cause__ is None
 
 
 async def test_url_credentials_absolute_redirect(
