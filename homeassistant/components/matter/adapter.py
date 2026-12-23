@@ -682,7 +682,7 @@ class MatterAdapter:
             identifiers.add(unique_id_identifier)
 
         # devices that shared a serial number were merged into one device entry,
-        # which the first of them keeps; those with the same UniqueID stay on it
+        # which the first of them keeps; those with its UniqueID stay on it
         node_device = device_registry.async_get_device_by_identifier(
             node_device_identifier, self.config_entry.entry_id
         )
@@ -759,28 +759,34 @@ class MatterAdapter:
         node_device_id: str,
         unique_id_identifier: tuple[str, str] | None,
     ) -> bool:
-        """Return if the device entry belongs first to a device with another UniqueID.
+        """Return if the device entry belongs to a device with another UniqueID.
 
-        The UniqueIDs are taken from the nodes, not from the device entry, so the
-        outcome doesn't depend on the order the nodes are set up in.
+        The first device on the entry owns it, and only the devices with its
+        UniqueID stay on it. The UniqueIDs are taken from the nodes, not from the
+        device entry, so the outcome doesn't depend on the order the nodes are
+        set up in.
         """
-        if not (other_device_ids := _get_device_ids(node_device) - {node_device_id}):
+        first_device_id = min(
+            _get_device_ids(node_device) | {node_device_id},
+            key=_get_device_id_sort_key,
+        )
+        if first_device_id == node_device_id:
             return False
+        if unique_id_identifier is None:
+            return True
         server_info = cast(ServerInfoMessage, self.matter_client.server_info)
-        device_endpoints = {
-            get_device_id(server_info, endpoint): endpoint
-            for node in self.matter_client.get_nodes()
-            for endpoint in node.endpoints.values()
-        }
-        sort_key = _get_device_id_sort_key(node_device_id)
-        return any(
-            _get_device_id_sort_key(other_device_id) < sort_key
-            and (
-                unique_id_identifier is None
-                or (other_endpoint := device_endpoints.get(other_device_id)) is None
-                or _get_unique_id_identifier(other_endpoint) != unique_id_identifier
-            )
-            for other_device_id in other_device_ids
+        first_endpoint = next(
+            (
+                endpoint
+                for node in self.matter_client.get_nodes()
+                for endpoint in node.endpoints.values()
+                if get_device_id(server_info, endpoint) == first_device_id
+            ),
+            None,
+        )
+        return (
+            first_endpoint is None
+            or _get_unique_id_identifier(first_endpoint) != unique_id_identifier
         )
 
     def _setup_endpoint(self, endpoint: MatterEndpoint) -> None:
