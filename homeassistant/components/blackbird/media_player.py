@@ -67,7 +67,7 @@ def setup_platform(
 
     port = config.get(CONF_PORT)
     host = config.get(CONF_HOST)
-    ir_control = config.get(CONF_IR_CONTROL, DEFAULT_IR_CONTROL)
+    ir_control = config[CONF_IR_CONTROL]
 
     connection = None
     if port is not None:
