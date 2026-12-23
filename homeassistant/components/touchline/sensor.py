@@ -54,7 +54,7 @@ class TouchlineErrorSensor(CoordinatorEntity[TouchlineCoordinator], SensorEntity
     @override
     def native_value(self) -> str | None:
         """Return the error, or None for a code the library does not know."""
-        error_code = self.coordinator.data.controller.error_code
+        error_code = self.coordinator.data.error_code
         if isinstance(error_code, TouchlineErrorCode):
             return ERROR_CODES[error_code]
         return None
