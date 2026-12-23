@@ -29,6 +29,7 @@ from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     HomeAssistantError,
     ImplementationUnavailableError,
+    OAuth2TokenRequestBaseError,
     OAuth2TokenRequestConnectionError,
     OAuth2TokenRequestError,
     OAuth2TokenRequestReauthError,
@@ -1203,7 +1204,9 @@ class OAuth2Session:
 
     def _token_replaced(self, token: dict) -> bool:
         """Check for a new authorization while a refresh was in flight."""
-        if self.token is token:
+        current = self.token
+        # Some integrations force a refresh by resetting only the expiry.
+        if current is token or current == {**token, "expires_at": 0}:
             return False
         if not self.valid_token:
             raise OAuth2TokenRequestConnectionError(
@@ -1220,12 +1223,12 @@ class OAuth2Session:
             token = self.token
             try:
                 new_token = await self.implementation.async_refresh_token(token)
-            except ConfigEntryAuthFailed:
+            except (ConfigEntryAuthFailed, OAuth2TokenRequestBaseError) as err:
                 if self._token_replaced(token):
                     return
-                # Start reauth here so it also happens for callers that map the
-                # error onto a recoverable one, which would retry indefinitely.
-                self.config_entry.async_start_reauth_if_available(self.hass)
+                if isinstance(err, ConfigEntryAuthFailed):
+                    # Callers may map this error to a recoverable one and retry forever.
+                    self.config_entry.async_start_reauth_if_available(self.hass)
                 raise
 
             if self._token_replaced(token):
