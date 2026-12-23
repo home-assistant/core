@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from ipaddress import IPv4Network
 from typing import TYPE_CHECKING, Any, cast
 
 from aiohttp import ClientError
@@ -24,6 +25,7 @@ from tesla_fleet_api.teslemetry import EnergySite, Vehicle
 from tesla_fleet_api.teslemetry.energysite import TeslemetryEnergySite
 from teslemetry_stream.const import CreditsEvent
 
+from homeassistant.components import network
 from homeassistant.const import CONF_TOKEN
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
@@ -42,6 +44,7 @@ from .const import (
     ISSUE_ENERGY_SITE_NOT_PAIRED,
     ISSUE_GATEWAY_NOT_FOUND,
     ISSUE_INSUFFICIENT_CREDITS,
+    ISSUE_REMOTE_SERVICES_DISABLED,
     LOGGER,
     VEHICLE_KEY_FILE,
 )
@@ -109,6 +112,11 @@ def energy_site_not_paired_issue_id(entry_id: str, site_id: int) -> str:
     return f"{ISSUE_ENERGY_SITE_NOT_PAIRED}_{entry_id}_{site_id}"
 
 
+def remote_services_disabled_issue_id(entry_id: str, site_id: int) -> str:
+    """Return the repair issue id for a site that refused a command with Remote Services off."""
+    return f"{ISSUE_REMOTE_SERVICES_DISABLED}_{entry_id}_{site_id}"
+
+
 def cloud_energy_site(api: EnergySite | EnergySiteRouter) -> TeslemetryEnergySite:
     """Return the cloud energy-site API behind a site's resolved api.
 
@@ -120,6 +128,16 @@ def cloud_energy_site(api: EnergySite | EnergySiteRouter) -> TeslemetryEnergySit
         TeslemetryEnergySite,
         api.secondary if isinstance(api, EnergySiteRouter) else api,
     )
+
+
+async def async_get_local_networks(hass: HomeAssistant) -> list[IPv4Network]:
+    """Return the IPv4 networks of Home Assistant's enabled adapters."""
+    return [
+        IPv4Network(f"{ipv4['address']}/{ipv4['network_prefix']}", strict=False)
+        for adapter in await network.async_get_adapters(hass)
+        if adapter["enabled"]
+        for ipv4 in adapter["ipv4"]
+    ]
 
 
 def create_powerwall_client(
@@ -153,12 +171,20 @@ async def async_verify_local_gateway(
     async with create_powerwall_client(
         hass, host, password, key_pem, legacy_gateway=legacy_gateway
     ) as client:
-        check_gateway_din(await client.connect(), gateway_din)
+        din = await client.connect()
+        # The part number tells a leader Powerwall from a Backup Gateway.
+        LOGGER.debug(
+            "Powerwall at %s accepted the password, part number %s",
+            host,
+            din.split("-", 1)[0],
+        )
+        check_gateway_din(din, gateway_din)
         try:
             # connect() passed the password, so a failure here is key rejection.
             await client.get_status()
         except PowerwallAuthenticationError as err:
             raise PowerwallKeyRejectedError from err
+        LOGGER.info("Powerwall at %s verified for local control", host)
 
 
 async def async_get_ble_parent(hass: HomeAssistant) -> TeslaBluetooth:

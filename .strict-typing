@@ -404,6 +404,7 @@ homeassistant.components.local_todo.*
 homeassistant.components.lock.*
 homeassistant.components.logbook.*
 homeassistant.components.logger.*
+homeassistant.components.london_air.*
 homeassistant.components.london_underground.*
 homeassistant.components.lookin.*
 homeassistant.components.lorawan.*
@@ -671,6 +672,7 @@ homeassistant.components.tod.*
 homeassistant.components.todo.*
 homeassistant.components.tolo.*
 homeassistant.components.tonewinner.*
+homeassistant.components.touchline.*
 homeassistant.components.tplink.*
 homeassistant.components.tplink_omada.*
 homeassistant.components.trace.*

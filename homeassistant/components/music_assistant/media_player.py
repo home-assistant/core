@@ -4,6 +4,7 @@ import asyncio
 from collections import Counter
 from collections.abc import Mapping
 from contextlib import suppress
+from datetime import timedelta
 import os
 from typing import TYPE_CHECKING, Any, override
 
@@ -18,6 +19,7 @@ from music_assistant_models.enums import (
     PlayerType,
     QueueOption,
     RepeatMode as MassRepeatMode,
+    SleepTimerMode,
 )
 from music_assistant_models.errors import MediaNotFoundError, MusicAssistantError
 from music_assistant_models.event import MassEvent
@@ -660,6 +662,8 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
         url: str | None = None,
         message: str | None = None,
         tts_entity_id: str | None = None,
+        language: str | None = None,
+        options: dict[str, Any] | None = None,
         use_pre_announce: bool | None = None,
         pre_announce_url: str | None = None,
         announce_volume: int | None = None,
@@ -679,7 +683,13 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
                 )
             sourced_media = await media_source.async_resolve_media(
                 self.hass,
-                tts.generate_media_source_id(self.hass, message, engine=tts_entity_id),
+                tts.generate_media_source_id(
+                    self.hass,
+                    message,
+                    engine=tts_entity_id,
+                    language=language,
+                    options=options,
+                ),
                 self.entity_id,
             )
             url = async_process_play_media_url(self.hass, sourced_media.url)
@@ -782,6 +792,99 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
             await self.mass.player_queues.play_index(
                 self.active_queue.queue_id,
                 queue_item_id,
+                user=(
+                    username
+                    if username is not None
+                    else user_from_context(self._context)
+                ),
+            )
+
+    @catch_musicassistant_error
+    async def _async_handle_set_sleep_timer(
+        self,
+        mode: SleepTimerMode,
+        duration: timedelta | None = None,
+        username: str | None = None,
+    ) -> None:
+        """Set the sleep timer of the player."""
+        if mode is SleepTimerMode.DURATION and duration is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="sleep_timer_duration_required",
+            )
+        if mode is not SleepTimerMode.DURATION and duration is not None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="sleep_timer_duration_not_allowed",
+            )
+        with catch_user_not_found(username):
+            await self.mass.players.set_sleep_timer(
+                self.player_id,
+                int(duration.total_seconds()) if duration is not None else None,
+                mode,
+                user=(
+                    username
+                    if username is not None
+                    else user_from_context(self._context)
+                ),
+            )
+
+    @catch_musicassistant_error
+    async def _async_handle_clear_sleep_timer(
+        self, username: str | None = None
+    ) -> None:
+        """Clear the sleep timer of the player."""
+        with catch_user_not_found(username):
+            await self.mass.players.clear_sleep_timer(
+                self.player_id,
+                user=(
+                    username
+                    if username is not None
+                    else user_from_context(self._context)
+                ),
+            )
+
+    @catch_musicassistant_error
+    async def _async_handle_remove_queue_item(
+        self, queue_item_id: str, username: str | None = None
+    ) -> None:
+        """Remove an item from the active queue."""
+        if (queue := self.active_queue) is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="no_active_queue"
+            )
+        with catch_user_not_found(username):
+            await self.mass.player_queues.delete_item(
+                queue.queue_id,
+                queue_item_id,
+                user=(
+                    username
+                    if username is not None
+                    else user_from_context(self._context)
+                ),
+            )
+
+    @catch_musicassistant_error
+    async def _async_handle_move_queue_item(
+        self,
+        queue_item_id: str,
+        shift: int = 0,
+        play_next: bool = False,
+        username: str | None = None,
+    ) -> None:
+        """Move an item of the active queue."""
+        if (queue := self.active_queue) is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="no_active_queue"
+            )
+        # the server moves an item with a shift of 0 to the front of the upcoming items
+        if not play_next and shift == 0:
+            return
+        with catch_user_not_found(username):
+            await self.mass.player_queues.move_item(
+                queue.queue_id,
+                queue_item_id,
+                0 if play_next else shift,
                 user=(
                     username
                     if username is not None

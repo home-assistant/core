@@ -38,7 +38,7 @@ from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.components.valve import DOMAIN as VALVE_DOMAIN
 from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import (
-    ATTR_CODE,
+    CONF_CODE,
     CONF_NAME,
     CONF_PORT,
     CONF_TYPE,
@@ -285,7 +285,7 @@ CLIMATE_SCHEMA = BASIC_INFO_SCHEMA.extend(
 )
 
 CODE_SCHEMA = BASIC_INFO_SCHEMA.extend(
-    {probatio.Optional(ATTR_CODE, default=None): probatio.Any(None, cv.string)}
+    {probatio.Optional(CONF_CODE, default=None): probatio.Any(None, cv.string)}
 )
 
 LOCK_SCHEMA = CODE_SCHEMA.extend(
@@ -562,7 +562,10 @@ def temperature_to_homekit(temperature: float, unit: str) -> float:
 
 def temperature_to_states(temperature: float, unit: str) -> float:
     """Convert temperature back from Celsius to Home Assistant unit."""
-    return TemperatureConverter.convert(temperature, UnitOfTemperature.CELSIUS, unit)
+    # HomeKit steps by 0.1 °C, so two decimals keep the converted value exact
+    return round(
+        TemperatureConverter.convert(temperature, UnitOfTemperature.CELSIUS, unit), 2
+    )
 
 
 def density_to_air_quality(density: float) -> int:

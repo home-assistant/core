@@ -33,13 +33,7 @@ rules:
   runtime-data: done
   test-before-configure: done
   test-before-setup: done
-  unique-config-entry:
-    status: todo
-    comment: |
-      The integration uses _async_current_entries() to abort duplicate
-      setup in the config flow, but hassfest requires either
-      single_config_entry: true in the manifest or the modern
-      _async_abort_entries_match / async_set_unique_id pattern.
+  unique-config-entry: done
 
   # Silver
   action-exceptions:
@@ -55,13 +49,7 @@ rules:
     status: exempt
     comment: |
       This integration does not require any parameters during installation.
-  entity-unavailable:
-    status: todo
-    comment: |
-      The integration does not use a DataUpdateCoordinator. Entity availability
-      is set per-entity via _attr_available in _async_update_state(), but there
-      is no mechanism to mark all entities unavailable when the UDP listener
-      fails after initial setup (e.g. network goes away mid-session).
+  entity-unavailable: done
   integration-owner: done
   log-when-unavailable:
     status: todo
@@ -70,23 +58,13 @@ rules:
       the listener becomes unavailable. Individual entities do not log when
       they transition to unavailable. A coordinator would satisfy this
       automatically.
-  parallel-updates:
-    status: todo
-    comment: |
-      Neither sensor.py nor event.py define a PARALLEL_UPDATES constant.
-      Because these are push-based entities that never poll, PARALLEL_UPDATES
-      should be set to 0 in each platform file.
+  parallel-updates: done
   reauthentication-flow:
     status: exempt
     comment: |
       This integration uses local UDP discovery and requires no credentials,
       so reauthentication is not applicable.
-  test-coverage:
-    status: todo
-    comment: |
-      There are no tests for event entities firing, nor for
-      async_unload_entry / device removal behaviour.
-
+  test-coverage: done
   # Gold
   devices: done
   diagnostics:

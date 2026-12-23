@@ -22,7 +22,6 @@ from homeassistant.config import (
 )
 from homeassistant.const import (
     ATTR_ENTITY_ID,
-    ATTR_GPS_ACCURACY,
     CONF_ICON,
     CONF_MAC,
     CONF_NAME,
@@ -85,6 +84,7 @@ ATTR_BATTERY: Final = "battery"
 ATTR_CONSIDER_HOME: Final = "consider_home"
 ATTR_DEV_ID: Final = "dev_id"
 ATTR_GPS: Final = "gps"
+ATTR_GPS_ACCURACY: Final = "gps_accuracy"
 ATTR_HOST_NAME: Final = "host_name"
 ATTR_LOCATION_NAME: Final = "location_name"
 ATTR_MAC: Final = "mac"
