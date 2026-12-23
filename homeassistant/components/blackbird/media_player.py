@@ -45,7 +45,7 @@ PLATFORM_SCHEMA = probatio.All(
         {
             probatio.Exclusive(CONF_PORT, CONF_TYPE): cv.string,
             probatio.Exclusive(CONF_HOST, CONF_TYPE): cv.string,
-            probatio.Optional(CONF_IR_CONTROL, default=DEFAULT_IR_CONTROL): bool,
+            probatio.Optional(CONF_IR_CONTROL, default=DEFAULT_IR_CONTROL): cv.boolean,
             probatio.Required(CONF_ZONES): probatio.Schema({ZONE_IDS: ZONE_SCHEMA}),
             probatio.Required(CONF_SOURCES): probatio.Schema(
                 {SOURCE_IDS: SOURCE_SCHEMA}

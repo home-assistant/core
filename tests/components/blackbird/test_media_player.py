@@ -8,10 +8,7 @@ import pytest
 from pytest_homeassistant.common import MockEntityPlatform
 
 from homeassistant.components.blackbird.const import DATA_BLACKBIRD, DOMAIN
-from homeassistant.components.blackbird.media_player import (
-    PLATFORM_SCHEMA,
-    setup_platform,
-)
+from homeassistant.components.blackbird.media_player import PLATFORM_SCHEMA
 from homeassistant.components.blackbird.services import BlackbirdService
 from homeassistant.components.media_player import (
     MediaPlayerEntity,
@@ -132,7 +129,6 @@ async def test_ir_control_configuration(
     hass: HomeAssistant, mock_blackbird, connection, ir_control, expected_kwargs
 ) -> None:
     """Test IR control configuration is passed to pyblackbird."""
-
     address = "/dev/ttyUSB0" if connection == "port" else "192.168.1.50"
 
     config = {
@@ -145,19 +141,16 @@ async def test_ir_control_configuration(
     if ir_control is not None:
         config["ir_control"] = ir_control
 
-    config = PLATFORM_SCHEMA(config)
-
     with mock.patch(
         "homeassistant.components.blackbird.media_player.get_blackbird",
         return_value=mock_blackbird,
     ) as mock_get_blackbird:
-        await hass.async_add_executor_job(
-            setup_platform,
+        assert await async_setup_component(
             hass,
-            config,
-            lambda *args, **kwargs: None,
-            {},
+            "media_player",
+            {"media_player": config},
         )
+        await hass.async_block_till_done()
 
         mock_get_blackbird.assert_called_once_with(
             address,
@@ -226,7 +219,7 @@ def test_invalid_schemas() -> None:
 
 @pytest.mark.parametrize(
     "invalid_value",
-    ["invalid", 123, [], {}],
+    ["invalid", [], {}, ("tuple",)],
 )
 def test_invalid_ir_control_configuration(invalid_value) -> None:
     """Test invalid IR control configuration."""
