@@ -18,6 +18,11 @@
     }
   },
   "entity": {
+    "number": {
+      "co2_calibration": {
+        "name": "CO2 calibration"
+      }
+    },
     "select": {
       "sampling_interval": {
         "name": "Sampling interval",
@@ -36,6 +41,9 @@
     },
     "not_connectable": {
       "message": "The device with address {address} cannot be reached to change its settings."
+    },
+    "set_co2_calibration_failed": {
+      "message": "Could not set the CO2 calibration: {error}"
     },
     "set_sampling_interval_failed": {
       "message": "Could not set the sampling interval: {error}"

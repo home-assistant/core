@@ -1,10 +1,12 @@
 """The INKBIRD Bluetooth integration."""
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 import logging
 from typing import Any, override
 
+from bleak.backends.device import BLEDevice
 from bleak.exc import BleakError
 from inkbird_ble import INKBIRDBluetoothDeviceData, SensorUpdate
 
@@ -115,6 +117,27 @@ class INKBIRDActiveBluetoothProcessorCoordinator(
 
     async def async_set_sampling_interval(self, minutes: int) -> None:
         """Set the device's sampling interval."""
+        await self._async_change_setting(
+            self._data.async_set_sampling_interval,
+            minutes,
+            "set_sampling_interval_failed",
+        )
+
+    async def async_set_co2_calibration(self, offset: int) -> None:
+        """Set the offset the device adds to its CO2 readings, in ppm."""
+        await self._async_change_setting(
+            self._data.async_set_co2_calibration,
+            offset,
+            "set_co2_calibration_failed",
+        )
+
+    async def _async_change_setting(
+        self,
+        setter: Callable[[BLEDevice, int], Awaitable[SensorUpdate]],
+        value: int,
+        failed_translation_key: str,
+    ) -> None:
+        """Change a setting on the device and publish the update it returns."""
         ble_device = async_ble_device_from_address(
             self.hass, self.address, connectable=True
         )
@@ -126,13 +149,11 @@ class INKBIRDActiveBluetoothProcessorCoordinator(
             )
         try:
             async with self._connection_lock:
-                update = await self._data.async_set_sampling_interval(
-                    ble_device, minutes
-                )
+                update = await setter(ble_device, value)
         except (BleakError, TimeoutError) as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
-                translation_key="set_sampling_interval_failed",
+                translation_key=failed_translation_key,
                 translation_placeholders={"error": str(err)},
             ) from err
         self.async_set_updated_data(update)
