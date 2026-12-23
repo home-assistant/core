@@ -117,7 +117,7 @@ async def test_hub_connect_ssl_wrapper(
 async def test_hub_connect_invalid_certificate_fails_setup(
     hass: HomeAssistant, mock_config_entry: MockConfigEntryFactory
 ) -> None:
-    """Test setup fails with a certificate-specific error instead of retrying."""
+    """Test setup retries with a certificate-specific error."""
     entry = mock_config_entry(data={**MOCK_DATA, CONF_VERIFY_SSL: True})
     entry.add_to_hass(hass)
 
