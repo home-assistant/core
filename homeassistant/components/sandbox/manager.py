@@ -13,11 +13,11 @@ import tempfile
 import time
 from typing import Any
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 
 from .channel import Channel, ChannelClosedError, ChannelRemoteError
 from .codec_protobuf import ProtobufCodec
-from .messages import MSG_READY, MSG_SHUTDOWN
+from .messages import MSG_PING, MSG_READY, MSG_SHUTDOWN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -26,6 +26,10 @@ DEFAULT_RESTART_WINDOW = 60.0
 DEFAULT_RESTART_BACKOFF = 1.0
 DEFAULT_READY_TIMEOUT = 30.0
 DEFAULT_SHUTDOWN_GRACE = 10.0
+DEFAULT_PING_INTERVAL = 10.0
+DEFAULT_PING_TIMEOUT = 10.0
+# One slow import can block a healthy worker for longer than a single ping.
+DEFAULT_PING_MISSES = 3
 
 # A command factory receives ``(group, url)`` — the manager decides the
 # control-channel URL from its transport and hands it to the factory so the
@@ -62,6 +66,9 @@ class SandboxConfig:
     restart_backoff: float = DEFAULT_RESTART_BACKOFF
     ready_timeout: float = DEFAULT_READY_TIMEOUT
     shutdown_grace: float = DEFAULT_SHUTDOWN_GRACE
+    ping_interval: float = DEFAULT_PING_INTERVAL
+    ping_timeout: float = DEFAULT_PING_TIMEOUT
+    ping_misses: int = DEFAULT_PING_MISSES
 
 
 class SandboxProcess:
@@ -241,10 +248,10 @@ class SandboxProcess:
             )
             return False
 
-        callback = self._on_shutdown_reply
-        if callback is not None:
+        on_shutdown_reply = self._on_shutdown_reply
+        if on_shutdown_reply is not None:
             try:
-                await callback(self.group, reply)
+                await on_shutdown_reply(self.group, reply)
             except Exception:
                 _LOGGER.exception(
                     "Sandbox %s on_shutdown_reply callback raised", self.group
@@ -465,7 +472,21 @@ class SandboxProcess:
                         _LOGGER.exception(
                             "Sandbox %s on_ready callback raised", self.group
                         )
-                # Hold here until the process exits.
+                ping_task = asyncio.create_task(self._ping_until_unresponsive(channel))
+                try:
+                    await asyncio.wait(
+                        {ping_task, exit_task}, return_when=asyncio.FIRST_COMPLETED
+                    )
+                finally:
+                    ping_task.cancel()
+                # A requested stop escalates to SIGKILL by itself.
+                if not exit_task.done() and not self._stopping:
+                    _LOGGER.error(
+                        "Sandbox %s stopped responding; killing it", self.group
+                    )
+                    # A frozen event loop cannot act on SIGTERM.
+                    with contextlib.suppress(ProcessLookupError):
+                        proc.kill()
                 await exit_task
             elif not exit_task.done():
                 _LOGGER.warning(
@@ -491,6 +512,20 @@ class SandboxProcess:
                             "Sandbox %s on_channel_closed callback raised", self.group
                         )
             self._ready.clear()
+
+    async def _ping_until_unresponsive(self, channel: Channel) -> None:
+        """Return once the runtime misses several pings in a row."""
+        misses = 0
+        while misses < self._config.ping_misses:
+            await asyncio.sleep(self._config.ping_interval)
+            try:
+                await channel.call(MSG_PING, None, timeout=self._config.ping_timeout)
+            except TimeoutError, ChannelClosedError:
+                misses += 1
+            except ChannelRemoteError:
+                misses = 0
+            else:
+                misses = 0
 
     def _build_channel(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
@@ -560,6 +595,13 @@ class SandboxManager:
     def get(self, group: str) -> SandboxProcess | None:
         """Return the sandbox for ``group`` if one has ever been requested."""
         return self._sandboxes.get(group)
+
+    @callback
+    def async_reset_failed(self, group: str) -> None:
+        """Let the next start of a failed sandbox use a fresh restart budget."""
+        process = self._sandboxes.get(group)
+        if process is not None and process.state == "failed":
+            del self._sandboxes[group]
 
     async def ensure_started(self, group: str) -> SandboxProcess:
         """Return a running sandbox for ``group``, spawning it if needed."""

@@ -461,3 +461,53 @@ async def test_read_backpressure_sheds_over_queued_cap(
             task.cancel()
         await channel_a.close()
         await channel_b.close()
+
+
+async def test_unthrottled_handler_runs_while_inflight_cap_is_full() -> None:
+    """Slow calls cannot delay an unthrottled handler or shed its calls."""
+    channel_a, channel_b = make_channel_pair(
+        use_json=True, max_inflight_b=1, max_queued_b=1
+    )
+    release = asyncio.Event()
+
+    async def slow(_payload: object) -> str:
+        await release.wait()
+        return "slow"
+
+    async def ping(_payload: object) -> str:
+        return "pong"
+
+    channel_b.register("test/slow", slow)
+    channel_b.register("test/ping", ping, unthrottled=True)
+    channel_a.start()
+    channel_b.start()
+    try:
+        blocked = asyncio.create_task(channel_a.call("test/slow"))
+        await asyncio.sleep(0)
+        assert await channel_a.call("test/ping", timeout=2) == "pong"
+        release.set()
+        assert await blocked == "slow"
+    finally:
+        await channel_a.close()
+        await channel_b.close()
+
+
+async def test_call_timeout_covers_blocked_write() -> None:
+    """A peer that stopped reading cannot hold a call past its timeout."""
+
+    class _BlockedTransport(_QueueTransport):
+        async def write_frame(self, data: bytes) -> None:
+            await asyncio.Event().wait()
+
+    channel = Channel(
+        transport=_BlockedTransport(asyncio.Queue(), asyncio.Queue()),
+        codec=JsonCodec(),
+    )
+    channel.start()
+    try:
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(2) as guard:
+                await channel.call("test/ping", timeout=0.01)
+        assert not guard.expired()
+    finally:
+        await channel.close()

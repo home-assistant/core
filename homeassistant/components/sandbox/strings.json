@@ -1,3 +1,9 @@
 {
+  "issues": {
+    "worker_failed": {
+      "description": "The sandbox process that runs these integrations stopped several times in a row, so Home Assistant no longer restarts it: {integrations}\n\nCheck the log for the cause. To try again, reload one of these integrations. The others reload with it.",
+      "title": "Sandboxed integrations stopped working"
+    }
+  },
   "title": "Sandbox"
 }

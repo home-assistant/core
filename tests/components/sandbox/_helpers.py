@@ -143,3 +143,6 @@ class FakeSandboxManager:
 
     def get(self, group: str) -> FakeSandboxProcess | None:
         return self._sandboxes.get(group)
+
+    def async_reset_failed(self, group: str) -> None:
+        """Do nothing; a fake process never fails."""

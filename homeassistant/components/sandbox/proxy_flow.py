@@ -4,7 +4,7 @@ from collections.abc import Mapping
 import dataclasses
 from ipaddress import IPv4Address, IPv6Address
 import logging
-from typing import TYPE_CHECKING, Any, override
+from typing import Any, override
 
 from homeassistant.config_entries import (
     ConfigFlow,
@@ -16,6 +16,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from ._proto import sandbox_pb2 as pb
 from .channel import ChannelClosedError, ChannelRemoteError
 from .const import DATA_SANDBOX
+from .manager import SandboxError, SandboxManager
 from .messages import (
     MSG_FLOW_ABORT,
     MSG_FLOW_INIT,
@@ -26,9 +27,6 @@ from .messages import (
     entry_to_setup_proto,
 )
 from .schema_bridge import reconstruct_schema
-
-if TYPE_CHECKING:
-    from .manager import SandboxManager
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -118,7 +116,12 @@ class _SandboxFlowProxyMixin:
         if self._terminated:
             return self.async_abort(reason="sandbox_flow_terminated")
 
-        sandbox = await self._manager.ensure_started(self._sandbox_group)
+        try:
+            sandbox = await self._manager.ensure_started(self._sandbox_group)
+        except SandboxError as err:
+            _LOGGER.warning("Cannot run %s flow: %s", self._handler_key, err)
+            self._terminated = True
+            return self.async_abort(reason="sandbox_unavailable")
         channel = sandbox.channel
         if channel is None:  # pragma: no cover - manager guarantees this
             return self.async_abort(reason="sandbox_unavailable")

@@ -9,7 +9,7 @@ import probatio
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant
-import homeassistant.helpers.config_validation as cv
+from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.translation import (
     async_register_sandbox_translation_provider,
 )
@@ -48,6 +48,8 @@ class SandboxData:
     # ready so its proxies + platform slots can be torn down right before
     # the replacement re-registers the same entries (keyed by group).
     pending_teardown: dict[str, SandboxBridge] = field(default_factory=dict)
+    # Groups whose worker used up its restarts and has not come back since.
+    failed: set[str] = field(default_factory=set)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -110,10 +112,16 @@ async def async_setup_runtime(
     def _on_ready(group: str) -> None:
         # Capture loaded entries before yielding so initial startup is not replayed.
         old_bridge = data.pending_teardown.pop(group, None)
+        states = {ConfigEntryState.LOADED}
+        if group in data.failed:
+            # Reloading one entry revives the worker, so bring back its neighbors too.
+            data.failed.remove(group)
+            ir.async_delete_issue(hass, DOMAIN, f"worker_failed_{group}")
+            states.add(ConfigEntryState.SETUP_ERROR)
         loaded = [
             entry.entry_id
             for entry in hass.config_entries.async_entries()
-            if entry.sandbox == group and entry.state is ConfigEntryState.LOADED
+            if entry.sandbox == group and entry.state in states
         ]
         if old_bridge is None and not loaded:
             return
@@ -129,6 +137,10 @@ async def async_setup_runtime(
             await old_bridge.async_teardown()
         for entry_id in loaded_entry_ids:
             hass.config_entries.async_schedule_reload(entry_id)
+
+    def _on_failed(group: str) -> None:
+        data.failed.add(group)
+        hass.async_create_task(_async_create_failed_issue(hass, group))
 
     async def _on_shutdown_reply(group: str, reply: Any) -> None:
         """Persist the sandbox's restore-state snapshot."""
@@ -154,6 +166,7 @@ async def async_setup_runtime(
 
     manager = SandboxManager(
         hass,
+        on_failed=_on_failed,
         on_channel_ready=_on_channel_ready,
         on_channel_closed=_on_channel_closed,
         on_ready=_on_ready,
@@ -182,3 +195,26 @@ async def async_setup_runtime(
         data.pending_teardown.clear()
 
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _on_stop)
+
+
+async def _async_create_failed_issue(hass: HomeAssistant, group: str) -> None:
+    """Tell the user which integrations a failed worker took down."""
+    domains = {
+        entry.domain
+        for entry in hass.config_entries.async_entries()
+        if entry.sandbox == group
+    }
+    integrations = await async_get_integrations(hass, domains)
+    names = sorted(
+        domain if isinstance(integration, Exception) else integration.name
+        for domain, integration in integrations.items()
+    )
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        f"worker_failed_{group}",
+        is_fixable=False,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key="worker_failed",
+        translation_placeholders={"integrations": ", ".join(names)},
+    )

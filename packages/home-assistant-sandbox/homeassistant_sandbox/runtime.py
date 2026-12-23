@@ -142,7 +142,7 @@ class SandboxRuntime:
             # Start the reader before restore-state loading, which calls back into main.
             self._channel.start()
             # Install handlers before readiness allows main to send entry setup calls.
-            self._channel.register(MSG_PING, _handle_ping)
+            self._channel.register(MSG_PING, _handle_ping, unthrottled=True)
             self._channel.register(MSG_SHUTDOWN, self._handle_shutdown)
             self._channel.register(MSG_GET_TRANSLATIONS, self._handle_get_translations)
             self._channel.register(MSG_CORE_CONFIG, self._handle_core_config)

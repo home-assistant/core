@@ -5,6 +5,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable, Coroutine
 import contextlib
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from enum import StrEnum
 import logging
@@ -233,6 +234,7 @@ class Channel:
         self._pending: dict[int, asyncio.Future[Any]] = {}
         self._handlers: dict[str, Handler] = {}
         self._inline_push_handlers: dict[str, SyncHandler] = {}
+        self._unthrottled: set[str] = set()
         self._reader_task: asyncio.Task[None] | None = None
         self._closed: bool = False
         self._close_done: bool = False
@@ -246,9 +248,22 @@ class Channel:
         """Return True once the channel has been closed."""
         return self._closed
 
-    def register(self, msg_type: str, handler: Handler) -> None:
-        """Register an async handler for inbound calls of this type."""
+    def register(
+        self, msg_type: str, handler: Handler, *, unthrottled: bool = False
+    ) -> None:
+        """Register an async handler for inbound calls of this type.
+
+        Unthrottled handlers skip the inflight cap, so slow calls cannot delay them.
+        """
         self._handlers[msg_type] = handler
+        if unthrottled:
+            self._unthrottled.add(msg_type)
+
+    def _throttle(self, msg_type: str) -> AbstractAsyncContextManager[Any]:
+        """Return the inflight slot a handler for ``msg_type`` runs under."""
+        if msg_type in self._unthrottled:
+            return contextlib.nullcontext()
+        return self._inflight_sem
 
     def register_push_inline(self, msg_type: str, handler: SyncHandler) -> None:
         """Register a sync handler run inline in the read loop for pushes."""
@@ -274,10 +289,10 @@ class Channel:
         future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
         self._pending[call_id] = future
         try:
-            await self._write(Frame.call(call_id, msg_type, payload))
-            if timeout is None:
+            # A peer that stopped reading blocks the write, so it counts as well.
+            async with asyncio.timeout(timeout):
+                await self._write(Frame.call(call_id, msg_type, payload))
                 return await future
-            return await asyncio.wait_for(future, timeout=timeout)
         finally:
             self._pending.pop(call_id, None)
 
@@ -406,7 +421,10 @@ class Channel:
             return
 
         # Shed requests before queued payloads exhaust memory; never shed replies.
-        if len(self._inflight) >= self._max_queued:
+        if (
+            len(self._inflight) >= self._max_queued
+            and frame.type not in self._unthrottled
+        ):
             if frame.kind is FrameKind.CALL:
                 self._spawn_handler(
                     self._write(
@@ -466,7 +484,7 @@ class Channel:
         self, msg_type: str, handler: Handler, payload: Any
     ) -> None:
         """Run a push handler under the inflight cap; swallow exceptions."""
-        async with self._inflight_sem:
+        async with self._throttle(msg_type):
             try:
                 await handler(payload)
             except asyncio.CancelledError:
@@ -486,7 +504,7 @@ class Channel:
         payload: Any,
     ) -> None:
         """Run a call handler under the inflight cap and write its reply."""
-        async with self._inflight_sem:
+        async with self._throttle(msg_type):
             try:
                 result = await handler(payload)
             except asyncio.CancelledError:

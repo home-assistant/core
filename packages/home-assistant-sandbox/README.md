@@ -40,7 +40,11 @@ Each worker runs its own Home Assistant instance.
 5. The worker sends entity descriptions and state updates. The host registers proxy entities. Each proxy entity represents an entity in a worker. On the host, the sandbox integration provides the proxy entities, but Home Assistant presents them as belonging to the integration and config entry running in the worker. Actions called on the proxy entity are forwarded to and executed by the worker entity. The host retains canonical entity and device identities.
 6. Inside the worker, operations on a `Store` from `helpers/storage.py` and updates to config entry data are routed to the host for persistence.
 
-On a worker crash, its proxy entities become unavailable.
+On a worker crash, its proxy entities become unavailable. The host starts a new worker and reloads its entries. One crash affects every integration in that worker.
+
+The host pings each worker. After three missed pings in a row it kills the worker, which then restarts like a crashed one. A worker that stops three times within 60 seconds is not restarted again. The host raises a repair issue, and reloading any entry in that worker tries again and brings back the others.
+
+Actions that the host forwards to a worker have no timeout, like actions on the host.
 
 ## Code map
 

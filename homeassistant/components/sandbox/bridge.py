@@ -624,20 +624,21 @@ class SandboxBridge:
 
     async def async_teardown(self) -> None:
         """Release every proxy + platform registration this bridge owns."""
+        # Drop forwarders to the dead channel before the first await, so this cannot
+        # remove services that the replacement worker registers.
+        for domain, service in self._mirrored_services:
+            if self.hass.services.has_service(domain, service):
+                self.hass.services.async_remove(domain, service)
+        self._mirrored_services.clear()
         entry_ids = {eid for (eid, _domain) in list(self._platforms)}
         entry_ids.update(
             proxy.description.entry_id for proxy in list(self._entities.values())
         )
         for entry_id in entry_ids:
             await self._async_teardown_entry(entry_id)
-        # Remove forwarders that still reference the dead channel before restart.
         if self._unsub_core_config is not None:
             self._unsub_core_config()
             self._unsub_core_config = None
-        for domain, service in self._mirrored_services:
-            if self.hass.services.has_service(domain, service):
-                self.hass.services.async_remove(domain, service)
-        self._mirrored_services.clear()
         self._unsub_entry_changed()
         await self.entry_sync.async_stop()
 

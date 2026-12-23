@@ -156,6 +156,8 @@ class SandboxFlowRouter:
         # ref) and re-runs setup, so its translation strings may have changed.
         # Drop the cached strings; the next frontend fetch re-pulls them.
         async_invalidate_translations(self._hass, {entry.domain})
+        # Startup never unloads, so only a reload gives a failed worker another try.
+        self._manager.async_reset_failed(group)
         sandbox = self._manager.get(group)
         if sandbox is None or sandbox.channel is None:
             # Release local platforms even when the worker cannot acknowledge unload.
