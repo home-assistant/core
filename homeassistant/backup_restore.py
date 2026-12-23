@@ -93,24 +93,6 @@ def _extract_member(
     return fileobj
 
 
-def _backup_tar_filter(member: tarfile.TarInfo, dest_path: str) -> tarfile.TarInfo:
-    """Filter backup tar members on extraction.
-
-    Applies tarfile.tar_filter, which keeps ownership and permissions, and
-    additionally rejects hard links to a target outside of the destination.
-    """
-    filtered = tarfile.tar_filter(member, dest_path)
-    if not member.islnk():
-        return filtered
-
-    # Depending on the Python version, data_filter checks the link target as
-    # given or normalized. Normalize first so it checks what gets extracted.
-    linkname = os.path.normpath(member.linkname)
-    # Only called for its link target check, tar_filter has none
-    tarfile.data_filter(member.replace(linkname=linkname, deep=False), dest_path)
-    return filtered.replace(linkname=linkname, deep=False)
-
-
 def _reject_unexpected_entries(
     path: Path, *, files: Iterable[str] = (), folders: Iterable[str] = ()
 ) -> None:
@@ -172,7 +154,7 @@ def _extract_backup(
             # backups.
             istf.extractall(
                 path=Path(tempdir, "homeassistant"),
-                filter=_backup_tar_filter,
+                filter=securetar.backup_tar_filter,
             )
             # A symlink in place of the data folder would be followed
             _reject_unexpected_entries(
