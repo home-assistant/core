@@ -40,6 +40,9 @@ from .entity import LyricDeviceEntity
 
 _LOGGER = logging.getLogger(__name__)
 
+# The setpoint to change depends on the mode, so a mode change has to finish first
+PARALLEL_UPDATES = 1
+
 # Only LCC models support presets
 SUPPORT_FLAGS_LCC = (
     ClimateEntityFeature.TARGET_TEMPERATURE
@@ -313,6 +316,9 @@ class LyricClimate(LyricDeviceEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
+        if (hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE)) is not None:
+            await self.async_set_hvac_mode(hvac_mode)
+
         if self.hvac_mode == HVACMode.OFF:
             return
 
