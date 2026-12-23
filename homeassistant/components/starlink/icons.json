@@ -16,6 +16,9 @@
       "last_boot_time": {
         "default": "mdi:clock"
       },
+      "obstruction": {
+        "default": "mdi:tree"
+      },
       "ping": {
         "default": "mdi:speedometer"
       },

@@ -261,7 +261,9 @@ class PyLoadConfigFlow(ConfigFlow, domain=DOMAIN):
             if user_input is None:
                 return self.async_show_form(
                     step_id="hassio_confirm",
-                    description_placeholders=self._hassio_discovery.config,
+                    description_placeholders={
+                        "addon": self._hassio_discovery.config["addon"]
+                    },
                 )
             return self.async_create_entry(title=self._hassio_discovery.slug, data=data)
 
@@ -270,6 +272,6 @@ class PyLoadConfigFlow(ConfigFlow, domain=DOMAIN):
             data_schema=self.add_suggested_values_to_schema(
                 data_schema=REAUTH_SCHEMA, suggested_values=data
             ),
-            description_placeholders=self._hassio_discovery.config,
+            description_placeholders={"addon": self._hassio_discovery.config["addon"]},
             errors=errors if user_input is not None else None,
         )
