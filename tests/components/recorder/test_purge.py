@@ -34,6 +34,7 @@ from homeassistant.components.recorder.db_schema import (
     StateAttributes,
     States,
     StatesMeta,
+    Statistics,
     StatisticsMeta,
     StatisticsRuns,
     StatisticsShortTerm,
@@ -61,7 +62,7 @@ from homeassistant.const import (
     STATE_ON,
 )
 from homeassistant.core import CoreState, HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import recorder as recorder_helper
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
@@ -1822,27 +1823,39 @@ async def test_purge_entities_statistics_only(
     hass: HomeAssistant, recorder_mock: Recorder
 ) -> None:
     """Test purge_entities rejects entities which only have statistics."""
-    for statistic_id, source in (
-        ("demo:total_energy_import", "demo"),
-        ("sensor.orphan", "recorder"),
-    ):
+    for statistic_id, source, start_ts in (
         # An external statistic is not an entity and must not break the check
+        ("demo:total_energy_import", "demo", 0.0),
+        # Clearing a time range can leave the metadata without any statistics
+        ("sensor.orphan", "recorder", None),
+    ):
+        with session_scope(hass=hass) as session:
+            meta = StatisticsMeta(
+                statistic_id=statistic_id,
+                source=source,
+                unit_of_measurement="kWh",
+                has_sum=True,
+                name=None,
+            )
+            session.add(meta)
+            session.flush()
+            if start_ts is not None:
+                session.add(Statistics(metadata_id=meta.id, start_ts=start_ts))
         await hass.services.async_call(
             DOMAIN,
             RecorderService.PURGE_ENTITIES,
             {"entity_id": "sensor.orphan"},
             blocking=True,
         )
-        with session_scope(hass=hass) as session:
-            session.add(
-                StatisticsMeta(
-                    statistic_id=statistic_id,
-                    source=source,
-                    unit_of_measurement="kWh",
-                    has_sum=True,
-                    name=None,
-                )
-            )
+        await async_wait_recording_done(hass)
+
+    with session_scope(hass=hass) as session:
+        orphan_id = (
+            session.query(StatisticsMeta.id)
+            .filter(StatisticsMeta.statistic_id == "sensor.orphan")
+            .scalar()
+        )
+        session.add(Statistics(metadata_id=orphan_id, start_ts=0.0))
 
     with pytest.raises(ServiceValidationError, match="has long-term statistics"):
         await hass.services.async_call(
@@ -1897,7 +1910,7 @@ async def test_purge_entities_before_recorder_ready(
 async def test_purge_entities_recorder_does_not_sync(
     hass: HomeAssistant, recorder_mock: Recorder
 ) -> None:
-    """Test purge_entities still queues the purge if pending writes are not committed."""
+    """Test purge_entities reports it if pending writes are not committed."""
     with (
         patch(
             "homeassistant.components.recorder.services.PURGE_ENTITIES_SYNC_TIMEOUT", 0
@@ -1906,15 +1919,15 @@ async def test_purge_entities_recorder_does_not_sync(
         patch.object(recorder_mock, "queue_task") as queue_task,
     ):
         async with asyncio.timeout(5):
-            await hass.services.async_call(
-                DOMAIN,
-                RecorderService.PURGE_ENTITIES,
-                {"entity_id": "sensor.orphan"},
-                blocking=True,
-            )
+            with pytest.raises(HomeAssistantError, match="nothing was purged"):
+                await hass.services.async_call(
+                    DOMAIN,
+                    RecorderService.PURGE_ENTITIES,
+                    {"entity_id": "sensor.orphan"},
+                    blocking=True,
+                )
     assert [type(call.args[0]) for call in queue_task.call_args_list] == [
-        SynchronizeTask,
-        PurgeEntitiesTask,
+        SynchronizeTask
     ]
 
 

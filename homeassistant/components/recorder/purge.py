@@ -13,7 +13,7 @@ from homeassistant.helpers.recorder import session_scope
 from homeassistant.util.collection import chunked_or_all
 
 from .const import DOMAIN
-from .db_schema import Events, States, StatesMeta, StatisticsMeta
+from .db_schema import Events, States, StatesMeta, Statistics, StatisticsMeta
 from .models import DatabaseEngine
 from .queries import (
     attributes_ids_exist_in_states,
@@ -736,7 +736,8 @@ def is_statistics_only(
         return any(
             statistic_id is not None and entity_filter(statistic_id)
             for (statistic_id,) in session.query(StatisticsMeta.statistic_id).filter(
-                StatisticsMeta.source == DOMAIN
+                StatisticsMeta.source == DOMAIN,
+                exists().where(Statistics.metadata_id == StatisticsMeta.id),
             )
         )
 

@@ -16,7 +16,7 @@ from homeassistant.core import (
     SupportsResponse,
     callback,
 )
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.entityfilter import generate_filter
 from homeassistant.helpers.recorder import DATA_INSTANCE
@@ -184,18 +184,20 @@ async def _async_handle_purge_entities_service(service: ServiceCall) -> None:
         try:
             async with asyncio.timeout(PURGE_ENTITIES_SYNC_TIMEOUT):
                 await future
-        except TimeoutError:
+        except TimeoutError as err:
             # The recorder is busy, or a database error dropped the task and its
-            # future never resolves: queue the purge without the check
-            pass
-        else:
-            if await instance.async_add_executor_job(
-                is_statistics_only, instance, entity_filter
-            ):
-                raise ServiceValidationError(
-                    translation_domain=DOMAIN,
-                    translation_key="purge_entities_statistics_only",
-                )
+            # future never resolves
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="purge_entities_timeout",
+            ) from err
+        if await instance.async_add_executor_job(
+            is_statistics_only, instance, entity_filter
+        ):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="purge_entities_statistics_only",
+            )
     instance.queue_task(PurgeEntitiesTask(entity_filter, purge_before))
 
 

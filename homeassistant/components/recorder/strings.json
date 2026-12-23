@@ -12,6 +12,9 @@
     "purge_entities_statistics_only": {
       "message": "None of the selected entities has recorded states, but at least one has long-term statistics, which this action does not remove. Remove them in Developer tools > Statistics."
     },
+    "purge_entities_timeout": {
+      "message": "The recorder did not finish its pending work in time, so nothing was purged. Try again later."
+    },
     "start_time_in_future": {
       "message": "Start time must be in the past"
     }
