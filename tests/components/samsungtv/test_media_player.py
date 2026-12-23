@@ -36,6 +36,7 @@ from websockets.exceptions import ConnectionClosedError, WebSocketException
 from homeassistant.components.media_player import (
     DOMAIN as MP_DOMAIN,
     MediaPlayerDeviceClass,
+    MediaPlayerEntityFeature,
     MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
@@ -739,6 +740,25 @@ async def test_supported_features(hass: HomeAssistant) -> None:
     assert (
         state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == SUPPORT_SAMSUNGTV
     )
+    assert not (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & MediaPlayerEntityFeature.VOLUME_SET
+    )
+
+
+@pytest.mark.usefixtures("remote_websocket", "rest_api")
+async def test_supported_features_upnp(
+    hass: HomeAssistant,
+    dmr_device: Mock,
+    upnp_notify_server: Mock,
+) -> None:
+    """Test for supported_features property when Upnp rendering control is present."""
+    await setup_samsungtv_entry(hass, MOCK_ENTRY_WS)
+    state = hass.states.get(ENTITY_ID)
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        == SUPPORT_SAMSUNGTV | MediaPlayerEntityFeature.VOLUME_SET
+    )
 
 
 @pytest.mark.usefixtures("remote_legacy")
@@ -1379,8 +1399,8 @@ async def test_upnp_missing_service(hass: HomeAssistant) -> None:
     """Test for volume control when the TV has no Upnp rendering control."""
     await setup_samsungtv_entry(hass, MOCK_CONFIGWS)
 
-    # Upnp action fails
-    with pytest.raises(HomeAssistantError) as err:
+    # Upnp action is not supported when rendering control is unavailable
+    with pytest.raises(ServiceNotSupported, match="does not support action"):
         await hass.services.async_call(
             MP_DOMAIN,
             MediaPlayerService.VOLUME_SET,
@@ -1390,7 +1410,6 @@ async def test_upnp_missing_service(hass: HomeAssistant) -> None:
             },
             True,
         )
-    assert err.value.translation_key == "upnp_not_available"
 
 
 @pytest.mark.usefixtures("remote_websocket", "rest_api")
