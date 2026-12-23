@@ -110,6 +110,9 @@
     "invalid_entity": {
       "message": "The selected sensor is invalid, make sure you are selecting a Nintendo Parental Controls sensor."
     },
+    "invalid_max_screentime": {
+      "message": "{value} not accepted. Max screentime must be a multiple of {step} minutes, or -1 to remove the limit."
+    },
     "invalid_pin_length": {
       "message": "The PIN code must be a 4 to 8-digit number between 0000 and 99999999."
     },
@@ -208,7 +211,7 @@
           "name": "Device"
         },
         "max_play_time": {
-          "description": "The maximum playtime allowed in minutes for this day (0 to 360).",
+          "description": "The maximum playtime allowed in minutes for this day (0 to 360, in steps of 15).",
           "name": "Max playtime"
         }
       },

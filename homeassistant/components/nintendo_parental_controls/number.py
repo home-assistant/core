@@ -14,8 +14,10 @@ from homeassistant.components.number import (
 )
 from homeassistant.const import UnitOfTime
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .const import DOMAIN, PLAYTIME_STEP
 from .coordinator import NintendoParentalControlsConfigEntry, NintendoUpdateCoordinator
 from .entity import NintendoDevice
 
@@ -90,4 +92,14 @@ class NintendoParentalControlsNumberEntity(NintendoDevice, NumberEntity):
     @override
     async def async_set_native_value(self, value: float) -> None:
         """Update entity state."""
+        # -1 removes the limit; native_step is not enforced by number.set_value
+        if value != -1 and value % PLAYTIME_STEP:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_max_screentime",
+                translation_placeholders={
+                    "value": f"{value:g}",
+                    "step": str(PLAYTIME_STEP),
+                },
+            )
         await self.entity_description.set_native_value_fn(self._device, value)

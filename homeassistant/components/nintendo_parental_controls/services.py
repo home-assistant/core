@@ -34,6 +34,7 @@ from .const import (
     BEDTIME_END_TIME_MAX,
     BEDTIME_END_TIME_MIN,
     DOMAIN,
+    PLAYTIME_STEP,
 )
 from .coordinator import NintendoParentalControlsConfigEntry
 from .sensor import NintendoParentalControlsSensor
@@ -124,7 +125,11 @@ def async_setup_services(
                 ): cv.time,
                 probatio.Optional(
                     NintendoParentalServiceArgument.MAX_PLAY_TIME
-                ): probatio.All(int, probatio.Range(min=0, max=360)),
+                ): probatio.All(
+                    int,
+                    probatio.Range(min=0, max=360),
+                    probatio.MultipleOf(PLAYTIME_STEP),
+                ),
             }
         ),
     )

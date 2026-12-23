@@ -4,6 +4,7 @@ from datetime import time
 from typing import Any
 from unittest.mock import AsyncMock
 
+import probatio
 from pynintendoauth.exceptions import HttpException
 from pynintendoparental.enum import ExtraPlayingTimeStatus
 from pynintendoparental.exceptions import (
@@ -456,12 +457,14 @@ async def test_player_service_failures(
     assert err.value.translation_key == exception_key
 
 
+@pytest.mark.parametrize("max_play_time", [0, 15, 345, 360])
 async def test_update_daily_restrictions(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     mock_config_entry: MockConfigEntry,
     mock_nintendo_client: AsyncMock,
     mock_nintendo_device: AsyncMock,
+    max_play_time: int,
 ) -> None:
     """Ensure that the daily restrictions update as expected."""
     await setup_integration(hass, mock_config_entry)
@@ -477,7 +480,7 @@ async def test_update_daily_restrictions(
             NintendoParentalServiceArgument.DAY_OF_WEEK: "monday",
             NintendoParentalServiceArgument.BEDTIME_START: time(21, 0, 0),
             NintendoParentalServiceArgument.BEDTIME_END: time(9, 0, 0),
-            NintendoParentalServiceArgument.MAX_PLAY_TIME: 360,
+            NintendoParentalServiceArgument.MAX_PLAY_TIME: max_play_time,
         },
         blocking=True,
     )
@@ -488,8 +491,37 @@ async def test_update_daily_restrictions(
         day_of_week="monday",
         bedtime_start=time(9, 0, 0),
         bedtime_end=time(21, 0, 0),
-        max_daily_playtime=360,
+        max_daily_playtime=max_play_time,
     )
+
+
+@pytest.mark.usefixtures("mock_nintendo_client")
+@pytest.mark.parametrize("max_play_time", [1, 35, 359])
+async def test_update_daily_restrictions_not_a_step_of_15(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_nintendo_device: AsyncMock,
+    max_play_time: int,
+) -> None:
+    """Test limits that break Nintendo's app are refused."""
+    await setup_integration(hass, mock_config_entry)
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "testdevid"), mock_config_entry.entry_id
+    )
+    assert device_entry
+    with pytest.raises(probatio.Invalid, match="multiple of 15"):
+        await hass.services.async_call(
+            DOMAIN,
+            NintendoParentalService.UPDATE_DAILY_RESTRICTIONS,
+            {
+                CommonServiceArgument.DEVICE_ID: device_entry.id,
+                NintendoParentalServiceArgument.DAY_OF_WEEK: "monday",
+                NintendoParentalServiceArgument.MAX_PLAY_TIME: max_play_time,
+            },
+            blocking=True,
+        )
+    mock_nintendo_device.set_daily_restrictions.assert_not_awaited()
 
 
 @pytest.mark.parametrize(

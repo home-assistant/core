@@ -96,5 +96,6 @@ update_daily_restrictions:
         number:
           min: 0
           max: 360
+          step: 15
           unit_of_measurement: minutes
           mode: box
