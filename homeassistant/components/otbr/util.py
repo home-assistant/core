@@ -31,6 +31,8 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 
+type Dataset = dict[MeshcopTLVType | int, tlv_parser.MeshcopTLVItem]
+
 INSECURE_NETWORK_KEYS = (
     # Thread web UI default
     bytes.fromhex("00112233445566778899AABBCCDDEEFF"),
@@ -57,6 +59,23 @@ def generate_random_pan_id() -> int:
     """Generate a random PAN ID."""
     # PAN ID is 2 bytes, 0xffff is reserved for broadcast
     return random.randint(0, 0xFFFE)
+
+
+def parse_dataset(dataset_tlvs: bytes) -> Dataset:
+    """Parse dataset TLVs."""
+    try:
+        return tlv_parser.parse_tlv(dataset_tlvs.hex())
+    except tlv_parser.TLVError as exc:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="router_dataset_invalid"
+        ) from exc
+
+
+def get_dataset_channel(dataset: Dataset) -> int | None:
+    """Return the channel of a dataset, or None if it has none."""
+    if (channel := dataset.get(MeshcopTLVType.CHANNEL)) is None:
+        return None
+    return cast(tlv_parser.Channel, channel).channel
 
 
 def _handle_otbr_error[**_P, _R](
@@ -130,10 +149,11 @@ class OTBRData:
         """Enable or disable the router."""
         return await self.api.set_enabled(enabled)
 
-    @_handle_otbr_error
-    async def get_active_dataset(self) -> python_otbr_api.ActiveDataSet | None:
-        """Get current active operational dataset, or None."""
-        return await self.api.get_active_dataset()
+    async def get_active_dataset(self) -> Dataset | None:
+        """Get current active operational dataset parsed from TLVs, or None."""
+        if (dataset_tlvs := await self.get_active_dataset_tlvs()) is None:
+            return None
+        return parse_dataset(dataset_tlvs)
 
     @_handle_otbr_error
     async def get_active_dataset_tlvs(self) -> bytes | None:
@@ -172,11 +192,10 @@ class OTBRData:
                 translation_domain=DOMAIN,
                 translation_key="pending_dataset_unsupported",
             )
-        if (active_dataset := await self.api.get_active_dataset_tlvs()) is None:
+        if (dataset := await self.get_active_dataset()) is None:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="router_has_no_dataset"
             )
-        dataset = tlv_parser.parse_tlv(active_dataset.hex())
         dataset[MeshcopTLVType.CHANNEL] = tlv_parser.Channel.from_channel(channel)
         pending_dataset = tlv_parser.pending_dataset(dataset, int(delay * 1000))
         await self.api.set_pending_dataset_tlvs(
@@ -224,10 +243,9 @@ async def _warn_on_channel_collision(
 
     dataset = tlv_parser.parse_tlv(dataset_tlvs.hex())
 
-    if (channel_s := dataset.get(MeshcopTLVType.CHANNEL)) is None:
+    if (channel := get_dataset_channel(dataset)) is None:
         delete_issue()
         return
-    channel = cast(tlv_parser.Channel, channel_s).channel
 
     if channel == allowed_channel:
         delete_issue()
