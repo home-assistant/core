@@ -1,13 +1,13 @@
 """Adds config flow for System Monitor."""
 
 from collections.abc import Mapping
-from typing import Any, override
+from typing import Any, cast, override
 
 import probatio
-import psutil_home_assistant as ha_psutil
 
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import section
 from homeassistant.helpers import entity_registry as er
@@ -15,6 +15,7 @@ from homeassistant.helpers.schema_config_entry_flow import (
     SchemaCommonFlowHandler,
     SchemaConfigFlowHandler,
     SchemaFlowFormStep,
+    SchemaOptionsFlowHandler,
 )
 from homeassistant.helpers.selector import (
     SelectSelector,
@@ -23,42 +24,38 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.util import slugify
 
+from . import SystemMonitorConfigEntry
 from .const import CONF_PROCESS, DOMAIN
-from .util import get_all_running_processes, is_disk_mount
+from .util import get_all_running_processes
 
 CONF_RESOURCES = "resources"
 SECTION_LEGACY = "legacy"
 
 
-def _get_disk_mounts() -> set[str]:
-    """Return all disk mounts, with psutil loaded outside the event loop."""
-    psutil = ha_psutil.PsutilWrapper().psutil
-    return {
-        part.mountpoint
-        for part in psutil.disk_partitions(all=True)
-        if is_disk_mount(psutil, part)
-    }
-
-
-async def remove_legacy_resources(
+def remove_legacy_resources(
     handler: SchemaCommonFlowHandler, resources: list[str]
 ) -> None:
     """Keep only the selected resources imported from YAML."""
     hass = handler.parent_handler.hass
+    entry: SystemMonitorConfigEntry = cast(
+        SchemaOptionsFlowHandler, handler.parent_handler
+    ).config_entry
     removed = set(handler.options.get(CONF_RESOURCES, [])) - set(resources)
     if resources:
         handler.options[CONF_RESOURCES] = resources
     else:
         handler.options.pop(CONF_RESOURCES, None)
 
-    if not (removed_disks := [r for r in removed if r.startswith("disk_")]):
+    # The mounted disks are only known while the entry is loaded
+    if entry.state is not ConfigEntryState.LOADED or not (
+        removed_disks := [r for r in removed if r.startswith("disk_")]
+    ):
         return
-    disk_mounts = await hass.async_add_executor_job(_get_disk_mounts)
     # Paths can hold underscores, so compare unique IDs instead of parsing
     kept_ids = {
         slugify(f"{sensor_type}_{mount}")
         for sensor_type in ("disk_free", "disk_use", "disk_use_percent")
-        for mount in disk_mounts
+        for mount in entry.runtime_data.coordinator.data.disk_mounts
     }
     # Resources that differ only in case share one entity
     kept_ids.update(slugify(resource) for resource in resources)
@@ -95,7 +92,7 @@ async def validate_sensor_setup(
             entity_registry.async_remove(entity_id)
 
     if SECTION_LEGACY in user_input:
-        await remove_legacy_resources(
+        remove_legacy_resources(
             handler, user_input[SECTION_LEGACY].get(CONF_RESOURCES, [])
         )
 

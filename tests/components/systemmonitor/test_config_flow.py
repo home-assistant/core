@@ -324,3 +324,34 @@ async def test_remove_legacy_resources_keeps_shared_entity(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert not [event for event in events if event.data["action"] == "remove"]
+
+
+async def test_remove_legacy_resources_not_loaded(
+    hass: HomeAssistant,
+    mock_added_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test removing resources of an entry that is not loaded keeps the entities."""
+    not_mounted = entity_registry.async_get_entity_id(
+        "sensor", DOMAIN, "disk_use_percent_home_notexist"
+    )
+    assert not_mounted
+    await hass.config_entries.async_unload(mock_added_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(
+        mock_added_config_entry.entry_id
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_PROCESS: ["python3", "pip"],
+            "legacy": {"resources": ["disk_use_percent_/", "network_out_eth0"]},
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["resources"] == ["disk_use_percent_/", "network_out_eth0"]
+    # Without the coordinator it is not known if the disk is mounted
+    assert entity_registry.async_get(not_mounted)
