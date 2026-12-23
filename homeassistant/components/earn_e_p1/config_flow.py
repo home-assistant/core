@@ -104,10 +104,15 @@ class EarnEP1ConfigFlow(ConfigFlow, domain=DOMAIN):
                 {CONF_HOST: device.host, CONF_SERIAL: device.serial},
             )
         # Entries ignored before keying on the meter are keyed on the dongle.
-        await self.async_set_unique_id(device.serial)
+        ignored_dongle = await self.async_set_unique_id(device.serial)
         self._abort_if_unique_id_configured()
-        await self.async_set_unique_id(_unique_id(device))
+        ignored_meter = await self.async_set_unique_id(_unique_id(device))
         self._abort_if_unique_id_configured()
+        if ignored_dongle is not None and ignored_meter is None:
+            # Creating an entry only replaces an ignored one with the same unique ID.
+            self.hass.config_entries.async_update_entry(
+                ignored_dongle, unique_id=self.unique_id
+            )
         return None
 
     def _async_create(self, device: EarnEP1Device) -> ConfigFlowResult:

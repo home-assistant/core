@@ -389,6 +389,40 @@ async def test_manual_entry_prefers_meter_over_dongle(
     assert mock_legacy_config_entry.data[CONF_HOST] == MOCK_HOST
 
 
+@pytest.mark.parametrize(
+    "unique_id",
+    [
+        pytest.param(MOCK_EQUIPMENT_ID, id="meter"),
+        pytest.param(MOCK_SERIAL, id="legacy_dongle"),
+    ],
+)
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_manual_entry_replaces_ignored_entry(
+    hass: HomeAssistant, unique_id: str
+) -> None:
+    """Test manual entry replaces the ignored entry for the device."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        source=config_entries.SOURCE_IGNORE,
+        unique_id=unique_id,
+        data={},
+    ).add_to_hass(hass)
+
+    with patch(DISCOVER_PATH, return_value=[]):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+
+    with patch(VALIDATE_PATH, return_value=_mock_device()):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input={CONF_HOST: MOCK_HOST}
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == MOCK_EQUIPMENT_ID
+    assert hass.config_entries.async_entries(DOMAIN) == [result["result"]]
+
+
 @pytest.mark.usefixtures("mock_setup_entry")
 async def test_discovery_confirm_already_configured(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry

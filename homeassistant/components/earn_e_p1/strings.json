@@ -59,5 +59,11 @@
         "name": "Wi-Fi RSSI"
       }
     }
+  },
+  "issues": {
+    "meter_already_configured": {
+      "description": "`{title}` and `{other_title}` read the same smart meter. To fix this, go to **Settings** > **Devices & services** > **EARN-E P1 Meter** and delete the entry you no longer need.",
+      "title": "Two EARN-E P1 entries read the same smart meter"
+    }
   }
 }

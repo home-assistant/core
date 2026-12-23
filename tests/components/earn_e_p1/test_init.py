@@ -8,9 +8,13 @@ from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
-from homeassistant.const import CONF_HOST, CONF_MAC, Platform
+from homeassistant.const import CONF_HOST, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 
 from .conftest import (
     CONF_SERIAL,
@@ -236,7 +240,7 @@ async def test_device_registry_updated_on_sw_version_change(
 async def test_migrate_entry_drops_mac(
     hass: HomeAssistant, mock_legacy_config_entry: MockConfigEntry
 ) -> None:
-    """Test migrating to 1.2 drops the MAC, which now comes from the serial."""
+    """Test migrating to 1.2 drops the MAC, which comes from the serial."""
     await hass.config_entries.async_setup(mock_legacy_config_entry.entry_id)
     await hass.async_block_till_done()
 
@@ -246,7 +250,6 @@ async def test_migrate_entry_drops_mac(
         CONF_HOST: MOCK_HOST,
         CONF_SERIAL: MOCK_SERIAL,
     }
-    assert CONF_MAC not in mock_legacy_config_entry.data
 
 
 async def test_legacy_entry_moves_to_meter(
@@ -321,25 +324,41 @@ async def test_legacy_entry_meter_already_configured(
     hass: HomeAssistant,
     mock_legacy_config_entry: MockConfigEntry,
     mock_listener: MagicMock,
-    caplog: pytest.LogCaptureFixture,
+    issue_registry: ir.IssueRegistry,
 ) -> None:
-    """Test an entry is not moved onto a meter another entry already uses."""
-    MockConfigEntry(
+    """Test a meter used by another entry raises an issue until that is removed."""
+    other_entry = MockConfigEntry(
         domain=DOMAIN,
+        title=f"EARN-E P1 ({MOCK_HOST_2})",
         data={CONF_HOST: MOCK_HOST_2, CONF_SERIAL: MOCK_SERIAL_2},
         unique_id=MOCK_EQUIPMENT_ID,
         minor_version=2,
         disabled_by=ConfigEntryDisabler.USER,
-    ).add_to_hass(hass)
+    )
+    other_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_legacy_config_entry.entry_id)
     await hass.async_block_till_done()
 
     trigger_callback(mock_listener)
-    trigger_callback(mock_listener)
     await hass.async_block_till_done()
 
     assert mock_legacy_config_entry.unique_id == MOCK_SERIAL
-    assert caplog.text.count("already uses that meter") == 1
+    issue_id = f"meter_already_configured_{mock_legacy_config_entry.entry_id}"
+    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
+    assert issue is not None
+    assert issue.config_entry_id == mock_legacy_config_entry.entry_id
+    assert issue.translation_placeholders == {
+        "title": mock_legacy_config_entry.title,
+        "other_title": other_entry.title,
+    }
+
+    await hass.config_entries.async_remove(other_entry.entry_id)
+    trigger_callback(mock_listener)
+    await hass.async_block_till_done()
+
+    assert mock_legacy_config_entry.unique_id == MOCK_EQUIPMENT_ID
+    assert mock_legacy_config_entry.state is ConfigEntryState.LOADED
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
 
 async def test_swapped_dongle_replaces_mac(

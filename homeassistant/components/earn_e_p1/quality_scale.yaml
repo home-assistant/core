@@ -73,9 +73,7 @@ rules:
   exception-translations: todo
   icon-translations: todo
   reconfiguration-flow: todo
-  repair-issues:
-    status: exempt
-    comment: This integration does not have any known issues that require repair.
+  repair-issues: done
   stale-devices:
     status: exempt
     comment: Each config entry represents a single physical device.

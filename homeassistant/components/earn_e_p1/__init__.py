@@ -102,7 +102,7 @@ async def _async_update_registries(
 async def async_migrate_entry(hass: HomeAssistant, entry: EarnEP1ConfigEntry) -> None:
     """Migrate an old config entry."""
     if entry.minor_version < 2:
-        # The device MAC now comes from the dongle serial, which is its MAC.
+        # The device MAC comes from the dongle serial, which is its MAC.
         data = {**entry.data}
         data.pop(CONF_MAC, None)
         hass.config_entries.async_update_entry(entry, data=data, minor_version=2)

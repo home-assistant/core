@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, override
 from earn_e_p1 import EarnEP1Device, EarnEP1Listener
 
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DOMAIN
@@ -55,7 +55,7 @@ class EarnEP1Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.data_complete = False
         self._listener = listener
         self._last_packet: float | None = None
-        self._migration_started = False
+        self._meter_issue_id = f"meter_already_configured_{entry.entry_id}"
 
     @override
     async def _async_update_data(self) -> dict[str, Any]:
@@ -86,12 +86,7 @@ class EarnEP1Coordinator(DataUpdateCoordinator[dict[str, Any]]):
                     model=self.model,
                     sw_version=self.sw_version,
                 )
-        if (
-            device.equipment_id
-            and self.identifier == self.serial
-            and not self._migration_started
-        ):
-            self._migration_started = True
+        if device.equipment_id and self.config_entry.unique_id == self.serial:
             self._migrate_to_meter(device.equipment_id)
         self._last_packet = self.hass.loop.time()
         if not self.last_update_success:
@@ -111,11 +106,18 @@ class EarnEP1Coordinator(DataUpdateCoordinator[dict[str, Any]]):
                 DOMAIN, equipment_id
             )
         ) is not None:
-            _LOGGER.warning(
-                "Not migrating %s to meter %s, because %s already uses that meter",
-                entry.title,
-                equipment_id,
-                other.title,
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                self._meter_issue_id,
+                config_entry_id=entry.entry_id,
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="meter_already_configured",
+                translation_placeholders={
+                    "title": entry.title,
+                    "other_title": other.title,
+                },
             )
             return
         self.hass.config_entries.async_update_entry(entry, unique_id=equipment_id)
@@ -128,3 +130,4 @@ class EarnEP1Coordinator(DataUpdateCoordinator[dict[str, Any]]):
     def stop(self) -> None:
         """Unregister from the shared listener."""
         self._listener.unregister(self.host)
+        ir.async_delete_issue(self.hass, DOMAIN, self._meter_issue_id)
