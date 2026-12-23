@@ -816,6 +816,17 @@ class ProtectData:
         for device in self.get_by_types(DEVICES_THAT_ADOPT):
             self._async_signal_device_update(device)
 
+    @callback
+    def _async_capabilities_known(self, device: ProtectAdoptableDeviceModel) -> bool:
+        """Whether it is known which entities a device needs.
+
+        For a sensor only the public API knows it, once the sensor is connected.
+        """
+        if device.model is not ModelType.SENSOR:
+            return True
+        public = self.async_get_public_device(device)
+        return public is not None and public.is_reachable
+
     async def _async_refresh_and_add_missed(self) -> None:
         """Refresh, and add the devices that no websocket message announced.
 
@@ -824,11 +835,13 @@ class ProtectData:
         """
         await self.async_refresh()
         if not self.last_update_success:
+            self._missed_macs.clear()
             return
         missed = {
             device.mac: device
             for device in self.get_by_types(DEVICES_THAT_ADOPT)
             if device.mac not in self._known_macs
+            and self._async_capabilities_known(device)
         }
         for mac in missed.keys() & self._missed_macs:
             self._async_add_device(missed[mac])

@@ -7,7 +7,15 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 from pytest_homeassistant.typing import WebSocketGenerator
-from uiprotect.data import Camera, Light, ProtectAdoptableDeviceModel, PTZPatrol, Sensor
+from uiprotect.data import (
+    Camera,
+    DeviceState,
+    Light,
+    ProtectAdoptableDeviceModel,
+    PTZPatrol,
+    Sensor,
+    SensorFeatureCapability,
+)
 from uiprotect.exceptions import ClientError
 
 from homeassistant.components.unifiprotect import SCAN_INTERVAL
@@ -87,6 +95,59 @@ async def test_device_adopted_during_outage(
     assert "does not generate unique IDs" not in caplog.text
 
 
+async def test_sensor_waits_for_capabilities(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    ufp: MockUFPFixture,
+    sensor_all: Sensor,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A sensor is added once the public API knows it and it is connected."""
+    await init_entry(hass, ufp, [])
+    add_device(ufp.api.bootstrap, sensor_all, False)
+    await _poll(hass, ufp, freezer)
+    await _poll(hass, ufp, freezer)
+    assert not _unique_ids(entity_registry, sensor_all)
+
+    sensors = ufp.api.public_bootstrap.sensors
+    sensors[sensor_all.id] = make_public_sensor(
+        sensor_all, state=DeviceState.DISCONNECTED, capabilities=set()
+    )
+    await _poll(hass, ufp, freezer)
+    await _poll(hass, ufp, freezer)
+    assert not _unique_ids(entity_registry, sensor_all)
+
+    sensors[sensor_all.id] = make_public_sensor(
+        sensor_all,
+        state=DeviceState.CONNECTED,
+        capabilities={SensorFeatureCapability.MOTION},
+    )
+    await _poll(hass, ufp, freezer)
+    assert not _unique_ids(entity_registry, sensor_all)
+    await _poll(hass, ufp, freezer)
+    unique_ids = _unique_ids(entity_registry, sensor_all)
+    assert f"{sensor_all.mac}_motion" in unique_ids
+    assert f"{sensor_all.mac}_temperature" not in unique_ids
+
+
+async def test_failed_poll_starts_over(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    ufp: MockUFPFixture,
+    light: Light,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Two polls in a row have to find a device."""
+    await init_entry(hass, ufp, [])
+    add_device(ufp.api.bootstrap, light, False)
+    await _poll(hass, ufp, freezer)
+    await _poll(hass, ufp, freezer, error=ClientError())
+    await _poll(hass, ufp, freezer)
+    assert not _unique_ids(entity_registry, light)
+    await _poll(hass, ufp, freezer)
+    assert _unique_ids(entity_registry, light)
+
+
 async def test_known_device_is_not_added_again(
     hass: HomeAssistant,
     ufp: MockUFPFixture,
@@ -128,10 +189,6 @@ async def test_device_removed_during_poll(
     await _poll(hass, ufp, freezer, during=add_and_remove)
     assert not _unique_ids(entity_registry, light)
 
-    # The bootstrap still has the outdated answer when a poll fails.
-    await _poll(hass, ufp, freezer, error=ClientError())
-    assert not _unique_ids(entity_registry, light)
-
     # Only two polls in a row count.
     await _poll(hass, ufp, freezer, during=ufp.api.bootstrap.lights.clear)
     add_device(ufp.api.bootstrap, light, False)
@@ -152,7 +209,13 @@ async def test_removed_device_adopted_again_during_outage(
     await hass.async_block_till_done()
     assert not _unique_ids(entity_registry, light)
 
+    del ufp.api.bootstrap.lights[light.id]
     await _poll(hass, ufp, freezer)
+    assert not _unique_ids(entity_registry, light)
+
+    add_device(ufp.api.bootstrap, light, False)
+    await _poll(hass, ufp, freezer)
+    assert not _unique_ids(entity_registry, light)
     await _poll(hass, ufp, freezer)
     assert _unique_ids(entity_registry, light)
 
