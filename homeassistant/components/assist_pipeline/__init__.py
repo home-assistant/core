@@ -7,7 +7,7 @@ import probatio
 
 from homeassistant.components import stt
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
-from homeassistant.core import Context, HomeAssistant
+from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.helpers import chat_session
 from homeassistant.helpers.typing import ConfigType
 
@@ -98,7 +98,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.data[DATA_CONFIG] = config.get(DOMAIN, {})
     debug_recording = hass.data[KEY_DEBUG_RECORDING] = DebugRecording(hass)
     hass.bus.async_listen_once(
-        EVENT_HOMEASSISTANT_STOP, lambda _: debug_recording.disable_all()
+        EVENT_HOMEASSISTANT_STOP, callback(lambda _: debug_recording.disable_all())
     )
 
     # wake_word_id -> timestamp of last detection (monotonic_ns)

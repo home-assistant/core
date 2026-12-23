@@ -30,6 +30,8 @@ class DebugRecording:
         self._hass = hass
         self._cancel_timers: dict[str, CALLBACK_TYPE] = {}
         self._expires_at: dict[str, datetime] = {}
+        self._sessions: dict[str, object] = {}
+        self._yaml_session = object()
 
     @property
     def yaml_directory(self) -> str | None:
@@ -47,21 +49,32 @@ class DebugRecording:
         self._prune_expired()
         return self._expires_at
 
-    def directory_for_run(self, pipeline_id: str) -> str | None:
-        """Return the directory the run of a pipeline records to, if any."""
+    def session(self, pipeline_id: str) -> object | None:
+        """Return the recording session of the pipeline, or None when not recording.
+
+        A run keeps recording only while the pipeline stays in the session the
+        run started in. Switching recording off and on starts a new session,
+        and extending the time of a running one keeps it.
+        """
         self._prune_expired()
-        if self.yaml_directory or pipeline_id in self._expires_at:
-            return self.directory
-        return None
+        if self.yaml_directory:
+            return self._yaml_session
+        return self._sessions.get(pipeline_id)
 
     @callback
     def enable(self, pipeline_id: str, duration: timedelta) -> None:
         """Record the pipeline for the given time."""
-        self.disable(pipeline_id)
+        if cancel := self._cancel_timers.pop(pipeline_id, None):
+            cancel()
+        self._sessions.setdefault(pipeline_id, object())
         self._expires_at[pipeline_id] = dt_util.utcnow() + duration
 
+        @callback
+        def _async_expired(_now: datetime) -> None:
+            self.disable(pipeline_id)
+
         self._cancel_timers[pipeline_id] = async_call_later(
-            self._hass, duration, lambda _now: self.disable(pipeline_id)
+            self._hass, duration, _async_expired
         )
 
     @callback
@@ -70,6 +83,7 @@ class DebugRecording:
         if cancel := self._cancel_timers.pop(pipeline_id, None):
             cancel()
         self._expires_at.pop(pipeline_id, None)
+        self._sessions.pop(pipeline_id, None)
 
     @callback
     def disable_all(self) -> None:

@@ -46,6 +46,7 @@ async def _async_run_pipeline(
     wake_word_phrase: str | None = "okay nabu",
     is_vad_enabled: bool = False,
     pipeline_id: str | None = None,
+    device_id: str | None = None,
 ) -> list[PipelineEvent]:
     events: list[PipelineEvent] = []
     await assist_pipeline.async_pipeline_from_audio_stream(
@@ -67,6 +68,7 @@ async def _async_run_pipeline(
         start_stage=start_stage,
         end_stage=end_stage,
         pipeline_id=pipeline_id,
+        device_id=device_id,
     )
     return events
 
@@ -257,25 +259,28 @@ async def _async_set_debug_recording(
     assert (await client.receive_json())["success"]
 
 
-def _read_recordings(recording_dir: Path) -> dict[str, tuple[str, bytes]]:
-    """Return the pipeline name and audio of each recorded stage."""
-    recordings = {}
-    for path in recording_dir.glob("*/*/*.wav"):
+def _read_recordings(recording_dir: Path) -> list[tuple[str, str, bytes]]:
+    """Return the pipeline name, stage and audio of every recorded file."""
+    recordings = []
+    for path in recording_dir.glob("**/*.wav"):
         with wave.open(str(path), "rb") as wav:
-            recordings[path.stem.split("-")[0]] = (
-                path.parent.parent.name,
-                wav.readframes(wav.getnframes()),
+            recordings.append(
+                (
+                    path.parent.parent.name,
+                    path.stem.split("-")[0],
+                    wav.readframes(wav.getnframes()),
+                )
             )
-    return recordings
+    return sorted(recordings)
 
 
 @pytest.mark.parametrize(
     ("enabled", "expected_audio"),
     [
         pytest.param(
-            True, {"00_wake": WAKE + WORD, "01_stt": COMMAND}, id="switched_on"
+            True, [("00_wake", WAKE + WORD), ("01_stt", COMMAND)], id="switched_on"
         ),
-        pytest.param(False, {}, id="switched_off"),
+        pytest.param(False, [], id="switched_off"),
     ],
 )
 @pytest.mark.usefixtures("init_components", "mock_stt_provider_entity")
@@ -284,7 +289,7 @@ async def test_debug_recording_switched_on_in_ui(
     hass_ws_client: WebSocketGenerator,
     tmp_path: Path,
     enabled: bool,
-    expected_audio: dict[str, bytes],
+    expected_audio: list[tuple[str, bytes]],
 ) -> None:
     """Test only the pipeline that is switched on records its runs."""
     hass.config.config_dir = str(tmp_path)
@@ -292,25 +297,35 @@ async def test_debug_recording_switched_on_in_ui(
     client = await hass_ws_client(hass)
     await _async_set_debug_recording(client, recorded.id, enabled)
 
-    for pipeline_id in (recorded.id, "conversation.home_assistant"):
-        await _async_run_pipeline(
+    for pipeline_id, wake_word_phrase in (
+        (recorded.id, "okay nabu"),
+        ("conversation.home_assistant", "hey jarvis"),
+    ):
+        events = await _async_run_pipeline(
             hass,
             _audio_stream(WAKE, WORD, COMMAND),
             2 * MS_PER_CHUNK,
             pipeline_id=pipeline_id,
+            wake_word_phrase=wake_word_phrase,
         )
+        assert PipelineEventType.STT_END in [event.type for event in events]
     await hass.async_block_till_done()
 
-    assert _read_recordings(tmp_path / DEFAULT_RECORDING_DIR) == {
-        stage: (recorded.name, audio) for stage, audio in expected_audio.items()
-    }
+    assert _read_recordings(tmp_path / DEFAULT_RECORDING_DIR) == [
+        (recorded.name, stage, audio) for stage, audio in expected_audio
+    ]
+
+
+def _recorded_before_switch(hass: HomeAssistant) -> list[tuple[str, str, bytes]]:
+    name = assist_pipeline.async_get_pipeline(hass).name
+    return [(name, "00_wake", WAKE + WORD), (name, "01_stt", COMMAND)]
 
 
 async def _async_record_until_switched_off(
     hass: HomeAssistant,
     tmp_path: Path,
     switch_off: Callable[[], Awaitable[None]],
-) -> dict[str, tuple[str, bytes]]:
+) -> list[tuple[str, str, bytes]]:
     """Switch recording off while a run is streaming and return what was saved."""
     hass.config.config_dir = str(tmp_path)
     pipeline = assist_pipeline.async_get_pipeline(hass)
@@ -334,6 +349,33 @@ async def _async_record_until_switched_off(
     return _read_recordings(tmp_path / DEFAULT_RECORDING_DIR)
 
 
+@pytest.mark.parametrize("device_id", ["../outside", "/outside"])
+@pytest.mark.usefixtures("init_components", "mock_stt_provider_entity")
+async def test_debug_recording_stays_inside_recording_directory(
+    hass: HomeAssistant,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    device_id: str,
+) -> None:
+    """Test a device ID cannot move the recordings out of the directory."""
+    hass.config.config_dir = str(tmp_path / "config")
+    hass.data[KEY_DEBUG_RECORDING].enable(
+        assist_pipeline.async_get_pipeline(hass).id, timedelta(minutes=5)
+    )
+
+    events = await _async_run_pipeline(
+        hass,
+        _audio_stream(WAKE, WORD, COMMAND),
+        2 * MS_PER_CHUNK,
+        device_id=device_id,
+    )
+    await hass.async_block_till_done()
+
+    assert PipelineEventType.STT_END in [event.type for event in events]
+    assert not list(tmp_path.rglob("*.wav"))
+    assert "outside of" in caplog.text
+
+
 @pytest.mark.usefixtures("init_components", "mock_stt_provider_entity")
 async def test_debug_recording_stops_when_switched_off_during_run(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator, tmp_path: Path
@@ -348,8 +390,26 @@ async def test_debug_recording_stops_when_switched_off_during_run(
 
     recordings = await _async_record_until_switched_off(hass, tmp_path, switch_off)
 
-    assert recordings["00_wake"][1] == WAKE + WORD
-    assert recordings["01_stt"][1] == COMMAND
+    assert recordings == _recorded_before_switch(hass)
+
+
+@pytest.mark.usefixtures("init_components", "mock_stt_provider_entity")
+async def test_debug_recording_stops_when_switched_off_and_on_during_run(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, tmp_path: Path
+) -> None:
+    """Test a run does not carry on into a recording that was started later."""
+    client = await hass_ws_client(hass)
+
+    async def switch_off_and_on() -> None:
+        pipeline_id = assist_pipeline.async_get_pipeline(hass).id
+        await _async_set_debug_recording(client, pipeline_id, False)
+        await _async_set_debug_recording(client, pipeline_id, True)
+
+    recordings = await _async_record_until_switched_off(
+        hass, tmp_path, switch_off_and_on
+    )
+
+    assert recordings == _recorded_before_switch(hass)
 
 
 @pytest.mark.usefixtures("init_components", "mock_stt_provider_entity")
@@ -363,8 +423,7 @@ async def test_debug_recording_stops_when_expired_during_run(
 
     recordings = await _async_record_until_switched_off(hass, tmp_path, let_expire)
 
-    assert recordings["00_wake"][1] == WAKE + WORD
-    assert recordings["01_stt"][1] == COMMAND
+    assert recordings == _recorded_before_switch(hass)
 
 
 @pytest.mark.usefixtures("init_components")
