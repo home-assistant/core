@@ -13,6 +13,7 @@ from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.discovery_flow import DiscoveryKey
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
 from .conftest import (
@@ -390,37 +391,63 @@ async def test_manual_entry_prefers_meter_over_dongle(
 
 
 @pytest.mark.parametrize(
-    "unique_id",
+    ("ignored_unique_ids", "equipment_id", "expected_unique_id"),
     [
-        pytest.param(MOCK_EQUIPMENT_ID, id="meter"),
-        pytest.param(MOCK_SERIAL, id="legacy_dongle"),
+        pytest.param(
+            [MOCK_EQUIPMENT_ID], MOCK_EQUIPMENT_ID, MOCK_EQUIPMENT_ID, id="meter"
+        ),
+        pytest.param(
+            [MOCK_SERIAL], MOCK_EQUIPMENT_ID, MOCK_EQUIPMENT_ID, id="legacy_dongle"
+        ),
+        pytest.param(
+            [MOCK_EQUIPMENT_ID, MOCK_SERIAL],
+            MOCK_EQUIPMENT_ID,
+            MOCK_EQUIPMENT_ID,
+            id="meter_and_legacy_dongle",
+        ),
+        pytest.param([MOCK_SERIAL], None, MOCK_SERIAL, id="no_equipment_id"),
     ],
 )
 @pytest.mark.usefixtures("mock_setup_entry")
-async def test_manual_entry_replaces_ignored_entry(
-    hass: HomeAssistant, unique_id: str
+async def test_manual_entry_replaces_ignored_entries(
+    hass: HomeAssistant,
+    ignored_unique_ids: list[str],
+    equipment_id: str | None,
+    expected_unique_id: str,
 ) -> None:
-    """Test manual entry replaces the ignored entry for the device."""
-    MockConfigEntry(
-        domain=DOMAIN,
-        source=config_entries.SOURCE_IGNORE,
-        unique_id=unique_id,
-        data={},
-    ).add_to_hass(hass)
+    """Test manual entry replaces the ignored entries for the device."""
+    for unique_id in ignored_unique_ids:
+        MockConfigEntry(
+            domain=DOMAIN,
+            source=config_entries.SOURCE_IGNORE,
+            unique_id=unique_id,
+            data={},
+            discovery_keys={
+                "dhcp": (DiscoveryKey(domain="dhcp", key=MOCK_MAC, version=1),)
+            },
+        ).add_to_hass(hass)
+    rediscover = MagicMock()
+    async_dispatcher_connect(
+        hass,
+        config_entries.signal_discovered_config_entry_removed("dhcp"),
+        rediscover,
+    )
 
     with patch(DISCOVER_PATH, return_value=[]):
         result = await hass.config_entries.flow.async_init(
             DOMAIN, context={"source": config_entries.SOURCE_USER}
         )
 
-    with patch(VALIDATE_PATH, return_value=_mock_device()):
+    with patch(VALIDATE_PATH, return_value=_mock_device(equipment_id=equipment_id)):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], user_input={CONF_HOST: MOCK_HOST}
         )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["result"].unique_id == MOCK_EQUIPMENT_ID
+    assert result["result"].unique_id == expected_unique_id
     assert hass.config_entries.async_entries(DOMAIN) == [result["result"]]
+    # Rediscovery could take the UDP port while the new entry loads.
+    rediscover.assert_not_called()
 
 
 @pytest.mark.usefixtures("mock_setup_entry")

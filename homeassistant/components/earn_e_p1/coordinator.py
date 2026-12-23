@@ -6,11 +6,13 @@ from typing import TYPE_CHECKING, Any, override
 
 from earn_e_p1 import EarnEP1Device, EarnEP1Listener
 
+from homeassistant.config_entries import SOURCE_IGNORE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DOMAIN
+from .helpers import async_remove_ignored_entry
 
 if TYPE_CHECKING:
     from . import EarnEP1ConfigEntry
@@ -106,6 +108,12 @@ class EarnEP1Coordinator(DataUpdateCoordinator[dict[str, Any]]):
                 DOMAIN, equipment_id
             )
         ) is not None:
+            if other.source == SOURCE_IGNORE:
+                # An ignored entry reads no meter, so it makes way for this one.
+                entry.async_create_task(
+                    self.hass, self._async_replace_ignored(other, equipment_id)
+                )
+                return
             ir.async_create_issue(
                 self.hass,
                 DOMAIN,
@@ -122,6 +130,13 @@ class EarnEP1Coordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         self.hass.config_entries.async_update_entry(entry, unique_id=equipment_id)
         self.hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    async def _async_replace_ignored(
+        self, ignored: EarnEP1ConfigEntry, equipment_id: str
+    ) -> None:
+        """Remove the ignored entry for the meter and take over its unique ID."""
+        await async_remove_ignored_entry(self.hass, ignored)
+        self._migrate_to_meter(equipment_id)
 
     def start(self) -> None:
         """Register with the shared listener."""

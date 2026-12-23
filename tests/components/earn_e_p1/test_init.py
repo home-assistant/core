@@ -7,7 +7,12 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
+from homeassistant.config_entries import (
+    SOURCE_IGNORE,
+    ConfigEntryDisabler,
+    ConfigEntryState,
+    signal_discovered_config_entry_removed,
+)
 from homeassistant.const import CONF_HOST, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
@@ -15,6 +20,8 @@ from homeassistant.helpers import (
     entity_registry as er,
     issue_registry as ir,
 )
+from homeassistant.helpers.discovery_flow import DiscoveryKey
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .conftest import (
     CONF_SERIAL,
@@ -24,6 +31,7 @@ from .conftest import (
     MOCK_EQUIPMENT_ID_2,
     MOCK_HOST,
     MOCK_HOST_2,
+    MOCK_NEW_MAC,
     MOCK_NEW_SERIAL,
     MOCK_SERIAL,
     MOCK_SERIAL_2,
@@ -359,6 +367,40 @@ async def test_legacy_entry_meter_already_configured(
     assert mock_legacy_config_entry.unique_id == MOCK_EQUIPMENT_ID
     assert mock_legacy_config_entry.state is ConfigEntryState.LOADED
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_legacy_entry_replaces_ignored_meter(
+    hass: HomeAssistant,
+    mock_legacy_config_entry: MockConfigEntry,
+    mock_listener: MagicMock,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test an entry takes over the meter from an ignored entry."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        source=SOURCE_IGNORE,
+        unique_id=MOCK_EQUIPMENT_ID,
+        data={},
+        discovery_keys={
+            "dhcp": (DiscoveryKey(domain="dhcp", key=MOCK_NEW_MAC, version=1),)
+        },
+    ).add_to_hass(hass)
+    rediscover = MagicMock()
+    async_dispatcher_connect(
+        hass, signal_discovered_config_entry_removed("dhcp"), rediscover
+    )
+    await hass.config_entries.async_setup(mock_legacy_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    trigger_callback(mock_listener)
+    await hass.async_block_till_done()
+
+    assert hass.config_entries.async_entries(DOMAIN) == [mock_legacy_config_entry]
+    assert mock_legacy_config_entry.unique_id == MOCK_EQUIPMENT_ID
+    assert mock_legacy_config_entry.state is ConfigEntryState.LOADED
+    assert not issue_registry.issues
+    # Rediscovery could take the UDP port during the reload.
+    rediscover.assert_not_called()
 
 
 async def test_swapped_dongle_replaces_mac(

@@ -13,6 +13,7 @@ from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
 from . import EarnEP1ConfigEntry
 from .const import CONF_SERIAL, DOMAIN, EARN_E_P1_DATA
+from .helpers import async_remove_ignored_entry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -106,13 +107,11 @@ class EarnEP1ConfigFlow(ConfigFlow, domain=DOMAIN):
         # Entries ignored before keying on the meter are keyed on the dongle.
         ignored_dongle = await self.async_set_unique_id(device.serial)
         self._abort_if_unique_id_configured()
-        ignored_meter = await self.async_set_unique_id(_unique_id(device))
+        await self.async_set_unique_id(_unique_id(device))
         self._abort_if_unique_id_configured()
-        if ignored_dongle is not None and ignored_meter is None:
+        if ignored_dongle is not None and ignored_dongle.unique_id != self.unique_id:
             # Creating an entry only replaces an ignored one with the same unique ID.
-            self.hass.config_entries.async_update_entry(
-                ignored_dongle, unique_id=self.unique_id
-            )
+            await async_remove_ignored_entry(self.hass, ignored_dongle)
         return None
 
     def _async_create(self, device: EarnEP1Device) -> ConfigFlowResult:
