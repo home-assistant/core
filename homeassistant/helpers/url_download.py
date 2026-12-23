@@ -258,12 +258,16 @@ async def async_download_url_to_file(
     Without a target, the download goes to a temporary file that is removed on
     exit. With a target, the download goes to a temporary file next to it, which
     replaces the target only when the download is complete. The caller checks
-    that the target is a path that may be written.
+    that the target is a path that may be written. A target that is a link is
+    resolved first, so the file the link points to is replaced, as
+    hass.config.is_allowed_path checks it.
 
     Errors are DownloadError subclasses, and the translated HomeAssistantError
     from homeassistant.helpers.os_error when the file can't be written.
     """
     options = options or DownloadOptions()
+    if target is not None:
+        target = await hass.async_add_executor_job(_resolve_target, target)
     staging = await _async_create_staging_file(
         hass, None if target is None else target.parent
     )
@@ -647,6 +651,13 @@ def _sanitize_file_name(name: str) -> str | None:
     if name in ("", ".", ".."):
         return None
     return name
+
+
+def _resolve_target(target: Path) -> Path:
+    """Resolve the target in the same way as hass.config.is_allowed_path."""
+    if target.exists():
+        return target.resolve()
+    return target.parent.resolve() / target.name
 
 
 def _create_staging_file(directory: Path | None) -> _StagingFile:

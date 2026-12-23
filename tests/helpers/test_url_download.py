@@ -1398,6 +1398,52 @@ async def test_download_to_existing_target_keeps_mode(
     assert target.read_bytes() == BODY
 
 
+async def test_download_to_link_replaces_link_target(
+    hass: HomeAssistant, server: TestServer, tmp_path: Path
+) -> None:
+    """Test that a target that is a link replaces the file it points to."""
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    file = allowed / "download.txt"
+    file.write_bytes(b"old")
+    link = tmp_path / "link.txt"
+    link.symlink_to(file)
+
+    async with async_download_url_to_file(
+        hass, _url(server, "/file"), target=link
+    ) as download:
+        assert download.path == file
+
+    assert link.is_symlink()
+    assert file.read_bytes() == BODY
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        "allowed",
+        "link.txt",
+    ]
+    assert sorted(path.name for path in allowed.iterdir()) == ["download.txt"]
+
+
+async def test_download_to_dangling_link_replaces_link(
+    hass: HomeAssistant, server: TestServer, tmp_path: Path
+) -> None:
+    """Test that a link to a missing file is replaced, as its folder is checked."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    link = allowed / "download.txt"
+    link.symlink_to(outside / "missing.txt")
+
+    async with async_download_url_to_file(
+        hass, _url(server, "/file"), target=link
+    ) as download:
+        assert download.path == link
+
+    assert not link.is_symlink()
+    assert link.read_bytes() == BODY
+    assert not any(outside.iterdir())
+
+
 async def test_url_credentials_absolute_redirect(
     hass: HomeAssistant, server: TestServer
 ) -> None:
