@@ -129,19 +129,30 @@ def serve_tls(certificate_file: Path) -> Iterator[Address]:
     server = socket.socket()
     server.bind(("127.0.0.1", 0))
     server.listen(1)
+    server.settimeout(0.5)
+    stop = threading.Event()
 
     def _serve() -> None:
-        with contextlib.suppress(OSError):
-            connection, _ = server.accept()
-            with context.wrap_socket(connection, server_side=True) as tls_socket:
-                tls_socket.recv(1)
-                tls_socket.sendall(b"ok")
+        while not stop.is_set():
+            try:
+                connection, _ = server.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            with contextlib.suppress(OSError):
+                with context.wrap_socket(connection, server_side=True) as tls_socket:
+                    tls_socket.settimeout(10)
+                    tls_socket.recv(1)
+                    tls_socket.sendall(b"ok")
+            return
 
     thread = threading.Thread(target=_serve, daemon=True)
     thread.start()
     try:
         yield ("127.0.0.1", server.getsockname()[1])
     finally:
+        stop.set()
         server.close()
         thread.join(timeout=10)
 
