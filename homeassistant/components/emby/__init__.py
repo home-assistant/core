@@ -49,7 +49,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> None
         config_entry_id=entry.entry_id,
         identifiers={(DOMAIN, entry.unique_id)},
         entry_type=dr.DeviceEntryType.SERVICE,
-        manufacturer="Emby",
+        manufacturer="Emby Server",
         name=server_info.get("ServerName") or entry.title,
         sw_version=server_info.get("Version"),
     )
