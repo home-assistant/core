@@ -800,11 +800,11 @@ async def test_state_machine_updates_from_device_callbacks(
     )
 
 
+@pytest.mark.usefixtures("mock_wiim_controller")
 async def test_transport_capabilities_timeout_during_add_keeps_entity_available(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_wiim_device: MagicMock,
-    mock_wiim_controller: MagicMock,
 ) -> None:
     """Test a UPnP timeout fetching transport capabilities does not fail entity add."""
     mock_wiim_device.async_get_transport_capabilities.side_effect = WiimDeviceException(
