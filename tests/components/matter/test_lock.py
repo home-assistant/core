@@ -4286,6 +4286,7 @@ async def test_schedule_services_require_admin(
     service_data: dict[str, Any],
 ) -> None:
     """Test schedule set and clear services require an admin user."""
+    hass_read_only_user.mock_policy({"entities": {"all": {"control": True}}})
     matter_client.send_device_command = AsyncMock(return_value=None)
 
     with pytest.raises(Unauthorized):
