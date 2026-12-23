@@ -13,10 +13,15 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.homeassistant import (
+    DOMAIN as HOMEASSISTANT_DOMAIN,
+    HomeAssistantService,
+)
 from homeassistant.components.lg_thinq.const import DOMAIN
-from homeassistant.const import STATE_UNKNOWN, Platform
+from homeassistant.const import STATE_UNKNOWN, CommonServiceArgument, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.setup import async_setup_component
 from homeassistant.util.dt import utcnow
 
 from . import setup_integration
@@ -178,3 +183,34 @@ async def test_energy_today_last_reset_advances_on_new_day_fetch(
 
     state = hass.states.get(entity_id)
     assert state.attributes.get("last_reset") == "2024-10-10T00:00:00+00:00"
+
+
+@pytest.mark.parametrize("device_fixture", ["air_conditioner"])
+@pytest.mark.usefixtures("devices")
+@pytest.mark.freeze_time(datetime(2024, 10, 9, 10, 0, tzinfo=UTC))
+async def test_energy_manual_update_does_not_stack_timers(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_thinq_api: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test manual updates replace the scheduled energy update instead of adding one."""
+    await hass.config.async_set_time_zone("UTC")
+    await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
+    await setup_integration(hass, mock_config_entry)
+
+    entity_id = "sensor.test_air_conditioner_energy_today"
+    for _ in range(3):
+        await hass.services.async_call(
+            HOMEASSISTANT_DOMAIN,
+            HomeAssistantService.UPDATE_ENTITY,
+            {CommonServiceArgument.ENTITY_ID: entity_id},
+            blocking=True,
+        )
+    mock_thinq_api.async_get_device_energy_usage.reset_mock()
+
+    freezer.move_to(datetime(2024, 10, 9, 11, 0, tzinfo=UTC))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    mock_thinq_api.async_get_device_energy_usage.assert_called_once()

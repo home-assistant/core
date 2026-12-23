@@ -909,6 +909,8 @@ class ThinQEnergySensorEntity(ThinQEntity, SensorEntity):
                 next_update,
                 self._attr_native_value,
             )
+            if self._stop_update is not None:
+                self._stop_update()
             self._stop_update = async_track_point_in_time(
                 self.coordinator.hass,
                 self.async_update,
