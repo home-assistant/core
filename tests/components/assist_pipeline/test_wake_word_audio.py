@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterable, Awaitable, Callable
 from datetime import timedelta
+import os
 from pathlib import Path
 from unittest.mock import patch
 import wave
@@ -292,7 +293,6 @@ async def test_debug_recording_switched_on_in_ui(
     expected_audio: list[tuple[str, bytes]],
 ) -> None:
     """Test only the pipeline that is switched on records its runs."""
-    hass.config.config_dir = str(tmp_path)
     recorded = assist_pipeline.async_get_pipeline(hass)
     client = await hass_ws_client(hass)
     await _async_set_debug_recording(client, recorded.id, enabled)
@@ -316,6 +316,37 @@ async def test_debug_recording_switched_on_in_ui(
     ]
 
 
+@pytest.mark.usefixtures("init_components", "mock_stt_provider_entity")
+async def test_debug_recording_deletes_oldest_runs_when_full(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, tmp_path: Path
+) -> None:
+    """Test a finished run deletes the oldest recordings that no longer fit."""
+    stale = tmp_path / DEFAULT_RECORDING_DIR / "pipeline" / "stale"
+    stale.mkdir(parents=True)
+    (stale / "01_stt-engine.wav").write_bytes(bytes(2000))
+    os.utime(stale / "01_stt-engine.wav", (1000, 1000))
+    recorded = assist_pipeline.async_get_pipeline(hass)
+    client = await hass_ws_client(hass)
+    await _async_set_debug_recording(client, recorded.id, True)
+
+    with patch(
+        "homeassistant.components.assist_pipeline.debug_recording.MAX_RECORDING_BYTES",
+        2000,
+    ):
+        await _async_run_pipeline(
+            hass,
+            _audio_stream(WAKE, WORD, COMMAND),
+            2 * MS_PER_CHUNK,
+            wake_word_phrase="okay nabu",
+        )
+        await hass.async_block_till_done()
+
+    assert not stale.exists()
+    assert _read_recordings(tmp_path / DEFAULT_RECORDING_DIR) == (
+        _recorded_before_switch(hass)
+    )
+
+
 def _recorded_before_switch(hass: HomeAssistant) -> list[tuple[str, str, bytes]]:
     name = assist_pipeline.async_get_pipeline(hass).name
     return [(name, "00_wake", WAKE + WORD), (name, "01_stt", COMMAND)]
@@ -327,7 +358,6 @@ async def _async_record_until_switched_off(
     switch_off: Callable[[], Awaitable[None]],
 ) -> list[tuple[str, str, bytes]]:
     """Switch recording off while a run is streaming and return what was saved."""
-    hass.config.config_dir = str(tmp_path)
     pipeline = assist_pipeline.async_get_pipeline(hass)
     hass.data[KEY_DEBUG_RECORDING].enable(pipeline.id, timedelta(minutes=30))
     streamed = asyncio.Event()
@@ -358,7 +388,6 @@ async def test_debug_recording_stays_inside_recording_directory(
     device_id: str,
 ) -> None:
     """Test a device ID cannot move the recordings out of the directory."""
-    hass.config.config_dir = str(tmp_path / "config")
     hass.data[KEY_DEBUG_RECORDING].enable(
         assist_pipeline.async_get_pipeline(hass).id, timedelta(minutes=5)
     )

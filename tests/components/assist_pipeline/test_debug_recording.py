@@ -1,6 +1,7 @@
 """Test switching debug recording on and off per pipeline."""
 
 from datetime import timedelta
+import os
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,8 @@ from homeassistant.components.assist_pipeline.const import (
 from homeassistant.components.assist_pipeline.debug_recording import (
     DEFAULT_RECORDING_DIR,
     KEY_DEBUG_RECORDING,
+    prepare_default_directory,
+    prune_recordings,
 )
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
@@ -46,14 +49,14 @@ async def _async_set(
 
 
 async def test_debug_recording_off_by_default(
-    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, tmp_path: Path
 ) -> None:
     """Test no pipeline records until switched on."""
     client = await hass_ws_client(hass)
 
     assert await _async_get_state(client) == {
         "configured_in_yaml": False,
-        "directory": hass.config.path(DEFAULT_RECORDING_DIR),
+        "directory": str(tmp_path / DEFAULT_RECORDING_DIR),
         "pipelines": {},
     }
 
@@ -236,3 +239,58 @@ async def test_debug_recording_requires_admin(
     msg = await client.receive_json()
     assert not msg["success"]
     assert msg["error"]["code"] == "unauthorized"
+
+
+def _write_run(
+    directory: Path, run_id: str, size: int, mtime: float, name: str = "pipeline"
+) -> Path:
+    run_dir = directory / name / run_id
+    run_dir.mkdir(parents=True)
+    wav = run_dir / "01_stt-engine.wav"
+    wav.write_bytes(b"\0" * size)
+    os.utime(wav, (mtime, mtime))
+    return run_dir
+
+
+def test_prune_recordings_deletes_oldest_runs_first(tmp_path: Path) -> None:
+    """Test whole runs are deleted, oldest first, until the rest fits."""
+    oldest = _write_run(tmp_path, "oldest", 100, 1000)
+    middle = _write_run(tmp_path, "middle", 100, 2000)
+    newest = _write_run(tmp_path, "newest", 100, 3000)
+
+    prune_recordings(tmp_path, 200)
+
+    assert not oldest.exists()
+    assert middle.exists()
+    assert newest.exists()
+
+
+def test_prune_recordings_removes_empty_parent_directories(tmp_path: Path) -> None:
+    """Test a pipeline or device directory is removed with its last run."""
+    old = _write_run(tmp_path / "device", "old", 100, 1000, name="old pipeline")
+    new = _write_run(tmp_path, "new", 100, 2000)
+
+    prune_recordings(tmp_path, 100)
+
+    assert not old.exists()
+    assert not (tmp_path / "device").exists()
+    assert new.exists()
+    assert tmp_path.exists()
+
+
+def test_prune_recordings_keeps_recordings_that_fit(tmp_path: Path) -> None:
+    """Test nothing is deleted while the recordings fit."""
+    run = _write_run(tmp_path, "run", 100, 1000)
+
+    prune_recordings(tmp_path, 100)
+
+    assert run.exists()
+
+
+def test_prepare_default_directory_deletes_earlier_recordings(tmp_path: Path) -> None:
+    """Test recordings left behind by an earlier start are deleted."""
+    stale = _write_run(tmp_path / DEFAULT_RECORDING_DIR, "stale", 100, 1000)
+
+    assert prepare_default_directory() == str(tmp_path / DEFAULT_RECORDING_DIR)
+
+    assert not stale.exists()

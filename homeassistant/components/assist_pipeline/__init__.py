@@ -24,7 +24,11 @@ from .const import (
     SAMPLES_PER_CHUNK,
     SATELLITE_ABORT,
 )
-from .debug_recording import KEY_DEBUG_RECORDING, DebugRecording
+from .debug_recording import (
+    KEY_DEBUG_RECORDING,
+    DebugRecording,
+    prepare_default_directory,
+)
 from .error import PipelineNotFound
 from .models import (
     AudioSettings,
@@ -96,7 +100,10 @@ CONFIG_SCHEMA = probatio.Schema(
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Assist pipeline integration."""
     hass.data[DATA_CONFIG] = config.get(DOMAIN, {})
-    debug_recording = hass.data[KEY_DEBUG_RECORDING] = DebugRecording(hass)
+    default_directory = await hass.async_add_executor_job(prepare_default_directory)
+    debug_recording = hass.data[KEY_DEBUG_RECORDING] = DebugRecording(
+        hass, default_directory
+    )
     hass.bus.async_listen_once(
         EVENT_HOMEASSISTANT_STOP, callback(lambda _: debug_recording.disable_all())
     )

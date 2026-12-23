@@ -376,6 +376,7 @@ class PipelineRun:
         await self.hass.async_add_executor_job(self.debug_recording_thread.join)
         self.debug_recording_queue = None
         self.debug_recording_thread = None
+        await self.hass.data[KEY_DEBUG_RECORDING].async_prune()
 
 
 @dataclass(kw_only=True)
