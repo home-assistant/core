@@ -60,6 +60,8 @@ PLATFORMS = [
 
 _LOGGER = logging.getLogger(__name__)
 
+SUPPORTED_STREAM_FIELDS: frozenset[str] = frozenset({"Locked", "ChargePortLatch"})
+
 type TessieConfigEntry = ConfigEntry[TessieData]
 
 RETRY_EXCEPTIONS = (
@@ -135,9 +137,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: TessieConfigEntry) -> No
                 and telemetry_config.get("synced")
                 and isinstance(config := telemetry_config.get("config"), dict)
                 and isinstance(fields := config.get("fields"), dict)
-                and fields
+                and (supported := frozenset(fields) & SUPPORTED_STREAM_FIELDS)
             ):
-                streamed_fields = frozenset(fields)
+                streamed_fields = supported
                 stream_vehicle = stream.get_vehicle(vin)
 
         vehicles.append(

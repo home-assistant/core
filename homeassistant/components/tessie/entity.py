@@ -164,6 +164,10 @@ class TessieStreamEntity(Entity):
         self._initial_data = vehicle.data_coordinator.data
         self.key = key
         self.data_key = data_key or key
+        if self.data_key in self._initial_data:
+            self._last_snapshot_ts_ms = (
+                self._snapshot_timestamp_ms(self._initial_data) or 0.0
+            )
         self._attr_translation_key = key
         self._attr_unique_id = f"{vehicle.vin}-{key}"
         self._attr_device_info = vehicle.device

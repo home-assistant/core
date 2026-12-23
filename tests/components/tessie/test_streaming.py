@@ -600,3 +600,46 @@ async def test_streaming_coalesces_flapping_reconnect_refreshes(
     # Only the in-flight refresh plus one coalesced follow-up refresh ran
     assert calls == 2
     assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+
+
+async def test_streaming_skips_stream_when_no_supported_fields(
+    hass: HomeAssistant,
+    mock_fleet_telemetry_config: AsyncMock,
+    mock_tessie_stream_start: MagicMock,
+) -> None:
+    """Test no stream is opened when telemetry config only has unused fields."""
+    mock_fleet_telemetry_config.return_value = {
+        "synced": True,
+        "key_paired": True,
+        "config": {"fields": {"Soc": {"interval_seconds": 1}}},
+    }
+
+    entry = await setup_platform(hass, [Platform.LOCK])
+
+    mock_tessie_stream_start.assert_not_called()
+    assert entry.runtime_data.stream is None
+    assert entry.runtime_data.vehicles[0].stream_vehicle is None
+    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+
+
+async def test_streaming_rehydrate_rejects_snapshot_older_than_startup_state(
+    hass: HomeAssistant,
+    mock_fleet_telemetry_config: AsyncMock,
+    mock_get_state: AsyncMock,
+) -> None:
+    """Test first connect /state older than startup snapshot does not overwrite startup state."""
+    mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
+
+    entry = await setup_platform(hass, [Platform.LOCK])
+    vehicle = entry.runtime_data.vehicles[0]
+    assert vehicle.stream_vehicle is not None
+    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+
+    older_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
+    older_state["vehicle_state"]["locked"] = False
+    older_state["vehicle_state"]["timestamp"] -= 1_000
+    mock_get_state.return_value = older_state
+
+    vehicle.stream_vehicle._set_connected(True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
