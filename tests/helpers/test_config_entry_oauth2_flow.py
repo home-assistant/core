@@ -1856,6 +1856,60 @@ async def test_oauth_session(
     assert round(config_entry.data["token"]["expires_at"] - now) == 100
 
 
+@pytest.mark.parametrize("status", [HTTPStatus.OK, HTTPStatus.BAD_REQUEST])
+async def test_oauth_session_replaced_during_refresh(
+    hass: HomeAssistant,
+    local_impl: config_entry_oauth2_flow.LocalOAuth2Implementation,
+    aioclient_mock: AiohttpClientMocker,
+    status: HTTPStatus,
+) -> None:
+    """A late refresh must not overwrite or invalidate a new authorization."""
+    entry = MockConfigEntry(
+        domain=TEST_DOMAIN, data={"token": {**TOKEN_RESPONSE, "expires_at": 0}}
+    )
+    entry.add_to_hass(hass)
+    replacement = {"access_token": ACCESS_TOKEN_2, "expires_at": FUTURE_EXPIRES_AT}
+
+    async def reconfigure(
+        method: str, url: URL, data: dict[str, Any]
+    ) -> AiohttpClientMockResponse:
+        hass.config_entries.async_update_entry(entry, data={"token": replacement})
+        return AiohttpClientMockResponse(
+            method=method, url=url, status=status, json=TOKEN_RESPONSE
+        )
+
+    aioclient_mock.post(TOKEN_URL, side_effect=reconfigure)
+    session = config_entry_oauth2_flow.OAuth2Session(hass, entry, local_impl)
+    with patch.object(entry, "async_start_reauth_if_available") as start_reauth:
+        await session.async_ensure_token_valid()
+
+    start_reauth.assert_not_called()
+    assert session.token == replacement
+
+
+async def test_oauth_session_replaced_with_expired_token(
+    hass: HomeAssistant,
+    local_impl: config_entry_oauth2_flow.LocalOAuth2Implementation,
+) -> None:
+    """An expired replacement must not authorize the pending request."""
+    entry = MockConfigEntry(domain=TEST_DOMAIN, data={"token": {"expires_at": 0}})
+    entry.add_to_hass(hass)
+    replacement = {"access_token": ACCESS_TOKEN_2, "expires_at": 0}
+
+    async def reconfigure(token: dict) -> dict:
+        hass.config_entries.async_update_entry(entry, data={"token": replacement})
+        return {**TOKEN_RESPONSE, "expires_at": FUTURE_EXPIRES_AT}
+
+    session = config_entry_oauth2_flow.OAuth2Session(hass, entry, local_impl)
+    with (
+        patch.object(local_impl, "async_refresh_token", side_effect=reconfigure),
+        pytest.raises(OAuth2TokenRequestConnectionError),
+    ):
+        await session.async_ensure_token_valid()
+
+    assert session.token == replacement
+
+
 async def test_oauth_session_with_clock_slightly_out_of_sync(
     hass: HomeAssistant,
     flow_handler: type[config_entry_oauth2_flow.AbstractOAuth2FlowHandler],

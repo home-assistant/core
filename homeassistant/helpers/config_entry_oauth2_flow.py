@@ -1201,19 +1201,35 @@ class OAuth2Session:
             > time.time() + CLOCK_OUT_OF_SYNC_MAX_SEC
         )
 
+    def _token_replaced(self, token: dict) -> bool:
+        """Check for a new authorization while a refresh was in flight."""
+        if self.token is token:
+            return False
+        if not self.valid_token:
+            raise OAuth2TokenRequestConnectionError(
+                domain=self.implementation.service_domain
+            )
+        return True
+
     async def async_ensure_token_valid(self) -> None:
         """Ensure that the current token is valid."""
         async with self._token_lock:
             if self.valid_token:
                 return
 
+            token = self.token
             try:
-                new_token = await self.implementation.async_refresh_token(self.token)
+                new_token = await self.implementation.async_refresh_token(token)
             except ConfigEntryAuthFailed:
+                if self._token_replaced(token):
+                    return
                 # Start reauth here so it also happens for callers that map the
                 # error onto a recoverable one, which would retry indefinitely.
                 self.config_entry.async_start_reauth_if_available(self.hass)
                 raise
+
+            if self._token_replaced(token):
+                return
 
             # Checked before storing, so reads can trust what is on the entry.
             if any(
