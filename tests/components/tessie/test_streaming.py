@@ -51,9 +51,9 @@ LOCK_TELEMETRY_CONFIG = {
 
 async def test_streaming_locks(
     hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
     mock_fleet_telemetry_config: AsyncMock,
     mock_tessie_stream_start: MagicMock,
+    mock_get_state: AsyncMock,
 ) -> None:
     """Test lock entities hydrated from /state and updated via Fleet Telemetry."""
     mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
@@ -87,9 +87,10 @@ async def test_streaming_locks(
     assert hass.states.get("lock.test_charge_cable_lock").state == LockState.UNLOCKED
 
     # A stale /state poll does not snap streamed lock state back
-    freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
-    async_fire_time_changed(hass)
+    mock_get_state.reset_mock()
+    await vehicle.data_coordinator.async_refresh()
     await hass.async_block_till_done(wait_background_tasks=True)
+    mock_get_state.assert_awaited_once()
     assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
 
     # Service calls update optimistically
@@ -387,6 +388,40 @@ async def test_streaming_orders_frames_by_created_at_metadata(
 
     vehicle.stream_vehicle._set_connected(True)
     await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+
+    # A subsequent reconnect with an older T=12s snapshot does not roll back T=15s
+    vehicle.stream_vehicle._set_connected(False)
+    stale_after_snapshot = deepcopy(TEST_VEHICLE_STATE_ONLINE)
+    stale_after_snapshot["vehicle_state"]["locked"] = False
+    stale_after_snapshot["vehicle_state"]["timestamp"] = 1798074012000
+    mock_get_state.return_value = stale_after_snapshot
+
+    vehicle.stream_vehicle._set_connected(True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+
+    # An incomplete / asleep snapshot omitting lock fields preserves known lock state
+    vehicle.stream_vehicle._set_connected(False)
+    mock_get_state.return_value = {"state": "asleep"}
+
+    vehicle.stream_vehicle._set_connected(True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+
+
+async def test_streaming_fallback_on_null_config(
+    hass: HomeAssistant,
+    mock_fleet_telemetry_config: AsyncMock,
+    mock_tessie_stream_start: MagicMock,
+) -> None:
+    """Test fallback to polling when fleet_telemetry_config has config: null."""
+    mock_fleet_telemetry_config.return_value = {"synced": True, "config": None}
+
+    entry = await setup_platform(hass, [Platform.LOCK])
+
+    mock_tessie_stream_start.assert_not_called()
+    assert entry.runtime_data.stream is None
     assert hass.states.get("lock.test_lock").state == LockState.LOCKED
 
 

@@ -131,9 +131,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: TessieConfigEntry) -> No
             if (
                 isinstance(telemetry_config, dict)
                 and telemetry_config.get("synced")
-                and isinstance(
-                    fields := telemetry_config.get("config", {}).get("fields"), dict
-                )
+                and isinstance(config := telemetry_config.get("config"), dict)
+                and isinstance(fields := config.get("fields"), dict)
                 and fields
             ):
                 streamed_fields = frozenset(fields)

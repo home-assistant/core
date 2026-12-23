@@ -255,13 +255,16 @@ class TessieStreamEntity(Entity):
         """Rehydrate from /state unless a fresher update arrived; return True when done."""
         if self._last_update_at >= connected_at:
             return True
+        if self.data_key not in data:
+            return True
+        snapshot_ts = self._snapshot_timestamp_ms(data)
         last_ts = max(self._last_stream_ts_ms, self._last_command_ts_ms)
-        if last_ts > 0:
-            snapshot_ts = self._snapshot_timestamp_ms(data)
-            if snapshot_ts is not None and snapshot_ts <= last_ts:
-                return False
+        if last_ts > 0 and snapshot_ts is not None and snapshot_ts <= last_ts:
+            return False
         self._initial_data = data
         self._apply_snapshot(data)
+        if snapshot_ts is not None:
+            self._last_stream_ts_ms = max(self._last_stream_ts_ms, snapshot_ts)
         self.async_write_ha_state()
         return True
 
