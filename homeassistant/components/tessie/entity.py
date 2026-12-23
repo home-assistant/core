@@ -143,6 +143,7 @@ class TessieStreamEntity(Entity):
     _disconnect_unsub: CALLBACK_TYPE | None = None
     _last_update_at: float = 0.0
     _last_stream_ts_ms: float = 0.0
+    _last_snapshot_ts_ms: float = 0.0
     _last_command_ts_ms: float = 0.0
 
     def __init__(
@@ -215,10 +216,11 @@ class TessieStreamEntity(Entity):
         @callback
         def _wrapped(value: Any) -> None:
             frame_ts = self._frame_timestamp_ms()
+            last_vehicle_ts = max(self._last_stream_ts_ms, self._last_snapshot_ts_ms)
             if (
                 frame_ts is not None
-                and self._last_stream_ts_ms > 0
-                and frame_ts < self._last_stream_ts_ms
+                and last_vehicle_ts > 0
+                and frame_ts < last_vehicle_ts
             ):
                 return
             self._last_update_at = time.monotonic()
@@ -240,19 +242,22 @@ class TessieStreamEntity(Entity):
         if self._last_update_at >= connected_at:
             return True
         if self.data_key not in data:
-            if not self._attr_available:
-                self._attr_available = True
-                self.async_write_ha_state()
-            return True
+            return False
         snapshot_ts = self._snapshot_timestamp_ms(data)
-        last_ts = max(self._last_stream_ts_ms, self._last_command_ts_ms)
-        if last_ts > 0 and snapshot_ts is not None and snapshot_ts <= last_ts:
+        last_live_ts = max(self._last_stream_ts_ms, self._last_command_ts_ms)
+        if snapshot_ts is not None and (
+            (last_live_ts > 0 and snapshot_ts <= last_live_ts)
+            or (
+                self._last_snapshot_ts_ms > 0
+                and snapshot_ts < self._last_snapshot_ts_ms
+            )
+        ):
             return False
         self._initial_data = data
         self._apply_snapshot(data)
         self._attr_available = True
         if snapshot_ts is not None:
-            self._last_stream_ts_ms = max(self._last_stream_ts_ms, snapshot_ts)
+            self._last_snapshot_ts_ms = max(self._last_snapshot_ts_ms, snapshot_ts)
         self.async_write_ha_state()
         return True
 
