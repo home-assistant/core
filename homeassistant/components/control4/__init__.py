@@ -8,6 +8,7 @@ from aiohttp import client_exceptions
 from pyControl4.account import C4Account
 from pyControl4.director import C4Director
 from pyControl4.error_handling import BadCredentials
+from pyControl4.scene import ADVANCED_LIGHTING_PROXY
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
@@ -31,11 +32,20 @@ from .const import (
     DOMAIN,
     ROOM_VARIABLES,
 )
-from .coordinator import Control4DataUpdateCoordinator
+from .coordinator import (
+    Control4DataUpdateCoordinator,
+    Control4SceneDataUpdateCoordinator,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = [Platform.CLIMATE, Platform.COVER, Platform.LIGHT, Platform.MEDIA_PLAYER]
+PLATFORMS = [
+    Platform.CLIMATE,
+    Platform.COVER,
+    Platform.LIGHT,
+    Platform.MEDIA_PLAYER,
+    Platform.SWITCH,
+]
 
 
 @dataclass
@@ -54,6 +64,8 @@ class Control4RuntimeData:
     dimmer_coordinator: Control4DataUpdateCoordinator
     non_dimmer_coordinator: Control4DataUpdateCoordinator
     room_coordinator: Control4DataUpdateCoordinator
+    advanced_lighting_agent_id: int | None
+    scene_coordinator: Control4SceneDataUpdateCoordinator | None
 
 
 type Control4ConfigEntry = ConfigEntry[Control4RuntimeData]
@@ -163,6 +175,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: Control4ConfigEntry) -> 
         hass, entry, "room", ROOM_VARIABLES
     )
 
+    # Lighting scenes are owned by the Advanced Lighting agent, whose item id
+    # differs between systems. Not every system has one.
+    advanced_lighting_agent_id = next(
+        (
+            item["id"]
+            for item in director_all_items
+            if item.get("proxy") == ADVANCED_LIGHTING_PROXY
+        ),
+        None,
+    )
+    scene_coordinator = (
+        Control4SceneDataUpdateCoordinator(hass, entry, advanced_lighting_agent_id)
+        if advanced_lighting_agent_id is not None
+        else None
+    )
+
     entry.runtime_data = Control4RuntimeData(
         account=account,
         controller_unique_id=controller_unique_id,
@@ -176,6 +204,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: Control4ConfigEntry) -> 
         dimmer_coordinator=dimmer_coordinator,
         non_dimmer_coordinator=non_dimmer_coordinator,
         room_coordinator=room_coordinator,
+        advanced_lighting_agent_id=advanced_lighting_agent_id,
+        scene_coordinator=scene_coordinator,
     )
 
     for coordinator in (
@@ -186,6 +216,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: Control4ConfigEntry) -> 
         room_coordinator,
     ):
         await coordinator.async_config_entry_first_refresh()
+
+    if scene_coordinator is not None:
+        await scene_coordinator.async_config_entry_first_refresh()
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 

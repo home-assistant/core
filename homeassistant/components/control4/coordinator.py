@@ -9,7 +9,10 @@ from pyControl4.error_handling import C4Exception
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .director_utils import update_variables_for_config_entry
+from .director_utils import (
+    get_scenes_for_config_entry,
+    update_variables_for_config_entry,
+)
 
 if TYPE_CHECKING:
     from . import Control4ConfigEntry
@@ -47,6 +50,45 @@ class Control4DataUpdateCoordinator(DataUpdateCoordinator[dict[int, dict[str, An
         try:
             return await update_variables_for_config_entry(
                 self.hass, self.config_entry, self._variable_names
+            )
+        except C4Exception as err:
+            raise UpdateFailed(f"Error communicating with API: {err}") from err
+
+
+class Control4SceneDataUpdateCoordinator(
+    DataUpdateCoordinator[dict[int, dict[str, Any]]]
+):
+    """Poll Advanced Lighting scenes from the Control4 director.
+
+    Scenes are not Director items, so they are fetched from the Advanced
+    Lighting agent rather than through item variables. One request returns
+    every scene, keyed here by its `scene_id`.
+    """
+
+    config_entry: Control4ConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: Control4ConfigEntry,
+        agent_id: int,
+    ) -> None:
+        """Initialize the coordinator."""
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=config_entry,
+            name="scene",
+            update_interval=SCAN_INTERVAL,
+        )
+        self._agent_id = agent_id
+
+    @override
+    async def _async_update_data(self) -> dict[int, dict[str, Any]]:
+        """Fetch scenes from the Control4 director."""
+        try:
+            return await get_scenes_for_config_entry(
+                self.hass, self.config_entry, self._agent_id
             )
         except C4Exception as err:
             raise UpdateFailed(f"Error communicating with API: {err}") from err
