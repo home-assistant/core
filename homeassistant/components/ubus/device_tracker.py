@@ -23,6 +23,7 @@ from homeassistant.core import (
     Event,
     HomeAssistant,
     callback,
+    split_entity_id,
 )
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import (
@@ -174,6 +175,20 @@ async def async_setup_entry(
             del data.owners[mac]
 
     @callback
+    def _async_tracker_removed(
+        event: Event[er.EventEntityRegistryUpdatedData],
+    ) -> None:
+        """Take over a client once a removed entry's tracker left the registry."""
+        _async_update_devices()
+
+    @callback
+    def _is_tracker_removed(event_data: er.EventEntityRegistryUpdatedData) -> bool:
+        return (
+            event_data["action"] == "remove"
+            and split_entity_id(event_data["entity_id"])[0] == DEVICE_TRACKER_DOMAIN
+        )
+
+    @callback
     def _is_own_device_removed(event_data: dr.EventDeviceRegistryUpdatedData) -> bool:
         return (
             event_data["action"] == "remove"
@@ -188,6 +203,13 @@ async def async_setup_entry(
             dr.EVENT_DEVICE_REGISTRY_UPDATED,
             _async_device_removed,
             event_filter=_is_own_device_removed,
+        )
+    )
+    config_entry.async_on_unload(
+        hass.bus.async_listen(
+            er.EVENT_ENTITY_REGISTRY_UPDATED,
+            _async_tracker_removed,
+            event_filter=_is_tracker_removed,
         )
     )
     _async_update_devices()

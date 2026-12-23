@@ -40,6 +40,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None
     entry.async_on_unload(_async_remove_coordinator)
     entry.async_on_unload(coordinator.async_add_listener(_async_clients_updated))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # Other entries may own trackers of clients only this entry sees.
+    async_dispatcher_send(hass, SIGNAL_CLIENTS_UPDATED)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None:

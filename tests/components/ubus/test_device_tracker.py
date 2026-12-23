@@ -566,6 +566,10 @@ async def test_client_first_seen_by_other_entry(
     } == {MAC_PHONE, MAC_LAPTOP}
 
 
+@pytest.mark.parametrize(
+    "owner_first",
+    [pytest.param(True, id="owner_first"), pytest.param(False, id="owner_last")],
+)
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_owner_tracks_client_seen_by_other_entry_after_restart(
     hass: HomeAssistant,
@@ -574,6 +578,7 @@ async def test_owner_tracks_client_seen_by_other_entry_after_restart(
     mock_config_entry: MockConfigEntry,
     mock_ap_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
+    owner_first: bool,
 ) -> None:
     """Test the owner creates its tracker for a client only another entry sees."""
     await _async_setup_entries(hass, mock_config_entry)
@@ -590,9 +595,12 @@ async def test_owner_tracks_client_seen_by_other_entry_after_restart(
     mock_ap_client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(
         MAC_PHONE
     )
-    await _async_setup_entries(hass, mock_ap_entry)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    mock_ap_entry.add_to_hass(hass)
+    # No poll in between: the entry set up last must not wait for one.
+    entries = [mock_config_entry, mock_ap_entry]
+    for entry in entries if owner_first else reversed(entries):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
 
     assert hass.states.get(entity_id).state == STATE_HOME
     assert entity_registry.async_get(entity_id).config_entry_id == (
@@ -638,7 +646,6 @@ async def test_unload_and_remove_owner(
 
     assert await hass.config_entries.async_remove(mock_config_entry.entry_id)
     await hass.async_block_till_done()
-    await _async_poll(hass, freezer)
     entries = er.async_entries_for_config_entry(entity_registry, mock_ap_entry.entry_id)
     assert [entry.entity_id for entry in entries] == [entity_id]
     assert hass.states.get(entity_id).state == STATE_HOME
