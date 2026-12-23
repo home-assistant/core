@@ -5,8 +5,9 @@ from unittest.mock import MagicMock, patch
 from matter_server.client.models.node import MatterNode
 from matter_server.common.models import EventType
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_mock_service
 
+from homeassistant.components import automation
 from homeassistant.components.matter.adapter import get_suggested_area
 from homeassistant.components.matter.const import DOMAIN, ID_TYPE_DEVICE_ID
 from homeassistant.components.matter.helpers import get_child_device_id, get_device_id
@@ -16,12 +17,13 @@ from homeassistant.components.matter.semantic_tags import (
     POSITION_RIGHT,
     POSITION_TOP,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
     entity_registry as er,
 )
+from homeassistant.setup import async_setup_component
 
 from .common import (
     EVE_ENERGY_LIGHT_PART_ATTRIBUTES,
@@ -31,6 +33,7 @@ from .common import (
     create_node_from_fixture,
     load_and_parse_node_fixture,
     set_node_attribute,
+    set_node_attribute_and_notify,
 )
 
 
@@ -1100,6 +1103,79 @@ async def test_existing_endpoint_entities_move_to_child_devices(
     assert child_lock_entry is not None
     assert child_lock_entry.disabled_by is er.RegistryEntryDisabler.USER
     assert child_lock_entry.device_id == parent.id
+
+
+async def test_device_automation_follows_entity_to_child_device(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a device automation set up on the node device keeps working.
+
+    The entity it uses moves to a child device, but device triggers and
+    actions run on the entity's registry ID.
+    """
+    node = create_node_from_fixture("eve_energy_20ecn4101")
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data={"url": "http://mock-matter-server-url"}
+    )
+    config_entry.add_to_hass(hass)
+    parent = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        identifiers={identifier_for(matter_client, node, 0)},
+    )
+    switch_entry = entity_registry.async_get_or_create(
+        "switch",
+        DOMAIN,
+        "00000000000004D2-00000000000000C7-MatterNodeDevice-1-MatterPlug-6-0",
+        config_entry=config_entry,
+        device_id=parent.id,
+        suggested_object_id="eve_energy_20ecn4101_switch_1",
+    )
+    matter_client.get_nodes.return_value = [node]
+    matter_client.get_node.return_value = node
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    switch_entry = entity_registry.async_get(switch_entry.entity_id)
+    assert switch_entry is not None
+    assert switch_entry.device_id != parent.id
+
+    calls: list[ServiceCall] = async_mock_service(hass, "test", "automation")
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: {
+                "triggers": {
+                    "platform": "device",
+                    "domain": "switch",
+                    "device_id": parent.id,
+                    "entity_id": switch_entry.id,
+                    "type": "turned_on",
+                },
+                "actions": [
+                    {"action": "test.automation"},
+                    {
+                        "domain": "switch",
+                        "device_id": parent.id,
+                        "entity_id": switch_entry.id,
+                        "type": "turn_off",
+                    },
+                ],
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    await set_node_attribute_and_notify(
+        hass, matter_client, node, endpoint=1, cluster_id=6, attribute_id=0, value=True
+    )
+    await hass.async_block_till_done()
+
+    assert len(calls) == 1
+    assert matter_client.send_device_command.call_count == 1
+    assert matter_client.send_device_command.call_args.kwargs["endpoint_id"] == 1
 
 
 TAPO_STRIP_SWITCH_1 = "switch.smart_wi_fi_power_strip_channel_1"
