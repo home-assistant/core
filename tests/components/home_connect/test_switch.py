@@ -39,10 +39,10 @@ from homeassistant.components.home_connect.const import (
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_RESTORED,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -55,6 +55,77 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 def platforms() -> list[Platform]:
     """Fixture to specify platforms to test."""
     return [Platform.SWITCH]
+
+
+@pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
+@pytest.mark.parametrize(
+    ("entity_key", "event_key", "updates"),
+    [
+        pytest.param(
+            EventKey(SettingKey.BSH_COMMON_CHILD_LOCK.value),
+            EventKey(SettingKey.BSH_COMMON_CHILD_LOCK.value),
+            ((True, STATE_ON), (False, STATE_OFF)),
+            id="setting",
+        )
+    ],
+)
+async def test_entity_is_created_when_data_first_arrives(
+    hass: HomeAssistant,
+    client: MagicMock,
+    appliance: HomeAppliance,
+    entity_registry: er.EntityRegistry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    entity_key: EventKey,
+    event_key: EventKey,
+    updates: tuple[tuple[bool, str], ...],
+) -> None:
+    """Test entity creation when its setting is missing during setup."""
+    original_get_settings = client.get_settings
+    settings_response: ArrayOfSettings = await original_get_settings(appliance.ha_id)
+    client.get_settings = AsyncMock(
+        return_value=ArrayOfSettings(
+            [
+                setting
+                for setting in settings_response.settings
+                if setting.key.value != entity_key.value
+            ]
+        )
+    )
+    assert await integration_setup(client)
+
+    unique_id = f"{appliance.ha_id}-{entity_key.value}"
+    assert (
+        entity_registry.async_get_entity_id(Platform.SWITCH, DOMAIN, unique_id) is None
+    )
+
+    for event_value, expected_state in updates:
+        await client.add_events(
+            [
+                EventMessage(
+                    appliance.ha_id,
+                    EventType.NOTIFY,
+                    ArrayOfEvents(
+                        [
+                            Event(
+                                event_key,
+                                event_key.value,
+                                0,
+                                level="",
+                                handling="",
+                                value=event_value,
+                            )
+                        ]
+                    ),
+                )
+            ]
+        )
+        await hass.async_block_till_done()
+
+        entity_id = entity_registry.async_get_entity_id(
+            Platform.SWITCH, DOMAIN, unique_id
+        )
+        assert entity_id
+        assert hass.states.is_state(entity_id, expected_state)
 
 
 @pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
@@ -933,4 +1004,4 @@ async def test_restore_option_entity(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_UNAVAILABLE
-    assert not state.attributes.get(ATTR_RESTORED)
+    assert not state.attributes.get(EntityStateAttribute.RESTORED)

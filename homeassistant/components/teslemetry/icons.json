@@ -174,6 +174,12 @@
       "honk": {
         "default": "mdi:bullhorn"
       },
+      "start_battery_preconditioning": {
+        "default": "mdi:fire"
+      },
+      "stop_battery_preconditioning": {
+        "default": "mdi:fire-off"
+      },
       "wake": {
         "default": "mdi:sleep-off"
       }
@@ -187,6 +193,16 @@
               "dog": "mdi:dog",
               "keep": "mdi:fan",
               "off": "mdi:power"
+            }
+          }
+        }
+      },
+      "passenger_temp": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "split": "mdi:link-variant-off",
+              "sync": "mdi:link-variant"
             }
           }
         }
@@ -312,6 +328,9 @@
       }
     },
     "sensor": {
+      "ac_charging_energy_in": {
+        "default": "mdi:ev-station"
+      },
       "battery_energy_exported": {
         "default": "mdi:battery-arrow-down"
       },
@@ -746,7 +765,7 @@
       "total_home_usage": {
         "default": "mdi:home-lightning-bolt"
       },
-      "total_solar_production": {
+      "total_solar_generation": {
         "default": "mdi:solar-power-variant"
       },
       "tpms_hard_warnings": {
@@ -800,9 +819,9 @@
         "default": "mdi:snowflake-melt"
       },
       "components_disallow_charge_from_grid_with_solar_installed": {
+        "default": "mdi:solar-power",
         "state": {
-          "false": "mdi:transmission-tower",
-          "true": "mdi:solar-power"
+          "on": "mdi:transmission-tower"
         }
       },
       "guest_mode_enabled": {

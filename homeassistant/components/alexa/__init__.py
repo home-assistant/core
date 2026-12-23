@@ -1,5 +1,6 @@
 """Support for Alexa skill service end point."""
 
+import logging
 from typing import Any
 
 import probatio
@@ -31,10 +32,13 @@ from .const import (
     CONF_UID,
     DOMAIN,
 )
+from .entities import DisplayCategory
 
 CONF_FLASH_BRIEFINGS = "flash_briefings"
 CONF_SMART_HOME = "smart_home"
 DEFAULT_LOCALE = "en-US"
+
+_LOGGER = logging.getLogger(__name__)
 
 # Alexa Smart Home API send events gateway endpoints
 # https://developer.amazon.com/en-US/docs/alexa/smarthome/send-events.html#endpoints
@@ -45,10 +49,30 @@ VALID_ENDPOINTS = [
 ]
 
 
+def _split_comma_separated_display_categories(value: Any) -> Any:
+    """Split a deprecated comma-separated display categories string."""
+    if not isinstance(value, str) or "," not in value:
+        return value
+    _LOGGER.warning(
+        "Configuring Alexa display_categories as a comma-separated string (%s) is "
+        "deprecated and will stop working in Home Assistant 2027.7, "
+        "use a list instead",
+        value,
+    )
+    return [category.strip() for category in value.split(",")]
+
+
+DISPLAY_CATEGORIES_SCHEMA = probatio.All(
+    _split_comma_separated_display_categories,
+    probatio.EnsureList(),
+    [probatio.All(probatio.Strip, probatio.Coerce(DisplayCategory))],
+    probatio.Length(min=1),
+)
+
 ALEXA_ENTITY_SCHEMA = probatio.Schema(
     {
         probatio.Optional(CONF_DESCRIPTION): cv.string,
-        probatio.Optional(CONF_DISPLAY_CATEGORIES): cv.string,
+        probatio.Optional(CONF_DISPLAY_CATEGORIES): DISPLAY_CATEGORIES_SCHEMA,
         probatio.Optional(CONF_EXPOSE_POWER_CONTROLLER): cv.boolean,
         probatio.Optional(CONF_NAME): cv.string,
     }
@@ -98,6 +122,7 @@ CONFIG_SCHEMA = probatio.Schema(
 __all__ = [
     "CONF_DISPLAY_CATEGORIES",
     "CONF_EXPOSE_POWER_CONTROLLER",
+    "DISPLAY_CATEGORIES_SCHEMA",
     "DOMAIN",
 ]
 

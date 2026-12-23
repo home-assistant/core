@@ -8,17 +8,11 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.myuplink.const import DOMAIN
 from homeassistant.components.sensor import (
-    ATTR_STATE_CLASS,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
     SensorStateClass,
 )
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
-    ATTR_UNIT_OF_MEASUREMENT,
-    Platform,
-    UnitOfTemperature,
-)
+from homeassistant.const import EntityStateAttribute, Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -68,15 +62,29 @@ async def test_sensor_smo20_extra_parameters(
 
     outdoor = hass.states.get(outdoor_id)
     assert outdoor.state == "9.7"
-    assert outdoor.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.TEMPERATURE
-    assert outdoor.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
-    assert outdoor.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert (
+        outdoor.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.TEMPERATURE
+    )
+    assert (
+        outdoor.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )
+    assert (
+        outdoor.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
     degree_minutes = hass.states.get(degree_minutes_id)
     assert degree_minutes.state == "-120"
-    assert degree_minutes.attributes[ATTR_UNIT_OF_MEASUREMENT] == "DM"
-    assert degree_minutes.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert degree_minutes.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "DM"
+    assert (
+        degree_minutes.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
     degree_minutes_entry = entity_registry.async_get(degree_minutes_id)
     assert degree_minutes_entry.options["sensor"]["suggested_display_precision"] == 0
     assert degree_minutes_entry.translation_key == "degree_minutes"
-    assert degree_minutes.attributes[ATTR_FRIENDLY_NAME].endswith("Degree minutes")
+    assert degree_minutes.attributes[EntityStateAttribute.FRIENDLY_NAME].endswith(
+        "Degree minutes"
+    )
