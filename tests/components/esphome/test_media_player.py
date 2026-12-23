@@ -18,7 +18,7 @@ import pytest
 from pytest_homeassistant.common import mock_platform
 from pytest_homeassistant.typing import WebSocketGenerator
 
-from homeassistant.components import media_source
+from homeassistant.components import media_source, tts
 from homeassistant.components.media_player import (
     DOMAIN as MEDIA_PLAYER_DOMAIN,
     STATE_PLAYING,
@@ -934,6 +934,14 @@ async def test_media_player_proxy(
                 None,
             ),
             ("media-source://tts/-stream-/test-token.mp3", True, announce_format, 6),
+            (
+                tts.async_create_audio_stream(
+                    hass, {"preferred_gain": 0}
+                ).media_source_id,
+                True,
+                announce_format,
+                None,
+            ),
         ):
             mock_async_create_proxy_url.reset_mock()
             with patch(

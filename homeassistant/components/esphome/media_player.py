@@ -30,7 +30,7 @@ from homeassistant.components.media_player import (
     RepeatMode,
     async_process_play_media_url,
 )
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 
 from .const import DOMAIN
@@ -158,7 +158,7 @@ class EsphomeMediaPlayer(
         # Only speech gets the gain. Other announcement media keeps its level.
         gain_db = (
             SPEECH_GAIN_DB
-            if announcement is True and _needs_speech_gain(media_id)
+            if announcement is True and _needs_speech_gain(self.hass, media_id)
             else None
         )
         if media_source.is_media_source_id(media_id):
@@ -406,17 +406,22 @@ def _is_url(url: str) -> bool:
     return all([result.scheme, result.netloc])
 
 
-def _needs_speech_gain(media_id: str) -> bool:
+def _needs_speech_gain(hass: HomeAssistant, media_id: str) -> bool:
     """Return if the media is speech without a gain in its own options."""
     if not media_id.startswith(_TTS_MEDIA_SOURCE_PREFIX):
         return False
     parsed = tts.parse_media_source_id(media_id.removeprefix(_TTS_MEDIA_SOURCE_PREFIX))
+    options: dict | None
     if "stream" in parsed:
-        return True
+        stream = tts.async_get_stream(
+            hass,
+            parsed["stream"],  # type: ignore[typeddict-item]
+        )
+        options = stream.options if stream else None
+    else:
+        options = parsed["options"]["options"]
     # Text-to-speech applies a gain from the options itself
-    return tts.TextToSpeechCommonOption.PREFERRED_GAIN not in (
-        parsed["options"]["options"] or {}
-    )
+    return tts.TextToSpeechCommonOption.PREFERRED_GAIN not in (options or {})
 
 
 async_setup_entry = partial(
