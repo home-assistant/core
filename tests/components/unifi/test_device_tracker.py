@@ -866,7 +866,9 @@ async def test_replayed_future_sighting_after_expiry(
 async def test_future_client_sighting_after_reconnect(
     hass: HomeAssistant,
     refresh: str,
+    aioclient_mock: AiohttpClientMocker,
     freezer: FrozenDateTimeFactory,
+    mock_websocket_state: WebsocketStateManager,
     mock_websocket_message: WebsocketMessageMock,
     config_entry_factory: ConfigEntryFactoryType,
     client_payload: list[dict[str, Any]],
@@ -897,7 +899,14 @@ async def test_future_client_sighting_after_reconnect(
     await hass.async_block_till_done()
     assert hass.states.get("device_tracker.ws_client_1").state == STATE_HOME
 
-    if refresh != "none":
+    if refresh == "none":
+        client_payload.clear()
+        aioclient_mock.clear_requests()
+        await mock_websocket_state.disconnect()
+        assert hass.states.get("device_tracker.ws_client_1").state == STATE_UNAVAILABLE
+        await mock_websocket_state.reconnect()
+        assert hass.states.get("device_tracker.ws_client_1").state == STATE_HOME
+    else:
         mock_websocket_message(
             message=MessageKey.CLIENT,
             data=client | {"_last_seen_by_ugw": dt_util.utcnow().timestamp()},

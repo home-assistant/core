@@ -219,6 +219,7 @@ class UnifiScannerEntity[HandlerT: APIHandler, ApiItemT: ApiItem](
 
     _event_is_on: set[EventKey]
     _ignore_events: bool
+    _connected_by_event = False
     _is_connected: bool
     _latest_raw_sighting: datetime | None = None
     _latest_sighting: datetime | None = None
@@ -316,6 +317,11 @@ class UnifiScannerEntity[HandlerT: APIHandler, ApiItemT: ApiItem](
         if event is ItemEvent.CHANGED:
             # Prioritize normal data updates over events
             self._ignore_events = True
+            self._connected_by_event = False
+
+        elif event is ItemEvent.ADDED and self._connected_by_event:
+            # Hub reachability changes are not client sightings or disconnects.
+            return
 
         elif event is ItemEvent.ADDED and not self.available:
             # From unifi.entity.async_signal_reachable_callback
@@ -337,7 +343,8 @@ class UnifiScannerEntity[HandlerT: APIHandler, ApiItemT: ApiItem](
 
         hub = self.hub
         now = dt_util.utcnow()
-        if event.key in self._event_is_on:
+        self._connected_by_event = event.key in self._event_is_on
+        if self._connected_by_event:
             hub.remove_heartbeat(self.unique_id)
             self._latest_sighting = now
             self._is_connected = True
