@@ -123,7 +123,7 @@ def handle_native_audio_channel(
     @callback
     def disconnect() -> None:
         if channel.owns(connection, channel_id):
-            channel.disconnect()
+            channel.disconnect(remove_subscription=False)
 
     connection.subscriptions[msg["id"]] = disconnect
     connection.send_result(msg["id"])

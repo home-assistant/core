@@ -5,6 +5,7 @@ from collections.abc import Generator
 from copy import deepcopy
 from datetime import timedelta
 import math
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
@@ -20,6 +21,7 @@ from homeassistant.components.media_player import (
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
     SearchMedia,
+    SearchMediaQuery,
 )
 from homeassistant.components.mobile_app.const import (
     DATA_CONFIG_ENTRIES,
@@ -30,8 +32,11 @@ from homeassistant.components.mobile_app.native_audio import (
     STATE_SCHEMA,
     NativeAudioChannel,
 )
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
+from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 
@@ -384,12 +389,21 @@ async def test_websocket_opt_in_and_socket_ownership(
     players = hass.states.async_all("media_player")
     assert len(players) == 1
     assert players[0].attributes["media_content_id"] == "entry-1"
+    assert players[0].attributes["media_content_type"] == "queue_item"
     entry = hass.data[DOMAIN][DATA_CONFIG_ENTRIES][webhook_id]
     assert players[0].attributes["friendly_name"] == entry.data["device_name"]
     assert not hass.services.has_service(DOMAIN, "native_audio_command")
     player = hass.data["media_player"].get_entity(players[0].entity_id)
+    assert not player.supported_features & MediaPlayerEntityFeature.BROWSE_MEDIA
+    assert not player.supported_features & MediaPlayerEntityFeature.SEARCH_MEDIA
+    assert await async_setup_component(hass, "media_source", {})
+    await hass.async_block_till_done()
     assert player.supported_features & MediaPlayerEntityFeature.BROWSE_MEDIA
     assert player.supported_features & MediaPlayerEntityFeature.SEARCH_MEDIA
+    assert (
+        hass.states.get(players[0].entity_id).attributes["supported_features"]
+        & MediaPlayerEntityFeature.SEARCH_MEDIA
+    )
 
     audio_item = BrowseMedia(
         media_class=MediaClass.TRACK,
@@ -543,6 +557,18 @@ async def test_websocket_opt_in_and_socket_ownership(
     )
     assert (await other_socket.receive_json())["error"]["code"] == "invalid_channel"
     assert channel.state["current_item"]["id"] == "entry-257"
+    await client.send_json(
+        {
+            "id": 7,
+            "type": "mobile_app/native_audio_state",
+            "webhook_id": webhook_id,
+            "channel_id": ready["channel_id"],
+            "state": {**paused_state, "session_id": None, "sequence": 4},
+        }
+    )
+    assert (await client.receive_json())["success"]
+    await hass.async_block_till_done()
+    assert hass.states.get(players[0].entity_id).state == STATE_UNAVAILABLE
     await client.close()
     await hass.async_block_till_done()
     assert hass.states.get(players[0].entity_id).state == "unavailable"
@@ -589,6 +615,18 @@ async def test_player_control_commands(
             "https://media.example/track.aac",
             "audio/aac",
             "track.aac",
+        ),
+        (
+            "application/vnd.apple.mpegurl",
+            "https://media.example/stream",
+            "application/vnd.apple.mpegurl",
+            "stream",
+        ),
+        (
+            "application/x-mpegurl",
+            "https://media.example/stream",
+            "application/x-mpegurl",
+            "stream",
         ),
     ],
 )
@@ -643,6 +681,7 @@ async def test_play_media_direct_url(
             {},
             "only supports audio media",
         ),
+        ("url", "", {}, "valid HTTP media URL"),
     ],
 )
 async def test_play_media_rejects_unsupported_inputs(
@@ -663,3 +702,109 @@ async def test_play_media_rejects_unsupported_inputs(
         await player.async_play_media(media_type, media_id, **kwargs)
 
     command.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("requested_classes", "expected_classes"),
+    [
+        (None, {MediaClass.MUSIC, MediaClass.TRACK}),
+        ([MediaClass.MUSIC, MediaClass.IMAGE], {MediaClass.MUSIC}),
+    ],
+)
+async def test_search_filters_audio_before_querying_source(
+    native_player: tuple[MediaPlayerEntity, NativeAudioChannel],
+    requested_classes: list[MediaClass] | None,
+    expected_classes: set[MediaClass],
+) -> None:
+    """The source receives audio classes before its result limit is applied."""
+    player, _ = native_player
+    query = SearchMediaQuery(
+        search_query="track", media_filter_classes=requested_classes
+    )
+    with patch(
+        "homeassistant.components.mobile_app.media_player.media_source.async_search_media",
+        new=AsyncMock(return_value=SearchMedia(result=[])),
+    ) as search:
+        await player.async_search_media(query)
+    forwarded = search.await_args.args[2]
+    assert expected_classes <= set(forwarded.media_filter_classes)
+    assert MediaClass.IMAGE not in forwarded.media_filter_classes
+
+
+async def test_search_non_audio_filter_does_not_query_source(
+    native_player: tuple[MediaPlayerEntity, NativeAudioChannel],
+) -> None:
+    """A non-audio class filter cannot be represented as an empty source filter."""
+    player, _ = native_player
+    query = SearchMediaQuery(
+        search_query="track", media_filter_classes=[MediaClass.IMAGE]
+    )
+    with patch(
+        "homeassistant.components.mobile_app.media_player.media_source.async_search_media",
+        new=AsyncMock(),
+    ) as search:
+        result = await player.async_search_media(query)
+    assert not result.result
+    search.assert_not_awaited()
+
+
+async def test_search_audio_after_local_media_limit(
+    hass: HomeAssistant,
+    native_player: tuple[MediaPlayerEntity, NativeAudioChannel],
+    tmp_path: Path,
+) -> None:
+    """Non-audio results cannot exhaust Local Media's result limit."""
+    images = [tmp_path / f"track_{index}.jpg" for index in range(101)]
+    audio = tmp_path / "track_audio.mp3"
+    for path in (*images, audio):
+        path.touch()
+    await async_process_ha_core_config(hass, {"media_dirs": {"local": str(tmp_path)}})
+    assert await async_setup_component(hass, "media_source", {})
+    player, _ = native_player
+    with patch.object(Path, "rglob", return_value=iter([*images, audio])):
+        result = await player.async_search_media(
+            SearchMediaQuery(
+                search_query="track", media_content_id="media-source://media_source"
+            )
+        )
+    assert [item.title for item in result.result] == ["track_audio.mp3"]
+
+
+async def test_channel_replacement_removes_old_subscription(
+    hass: HomeAssistant,
+) -> None:
+    """Replacing or unloading a channel removes its WebSocket subscription."""
+    channel = NativeAudioChannel(hass)
+    connection = MagicMock()
+    connection.subscriptions = {1: lambda: None}
+    channel.connect(connection, 1, "first")
+    connection.subscriptions[2] = lambda: None
+    channel.connect(connection, 2, "second")
+    assert 1 not in connection.subscriptions
+    channel.disconnect()
+    assert 2 not in connection.subscriptions
+
+
+async def test_reauthorizing_on_socket_removes_old_subscription(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    create_registrations: tuple[dict[str, Any], dict[str, Any]],
+) -> None:
+    """Old subscription IDs cannot affect a newly authorized channel."""
+    webhook_id = create_registrations[0]["webhook_id"]
+    client = await hass_ws_client(hass)
+    request = {
+        "type": "mobile_app/native_audio_channel",
+        "version": 1,
+        "webhook_id": webhook_id,
+        "session_id": "native-session",
+    }
+    for message_id in (1, 2):
+        await client.send_json({"id": message_id, **request})
+        assert (await client.receive_json())["success"]
+        assert (await client.receive_json())["event"]["type"] == "ready"
+    await client.send_json({"id": 3, "type": "unsubscribe_events", "subscription": 1})
+    assert (await client.receive_json())["error"]["code"] == "not_found"
+    await client.send_json({"id": 4, "type": "unsubscribe_events", "subscription": 2})
+    assert (await client.receive_json())["success"]
+    await client.close()

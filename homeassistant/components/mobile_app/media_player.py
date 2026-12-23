@@ -1,5 +1,6 @@
 """Control an explicitly authorized Companion native audio player."""
 
+from dataclasses import replace
 import mimetypes
 from typing import Any, override
 from urllib.parse import unquote, urlsplit
@@ -18,10 +19,11 @@ from homeassistant.components.media_player import (
     SearchMediaQuery,
     async_process_play_media_url,
 )
-from homeassistant.const import ATTR_DEVICE_ID
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import ATTR_DEVICE_ID, EVENT_COMPONENT_LOADED
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.setup import EventComponentLoaded
 
 from .config_entry import MobileAppConfigEntry
 from .helpers import device_info
@@ -38,6 +40,7 @@ _AUDIO_MEDIA_CLASSES = {
     MediaClass.PODCAST,
     MediaClass.TRACK,
 }
+_HLS_MIME_TYPES = {"application/vnd.apple.mpegurl", "application/x-mpegurl"}
 
 
 async def async_setup_entry(
@@ -75,8 +78,6 @@ class MobileAppMediaPlayer(MediaPlayerEntity):
         | MediaPlayerEntityFeature.SEEK
         | MediaPlayerEntityFeature.VOLUME_SET
         | MediaPlayerEntityFeature.PLAY_MEDIA
-        | MediaPlayerEntityFeature.BROWSE_MEDIA
-        | MediaPlayerEntityFeature.SEARCH_MEDIA
     )
 
     def __init__(
@@ -90,12 +91,32 @@ class MobileAppMediaPlayer(MediaPlayerEntity):
     @override
     async def async_added_to_hass(self) -> None:
         self.async_on_remove(self._channel.listen(self._update))
+        self.async_on_remove(
+            self.hass.bus.async_listen(EVENT_COMPONENT_LOADED, self._component_loaded)
+        )
         self._update()
+
+    @property
+    @override
+    def supported_features(self) -> MediaPlayerEntityFeature:
+        """Only advertise media source features while the integration is loaded."""
+        features = super().supported_features
+        if media_source.DOMAIN in self.hass.config.top_level_components:
+            features |= (
+                MediaPlayerEntityFeature.BROWSE_MEDIA
+                | MediaPlayerEntityFeature.SEARCH_MEDIA
+            )
+        return features
+
+    @callback
+    def _component_loaded(self, event: Event[EventComponentLoaded]) -> None:
+        if event.data["component"] == media_source.DOMAIN:
+            self.async_write_ha_state()
 
     @callback
     def _update(self) -> None:
         state = self._channel.state
-        self._attr_available = state is not None
+        self._attr_available = state is not None and state["session_id"] is not None
         if state is not None:
             self._attr_state = {
                 "playing": MediaPlayerState.PLAYING,
@@ -104,7 +125,7 @@ class MobileAppMediaPlayer(MediaPlayerEntity):
             }.get(state["state"], MediaPlayerState.IDLE)
             item = state.get("current_item", {})
             self._attr_media_content_id = item.get("id")
-            self._attr_media_content_type = MediaType.MUSIC
+            self._attr_media_content_type = "queue_item" if item else None
             self._attr_media_title = item.get("title")
             self._attr_media_artist = item.get("artist")
             self._attr_media_album_name = item.get("album")
@@ -165,8 +186,15 @@ class MobileAppMediaPlayer(MediaPlayerEntity):
     @override
     async def async_search_media(self, query: SearchMediaQuery) -> SearchMedia:
         """Search Home Assistant media sources for audio."""
+        classes = _AUDIO_MEDIA_CLASSES
+        if query.media_filter_classes:
+            classes = classes.intersection(query.media_filter_classes)
+            if not classes:
+                return SearchMedia(result=[])
         result = await media_source.async_search_media(
-            self.hass, query.media_content_id, query
+            self.hass,
+            query.media_content_id,
+            replace(query, media_filter_classes=sorted(classes)),
         )
         return SearchMedia(
             version=result.version,
@@ -187,6 +215,8 @@ class MobileAppMediaPlayer(MediaPlayerEntity):
             raise ServiceValidationError(
                 "Native audio only supports replacing the current media"
             )
+        if not media_id:
+            raise ServiceValidationError("Native audio requires a valid HTTP media URL")
         if media_type == "queue_item":
             await self._channel.command("select", {"item_id": media_id})
             return
@@ -207,7 +237,10 @@ class MobileAppMediaPlayer(MediaPlayerEntity):
             if media_type_value not in (
                 MediaType.MUSIC,
                 MediaType.URL,
-            ) and not media_type_value.startswith("audio/"):
+            ) and not (
+                media_type_value.startswith("audio/")
+                or media_type_value in _HLS_MIME_TYPES
+            ):
                 raise ServiceValidationError("Native audio only supports audio media")
             media_url = async_process_play_media_url(
                 self.hass,
@@ -217,6 +250,7 @@ class MobileAppMediaPlayer(MediaPlayerEntity):
             mime_type = (
                 media_type_value
                 if media_type_value.startswith("audio/")
+                or media_type_value in _HLS_MIME_TYPES
                 else (mimetypes.guess_type(urlsplit(media_url).path)[0] or "audio/mpeg")
             )
 
@@ -238,14 +272,7 @@ class MobileAppMediaPlayer(MediaPlayerEntity):
             )
         ):
             raise ServiceValidationError("Native audio requires a valid HTTP media URL")
-        if not (
-            mime_type.startswith("audio/")
-            or mime_type
-            in (
-                "application/vnd.apple.mpegurl",
-                "application/x-mpegurl",
-            )
-        ):
+        if not (mime_type.startswith("audio/") or mime_type in _HLS_MIME_TYPES):
             raise ServiceValidationError("Native audio only supports audio media")
 
         title = unquote(parsed_url.path.rsplit("/", 1)[-1]) or title

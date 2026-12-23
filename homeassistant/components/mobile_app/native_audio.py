@@ -139,8 +139,14 @@ class NativeAudioChannel:
         return self.channel_id
 
     @callback
-    def disconnect(self) -> None:
+    def disconnect(self, *, remove_subscription: bool = True) -> None:
         """Fail unacknowledged commands instead of treating delivery as execution."""
+        if (
+            remove_subscription
+            and self.connection is not None
+            and self._subscription_id is not None
+        ):
+            self.connection.subscriptions.pop(self._subscription_id, None)
         self.connection = None
         self.channel_id = None
         self.session_id = None
