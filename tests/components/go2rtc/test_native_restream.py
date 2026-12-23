@@ -3,10 +3,16 @@
 import asyncio
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, call, patch
 from urllib.parse import urlsplit, urlunsplit
 
-from aiohttp import ClientSession, WSServerHandshakeError, encode_basic_auth, web
+from aiohttp import (
+    ClientConnectionError,
+    ClientSession,
+    WSServerHandshakeError,
+    encode_basic_auth,
+    web,
+)
 import pytest
 
 from homeassistant.components.go2rtc.native_restream import (
@@ -163,6 +169,46 @@ async def test_signal_order_and_lifetime(restream: RestreamHarness) -> None:
     assert not restream.registered
 
 
+async def test_reconnect_replaces_native_session(restream: RestreamHarness) -> None:
+    """Retire the old native session when go2rtc reconnects to the lease."""
+    lease, uri, auth = await restream.new_lease()
+    async with restream.client.ws_connect(uri, headers=auth) as ws:
+        await ws.send_json({"type": "webrtc/offer", "value": OFFER})
+        assert (await ws.receive_json())["type"] == "webrtc/answer"
+        await ws.receive_json()
+    await asyncio.sleep(0)
+    first_id = restream.offer.await_args.args[1]
+    restream.close_session.assert_not_called()
+
+    async with restream.client.ws_connect(uri, headers=auth) as ws:
+        await ws.send_json({"type": "webrtc/offer", "value": OFFER})
+        assert (await ws.receive_json())["type"] == "webrtc/answer"
+        await ws.receive_json()
+        second_id = restream.offer.await_args.args[1]
+        assert second_id != first_id
+        restream.close_session.assert_called_once_with(first_id)
+    await lease.close()
+    assert restream.close_session.call_args_list == [call(first_id), call(second_id)]
+
+
+async def test_failed_error_write_closes_native_session(
+    restream: RestreamHarness,
+) -> None:
+    """Do not retain a failed native session if sending its error fails."""
+    lease, uri, auth = await restream.new_lease()
+    async with restream.client.ws_connect(uri, headers=auth) as ws:
+        await ws.send_json({"type": "webrtc/offer", "value": OFFER})
+        assert (await ws.receive_json())["type"] == "webrtc/answer"
+        await ws.receive_json()
+        with patch.object(web.WebSocketResponse, "send_json", side_effect=OSError):
+            restream.offer.await_args.args[2]("error", "Camera signaling failed")
+            await ws.receive()
+    await asyncio.sleep(0)
+    restream.close_session.assert_called_once_with(restream.offer.await_args.args[1])
+    await lease.close()
+    restream.close_session.assert_called_once()
+
+
 async def test_signaling_tcp_disconnect_after_answer(restream: RestreamHarness) -> None:
     """Retain the native camera when go2rtc disconnects without a WS close."""
     lease, uri, auth = await restream.new_lease()
@@ -224,6 +270,24 @@ async def test_offer_failure_closes_partial_session(restream: RestreamHarness) -
     await lease.close()
     restream.close_session.assert_called_once_with(restream.offer.await_args.args[1])
     assert not restream.registered
+
+
+async def test_cancelled_websocket_close_cleans_listener(
+    restream: RestreamHarness,
+) -> None:
+    """Close the listener and unregister even if WebSocket close is cancelled."""
+    lease, uri, auth = await restream.new_lease()
+    with (
+        patch.object(
+            lease, "_ws", Mock(close=AsyncMock(side_effect=asyncio.CancelledError))
+        ),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await lease.close()
+
+    assert not restream.registered
+    with pytest.raises(ClientConnectionError):
+        await restream.client.ws_connect(uri, headers=auth)
 
 
 async def test_failed_registration_cleans_up(restream: RestreamHarness) -> None:

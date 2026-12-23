@@ -13,10 +13,8 @@ from homeassistant.components.camera import (
     WebRTCError,
     WebRTCSendMessage,
 )
+from homeassistant.components.go2rtc import async_create_ring_restream
 from homeassistant.components.go2rtc.native_restream import RestreamError
-from homeassistant.components.go2rtc.native_restream_adapter import (
-    async_create_ring_restream,
-)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -33,7 +31,7 @@ def ring_camera() -> Generator[Mock]:
     camera.async_handle_async_webrtc_offer = AsyncMock()
     camera.async_on_webrtc_candidate = AsyncMock()
     with patch(
-        "homeassistant.components.go2rtc.native_restream_adapter.get_camera_from_entity_id",
+        "homeassistant.components.go2rtc.get_camera_from_entity_id",
         return_value=camera,
     ):
         yield camera
@@ -43,7 +41,7 @@ def ring_camera() -> Generator[Mock]:
 def restream_factory() -> Generator[Mock]:
     """Mock the local RTSP lease and its startup."""
     with patch(
-        "homeassistant.components.go2rtc.native_restream_adapter.NativeWebRTCRestream",
+        "homeassistant.components.go2rtc.NativeWebRTCRestream",
         autospec=True,
     ) as factory:
         factory.return_value.start.return_value = factory.return_value

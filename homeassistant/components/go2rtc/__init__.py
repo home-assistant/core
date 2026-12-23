@@ -26,6 +26,7 @@ from webrtc_models import RTCIceCandidateInit
 
 from homeassistant.components.camera import (
     Camera,
+    CameraEntityFeature,
     CameraWebRTCProvider,
     WebRTCAnswer as HAWebRTCAnswer,
     WebRTCCandidate as HAWebRTCCandidate,
@@ -33,6 +34,7 @@ from homeassistant.components.camera import (
     WebRTCMessage,
     WebRTCSendMessage,
     async_register_webrtc_provider,
+    get_camera_from_entity_id,
     get_dynamic_camera_stream_settings,
 )
 from homeassistant.components.default_config import DOMAIN as DEFAULT_CONFIG_DOMAIN
@@ -67,9 +69,11 @@ from .const import (
     CONF_DEBUG_UI,
     DEBUG_UI_URL_MESSAGE,
     DOMAIN,
+    HA_MANAGED_RTSP_PORT,
     HA_MANAGED_URL,
     RECOMMENDED_VERSION,
 )
+from .native_restream import NativeWebRTCRestream, RestreamError, Signal
 from .server import Server
 from .util import get_camera_identifier, get_go2rtc_unix_socket_path
 
@@ -205,6 +209,61 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         hass, DOMAIN, context={"source": SOURCE_SYSTEM}, data={}
     )
     return True
+
+
+async def async_create_ring_restream(
+    hass: HomeAssistant, entity_id: str
+) -> NativeWebRTCRestream | None:
+    """Acquire one RTSP lease for a Ring camera's native live stream."""
+    config = hass.data.get(_DATA_GO2RTC)
+    if config is None or config.url != HA_MANAGED_URL:
+        return None
+
+    camera = get_camera_from_entity_id(hass, entity_id)
+    if (
+        camera.platform.platform_name != "ring"
+        or not camera.available
+        or not (camera.supported_features & CameraEntityFeature.STREAM)
+    ):
+        return None
+
+    async def offer(sdp: str, session_id: str, emit: Signal) -> None:
+        """Reuse the camera's existing native Ring WebRTC implementation."""
+
+        def send(message: WebRTCMessage) -> None:
+            match message:
+                case HAWebRTCAnswer():
+                    emit("answer", message.answer)
+                case HAWebRTCCandidate():
+                    emit("candidate", message.candidate.candidate)
+                case WebRTCError():
+                    emit("error", "Camera signaling failed")
+
+        try:
+            await camera.async_handle_async_webrtc_offer(sdp, session_id, send)
+        except HomeAssistantError as err:
+            raise RestreamError("Camera rejected the offer") from err
+
+    async def candidate(session_id: str, value: str, mline_index: int) -> None:
+        """Forward ICE using the media index from the bundled offer."""
+        try:
+            await camera.async_on_webrtc_candidate(
+                session_id, RTCIceCandidateInit(value, sdp_m_line_index=mline_index)
+            )
+        except HomeAssistantError as err:
+            raise RestreamError("Camera rejected the candidate") from err
+
+    try:
+        return await NativeWebRTCRestream(
+            api_session=config.session,
+            api_url=config.url,
+            rtsp_port=HA_MANAGED_RTSP_PORT,
+            offer=offer,
+            candidate=candidate,
+            close_session=camera.close_webrtc_session,
+        ).start()
+    except RestreamError as err:
+        raise HomeAssistantError(str(err)) from err
 
 
 async def _remove_go2rtc_entries(hass: HomeAssistant) -> None:

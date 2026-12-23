@@ -614,8 +614,7 @@ def native_restream_mocks() -> Generator[tuple[MagicMock, AsyncMock, MagicMock]]
             return_value=None,
         ),
         patch(
-            "homeassistant.components.go2rtc.native_restream_adapter."
-            "async_create_ring_restream",
+            "homeassistant.components.go2rtc.async_create_ring_restream",
             return_value=lease,
         ) as acquire,
         patch(
@@ -644,6 +643,92 @@ async def test_camera_native_restream_lifecycle(
         acquire.assert_awaited_once_with(hass, native_camera.entity_id)
         lease.close.assert_not_awaited()
         await _async_stop_all_streams(hass, native_camera)
+        lease.close.assert_awaited_once()
+
+
+@pytest.mark.parametrize("native_camera", [{}], indirect=True)
+async def test_camera_duplicate_native_start(
+    hass: HomeAssistant,
+    native_camera: Camera,
+    native_restream_mocks: tuple[MagicMock, AsyncMock, MagicMock],
+) -> None:
+    """Duplicate START commands share a single pending lease and FFmpeg process."""
+    lease, acquire, ffmpeg_mock = native_restream_mocks
+    acquiring = asyncio.Event()
+    release = asyncio.Event()
+
+    async def acquire_lease(*args: Any) -> MagicMock:
+        acquiring.set()
+        await release.wait()
+        return lease
+
+    acquire.side_effect = acquire_lease
+    with patch(
+        "homeassistant.components.homekit.type_cameras.pid_is_alive", return_value=True
+    ):
+        native_camera.set_selected_stream_configuration(MOCK_START_STREAM_TLV)
+        await acquiring.wait()
+        native_camera.set_selected_stream_configuration(MOCK_START_STREAM_TLV)
+        release.set()
+        await hass.async_block_till_done()
+        acquire.assert_awaited_once()
+        ffmpeg_mock.open.assert_awaited_once()
+        await _async_stop_all_streams(hass, native_camera)
+        lease.close.assert_awaited_once()
+
+
+@pytest.mark.parametrize("native_camera", [{}], indirect=True)
+async def test_camera_stop_during_native_registration(
+    hass: HomeAssistant,
+    native_camera: Camera,
+    native_restream_mocks: tuple[MagicMock, AsyncMock, MagicMock],
+) -> None:
+    """Stopping the accessory while a lease is acquired prevents FFmpeg startup."""
+    lease, acquire, ffmpeg_mock = native_restream_mocks
+    acquiring = asyncio.Event()
+    release = asyncio.Event()
+
+    async def acquire_lease(*args: Any) -> MagicMock:
+        acquiring.set()
+        await release.wait()
+        return lease
+
+    acquire.side_effect = acquire_lease
+    native_camera.set_selected_stream_configuration(MOCK_START_STREAM_TLV)
+    await acquiring.wait()
+    native_camera.async_stop()
+    release.set()
+    await hass.async_block_till_done()
+    lease.close.assert_awaited_once()
+    ffmpeg_mock.open.assert_not_awaited()
+
+
+@pytest.mark.parametrize("native_camera", [{}], indirect=True)
+async def test_camera_stop_during_native_ffmpeg_open(
+    hass: HomeAssistant,
+    native_camera: Camera,
+    native_restream_mocks: tuple[MagicMock, AsyncMock, MagicMock],
+) -> None:
+    """Stop a process created while accessory shutdown is pending."""
+    lease, _, ffmpeg_mock = native_restream_mocks
+    opening = asyncio.Event()
+    release = asyncio.Event()
+
+    async def open_ffmpeg(**kwargs: Any) -> bool:
+        opening.set()
+        await release.wait()
+        return True
+
+    ffmpeg_mock.open.side_effect = open_ffmpeg
+    with patch(
+        "homeassistant.components.homekit.type_cameras.pid_is_alive", return_value=True
+    ):
+        native_camera.set_selected_stream_configuration(MOCK_START_STREAM_TLV)
+        await opening.wait()
+        native_camera.async_stop()
+        release.set()
+        await hass.async_block_till_done()
+        ffmpeg_mock.close.assert_awaited_once()
         lease.close.assert_awaited_once()
 
 

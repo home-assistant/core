@@ -293,7 +293,7 @@ class NativeWebRTCRestream:
             request.headers.get("Authorization", "").encode(), self._auth.encode()
         ):
             raise web.HTTPUnauthorized
-        if self._closed or self._ws is not None or self._session_id is not None:
+        if self._closed or self._ws is not None:
             raise web.HTTPConflict
         ws = self._ws = web.WebSocketResponse(timeout=2, max_msg_size=1024 * 1024)
         try:
@@ -301,6 +301,7 @@ class NativeWebRTCRestream:
         except BaseException:
             self._ws = None
             raise
+        self._end_native_session()
         outgoing: asyncio.Queue[tuple[str, str]] = asyncio.Queue(_MAX_CANDIDATES)
         answered = asyncio.Event()
         failed = False
@@ -332,7 +333,7 @@ class NativeWebRTCRestream:
                 await ws.close()
             except ClientError, OSError:
                 # go2rtc closes its socket when ICE connects.
-                failed = not answered.is_set()
+                failed = failed or not answered.is_set()
                 await ws.close()
 
         sender = asyncio.create_task(send_until_closed())
