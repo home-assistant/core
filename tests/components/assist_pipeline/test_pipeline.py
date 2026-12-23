@@ -894,7 +894,7 @@ async def test_text_only_run_does_not_start_debug_recording_thread(
     """Test that text-only runs do not start debug recording."""
     hass.data[DATA_CONFIG][CONF_DEBUG_RECORDING] = {
         CONF_ENABLED: True,
-        CONF_DIR: str(tmp_path),
+        CONF_DIR: str(tmp_path / "recordings"),
     }
 
     events: list[assist_pipeline.PipelineEvent] = []
@@ -914,7 +914,7 @@ async def test_text_only_run_does_not_start_debug_recording_thread(
 
     await run.end()
 
-    assert not any(tmp_path.iterdir())
+    assert not (tmp_path / "recordings").exists()
 
 
 async def test_tts_audio_output(

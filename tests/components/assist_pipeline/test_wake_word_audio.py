@@ -8,6 +8,7 @@ from http import HTTPStatus
 import io
 import os
 from pathlib import Path
+from queue import Queue
 from unittest.mock import patch
 import wave
 
@@ -27,9 +28,9 @@ from homeassistant.components.assist_pipeline.const import (
     DOMAIN,
     MS_PER_CHUNK,
 )
-from homeassistant.components.assist_pipeline.debug_recording import (
-    DEFAULT_RECORDING_DIR,
-    KEY_DEBUG_RECORDING,
+from homeassistant.components.assist_pipeline.debug_recording import KEY_DEBUG_RECORDING
+from homeassistant.components.assist_pipeline.run import (
+    _pipeline_debug_recording_thread_proc,
 )
 from homeassistant.components.assist_pipeline.runtime import (
     KEY_ASSIST_PIPELINE,
@@ -493,7 +494,7 @@ async def test_debug_recording_switched_on_in_ui(
         assert PipelineEventType.STT_END in [event.type for event in events]
     await hass.async_block_till_done()
 
-    assert _read_recordings(tmp_path / DEFAULT_RECORDING_DIR) == [
+    assert _read_recordings(Path(hass.data[KEY_DEBUG_RECORDING].directory)) == [
         (recorded.name, stage, audio) for stage, audio in expected_audio
     ]
 
@@ -503,7 +504,7 @@ async def test_debug_recording_deletes_oldest_runs_when_full(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator, tmp_path: Path
 ) -> None:
     """Test a finished run deletes the oldest recordings that no longer fit."""
-    stale = tmp_path / DEFAULT_RECORDING_DIR / "pipeline" / "stale"
+    stale = Path(hass.data[KEY_DEBUG_RECORDING].directory) / "pipeline" / "stale"
     stale.mkdir(parents=True)
     (stale / "01_stt-engine.wav").write_bytes(bytes(2000))
     os.utime(stale / "01_stt-engine.wav", (1000, 1000))
@@ -524,9 +525,57 @@ async def test_debug_recording_deletes_oldest_runs_when_full(
         await hass.async_block_till_done()
 
     assert not stale.exists()
-    assert _read_recordings(tmp_path / DEFAULT_RECORDING_DIR) == (
+    assert _read_recordings(Path(hass.data[KEY_DEBUG_RECORDING].directory)) == (
         _recorded_before_switch(hass)
     )
+
+
+@pytest.mark.usefixtures("init_components", "mock_stt_provider_entity")
+async def test_debug_recording_keeps_runs_being_recorded(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test pruning does not delete the recording of a run in progress."""
+    recorded = assist_pipeline.async_get_pipeline(hass)
+    client = await hass_ws_client(hass)
+    await _async_set_debug_recording(client, recorded.id, True)
+    streamed = asyncio.Event()
+    resume = asyncio.Event()
+
+    async def stream() -> AsyncGenerator[bytes]:
+        for chunk in (WAKE, WORD, COMMAND):
+            yield chunk
+        streamed.set()
+        await resume.wait()
+
+    run = hass.async_create_task(_async_run_pipeline(hass, stream(), 2 * MS_PER_CHUNK))
+    await streamed.wait()
+    with patch(
+        "homeassistant.components.assist_pipeline.debug_recording.DEFAULT_MAX_BYTES", 1
+    ):
+        await hass.data[KEY_DEBUG_RECORDING].async_prune()
+    resume.set()
+    await run
+    await hass.async_block_till_done()
+
+    assert _read_recordings(Path(hass.data[KEY_DEBUG_RECORDING].directory)) == (
+        _recorded_before_switch(hass)
+    )
+
+
+def test_debug_recording_file_keeps_the_most_recent_audio(tmp_path: Path) -> None:
+    """Test a recording that grows too large starts over instead of growing."""
+    queue: Queue[str | bytes | None] = Queue()
+    for message in ("00_wake-test", WAKE, WORD, COMMAND, None):
+        queue.put(message)
+
+    with patch(
+        "homeassistant.components.assist_pipeline.run.MAX_DEBUG_RECORDING_FILE_BYTES",
+        len(WAKE) + len(WORD),
+    ):
+        _pipeline_debug_recording_thread_proc(tmp_path, queue)
+
+    with wave.open(str(tmp_path / "00_wake-test.wav"), "rb") as wav:
+        assert wav.readframes(wav.getnframes()) == COMMAND
 
 
 def _recorded_before_switch(hass: HomeAssistant) -> list[tuple[str, str, bytes]]:
@@ -558,7 +607,7 @@ async def _async_record_until_switched_off(
     resume.set()
     await run
     await hass.async_block_till_done()
-    return _read_recordings(tmp_path / DEFAULT_RECORDING_DIR)
+    return _read_recordings(Path(hass.data[KEY_DEBUG_RECORDING].directory))
 
 
 @pytest.mark.parametrize("device_id", ["../outside", "/outside"])

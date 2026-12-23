@@ -48,6 +48,9 @@ from .runtime import KEY_ASSIST_PIPELINE, PipelineRunDebug
 
 _LOGGER = logging.getLogger(__name__)
 
+# A recording over this size starts over, keeping the most recent audio.
+MAX_DEBUG_RECORDING_FILE_BYTES = 16 * 1024 * 1024
+
 STORED_PIPELINE_RUNS = 10
 
 
@@ -107,6 +110,7 @@ class PipelineRun:
     _debug_recording_session: object | None = field(
         init=False, default=None, repr=False
     )
+    _debug_recording_dir: Path | None = field(init=False, default=None, repr=False)
     _started: bool = field(init=False, default=False, repr=False)
     _ended: bool = field(init=False, default=False, repr=False)
 
@@ -366,6 +370,8 @@ class PipelineRun:
         if run_debug := pipeline_data.pipeline_debug[self.pipeline.id].get(self.id):
             run_debug.recording_dir = run_recording_dir
         self._debug_recording_session = session
+        self._debug_recording_dir = run_recording_dir
+        debug_recording.async_run_started(run_recording_dir)
         self.debug_recording_queue = Queue()
         self.debug_recording_thread = Thread(
             target=_pipeline_debug_recording_thread_proc,
@@ -381,6 +387,10 @@ class PipelineRun:
         await self.hass.async_add_executor_job(self.debug_recording_thread.join)
         self.debug_recording_queue = None
         self.debug_recording_thread = None
+        if self._debug_recording_dir is not None:
+            self.hass.data[KEY_DEBUG_RECORDING].async_run_finished(
+                self._debug_recording_dir
+            )
         pipeline_data = self.hass.data[KEY_ASSIST_PIPELINE]
         if run_debug := pipeline_data.pipeline_debug[self.pipeline.id].get(self.id):
             run_debug.recordings.update(self._debug_recordings)
@@ -454,6 +464,14 @@ def _create_pipeline_processor(run: PipelineRun) -> _PipelineProcessor:
     return _DefaultPipelineProcessor(run)
 
 
+def _open_debug_recording(path: Path) -> wave.Wave_write:
+    wav_writer = wave.open(str(path), "wb")
+    wav_writer.setframerate(SAMPLE_RATE)
+    wav_writer.setsampwidth(SAMPLE_WIDTH)
+    wav_writer.setnchannels(SAMPLE_CHANNELS)
+    return wav_writer
+
+
 def _pipeline_debug_recording_thread_proc(
     run_recording_dir: Path,
     queue: Queue[str | bytes | None],
@@ -461,6 +479,8 @@ def _pipeline_debug_recording_thread_proc(
 ) -> None:
     """Write pipeline audio to debug WAV files."""
     wav_writer: wave.Wave_write | None = None
+    wav_path: Path | None = None
+    written = 0
     try:
         _LOGGER.debug("Saving wake/stt audio to %s", run_recording_dir)
         run_recording_dir.mkdir(parents=True, exist_ok=True)
@@ -472,12 +492,17 @@ def _pipeline_debug_recording_thread_proc(
                 if wav_writer is not None:
                     wav_writer.close()
                 wav_path = run_recording_dir / f"{message}.wav"
-                wav_writer = wave.open(str(wav_path), "wb")
-                wav_writer.setframerate(SAMPLE_RATE)
-                wav_writer.setsampwidth(SAMPLE_WIDTH)
-                wav_writer.setnchannels(SAMPLE_CHANNELS)
+                wav_writer = _open_debug_recording(wav_path)
+                written = 0
             elif isinstance(message, bytes) and wav_writer is not None:
+                if wav_path is not None and (
+                    written + len(message) > MAX_DEBUG_RECORDING_FILE_BYTES
+                ):
+                    wav_writer.close()
+                    wav_writer = _open_debug_recording(wav_path)
+                    written = 0
                 wav_writer.writeframes(message)
+                written += len(message)
     except Empty:
         pass
     except Exception:

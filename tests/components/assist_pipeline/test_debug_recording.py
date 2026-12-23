@@ -59,11 +59,11 @@ async def test_debug_recording_off_by_default(
     """Test no pipeline records until switched on."""
     client = await hass_ws_client(hass)
 
-    assert await _async_get_state(client) == {
-        "configured_in_yaml": False,
-        "directory": str(tmp_path / DEFAULT_RECORDING_DIR),
-        "pipelines": {},
-    }
+    state = await _async_get_state(client)
+
+    assert state["configured_in_yaml"] is False
+    assert state["pipelines"] == {}
+    assert Path(state["directory"]).parent == tmp_path
 
 
 async def test_debug_recording_switch_on_and_off(
@@ -297,11 +297,38 @@ def test_prune_recordings_keeps_recordings_that_fit(tmp_path: Path) -> None:
 
 def test_prepare_default_directory_deletes_earlier_recordings(tmp_path: Path) -> None:
     """Test recordings left behind by an earlier start are deleted."""
-    stale = _write_run(tmp_path / DEFAULT_RECORDING_DIR, "stale", 100, 1000)
+    stale = _write_run(
+        tmp_path / f"{DEFAULT_RECORDING_DIR}_earlier", "stale", 100, 1000
+    )
 
-    assert prepare_default_directory() == str(tmp_path / DEFAULT_RECORDING_DIR)
+    directory = Path(prepare_default_directory())
 
     assert not stale.exists()
+    assert directory.parent == tmp_path
+    assert directory.stat().st_mode & 0o777 == 0o700
+
+
+def test_prepare_default_directory_ignores_symbolic_links(tmp_path: Path) -> None:
+    """Test a symbolic link left in the temporary directory is not followed."""
+    target = _write_run(tmp_path / "elsewhere", "run", 100, 1000)
+    (tmp_path / f"{DEFAULT_RECORDING_DIR}_link").symlink_to(tmp_path / "elsewhere")
+
+    directory = Path(prepare_default_directory())
+
+    assert target.exists()
+    assert directory.is_dir()
+    assert not directory.is_symlink()
+
+
+def test_prune_recordings_keeps_active_runs(tmp_path: Path) -> None:
+    """Test a run that is still being recorded is not deleted."""
+    active = _write_run(tmp_path, "active", 100, 1000)
+    finished = _write_run(tmp_path, "finished", 100, 2000)
+
+    prune_recordings(tmp_path, 100, None, frozenset({active}))
+
+    assert active.exists()
+    assert not finished.exists()
 
 
 def test_prune_recordings_deletes_runs_older_than_max_age(tmp_path: Path) -> None:
@@ -320,7 +347,7 @@ async def test_prune_applies_defaults_to_temporary_directory(
     hass: HomeAssistant, tmp_path: Path
 ) -> None:
     """Test the temporary directory is limited without any options."""
-    directory = tmp_path / DEFAULT_RECORDING_DIR
+    directory = Path(hass.data[KEY_DEBUG_RECORDING].directory)
     old = _write_run(directory, "old", 100, time.time() - 2 * 86400)
     recent = _write_run(directory, "recent", 100, time.time() - 600)
 
@@ -408,8 +435,7 @@ async def test_debug_recording_enabled_in_yaml_uses_temporary_directory(
     )[DOMAIN]
     client = await hass_ws_client(hass)
 
-    assert await _async_get_state(client) == {
-        "configured_in_yaml": True,
-        "directory": str(tmp_path / DEFAULT_RECORDING_DIR),
-        "pipelines": {},
-    }
+    state = await _async_get_state(client)
+
+    assert state["configured_in_yaml"] is True
+    assert Path(state["directory"]).parent == tmp_path

@@ -1,6 +1,7 @@
 """Switchable debug recording of pipeline audio."""
 
 from datetime import datetime, timedelta
+import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -30,16 +31,29 @@ KEY_DEBUG_RECORDING: HassKey[DebugRecording] = HassKey(f"{DOMAIN}.debug_recordin
 
 
 def prepare_default_directory() -> str:
-    """Return the temporary recording directory, emptied of earlier recordings."""
-    directory = Path(tempfile.gettempdir()) / DEFAULT_RECORDING_DIR
-    shutil.rmtree(directory, ignore_errors=True)
-    return str(directory)
+    """Create a private temporary recording directory.
+
+    The directory is only accessible to Home Assistant. Directories of earlier
+    starts are deleted, unless someone else owns them or they are symbolic links.
+    """
+    temp_dir = Path(tempfile.gettempdir())
+    uid = os.getuid()
+    for earlier in temp_dir.glob(f"{DEFAULT_RECORDING_DIR}_*"):
+        if not earlier.is_symlink() and earlier.stat().st_uid == uid:
+            shutil.rmtree(earlier, ignore_errors=True)
+    return tempfile.mkdtemp(prefix=f"{DEFAULT_RECORDING_DIR}_")
 
 
 def prune_recordings(
-    directory: Path, max_bytes: int | None, max_age: timedelta | None
+    directory: Path,
+    max_bytes: int | None,
+    max_age: timedelta | None,
+    active_runs: frozenset[Path] = frozenset(),
 ) -> None:
-    """Delete runs older than max_age, then the oldest runs until max_bytes fit."""
+    """Delete runs older than max_age, then the oldest runs until max_bytes fit.
+
+    Runs that are still being recorded are never deleted.
+    """
     runs: dict[Path, tuple[float, int]] = {}
     for path in directory.rglob("*.wav"):
         try:
@@ -57,6 +71,8 @@ def prune_recordings(
         else dt_util.utcnow().timestamp() - max_age.total_seconds()
     )
     for run_dir, (newest, size) in oldest_first:
+        if run_dir in active_runs:
+            continue
         too_old = cutoff is not None and newest < cutoff
         too_big = max_bytes is not None and total > max_bytes
         if not too_old and not too_big:
@@ -90,6 +106,7 @@ class DebugRecording:
         self._expires_at: dict[str, datetime] = {}
         self._sessions: dict[str, object] = {}
         self._yaml_session = object()
+        self._active_runs: set[Path] = set()
 
     @property
     def _options(self) -> dict[str, Any]:
@@ -128,6 +145,16 @@ class DebugRecording:
             return self._yaml_session
         return self._sessions.get(pipeline_id)
 
+    @callback
+    def async_run_started(self, run_dir: Path) -> None:
+        """Keep the recordings of the run from being pruned."""
+        self._active_runs.add(run_dir)
+
+    @callback
+    def async_run_finished(self, run_dir: Path) -> None:
+        """Allow the recordings of the run to be pruned."""
+        self._active_runs.discard(run_dir)
+
     async def async_prune(self, _now: datetime | None = None) -> None:
         """Delete the recordings that are too old or no longer fit.
 
@@ -144,7 +171,11 @@ class DebugRecording:
         elif max_bytes is None and max_age is None:
             return
         await self._hass.async_add_executor_job(
-            prune_recordings, Path(self.directory), max_bytes, max_age
+            prune_recordings,
+            Path(self.directory),
+            max_bytes,
+            max_age,
+            frozenset(self._active_runs),
         )
 
     @callback
