@@ -385,3 +385,32 @@ remove_queue_item:
       example: "john"
       selector:
         text:
+
+move_queue_item:
+  target:
+    entity:
+      domain: media_player
+      integration: music_assistant
+      device_class: speaker
+      supported_features:
+        - media_player.MediaPlayerEntityFeature.PLAY_MEDIA
+  fields:
+    queue_item_id:
+      required: true
+      example: "5d95dc5be77e4f7eb4939f62cfef527b"
+      selector:
+        text:
+    shift:
+      example: -1
+      selector:
+        number:
+          step: 1
+          mode: box
+    play_next:
+      example: "true"
+      selector:
+        boolean:
+    username:
+      example: "john"
+      selector:
+        text:

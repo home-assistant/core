@@ -98,6 +98,7 @@ def _convert_content(
     if isinstance(chat_content, conversation.ToolResultContent):
         return ollama.Message(
             role=MessageRole.TOOL.value,
+            tool_name=chat_content.tool_name,
             content=json_dumps(
                 {
                     "data": chat_content.result.data,
