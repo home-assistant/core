@@ -566,6 +566,9 @@ def _collect_tests_uncached(path: Path) -> TestFolder:
     _exit_if_empty(batch_paths, path)
     counts = _run_pytest_collect(batch_paths)
     _exit_if_files_without_tests(_walk_test_tree(path)[0], counts)
+    if not counts:
+        print(f"No tests collected under {path}")
+        sys.exit(1)
     return _build_folder(path, counts)
 
 
