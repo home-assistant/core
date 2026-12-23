@@ -148,10 +148,17 @@ async def async_setup_entry(
                 )
                 if stream_url is None and "snapshots" not in entity_description.stream:
                     continue
+                rtsp_stream = stream_url is not None and stream_url.startswith(
+                    "rtsp://"
+                )
 
                 entities.append(
                     ReolinkCamera(
-                        reolink_data, channel, sub_channel, entity_description
+                        reolink_data,
+                        channel,
+                        sub_channel,
+                        entity_description,
+                        rtsp_stream,
                     )
                 )
 
@@ -169,6 +176,7 @@ class ReolinkCamera(ReolinkChannelCoordinatorEntity, Camera):
         channel: int,
         sub_channel: int | None,
         entity_description: ReolinkCameraEntityDescription,
+        rtsp_stream: bool = False,
     ) -> None:
         """Initialize Reolink camera stream."""
         self.entity_description = entity_description
@@ -181,7 +189,7 @@ class ReolinkCamera(ReolinkChannelCoordinatorEntity, Camera):
             self._attr_supported_features = CameraEntityFeature.STREAM
             self._attr_camera_entity_capabilities = CameraEntityCapabilities(
                 two_way_audio=(
-                    self._host.api.protocol == "rtsp"
+                    rtsp_stream
                     and self._host.api.supported(self._channel, "two_way_audio")
                 )
             )
@@ -223,4 +231,5 @@ class ReolinkCamera(ReolinkChannelCoordinatorEntity, Camera):
             timestamp,
             self.entity_description.stream,
             get_ffmpeg_manager(self.hass).binary,
+            sub_channel=self._sub_channel,
         )

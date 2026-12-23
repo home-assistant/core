@@ -13,7 +13,7 @@ from google.genai.errors import APIError
 from google.genai.voices import Voice, VoiceListResponse
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_mock_service
-from pytest_homeassistant.typing import ClientSessionGenerator
+from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 
 from homeassistant.components import tts
 from homeassistant.components.google_generative_ai_conversation.const import (
@@ -641,13 +641,65 @@ async def test_tts_unsupported_audio_format(hass: HomeAssistant) -> None:
 @pytest.mark.usefixtures("mock_init_component")
 async def test_tts_default_model(
     hass: HomeAssistant,
-    mock_genai_transport: AsyncMock,
+    hass_client: ClientSessionGenerator,
+    calls: list[ServiceCall],
+    mock_generate_content: AsyncMock,
 ) -> None:
     """Test the recommended model is used when the subentry sets none."""
-    mock_genai_transport.return_value = [_audio_response("audio/wav")]
-    entity = hass.data[tts.DOMAIN].get_entity("tts.google_ai_tts")
+    mock_generate_content.return_value = types.GenerateContentResponse.model_validate(
+        _audio_response("audio/L16;rate=24000")
+    )
 
-    await entity.async_get_tts_audio("Hello", "en-US", dict(entity.default_options))
+    await hass.services.async_call(
+        tts.DOMAIN,
+        "speak",
+        {
+            TargetKey.ENTITY_ID: "tts.google_ai_tts",
+            TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: "Hello",
+        },
+        blocking=True,
+    )
+    assert (
+        await retrieve_media(
+            hass,
+            hass_client,
+            calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
+        )
+        == HTTPStatus.OK
+    )
 
-    request = mock_genai_transport.call_args.kwargs["http_request"]
-    assert request.url.endswith("/models/gemini-3.8-flash-tts:generateContent")
+    mock_generate_content.assert_called_once()
+    assert (
+        mock_generate_content.call_args.kwargs["model"] == "models/gemini-3.8-flash-tts"
+    )
+
+
+async def test_tts_list_voices(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_config_entry: MockConfigEntry,
+    mock_genai_voices: Mock,
+) -> None:
+    """Test the voices of the voice library are offered for their language."""
+    mock_genai_voices.return_value = VoiceListResponse(
+        voices=[_library_voice("es-es-narrator-1", "es-ES")]
+    )
+    with patch("google.genai.models.AsyncModels.get"):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    client = await hass_ws_client()
+    await client.send_json_auto_id(
+        {
+            "type": "tts/engine/voices",
+            "engine_id": "tts.google_ai_tts",
+            "language": "es-ES",
+        }
+    )
+    msg = await client.receive_json()
+    assert msg["success"]
+    assert {
+        "voice_id": "es-es-narrator-1",
+        "name": "Es-Es-Narrator-1 (female)",
+    } in msg["result"]["voices"]
