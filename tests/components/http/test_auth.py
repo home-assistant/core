@@ -377,6 +377,30 @@ async def test_auth_access_signed_path_with_refresh_token(
     assert req.status == HTTPStatus.UNAUTHORIZED
 
 
+@pytest.mark.parametrize("path", ["/a%23b", "/a%3Fb", "/a%2525b", "/a%20b"])
+async def test_auth_access_signed_path_with_encoded_path(
+    hass: HomeAssistant,
+    app: web.Application,
+    aiohttp_client: ClientSessionGenerator,
+    hass_access_token: str,
+    path: str,
+) -> None:
+    """Test signing a path keeps its percent-encoding."""
+    app.router.add_get("/{name}", mock_handler)
+    await async_setup_auth(hass, app)
+    client = await aiohttp_client(app)
+
+    refresh_token = hass.auth.async_validate_access_token(hass_access_token)
+
+    signed_path = async_sign_path(
+        hass, path, timedelta(seconds=5), refresh_token_id=refresh_token.id
+    )
+    assert signed_path.startswith(f"{path}?{SIGN_QUERY_PARAM}=")
+
+    req = await client.get(signed_path)
+    assert req.status == HTTPStatus.OK
+
+
 async def test_auth_access_signed_path_with_query_param(
     hass: HomeAssistant,
     app: web.Application,

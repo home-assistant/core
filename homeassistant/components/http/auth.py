@@ -90,7 +90,7 @@ def async_sign_path(
     encoded = api_jws.encode(json_payload, secret, "HS256")
     params.append((SIGN_QUERY_PARAM, encoded))
     url = url.with_query(params)
-    return f"{url.path}?{url.query_string}"
+    return f"{url.raw_path}?{url.query_string}"
 
 
 async def async_setup_auth(
