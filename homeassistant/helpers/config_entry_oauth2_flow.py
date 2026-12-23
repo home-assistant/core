@@ -912,15 +912,20 @@ class AbstractOAuth2FlowHandler(AbstractOAuth2BaseFlowHandler, metaclass=ABCMeta
                 return self.async_abort(reason="oauth_unauthorized")
             return self.async_abort(reason="oauth_failed")
 
-        if "expires_in" not in token:
-            _LOGGER.warning("Invalid token: %s", token)
+        if not isinstance(token, dict) or "expires_in" not in token:
+            _LOGGER.warning("Token response without expires_in")
+            return self.async_abort(reason="oauth_error")
+
+        access_token = token.get("access_token")
+        if not isinstance(access_token, str) or not access_token.strip():
+            _LOGGER.warning("Token response without a valid access_token")
             return self.async_abort(reason="oauth_error")
 
         # Force int for non-compliant oauth2 providers
         try:
             token["expires_in"] = int(token["expires_in"])
-        except (TypeError, ValueError) as err:
-            _LOGGER.warning("Error converting expires_in to int: %s", err)
+        except TypeError, ValueError, OverflowError:
+            _LOGGER.warning("Token response with invalid expires_in")
             return self.async_abort(reason="oauth_error")
         token["expires_at"] = time.time() + token["expires_in"]
 

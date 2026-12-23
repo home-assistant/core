@@ -444,7 +444,29 @@ async def test_abort_if_no_url_available(
     assert result["reason"] == "no_url_available"
 
 
-@pytest.mark.parametrize("expires_in_dict", [{}, {"expires_in": "badnumber"}])
+@pytest.mark.parametrize(
+    "response",
+    [
+        pytest.param([], id="not-an-object"),
+        pytest.param(
+            {
+                "access_token": ACCESS_TOKEN_1,
+                "refresh_token": REFRESH_TOKEN,
+                "id_token": "mock-identity-token",
+            },
+            id="missing-expiry",
+        ),
+        pytest.param(
+            {"access_token": ACCESS_TOKEN_1, "expires_in": "badnumber"},
+            id="invalid-expiry",
+        ),
+        pytest.param({"expires_in": 60}, id="missing-access-token"),
+        pytest.param({"expires_in": 60, "access_token": " "}, id="blank-access-token"),
+        pytest.param(
+            {"expires_in": 60, "access_token": 123}, id="invalid-access-token"
+        ),
+    ],
+)
 @pytest.mark.usefixtures("current_request_with_host")
 async def test_abort_if_oauth_error(
     hass: HomeAssistant,
@@ -452,7 +474,8 @@ async def test_abort_if_oauth_error(
     local_impl: config_entry_oauth2_flow.LocalOAuth2Implementation,
     hass_client_no_auth: ClientSessionGenerator,
     aioclient_mock: AiohttpClientMocker,
-    expires_in_dict: dict[str, str],
+    response: dict[str, str | int] | list[str],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Check bad oauth token."""
     flow_handler.async_register_implementation(hass, local_impl)
@@ -492,20 +515,16 @@ async def test_abort_if_oauth_error(
     assert resp.status == 200
     assert resp.headers["content-type"] == "text/html; charset=utf-8"
 
-    aioclient_mock.post(
-        TOKEN_URL,
-        json={
-            "refresh_token": REFRESH_TOKEN,
-            "access_token": ACCESS_TOKEN_1,
-            "type": "bearer",
-        }
-        | expires_in_dict,
-    )
+    aioclient_mock.post(TOKEN_URL, json=response)
 
     result = await hass.config_entries.flow.async_configure(result["flow_id"])
 
     assert result["type"] is data_entry_flow.FlowResultType.ABORT
     assert result["reason"] == "oauth_error"
+    assert "mock-identity-token" not in caplog.text
+    assert REFRESH_TOKEN not in caplog.text
+    assert ACCESS_TOKEN_1 not in caplog.text
+    assert "badnumber" not in caplog.text
 
 
 @pytest.mark.usefixtures("current_request_with_host")
