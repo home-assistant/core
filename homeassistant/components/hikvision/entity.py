@@ -2,7 +2,7 @@
 
 from typing import override
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
@@ -21,6 +21,12 @@ class HikvisionEntity(Entity):
     # broadcasts to every registered callback when the event stream
     # connects or drops, which is what drives availability.
     _callback_id: str
+
+    # pyhik calls back from its own thread, iterating over a copy of its
+    # callbacks, so an update can be queued for the event loop just before the
+    # entity is removed and run just after. Checked on the event loop to drop
+    # such an update instead of writing the state of a removed entity.
+    _stream_updates_wanted = False
 
     def __init__(
         self,
@@ -70,16 +76,23 @@ class HikvisionEntity(Entity):
         await super().async_added_to_hass()
 
         self._camera.add_update_callback(self._update_callback, self._callback_id)
-        self.async_on_remove(
-            lambda: self._camera.remove_update_callback(
+        self._stream_updates_wanted = True
+
+        @callback
+        def _stop_stream_updates() -> None:
+            self._stream_updates_wanted = False
+            self._camera.remove_update_callback(
                 self._update_callback, self._callback_id
             )
-        )
+
+        self.async_on_remove(_stop_stream_updates)
 
     def _update_callback(self, msg: str) -> None:
-        """Update the entity state when the callback is triggered.
+        """Handle an update from pyhik's event stream thread."""
+        self.hass.loop.call_soon_threadsafe(self._async_handle_stream_update)
 
-        This is called from pyhik event stream thread, so we use
-        schedule_update_ha_state which is thread-safe.
-        """
-        self.schedule_update_ha_state()
+    @callback
+    def _async_handle_stream_update(self) -> None:
+        """Write the state, unless the entity was removed in the meantime."""
+        if self._stream_updates_wanted:
+            self.async_write_ha_state()

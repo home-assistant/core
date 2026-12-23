@@ -1,0 +1,30 @@
+{
+  "extract": {
+    "speed": 3,
+    "is_on": true,
+    "max_speed": 70
+  },
+  "supply": {
+    "speed": 3,
+    "is_on": true,
+    "max_speed": 70
+  },
+  "bounded": {
+    "speed": 3,
+    "is_on": true,
+    "max_speed": 70
+  },
+  "bound": false,
+  "heater": false,
+  "auto": false,
+  "auto_plus": false,
+  "winter": false,
+  "inside_temperature": 215,
+  "outside_temperature_2": 231,
+  "humidity": 45,
+  "co2": 600,
+  "voc": 100,
+  "brightness": 4,
+  "night": false,
+  "boost": false
+}

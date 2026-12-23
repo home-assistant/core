@@ -6,12 +6,11 @@ from typing import Any, override
 import probatio
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_TARGET,
     PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
-from homeassistant.components.twilio import DATA_TWILIO
+from homeassistant.components.twilio import get_client
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
@@ -42,9 +41,7 @@ def get_service(
     discovery_info: DiscoveryInfoType | None = None,
 ) -> TwilioSMSNotificationService | None:
     """Get the Twilio SMS notification service."""
-    return TwilioSMSNotificationService(
-        hass.data[DATA_TWILIO], config[CONF_FROM_NUMBER]
-    )
+    return TwilioSMSNotificationService(get_client(hass), config[CONF_FROM_NUMBER])
 
 
 class TwilioSMSNotificationService(BaseNotificationService):
@@ -58,8 +55,8 @@ class TwilioSMSNotificationService(BaseNotificationService):
     @override
     def send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send SMS to specified target user cell."""
-        targets = kwargs.get(ATTR_TARGET)
-        data = kwargs.get(ATTR_DATA) or {}
+        targets = kwargs.get(NotifyServiceArgument.TARGET)
+        data = kwargs.get(NotifyServiceArgument.DATA) or {}
         twilio_args = {"body": message, "from_": self.from_number}
 
         if ATTR_MEDIAURL in data:

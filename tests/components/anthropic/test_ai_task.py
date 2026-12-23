@@ -17,16 +17,21 @@ from anthropic.types.raw_message_delta_event import Delta
 from freezegun import freeze_time
 import probatio
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import ai_task, media_source
+from homeassistant.components.anthropic.const import (
+    CONF_CHAT_MODEL,
+    CONF_EFFORT,
+    CONF_FAST_MODE,
+    CONF_THINKING_TYPE,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, selector
 
 from . import create_content_block, create_server_tool_use_block
-
-from tests.common import MockConfigEntry
 
 
 @pytest.mark.usefixtures("mock_init_component")
@@ -62,6 +67,36 @@ async def test_generate_data(
     )
 
     assert result.data == "The test data"
+
+
+@pytest.mark.usefixtures("mock_init_component")
+async def test_generate_data_fast_mode(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_create_stream: AsyncMock,
+) -> None:
+    """Test AI Task requests use fast mode when it is enabled."""
+    subentry = next(
+        entry
+        for entry in mock_config_entry.subentries.values()
+        if entry.subentry_type == "ai_task_data"
+    )
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        subentry,
+        data={CONF_CHAT_MODEL: "claude-opus-5-5", CONF_FAST_MODE: True},
+    )
+    await hass.async_block_till_done()
+    mock_create_stream.return_value = [create_content_block(0, ["The test data"])]
+
+    await ai_task.async_generate_data(
+        hass,
+        task_name="Test Task",
+        entity_id="ai_task.claude_ai_task",
+        instructions="Generate test data",
+    )
+
+    assert mock_create_stream.call_args.kwargs["speed"] == "fast"
 
 
 @pytest.mark.usefixtures("mock_init_component")
@@ -288,10 +323,26 @@ async def test_generate_invalid_structured_data(
 @pytest.mark.usefixtures("mock_init_component")
 async def test_generate_structured_data(
     hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
     mock_create_stream: AsyncMock,
     snapshot: SnapshotAssertion,
 ) -> None:
-    """Test AI Task structured data generation."""
+    """Test that structured output preserves effort with thinking disabled."""
+    subentry = next(
+        entry
+        for entry in mock_config_entry.subentries.values()
+        if entry.subentry_type == "ai_task_data"
+    )
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        subentry,
+        data={
+            CONF_CHAT_MODEL: "claude-sonnet-4-6",
+            CONF_EFFORT: "medium",
+            CONF_THINKING_TYPE: "disabled",
+        },
+    )
+    await hass.async_block_till_done()
     mock_create_stream.return_value = [
         create_content_block(0, ['{"charac', 'ters": ["Mario', '", "Luigi"]}'])
     ]

@@ -5,11 +5,10 @@ import logging
 from typing import Any, override
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_TRANSITION,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -92,15 +91,15 @@ class DecoraWifiLight(LightEntity):
         """Instruct the switch to turn on & adjust brightness."""
         attribs: dict[str, Any] = {"power": "ON"}
 
-        if ATTR_BRIGHTNESS in kwargs:
+        if LightServiceArgument.BRIGHTNESS in kwargs:
             min_level = self._switch.data.get("minLevel", 0)
             max_level = self._switch.data.get("maxLevel", 100)
-            brightness = int(kwargs[ATTR_BRIGHTNESS] * max_level / 255)
+            brightness = int(kwargs[LightServiceArgument.BRIGHTNESS] * max_level / 255)
             brightness = max(brightness, min_level)
             attribs["brightness"] = brightness
 
-        if ATTR_TRANSITION in kwargs:
-            transition = int(kwargs[ATTR_TRANSITION])
+        if LightServiceArgument.TRANSITION in kwargs:
+            transition = int(kwargs[LightServiceArgument.TRANSITION])
             attribs["fadeOnTime"] = attribs["fadeOffTime"] = transition
 
         try:

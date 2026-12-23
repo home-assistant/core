@@ -133,6 +133,11 @@
           "okay_nabu": "[%key:component::esphome::entity::select::wake_word::state::okay_nabu%]"
         }
       }
+    },
+    "timer_list": {
+      "timers": {
+        "name": "Timers"
+      }
     }
   },
   "exceptions": {
@@ -187,9 +192,9 @@
             "description": "**The device `{name}` (`{model}`) at `{ip}` has reported a MAC address change from `{stored_mac}` to `{mac}`.**\n\nIf you have multiple devices with the same name, please rename or remove the one with MAC address `{mac}` to avoid conflicts.\n\nIf this is a hardware replacement, please confirm that you would like to migrate the Home Assistant configuration to the new device with MAC address `{mac}`.",
             "menu_options": {
               "manual": "Remove or rename device",
-              "migrate": "Migrate configuration to new device"
+              "migrate": "[%key:component::esphome::config::step::name_conflict::menu_options::name_conflict_migrate%]"
             },
-            "title": "Device conflict for {name}"
+            "title": "[%key:component::esphome::issues::device_conflict::title%]"
           },
           "manual": {
             "description": "To resolve the conflict, either remove the device with MAC address `{mac}` from the network and restart the one with MAC address `{stored_mac}`, or re-flash the device with MAC address `{mac}` using a different name than `{name}`. Submit again once done.",
@@ -212,9 +217,9 @@
     "step": {
       "init": {
         "data": {
-          "allow_service_calls": "Allow the device to perform Home Assistant actions.",
+          "allow_service_calls": "Allow the device to perform Home Assistant actions",
           "bluetooth_scanning_mode": "Bluetooth scanning mode",
-          "subscribe_logs": "Subscribe to logs from the device."
+          "subscribe_logs": "Subscribe to logs from the device"
         },
         "data_description": {
           "allow_service_calls": "When enabled, ESPHome devices can perform Home Assistant actions or send events. Only enable this if you trust the device.",

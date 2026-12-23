@@ -6,22 +6,20 @@ from aiocomelit.api import ComelitDeviceObject
 from aiocomelit.const import LIGHT, WATT
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.comelit.const import SCAN_INTERVAL
-from homeassistant.components.light import (
-    DOMAIN as LIGHT_DOMAIN,
-    SERVICE_TOGGLE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, Platform
+from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN, LightService
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from . import setup_integration
-
-from tests.common import MockConfigEntry, async_fire_time_changed, snapshot_platform
 
 ENTITY_ID = "light.light0"
 
@@ -48,9 +46,9 @@ async def test_all_entities(
 @pytest.mark.parametrize(
     ("service", "status"),
     [
-        (SERVICE_TURN_OFF, STATE_OFF),
-        (SERVICE_TURN_ON, STATE_ON),
-        (SERVICE_TOGGLE, STATE_ON),
+        (LightService.TURN_OFF, STATE_OFF),
+        (LightService.TURN_ON, STATE_ON),
+        (LightService.TOGGLE, STATE_ON),
     ],
 )
 async def test_light_set_state(
@@ -71,7 +69,7 @@ async def test_light_set_state(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     mock_serial_bridge.set_device_status.assert_called()

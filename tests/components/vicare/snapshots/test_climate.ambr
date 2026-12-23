@@ -1,5 +1,5 @@
 # serializer version: 1
-# name: test_all_entities[climate.model0_heating-entry]
+# name: test_all_entities[climate.model0_heating_circuit_0_heating-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -17,15 +17,16 @@
         'sleep',
       ]),
       <ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP: 'target_temp_step'>: 1,
+      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
     }),
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <ChildDeviceEntry identifiers=[('vicare', 'gateway0_deviceSerialVitodens300W_circuit_0')]>,
     'disabled_by': None,
     'domain': 'climate',
     'entity_category': None,
-    'entity_id': 'climate.model0_heating',
+    'entity_id': 'climate.model0_heating_circuit_0_heating',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -48,11 +49,11 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_all_entities[climate.model0_heating-state]
+# name: test_all_entities[climate.model0_heating_circuit_0_heating-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: None,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'model0 Heating',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Heating circuit 0 Heating',
       <ClimateEntityStateAttribute.HVAC_ACTION: 'hvac_action'>: <HVACAction.IDLE: 'idle'>,
       <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
       ]),
@@ -68,7 +69,7 @@
       <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
       <ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP: 'target_temp_step'>: 1,
       <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: None,
-      <ClimateEntityStateAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
+      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
       'vicare_programs': list([
         'comfort',
         'eco',
@@ -80,14 +81,14 @@
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'climate.model0_heating',
+    'entity_id': 'climate.model0_heating_circuit_0_heating',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_all_entities[climate.model0_heating_2-entry]
+# name: test_all_entities[climate.model0_heating_circuit_1_heating-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -105,15 +106,16 @@
         'sleep',
       ]),
       <ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP: 'target_temp_step'>: 1,
+      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
     }),
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <ChildDeviceEntry identifiers=[('vicare', 'gateway0_deviceSerialVitodens300W_circuit_1')]>,
     'disabled_by': None,
     'domain': 'climate',
     'entity_category': None,
-    'entity_id': 'climate.model0_heating_2',
+    'entity_id': 'climate.model0_heating_circuit_1_heating',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -136,11 +138,11 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_all_entities[climate.model0_heating_2-state]
+# name: test_all_entities[climate.model0_heating_circuit_1_heating-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: None,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'model0 Heating',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Heating circuit 1 Heating',
       <ClimateEntityStateAttribute.HVAC_ACTION: 'hvac_action'>: <HVACAction.IDLE: 'idle'>,
       <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
       ]),
@@ -156,7 +158,7 @@
       <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <ClimateEntityFeature: 401>,
       <ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP: 'target_temp_step'>: 1,
       <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: None,
-      <ClimateEntityStateAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
+      <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
       'vicare_programs': list([
         'comfort',
         'eco',
@@ -168,7 +170,7 @@
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'climate.model0_heating_2',
+    'entity_id': 'climate.model0_heating_circuit_1_heating',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

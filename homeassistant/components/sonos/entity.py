@@ -61,9 +61,7 @@ class SonosEntity(Entity):
 
     async def async_fallback_poll(self, now: dt.datetime) -> None:
         """Poll the entity if subscriptions fail."""
-        if not self.speaker.subscriptions_failed:
-            self.speaker.subscriptions_failed = True
-            await self.speaker.async_unsubscribe()
+        await self.speaker.async_subscriptions_failed()
         try:
             await self._async_fallback_poll()
         except SonosUpdateError as err:
@@ -129,4 +127,4 @@ class SonosPollingEntity(SonosEntity):
         try:
             self.poll_state()
         except SonosUpdateError as err:
-            _LOGGER.debug("Could not poll: %s", err)
+            _LOGGER.debug("Could not poll: %s", err.__cause__)

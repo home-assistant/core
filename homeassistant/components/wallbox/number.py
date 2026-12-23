@@ -106,7 +106,6 @@ class WallboxNumber(WallboxEntity, NumberEntity):
         """Initialize a Wallbox number entity."""
         super().__init__(coordinator)
         self.entity_description = description
-        self._coordinator = coordinator
         self._attr_unique_id = (
             f"{description.key}"
             f"-{coordinator.data[CHARGER_DATA_KEY][CHARGER_SERIAL_NUMBER_KEY]}"
@@ -128,7 +127,7 @@ class WallboxNumber(WallboxEntity, NumberEntity):
     @override
     def native_value(self) -> float | None:
         """Return the value of the entity."""
-        return cast(float | None, self._coordinator.data[self.entity_description.key])
+        return cast(float | None, self.coordinator.data[self.entity_description.key])
 
     @override
     async def async_set_native_value(self, value: float) -> None:

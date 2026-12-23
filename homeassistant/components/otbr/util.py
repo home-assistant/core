@@ -1,4 +1,4 @@
-"""Utility functions for the Open Thread Border Router integration."""
+"""Utility functions for the OpenThread Border Router integration."""
 
 from collections.abc import Callable, Coroutine
 import dataclasses
@@ -26,7 +26,7 @@ from homeassistant.helpers import issue_registry as ir
 from .const import DOMAIN
 
 if TYPE_CHECKING:
-    from . import OTBRConfigEntry
+    from .types import OTBRConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -68,8 +68,27 @@ def _handle_otbr_error[**_P, _R](
     async def _func(self: OTBRData, *args: _P.args, **kwargs: _P.kwargs) -> _R:
         try:
             return await func(self, *args, **kwargs)
-        except (python_otbr_api.OTBRError, aiohttp.ClientError, TimeoutError) as exc:
-            raise HomeAssistantError("Failed to call OTBR API") from exc
+        except python_otbr_api.PendingDatasetConflictError as exc:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="pending_dataset_in_place"
+            ) from exc
+        except python_otbr_api.PendingDatasetRejectedError as exc:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="pending_dataset_rejected"
+            ) from exc
+        except python_otbr_api.PendingDatasetOutcomeUnknownError as exc:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="pending_dataset_unanswered"
+            ) from exc
+        except (
+            python_otbr_api.OTBRError,
+            tlv_parser.TLVError,
+            aiohttp.ClientError,
+            TimeoutError,
+        ) as exc:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="api_error"
+            ) from exc
 
     return _func
 
@@ -148,7 +167,21 @@ class OTBRData:
         self, channel: int, delay: float = PENDING_DATASET_DELAY_TIMER / 1000
     ) -> None:
         """Set current channel."""
-        await self.api.set_channel(channel, delay=int(delay * 1000))
+        if not await self.api.registers_pending_dataset_with_leader():
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="pending_dataset_unsupported",
+            )
+        if (active_dataset := await self.api.get_active_dataset_tlvs()) is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="router_has_no_dataset"
+            )
+        dataset = tlv_parser.parse_tlv(active_dataset.hex())
+        dataset[MeshcopTLVType.CHANNEL] = tlv_parser.Channel.from_channel(channel)
+        pending_dataset = tlv_parser.pending_dataset(dataset, int(delay * 1000))
+        await self.api.set_pending_dataset_tlvs(
+            bytes.fromhex(tlv_parser.encode_tlv(pending_dataset))
+        )
 
     @_handle_otbr_error
     async def get_extended_address(self) -> bytes:
@@ -204,6 +237,7 @@ async def _warn_on_channel_collision(
         hass,
         DOMAIN,
         f"otbr_zha_channel_collision_{otbrdata.entry_id}",
+        config_entry_id=otbrdata.entry_id,
         is_fixable=False,
         is_persistent=False,
         severity=ir.IssueSeverity.WARNING,
@@ -245,6 +279,7 @@ def _warn_on_default_network_settings(
             hass,
             DOMAIN,
             f"insecure_thread_network_{otbrdata.entry_id}",
+            config_entry_id=otbrdata.entry_id,
             is_fixable=False,
             is_persistent=False,
             severity=ir.IssueSeverity.WARNING,

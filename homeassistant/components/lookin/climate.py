@@ -7,7 +7,6 @@ from aiolookin import Climate, MeteoSensor, Remote
 from aiolookin.models import UDPCommandType, UDPEvent
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     FAN_AUTO,
     FAN_HIGH,
     FAN_LOW,
@@ -16,14 +15,10 @@ from homeassistant.components.climate import (
     SWING_OFF,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import (
-    ATTR_TEMPERATURE,
-    PRECISION_WHOLE,
-    Platform,
-    UnitOfTemperature,
-)
+from homeassistant.const import PRECISION_WHOLE, Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -131,11 +126,11 @@ class ConditionerEntity(LookinCoordinatorEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the temperature of the device."""
-        if (temperature := kwargs.get(ATTR_TEMPERATURE)) is None:
+        if (temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
             return
         self._climate.temp_celsius = int(temperature)
         lookin_index = LOOKIN_HVAC_MODE_IDX_TO_HASS
-        if hvac_mode := kwargs.get(ATTR_HVAC_MODE):
+        if hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE):
             self._climate.hvac_mode = HASS_TO_LOOKIN_HVAC_MODE[hvac_mode]
         elif self._climate.hvac_mode == lookin_index.index(HVACMode.OFF):
             #

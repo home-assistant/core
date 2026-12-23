@@ -27,7 +27,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 from homeassistant.util.dt import utcnow
-from homeassistant.util.variance import ignore_variance
 
 from .coordinator import (
     AirobotConfigEntry,
@@ -54,11 +53,6 @@ class AirobotVUSensorEntityDescription(SensorEntityDescription):
     value_fn: Callable[[AirobotData], StateType]
     supported_fn: Callable[[AirobotData], bool] = lambda _: True
 
-
-uptime_to_stable_datetime = ignore_variance(
-    lambda value: utcnow().replace(microsecond=0) - timedelta(seconds=value),
-    timedelta(minutes=2),
-)
 
 SENSOR_TYPES: tuple[AirobotSensorEntityDescription, ...] = (
     AirobotSensorEntityDescription(
@@ -122,9 +116,11 @@ SENSOR_TYPES: tuple[AirobotSensorEntityDescription, ...] = (
     AirobotSensorEntityDescription(
         key="device_uptime",
         translation_key="device_uptime",
-        device_class=SensorDeviceClass.TIMESTAMP,
+        device_class=SensorDeviceClass.UPTIME,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=lambda status: uptime_to_stable_datetime(status.device_uptime),
+        value_fn=lambda status: (
+            utcnow().replace(microsecond=0) - timedelta(seconds=status.device_uptime)
+        ),
         entity_registry_enabled_default=False,
     ),
 )
@@ -323,6 +319,7 @@ class AirobotSensor(AirobotEntity, SensorEntity):
     """Representation of an Airobot sensor."""
 
     entity_description: AirobotSensorEntityDescription
+    _attr_uptime_drift_tolerance = 120
 
     def __init__(
         self,

@@ -2,6 +2,7 @@
 
 DOMAIN = "xiaomi_aqara"
 
+ATTR_BATTERY_LEVEL = "battery_level"
 
 ZEROCONF_GATEWAY = "lumi-gateway"
 ZEROCONF_ACPARTNER = "lumi-acpartner"

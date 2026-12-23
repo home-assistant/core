@@ -3,29 +3,7 @@
 from typing import Any
 
 import pytest
-
-from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE as CLIMATE_ATTR_CURRENT_TEMPERATURE,
-    HVACMode,
-)
-from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.components.temperature.trigger import TRIGGERS
-from homeassistant.components.water_heater import (
-    ATTR_CURRENT_TEMPERATURE as WATER_HEATER_ATTR_CURRENT_TEMPERATURE,
-)
-from homeassistant.components.weather import (
-    ATTR_WEATHER_TEMPERATURE,
-    ATTR_WEATHER_TEMPERATURE_UNIT,
-)
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
-    CONF_ENTITY_ID,
-    UnitOfTemperature,
-)
-from homeassistant.core import HomeAssistant
-
-from tests.components.common import (
+from pytest_homeassistant.components.common import (
     TargetSupport,
     TriggerStateDescription,
     arm_trigger,
@@ -42,11 +20,35 @@ from tests.components.common import (
     target_entities,
 )
 
+from homeassistant.components.climate import (
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityStateAttribute,
+    HVACMode,
+)
+from homeassistant.components.sensor import SensorDeviceClass
+from homeassistant.components.temperature.trigger import TRIGGERS
+from homeassistant.components.water_heater import (
+    WaterHeaterCapabilityAttribute,
+    WaterHeaterStateAttribute,
+)
+from homeassistant.components.weather import (
+    WeatherEntityCapabilityAttribute,
+    WeatherEntityStateAttribute,
+)
+from homeassistant.const import EntityStateAttribute, TargetKey, UnitOfTemperature
+from homeassistant.core import HomeAssistant
+
 _SENSOR_UNIT_ATTRIBUTES = {
-    ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+    EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+}
+_CLIMATE_UNIT_ATTRIBUTES = {
+    ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
+}
+_WATER_HEATER_UNIT_ATTRIBUTES = {
+    WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
 }
 _WEATHER_UNIT_ATTRIBUTES = {
-    ATTR_WEATHER_TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
+    WeatherEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
 }
 
 
@@ -255,15 +257,17 @@ async def test_temperature_trigger_sensor_crossed_threshold_behavior_all(
         *parametrize_numerical_attribute_changed_trigger_states(
             "temperature.changed",
             HVACMode.AUTO,
-            CLIMATE_ATTR_CURRENT_TEMPERATURE,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE,
             threshold_unit=UnitOfTemperature.CELSIUS,
+            unit_attributes=_CLIMATE_UNIT_ATTRIBUTES,
             attribute_required=True,
         ),
         *parametrize_numerical_attribute_crossed_threshold_trigger_states(
             "temperature.crossed_threshold",
             HVACMode.AUTO,
-            CLIMATE_ATTR_CURRENT_TEMPERATURE,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE,
             threshold_unit=UnitOfTemperature.CELSIUS,
+            unit_attributes=_CLIMATE_UNIT_ATTRIBUTES,
             attribute_required=True,
         ),
     ],
@@ -301,8 +305,9 @@ async def test_temperature_trigger_climate_behavior_each(
         *parametrize_numerical_attribute_crossed_threshold_trigger_states(
             "temperature.crossed_threshold",
             HVACMode.AUTO,
-            CLIMATE_ATTR_CURRENT_TEMPERATURE,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE,
             threshold_unit=UnitOfTemperature.CELSIUS,
+            unit_attributes=_CLIMATE_UNIT_ATTRIBUTES,
             attribute_required=True,
         ),
     ],
@@ -340,8 +345,9 @@ async def test_temperature_trigger_climate_crossed_threshold_behavior_first(
         *parametrize_numerical_attribute_crossed_threshold_trigger_states(
             "temperature.crossed_threshold",
             HVACMode.AUTO,
-            CLIMATE_ATTR_CURRENT_TEMPERATURE,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE,
             threshold_unit=UnitOfTemperature.CELSIUS,
+            unit_attributes=_CLIMATE_UNIT_ATTRIBUTES,
             attribute_required=True,
         ),
     ],
@@ -382,15 +388,17 @@ async def test_temperature_trigger_climate_crossed_threshold_behavior_all(
         *parametrize_numerical_attribute_changed_trigger_states(
             "temperature.changed",
             "eco",
-            WATER_HEATER_ATTR_CURRENT_TEMPERATURE,
+            WaterHeaterStateAttribute.CURRENT_TEMPERATURE,
             threshold_unit=UnitOfTemperature.CELSIUS,
+            unit_attributes=_WATER_HEATER_UNIT_ATTRIBUTES,
             attribute_required=True,
         ),
         *parametrize_numerical_attribute_crossed_threshold_trigger_states(
             "temperature.crossed_threshold",
             "eco",
-            WATER_HEATER_ATTR_CURRENT_TEMPERATURE,
+            WaterHeaterStateAttribute.CURRENT_TEMPERATURE,
             threshold_unit=UnitOfTemperature.CELSIUS,
+            unit_attributes=_WATER_HEATER_UNIT_ATTRIBUTES,
             attribute_required=True,
         ),
     ],
@@ -428,8 +436,9 @@ async def test_temperature_trigger_water_heater_behavior_each(
         *parametrize_numerical_attribute_crossed_threshold_trigger_states(
             "temperature.crossed_threshold",
             "eco",
-            WATER_HEATER_ATTR_CURRENT_TEMPERATURE,
+            WaterHeaterStateAttribute.CURRENT_TEMPERATURE,
             threshold_unit=UnitOfTemperature.CELSIUS,
+            unit_attributes=_WATER_HEATER_UNIT_ATTRIBUTES,
             attribute_required=True,
         ),
     ],
@@ -467,8 +476,9 @@ async def test_temperature_trigger_water_heater_crossed_threshold_behavior_first
         *parametrize_numerical_attribute_crossed_threshold_trigger_states(
             "temperature.crossed_threshold",
             "eco",
-            WATER_HEATER_ATTR_CURRENT_TEMPERATURE,
+            WaterHeaterStateAttribute.CURRENT_TEMPERATURE,
             threshold_unit=UnitOfTemperature.CELSIUS,
+            unit_attributes=_WATER_HEATER_UNIT_ATTRIBUTES,
             attribute_required=True,
         ),
     ],
@@ -509,7 +519,7 @@ async def test_temperature_trigger_water_heater_crossed_threshold_behavior_all(
         *parametrize_numerical_attribute_changed_trigger_states(
             "temperature.changed",
             "sunny",
-            ATTR_WEATHER_TEMPERATURE,
+            WeatherEntityStateAttribute.TEMPERATURE,
             threshold_unit=UnitOfTemperature.CELSIUS,
             unit_attributes=_WEATHER_UNIT_ATTRIBUTES,
             attribute_required=True,
@@ -517,7 +527,7 @@ async def test_temperature_trigger_water_heater_crossed_threshold_behavior_all(
         *parametrize_numerical_attribute_crossed_threshold_trigger_states(
             "temperature.crossed_threshold",
             "sunny",
-            ATTR_WEATHER_TEMPERATURE,
+            WeatherEntityStateAttribute.TEMPERATURE,
             threshold_unit=UnitOfTemperature.CELSIUS,
             unit_attributes=_WEATHER_UNIT_ATTRIBUTES,
             attribute_required=True,
@@ -557,7 +567,7 @@ async def test_temperature_trigger_weather_behavior_each(
         *parametrize_numerical_attribute_crossed_threshold_trigger_states(
             "temperature.crossed_threshold",
             "sunny",
-            ATTR_WEATHER_TEMPERATURE,
+            WeatherEntityStateAttribute.TEMPERATURE,
             threshold_unit=UnitOfTemperature.CELSIUS,
             unit_attributes=_WEATHER_UNIT_ATTRIBUTES,
             attribute_required=True,
@@ -597,7 +607,7 @@ async def test_temperature_trigger_weather_crossed_threshold_behavior_first(
         *parametrize_numerical_attribute_crossed_threshold_trigger_states(
             "temperature.crossed_threshold",
             "sunny",
-            ATTR_WEATHER_TEMPERATURE,
+            WeatherEntityStateAttribute.TEMPERATURE,
             threshold_unit=UnitOfTemperature.CELSIUS,
             unit_attributes=_WEATHER_UNIT_ATTRIBUTES,
             attribute_required=True,
@@ -642,8 +652,8 @@ async def test_temperature_trigger_unit_conversion_sensor_celsius_to_fahrenheit(
         entity_id,
         "20",
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
         },
     )
     await hass.async_block_till_done()
@@ -657,7 +667,7 @@ async def test_temperature_trigger_unit_conversion_sensor_celsius_to_fahrenheit(
                 "value": {"number": 70, "unit_of_measurement": "°F"},
             }
         },
-        {CONF_ENTITY_ID: [entity_id]},
+        {TargetKey.ENTITY_ID: [entity_id]},
         calls,
     )
 
@@ -666,8 +676,8 @@ async def test_temperature_trigger_unit_conversion_sensor_celsius_to_fahrenheit(
         entity_id,
         "20",
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
         },
     )
     await hass.async_block_till_done()
@@ -678,8 +688,8 @@ async def test_temperature_trigger_unit_conversion_sensor_celsius_to_fahrenheit(
         entity_id,
         "22",
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
         },
     )
     await hass.async_block_till_done()
@@ -699,8 +709,8 @@ async def test_temperature_trigger_unit_conversion_sensor_fahrenheit_to_celsius(
         entity_id,
         "70",
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
         },
     )
     await hass.async_block_till_done()
@@ -714,7 +724,7 @@ async def test_temperature_trigger_unit_conversion_sensor_fahrenheit_to_celsius(
                 "value": {"number": 25, "unit_of_measurement": "°C"},
             }
         },
-        {CONF_ENTITY_ID: [entity_id]},
+        {TargetKey.ENTITY_ID: [entity_id]},
         calls,
     )
 
@@ -723,8 +733,8 @@ async def test_temperature_trigger_unit_conversion_sensor_fahrenheit_to_celsius(
         entity_id,
         "70",
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
         },
     )
     await hass.async_block_till_done()
@@ -735,8 +745,8 @@ async def test_temperature_trigger_unit_conversion_sensor_fahrenheit_to_celsius(
         entity_id,
         "80",
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
         },
     )
     await hass.async_block_till_done()
@@ -757,8 +767,8 @@ async def test_temperature_trigger_unit_conversion_changed(
         entity_id,
         "18",
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
         },
     )
     await hass.async_block_till_done()
@@ -773,7 +783,7 @@ async def test_temperature_trigger_unit_conversion_changed(
                 "value_max": {"number": 77, "unit_of_measurement": "°F"},
             }
         },
-        {CONF_ENTITY_ID: [entity_id]},
+        {TargetKey.ENTITY_ID: [entity_id]},
         calls,
     )
 
@@ -782,8 +792,8 @@ async def test_temperature_trigger_unit_conversion_changed(
         entity_id,
         "19",
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
         },
     )
     await hass.async_block_till_done()
@@ -794,8 +804,8 @@ async def test_temperature_trigger_unit_conversion_changed(
         entity_id,
         "22",
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
         },
     )
     await hass.async_block_till_done()
@@ -807,8 +817,8 @@ async def test_temperature_trigger_unit_conversion_changed(
         entity_id,
         "26",
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
         },
     )
     await hass.async_block_till_done()
@@ -828,8 +838,8 @@ async def test_temperature_trigger_unit_conversion_weather(
         entity_id,
         "sunny",
         {
-            ATTR_WEATHER_TEMPERATURE: 70,
-            ATTR_WEATHER_TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
+            WeatherEntityStateAttribute.TEMPERATURE: 70,
+            WeatherEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
         },
     )
     await hass.async_block_till_done()
@@ -843,7 +853,7 @@ async def test_temperature_trigger_unit_conversion_weather(
                 "value": {"number": 25, "unit_of_measurement": "°C"},
             }
         },
-        {CONF_ENTITY_ID: [entity_id]},
+        {TargetKey.ENTITY_ID: [entity_id]},
         calls,
     )
 
@@ -852,8 +862,8 @@ async def test_temperature_trigger_unit_conversion_weather(
         entity_id,
         "sunny",
         {
-            ATTR_WEATHER_TEMPERATURE: 70,
-            ATTR_WEATHER_TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
+            WeatherEntityStateAttribute.TEMPERATURE: 70,
+            WeatherEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
         },
     )
     await hass.async_block_till_done()
@@ -864,10 +874,88 @@ async def test_temperature_trigger_unit_conversion_weather(
         entity_id,
         "sunny",
         {
-            ATTR_WEATHER_TEMPERATURE: 80,
-            ATTR_WEATHER_TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
+            WeatherEntityStateAttribute.TEMPERATURE: 80,
+            WeatherEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
         },
     )
     await hass.async_block_till_done()
     assert len(calls) == 1
     calls.clear()
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "state", "temperature_attribute", "unit_attribute"),
+    [
+        pytest.param(
+            "climate.test",
+            HVACMode.AUTO,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE,
+            ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT,
+            id="climate",
+        ),
+        pytest.param(
+            "water_heater.test",
+            "eco",
+            WaterHeaterStateAttribute.CURRENT_TEMPERATURE,
+            WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT,
+            id="water_heater",
+        ),
+    ],
+)
+async def test_temperature_trigger_unit_conversion_temperature_unit_attribute(
+    hass: HomeAssistant,
+    entity_id: str,
+    state: str,
+    temperature_attribute: str,
+    unit_attribute: str,
+) -> None:
+    """Test the trigger uses the temperature_unit attribute, not the system unit."""
+    calls: list[str] = []
+
+    # The system unit is °C, the entity reports in °F
+    hass.states.async_set(
+        entity_id,
+        state,
+        {
+            temperature_attribute: 70,
+            unit_attribute: UnitOfTemperature.FAHRENHEIT,
+        },
+    )
+    await hass.async_block_till_done()
+
+    await arm_trigger(
+        hass,
+        "temperature.crossed_threshold",
+        {
+            "threshold": {
+                "type": "above",
+                "value": {"number": 25, "unit_of_measurement": "°C"},
+            }
+        },
+        {TargetKey.ENTITY_ID: [entity_id]},
+        calls,
+    )
+
+    # 70°F = 21.1°C, below 25°C - should NOT trigger
+    hass.states.async_set(
+        entity_id,
+        state,
+        {
+            temperature_attribute: 70,
+            unit_attribute: UnitOfTemperature.FAHRENHEIT,
+        },
+    )
+    await hass.async_block_till_done()
+    assert len(calls) == 0
+
+    # 80°F = 26.7°C, above 25°C - should trigger
+    hass.states.async_set(
+        entity_id,
+        state,
+        {
+            temperature_attribute: 80,
+            unit_attribute: UnitOfTemperature.FAHRENHEIT,
+        },
+    )
+    await hass.async_block_till_done()
+    assert len(calls) == 1

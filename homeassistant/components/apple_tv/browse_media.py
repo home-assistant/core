@@ -17,6 +17,7 @@ def build_app_list(app_list: dict[str, str]) -> BrowseMedia:
         media_content_id="apps",
         media_content_type=MediaType.APPS,
         title="Apps",
+        thumbnail="/api/brands/integration/apple_tv/logo.png",
         can_play=False,
         can_expand=True,
         children=[item_payload(item) for item in media_list],

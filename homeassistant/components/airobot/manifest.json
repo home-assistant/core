@@ -4,6 +4,7 @@
   "categories": ["climate.fans_ventilation", "climate.thermostats_heating"],
   "codeowners": ["@mettolen", "@dmednis"],
   "config_flow": true,
+  "connectivity": ["modbus", "network"],
   "dependencies": ["modbus"],
   "dhcp": [
     {

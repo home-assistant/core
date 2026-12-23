@@ -12,10 +12,18 @@ from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import probatio
 import pytest
+from pytest_homeassistant.common import (
+    MockModule,
+    MockPlatform,
+    get_test_config_dir,
+    mock_integration,
+    mock_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 import yaml
 
 from homeassistant import config as config_util, loader
+from homeassistant.components.device_automation import InvalidDeviceAutomationConfig
 from homeassistant.const import CONF_PACKAGES, __version__
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.exceptions import ConfigValidationError, HomeAssistantError
@@ -24,14 +32,6 @@ from homeassistant.helpers.redact import REDACTED
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import Integration, async_get_integration
 from homeassistant.util.yaml import SECRET_YAML, load_yaml_dict
-
-from .common import (
-    MockModule,
-    MockPlatform,
-    get_test_config_dir,
-    mock_integration,
-    mock_platform,
-)
 
 CONFIG_DIR = get_test_config_dir()
 YAML_PATH = os.path.join(CONFIG_DIR, config_util.YAML_CONFIG_FILE)
@@ -1511,6 +1511,23 @@ async def test_stringify_invalid_redacts_a_secret(
     ) == (
         "Invalid config for 'demo': length of value must be at least 12 for "
         f"dictionary value 'password', got {expected_value}"
+    )
+
+
+async def test_stringify_invalid_translated(hass: HomeAssistant) -> None:
+    """Test a translated error is reported with its translation, not its key."""
+    err = InvalidDeviceAutomationConfig(
+        path=["triggers", 0],
+        translation_domain="homeassistant",
+        translation_key="service_not_found",
+        translation_placeholders={"domain": "test", "service": "missing"},
+    )
+
+    assert config_util.stringify_invalid(
+        hass, err, "template", {"triggers": [{"a": 1}]}, None, 500
+    ) == (
+        "Invalid config for 'template': Action test.missing not found "
+        "'triggers->0', got {'a': 1}"
     )
 
 

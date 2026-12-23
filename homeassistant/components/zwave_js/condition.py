@@ -8,7 +8,7 @@ import probatio
 from zwave_js_server.const import CommandClass
 from zwave_js_server.model.node import Node as ZwaveNode
 
-from homeassistant.const import ATTR_DEVICE_ID, CONF_OPTIONS
+from homeassistant.const import CONF_DEVICE_ID, CONF_OPTIONS
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.condition import (
@@ -46,7 +46,7 @@ CONF_STATUS = "status"
 _CONDITION_VALUE_SCHEMA = probatio.Any(bool, int, float, dict, cv.string)
 
 _BASE_SCHEMA_DICT: dict[probatio.Marker, Any] = {
-    probatio.Required(ATTR_DEVICE_ID): probatio.All(probatio.EnsureList(), [cv.string]),
+    probatio.Required(CONF_DEVICE_ID): probatio.All(probatio.EnsureList(), [cv.string]),
     probatio.Required(ATTR_BEHAVIOR, default=BEHAVIOR_ANY): probatio.In(
         [BEHAVIOR_ANY, BEHAVIOR_ALL]
     ),
@@ -112,15 +112,15 @@ class _ZwaveNodeCondition(Condition):
     ) -> ConfigType:
         """Validate config."""
         config = cls._schema(config)
-        device_ids = config[CONF_OPTIONS][ATTR_DEVICE_ID]
-        if async_bypass_dynamic_config_validation(hass, {ATTR_DEVICE_ID: device_ids}):
-            return config
+        device_ids = config[CONF_OPTIONS][CONF_DEVICE_ID]
+        if async_bypass_dynamic_config_validation(hass, {CONF_DEVICE_ID: device_ids}):
+            return config  # type: ignore[no-any-return]
 
         nodes = _async_resolve_nodes(hass, device_ids)
         if not nodes:
             raise probatio.Invalid("No nodes found for the given devices")
         cls._validate_nodes(nodes, config[CONF_OPTIONS])
-        return config
+        return config  # type: ignore[no-any-return]
 
     @classmethod
     def _validate_nodes(cls, nodes: set[ZwaveNode], options: dict[str, Any]) -> None:
@@ -140,7 +140,7 @@ class _ZwaveNodeCondition(Condition):
     @override
     def _async_check(self, **kwargs: Unpack[ConditionCheckParams]) -> bool:
         """Test the condition against all targeted nodes."""
-        nodes = _async_resolve_nodes(self._hass, self._options[ATTR_DEVICE_ID])
+        nodes = _async_resolve_nodes(self._hass, self._options[CONF_DEVICE_ID])
         combine: Callable[[Iterable[object]], bool] = (
             all if self._options[ATTR_BEHAVIOR] == BEHAVIOR_ALL else any
         )

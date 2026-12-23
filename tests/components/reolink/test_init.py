@@ -8,6 +8,8 @@ from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.typing import WebSocketGenerator
 from reolink_aio.exceptions import (
     ApiError,
     CredentialsInvalidError,
@@ -65,21 +67,22 @@ from .conftest import (
     TEST_CAM_MODEL,
     TEST_CAM_NAME,
     TEST_HOST,
+    TEST_HOST2,
     TEST_HOST_MODEL,
     TEST_MAC,
+    TEST_MAC2,
     TEST_MAC_CAM,
     TEST_NVR_NAME,
     TEST_PASSWORD,
     TEST_PORT,
     TEST_PRIVACY,
     TEST_UID,
+    TEST_UID2,
     TEST_UID_CAM,
     TEST_USE_HTTPS,
     TEST_USERNAME,
+    _init_host_mock,
 )
-
-from tests.common import MockConfigEntry, async_fire_time_changed
-from tests.typing import WebSocketGenerator
 
 pytestmark = pytest.mark.usefixtures("reolink_host", "reolink_platforms")
 
@@ -508,7 +511,7 @@ async def test_via_device_id_chain(
 ) -> None:
     """Test the host -> camera -> chime devices are linked via via_device_id."""
 
-    def mock_supported(ch, capability):
+    def mock_supported(ch, capability, sub_channel=None):
         if capability == "UID":
             return support_uid
         return True
@@ -630,7 +633,7 @@ async def test_migrate_entity_ids(
 ) -> None:
     """Test entity ids that need to be migrated."""
 
-    def mock_supported(ch, capability):
+    def mock_supported(ch, capability, sub_channel=None):
         if capability == "UID" and ch is None:
             return support_uid
         if capability == "UID":
@@ -703,7 +706,7 @@ async def test_migrate_entity_id_zoom(
     original_id = f"{TEST_UID}_0_zoom"
     new_id = f"{TEST_UID}_1_zoom"
 
-    def mock_supported(ch, capability):
+    def mock_supported(ch, capability, sub_channel=None, any_sub=False):
         if capability == "UID" and ch is None:
             return True
         if capability == "UID":
@@ -760,6 +763,95 @@ async def test_migrate_entity_id_zoom(
     assert entity_registry.async_get(entity_id).original_name == "Zoom"
 
 
+@pytest.mark.parametrize(
+    ("ch_id", "is_nvr"),
+    [
+        ("0", False),
+        (TEST_UID_CAM, True),
+    ],
+)
+@pytest.mark.parametrize(
+    ("domain", "key", "migrated_capability", "sub_ch"),
+    [
+        (Platform.BINARY_SENSOR, "motion", "motion_detection", 1),
+        (Platform.BINARY_SENSOR, "crossline_person_1", "ai_crossline", 0),
+        (Platform.NUMBER, "crossline_sensitivity_1", "ai_crossline", 0),
+    ],
+)
+async def test_migrate_entity_id_sub_channel(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    reolink_host: MagicMock,
+    entity_registry: er.EntityRegistry,
+    ch_id: str,
+    is_nvr: bool,
+    domain: Platform,
+    key: str,
+    migrated_capability: str,
+    sub_ch: int,
+) -> None:
+    """Test entity ids that need to be migrated to a sub channel."""
+    original_id = f"{TEST_UID}_{ch_id}_{key}"
+    new_id = f"{TEST_UID}_{ch_id}_sub{sub_ch:02d}_{key}"
+    unchanged_id = f"{TEST_UID}_{ch_id}_person"
+
+    def mock_supported(ch, capability, sub_channel=None, any_sub=False):
+        if capability == "UID" and ch is not None:
+            return is_nvr
+        if any_sub:
+            return True
+        if capability == migrated_capability:
+            return sub_channel == sub_ch
+        return sub_channel is None
+
+    reolink_host.is_nvr = is_nvr
+    reolink_host.sub_channels.return_value = {None, sub_ch}
+    reolink_host.supported = mock_supported
+
+    entity_registry.async_get_or_create(
+        domain=domain,
+        platform=DOMAIN,
+        unique_id=new_id,
+        config_entry=config_entry,
+        suggested_object_id=new_id,
+        disabled_by=None,
+        original_name="NEEDS_REMOVAL",
+    )
+
+    entity_registry.async_get_or_create(
+        domain=domain,
+        platform=DOMAIN,
+        unique_id=original_id,
+        config_entry=config_entry,
+        suggested_object_id=original_id,
+        disabled_by=None,
+        original_name="Motion",
+    )
+
+    entity_registry.async_get_or_create(
+        domain=domain,
+        platform=DOMAIN,
+        unique_id=unchanged_id,
+        config_entry=config_entry,
+        suggested_object_id=unchanged_id,
+        disabled_by=None,
+    )
+
+    assert entity_registry.async_get_entity_id(domain, DOMAIN, original_id)
+    entity_id = entity_registry.async_get_entity_id(domain, DOMAIN, new_id)
+    assert entity_registry.async_get(entity_id).original_name == "NEEDS_REMOVAL"
+
+    with patch("homeassistant.components.reolink.PLATFORMS", [domain]):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get_entity_id(domain, DOMAIN, original_id) is None
+    entity_id = entity_registry.async_get_entity_id(domain, DOMAIN, new_id)
+    assert entity_id == f"{domain}.{original_id.lower()}"
+    assert hass.states.get(entity_id) is not None
+    assert entity_registry.async_get_entity_id(domain, DOMAIN, unchanged_id)
+
+
 async def test_migrate_with_already_existing_device(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
@@ -772,7 +864,7 @@ async def test_migrate_with_already_existing_device(
     new_dev_id = f"{TEST_UID}_{TEST_UID_CAM}"
     domain = Platform.SWITCH
 
-    def mock_supported(ch, capability):
+    def mock_supported(ch, capability, sub_channel=None):
         if capability == "UID" and ch is None:
             return True
         if capability == "UID":
@@ -837,7 +929,7 @@ async def test_migrate_with_already_existing_entity(
     dev_id = f"{TEST_UID}_{TEST_UID_CAM}"
     domain = Platform.SWITCH
 
-    def mock_supported(ch, capability):
+    def mock_supported(ch, capability, sub_channel=None):
         if capability == "UID" and ch is None:
             return True
         if capability == "UID":
@@ -1066,11 +1158,16 @@ async def test_no_repair_issue(
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert (DOMAIN, "https_webhook") not in issue_registry.issues
-    assert (DOMAIN, "webhook_url") not in issue_registry.issues
-    assert (DOMAIN, "enable_port") not in issue_registry.issues
-    assert (DOMAIN, "firmware_update") not in issue_registry.issues
-    assert (DOMAIN, "ssl") not in issue_registry.issues
+    for issue_id in (
+        "https_webhook",
+        "webhook_url",
+        "enable_port",
+        "firmware_update_host",
+        "ssl",
+    ):
+        assert (DOMAIN, f"{issue_id}_{config_entry.entry_id}") not in (
+            issue_registry.issues
+        )
 
 
 async def test_https_repair_issue(
@@ -1097,7 +1194,12 @@ async def test_https_repair_issue(
         assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert (DOMAIN, "https_webhook") in issue_registry.issues
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"https_webhook_{config_entry.entry_id}"
+    )
+    assert issue is not None
+    assert issue.config_entry_id == config_entry.entry_id
+    assert issue.translation_placeholders["name"] == TEST_NVR_NAME
 
 
 async def test_ssl_repair_issue(
@@ -1127,7 +1229,10 @@ async def test_ssl_repair_issue(
         assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert (DOMAIN, "ssl") in issue_registry.issues
+    issue = issue_registry.async_get_issue(DOMAIN, f"ssl_{config_entry.entry_id}")
+    assert issue is not None
+    assert issue.config_entry_id == config_entry.entry_id
+    assert issue.translation_placeholders["name"] == TEST_NVR_NAME
 
 
 @pytest.mark.parametrize("protocol", ["rtsp", "rtmp"])
@@ -1147,7 +1252,11 @@ async def test_port_repair_issue(
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert (DOMAIN, "enable_port") in issue_registry.issues
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"enable_port_{config_entry.entry_id}"
+    )
+    assert issue is not None
+    assert issue.config_entry_id == config_entry.entry_id
 
 
 async def test_webhook_repair_issue(
@@ -1170,7 +1279,11 @@ async def test_webhook_repair_issue(
         assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert (DOMAIN, "webhook_url") in issue_registry.issues
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"webhook_url_{config_entry.entry_id}"
+    )
+    assert issue is not None
+    assert issue.config_entry_id == config_entry.entry_id
 
 
 async def test_firmware_repair_issue(
@@ -1184,7 +1297,56 @@ async def test_firmware_repair_issue(
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert (DOMAIN, "firmware_update_host") in issue_registry.issues
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"firmware_update_host_{config_entry.entry_id}"
+    )
+    assert issue is not None
+    assert issue.config_entry_id == config_entry.entry_id
+
+
+async def test_firmware_repair_issue_per_entry(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    reolink_host_class: MagicMock,
+    reolink_host: MagicMock,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test each host gets its own firmware issue, removed with its entry."""
+    reolink_host.camera_sw_version_update_required.return_value = True
+    reolink_host_2 = MagicMock()
+    _init_host_mock(reolink_host_2)
+    reolink_host_2.mac_address = TEST_MAC2
+    reolink_host_2.uid = TEST_UID2
+    reolink_host_2.camera_sw_version_update_required.return_value = True
+    reolink_host_class.side_effect = lambda host, *args, **kwargs: (
+        reolink_host_2 if host == TEST_HOST2 else reolink_host
+    )
+    config_entry_2 = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=format_mac(TEST_MAC2),
+        data={**config_entry.data, CONF_HOST: TEST_HOST2, CONF_UID: TEST_UID2},
+        options=config_entry.options,
+        title="Second NVR",
+    )
+    config_entry_2.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert config_entry_2.state is ConfigEntryState.LOADED
+
+    issue_id_1 = f"firmware_update_host_{config_entry.entry_id}"
+    issue_id_2 = f"firmware_update_host_{config_entry_2.entry_id}"
+    issue_1 = issue_registry.async_get_issue(DOMAIN, issue_id_1)
+    issue_2 = issue_registry.async_get_issue(DOMAIN, issue_id_2)
+    assert issue_1 is not None
+    assert issue_1.config_entry_id == config_entry.entry_id
+    assert issue_2 is not None
+    assert issue_2.config_entry_id == config_entry_2.entry_id
+
+    await hass.config_entries.async_remove(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert issue_registry.async_get_issue(DOMAIN, issue_id_1) is None
+    assert issue_registry.async_get_issue(DOMAIN, issue_id_2) is not None
 
 
 async def test_password_too_long_repair_issue(
@@ -1214,10 +1376,14 @@ async def test_password_too_long_repair_issue(
     assert not await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert (
-        DOMAIN,
-        f"password_too_long_{config_entry.entry_id}",
-    ) in issue_registry.issues
+    issue_id = f"password_too_long_{config_entry.entry_id}"
+    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
+    assert issue is not None
+    assert issue.config_entry_id == config_entry.entry_id
+
+    await hass.config_entries.async_remove(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
 
 async def test_new_device_discovered(

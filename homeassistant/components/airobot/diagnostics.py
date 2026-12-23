@@ -21,22 +21,17 @@ async def async_get_config_entry_diagnostics(
     if isinstance(coordinator, AirobotVUCoordinator):
         return {
             "entry_data": async_redact_data(entry.data, TO_REDACT_CONFIG),
-            "data": asdict(coordinator.data) if coordinator.data else None,
-        }
-
-    # Thermostat diagnostics
-    device_capabilities = None
-    if coordinator.data:
-        device_capabilities = {
-            "has_floor_sensor": coordinator.data.status.has_floor_sensor,
-            "has_co2_sensor": coordinator.data.status.has_co2_sensor,
-            "hw_version": coordinator.data.status.hw_version,
-            "fw_version": coordinator.data.status.fw_version,
+            "data": asdict(coordinator.data),
         }
 
     return {
         "entry_data": async_redact_data(entry.data, TO_REDACT_CONFIG),
-        "device_capabilities": device_capabilities,
-        "status": asdict(coordinator.data.status) if coordinator.data else None,
-        "settings": asdict(coordinator.data.settings) if coordinator.data else None,
+        "device_capabilities": {
+            "has_floor_sensor": coordinator.data.status.has_floor_sensor,
+            "has_co2_sensor": coordinator.data.status.has_co2_sensor,
+            "hw_version": coordinator.data.status.hw_version,
+            "fw_version": coordinator.data.status.fw_version,
+        },
+        "status": asdict(coordinator.data.status),
+        "settings": asdict(coordinator.data.settings),
     }

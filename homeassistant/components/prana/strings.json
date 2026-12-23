@@ -6,7 +6,7 @@
       "invalid_device_or_unreachable": "The device is invalid or unreachable"
     },
     "error": {
-      "invalid_device_or_unreachable": "The device is invalid or unreachable"
+      "invalid_device_or_unreachable": "[%key:component::prana::config::abort::invalid_device_or_unreachable%]"
     },
     "step": {
       "confirm": {
@@ -55,6 +55,9 @@
       }
     },
     "sensor": {
+      "extract_temperature": {
+        "name": "Extract temperature"
+      },
       "inside_temperature": {
         "name": "Inside temperature"
       },
@@ -66,14 +69,23 @@
       },
       "outside_temperature_2": {
         "name": "Outside temperature 2"
+      },
+      "supply_temperature": {
+        "name": "Supply temperature"
       }
     },
     "switch": {
       "auto": {
         "name": "Auto"
       },
+      "auto_comfort": {
+        "name": "Auto comfort"
+      },
       "auto_plus": {
         "name": "Auto plus"
+      },
+      "auto_turbo": {
+        "name": "Auto turbo"
       },
       "bound": {
         "name": "Bound"

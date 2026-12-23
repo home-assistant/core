@@ -7,10 +7,9 @@ from typing import Any, override
 import probatio
 
 from homeassistant.components.remote import (
-    ATTR_DELAY_SECS,
-    ATTR_NUM_REPEATS,
     DEFAULT_DELAY_SECS,
     RemoteEntity,
+    RemoteServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
@@ -102,8 +101,8 @@ class VizioRemote(VizioEntity, RemoteEntity):
     @override
     async def async_send_command(self, command: Iterable[str], **kwargs: Any) -> None:
         """Send remote commands to the device."""
-        num_repeats: int = kwargs.get(ATTR_NUM_REPEATS, 1)
-        delay: float = kwargs.get(ATTR_DELAY_SECS, DEFAULT_DELAY_SECS)
+        num_repeats: int = kwargs.get(RemoteServiceArgument.NUM_REPEATS, 1)
+        delay: float = kwargs.get(RemoteServiceArgument.DELAY_SECS, DEFAULT_DELAY_SECS)
         resolved = [
             probatio.All(probatio.Lower, self._resolve_command)(cmd) for cmd in command
         ]

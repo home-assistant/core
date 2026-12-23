@@ -6,17 +6,12 @@ import pytest
 import pywilight
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_HS_COLOR,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
+    LightService,
+    LightServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -162,8 +157,8 @@ async def test_on_off_light_state(
     # Turn on
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "light.wl000000000099_1"},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: "light.wl000000000099_1"},
         blocking=True,
     )
 
@@ -175,8 +170,8 @@ async def test_on_off_light_state(
     # Turn off
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: "light.wl000000000099_1"},
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "light.wl000000000099_1"},
         blocking=True,
     )
 
@@ -194,8 +189,11 @@ async def test_dimmer_light_state(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_BRIGHTNESS: 42, ATTR_ENTITY_ID: "light.wl000000000099_1"},
+        LightService.TURN_ON,
+        {
+            LightServiceArgument.BRIGHTNESS: 42,
+            TargetKey.ENTITY_ID: "light.wl000000000099_1",
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -203,12 +201,15 @@ async def test_dimmer_light_state(
     state = hass.states.get("light.wl000000000099_1")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 42
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 42
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_BRIGHTNESS: 0, ATTR_ENTITY_ID: "light.wl000000000099_1"},
+        LightService.TURN_ON,
+        {
+            LightServiceArgument.BRIGHTNESS: 0,
+            TargetKey.ENTITY_ID: "light.wl000000000099_1",
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -219,8 +220,11 @@ async def test_dimmer_light_state(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_BRIGHTNESS: 100, ATTR_ENTITY_ID: "light.wl000000000099_1"},
+        LightService.TURN_ON,
+        {
+            LightServiceArgument.BRIGHTNESS: 100,
+            TargetKey.ENTITY_ID: "light.wl000000000099_1",
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -228,12 +232,12 @@ async def test_dimmer_light_state(
     state = hass.states.get("light.wl000000000099_1")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 100
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 100
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: "light.wl000000000099_1"},
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "light.wl000000000099_1"},
         blocking=True,
     )
 
@@ -245,8 +249,8 @@ async def test_dimmer_light_state(
     # Turn on
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "light.wl000000000099_1"},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: "light.wl000000000099_1"},
         blocking=True,
     )
 
@@ -264,11 +268,11 @@ async def test_color_light_state(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
-            ATTR_BRIGHTNESS: 42,
-            ATTR_HS_COLOR: [0, 100],
-            ATTR_ENTITY_ID: "light.wl000000000099_1",
+            LightServiceArgument.BRIGHTNESS: 42,
+            LightServiceArgument.HS_COLOR: [0, 100],
+            TargetKey.ENTITY_ID: "light.wl000000000099_1",
         },
         blocking=True,
     )
@@ -277,17 +281,20 @@ async def test_color_light_state(
     state = hass.states.get("light.wl000000000099_1")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 42
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 42
     state_color = [
-        round(state.attributes.get(ATTR_HS_COLOR)[0]),
-        round(state.attributes.get(ATTR_HS_COLOR)[1]),
+        round(state.attributes.get(LightEntityStateAttribute.HS_COLOR)[0]),
+        round(state.attributes.get(LightEntityStateAttribute.HS_COLOR)[1]),
     ]
     assert state_color == [0, 100]
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_BRIGHTNESS: 0, ATTR_ENTITY_ID: "light.wl000000000099_1"},
+        LightService.TURN_ON,
+        {
+            LightServiceArgument.BRIGHTNESS: 0,
+            TargetKey.ENTITY_ID: "light.wl000000000099_1",
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -298,11 +305,11 @@ async def test_color_light_state(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
-            ATTR_BRIGHTNESS: 100,
-            ATTR_HS_COLOR: [270, 50],
-            ATTR_ENTITY_ID: "light.wl000000000099_1",
+            LightServiceArgument.BRIGHTNESS: 100,
+            LightServiceArgument.HS_COLOR: [270, 50],
+            TargetKey.ENTITY_ID: "light.wl000000000099_1",
         },
         blocking=True,
     )
@@ -311,17 +318,17 @@ async def test_color_light_state(
     state = hass.states.get("light.wl000000000099_1")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 100
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 100
     state_color = [
-        round(state.attributes.get(ATTR_HS_COLOR)[0]),
-        round(state.attributes.get(ATTR_HS_COLOR)[1]),
+        round(state.attributes.get(LightEntityStateAttribute.HS_COLOR)[0]),
+        round(state.attributes.get(LightEntityStateAttribute.HS_COLOR)[1]),
     ]
     assert state_color == [270, 50]
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: "light.wl000000000099_1"},
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "light.wl000000000099_1"},
         blocking=True,
     )
 
@@ -333,8 +340,8 @@ async def test_color_light_state(
     # Turn on
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "light.wl000000000099_1"},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: "light.wl000000000099_1"},
         blocking=True,
     )
 
@@ -346,8 +353,11 @@ async def test_color_light_state(
     # Hue = 0, Saturation = 100
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_HS_COLOR: [0, 100], ATTR_ENTITY_ID: "light.wl000000000099_1"},
+        LightService.TURN_ON,
+        {
+            LightServiceArgument.HS_COLOR: [0, 100],
+            TargetKey.ENTITY_ID: "light.wl000000000099_1",
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -356,16 +366,19 @@ async def test_color_light_state(
     assert state
     assert state.state == STATE_ON
     state_color = [
-        round(state.attributes.get(ATTR_HS_COLOR)[0]),
-        round(state.attributes.get(ATTR_HS_COLOR)[1]),
+        round(state.attributes.get(LightEntityStateAttribute.HS_COLOR)[0]),
+        round(state.attributes.get(LightEntityStateAttribute.HS_COLOR)[1]),
     ]
     assert state_color == [0, 100]
 
     # Brightness = 60
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_BRIGHTNESS: 60, ATTR_ENTITY_ID: "light.wl000000000099_1"},
+        LightService.TURN_ON,
+        {
+            LightServiceArgument.BRIGHTNESS: 60,
+            TargetKey.ENTITY_ID: "light.wl000000000099_1",
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -373,4 +386,4 @@ async def test_color_light_state(
     state = hass.states.get("light.wl000000000099_1")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 60
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 60

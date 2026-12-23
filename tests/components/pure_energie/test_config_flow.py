@@ -8,7 +8,7 @@ import pytest
 
 from homeassistant.components.pure_energie.const import DOMAIN
 from homeassistant.config_entries import SOURCE_USER, SOURCE_ZEROCONF
-from homeassistant.const import CONF_HOST, CONF_MAC, CONF_NAME
+from homeassistant.const import CONF_HOST, CONF_MAC
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
@@ -54,10 +54,7 @@ async def test_full_zeroconf_flow_implementationn(hass: HomeAssistant) -> None:
         ),
     )
 
-    assert result.get("description_placeholders") == {
-        "model": "SBWF3102",
-        CONF_NAME: "Pure Energie Meter",
-    }
+    assert result.get("description_placeholders") == {"model": "SBWF3102"}
     assert result.get("step_id") == "zeroconf_confirm"
     assert result.get("type") is FlowResultType.FORM
 

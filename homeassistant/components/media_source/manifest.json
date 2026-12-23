@@ -1,7 +1,7 @@
 {
   "domain": "media_source",
   "name": "Media source",
-  "codeowners": ["@hunterjm"],
+  "codeowners": ["@home-assistant/core", "@hunterjm"],
   "dependencies": ["http"],
   "documentation": "https://www.home-assistant.io/integrations/media_source",
   "integration_type": "system",

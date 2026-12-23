@@ -1,4 +1,6 @@
 ---
+# PR-triggered runs have no fixed head branch, so the CTR-021 workflow_run branch filter cannot be satisfied.
+strict: false
 on:
   workflow_run:
     workflows: ["Check requirements (deterministic)"]
@@ -16,13 +18,22 @@ permissions:
 network:
   allowed:
     - python
+    - github.com
+    - raw.githubusercontent.com
     - gitlab.com
     - codeberg.org
 tools:
+  # An allowlist cannot restrict arguments, and `sort --compress-program`
+  # runs arbitrary commands.
+  bash: []
+  cli-proxy: false
   web-fetch: {}
   github:
     toolsets: [repos, pull_requests]
-    min-integrity: unapproved
+    allowed-repos: public
+    # Upstream file contents at a tag or SHA, commits by non-owner authors and
+    # PR diffs always have `none` integrity, whatever the repo's visibility.
+    min-integrity: none
 if: needs.prepare.outputs.skip != 'true'
 safe-outputs:
   add-comment:
@@ -47,7 +58,7 @@ jobs:
     steps:
       - name: Download deterministic-results artifact
         id: download
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: check-requirements-deterministic
           path: /tmp/deterministic
@@ -58,33 +69,31 @@ jobs:
         run: |
           echo "skip=$(jq -r '.skip_aw' /tmp/deterministic/results.json)" >> "${GITHUB_OUTPUT}"
           echo "pr_number=$(jq -r '.pr_number' /tmp/deterministic/results.json)" >> "${GITHUB_OUTPUT}"
+  verify_comment:
+    needs: [prepare, safe_outputs]
+    if: always() && github.event.workflow_run.conclusion == 'success' && needs.prepare.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify the agent posted a review comment
+        env:
+          COMMENT_ID: ${{ needs.safe_outputs.outputs.comment_id }}
+        run: |
+          if [ -z "${COMMENT_ID}" ]; then
+            echo "::error::Agent did not emit an add_comment safe-output; no review comment was posted to the PR."
+            exit 1
+          fi
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.workflow_run.id }}
   cancel-in-progress: true
 steps:
   - name: Download deterministic-results artifact
     if: github.event.workflow_run.conclusion == 'success'
-    uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+    uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
     with:
       name: check-requirements-deterministic
       path: /tmp/gh-aw/deterministic
       run-id: ${{ github.event.workflow_run.id }}
       github-token: ${{ secrets.GITHUB_TOKEN }}
-post-steps:
-  - name: Verify agent produced an add_comment safe-output
-    if: always() && github.event.workflow_run.conclusion == 'success'
-    run: |
-      OUTPUT=/tmp/gh-aw/agent_output.json
-      if [ ! -f "${OUTPUT}" ]; then
-        echo "::error::Agent output file ${OUTPUT} is missing; the agent did not run to completion."
-        exit 1
-      fi
-      if ! grep -q '"add_comment"' "${OUTPUT}"; then
-        echo "::error::Agent did not emit an add_comment safe-output; no review comment was posted to the PR."
-        echo "Agent output:"
-        cat "${OUTPUT}"
-        exit 1
-      fi
 description: >
   Resolves the deterministic-stage artifact's NEEDS_AGENT checks for changed
   Python package requirements on PRs targeting the core repo, then posts the
@@ -196,8 +205,10 @@ rubric:
 
 1. Locate the publish workflow / job (name or filename contains
    `release`, `publish`, `pypi`, or `deploy`).
-   - GitHub: list `.github/workflows/` via the `repos` MCP, pick the
-     promising file by name, fetch its contents.
+   - GitHub: list `.github/workflows` via the `repos` MCP, then `web-fetch`
+     the promising file from
+     `https://raw.githubusercontent.com/{owner}/{repo}/HEAD/.github/workflows/{file}`
+     (the MCP refuses workflow files).
    - GitLab: fetch `.gitlab-ci.yml` from the default ref via
      `https://gitlab.com/api/v4/projects/{id}/repository/files/.gitlab-ci.yml/raw?ref=HEAD`.
    - Codeberg (Forgejo): list `.forgejo/workflows/` (Forgejo Actions) — also
@@ -250,8 +261,8 @@ wrap calls in an executor.` (Same verdict for both modes.)
 
 - New package: grep public modules for `async def`, inspect each
   async body and transitive helpers.
-- Bump: fetch the compare diff
-  (`/repos/{owner}/{repo}/compare/{old}...{new}` on GitHub,
+- Bump: fetch the compare diff between `{old}` and `{new}`
+  (the compare page's `.diff` on GitHub,
   `/api/v4/projects/{id}/repository/compare?from={old}&to={new}` on
   GitLab, `/api/v1/repos/{owner}/{repo}/compare/{old}...{new}` on
   Codeberg, equivalent on other hosts). Only flag patterns on **added**
@@ -404,6 +415,10 @@ workflow on its own; a human reviewer decides whether to merge.
 
 ## Notes
 
+- There is no shell. Read `/tmp/gh-aw/deterministic/results.json`, and
+  any tool result that is too large and is saved to a file under `/tmp`,
+  with the built-in file view and search tools.
+- Inspect upstream source only through the `repos` MCP and `web-fetch`.
 - Be constructive; reference the inspected file by URL when useful.
 - Comment dedup is handled by gh-aw's `add_comment` safe-output via
   the `<!-- requirements-check -->` marker.

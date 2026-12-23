@@ -5,11 +5,13 @@ from unittest.mock import MagicMock, Mock
 from aiohttp import ClientConnectionError, ClientResponseError
 from bond_async import DeviceType
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.bond import DOMAIN, BondData
 from homeassistant.components.fan import DOMAIN as FAN_DOMAIN
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import ATTR_ASSUMED_STATE, CONF_ACCESS_TOKEN, CONF_HOST
+from homeassistant.const import CONF_ACCESS_TOKEN, CONF_HOST, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
@@ -31,16 +33,6 @@ from .common import (
     setup_bond_entity,
     setup_platform,
 )
-
-from tests.common import MockConfigEntry
-from tests.typing import WebSocketGenerator
-
-
-async def test_async_setup_no_domain_config(hass: HomeAssistant) -> None:
-    """Test setup without configuration is noop."""
-    result = await async_setup_component(hass, DOMAIN, {})
-
-    assert result is True
 
 
 @pytest.mark.parametrize(
@@ -398,4 +390,7 @@ async def test_smart_by_bond_v3_firmware(hass: HomeAssistant) -> None:
         bond_version={"bondid": "KXXXX12345", "target": "breck-northstar"},
         bond_device_id="test-device-id",
     )
-    assert ATTR_ASSUMED_STATE not in hass.states.get("fan.name_1").attributes
+    assert (
+        EntityStateAttribute.ASSUMED_STATE
+        not in hass.states.get("fan.name_1").attributes
+    )

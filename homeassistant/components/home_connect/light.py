@@ -8,12 +8,10 @@ from aiohomeconnect.model import EventKey, SettingKey
 from aiohomeconnect.model.error import HomeConnectError
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_HS_COLOR,
-    ATTR_RGB_COLOR,
     ColorMode,
     LightEntity,
     LightEntityDescription,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -161,7 +159,8 @@ class HomeConnectLight(HomeConnectEntity, LightEntity):
             ) from err
         if self._color_key and self._custom_color_key:
             if (
-                ATTR_RGB_COLOR in kwargs or ATTR_HS_COLOR in kwargs
+                LightServiceArgument.RGB_COLOR in kwargs
+                or LightServiceArgument.HS_COLOR in kwargs
             ) and self._enable_custom_color_value_key:
                 try:
                     await self.coordinator.client.set_setting(
@@ -179,8 +178,10 @@ class HomeConnectLight(HomeConnectEntity, LightEntity):
                         },
                     ) from err
 
-            if ATTR_RGB_COLOR in kwargs:
-                hex_val = color_util.color_rgb_to_hex(*kwargs[ATTR_RGB_COLOR])
+            if LightServiceArgument.RGB_COLOR in kwargs:
+                hex_val = color_util.color_rgb_to_hex(
+                    *kwargs[LightServiceArgument.RGB_COLOR]
+                )
                 try:
                     await self.coordinator.client.set_setting(
                         self.appliance.info.ha_id,
@@ -197,18 +198,28 @@ class HomeConnectLight(HomeConnectEntity, LightEntity):
                         },
                     ) from err
                 return
-            if (self._attr_brightness is not None or ATTR_BRIGHTNESS in kwargs) and (
-                self._attr_hs_color is not None or ATTR_HS_COLOR in kwargs
+            if (
+                self._attr_brightness is not None
+                or LightServiceArgument.BRIGHTNESS in kwargs
+            ) and (
+                self._attr_hs_color is not None
+                or LightServiceArgument.HS_COLOR in kwargs
             ):
                 brightness = round(
                     color_util.brightness_to_value(
                         self._brightness_scale,
-                        cast(int, kwargs.get(ATTR_BRIGHTNESS, self._attr_brightness)),
+                        cast(
+                            int,
+                            kwargs.get(
+                                LightServiceArgument.BRIGHTNESS, self._attr_brightness
+                            ),
+                        ),
                     )
                 )
 
                 hs_color = cast(
-                    tuple[float, float], kwargs.get(ATTR_HS_COLOR, self._attr_hs_color)
+                    tuple[float, float],
+                    kwargs.get(LightServiceArgument.HS_COLOR, self._attr_hs_color),
                 )
 
                 rgb = color_util.color_hsv_to_RGB(hs_color[0], hs_color[1], brightness)
@@ -230,10 +241,10 @@ class HomeConnectLight(HomeConnectEntity, LightEntity):
                     ) from err
                 return
 
-        if self._brightness_key and ATTR_BRIGHTNESS in kwargs:
+        if self._brightness_key and LightServiceArgument.BRIGHTNESS in kwargs:
             brightness = round(
                 color_util.brightness_to_value(
-                    self._brightness_scale, kwargs[ATTR_BRIGHTNESS]
+                    self._brightness_scale, kwargs[LightServiceArgument.BRIGHTNESS]
                 )
             )
             try:

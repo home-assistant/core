@@ -260,17 +260,23 @@ def find_paths_unserializable_data(
     """
     from homeassistant.core import Event, State  # noqa: PLC0415
 
-    to_process = deque([(bad_data, "$")])
+    # Each entry carries its ancestors, kept alive so their ids are not reused
+    to_process: deque[tuple[Any, str, tuple[Any, ...]]] = deque([(bad_data, "$", ())])
     invalid = {}
 
     while to_process:
-        obj, obj_path = to_process.popleft()
+        obj, obj_path, ancestors = to_process.popleft()
 
         try:
             dump(obj)
             continue
-        except ValueError, TypeError:
+        except Exception:  # noqa: BLE001
             pass
+
+        if any(obj is ancestor for ancestor in ancestors):
+            invalid[f"{obj_path}<circular reference>"] = obj
+            continue
+        ancestors = (*ancestors, obj)
 
         # We convert objects with as_dict to their dict values
         # so we can find bad data inside it
@@ -281,8 +287,17 @@ def find_paths_unserializable_data(
             elif isinstance(obj, Event):
                 desc += f": {obj.event_type}"
 
+            try:
+                as_dict = obj.as_dict()
+            except Exception:  # noqa: BLE001
+                invalid[obj_path] = obj
+                continue
             obj_path += f"({desc})"
-            obj = obj.as_dict()
+            if any(as_dict is ancestor for ancestor in ancestors):
+                invalid[f"{obj_path}<circular reference>"] = obj
+                continue
+            obj = as_dict
+            ancestors = (*ancestors, obj)
 
         if isinstance(obj, dict):
             for key, value in obj.items():
@@ -293,10 +308,10 @@ def find_paths_unserializable_data(
                     invalid[f"{obj_path}<key: {key}>"] = key
                 else:
                     # Process value
-                    to_process.append((value, f"{obj_path}.{key}"))
+                    to_process.append((value, f"{obj_path}.{key}", ancestors))
         elif isinstance(obj, list):
             for idx, value in enumerate(obj):
-                to_process.append((value, f"{obj_path}[{idx}]"))
+                to_process.append((value, f"{obj_path}[{idx}]", ancestors))
         else:
             invalid[obj_path] = obj
 

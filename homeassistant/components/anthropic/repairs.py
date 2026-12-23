@@ -4,54 +4,64 @@ from collections.abc import Iterator
 from typing import TYPE_CHECKING, cast
 
 import anthropic
-from anthropic.resources.messages.messages import DEPRECATED_MODELS
 import probatio
 
 from homeassistant.components.repairs import RepairsFlow, RepairsFlowResult
 from homeassistant.config_entries import ConfigEntryState, ConfigSubentry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.selector import (
-    SelectOptionDict,
-    SelectSelector,
-    SelectSelectorConfig,
-)
+from homeassistant.helpers.selector import SelectOptionDict, SelectSelector
 
-from .config_flow import reconcile_model_options
 from .const import CONF_CHAT_MODEL, DOMAIN
 from .coordinator import model_alias
+from .model_options import reconcile_model_options
 
 if TYPE_CHECKING:
-    from . import AnthropicConfigEntry
+    from .coordinator import AnthropicConfigEntry, AnthropicCoordinator
 
 
 class ModelDeprecatedRepairFlow(RepairsFlow):
     """Handler for an issue fixing flow."""
 
-    _subentry_iter: Iterator[tuple[str, str]] | None
-    _current_entry_id: str | None
-    _current_subentry_id: str | None
-    _model_list_cache: dict[str, list[anthropic.types.ModelInfo]] | None
-
-    def __init__(self) -> None:
+    def __init__(self, entry_id: str) -> None:
         """Initialize the flow."""
         super().__init__()
-        self._subentry_iter = None
-        self._current_entry_id = None
-        self._current_subentry_id = None
-        self._model_list_cache = None
+        self._entry_id = entry_id
+        self._subentry_iter: Iterator[str] | None = None
+        self._current_subentry_id: str | None = None
+        self._coordinator: AnthropicCoordinator | None = None
+        self._replacement_models: list[anthropic.types.ModelInfo] | None = None
 
     async def async_step_init(
         self, user_input: dict[str, str] | None
     ) -> RepairsFlowResult:
         """Handle the steps of a fix flow."""
+        entry: AnthropicConfigEntry | None = self.hass.config_entries.async_get_entry(
+            self._entry_id
+        )
+        if entry is None:
+            if self._current_subentry_id is not None:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN, translation_key="subentry_not_found"
+                )
+            return self.async_create_entry(data={})
+
+        if entry.state is ConfigEntryState.LOADED:
+            # Saving a replacement can unload the entry between repair steps.
+            self._coordinator = entry.runtime_data
+        elif self._coordinator is None:
+            return self.async_abort(reason="entry_not_loaded")
+
+        coordinator = self._coordinator
         if user_input and user_input.get(CONF_CHAT_MODEL):
             errors = {}
             description_placeholders = (
                 self.cur_step["description_placeholders"] if self.cur_step else None
             ) or {}
             try:
-                if not await self._async_update_current_subentry(user_input):
+                if not await self._async_update_current_subentry(
+                    entry, coordinator.client, user_input
+                ):
                     errors[CONF_CHAT_MODEL] = "model_not_active"
             except anthropic.AnthropicError as err:
                 if self.cur_step is None:
@@ -74,39 +84,27 @@ class ModelDeprecatedRepairFlow(RepairsFlow):
                     description_placeholders=description_placeholders,
                 )
 
-        target = await self._async_next_target()
+        target = self._next_target(entry, coordinator)
         if target is None:
             return self.async_create_entry(data={})
 
-        entry, subentry, model_info = target
-        if self._model_list_cache is None:
-            self._model_list_cache = {}
-        if entry.entry_id not in self._model_list_cache:
-            client = entry.runtime_data.client
+        subentry, model_info = target
+        if self._replacement_models is None:
             try:
-                result = await client.models.list(timeout=10.0)
-                models = [model async for model in result]
+                result = await coordinator.client.models.list(timeout=10.0)
+                self._replacement_models = [model async for model in result]
             except anthropic.AnthropicError:
-                models = []
-            self._model_list_cache[entry.entry_id] = models
+                self._replacement_models = []
         active_models = [
-            model
-            for model in self._model_list_cache[entry.entry_id]
-            if model.lifecycle == "active"
-            and model_alias(model.id) not in DEPRECATED_MODELS
-            and model.id not in DEPRECATED_MODELS
+            model for model in self._replacement_models if model.lifecycle == "active"
         ]
-        model_list = [
-            SelectOptionDict(
-                label=model.display_name,
-                value=model_alias(model.id),
-            )
-            for model in active_models
+        model_list: list[SelectOptionDict] = [
+            {"label": model.display_name, "value": model.id} for model in active_models
         ]
 
         suggested_model = next(
             (
-                model_alias(model.id)
+                model.id
                 for model in active_models
                 if model_info.line is not None and model.line == model_info.line
             ),
@@ -118,9 +116,7 @@ class ModelDeprecatedRepairFlow(RepairsFlow):
                 probatio.Required(
                     CONF_CHAT_MODEL,
                     default=suggested_model,
-                ): SelectSelector(
-                    SelectSelectorConfig(options=model_list, custom_value=True)
-                ),
+                ): SelectSelector({"options": model_list, "custom_value": True}),
             }
         )
 
@@ -147,38 +143,14 @@ class ModelDeprecatedRepairFlow(RepairsFlow):
         """Replace a retired model."""
         return await self.async_step_init(user_input)
 
-    def _iter_deprecated_subentries(self) -> Iterator[tuple[str, str]]:
-        """Yield entry/subentry pairs that use deprecated models."""
-        for entry in self.hass.config_entries.async_entries(DOMAIN):
-            if entry.state is not ConfigEntryState.LOADED:
-                continue
-            for subentry in entry.subentries.values():
-                model = subentry.data.get(CONF_CHAT_MODEL)
-                if not model:
-                    continue
-                model_info, found = entry.runtime_data.get_model_info(model)
-                if found and model_info.lifecycle in ("deprecated", "retired"):
-                    yield entry.entry_id, subentry.subentry_id
-
-    async def _async_next_target(
-        self,
-    ) -> tuple[AnthropicConfigEntry, ConfigSubentry, anthropic.types.ModelInfo] | None:
+    def _next_target(
+        self, entry: AnthropicConfigEntry, coordinator: AnthropicCoordinator
+    ) -> tuple[ConfigSubentry, anthropic.types.ModelInfo] | None:
         """Return the next deprecated subentry target."""
         if self._subentry_iter is None:
-            self._subentry_iter = self._iter_deprecated_subentries()
+            self._subentry_iter = iter(entry.subentries)
 
-        while True:
-            try:
-                entry_id, subentry_id = next(self._subentry_iter)
-            except StopIteration:
-                return None
-
-            # Verify that the entry/subentry still exists and the model is still
-            # deprecated. This may have changed since we started the repair flow.
-            entry = self.hass.config_entries.async_get_entry(entry_id)
-            if entry is None:
-                continue
-
+        for subentry_id in self._subentry_iter:
             subentry = entry.subentries.get(subentry_id)
             if subentry is None:
                 continue
@@ -186,54 +158,44 @@ class ModelDeprecatedRepairFlow(RepairsFlow):
             model = subentry.data.get(CONF_CHAT_MODEL)
             if not model:
                 continue
-            model_info, found = entry.runtime_data.get_model_info(model)
+            model_info, found = coordinator.get_model_info(model)
             if not found or model_info.lifecycle not in ("deprecated", "retired"):
                 continue
 
-            self._current_entry_id = entry_id
             self._current_subentry_id = subentry_id
-            return entry, subentry, model_info
+            return subentry, model_info
+        return None
 
-    async def _async_update_current_subentry(self, user_input: dict[str, str]) -> bool:
+    async def _async_update_current_subentry(
+        self,
+        entry: AnthropicConfigEntry,
+        client: anthropic.AsyncAnthropic,
+        user_input: dict[str, str],
+    ) -> bool:
         """Update the subentry if the replacement model is active."""
         if (
-            self._current_entry_id is None
-            or self._current_subentry_id is None
-            or (
-                entry := self.hass.config_entries.async_get_entry(
-                    self._current_entry_id
-                )
-            )
-            is None
+            self._current_subentry_id is None
             or (subentry := entry.subentries.get(self._current_subentry_id)) is None
         ):
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="subentry_not_found"
             )
 
+        model_id = user_input[CONF_CHAT_MODEL]
         updated_data = {
             **subentry.data,
-            CONF_CHAT_MODEL: user_input[CONF_CHAT_MODEL],
+            CONF_CHAT_MODEL: model_id,
         }
-        alias = model_alias(user_input[CONF_CHAT_MODEL])
-        model_info = next(
-            (
-                model
-                for model in (self._model_list_cache or {}).get(entry.entry_id, [])
-                if model_alias(model.id) == alias
-            ),
-            None,
-        )
+        models = self._replacement_models or []
+        model_info = next((model for model in models if model.id == model_id), None)
         if model_info is None:
-            model_info = await entry.runtime_data.client.models.retrieve(
-                user_input[CONF_CHAT_MODEL], timeout=10.0
+            alias = model_alias(model_id)
+            model_info = next(
+                (model for model in models if model_alias(model.id) == alias), None
             )
-        if (
-            model_info.lifecycle != "active"
-            or user_input[CONF_CHAT_MODEL] in DEPRECATED_MODELS
-            or model_info.id in DEPRECATED_MODELS
-            or model_alias(model_info.id) in DEPRECATED_MODELS
-        ):
+        if model_info is None:
+            model_info = await client.models.retrieve(model_id, timeout=10.0)
+        if model_info.lifecycle != "active":
             return False
         reconcile_model_options(updated_data, model_info)
 
@@ -259,8 +221,8 @@ async def async_create_fix_flow(
     data: dict[str, str | int | float | None] | None,
 ) -> RepairsFlow:
     """Create flow."""
-    if issue_id == "model_deprecated":
-        return ModelDeprecatedRepairFlow()
+    if issue_id.startswith("model_deprecated_") and data is not None:
+        return ModelDeprecatedRepairFlow(cast(str, data["entry_id"]))
     raise HomeAssistantError(
         translation_domain=DOMAIN, translation_key="unknown_issue_id"
     )

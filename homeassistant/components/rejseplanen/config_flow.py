@@ -12,7 +12,6 @@ from py_rejseplan.exceptions import (
 )
 
 from homeassistant.config_entries import (
-    ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
     ConfigSubentryFlow,
@@ -40,6 +39,7 @@ from .const import (
     DEFAULT_STOP_NAME,
     DOMAIN,
 )
+from .coordinator import RejseplanenConfigEntry
 
 CONFIG_SCHEMA = probatio.Schema(
     {
@@ -86,7 +86,7 @@ class RejseplanenConfigFlow(ConfigFlow, domain=DOMAIN):
     @classmethod
     @callback
     def async_get_supported_subentry_types(
-        cls, config_entry: ConfigEntry
+        cls, config_entry: RejseplanenConfigEntry
     ) -> dict[str, type[ConfigSubentryFlow]]:
         """Return subentries supported by this integration."""
         return {"stop": RejseplanenSubentryStopFlow}
@@ -99,11 +99,7 @@ class RejseplanenConfigFlow(ConfigFlow, domain=DOMAIN):
         """Handle the initial step of the config flow."""
 
         if user_input is None:
-            return self.async_show_form(
-                step_id="user",
-                data_schema=CONFIG_SCHEMA,
-                description_placeholders={"name": "Rejseplanen"},
-            )
+            return self.async_show_form(step_id="user", data_schema=CONFIG_SCHEMA)
 
         auth_key = user_input[CONF_API_KEY]
         errors = await self._async_validate_api_key(auth_key)

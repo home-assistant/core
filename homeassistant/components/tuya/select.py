@@ -7,7 +7,8 @@ from tuya_device_handlers.definition.select import (
     SelectDefinition,
     get_default_definition,
 )
-from tuya_sharing import CustomerDevice, Manager
+from tuya_device_handlers.device import TuyaDevice
+from tuya_sharing import Manager
 
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
 from homeassistant.const import EntityCategory
@@ -27,7 +28,7 @@ class TuyaSelectEntityDescription(TuyaEntityDescription, SelectEntityDescription
     """Describes a Tuya select entity."""
 
 
-SELECTS: dict[DeviceCategory, tuple[TuyaSelectEntityDescription, ...]] = {
+SELECTS: dict[str, tuple[TuyaSelectEntityDescription, ...]] = {
     DeviceCategory.BH: (
         TuyaSelectEntityDescription(
             key=DPCode.TEMP_SETTING_QUICK_C,
@@ -78,10 +79,61 @@ SELECTS: dict[DeviceCategory, tuple[TuyaSelectEntityDescription, ...]] = {
             translation_key="odor_elimination_mode",
         ),
     ),
+    DeviceCategory.CZ: (
+        TuyaSelectEntityDescription(
+            key=DPCode.RELAY_STATUS,
+            entity_category=EntityCategory.CONFIG,
+            translation_key="power_on_behavior",
+        ),
+        TuyaSelectEntityDescription(
+            key=DPCode.LIGHT_MODE,
+            entity_category=EntityCategory.CONFIG,
+            translation_key="light_mode",
+        ),
+    ),
+    DeviceCategory.DGHSXJ: (
+        TuyaSelectEntityDescription(
+            key=DPCode.IPC_WORK_MODE,
+            entity_category=EntityCategory.CONFIG,
+            translation_key="ipc_work_mode",
+        ),
+        TuyaSelectEntityDescription(
+            key=DPCode.DECIBEL_SENSITIVITY,
+            entity_category=EntityCategory.CONFIG,
+            translation_key="decibel_sensitivity",
+        ),
+        TuyaSelectEntityDescription(
+            key=DPCode.RECORD_MODE,
+            entity_category=EntityCategory.CONFIG,
+            translation_key="record_mode",
+        ),
+        TuyaSelectEntityDescription(
+            key=DPCode.BASIC_NIGHTVISION,
+            entity_category=EntityCategory.CONFIG,
+            translation_key="basic_nightvision",
+        ),
+        TuyaSelectEntityDescription(
+            key=DPCode.BASIC_ANTI_FLICKER,
+            entity_category=EntityCategory.CONFIG,
+            translation_key="basic_anti_flicker",
+        ),
+        TuyaSelectEntityDescription(
+            key=DPCode.MOTION_SENSITIVITY,
+            entity_category=EntityCategory.CONFIG,
+            translation_key="motion_sensitivity",
+        ),
+    ),
     DeviceCategory.DGNBJ: (
         TuyaSelectEntityDescription(
             key=DPCode.ALARM_VOLUME,
             translation_key="volume",
+            entity_category=EntityCategory.CONFIG,
+        ),
+    ),
+    DeviceCategory.DLQ: (
+        TuyaSelectEntityDescription(
+            key=DPCode.RELAY_STATUS,
+            translation_key="power_on_behavior",
             entity_category=EntityCategory.CONFIG,
         ),
     ),
@@ -183,7 +235,7 @@ SELECTS: dict[DeviceCategory, tuple[TuyaSelectEntityDescription, ...]] = {
         TuyaSelectEntityDescription(
             key=DPCode.RELAY_STATUS,
             entity_category=EntityCategory.CONFIG,
-            translation_key="relay_status",
+            translation_key="power_on_behavior",
         ),
         TuyaSelectEntityDescription(
             key=DPCode.LIGHT_MODE,
@@ -208,6 +260,18 @@ SELECTS: dict[DeviceCategory, tuple[TuyaSelectEntityDescription, ...]] = {
             key=DPCode.COUNTDOWN_SET,
             entity_category=EntityCategory.CONFIG,
             translation_key="countdown",
+        ),
+    ),
+    DeviceCategory.PC: (
+        TuyaSelectEntityDescription(
+            key=DPCode.RELAY_STATUS,
+            entity_category=EntityCategory.CONFIG,
+            translation_key="power_on_behavior",
+        ),
+        TuyaSelectEntityDescription(
+            key=DPCode.LIGHT_MODE,
+            entity_category=EntityCategory.CONFIG,
+            translation_key="light_mode",
         ),
     ),
     DeviceCategory.QCCDZ: (
@@ -319,7 +383,7 @@ SELECTS: dict[DeviceCategory, tuple[TuyaSelectEntityDescription, ...]] = {
         TuyaSelectEntityDescription(
             key=DPCode.RELAY_STATUS,
             entity_category=EntityCategory.CONFIG,
-            translation_key="relay_status",
+            translation_key="power_on_behavior",
         ),
         TuyaSelectEntityDescription(
             key=DPCode.LIGHT_MODE,
@@ -331,7 +395,7 @@ SELECTS: dict[DeviceCategory, tuple[TuyaSelectEntityDescription, ...]] = {
         TuyaSelectEntityDescription(
             key=DPCode.RELAY_STATUS,
             entity_category=EntityCategory.CONFIG,
-            translation_key="relay_status",
+            translation_key="power_on_behavior",
         ),
         TuyaSelectEntityDescription(
             key=DPCode.LIGHT_MODE,
@@ -381,7 +445,7 @@ SELECTS: dict[DeviceCategory, tuple[TuyaSelectEntityDescription, ...]] = {
     DeviceCategory.ZNJDQ: (
         TuyaSelectEntityDescription(
             key=DPCode.RELAY_STATUS,
-            translation_key="relay_status",
+            translation_key="power_on_behavior",
             entity_category=EntityCategory.CONFIG,
         ),
         TuyaSelectEntityDescription(
@@ -392,15 +456,6 @@ SELECTS: dict[DeviceCategory, tuple[TuyaSelectEntityDescription, ...]] = {
     ),
 }
 
-# Socket (duplicate of `kg`)
-SELECTS[DeviceCategory.CZ] = SELECTS[DeviceCategory.KG]
-
-# Smart Camera - Low power consumption camera (duplicate of `sp`)
-SELECTS[DeviceCategory.DGHSXJ] = SELECTS[DeviceCategory.SP]
-
-# Power Socket (duplicate of `kg`)
-SELECTS[DeviceCategory.PC] = SELECTS[DeviceCategory.KG]
-
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -408,14 +463,15 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Tuya select dynamically through Tuya discovery."""
-    manager = entry.runtime_data.manager
+    listener = entry.runtime_data
+    manager = listener.manager
 
     @callback
     def async_discover_device(device_ids: list[str]) -> None:
         """Discover and add a discovered Tuya select."""
         entities: list[TuyaSelectEntity] = []
         for device_id in device_ids:
-            device = manager.device_map[device_id]
+            device = listener.devices[device_id]
             if descriptions := SELECTS.get(device.category):
                 entities.extend(
                     TuyaSelectEntity(device, manager, description, definition)
@@ -425,7 +481,7 @@ async def async_setup_entry(
 
         async_add_entities(entities)
 
-    async_discover_device([*manager.device_map])
+    async_discover_device([*listener.devices])
 
     entry.async_on_unload(
         async_dispatcher_connect(hass, TUYA_DISCOVERY_NEW, async_discover_device)
@@ -437,7 +493,7 @@ class TuyaSelectEntity(TuyaEntity, SelectEntity):
 
     def __init__(
         self,
-        device: CustomerDevice,
+        device: TuyaDevice,
         device_manager: Manager,
         description: TuyaSelectEntityDescription,
         definition: SelectDefinition,

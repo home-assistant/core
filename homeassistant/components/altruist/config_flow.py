@@ -59,9 +59,6 @@ class AltruistConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="user",
             data_schema=data_schema,
             errors=errors,
-            description_placeholders={
-                "ip_address": ip_address,
-            },
         )
 
     @override
@@ -105,7 +102,6 @@ class AltruistConfigFlow(ConfigFlow, domain=DOMAIN):
                 },
             )
 
-        self._set_confirm_only()
         return self.async_show_form(
             step_id="discovery_confirm",
             description_placeholders={

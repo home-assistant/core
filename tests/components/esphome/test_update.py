@@ -9,27 +9,29 @@ from aioesphomeapi import APIClient, UpdateCommand, UpdateInfo, UpdateState
 from awesomeversion import AwesomeVersion
 from awesomeversion.exceptions import AwesomeVersionCompareException
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.esphome import dashboard
 from homeassistant.components.esphome.coordinator import REFRESH_INTERVAL
 from homeassistant.components.esphome.update import KEY_UPDATE_LOCK
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.update import (
-    ATTR_IN_PROGRESS,
-    ATTR_UPDATE_PERCENTAGE,
     DOMAIN as UPDATE_DOMAIN,
-    SERVICE_INSTALL,
     UpdateEntityFeature,
+    UpdateEntityStateAttribute,
+    UpdateService,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    CommonServiceArgument,
+    EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -37,9 +39,6 @@ from homeassistant.util import dt as dt_util
 
 from . import DASHBOARD_HOST, DASHBOARD_PORT, DASHBOARD_SLUG
 from .conftest import MockESPHomeDeviceType, MockGenericDeviceEntryType
-
-from tests.common import async_fire_time_changed
-from tests.typing import WebSocketGenerator
 
 
 async def _async_dashboard_poll(hass: HomeAssistant) -> None:
@@ -143,8 +142,8 @@ async def test_update_entity(
     ):
         await hass.services.async_call(
             UPDATE_DOMAIN,
-            SERVICE_INSTALL,
-            {ATTR_ENTITY_ID: "update.test_firmware"},
+            UpdateService.INSTALL,
+            {TargetKey.ENTITY_ID: "update.test_firmware"},
             blocking=True,
         )
 
@@ -170,8 +169,8 @@ async def test_update_entity(
     ):
         await hass.services.async_call(
             UPDATE_DOMAIN,
-            SERVICE_INSTALL,
-            {ATTR_ENTITY_ID: "update.test_firmware"},
+            UpdateService.INSTALL,
+            {TargetKey.ENTITY_ID: "update.test_firmware"},
             blocking=True,
         )
 
@@ -194,8 +193,8 @@ async def test_update_entity(
     ):
         await hass.services.async_call(
             UPDATE_DOMAIN,
-            SERVICE_INSTALL,
-            {ATTR_ENTITY_ID: "update.test_firmware"},
+            UpdateService.INSTALL,
+            {TargetKey.ENTITY_ID: "update.test_firmware"},
             blocking=True,
         )
 
@@ -423,7 +422,7 @@ async def test_update_becomes_available_at_runtime(
     state = hass.states.get("update.test_firmware")
     assert state is not None
     # We now know the version so install is enabled
-    features = state.attributes[ATTR_SUPPORTED_FEATURES]
+    features = state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
     assert features is UpdateEntityFeature.INSTALL
 
 
@@ -522,8 +521,8 @@ async def test_generic_device_update_entity_has_update(
 
     await hass.services.async_call(
         UPDATE_DOMAIN,
-        SERVICE_INSTALL,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        UpdateService.INSTALL,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 
@@ -544,12 +543,12 @@ async def test_generic_device_update_entity_has_update(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_IN_PROGRESS] is True
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] == 50
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] == 50
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 
@@ -569,8 +568,8 @@ async def test_generic_device_update_entity_has_update(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_IN_PROGRESS] is True
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
 
     mock_client.update_command.assert_called_with(
         key=1, command=UpdateCommand.CHECK, device_id=0
@@ -733,7 +732,7 @@ async def test_update_entity_release_notes(
     )
 
     result = await client.receive_json()
-    assert result["result"] is None
+    assert result["result"]["release_notes"] is None
 
     mock_device.set_state(
         UpdateState(
@@ -755,7 +754,7 @@ async def test_update_entity_release_notes(
     )
 
     result = await client.receive_json()
-    assert result["result"] is None
+    assert result["result"]["release_notes"] is None
 
     mock_device.set_state(
         UpdateState(
@@ -777,7 +776,7 @@ async def test_update_entity_release_notes(
     )
 
     result = await client.receive_json()
-    assert result["result"] == RELEASE_SUMMARY
+    assert result["result"]["release_notes"] == RELEASE_SUMMARY
 
 
 @pytest.mark.parametrize(
@@ -825,8 +824,8 @@ async def test_attempt_to_update_twice(
         update_task = hass.async_create_task(
             hass.services.async_call(
                 UPDATE_DOMAIN,
-                SERVICE_INSTALL,
-                {ATTR_ENTITY_ID: "update.test_firmware"},
+                UpdateService.INSTALL,
+                {TargetKey.ENTITY_ID: "update.test_firmware"},
                 blocking=True,
             )
         )
@@ -834,8 +833,8 @@ async def test_attempt_to_update_twice(
         with pytest.raises(HomeAssistantError, match="update is already in progress"):
             await hass.services.async_call(
                 UPDATE_DOMAIN,
-                SERVICE_INSTALL,
-                {ATTR_ENTITY_ID: "update.test_firmware"},
+                UpdateService.INSTALL,
+                {TargetKey.ENTITY_ID: "update.test_firmware"},
                 blocking=True,
             )
 
@@ -880,8 +879,8 @@ async def test_update_dashboard_with_build_queue_skips_global_lock(
     ):
         await hass.services.async_call(
             UPDATE_DOMAIN,
-            SERVICE_INSTALL,
-            {ATTR_ENTITY_ID: "update.test_firmware"},
+            UpdateService.INSTALL,
+            {TargetKey.ENTITY_ID: "update.test_firmware"},
             blocking=True,
         )
     lock.release()
@@ -927,8 +926,8 @@ async def test_update_dashboard_without_build_queue_waits_for_global_lock(
         update_task = hass.async_create_task(
             hass.services.async_call(
                 UPDATE_DOMAIN,
-                SERVICE_INSTALL,
-                {ATTR_ENTITY_ID: "update.test_firmware"},
+                UpdateService.INSTALL,
+                {TargetKey.ENTITY_ID: "update.test_firmware"},
                 blocking=True,
             )
         )
@@ -983,8 +982,8 @@ async def test_update_deep_sleep_already_online(
     ):
         await hass.services.async_call(
             UPDATE_DOMAIN,
-            SERVICE_INSTALL,
-            {ATTR_ENTITY_ID: "update.test_firmware"},
+            UpdateService.INSTALL,
+            {TargetKey.ENTITY_ID: "update.test_firmware"},
             blocking=True,
         )
 
@@ -1031,8 +1030,8 @@ async def test_update_deep_sleep_offline(
         update_task = hass.async_create_task(
             hass.services.async_call(
                 UPDATE_DOMAIN,
-                SERVICE_INSTALL,
-                {ATTR_ENTITY_ID: "update.test_firmware"},
+                UpdateService.INSTALL,
+                {TargetKey.ENTITY_ID: "update.test_firmware"},
                 blocking=True,
             )
         )
@@ -1102,8 +1101,8 @@ async def test_update_deep_sleep_offline_sleep_during_ota(
         update_task = hass.async_create_task(
             hass.services.async_call(
                 UPDATE_DOMAIN,
-                SERVICE_INSTALL,
-                {ATTR_ENTITY_ID: "update.test_firmware"},
+                UpdateService.INSTALL,
+                {TargetKey.ENTITY_ID: "update.test_firmware"},
                 blocking=True,
             )
         )
@@ -1166,8 +1165,8 @@ async def test_update_deep_sleep_offline_cancelled_unload(
         update_task = hass.async_create_task(
             hass.services.async_call(
                 UPDATE_DOMAIN,
-                SERVICE_INSTALL,
-                {ATTR_ENTITY_ID: "update.test_firmware"},
+                UpdateService.INSTALL,
+                {TargetKey.ENTITY_ID: "update.test_firmware"},
                 blocking=True,
             )
         )

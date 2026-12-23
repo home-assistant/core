@@ -50,6 +50,7 @@
         'original_device_class': None,
         'original_icon': None,
         'original_name': None,
+        'original_unit_of_measurement': None,
         'platform': 'novy_cooker_hood',
         'previous_unique_id': None,
         'suggested_object_id': None,
@@ -87,6 +88,7 @@
         'original_device_class': None,
         'original_icon': None,
         'original_name': 'Light',
+        'original_unit_of_measurement': None,
         'platform': 'novy_cooker_hood',
         'previous_unique_id': None,
         'suggested_object_id': None,
@@ -99,6 +101,7 @@
       'entity_id': 'radio_frequency.test_rf_transmitter',
       'state': dict({
         'attributes': dict({
+          'device_class': 'transmitter',
           'friendly_name': 'Test RF transmitter',
         }),
         'entity_id': 'radio_frequency.test_rf_transmitter',

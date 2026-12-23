@@ -7,19 +7,8 @@ from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.core import HomeAssistant
 
 
-async def test_setup_with_no_config(
-    setup_component, hass: HomeAssistant, smarttub_api
-) -> None:
-    """Test that we do not discover anything."""
-
-    # No flows started
-    assert len(hass.config_entries.flow.async_progress()) == 0
-
-    smarttub_api.login.assert_not_called()
-
-
 async def test_setup_entry_not_ready(
-    setup_component, hass: HomeAssistant, config_entry, smarttub_api
+    hass: HomeAssistant, config_entry, smarttub_api
 ) -> None:
     """Test setup when the entry is not ready."""
     smarttub_api.login.side_effect = TimeoutError
@@ -30,7 +19,7 @@ async def test_setup_entry_not_ready(
 
 
 async def test_setup_auth_failed(
-    setup_component, hass: HomeAssistant, config_entry, smarttub_api
+    hass: HomeAssistant, config_entry, smarttub_api
 ) -> None:
     """Test setup when the credentials are invalid."""
     smarttub_api.login.side_effect = LoginFailed

@@ -4,6 +4,7 @@ from unittest.mock import Mock
 
 from google_photos_library_api.exceptions import GooglePhotosApiError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.google_photos.const import DOMAIN, UPLOAD_SCOPE
 from homeassistant.components.media_player import BrowseError
@@ -16,8 +17,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
 from .conftest import CONFIG_ENTRY_ID
-
-from tests.common import MockConfigEntry
 
 
 @pytest.fixture(autouse=True)
@@ -76,8 +75,8 @@ async def test_no_read_scopes(
         (
             "list_mediaitems.json",
             [
-                (f"{CONFIG_ENTRY_ID}/p/id1", "example1.jpg"),
-                (f"{CONFIG_ENTRY_ID}/p/id2", "example2.mp4"),
+                (f"{CONFIG_ENTRY_ID}/p/id1", "example1.jpg", "image/jpeg"),
+                (f"{CONFIG_ENTRY_ID}/p/id2", "example2.mp4", "video/mp4"),
             ],
             [
                 ("http://img.example.com/id1=h2160", "image/jpeg"),
@@ -90,7 +89,7 @@ async def test_browse_albums(
     hass: HomeAssistant,
     album_path: str,
     expected_album_title: str,
-    expected_results: list[tuple[str, str]],
+    expected_results: list[tuple[str, str, str]],
     expected_medias: list[tuple[str, str]],
 ) -> None:
     """Test a media source with no eligible camera devices."""
@@ -115,7 +114,8 @@ async def test_browse_albums(
     assert browse.identifier == album_path
     assert browse.title == "Account Name"
     assert [
-        (child.identifier, child.title) for child in browse.children
+        (child.identifier, child.title, child.media_content_type)
+        for child in browse.children
     ] == expected_results
 
     media = [

@@ -9,6 +9,7 @@ from chip.clusters.ClusterObjects import ClusterAttributeDescriptor, ClusterComm
 from matter_server.client.models import device_types
 from matter_server.common import custom_clusters
 
+from homeassistant.components.light import DEFAULT_MAX_KELVIN
 from homeassistant.components.number import (
     NumberDeviceClass,
     NumberEntity,
@@ -25,7 +26,9 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import color as color_util
 
+from .const import MATTER_MAX_MIREDS, ZIMI_SWITCH_PRODUCT_IDS, ZIMI_VENDOR_ID
 from .entity import MatterEntity, MatterEntityDescription
 from .helpers import MatterConfigEntry
 from .models import MatterDiscoverySchema
@@ -47,6 +50,29 @@ async def async_setup_entry(
     matter.register_platform_handler(Platform.NUMBER, async_add_entities)
 
 
+def _startup_mireds_to_kelvin(value: int | None) -> int:
+    """Convert StartUpColorTemperatureMireds to Kelvin, 0 meaning previous."""
+    # Treat values outside the spec range (such as 0 or 0xFFFF) as null
+    if value is None or not 0 < value <= MATTER_MAX_MIREDS:
+        return 0
+    return color_util.color_temperature_mired_to_kelvin(value)
+
+
+def _kelvin_to_startup_mireds(value: float) -> int | None:
+    """Convert Kelvin to StartUpColorTemperatureMireds, 0 meaning previous."""
+    if value == 0:
+        return None
+    return min(color_util.color_temperature_kelvin_to_mired(value), MATTER_MAX_MIREDS)
+
+
+def _physical_min_mireds_to_max_kelvin(value: float) -> float:
+    """Convert ColorTempPhysicalMinMireds to the maximum Kelvin value."""
+    # Avoid dividing by zero when the device reports 0
+    if not value:
+        return DEFAULT_MAX_KELVIN
+    return color_util.color_temperature_mired_to_kelvin(value)
+
+
 @dataclass(frozen=True, kw_only=True)
 class MatterNumberEntityDescription(NumberEntityDescription, MatterEntityDescription):
     """Describe Matter Number Input entities."""
@@ -62,11 +88,13 @@ class MatterRangeNumberEntityDescription(
 
     # attribute descriptors to get the min and max value
     min_attribute: type[ClusterAttributeDescriptor] | None = None
-    max_attribute: type[ClusterAttributeDescriptor]
+    max_attribute: type[ClusterAttributeDescriptor] | None = None
+    step_attribute: type[ClusterAttributeDescriptor] | None = None
 
-    # Functions to format the min and max values for display or conversion
+    # Functions to format the min, max and step values for display or conversion
     format_min_value: Callable[[float], float] = lambda x: x
     format_max_value: Callable[[float], float] = lambda x: x
+    format_step_value: Callable[[float], float] = lambda x: x
 
     # command: a custom callback to create the command to send to the device
     # the callback's argument will be the converted device value from ha_to_device
@@ -125,7 +153,9 @@ class MatterRangeNumber(MatterEntity, NumberEntity):
         # get the value from the primary attribute and convert
         # it to the HA value if needed
         value = self.get_matter_attribute_value(self._entity_info.primary_attribute)
-        if value_convert := self.entity_description.device_to_ha:
+        if value is not None and (
+            value_convert := self.entity_description.device_to_ha
+        ):
             value = value_convert(value)
         self._attr_native_value = value
 
@@ -134,18 +164,59 @@ class MatterRangeNumber(MatterEntity, NumberEntity):
             min_value = self.get_matter_attribute_value(
                 self.entity_description.min_attribute
             )
-            min_convert = self.entity_description.format_min_value
-            self._attr_native_min_value = min_convert(min_value)
+            if min_value is not None:
+                min_convert = self.entity_description.format_min_value
+                self._attr_native_min_value = min_convert(min_value)
         # min case 2: get the min from entity_description
         elif self.entity_description.native_min_value is not None:
             self._attr_native_min_value = self.entity_description.native_min_value
 
-        # get max from the attribute and convert it
-        max_value = self.get_matter_attribute_value(
-            self.entity_description.max_attribute
-        )
-        max_convert = self.entity_description.format_max_value
-        self._attr_native_max_value = max_convert(max_value)
+        # max case 1: get max from the attribute and convert it
+        if self.entity_description.max_attribute:
+            max_value = self.get_matter_attribute_value(
+                self.entity_description.max_attribute
+            )
+            if max_value is not None:
+                max_convert = self.entity_description.format_max_value
+                self._attr_native_max_value = max_convert(max_value)
+        # max case 2: get the max from entity_description
+        elif self.entity_description.native_max_value is not None:
+            self._attr_native_max_value = self.entity_description.native_max_value
+
+        # step is optional on the cluster, the NumberEntity default of 1 applies otherwise
+        if self.entity_description.step_attribute:
+            step_value = self.get_matter_attribute_value(
+                self.entity_description.step_attribute
+            )
+            # Step is 1 to (Max - Min) per spec, ignore out-of-range values such as 0
+            if step_value and step_value > 0:
+                step_convert = self.entity_description.format_step_value
+                self._attr_native_step = step_convert(step_value)
+
+
+class MatterStartUpColorTemperatureNumber(MatterRangeNumber):
+    """Matter StartUpColorTemperatureMireds as a Number entity in Kelvin."""
+
+    @override
+    async def async_set_native_value(self, value: float) -> None:
+        """Update the current value."""
+        send_value = self.entity_description.ha_to_device(value)
+        if send_value is not None:
+            # Devices ignore a start-up value outside their physical range
+            physical_max = self.get_matter_attribute_value(
+                clusters.ColorControl.Attributes.ColorTempPhysicalMaxMireds
+            )
+            send_value = min(send_value, physical_max or MATTER_MAX_MIREDS)
+        await self.write_attribute(value=send_value)
+
+    @callback
+    @override
+    def _update_from_device(self) -> None:
+        """Update from device."""
+        super()._update_from_device()
+        # A null start-up value means the previous color temperature is kept
+        if self._attr_native_value is None:
+            self._attr_native_value = 0
 
 
 class MatterLevelControlNumber(MatterEntity, NumberEntity):
@@ -215,6 +286,31 @@ DISCOVERY_SCHEMAS = [
         required_attributes=(clusters.LevelControl.Attributes.StartUpCurrentLevel,),
         not_device_type=(device_types.Speaker,),
         # allow None value to account for 'default' value
+        allow_none_value=True,
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterRangeNumberEntityDescription(
+            key="power_on_color_temperature",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="power_on_color_temperature",
+            native_unit_of_measurement=UnitOfTemperature.KELVIN,
+            # use 0 to indicate that the previous color temperature is kept
+            native_min_value=0,
+            device_to_ha=_startup_mireds_to_kelvin,
+            ha_to_device=_kelvin_to_startup_mireds,
+            format_max_value=_physical_min_mireds_to_max_kelvin,
+            max_attribute=clusters.ColorControl.Attributes.ColorTempPhysicalMinMireds,
+            native_step=1,
+            mode=NumberMode.BOX,
+        ),
+        entity_class=MatterStartUpColorTemperatureNumber,
+        required_attributes=(
+            clusters.ColorControl.Attributes.StartUpColorTemperatureMireds,
+            clusters.ColorControl.Attributes.ColorTempPhysicalMinMireds,
+        ),
+        featuremap_contains=clusters.ColorControl.Bitmaps.Feature.kColorTemperature,
+        # allow None value to account for 'previous' value
         allow_none_value=True,
     ),
     MatterDiscoverySchema(
@@ -313,53 +409,6 @@ DISCOVERY_SCHEMAS = [
             clusters.Thermostat.Attributes.OccupiedSetbackMax,
         ),
         featuremap_contains=(clusters.Thermostat.Bitmaps.Feature.kSetback),
-    ),
-    # Eve temperature offset; identical to the generic schema below (will be
-    # merged into it in a follow-up PR). See that schema for the range rationale.
-    MatterDiscoverySchema(
-        platform=Platform.NUMBER,
-        entity_description=MatterNumberEntityDescription(
-            key="EveTemperatureOffset",
-            device_class=NumberDeviceClass.TEMPERATURE_DELTA,
-            entity_category=EntityCategory.CONFIG,
-            translation_key="temperature_offset",
-            native_max_value=2.5,
-            native_min_value=-2.5,
-            native_step=0.1,
-            native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-            device_to_ha=lambda x: None if x is None else x / 10,
-            ha_to_device=lambda x: round(x * 10),
-            mode=NumberMode.BOX,
-        ),
-        entity_class=MatterNumber,
-        required_attributes=(
-            clusters.Thermostat.Attributes.LocalTemperatureCalibration,
-        ),
-        vendor_id=(4874,),  # Eve Systems
-        cluster_revision_max=THERMOSTAT_EXTENDED_CALIBRATION_REVISION - 1,
-    ),
-    # Eve temperature offset, extended range (Matter 1.4+)
-    MatterDiscoverySchema(
-        platform=Platform.NUMBER,
-        entity_description=MatterNumberEntityDescription(
-            key="EveTemperatureOffset",
-            device_class=NumberDeviceClass.TEMPERATURE_DELTA,
-            entity_category=EntityCategory.CONFIG,
-            translation_key="temperature_offset",
-            native_max_value=12.7,
-            native_min_value=-12.7,
-            native_step=0.1,
-            native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-            device_to_ha=lambda x: None if x is None else x / 10,
-            ha_to_device=lambda x: round(x * 10),
-            mode=NumberMode.BOX,
-        ),
-        entity_class=MatterNumber,
-        required_attributes=(
-            clusters.Thermostat.Attributes.LocalTemperatureCalibration,
-        ),
-        vendor_id=(4874,),  # Eve Systems
-        cluster_revision_min=THERMOSTAT_EXTENDED_CALIBRATION_REVISION,
     ),
     # Matter 1.3 and earlier (ClusterRevision <= 6) limit LocalTemperatureCalibration
     # to ±2.5°C; this schema also matches when ClusterRevision is unreadable.
@@ -628,6 +677,8 @@ DISCOVERY_SCHEMAS = [
             format_max_value=lambda x: x / 100,
             min_attribute=clusters.TemperatureControl.Attributes.MinTemperature,
             max_attribute=clusters.TemperatureControl.Attributes.MaxTemperature,
+            step_attribute=clusters.TemperatureControl.Attributes.Step,
+            format_step_value=lambda x: x / 100,
             mode=NumberMode.SLIDER,
         ),
         entity_class=MatterRangeNumber,
@@ -636,6 +687,7 @@ DISCOVERY_SCHEMAS = [
             clusters.TemperatureControl.Attributes.MinTemperature,
             clusters.TemperatureControl.Attributes.MaxTemperature,
         ),
+        optional_attributes=(clusters.TemperatureControl.Attributes.Step,),
     ),
     MatterDiscoverySchema(
         platform=Platform.NUMBER,
@@ -763,5 +815,252 @@ DISCOVERY_SCHEMAS = [
         entity_class=MatterNumber,
         required_attributes=(clusters.WindowCovering.Attributes.WagoSlatRotationTime,),
         vendor_id=(5428,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterRangeNumberEntityDescription(
+            key="AqaraLedStripDimmingRangeMin",
+            translation_key="dimming_range_min",
+            native_min_value=1,
+            native_max_value=99,
+            max_attribute=custom_clusters.AqaraLightingCluster.Attributes.MaxBrightness,
+            format_max_value=lambda x: max(1, min(99, x - 1)),
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            native_step=1,
+            mode=NumberMode.SLIDER,
+            entity_category=EntityCategory.CONFIG,
+            ha_to_device=int,
+        ),
+        entity_class=MatterRangeNumber,
+        required_attributes=(
+            custom_clusters.AqaraLightingCluster.Attributes.MinBrightness,
+        ),
+        optional_attributes=(
+            custom_clusters.AqaraLightingCluster.Attributes.MaxBrightness,
+        ),
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterRangeNumberEntityDescription(
+            key="AqaraLedStripDimmingRangeMax",
+            translation_key="dimming_range_max",
+            native_min_value=2,
+            native_max_value=100,
+            min_attribute=custom_clusters.AqaraLightingCluster.Attributes.MinBrightness,
+            format_min_value=lambda x: min(100, max(2, x + 1)),
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            native_step=1,
+            mode=NumberMode.SLIDER,
+            entity_category=EntityCategory.CONFIG,
+            ha_to_device=int,
+        ),
+        entity_class=MatterRangeNumber,
+        required_attributes=(
+            custom_clusters.AqaraLightingCluster.Attributes.MaxBrightness,
+        ),
+        optional_attributes=(
+            custom_clusters.AqaraLightingCluster.Attributes.MinBrightness,
+        ),
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterNumberEntityDescription(
+            key="AqaraLightingInitialBrightness",
+            translation_key="initial_brightness",
+            native_min_value=0,
+            native_max_value=50,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            native_step=1,
+            mode=NumberMode.SLIDER,
+            entity_category=EntityCategory.CONFIG,
+        ),
+        entity_class=MatterNumber,
+        required_attributes=(
+            custom_clusters.AqaraLightingCluster.Attributes.InitialBrightness,
+        ),
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterNumberEntityDescription(
+            key="AqaraLightingTransitionCurvature",
+            translation_key="transition_curvature",
+            native_min_value=0.2,
+            native_max_value=6,
+            native_step=0.01,
+            mode=NumberMode.BOX,
+            entity_category=EntityCategory.CONFIG,
+            device_to_ha=lambda x: None if x is None else round(x, 2),
+            ha_to_device=float,
+        ),
+        entity_class=MatterNumber,
+        required_attributes=(
+            custom_clusters.AqaraLightingCluster.Attributes.LightingCurvePower,
+        ),
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterNumberEntityDescription(
+            key="AqaraLedStripMusicSyncSensitivity",
+            translation_key="music_sync_sensitivity",
+            native_min_value=1,
+            native_max_value=100,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            native_step=1,
+            mode=NumberMode.SLIDER,
+            entity_category=EntityCategory.CONFIG,
+        ),
+        entity_class=MatterNumber,
+        required_attributes=(
+            custom_clusters.AqaraLightingCluster.Attributes.MusicSyncSensitivity,
+        ),
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterRangeNumberEntityDescription(
+            key="AqaraAmbientSensingInstallHeight",
+            translation_key="mounting_height",
+            device_class=NumberDeviceClass.DISTANCE,
+            native_unit_of_measurement=UnitOfLength.MILLIMETERS,
+            native_min_value=1500,
+            native_max_value=4000,
+            native_step=10,
+            mode=NumberMode.BOX,
+            entity_category=EntityCategory.CONFIG,
+            min_attribute=(
+                custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.MinInstallHeight
+            ),
+            max_attribute=(
+                custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.MaxInstallHeight
+            ),
+            ha_to_device=int,
+        ),
+        entity_class=MatterRangeNumber,
+        required_attributes=(
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.InstallHeightSetting,
+        ),
+        optional_attributes=(
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.MinInstallHeight,
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.MaxInstallHeight,
+        ),
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterRangeNumberEntityDescription(
+            key="ZimiSenoaMinBrightness",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="led_brightness_min",
+            native_min_value=10,
+            native_max_value=100,
+            max_attribute=custom_clusters.ZimiSenoaCluster.Attributes.MaxBrightness,
+            format_max_value=lambda x: max(10, min(100, x)),
+            native_step=1,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            ha_to_device=int,
+        ),
+        entity_class=MatterRangeNumber,
+        required_attributes=(
+            custom_clusters.ZimiSenoaCluster.Attributes.MinBrightness,
+        ),
+        optional_attributes=(
+            custom_clusters.ZimiSenoaCluster.Attributes.MaxBrightness,
+        ),
+        vendor_id=(ZIMI_VENDOR_ID,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterRangeNumberEntityDescription(
+            key="ZimiSenoaMaxBrightness",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="led_brightness_max",
+            native_min_value=10,
+            native_max_value=100,
+            min_attribute=custom_clusters.ZimiSenoaCluster.Attributes.MinBrightness,
+            format_min_value=lambda x: min(100, max(10, x)),
+            native_step=1,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            ha_to_device=int,
+        ),
+        entity_class=MatterRangeNumber,
+        required_attributes=(
+            custom_clusters.ZimiSenoaCluster.Attributes.MaxBrightness,
+        ),
+        optional_attributes=(
+            custom_clusters.ZimiSenoaCluster.Attributes.MinBrightness,
+        ),
+        vendor_id=(ZIMI_VENDOR_ID,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterNumberEntityDescription(
+            key="ZimiSenoaProxIdleBrightness",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="led_brightness_idle",
+            native_min_value=0,
+            native_max_value=100,
+            native_step=1,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        ),
+        entity_class=MatterNumber,
+        required_attributes=(
+            custom_clusters.ZimiSenoaCluster.Attributes.ProxIdleBrightness,
+        ),
+        vendor_id=(ZIMI_VENDOR_ID,),
+        product_id=ZIMI_SWITCH_PRODUCT_IDS,
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterNumberEntityDescription(
+            key="ZimiSenoaOnSoftTone",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="all_buttons_led_on_white_tone",
+            native_min_value=0,
+            native_max_value=100,
+            native_step=1,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        ),
+        entity_class=MatterNumber,
+        required_attributes=(custom_clusters.ZimiSenoaCluster.Attributes.OnSoftTone,),
+        vendor_id=(ZIMI_VENDOR_ID,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterNumberEntityDescription(
+            key="ZimiSenoaOffSoftTone",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="all_buttons_led_off_white_tone",
+            native_min_value=0,
+            native_max_value=100,
+            native_step=1,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        ),
+        entity_class=MatterNumber,
+        required_attributes=(custom_clusters.ZimiSenoaCluster.Attributes.OffSoftTone,),
+        vendor_id=(ZIMI_VENDOR_ID,),
+        product_id=ZIMI_SWITCH_PRODUCT_IDS,
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterNumberEntityDescription(
+            key="ZimiSwitchAutoOffTime",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="auto_off_time",
+            native_min_value=1,
+            native_max_value=86400,
+            native_step=1,
+            native_unit_of_measurement=UnitOfTime.SECONDS,
+            device_class=NumberDeviceClass.DURATION,
+            mode=NumberMode.BOX,
+        ),
+        entity_class=MatterNumber,
+        required_attributes=(
+            custom_clusters.ZimiSwitchCluster.Attributes.AutoOffTimeSecond,
+        ),
+        vendor_id=(ZIMI_VENDOR_ID,),
     ),
 ]

@@ -99,17 +99,11 @@
       },
       "user_confirm": {
         "data": {
-          "confirmed_ok": "Everything looks good."
+          "confirmed_ok": "[%key:component::generic::config::step::user_confirm::data::confirmed_ok%]"
         },
-        "description": "Please wait for previews to load...",
-        "title": "Confirmation"
+        "description": "[%key:component::generic::config::step::user_confirm::description%]",
+        "title": "[%key:component::generic::config::step::user_confirm::title%]"
       }
-    }
-  },
-  "services": {
-    "reload": {
-      "description": "Reloads generic cameras from the YAML-configuration.",
-      "name": "[%key:common::action::reload%]"
     }
   },
   "title": "Generic Camera"

@@ -70,7 +70,6 @@ class AITaskEntity(RestoreEntity):
         if isinstance(task, GenDataTask):
             user_llm_hass_api = task.llm_api
 
-        # pylint: disable-next=contextmanager-generator-missing-cleanup
         with (
             async_get_chat_log(
                 self.hass,
@@ -85,6 +84,7 @@ class AITaskEntity(RestoreEntity):
                     language=None,
                     assistant=DOMAIN,
                     device_id=None,
+                    agent_id=self.entity_id,
                 ),
                 user_llm_prompt=DEFAULT_SYSTEM_PROMPT,
                 user_llm_hass_api=user_llm_hass_api,

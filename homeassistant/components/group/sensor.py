@@ -27,7 +27,6 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_DEVICE_CLASS,
     CONF_ENTITIES,
     CONF_NAME,
@@ -57,7 +56,7 @@ from homeassistant.helpers.issue_registry import (
 )
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
-from .const import CONF_IGNORE_NON_NUMERIC, DOMAIN
+from .const import CONF_IGNORE_NON_NUMERIC, DOMAIN, GroupEntityStateAttribute
 from .entity import GroupEntity
 
 DEFAULT_NAME = "Sensor Group"
@@ -154,7 +153,7 @@ async def async_setup_entry(
                 config_entry.entry_id,
                 config_entry.title,
                 entities,
-                config_entry.options.get(CONF_IGNORE_NON_NUMERIC, True),
+                config_entry.options.get(CONF_IGNORE_NON_NUMERIC, False),
                 config_entry.options[CONF_TYPE],
                 None,
                 None,
@@ -288,8 +287,12 @@ def calc_range(
 
 def calc_stdev(
     sensor_values: list[tuple[str, float, State]],
-) -> tuple[dict[str, str | None], float]:
+) -> tuple[dict[str, str | None], float | None]:
     """Calculate standard deviation value."""
+    # The sample standard deviation is undefined for a single value
+    if len(sensor_values) < 2:
+        return {}, None
+
     result = (sensor_value for _, sensor_value, _ in sensor_values)
 
     value: float = statistics.stdev(result)
@@ -489,7 +492,10 @@ class SensorGroup(GroupEntity, SensorEntity):
     @override
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the state attributes of the sensor."""
-        return {ATTR_ENTITY_ID: self._entity_ids, **self._extra_state_attribute}
+        return {
+            GroupEntityStateAttribute.ENTITY_ID: self._entity_ids,
+            **self._extra_state_attribute,
+        }
 
     @property
     @override
@@ -501,6 +507,27 @@ class SensorGroup(GroupEntity, SensorEntity):
         if not self.device_class:
             return "mdi:calculator"
         return None
+
+    @callback
+    def _async_create_issue(self, domain: str, issue_id: str, **kwargs: Any) -> None:
+        """Create a repair issue, unless rendering a preview."""
+        # A preview is not a real sensor, so it must not raise repairs
+        if not self._is_preview:
+            async_create_issue(self.hass, domain, issue_id, **kwargs)
+
+    @callback
+    def _async_delete_issue(self, domain: str, issue_id: str) -> None:
+        """Delete a repair issue, unless rendering a preview."""
+        if not self._is_preview:
+            async_delete_issue(self.hass, domain, issue_id)
+
+    @property
+    def _issue_config_entry_id(self) -> str | None:
+        """Return the config entry to link repair issues to, if any."""
+        # YAML sensors without unique_id have no registry entry
+        if self.registry_entry is None:
+            return None
+        return self.registry_entry.config_entry_id
 
     def _calculate_state_class(
         self,
@@ -538,14 +565,14 @@ class SensorGroup(GroupEntity, SensorEntity):
             state_classes.append(_state_class)
 
         if all(x == state_classes[0] for x in state_classes):
-            async_delete_issue(
-                self.hass, SENSOR_DOMAIN, f"{self.entity_id}_state_classes_not_matching"
+            self._async_delete_issue(
+                DOMAIN, f"{self.entity_id}_state_classes_not_matching"
             )
             return state_classes[0]
-        async_create_issue(
-            self.hass,
+        self._async_create_issue(
             DOMAIN,
             f"{self.entity_id}_state_classes_not_matching",
+            config_entry_id=self._issue_config_entry_id,
             is_fixable=False,
             is_persistent=False,
             severity=IssueSeverity.WARNING,
@@ -594,16 +621,15 @@ class SensorGroup(GroupEntity, SensorEntity):
             device_classes.append(SensorDeviceClass(_device_class))
 
         if all(x == device_classes[0] for x in device_classes):
-            async_delete_issue(
-                self.hass,
-                SENSOR_DOMAIN,
+            self._async_delete_issue(
+                DOMAIN,
                 f"{self.entity_id}_device_classes_not_matching",
             )
             return device_classes[0]
-        async_create_issue(
-            self.hass,
+        self._async_create_issue(
             DOMAIN,
             f"{self.entity_id}_device_classes_not_matching",
+            config_entry_id=self._issue_config_entry_id,
             is_fixable=False,
             is_persistent=False,
             severity=IssueSeverity.WARNING,
@@ -672,28 +698,28 @@ class SensorGroup(GroupEntity, SensorEntity):
                 )
             )
             or (
-                # Test no device class and all uom's are same
-                device_class is None
+                # Test no device class or a device class without a unit table,
+                # like monetary, and all uom's are same
+                device_class not in UNIT_CONVERTERS
+                and device_class not in DEVICE_CLASS_UNITS
                 and all(x == unit_of_measurements[0] for x in unit_of_measurements)
             )
         ):
-            async_delete_issue(
-                self.hass,
-                SENSOR_DOMAIN,
+            self._async_delete_issue(
+                DOMAIN,
                 f"{self.entity_id}_uoms_not_matching_device_class",
             )
-            async_delete_issue(
-                self.hass,
-                SENSOR_DOMAIN,
+            self._async_delete_issue(
+                DOMAIN,
                 f"{self.entity_id}_uoms_not_matching_no_device_class",
             )
             return unit_of_measurements[0]
 
         if device_class:
-            async_create_issue(
-                self.hass,
+            self._async_create_issue(
                 DOMAIN,
                 f"{self.entity_id}_uoms_not_matching_device_class",
+                config_entry_id=self._issue_config_entry_id,
                 is_fixable=False,
                 is_persistent=False,
                 severity=IssueSeverity.WARNING,
@@ -706,10 +732,10 @@ class SensorGroup(GroupEntity, SensorEntity):
                 },
             )
         else:
-            async_create_issue(
-                self.hass,
+            self._async_create_issue(
                 DOMAIN,
                 f"{self.entity_id}_uoms_not_matching_no_device_class",
+                config_entry_id=self._issue_config_entry_id,
                 is_fixable=False,
                 is_persistent=False,
                 severity=IssueSeverity.WARNING,
@@ -726,7 +752,7 @@ class SensorGroup(GroupEntity, SensorEntity):
         """Return valid units.
 
         If device class is set and compatible unit of measurements.
-        If device class is not set, use one unit of measurement.
+        If device class is not set or has no unit table, use one unit of measurement.
         Only calculate valid units if there are no valid units set.
         """
         if (valid_units := self._valid_units) and not self._ignore_non_numeric:
@@ -735,13 +761,14 @@ class SensorGroup(GroupEntity, SensorEntity):
             return valid_units
 
         native_uom = self.native_unit_of_measurement
+        self._can_convert = False
         if (device_class := self.device_class) in UNIT_CONVERTERS and native_uom:
             self._can_convert = True
             return UNIT_CONVERTERS[device_class].VALID_UNITS
         if device_class and (device_class) in DEVICE_CLASS_UNITS and native_uom:
             valid_uoms: set = DEVICE_CLASS_UNITS[device_class]
             return valid_uoms
-        if device_class is None and native_uom:
+        if native_uom:
             return {native_uom}
         return set()
 

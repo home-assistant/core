@@ -5,8 +5,9 @@
     "climate.thermostats_heating",
     "climate.heat_pumps_air_conditioning"
   ],
-  "codeowners": ["@erwindouna"],
+  "codeowners": [],
   "config_flow": true,
+  "connectivity": ["cloud"],
   "dhcp": [
     {
       "hostname": "tado*"
@@ -19,5 +20,5 @@
   "integration_type": "hub",
   "iot_class": "cloud_polling",
   "loggers": ["PyTado"],
-  "requirements": ["python-tado==0.18.16"]
+  "requirements": ["python-tado==0.18.17"]
 }

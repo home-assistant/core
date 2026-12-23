@@ -2,7 +2,7 @@
 
 from typing import Any, override
 
-from homeassistant.components.light import ATTR_RGBW_COLOR, ColorMode, LightEntity
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -58,8 +58,8 @@ class MBLight(MicroBeesActuatorEntity, LightEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on the light."""
-        if ATTR_RGBW_COLOR in kwargs:
-            self._attr_rgbw_color = kwargs[ATTR_RGBW_COLOR]
+        if LightServiceArgument.RGBW_COLOR in kwargs:
+            self._attr_rgbw_color = kwargs[LightServiceArgument.RGBW_COLOR]
         send_command = await self.coordinator.microbees.sendCommand(
             self.actuator_id, 1, color=self._attr_rgbw_color
         )

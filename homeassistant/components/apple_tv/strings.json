@@ -34,7 +34,7 @@
           "pin": "[%key:common::config_flow::data::pin%]"
         },
         "description": "Pairing is required for the `{protocol}` protocol. Please enter the PIN code displayed on screen, including any leading zeros.",
-        "title": "Pairing"
+        "title": "[%key:component::apple_tv::config::step::pair_no_pin::title%]"
       },
       "password": {
         "description": "A password is required by `{protocol}`. This is not yet supported, please disable password to continue.",

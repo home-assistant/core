@@ -1,0 +1,154 @@
+# serializer version: 1
+# name: test_setup[switch.test_bed_sleepnumber_test_bed_pause_mode-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', '12:34:56:78:ab:cd')]>,
+    'disabled_by': None,
+    'domain': 'switch',
+    'entity_category': None,
+    'entity_id': 'switch.test_bed_sleepnumber_test_bed_pause_mode',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'SleepNumber Test Bed Pause Mode',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': 'mdi:bed',
+    'original_name': 'SleepNumber Test Bed Pause Mode',
+    'platform': 'sleepiq',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': '123456-pause-mode',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_setup[switch.test_bed_sleepnumber_test_bed_pause_mode-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test Bed SleepNumber Test Bed Pause Mode',
+      <EntityStateAttribute.ICON: 'icon'>: 'mdi:bed',
+    }),
+    'context': <ANY>,
+    'entity_id': 'switch.test_bed_sleepnumber_test_bed_pause_mode',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_setup[switch.test_bed_sleepnumber_test_bed_sleeper_r_responsive_air-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', '12:34:56:78:ab:cd')]>,
+    'disabled_by': None,
+    'domain': 'switch',
+    'entity_category': None,
+    'entity_id': 'switch.test_bed_sleepnumber_test_bed_sleeper_r_responsive_air',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'SleepNumber Test Bed Sleeper R Responsive Air',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': 'mdi:auto-mode',
+    'original_name': 'SleepNumber Test Bed Sleeper R Responsive Air',
+    'platform': 'sleepiq',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': '43219_responsive_air',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_setup[switch.test_bed_sleepnumber_test_bed_sleeper_r_responsive_air-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test Bed SleepNumber Test Bed Sleeper R Responsive Air',
+      <EntityStateAttribute.ICON: 'icon'>: 'mdi:auto-mode',
+    }),
+    'context': <ANY>,
+    'entity_id': 'switch.test_bed_sleepnumber_test_bed_sleeper_r_responsive_air',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_setup[switch.test_bed_sleepnumber_test_bed_sleeperl_responsive_air-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', '12:34:56:78:ab:cd')]>,
+    'disabled_by': None,
+    'domain': 'switch',
+    'entity_category': None,
+    'entity_id': 'switch.test_bed_sleepnumber_test_bed_sleeperl_responsive_air',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'SleepNumber Test Bed SleeperL Responsive Air',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': 'mdi:auto-mode',
+    'original_name': 'SleepNumber Test Bed SleeperL Responsive Air',
+    'platform': 'sleepiq',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': '98765_responsive_air',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_setup[switch.test_bed_sleepnumber_test_bed_sleeperl_responsive_air-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test Bed SleepNumber Test Bed SleeperL Responsive Air',
+      <EntityStateAttribute.ICON: 'icon'>: 'mdi:auto-mode',
+    }),
+    'context': <ANY>,
+    'entity_id': 'switch.test_bed_sleepnumber_test_bed_sleeperl_responsive_air',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'on',
+  })
+# ---

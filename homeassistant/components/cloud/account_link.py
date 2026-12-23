@@ -63,7 +63,7 @@ async def _get_services(hass: HomeAssistant) -> list[dict[str, Any]]:
     services: list[dict[str, Any]]
     if DATA_SERVICES in hass.data:
         services = hass.data[DATA_SERVICES]
-        return services
+        return services  # type: ignore[no-any-return]
 
     try:
         services = await account_link.async_fetch_available_services(
@@ -99,7 +99,7 @@ class CloudOAuth2Implementation(config_entry_oauth2_flow.AbstractOAuth2Implement
     @override
     def name(self) -> str:
         """Name of the implementation."""
-        return "Home Assistant Cloud"
+        return "Home Assistant Link"
 
     @property
     @override

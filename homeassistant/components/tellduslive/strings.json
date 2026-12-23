@@ -1,7 +1,6 @@
 {
   "config": {
     "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_service%]",
       "authorize_url_timeout": "[%key:common::config_flow::abort::oauth2_authorize_url_timeout%]",
       "unknown": "[%key:common::config_flow::error::unknown%]",
       "unknown_authorize_url_generation": "[%key:common::config_flow::abort::unknown_authorize_url_generation%]"
@@ -14,12 +13,16 @@
         "description": "To link your Telldus Live account:\n1. Open the link below\n2. Log in to Telldus Live\n3. Authorize **{app_name}** (select **Yes**).\n4. Come back here and select **Submit**.\n\n[Link Telldus Live account]({auth_url})",
         "title": "Authenticate with Telldus Live"
       },
+      "reauth_confirm": {
+        "description": "Home Assistant can no longer access your Telldus Live account. Select **Submit** to authorize **Home Assistant** again.",
+        "title": "[%key:common::config_flow::title::reauth%]"
+      },
       "user": {
         "data": {
           "host": "[%key:common::config_flow::data::host%]"
         },
         "data_description": {
-          "host": "Hostname or IP address to Tellstick Net or Tellstick ZNet for local API."
+          "host": "Hostname or IP address of your Tellstick Net or Tellstick ZNet to use the local API. Leave empty to use the cloud API."
         }
       }
     }

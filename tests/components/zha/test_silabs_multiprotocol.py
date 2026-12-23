@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Coroutine
 from typing import TYPE_CHECKING
-from unittest.mock import call, patch
+from unittest.mock import patch
 
 import pytest
 import zigpy.backups
@@ -66,48 +66,3 @@ async def test_async_using_multipan_active(
 async def test_async_using_multipan_no_zha(hass: HomeAssistant) -> None:
     """Test async_using_multipan with no ZHA config entries and no database."""
     assert await silabs_multiprotocol.async_using_multipan(hass) is False
-
-
-async def test_change_channel(
-    hass: HomeAssistant,
-    setup_zha: Callable[..., Coroutine[None]],
-    zigpy_app_controller: ControllerApplication,
-) -> None:
-    """Test changing the channel."""
-    await setup_zha()
-
-    task = await silabs_multiprotocol.async_change_channel(hass, 20)
-    await task
-
-    assert zigpy_app_controller.move_network_to_channel.mock_calls == [call(20)]
-
-
-async def test_change_channel_no_zha(
-    hass: HomeAssistant, zigpy_app_controller: ControllerApplication
-) -> None:
-    """Test changing the channel with no ZHA config entries and no database."""
-    task = await silabs_multiprotocol.async_change_channel(hass, 20)
-    assert task is None
-
-    assert zigpy_app_controller.mock_calls == []
-
-
-@pytest.mark.parametrize(("delay", "sleep"), [(0, 0), (5, 0), (15, 15 - 10.27)])
-async def test_change_channel_delay(
-    hass: HomeAssistant,
-    setup_zha: Callable[..., Coroutine[None]],
-    zigpy_app_controller: ControllerApplication,
-    delay: float,
-    sleep: float,
-) -> None:
-    """Test changing the channel with a delay."""
-    await setup_zha()
-
-    with patch(
-        "homeassistant.components.zha.silabs_multiprotocol.asyncio.sleep", autospec=True
-    ) as mock_sleep:
-        task = await silabs_multiprotocol.async_change_channel(hass, 20, delay=delay)
-        await task
-
-    assert zigpy_app_controller.move_network_to_channel.mock_calls == [call(20)]
-    assert mock_sleep.mock_calls == [call(sleep)]

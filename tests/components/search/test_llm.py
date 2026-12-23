@@ -2,23 +2,23 @@
 
 import probatio
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, MockUser
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.search import DOMAIN
 from homeassistant.components.search.llm import SearchTool, async_get_tools
-from homeassistant.const import ATTR_FRIENDLY_NAME
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
     entity_registry as er,
+    floor_registry as fr,
     label_registry as lr,
     llm,
 )
 from homeassistant.setup import async_setup_component
 from homeassistant.util.json import JsonObjectType, JsonValueType
-
-from tests.common import MockConfigEntry, MockUser
 
 
 @pytest.fixture
@@ -40,6 +40,7 @@ async def setup_items(
     area_registry: ar.AreaRegistry,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    floor_registry: fr.FloorRegistry,
     label_registry: lr.LabelRegistry,
 ) -> dict[str, str]:
     """Add items of every type to the shared search items.
@@ -72,6 +73,9 @@ async def setup_items(
     )
 
     area_registry.async_update(search_item_ids["area"], aliases={"Cooking room"})
+    floor = floor_registry.async_get_floor_by_name("First floor")
+    assert floor is not None
+    floor_registry.async_update(floor.floor_id, aliases={"Ground level"})
     label_registry.async_create("Kitchen appliances")
 
     device_registry.async_update_device(
@@ -105,25 +109,50 @@ async def setup_items(
 
     for index in range(1, 7):
         hass.states.async_set(
-            f"light.kitchen_{index}", "on", {ATTR_FRIENDLY_NAME: f"Kitchen {index}"}
+            f"light.kitchen_{index}",
+            "on",
+            {EntityStateAttribute.FRIENDLY_NAME: f"Kitchen {index}"},
         )
-    hass.states.async_set("sensor.kitchen", "21", {ATTR_FRIENDLY_NAME: "Kitchen"})
+    hass.states.async_set(
+        "sensor.kitchen", "21", {EntityStateAttribute.FRIENDLY_NAME: "Kitchen"}
+    )
     lamp = entity_registry.async_get_or_create(
         "light", "test", "lamp", suggested_object_id="lamp"
     )
     entity_registry.async_update_entity(lamp.entity_id, aliases=["Counter light"])
-    hass.states.async_set(lamp.entity_id, "off", {ATTR_FRIENDLY_NAME: "Lamp"})
     hass.states.async_set(
-        "light.counter_strip", "off", {ATTR_FRIENDLY_NAME: "Counter light strip"}
+        lamp.entity_id, "off", {EntityStateAttribute.FRIENDLY_NAME: "Lamp"}
+    )
+    hass.states.async_set(
+        "light.counter_strip",
+        "off",
+        {EntityStateAttribute.FRIENDLY_NAME: "Counter light strip"},
     )
     entity_registry.async_update_entity(
         "automation.kitchen_lights", aliases=["Cooking lights"]
+    )
+    entity_registry.async_get_or_create(
+        "sensor",
+        "test",
+        "oven",
+        suggested_object_id="kitchen_oven",
+        original_name="Kitchen oven",
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    entity_registry.async_get_or_create(
+        "script",
+        "test",
+        "evening_news",
+        suggested_object_id="evening_news",
+        original_name="Evening news",
+        disabled_by=er.RegistryEntryDisabler.USER,
     )
 
     return {
         search_item_ids["device"]: "<sensor device>",
         search_item_ids["child_device"]: "<child device>",
         renamed_device.id: "<hub device>",
+        disabled_device.id: "<disabled device>",
     }
 
 
@@ -173,10 +202,21 @@ def test_parameters_openapi(snapshot: SnapshotAssertion) -> None:
         pytest.param({"query": "kitchen", "type": "device"}, id="device_model"),
         pytest.param({"query": "acme", "type": "device"}, id="device_manufacturer"),
         pytest.param({"query": "cooking", "type": "area"}, id="area_alias"),
+        pytest.param({"query": "ground"}, id="floor_alias"),
         pytest.param({"query": "counter light"}, id="exact_alias"),
         pytest.param({"query": "counter"}, id="partial_alias"),
         pytest.param({"query": "cooking lights"}, id="automation_alias"),
         pytest.param({"query": "kitchen_lights"}, id="entity_id"),
+        pytest.param(
+            {"query": "kitchen oven", "include_disabled": True}, id="disabled_entity"
+        ),
+        pytest.param(
+            {"query": "kitchen disabled", "include_disabled": True},
+            id="disabled_device",
+        ),
+        pytest.param(
+            {"query": "evening news", "include_disabled": True}, id="disabled_script"
+        ),
         pytest.param({"query": "nothing"}, id="no_match"),
     ],
 )
@@ -214,7 +254,7 @@ async def test_offset_without_type(
     [
         pytest.param({}, id="missing_query"),
         pytest.param({"query": ""}, id="empty_query"),
-        pytest.param({"query": "kitchen", "type": "floor"}, id="unknown_type"),
+        pytest.param({"query": "kitchen", "type": "person"}, id="unknown_type"),
         pytest.param({"query": "kitchen", "offset": -1}, id="negative_offset"),
     ],
 )

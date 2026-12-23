@@ -5,13 +5,7 @@ from typing import Any, override
 
 from apyhiveapi import Hive
 
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
-    ColorMode,
-    LightEntity,
-)
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.const import ATTR_MODE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -72,16 +66,16 @@ class HiveDeviceLight(HiveEntity, LightEntity):
         new_brightness = None
         new_color_temp = None
         new_color = None
-        if ATTR_BRIGHTNESS in kwargs:
-            tmp_new_brightness = kwargs[ATTR_BRIGHTNESS]
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            tmp_new_brightness = kwargs[LightServiceArgument.BRIGHTNESS]
             percentage_brightness = (tmp_new_brightness / 255) * 100
             new_brightness = int(round(percentage_brightness / 5.0) * 5.0)
             if new_brightness == 0:
                 new_brightness = 5
-        if ATTR_COLOR_TEMP_KELVIN in kwargs:
-            new_color_temp = kwargs[ATTR_COLOR_TEMP_KELVIN]
-        if ATTR_HS_COLOR in kwargs:
-            get_new_color = kwargs[ATTR_HS_COLOR]
+        if LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
+            new_color_temp = kwargs[LightServiceArgument.COLOR_TEMP_KELVIN]
+        if LightServiceArgument.HS_COLOR in kwargs:
+            get_new_color = kwargs[LightServiceArgument.HS_COLOR]
             hue = int(get_new_color[0])
             saturation = int(get_new_color[1])
             new_color = (hue, saturation, 100)

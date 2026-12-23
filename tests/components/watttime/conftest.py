@@ -1,10 +1,11 @@
 """Define test fixtures for WattTime."""
 
-from collections.abc import AsyncGenerator
+from collections.abc import Generator
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixture
 
 from homeassistant.components.watttime.config_flow import (
     CONF_LOCATION_TYPE,
@@ -22,10 +23,7 @@ from homeassistant.const import (
     CONF_USERNAME,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 from homeassistant.util.json import JsonObjectType
-
-from tests.common import MockConfigEntry, load_json_object_fixture
 
 
 @pytest.fixture(name="client")
@@ -106,14 +104,9 @@ def get_grid_region_fixture(data_grid_region: JsonObjectType) -> AsyncMock:
     return AsyncMock(return_value=data_grid_region)
 
 
-@pytest.fixture(name="setup_watttime")
-async def setup_watttime_fixture(
-    hass: HomeAssistant,
-    client: Mock,
-    config_auth: dict[str, Any],
-    config_coordinates: dict[str, Any],
-) -> AsyncGenerator[None]:
-    """Define a fixture to set up WattTime."""
+@pytest.fixture(name="patch_watttime")
+def patch_watttime_fixture(client: Mock) -> Generator[None]:
+    """Patch the WattTime library."""
     with (
         patch(
             "homeassistant.components.watttime.Client.async_login", return_value=client
@@ -124,8 +117,13 @@ async def setup_watttime_fixture(
         ),
         patch("homeassistant.components.watttime.PLATFORMS", []),
     ):
-        assert await async_setup_component(
-            hass, DOMAIN, {**config_auth, **config_coordinates}
-        )
-        await hass.async_block_till_done()
         yield
+
+
+@pytest.fixture(name="setup_watttime")
+async def setup_watttime_fixture(
+    hass: HomeAssistant, config_entry: MockConfigEntry, patch_watttime: None
+) -> None:
+    """Define a fixture to set up WattTime."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()

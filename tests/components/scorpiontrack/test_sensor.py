@@ -6,15 +6,18 @@ from unittest.mock import AsyncMock, patch
 from freezegun.api import FrozenDateTimeFactory
 from pyscorpiontrack import ScorpionTrackConnectionError, ScorpionTrackShare
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.scorpiontrack.const import DEFAULT_SCAN_INTERVAL
 from homeassistant.const import (
-    ATTR_LATITUDE,
-    ATTR_LONGITUDE,
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     UnitOfSpeed,
 )
@@ -22,8 +25,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import setup_integration
-
-from tests.common import MockConfigEntry, async_fire_time_changed, snapshot_platform
 
 ENTITY_ID = "sensor.ab12_cde_speed"
 LAST_REPORTED_ENTITY_ID = "sensor.ab12_cde_last_reported"
@@ -41,9 +42,12 @@ async def test_speed_sensor_state(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert float(state.state) == pytest.approx(48.3 * 0.621371192237334)
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfSpeed.MILES_PER_HOUR
-    assert ATTR_LATITUDE not in state.attributes
-    assert ATTR_LONGITUDE not in state.attributes
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfSpeed.MILES_PER_HOUR
+    )
+    assert EntityStateAttribute.LATITUDE not in state.attributes
+    assert EntityStateAttribute.LONGITUDE not in state.attributes
     mock_scorpiontrack_client.async_get_share.assert_awaited_once_with()
 
 
@@ -148,14 +152,17 @@ async def test_speed_sensor_metric_display(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == "48.3"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfSpeed.KILOMETERS_PER_HOUR
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfSpeed.KILOMETERS_PER_HOUR
+    )
 
 
 @pytest.mark.parametrize(
     ("speed_kmh", "expected_state"),
     [
         pytest.param(0.0, "0.0", id="zero"),
-        pytest.param(None, STATE_UNAVAILABLE, id="missing"),
+        pytest.param(None, STATE_UNKNOWN, id="missing"),
     ],
 )
 async def test_speed_sensor_availability(
@@ -166,7 +173,7 @@ async def test_speed_sensor_availability(
     speed_kmh: float | None,
     expected_state: str,
 ) -> None:
-    """Test zero is valid and missing speed is unavailable."""
+    """Test zero is valid and missing speed is unknown."""
     vehicle = mock_share.vehicles[0]
     mock_scorpiontrack_client.async_get_share.return_value = replace(
         mock_share,
@@ -271,5 +278,11 @@ async def test_last_reported_sensor_without_timestamp(
     tracker_state = hass.states.get("device_tracker.ab12_cde")
     assert tracker_state is not None
     assert tracker_state.state != STATE_UNAVAILABLE
-    assert tracker_state.attributes[ATTR_LATITUDE] == vehicle.position.latitude
-    assert tracker_state.attributes[ATTR_LONGITUDE] == vehicle.position.longitude
+    assert (
+        tracker_state.attributes[EntityStateAttribute.LATITUDE]
+        == vehicle.position.latitude
+    )
+    assert (
+        tracker_state.attributes[EntityStateAttribute.LONGITUDE]
+        == vehicle.position.longitude
+    )

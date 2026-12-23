@@ -3,6 +3,7 @@
 from unittest.mock import AsyncMock
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.const import Platform
@@ -10,8 +11,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from . import setup_integration
-
-from tests.common import MockConfigEntry, snapshot_platform
 
 
 @pytest.mark.parametrize(
@@ -21,6 +20,8 @@ from tests.common import MockConfigEntry, snapshot_platform
         "airos_liteapgps_ap_ptmp_40mhz.json",  # v8 ptmp
         "airos_NanoStation_loco_M5_v6.3.16_XM_sta.json",  # v6 XM
         "airos_NanoStation_M5_sta_v6.3.16.json",  # v6 XW
+        "airos_GigaBeam_ap-ptp_v1.4.5.json",  # GigaBeam AP
+        "airos_GigaBeam_sta-ptp_v1.5.1.json",  # GigaBeam station
     ],
     indirect=True,
 )

@@ -19,7 +19,9 @@ from airos.exceptions import (
     AirOSListenerError,
     AirOSTLSCompatibilityError,
 )
+from airos.gigabeam import AirOSGigaBeam
 from airos.helpers import DetectDeviceData, async_get_firmware_data
+from airos.wave import WAVE_FAMILY
 import probatio
 
 from homeassistant.config_entries import (
@@ -61,7 +63,7 @@ from .helpers import build_legacy_context
 
 _LOGGER = logging.getLogger(__name__)
 
-AirOSDeviceDetect = AirOS8 | AirOS6
+AirOSDeviceDetect = AirOS8 | AirOS6 | AirOSGigaBeam
 
 # Discovery duration in seconds, airOS announces every 20 seconds
 DISCOVER_INTERVAL: int = 30
@@ -186,6 +188,11 @@ class AirOSConfigFlow(ConfigFlow, domain=DOMAIN):
             _LOGGER.exception("Unexpected exception during credential validation")
             self.errors["base"] = "unknown"
         else:
+            # Wave devices are detected since airos 0.8.0 but not supported yet
+            if device_data.get("family") == WAVE_FAMILY:
+                self.errors["base"] = "unsupported_device"
+                return None
+
             await self.async_set_unique_id(device_data["mac"])
 
             if self.source in [SOURCE_REAUTH, SOURCE_RECONFIGURE]:

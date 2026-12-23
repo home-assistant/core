@@ -7,22 +7,18 @@ from unittest.mock import patch
 from aiohttp.hdrs import AUTHORIZATION
 from aiohttp.test_utils import TestClient
 import pytest
+from pytest_homeassistant.typing import ClientSessionGenerator
 
-from homeassistant import const, core, setup
-from homeassistant.components import (
-    google_assistant as ga,
-    humidifier,
-    light,
-    media_player,
-)
+from homeassistant import core, setup
+from homeassistant.components import climate, google_assistant as ga
 from homeassistant.components.google_assistant import DOMAIN
-from homeassistant.const import EntityCategory, Platform
+from homeassistant.components.humidifier import HumidifierEntityStateAttribute
+from homeassistant.components.light import LightEntityStateAttribute
+from homeassistant.components.media_player import MediaPlayerEntityStateAttribute
+from homeassistant.const import EntityCategory, Platform, UnitOfTemperature
 from homeassistant.helpers import entity_registry as er
-from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 from . import DEMO_DEVICES
-
-from tests.typing import ClientSessionGenerator
 
 API_PASSWORD = "test1234"
 
@@ -262,10 +258,12 @@ async def test_query_climate_request_f(
 ) -> None:
     """Test a query request."""
     # Mock demo devices as fahrenheit to see if we convert to celsius
-    hass_fixture.config.units = US_CUSTOMARY_SYSTEM
     for entity_id in ("climate.hvac", "climate.heatpump", "climate.ecobee"):
         state = hass_fixture.states.get(entity_id)
         attr = dict(state.attributes)
+        attr[climate.ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT] = (
+            UnitOfTemperature.FAHRENHEIT
+        )
         hass_fixture.states.async_set(entity_id, state.state, attr)
 
     reqid = "5711642932632160984"
@@ -476,16 +474,19 @@ async def test_execute_request(hass_fixture, assistant_client, auth_header) -> N
     assert ceiling.state == "off"
 
     kitchen = hass_fixture.states.get("light.kitchen_lights")
-    assert kitchen.attributes.get(light.ATTR_RGB_COLOR) == (255, 0, 0)
+    assert kitchen.attributes.get(LightEntityStateAttribute.RGB_COLOR) == (255, 0, 0)
 
     bed = hass_fixture.states.get("light.bed_light")
-    assert bed.attributes.get(light.ATTR_COLOR_TEMP_KELVIN) == 4700
+    assert bed.attributes.get(LightEntityStateAttribute.COLOR_TEMP_KELVIN) == 4700
 
     assert hass_fixture.states.get("switch.decorative_lights").state == "off"
 
     walkman = hass_fixture.states.get("media_player.walkman")
     assert walkman.state == "playing"
-    assert walkman.attributes.get(media_player.ATTR_MEDIA_VOLUME_LEVEL) == 0.7
+    assert (
+        walkman.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL)
+        == 0.7
+    )
 
     lounge = hass_fixture.states.get("media_player.lounge_room")
     assert lounge.state == "off"
@@ -494,7 +495,7 @@ async def test_execute_request(hass_fixture, assistant_client, auth_header) -> N
     assert humidifier_state.state == "off"
 
     dehumidifier = hass_fixture.states.get("humidifier.dehumidifier")
-    assert dehumidifier.attributes.get(humidifier.ATTR_HUMIDITY) == 45
+    assert dehumidifier.attributes.get(HumidifierEntityStateAttribute.HUMIDITY) == 45
 
     hygrostat = hass_fixture.states.get("humidifier.hygrostat")
-    assert hygrostat.attributes.get(const.ATTR_MODE) == "eco"
+    assert hygrostat.attributes.get(HumidifierEntityStateAttribute.MODE) == "eco"

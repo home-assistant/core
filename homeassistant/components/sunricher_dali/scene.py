@@ -11,7 +11,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
-from .entity import DaliCenterEntity
+from .entity import DaliCenterEntity, exception_handler
 from .types import DaliCenterConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
@@ -40,6 +40,7 @@ class DaliCenterScene(DaliCenterEntity, SceneEntity):
             identifiers={(DOMAIN, scene.gw_sn)},
         )
 
+    @exception_handler
     @override
     async def async_activate(self, **kwargs: Any) -> None:
         """Activate the DALI scene."""

@@ -5,18 +5,15 @@ from http import HTTPStatus
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
+from httpx import HTTPStatusError, Request, Response  # SDK 4.0.1 uses httpx
 import pytest
-from requests.exceptions import HTTPError
-from requests.models import Response
+from pytest_homeassistant.common import MockConfigEntry
 from todoist_api_python.api_async import TodoistAPIAsync
 from todoist_api_python.models import Collaborator, Due, Label, Project, Section, Task
 
 from homeassistant.components.todoist.const import DOMAIN
 from homeassistant.const import CONF_TOKEN, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
-
-from tests.common import MockConfigEntry
 
 PROJECT_ID = "project-id-1"
 SECTION_ID = "section-id-1"
@@ -68,7 +65,7 @@ def make_api_due(
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Override async_setup_entry."""
     with patch(
-        "homeassistant.components.todoist.async_setup_entry", return_value=True
+        "homeassistant.components.todoist.async_setup_entry", return_value=None
     ) as mock_setup_entry:
         yield mock_setup_entry
 
@@ -180,9 +177,11 @@ def mock_api_side_effect(
 ) -> MockConfigEntry:
     """Mock todoist configuration."""
     if todoist_api_status:
-        response = Response()
-        response.status_code = todoist_api_status
-        api.get_tasks.side_effect = HTTPError(response=response)
+        request = Request("GET", "https://api.todoist.com/api/v1/tasks")
+        response = Response(todoist_api_status, request=request)
+        api.get_tasks.side_effect = HTTPStatusError(
+            "API error", request=request, response=response
+        )
 
 
 @pytest.fixture(name="todoist_config_entry")
@@ -217,6 +216,6 @@ async def mock_setup_integration(
         patch("homeassistant.components.todoist.TodoistAPIAsync", return_value=api),
         patch("homeassistant.components.todoist.PLATFORMS", platforms),
     ):
-        assert await async_setup_component(hass, DOMAIN, {})
+        await hass.config_entries.async_setup(todoist_config_entry.entry_id)
         await hass.async_block_till_done()
         yield

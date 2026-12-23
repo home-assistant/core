@@ -21,11 +21,12 @@ from uiprotect.data import (
     ProtectAdoptableDeviceModel,
     PTZPatrol,
     PublicDeviceModel,
+    PublicStoreChange,
     Relay,
     WSAction,
     WSSubscriptionMessage,
 )
-from uiprotect.data.public_devices import PublicCamera, PublicLight
+from uiprotect.data.public_devices import PublicCamera, PublicChime, PublicLight
 from uiprotect.exceptions import ClientError, NotAuthorized
 from uiprotect.utils import log_event
 from uiprotect.websocket import WebsocketState
@@ -48,6 +49,8 @@ from .const import (
     DISPATCH_ADD,
     DISPATCH_ADOPT,
     DISPATCH_CHANNELS,
+    DISPATCH_CHIMES,
+    DISPATCH_EXTERNAL_ARM,
     DISPATCH_PUBLIC_ADD,
     DISPATCH_RELAYS,
     DOMAIN,
@@ -162,10 +165,17 @@ class ProtectData:
         self.adopt_signal = _async_dispatch_id(entry, DISPATCH_ADOPT)
         self.add_signal = _async_dispatch_id(entry, DISPATCH_ADD)
         self.channels_signal = _async_dispatch_id(entry, DISPATCH_CHANNELS)
+        self.chime_signal = _async_dispatch_id(entry, DISPATCH_CHIMES)
+        self.external_arm_signal = _async_dispatch_id(entry, DISPATCH_EXTERNAL_ARM)
         self.relay_signal = _async_dispatch_id(entry, DISPATCH_RELAYS)
         self.public_add_signal = _async_dispatch_id(entry, DISPATCH_PUBLIC_ADD)
         # PTZ patrol cache: camera_id -> list of patrols
         self.ptz_patrols: dict[str, list[PTZPatrol]] = {}
+
+    @property
+    def hass(self) -> HomeAssistant:
+        """Return the Home Assistant instance."""
+        return self._hass
 
     @property
     def disable_stream(self) -> bool:
@@ -185,10 +195,7 @@ class ProtectData:
         write-through), so the integration reads it synchronously and stores
         nothing itself.
         """
-        api = self.api
-        if not api.has_public_bootstrap:
-            return None
-        camera = api.public_bootstrap.cameras.get(camera_id)
+        camera = self.api.public_bootstrap.cameras.get(camera_id)
         return camera.rtsps_streams if camera is not None else None
 
     @callback
@@ -220,17 +227,10 @@ class ProtectData:
     def get_public_devices(
         self, model_type: ModelType, *, ignore_unadopted: bool = True
     ) -> Generator[tuple[PublicDeviceModel | None, ProtectAdoptableDeviceModel | None]]:
-        """Yield ``(public, private)`` pairs of a model type (see _pair_public_private).
-
-        Without a public bootstrap every private device is yielded unpaired, so
-        hybrid enumeration is unchanged when the public API is unavailable.
-        """
+        """Yield ``(public, private)`` pairs of a model type (see _pair_public_private)."""
         api = self.api
         public_devices: dict[str, PublicDeviceModel] = {}
-        if (
-            api.has_public_bootstrap
-            and (store := api.public_bootstrap.store_for(model_type)) is not None
-        ):
+        if (store := api.public_bootstrap.store_for(model_type)) is not None:
             public_devices = cast(dict[str, PublicDeviceModel], store)
         # An API-key-only client never initializes the private bootstrap;
         # accessing it would raise.
@@ -248,8 +248,6 @@ class ProtectData:
     ) -> Generator[tuple[PublicCamera | None, Camera | None]]:
         """Yield ``(public, private)`` camera pairs (see _pair_public_private)."""
         api = self.api
-        if not api.has_public_bootstrap:
-            return
         # An API-key-only client never initializes the private bootstrap;
         # accessing it would raise.
         private_cameras: dict[str, Camera] = (
@@ -262,8 +260,6 @@ class ProtectData:
     ) -> Generator[tuple[PublicLight | None, Light | None]]:
         """Yield ``(public, private)`` light pairs (see _pair_public_private)."""
         api = self.api
-        if not api.has_public_bootstrap:
-            return
         # An API-key-only client never initializes the private bootstrap;
         # accessing it would raise.
         private_lights: dict[str, Light] = (
@@ -304,13 +300,21 @@ class ProtectData:
         # arriving while update_public() primes are buffered and replayed by
         # the library, so the subscribe/prime order is not load-bearing.
         self._unsubs = [
-            api.subscribe_devices_websocket(
-                self._async_process_public_devices_ws_message
-            ),
+            # State callbacks first: unsubscribing the last message callback
+            # stops the websocket, and its disconnect would mark the entities
+            # unavailable at shutdown.
             api.subscribe_devices_websocket_state(self._async_public_ws_state_changed),
             # The events websocket is public in both modes (see
             # ``async_subscribe_public_events``), so track its state in both.
             api.subscribe_events_websocket_state(self._async_events_ws_state_changed),
+            api.subscribe_devices_websocket(
+                self._async_process_public_devices_ws_message
+            ),
+            api.subscribe_public_resync(self._async_public_resync_done),
+            api.subscribe_external_arm_profiles_live(
+                self._async_external_arm_live_changed
+            ),
+            api.subscribe_public_store_changes(self._async_public_store_changed),
         ]
         if api.is_public_only:
             # No private session: the private websocket and the private poll
@@ -351,12 +355,9 @@ class ProtectData:
         if self._public_baseline_taken:
             return
         self._public_baseline_taken = True
-        api = self.api
-        if not api.has_public_bootstrap:
-            return
         self._known_public_macs.update(
             device.mac
-            for device in api.public_bootstrap.all_devices()
+            for device in self.api.public_bootstrap.all_devices()
             if isinstance(device, PublicDeviceModel)
             and self._async_uses_public_add(device)
         )
@@ -390,10 +391,8 @@ class ProtectData:
         platform. Dedup happens here so platforms can add without their own
         duplicate checks.
         """
-        api = self.api
         if (
-            not api.has_public_bootstrap
-            or not self._async_uses_public_add(device)
+            not self._async_uses_public_add(device)
             or device.mac in self._known_public_macs
         ):
             return
@@ -436,10 +435,25 @@ class ProtectData:
             self._async_signal_public_update(new_obj.mac, new_obj)
             if (
                 isinstance(new_obj, Relay)
-                and self.api.has_public_bootstrap
                 and new_obj.id in self.api.public_bootstrap.relays
             ):
                 async_dispatcher_send(self._hass, self.relay_signal, new_obj)
+            # Only an added chime or a pairing change can add ring volumes.
+            if isinstance(new_obj, PublicChime) and (
+                message.action is WSAction.ADD
+                or "ringSettings" in message.changed_data
+                or "cameraIds" in message.changed_data
+            ):
+                async_dispatcher_send(self._hass, self.chime_signal, new_obj)
+            # Ring volumes skip a paired camera until it is known.
+            if new_obj.model is ModelType.CAMERA and message.action is WSAction.ADD:
+                self._async_offer_chimes()
+
+    @callback
+    def _async_offer_chimes(self) -> None:
+        """Offer every public chime so its missing ring volumes are added."""
+        for chime in list(self.api.public_bootstrap.chimes.values()):
+            async_dispatcher_send(self._hass, self.chime_signal, chime)
 
     @callback
     def _async_reenumerate_camera_on_public_change(
@@ -518,42 +532,33 @@ class ProtectData:
             return
         self.last_public_update_success = success
         self._async_process_public_updates()
-        if success:
-            # The library resyncs its public bootstrap on reconnect, but the
-            # resync applies silently and races this callback, so the re-read
-            # above may see the pre-disconnect cache. Refresh again behind a
-            # guaranteed-fresh snapshot (``update_public`` is serialized) so a
-            # change from the disconnect gap cannot stay stale.
-            self._entry.async_create_background_task(
-                self._hass,
-                self._async_resignal_after_public_resync(),
-                "unifiprotect public reconnect refresh",
-            )
 
-    async def _async_resignal_after_public_resync(self) -> None:
-        """Re-signal public entities once a fresh public snapshot is applied."""
-        try:
-            await self.async_update_public()
-        except NotAuthorized:
-            # A revoked API key cannot self-recover.
-            self._entry.async_start_reauth(self._hass)
-            return
-        except (TimeoutError, ClientError, ServerDisconnectedError) as err:
-            # Retried on the next reconnect, but this now gates discovery of
-            # devices that appeared during the gap, so make it visible.
-            _LOGGER.warning("Public refresh after reconnect failed: %s", err)
-            return
+    @callback
+    def _async_public_resync_done(self, success: bool) -> None:
+        """Re-signal public entities once the library's reconnect resync has finished.
+
+        Added and removed devices arrive as frames, field changes apply silently.
+        Re-offer cameras, relays and chimes because their entity sets derive from
+        fields.
+        """
         self._async_process_public_updates()
-        # A device that appeared during the gap gets no add frame, so re-offer
-        # everything. Platforms and dispatch helpers drop what they already know.
-        if self.api.has_public_bootstrap:
-            for public in list(self.api.public_bootstrap.cameras.values()):
-                async_dispatcher_send(self._hass, self.channels_signal, public)
-            for device in list(self.api.public_bootstrap.all_devices()):
-                if isinstance(device, PublicDeviceModel):
-                    self._async_dispatch_new_public_device(device)
-            for relay in list(self.api.public_bootstrap.relays.values()):
-                async_dispatcher_send(self._hass, self.relay_signal, relay)
+        public_bootstrap = self.api.public_bootstrap
+        for public in list(public_bootstrap.cameras.values()):
+            async_dispatcher_send(self._hass, self.channels_signal, public)
+        for relay in list(public_bootstrap.relays.values()):
+            async_dispatcher_send(self._hass, self.relay_signal, relay)
+        self._async_offer_chimes()
+
+    @callback
+    def _async_public_store_changed(self, change: PublicStoreChange) -> None:
+        """Signal the alarm panels when the external arm profiles changed."""
+        if change.store == "external_arm_profiles":
+            async_dispatcher_send(self._hass, self.external_arm_signal)
+
+    @callback
+    def _async_external_arm_live_changed(self, live: bool) -> None:
+        """Signal the alarm panels when the external arm profiles go stale or live."""
+        async_dispatcher_send(self._hass, self.external_arm_signal)
 
     @callback
     def _async_signal_public_doorbell_settings(self) -> None:
@@ -592,6 +597,7 @@ class ProtectData:
     @callback
     def _async_process_public_updates(self) -> None:
         """Re-signal public-API entities after a public websocket state change."""
+        # The websocket can connect before the first public fetch completes.
         if not self.api.has_public_bootstrap:
             return
         self._async_signal_nvr_update()
@@ -652,6 +658,8 @@ class ProtectData:
                 return
             self._auth_failures = 0
             self._async_process_public_updates()
+            # The refresh replaces cached objects without device frames.
+            self._async_offer_chimes()
             return
         try:
             await self.api.update()
@@ -661,6 +669,9 @@ class ProtectData:
                 self._auth_failures += 1
             else:
                 await self.async_stop()
+                # The stopped public websockets no longer report their state.
+                self.last_public_update_success = False
+                self._async_process_public_updates()
                 _LOGGER.exception("Reauthentication required")
                 self._entry.async_start_reauth(self._hass)
             self._async_update_change(False, exception=ex)
@@ -853,12 +864,11 @@ class ProtectData:
         self, device: ProtectDeviceType
     ) -> PublicDeviceModel | None:
         """Return the public-API object matching a device, if available."""
-        api = self.api
-        if not api.has_public_bootstrap or device.model is None:
+        if device.model is None:
             return None
         # Migrated entities target dedicated public device models, which all
         # inherit from PublicDeviceModel (carrying mac/state).
-        public_bootstrap = api.public_bootstrap
+        public_bootstrap = self.api.public_bootstrap
         if (public := public_bootstrap.get(device.model, device.id)) is None and (
             store := public_bootstrap.store_for(device.model)
         ):

@@ -7,43 +7,28 @@ from unittest.mock import MagicMock, patch
 from openhomedevice.device import Device
 from openhomedevice.exceptions import OpenhomeConnectionError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_PLAY_MEDIA,
-    SERVICE_SELECT_SOURCE,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
     MediaType,
 )
-from homeassistant.components.openhome.const import DOMAIN
-from homeassistant.components.openhome.services import (
-    ATTR_PIN_INDEX,
-    SERVICE_INVOKE_PIN,
+from homeassistant.components.openhome.const import (
+    DOMAIN,
+    OpenhomeService,
+    OpenhomeServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_STOP,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_SET,
-    SERVICE_VOLUME_UP,
     STATE_IDLE,
     STATE_OFF,
     STATE_PAUSED,
     STATE_PLAYING,
     STATE_UNAVAILABLE,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -51,8 +36,6 @@ from homeassistant.helpers import entity_registry as er
 
 from . import async_poll, setup_integration
 from .conftest import TRACK_INFO
-
-from tests.common import MockConfigEntry, snapshot_platform
 
 ENTITY_ID = "media_player.friendly_name"
 MEDIA_ID = "http://localhost/track.flac"
@@ -62,7 +45,7 @@ MEDIA_ID = "http://localhost/track.flac"
 ACTIONS = [
     pytest.param(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_TURN_ON,
+        MediaPlayerService.TURN_ON,
         {},
         Device.set_standby,
         "Playlist",
@@ -71,7 +54,7 @@ ACTIONS = [
     ),
     pytest.param(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_TURN_OFF,
+        MediaPlayerService.TURN_OFF,
         {},
         Device.set_standby,
         "Playlist",
@@ -80,7 +63,7 @@ ACTIONS = [
     ),
     pytest.param(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_MEDIA_PLAY,
+        MediaPlayerService.MEDIA_PLAY,
         {},
         Device.play,
         "Playlist",
@@ -89,7 +72,7 @@ ACTIONS = [
     ),
     pytest.param(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_MEDIA_PAUSE,
+        MediaPlayerService.MEDIA_PAUSE,
         {},
         Device.pause,
         "Playlist",
@@ -98,7 +81,7 @@ ACTIONS = [
     ),
     pytest.param(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_MEDIA_STOP,
+        MediaPlayerService.MEDIA_STOP,
         {},
         Device.stop,
         "Radio",
@@ -107,7 +90,7 @@ ACTIONS = [
     ),
     pytest.param(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_MEDIA_NEXT_TRACK,
+        MediaPlayerService.MEDIA_NEXT_TRACK,
         {},
         Device.skip,
         "Playlist",
@@ -116,7 +99,7 @@ ACTIONS = [
     ),
     pytest.param(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_MEDIA_PREVIOUS_TRACK,
+        MediaPlayerService.MEDIA_PREVIOUS_TRACK,
         {},
         Device.skip,
         "Playlist",
@@ -125,7 +108,7 @@ ACTIONS = [
     ),
     pytest.param(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_VOLUME_UP,
+        MediaPlayerService.VOLUME_UP,
         {},
         Device.increase_volume,
         "Playlist",
@@ -134,7 +117,7 @@ ACTIONS = [
     ),
     pytest.param(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_VOLUME_DOWN,
+        MediaPlayerService.VOLUME_DOWN,
         {},
         Device.decrease_volume,
         "Playlist",
@@ -143,8 +126,8 @@ ACTIONS = [
     ),
     pytest.param(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_VOLUME_SET,
-        {ATTR_MEDIA_VOLUME_LEVEL: 0.5},
+        MediaPlayerService.VOLUME_SET,
+        {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5},
         Device.set_volume,
         "Playlist",
         (50,),
@@ -152,8 +135,8 @@ ACTIONS = [
     ),
     pytest.param(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_VOLUME_MUTE,
-        {ATTR_MEDIA_VOLUME_MUTED: True},
+        MediaPlayerService.VOLUME_MUTE,
+        {MediaPlayerServiceArgument.IS_VOLUME_MUTED: True},
         Device.set_mute,
         "Playlist",
         (True,),
@@ -161,8 +144,8 @@ ACTIONS = [
     ),
     pytest.param(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_VOLUME_MUTE,
-        {ATTR_MEDIA_VOLUME_MUTED: False},
+        MediaPlayerService.VOLUME_MUTE,
+        {MediaPlayerServiceArgument.IS_VOLUME_MUTED: False},
         Device.set_mute,
         "Playlist",
         (False,),
@@ -170,8 +153,8 @@ ACTIONS = [
     ),
     pytest.param(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOURCE,
-        {ATTR_INPUT_SOURCE: "Radio"},
+        MediaPlayerService.SELECT_SOURCE,
+        {MediaPlayerServiceArgument.SOURCE: "Radio"},
         Device.set_source,
         "Playlist",
         (1,),
@@ -179,10 +162,10 @@ ACTIONS = [
     ),
     pytest.param(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_MEDIA_CONTENT_TYPE: MediaType.MUSIC,
-            ATTR_MEDIA_CONTENT_ID: MEDIA_ID,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: MEDIA_ID,
         },
         Device.play_media,
         "Playlist",
@@ -239,7 +222,7 @@ async def test_action_calls_device(
     await setup_media_player(hass, mock_config_entry)
 
     await hass.services.async_call(
-        domain, service, {ATTR_ENTITY_ID: ENTITY_ID, **data}, blocking=True
+        domain, service, {TargetKey.ENTITY_ID: ENTITY_ID, **data}, blocking=True
     )
 
     getattr(mock_device, method.__name__).assert_awaited_once_with(*expected_args)
@@ -274,12 +257,11 @@ async def test_action_error_is_raised(
 
     with pytest.raises(HomeAssistantError) as err:
         await hass.services.async_call(
-            domain, service, {ATTR_ENTITY_ID: ENTITY_ID, **data}, blocking=True
+            domain, service, {TargetKey.ENTITY_ID: ENTITY_ID, **data}, blocking=True
         )
 
-    # The message is keyed on the service name, so each action reports its own.
     assert err.value.translation_domain == DOMAIN
-    assert err.value.translation_key == service
+    assert err.value.translation_key == "communication_error"
     mocked.assert_awaited()
 
 
@@ -291,8 +273,8 @@ async def test_invoke_pin_calls_device(
 
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_INVOKE_PIN,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_PIN_INDEX: 3},
+        OpenhomeService.INVOKE_PIN,
+        {TargetKey.ENTITY_ID: ENTITY_ID, OpenhomeServiceArgument.PIN: 3},
         blocking=True,
     )
 
@@ -302,7 +284,7 @@ async def test_invoke_pin_calls_device(
 @pytest.mark.parametrize(
     ("pins_enabled", "translation_key", "await_count"),
     [
-        pytest.param(True, SERVICE_INVOKE_PIN, 1, id="pins_supported"),
+        pytest.param(True, "communication_error", 1, id="pins_supported"),
         pytest.param(False, "pins_not_supported", 0, id="pins_not_supported"),
     ],
 )
@@ -323,8 +305,11 @@ async def test_invoke_pin(
     with pytest.raises(HomeAssistantError) as err:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_INVOKE_PIN,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_PIN_INDEX: 1},
+            OpenhomeService.INVOKE_PIN,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                OpenhomeServiceArgument.PIN: 1,
+            },
             blocking=True,
         )
 
@@ -385,6 +370,7 @@ async def test_becomes_unavailable_and_recovers(
         pytest.param(False, "Playing", STATE_PLAYING, id="playing"),
         pytest.param(False, "Buffering", STATE_PLAYING, id="buffering"),
         pytest.param(False, "Stopped", STATE_IDLE, id="stopped"),
+        pytest.param(False, "Waiting", STATE_IDLE, id="waiting"),
         # An external source with no transport controls still counts as playing.
         pytest.param(False, "Unknown", STATE_PLAYING, id="external_source"),
     ],

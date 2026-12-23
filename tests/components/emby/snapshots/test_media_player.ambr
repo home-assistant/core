@@ -1,0 +1,157 @@
+# serializer version: 1
+# name: test_entities[media_player.emby_living_room_tv-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': None,
+    'disabled_by': None,
+    'domain': 'media_player',
+    'entity_category': None,
+    'entity_id': 'media_player.emby_living_room_tv',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Emby Living room TV',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Emby Living room TV',
+    'platform': 'emby',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': <MediaPlayerEntityFeature: 20531>,
+    'translation_key': None,
+    'unique_id': '4b9c6e1f2a8d4e7c9b3a5f6d8e0c1a2b_a1b2c3.Emby Theater',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_entities[media_player.emby_living_room_tv-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <MediaPlayerEntityStateAttribute.APP_NAME: 'app_name'>: 'alice',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Emby Living room TV',
+      <MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID: 'media_content_id'>: '1234',
+      <MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE: 'media_content_type'>: <MediaType.TVSHOW: 'tvshow'>,
+      <MediaPlayerEntityStateAttribute.MEDIA_DURATION: 'media_duration'>: 2700,
+      <MediaPlayerEntityStateAttribute.MEDIA_EPISODE: 'media_episode'>: 1,
+      <MediaPlayerEntityStateAttribute.MEDIA_SEASON: 'media_season'>: 1,
+      <MediaPlayerEntityStateAttribute.MEDIA_SERIES_TITLE: 'media_series_title'>: 'Some show',
+      <MediaPlayerEntityStateAttribute.MEDIA_TITLE: 'media_title'>: 'Pilot',
+      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <MediaPlayerEntityFeature: 20531>,
+    }),
+    'context': <ANY>,
+    'entity_id': 'media_player.emby_living_room_tv',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'playing',
+  })
+# ---
+# name: test_entities[media_player.emby_phone-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': None,
+    'disabled_by': None,
+    'domain': 'media_player',
+    'entity_category': None,
+    'entity_id': 'media_player.emby_phone',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Emby Phone',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Emby Phone',
+    'platform': 'emby',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': '4b9c6e1f2a8d4e7c9b3a5f6d8e0c1a2b_d4e5f6.Emby for Android',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_entities[media_player.emby_phone-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <MediaPlayerEntityStateAttribute.APP_NAME: 'app_name'>: 'bob',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Emby Phone',
+      <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <MediaPlayerEntityFeature: 0>,
+    }),
+    'context': <ANY>,
+    'entity_id': 'media_player.emby_phone',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'idle',
+  })
+# ---
+# name: test_yaml_import_failed[custom_port]
+  dict({
+    'config': '''
+      media_player:
+        platform: emby
+        host: 192.168.1.10
+        api_key: '**REDACTED**'
+        ssl: true
+        port: 443
+  
+    ''',
+    'domain': 'emby',
+    'integration_title': 'Emby',
+  })
+# ---
+# name: test_yaml_import_failed[default_port]
+  dict({
+    'config': '''
+      media_player:
+        platform: emby
+        host: 192.168.1.10
+        api_key: '**REDACTED**'
+        ssl: false
+  
+    ''',
+    'domain': 'emby',
+    'integration_title': 'Emby',
+  })
+# ---
+# name: test_yaml_import_failed[default_ssl_port]
+  dict({
+    'config': '''
+      media_player:
+        platform: emby
+        host: 192.168.1.10
+        api_key: '**REDACTED**'
+        ssl: true
+  
+    ''',
+    'domain': 'emby',
+    'integration_title': 'Emby',
+  })
+# ---

@@ -7,31 +7,22 @@ import blebox_uniapi.error
 import blebox_uniapi.update
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed
 
 from homeassistant.components.update import (
-    ATTR_IN_PROGRESS,
-    ATTR_INSTALLED_VERSION,
-    ATTR_LATEST_VERSION,
     DOMAIN as UPDATE_DOMAIN,
-    SERVICE_INSTALL,
     UpdateDeviceClass,
     UpdateEntityFeature,
+    UpdateEntityStateAttribute,
+    UpdateService,
 )
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
-    STATE_OFF,
-    STATE_ON,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity_component import async_update_entity
 
 from .conftest import async_setup_entity, mock_feature
-
-from tests.common import async_fire_time_changed
 
 
 @pytest.fixture(name="firmwareupdate")
@@ -65,15 +56,18 @@ async def test_init(
 
     state = hass.states.get(entity_id)
     assert state.name == "My airSensor Firmware"
-    assert state.attributes[ATTR_DEVICE_CLASS] == UpdateDeviceClass.FIRMWARE
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == UpdateDeviceClass.FIRMWARE
+    )
 
-    supported_features = state.attributes[ATTR_SUPPORTED_FEATURES]
+    supported_features = state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
     assert supported_features & UpdateEntityFeature.INSTALL
     assert supported_features & UpdateEntityFeature.PROGRESS
 
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "0.1"
-    assert state.attributes[ATTR_LATEST_VERSION] == "0.2"
-    assert state.attributes[ATTR_IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "0.1"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "0.2"
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
     assert state.state == STATE_ON
 
     device = device_registry.async_get(entry.device_id)
@@ -99,8 +93,8 @@ async def test_update(
     entry = await async_setup_entity(hass, entity_id)
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "0.1"
-    assert state.attributes[ATTR_LATEST_VERSION] == "0.2"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "0.1"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "0.2"
 
     def second_update() -> None:
         feature_mock.installed_version = "0.2"
@@ -111,8 +105,8 @@ async def test_update(
     await hass.async_block_till_done()
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "0.2"
-    assert state.attributes[ATTR_LATEST_VERSION] == "0.2"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "0.2"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "0.2"
     assert state.state == STATE_OFF
 
     device = device_registry.async_get(entry.device_id)
@@ -172,20 +166,20 @@ async def test_install(
     await async_setup_entity(hass, entity_id)
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
 
     await hass.services.async_call(
         UPDATE_DOMAIN,
-        SERVICE_INSTALL,
-        {ATTR_ENTITY_ID: entity_id},
+        UpdateService.INSTALL,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 
     feature_mock.async_install.assert_awaited_once()
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_IN_PROGRESS] is True
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "0.1"
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "0.1"
 
 
 @pytest.mark.freeze_time("2026-05-21 00:00:00")
@@ -206,13 +200,13 @@ async def test_install_error(
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             UPDATE_DOMAIN,
-            SERVICE_INSTALL,
-            {ATTR_ENTITY_ID: entity_id},
+            UpdateService.INSTALL,
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
 
     feature_mock.async_update = AsyncMock()
     freezer.tick(timedelta(seconds=11))
@@ -241,12 +235,15 @@ async def test_poll_until_updated_success(
 
     await hass.services.async_call(
         UPDATE_DOMAIN,
-        SERVICE_INSTALL,
-        {ATTR_ENTITY_ID: entity_id},
+        UpdateService.INSTALL,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 
-    assert hass.states.get(entity_id).attributes[ATTR_IN_PROGRESS] is True
+    assert (
+        hass.states.get(entity_id).attributes[UpdateEntityStateAttribute.IN_PROGRESS]
+        is True
+    )
 
     def poll_update() -> None:
         feature_mock.installed_version = "0.2"
@@ -258,8 +255,8 @@ async def test_poll_until_updated_success(
     await hass.async_block_till_done()
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "0.2"
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "0.2"
     assert state.state == STATE_OFF
 
     device = device_registry.async_get(entry.device_id)
@@ -280,12 +277,15 @@ async def test_poll_connection_error(
 
     await hass.services.async_call(
         UPDATE_DOMAIN,
-        SERVICE_INSTALL,
-        {ATTR_ENTITY_ID: entity_id},
+        UpdateService.INSTALL,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 
-    assert hass.states.get(entity_id).attributes[ATTR_IN_PROGRESS] is True
+    assert (
+        hass.states.get(entity_id).attributes[UpdateEntityStateAttribute.IN_PROGRESS]
+        is True
+    )
 
     feature_mock.async_update = AsyncMock(
         side_effect=blebox_uniapi.error.ConnectionError
@@ -296,7 +296,7 @@ async def test_poll_connection_error(
     await hass.async_block_till_done()
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_IN_PROGRESS] is True
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
 
     device = device_registry.async_get(entry.device_id)
     assert device.sw_version == "0.1"
@@ -311,7 +311,7 @@ async def test_poll_connection_error(
     await hass.async_block_till_done()
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
 
 
 @pytest.mark.freeze_time("2026-05-21 00:00:00")
@@ -332,12 +332,15 @@ async def test_poll_max_attempts(
 
     await hass.services.async_call(
         UPDATE_DOMAIN,
-        SERVICE_INSTALL,
-        {ATTR_ENTITY_ID: entity_id},
+        UpdateService.INSTALL,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 
-    assert hass.states.get(entity_id).attributes[ATTR_IN_PROGRESS] is True
+    assert (
+        hass.states.get(entity_id).attributes[UpdateEntityStateAttribute.IN_PROGRESS]
+        is True
+    )
 
     feature_mock.async_update = AsyncMock(
         side_effect=blebox_uniapi.error.ConnectionError
@@ -348,13 +351,19 @@ async def test_poll_max_attempts(
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
 
-    assert hass.states.get(entity_id).attributes[ATTR_IN_PROGRESS] is True
+    assert (
+        hass.states.get(entity_id).attributes[UpdateEntityStateAttribute.IN_PROGRESS]
+        is True
+    )
 
     freezer.tick(timedelta(seconds=11))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    assert hass.states.get(entity_id).attributes[ATTR_IN_PROGRESS] is False
+    assert (
+        hass.states.get(entity_id).attributes[UpdateEntityStateAttribute.IN_PROGRESS]
+        is False
+    )
 
 
 @pytest.mark.freeze_time("2026-05-21 00:00:00")
@@ -375,12 +384,15 @@ async def test_poll_other_error(
 
     await hass.services.async_call(
         UPDATE_DOMAIN,
-        SERVICE_INSTALL,
-        {ATTR_ENTITY_ID: entity_id},
+        UpdateService.INSTALL,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 
-    assert hass.states.get(entity_id).attributes[ATTR_IN_PROGRESS] is True
+    assert (
+        hass.states.get(entity_id).attributes[UpdateEntityStateAttribute.IN_PROGRESS]
+        is True
+    )
 
     feature_mock.async_update = AsyncMock(
         side_effect=blebox_uniapi.error.HttpError("500", "server error")
@@ -390,7 +402,10 @@ async def test_poll_other_error(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    assert hass.states.get(entity_id).attributes[ATTR_IN_PROGRESS] is False
+    assert (
+        hass.states.get(entity_id).attributes[UpdateEntityStateAttribute.IN_PROGRESS]
+        is False
+    )
 
 
 @pytest.mark.freeze_time("2026-05-21 00:00:00")
@@ -412,12 +427,15 @@ async def test_remove_cancels_poll(
 
     await hass.services.async_call(
         UPDATE_DOMAIN,
-        SERVICE_INSTALL,
-        {ATTR_ENTITY_ID: entity_id},
+        UpdateService.INSTALL,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 
-    assert hass.states.get(entity_id).attributes[ATTR_IN_PROGRESS] is True
+    assert (
+        hass.states.get(entity_id).attributes[UpdateEntityStateAttribute.IN_PROGRESS]
+        is True
+    )
 
     registry_entry = entity_registry.async_get(entity_id)
     config_entry = hass.config_entries.async_get_entry(registry_entry.config_entry_id)

@@ -72,6 +72,11 @@
         "name": "Live view SD"
       }
     },
+    "light": {
+      "bulb": {
+        "name": "Light"
+      }
+    },
     "select": {
       "collection_point": {
         "name": "Go to collection point",
@@ -132,6 +137,9 @@
     "switch": {
       "ab_alarm_sound": {
         "name": "Abnormal sound alarm"
+      },
+      "alarm_pir": {
+        "name": "PIR detection"
       },
       "audio_encode_control": {
         "name": "Audio recording"
@@ -196,14 +204,23 @@
     "press_button_failed": {
       "message": "Imou rejected the button press"
     },
+    "quota_exceeded": {
+      "message": "The Imou monthly API quota is used up"
+    },
     "select_option_failed": {
       "message": "Imou rejected the new option"
+    },
+    "set_bulb_light_failed": {
+      "message": "Imou rejected the light change"
     },
     "siren_operation_failed": {
       "message": "Imou rejected the siren change"
     },
     "switch_operation_failed": {
       "message": "Imou rejected the switch change"
+    },
+    "unknown_bulb_effect": {
+      "message": "That light scene is not supported"
     },
     "update_devices_failed": {
       "message": "Could not refresh device status from Imou"

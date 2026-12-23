@@ -4,10 +4,11 @@ from collections.abc import Callable
 from unittest.mock import MagicMock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.media_player import (
-    ATTR_SOUND_MODE,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerState,
 )
 from homeassistant.components.tonewinner.const import DOMAIN
@@ -19,8 +20,6 @@ from homeassistant.components.tonewinner.media_player import (
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-
-from tests.common import MockConfigEntry
 
 ENTITY_ID = "media_player.at_500"
 
@@ -311,7 +310,7 @@ async def test_media_player_invalid_selections(
         ({"power": True, "source_name": "HDMI 1"}, "source", "HDMI 1"),
         (
             {"power": True, "sound_mode_label": "Direct", "source_name": "HDMI 1"},
-            ATTR_SOUND_MODE,
+            MediaPlayerEntityStateAttribute.SOUND_MODE,
             "Direct",
         ),
     ],

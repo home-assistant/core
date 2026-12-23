@@ -5,16 +5,16 @@ from unittest.mock import MagicMock, patch
 from pybalboa import SpaControl
 from pybalboa.enums import OffLowHighState, UnknownState
 import pytest
+from pytest_homeassistant.common import snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.fan import ATTR_PERCENTAGE
+from homeassistant.components.fan import FanEntityStateAttribute
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from . import client_update, init_integration
 
-from tests.common import snapshot_platform
 from tests.components.fan import common
 
 ENTITY_FAN = "fan.fakespa_pump_1"
@@ -64,13 +64,13 @@ async def test_pump(hass: HomeAssistant, client: MagicMock, mock_pump) -> None:
     await common.async_turn_on(hass, ENTITY_FAN)
     state = await client_update(hass, client, ENTITY_FAN)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_PERCENTAGE] == 100
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 100
 
     # test setting percentage
     await common.async_set_percentage(hass, ENTITY_FAN, 50)
     state = await client_update(hass, client, ENTITY_FAN)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_PERCENTAGE] == 50
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
 
     # test calling turn off
     await common.async_turn_off(hass, ENTITY_FAN)
@@ -84,7 +84,7 @@ async def test_pump(hass: HomeAssistant, client: MagicMock, mock_pump) -> None:
     await common.async_set_percentage(hass, ENTITY_FAN, 0)
     state = await client_update(hass, client, ENTITY_FAN)
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_PERCENTAGE] == 0
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 0
 
 
 async def test_pump_unknown_state(

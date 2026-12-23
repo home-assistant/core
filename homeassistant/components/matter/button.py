@@ -5,7 +5,11 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, override
 
 from chip.clusters import Objects as clusters
-from matter_server.common.custom_clusters import HeimanCluster
+from matter_server.common.custom_clusters import (
+    AqaraAmbientSensingConfigurationCluster,
+    HeimanCluster,
+    IkeaValveCalibrationCluster,
+)
 
 from homeassistant.components.button import (
     ButtonDeviceClass,
@@ -178,5 +182,36 @@ DISCOVERY_SCHEMAS = [
         entity_class=MatterCommandButton,
         required_attributes=(HeimanCluster.Attributes.AcceptedCommandList,),
         value_contains=HeimanCluster.Commands.MutingSensor.command_id,
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.BUTTON,
+        entity_description=MatterButtonEntityDescription(
+            key="AqaraAmbientSensingStartBackgroundLearning",
+            translation_key="ai_spatial_learning",
+            entity_category=EntityCategory.CONFIG,
+            command=AqaraAmbientSensingConfigurationCluster.Commands.EnableAiSpaceBackgroundLearning,
+        ),
+        entity_class=MatterCommandButton,
+        required_attributes=(
+            AqaraAmbientSensingConfigurationCluster.Attributes.AcceptedCommandList,
+        ),
+        value_contains=(
+            AqaraAmbientSensingConfigurationCluster.Commands.EnableAiSpaceBackgroundLearning.command_id
+        ),
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.BUTTON,
+        entity_description=MatterButtonEntityDescription(
+            key="IkeaValveCalibrationTrigger",
+            translation_key="calibrate_valve",
+            entity_category=EntityCategory.CONFIG,
+            command=IkeaValveCalibrationCluster.Commands.TriggerCalibration,
+        ),
+        entity_class=MatterCommandButton,
+        required_attributes=(
+            IkeaValveCalibrationCluster.Attributes.AcceptedCommandList,
+        ),
+        value_contains=IkeaValveCalibrationCluster.Commands.TriggerCalibration.command_id,
     ),
 ]

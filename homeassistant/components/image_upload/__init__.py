@@ -40,6 +40,11 @@ UPDATE_FIELDS: VolDictType = {
 
 CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
 
+__all__ = [
+    "DOMAIN",
+    "ImageStorageCollection",
+]
+
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Image integration."""
@@ -93,7 +98,7 @@ class ImageStorageCollection(collection.DictStorageCollection):
         data["name"] = uploaded_file.filename
         data["uploaded_at"] = dt_util.utcnow().isoformat()
 
-        return data
+        return data  # type: ignore[no-any-return]
 
     def _move_data(self, data: dict[str, Any]) -> int:
         """Move data."""

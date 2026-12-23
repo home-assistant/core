@@ -1,5 +1,6 @@
 """Tests for script.quality_scale_review.__main__."""
 
+from dataclasses import replace
 import json
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from script.quality_scale_review import __main__, github_api, integrations, rule
 from script.quality_scale_review.__main__ import (
     MAX_CHANGED_FILES,
     MAX_CHANGED_LINES,
+    MAX_LISTED_FILES,
     decide_skip,
 )
 from script.quality_scale_review.models import PullRequest, RuleDoc
@@ -127,10 +129,49 @@ def test_limits_can_be_overridden() -> None:
     assert decision.too_long is True
 
 
-def test_the_size_limit_wins_over_the_missing_domain() -> None:
-    """A too long pull request is reported as too long, not as out of scope."""
-    decision = decide_skip(_pull_request(MAX_CHANGED_LINES + 1, 0, 1), [])
-    assert decision.too_long is True
+@pytest.mark.parametrize(
+    ("additions", "files", "snapshot_files", "too_long"),
+    [
+        pytest.param(MAX_CHANGED_LINES + 1, 1, 0, False, id="too-long"),
+        pytest.param(
+            MAX_CHANGED_LINES + 1, MAX_LISTED_FILES + 1, 0, True, id="truncated"
+        ),
+        pytest.param(
+            MAX_LISTED_FILES + 1,
+            MAX_LISTED_FILES + 1,
+            MAX_LISTED_FILES,
+            True,
+            id="truncated-snapshots",
+        ),
+    ],
+)
+def test_pull_request_without_a_domain(
+    additions: int, files: int, snapshot_files: int, too_long: bool
+) -> None:
+    """It is out of scope, unless its truncated file list can miss a domain."""
+    decision = decide_skip(
+        _pull_request(additions, 0, files, snapshot_files, snapshot_files), []
+    )
+    assert (decision.skip, decision.too_long) == (True, too_long)
+
+
+def test_reason_for_a_truncated_file_list() -> None:
+    """The API file cap, not the size limits, is the reason for a truncated list."""
+    decision = decide_skip(
+        _pull_request(
+            MAX_LISTED_FILES + 1,
+            0,
+            MAX_LISTED_FILES + 1,
+            MAX_LISTED_FILES,
+            MAX_LISTED_FILES,
+        ),
+        ["peblar"],
+    )
+    assert (decision.skip, decision.too_long, decision.reason) == (
+        True,
+        True,
+        "changes 3001 files, more than the 3000 files the GitHub API lists",
+    )
 
 
 @pytest.mark.usefixtures("stub_github")
@@ -172,6 +213,28 @@ def test_skips_a_pull_request_without_a_quality_scale(
     assert results["domains"] == []
     assert not (tmp_path / "pr-diff.patch").exists()
     assert not (tmp_path / "rules-index.txt").exists()
+
+
+def test_skips_a_pull_request_that_only_changes_snapshots(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Snapshots are left out of the diff, so they do not make a domain touched."""
+    pr = replace(
+        _pull_request(1, 1, 1, snapshot_lines=2, snapshot_files=1),
+        file_statuses={
+            "tests/components/peblar/snapshots/test_sensor.ambr": "modified"
+        },
+    )
+    monkeypatch.setattr(github_api, "fetch_pull_request", lambda *args: pr)
+    monkeypatch.setattr(integrations, "with_quality_scale", lambda domains, *a: domains)
+
+    assert __main__.main(["--pr-number", "42", "--output", str(tmp_path)]) == 0
+
+    results = json.loads((tmp_path / "results.json").read_text())
+    assert results["skip"] is True
+    assert results["too_long"] is False
+    assert results["domains"] == []
+    assert not (tmp_path / "pr-diff.patch").exists()
 
 
 def test_skips_a_pull_request_that_is_too_long(

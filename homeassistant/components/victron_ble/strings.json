@@ -13,7 +13,7 @@
       "not_supported": "Device not supported"
     },
     "error": {
-      "invalid_access_token": "Invalid encryption key for instant readout",
+      "invalid_access_token": "[%key:component::victron_ble::config::abort::invalid_access_token%]",
       "no_devices_found": "[%key:common::config_flow::abort::no_devices_found%]"
     },
     "flow_title": "{name}",
@@ -112,7 +112,7 @@
         "name": "Cell {cell} voltage"
       },
       "charge_state": {
-        "name": "Charge state",
+        "name": "Charge stage",
         "state": {
           "absorption": "[%key:component::victron_ble::entity::sensor::device_state::state::absorption%]",
           "active": "[%key:component::victron_ble::entity::sensor::device_state::state::active%]",

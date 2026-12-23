@@ -16,11 +16,13 @@ from livisi import (
     WrongCredentialException,
 )
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_HUMIDITY,
     DOMAIN as CLIMATE_DOMAIN,
-    SERVICE_SET_TEMPERATURE,
+    ClimateEntityStateAttribute,
+    ClimateService,
+    ClimateServiceArgument,
 )
 from homeassistant.components.livisi.const import (
     DEVICE_POLLING_DELAY,
@@ -29,17 +31,14 @@ from homeassistant.components.livisi.const import (
     LIVISI_REACHABILITY_CHANGE,
     ON_STATE,
 )
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -47,8 +46,6 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from . import CONTROLLER, VALID_CONFIG
-
-from tests.common import MockConfigEntry, async_fire_time_changed
 
 
 def _device(
@@ -198,20 +195,20 @@ async def test_setup_entities_and_unload(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: switch_id},
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: switch_id},
         blocking=True,
     )
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: switch_id},
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: switch_id},
         blocking=True,
     )
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
-        {ATTR_ENTITY_ID: climate_id, ATTR_TEMPERATURE: 22.0},
+        ClimateService.SET_TEMPERATURE,
+        {TargetKey.ENTITY_ID: climate_id, ClimateServiceArgument.TEMPERATURE: 22.0},
         blocking=True,
     )
     connection.async_set_state.assert_has_awaits(
@@ -229,8 +226,8 @@ async def test_setup_entities_and_unload(
     with pytest.raises(HomeAssistantError, match="Failed to set temperature"):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_ENTITY_ID: climate_id, ATTR_TEMPERATURE: 22.0},
+            ClimateService.SET_TEMPERATURE,
+            {TargetKey.ENTITY_ID: climate_id, ClimateServiceArgument.TEMPERATURE: 22.0},
             blocking=True,
         )
     connection.async_set_state.return_value = True
@@ -343,7 +340,9 @@ async def test_setup_entities_and_unload(
     await hass.async_block_till_done()
     climate_state = hass.states.get(climate_id)
     assert climate_state is not None
-    assert climate_state.attributes[ATTR_TEMPERATURE] == 23.0
+    assert (
+        climate_state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 23.0
+    )
     assert climate_state.state != STATE_UNAVAILABLE
 
     on_data(
@@ -369,7 +368,7 @@ async def test_setup_entities_and_unload(
     await hass.async_block_till_done()
     climate_state = hass.states.get(climate_id)
     assert climate_state is not None
-    assert climate_state.attributes[ATTR_CURRENT_HUMIDITY] == 50
+    assert climate_state.attributes[ClimateEntityStateAttribute.CURRENT_HUMIDITY] == 50
     assert climate_state.state != STATE_UNAVAILABLE
 
     on_data(
@@ -564,7 +563,9 @@ async def test_climate_target_temperature_read_failure_recovery(
     climate_state = hass.states.get(climate_id)
     assert climate_state is not None
     assert climate_state.state != STATE_UNAVAILABLE
-    assert climate_state.attributes[ATTR_TEMPERATURE] == 21.0
+    assert (
+        climate_state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21.0
+    )
 
     assert await hass.config_entries.async_unload(config_entry.entry_id)
     await hass.async_block_till_done()
@@ -574,17 +575,27 @@ async def test_climate_target_temperature_read_failure_recovery(
     ("device", "platform", "domain", "service", "service_data"),
     [
         pytest.param(
-            DEVICES[1], Platform.SWITCH, SWITCH_DOMAIN, SERVICE_TURN_ON, {}, id="on"
+            DEVICES[1],
+            Platform.SWITCH,
+            SWITCH_DOMAIN,
+            SwitchService.TURN_ON,
+            {},
+            id="on",
         ),
         pytest.param(
-            DEVICES[1], Platform.SWITCH, SWITCH_DOMAIN, SERVICE_TURN_OFF, {}, id="off"
+            DEVICES[1],
+            Platform.SWITCH,
+            SWITCH_DOMAIN,
+            SwitchService.TURN_OFF,
+            {},
+            id="off",
         ),
         pytest.param(
             DEVICES[2],
             Platform.CLIMATE,
             CLIMATE_DOMAIN,
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_TEMPERATURE: 22.0},
+            ClimateService.SET_TEMPERATURE,
+            {ClimateServiceArgument.TEMPERATURE: 22.0},
             id="set-temperature",
         ),
     ],
@@ -627,7 +638,7 @@ async def test_failed_command_recovery(
         await hass.services.async_call(
             domain,
             service,
-            {ATTR_ENTITY_ID: entity_id, **service_data},
+            {TargetKey.ENTITY_ID: entity_id, **service_data},
             blocking=True,
         )
 
@@ -724,15 +735,19 @@ async def test_new_unreachable_event_wins_over_recovery(
 
 
 @pytest.mark.parametrize(
-    ("exception", "expected_state"),
+    ("exception", "expected_state", "expected_reauth_flows"),
     [
         pytest.param(
             WrongCredentialException(),
             ConfigEntryState.SETUP_ERROR,
+            1,
             id="wrong-credentials",
         ),
         pytest.param(
-            LivisiException(), ConfigEntryState.SETUP_RETRY, id="connection-error"
+            LivisiException(),
+            ConfigEntryState.SETUP_RETRY,
+            0,
+            id="connection-error",
         ),
     ],
 )
@@ -740,6 +755,7 @@ async def test_setup_error(
     hass: HomeAssistant,
     exception: LivisiException,
     expected_state: ConfigEntryState,
+    expected_reauth_flows: int,
 ) -> None:
     """Test setup errors."""
     config_entry = MockConfigEntry(domain=DOMAIN, data=VALID_CONFIG)
@@ -750,8 +766,13 @@ async def test_setup_error(
         side_effect=exception,
     ):
         await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
 
     assert config_entry.state is expected_state
+    assert (
+        len(list(config_entry.async_get_active_flows(hass, {SOURCE_REAUTH})))
+        == expected_reauth_flows
+    )
 
 
 async def test_unreachable_devices_ignore_cached_state(

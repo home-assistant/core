@@ -5,9 +5,11 @@ from collections.abc import AsyncGenerator, Generator
 from pathlib import Path
 from random import getrandbits
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.typing import MqttMockPahoClient
 
 from homeassistant.components import mqtt
 from homeassistant.components.mqtt import DOMAIN
@@ -15,9 +17,6 @@ from homeassistant.components.mqtt.models import MessageCallbackType, ReceiveMes
 from homeassistant.components.mqtt.util import EnsureJobAfterCooldown
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import HomeAssistant, callback
-
-from tests.common import MockConfigEntry
-from tests.typing import MqttMockPahoClient
 
 ENTRY_DEFAULT_BIRTH_MESSAGE = {
     mqtt.CONF_BIRTH_MESSAGE: {
@@ -32,24 +31,6 @@ ENTRY_DEFAULT_BIRTH_MESSAGE = {
 @pytest.fixture(autouse=True)
 def patch_hass_config(mock_hass_config: None) -> None:
     """Patch configuration.yaml."""
-
-
-@pytest.fixture
-def mock_v5_protocol_check() -> bool:
-    """Fixture to mock a v5 protocol test result."""
-    return True
-
-
-@pytest.fixture(autouse=True)
-def mock_try_connection_protocol_check(
-    hass: HomeAssistant, mock_v5_protocol_check: bool
-) -> Generator[MagicMock]:
-    """Patch try_connection."""
-    with patch(
-        "homeassistant.components.mqtt.try_connection",
-        return_value=mock_v5_protocol_check,
-    ) as mock_try_connection:
-        yield mock_try_connection
 
 
 @pytest.fixture

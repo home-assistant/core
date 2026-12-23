@@ -33,9 +33,6 @@
     }
   },
   "exceptions": {
-    "albums_failed": {
-      "message": "Cannot fetch albums from the Google Photos API"
-    },
     "api_error": {
       "message": "Google Photos API responded with error: {message}"
     },
@@ -44,9 +41,6 @@
     },
     "file_too_large": {
       "message": "`{filename}` is too large ({size} > {limit})"
-    },
-    "filename_does_not_exist": {
-      "message": "`{filename}` does not exist"
     },
     "filename_is_not_image": {
       "message": "`{filename}` is not an image"

@@ -1,6 +1,7 @@
 """The tests for the water heater component."""
 
 from collections.abc import Callable
+from types import ModuleType
 from typing import Any
 from unittest import mock
 from unittest.mock import AsyncMock, MagicMock, call
@@ -8,14 +9,26 @@ from unittest.mock import AsyncMock, MagicMock, call
 import probatio
 from propcache.api import cached_property
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    MockModule,
+    MockPlatform,
+    async_mock_service,
+    import_and_test_deprecated_constant,
+    import_and_test_deprecated_constant_enum,
+    mock_integration,
+    mock_platform,
+    setup_test_component_platform,
+)
 
+from homeassistant.components import water_heater
 from homeassistant.components.water_heater import (
     DOMAIN,
-    SERVICE_SET_OPERATION_MODE,
-    SERVICE_SET_TEMPERATURE,
     WaterHeaterCapabilityAttribute,
     WaterHeaterEntity,
     WaterHeaterEntityFeature,
+    WaterHeaterService,
+    WaterHeaterServiceArgument,
     WaterHeaterStateAttribute,
 )
 from homeassistant.components.water_heater.services import (
@@ -23,25 +36,15 @@ from homeassistant.components.water_heater.services import (
     _async_service_temperature_set,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_TEMPERATURE, Platform, UnitOfTemperature
+from homeassistant.const import STATE_UNAVAILABLE, Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.unit_system import (
     METRIC_SYSTEM,
     US_CUSTOMARY_SYSTEM,
     UnitSystem,
-)
-
-from tests.common import (
-    MockConfigEntry,
-    MockModule,
-    MockPlatform,
-    async_mock_service,
-    mock_integration,
-    mock_platform,
-    setup_test_component_platform,
 )
 
 
@@ -146,12 +149,11 @@ async def test_operation_mode_validation(
 
     async def async_setup_entry_init(
         hass: HomeAssistant, config_entry: ConfigEntry
-    ) -> bool:
+    ) -> None:
         """Set up test config entry."""
         await hass.config_entries.async_forward_entry_setups(
             config_entry, [Platform.WATER_HEATER]
         )
-        return True
 
     async def async_setup_entry_water_heater_platform(
         hass: HomeAssistant,
@@ -183,7 +185,7 @@ async def test_operation_mode_validation(
 
     with pytest.raises(ServiceValidationError) as exc:
         await hass.services.async_call(
-            DOMAIN, SERVICE_SET_OPERATION_MODE, data, blocking=True
+            DOMAIN, WaterHeaterService.SET_OPERATION_MODE, data, blocking=True
         )
     assert (
         str(exc.value) == "Operation mode test is not valid for water_heater.test. "
@@ -199,7 +201,7 @@ async def test_operation_mode_validation(
     water_heater_entity._attr_operation_list = ["gas", "eco"]
     with pytest.raises(ServiceValidationError) as exc:
         await hass.services.async_call(
-            DOMAIN, SERVICE_SET_OPERATION_MODE, data, blocking=True
+            DOMAIN, WaterHeaterService.SET_OPERATION_MODE, data, blocking=True
         )
     assert (
         str(exc.value) == "Operation mode test is not valid for water_heater.test. "
@@ -215,7 +217,7 @@ async def test_operation_mode_validation(
 
     data = {"entity_id": "water_heater.test", "operation_mode": "eco"}
     await hass.services.async_call(
-        DOMAIN, SERVICE_SET_OPERATION_MODE, data, blocking=True
+        DOMAIN, WaterHeaterService.SET_OPERATION_MODE, data, blocking=True
     )
     await hass.async_block_till_done()
     water_heater_entity.set_operation_mode.assert_has_calls([mock.call("eco")])
@@ -488,7 +490,10 @@ async def test_native_temperature_unit_conversion(
         == expected_temperature
     )
     # The published unit is the one the published temperatures are converted to
-    assert state.attributes[WaterHeaterStateAttribute.TEMPERATURE_UNIT] == expected_unit
+    assert (
+        state.attributes[WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT]
+        == expected_unit
+    )
 
 
 async def test_native_temperature_unit_property(hass: HomeAssistant) -> None:
@@ -669,8 +674,8 @@ async def test_set_temperature_service_converts_to_native_unit(
         ServiceCall(
             hass,
             DOMAIN,
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_TEMPERATURE: service_temperature},
+            WaterHeaterService.SET_TEMPERATURE,
+            {WaterHeaterServiceArgument.TEMPERATURE: service_temperature},
         ),
     )
 
@@ -1422,3 +1427,165 @@ async def test_migrated_grandparent_property_wins_over_descendant_attributes(
 
     assert getattr(entity, f"native_{member}") is grandparent_value
     assert getattr(entity, member) is grandparent_value
+
+
+async def test_temperature_unit_when_unavailable(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    register_test_integration: MockConfigEntry,
+) -> None:
+    """Test the temperature unit is kept when the entity is unavailable."""
+    entity = MockWaterHeaterEntity()
+    entity._attr_name = "Test"
+    entity._attr_unique_id = "unique_water_heater_test"
+    entity._attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+    entity._attr_available = False
+
+    setup_test_component_platform(
+        hass, DOMAIN, entities=[entity], from_config_entry=True
+    )
+    await hass.config_entries.async_setup(register_test_integration.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("water_heater.test")
+    assert state.state == STATE_UNAVAILABLE
+    assert (
+        state.attributes[WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT]
+        == UnitOfTemperature.CELSIUS
+    )
+    # The entity registry restores the capabilities before the entity is added
+    entry = entity_registry.async_get("water_heater.test")
+    assert (
+        entry.capabilities[WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT]
+        == UnitOfTemperature.CELSIUS
+    )
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(water_heater, id="water_heater"),
+        pytest.param(water_heater.const, id="water_heater.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param(WaterHeaterService.SET_AWAY_MODE, id="SERVICE_SET_AWAY_MODE"),
+        pytest.param(
+            WaterHeaterService.SET_OPERATION_MODE, id="SERVICE_SET_OPERATION_MODE"
+        ),
+        pytest.param(WaterHeaterService.SET_TEMPERATURE, id="SERVICE_SET_TEMPERATURE"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: WaterHeaterService,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, "SERVICE_", "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(water_heater, id="water_heater"),
+        pytest.param(water_heater.const, id="water_heater.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("constant_name", "replacement_name", "replacement"),
+    [
+        pytest.param(
+            "ATTR_AWAY_MODE",
+            "WaterHeaterStateAttribute.AWAY_MODE or WaterHeaterServiceArgument.AWAY_MODE",
+            WaterHeaterStateAttribute.AWAY_MODE,
+            id="ATTR_AWAY_MODE",
+        ),
+        pytest.param(
+            "ATTR_OPERATION_MODE",
+            "WaterHeaterServiceArgument.OPERATION_MODE or WaterHeaterStateAttribute.OPERATION_MODE",
+            WaterHeaterServiceArgument.OPERATION_MODE,
+            id="ATTR_OPERATION_MODE",
+        ),
+    ],
+)
+def test_deprecated_constants_with_several_replacements(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    constant_name: str,
+    replacement_name: str,
+    replacement: WaterHeaterServiceArgument | WaterHeaterStateAttribute,
+) -> None:
+    """Test deprecated constants with several replacements."""
+    import_and_test_deprecated_constant(
+        caplog, module, constant_name, replacement_name, replacement, "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(
+            WaterHeaterStateAttribute.CURRENT_TEMPERATURE,
+            "ATTR_",
+            id="ATTR_CURRENT_TEMPERATURE",
+        ),
+        pytest.param(
+            WaterHeaterCapabilityAttribute.MAX_TEMP, "ATTR_", id="ATTR_MAX_TEMP"
+        ),
+        pytest.param(
+            WaterHeaterCapabilityAttribute.MIN_TEMP, "ATTR_", id="ATTR_MIN_TEMP"
+        ),
+        pytest.param(
+            WaterHeaterCapabilityAttribute.OPERATION_LIST,
+            "ATTR_",
+            id="ATTR_OPERATION_LIST",
+        ),
+        pytest.param(
+            WaterHeaterStateAttribute.TARGET_TEMP_HIGH,
+            "ATTR_",
+            id="ATTR_TARGET_TEMP_HIGH",
+        ),
+        pytest.param(
+            WaterHeaterStateAttribute.TARGET_TEMP_LOW,
+            "ATTR_",
+            id="ATTR_TARGET_TEMP_LOW",
+        ),
+        pytest.param(
+            WaterHeaterCapabilityAttribute.TARGET_TEMP_STEP,
+            "ATTR_",
+            id="ATTR_TARGET_TEMP_STEP",
+        ),
+        pytest.param(WaterHeaterService.TURN_OFF, "SERVICE_", id="SERVICE_TURN_OFF"),
+        pytest.param(WaterHeaterService.TURN_ON, "SERVICE_", id="SERVICE_TURN_ON"),
+    ],
+)
+def test_deprecated_root_constants(
+    caplog: pytest.LogCaptureFixture,
+    replacement: WaterHeaterCapabilityAttribute
+    | WaterHeaterService
+    | WaterHeaterStateAttribute,
+    constant_prefix: str,
+) -> None:
+    """Test deprecated constants defined in the package root."""
+    import_and_test_deprecated_constant_enum(
+        caplog, water_heater, replacement, constant_prefix, "2028.2.0"
+    )
+
+
+def test_deprecated_root_constants_with_several_replacements(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test deprecated root constants with several replacements."""
+    import_and_test_deprecated_constant(
+        caplog,
+        water_heater,
+        "ATTR_TEMPERATURE",
+        "WaterHeaterServiceArgument.TEMPERATURE or WaterHeaterStateAttribute.TARGET_TEMPERATURE",
+        WaterHeaterServiceArgument.TEMPERATURE,
+        "2028.2.0",
+    )

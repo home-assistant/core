@@ -4,7 +4,9 @@ from collections.abc import Awaitable, Callable
 from unittest.mock import AsyncMock, MagicMock
 
 from aiohomeconnect.model import (
+    ApplianceType,
     ArrayOfEvents,
+    ArrayOfStatus,
     Event,
     EventKey,
     EventMessage,
@@ -14,6 +16,7 @@ from aiohomeconnect.model import (
 )
 from aiohomeconnect.model.error import HomeConnectApiError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.home_connect.const import (
     DOMAIN,
@@ -31,7 +34,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from tests.common import MockConfigEntry
+from . import create_event_message
 
 
 @pytest.fixture
@@ -40,7 +43,65 @@ def platforms() -> list[Platform]:
     return [Platform.BINARY_SENSOR]
 
 
-@pytest.mark.parametrize("appliance", ["Washer"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
+@pytest.mark.parametrize(
+    ("entity_key", "event_key", "updates"),
+    [
+        pytest.param(
+            EventKey.BSH_COMMON_STATUS_REMOTE_CONTROL_ACTIVE,
+            EventKey.BSH_COMMON_STATUS_REMOTE_CONTROL_ACTIVE,
+            ((False, STATE_OFF), (True, STATE_ON)),
+            id="status",
+        )
+    ],
+)
+async def test_entity_is_created_when_data_first_arrives(
+    hass: HomeAssistant,
+    client: MagicMock,
+    appliance: HomeAppliance,
+    entity_registry: er.EntityRegistry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    entity_key: EventKey,
+    event_key: EventKey,
+    updates: tuple[tuple[bool, str], ...],
+) -> None:
+    """Test entity creation when its status is missing during setup."""
+    status_response: ArrayOfStatus = client.get_status.return_value
+    client.get_status.return_value = ArrayOfStatus(
+        [
+            status
+            for status in status_response.status
+            if status.key.value != entity_key.value
+        ]
+    )
+    assert await integration_setup(client)
+
+    unique_id = f"{appliance.ha_id}-{entity_key.value}"
+    assert (
+        entity_registry.async_get_entity_id(Platform.BINARY_SENSOR, DOMAIN, unique_id)
+        is None
+    )
+
+    for event_value, expected_state in updates:
+        await client.add_events(
+            [
+                create_event_message(
+                    appliance.ha_id,
+                    EventType.STATUS,
+                    {event_key: event_value},
+                )
+            ]
+        )
+        await hass.async_block_till_done()
+
+        entity_id = entity_registry.async_get_entity_id(
+            Platform.BINARY_SENSOR, DOMAIN, unique_id
+        )
+        assert entity_id
+        assert hass.states.is_state(entity_id, expected_state)
+
+
+@pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
 async def test_paired_depaired_devices_flow(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -102,7 +163,7 @@ async def test_paired_depaired_devices_flow(
     ("appliance", "keys_to_check"),
     [
         (
-            "Washer",
+            ApplianceType.WASHER,
             (StatusKey.BSH_COMMON_REMOTE_CONTROL_ACTIVE,),
         )
     ],
@@ -173,7 +234,7 @@ async def test_connected_devices(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-@pytest.mark.parametrize("appliance", ["Washer"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
 async def test_binary_sensors_entity_availability(
     hass: HomeAssistant,
     client: MagicMock,
@@ -232,42 +293,42 @@ async def test_binary_sensors_entity_availability(
             EventKey.BSH_COMMON_STATUS_REMOTE_CONTROL_ACTIVE,
             False,
             STATE_OFF,
-            "Washer",
+            ApplianceType.WASHER,
         ),
         (
             "binary_sensor.washer_remote_control",
             EventKey.BSH_COMMON_STATUS_REMOTE_CONTROL_ACTIVE,
             True,
             STATE_ON,
-            "Washer",
+            ApplianceType.WASHER,
         ),
         (
             "binary_sensor.washer_remote_control",
             EventKey.BSH_COMMON_STATUS_REMOTE_CONTROL_ACTIVE,
             "",
             STATE_UNKNOWN,
-            "Washer",
+            ApplianceType.WASHER,
         ),
         (
             "binary_sensor.fridgefreezer_refrigerator_door",
             EventKey.REFRIGERATION_COMMON_STATUS_DOOR_REFRIGERATOR,
             REFRIGERATION_STATUS_DOOR_CLOSED,
             STATE_OFF,
-            "FridgeFreezer",
+            ApplianceType.FRIDGE_FREEZER,
         ),
         (
             "binary_sensor.fridgefreezer_refrigerator_door",
             EventKey.REFRIGERATION_COMMON_STATUS_DOOR_REFRIGERATOR,
             REFRIGERATION_STATUS_DOOR_OPEN,
             STATE_ON,
-            "FridgeFreezer",
+            ApplianceType.FRIDGE_FREEZER,
         ),
         (
             "binary_sensor.fridgefreezer_refrigerator_door",
             EventKey.REFRIGERATION_COMMON_STATUS_DOOR_REFRIGERATOR,
             "",
             STATE_UNKNOWN,
-            "FridgeFreezer",
+            ApplianceType.FRIDGE_FREEZER,
         ),
     ],
     indirect=["appliance"],
@@ -310,7 +371,7 @@ async def test_binary_sensors_functionality(
     assert hass.states.is_state(entity_id, expected)
 
 
-@pytest.mark.parametrize("appliance", ["Washer"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
 async def test_connected_sensor_functionality(
     hass: HomeAssistant,
     client: MagicMock,

@@ -9,6 +9,20 @@ from unittest.mock import ANY, AsyncMock, Mock
 import orjson
 import probatio
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    MockModule,
+    MockUser,
+    async_capture_events,
+    mock_config_flow,
+    mock_integration,
+    mock_platform,
+)
+from pytest_homeassistant.typing import (
+    ClientSessionGenerator,
+    MockHAClientWebSocket,
+    WebSocketGenerator,
+)
 
 from homeassistant import data_entry_flow
 from homeassistant.components.repairs import FlowType, RepairsFlow, RepairsFlowResult
@@ -22,21 +36,6 @@ from homeassistant.const import __version__ as ha_version
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
-
-from tests.common import (
-    MockConfigEntry,
-    MockModule,
-    MockUser,
-    async_capture_events,
-    mock_config_flow,
-    mock_integration,
-    mock_platform,
-)
-from tests.typing import (
-    ClientSessionGenerator,
-    MockHAClientWebSocket,
-    WebSocketGenerator,
-)
 
 DEFAULT_ISSUES = [
     {
@@ -799,8 +798,8 @@ async def test_list_issues_hides_disabled_config_entry_issues(
         hass,
         MockModule(
             "test",
-            async_setup_entry=AsyncMock(return_value=True),
-            async_unload_entry=AsyncMock(return_value=True),
+            async_setup_entry=AsyncMock(return_value=None),
+            async_unload_entry=AsyncMock(return_value=None),
         ),
     )
     mock_platform(hass, "test.config_flow", None)
@@ -1012,3 +1011,78 @@ async def test_get_issue_data(
         "code": "unknown_issue",
         "message": "Issue 'unknown' not found",
     }
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        pytest.param(
+            {"type": "repairs/get_issue_data", "domain": "test", "issue_id": "issue_1"},
+            id="get_issue_data",
+        ),
+        pytest.param(
+            {
+                "type": "repairs/ignore_issue",
+                "domain": "test",
+                "issue_id": "issue_1",
+                "ignore": True,
+            },
+            id="ignore_issue",
+        ),
+    ],
+)
+@pytest.mark.parametrize("ignore_translations_for_mock_domains", ["test"])
+async def test_commands_require_admin(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_read_only_access_token: str,
+    issue_registry: ir.IssueRegistry,
+    command: dict[str, Any],
+) -> None:
+    """Test non-admin users can't read issue data or ignore issues."""
+    assert await async_setup_component(hass, DOMAIN, {})
+    ir.async_create_issue(
+        hass,
+        "test",
+        "issue_1",
+        data={"key": "value"},
+        is_fixable=True,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key="abc_123",
+    )
+
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+
+    await client.send_json_auto_id(command)
+    msg = await client.receive_json()
+    assert not msg["success"]
+    assert msg["error"]["code"] == "unauthorized"
+
+    issue = issue_registry.async_get_issue("test", "issue_1")
+    assert issue is not None
+    assert issue.dismissed_version is None
+
+
+@pytest.mark.parametrize("ignore_translations_for_mock_domains", ["test"])
+async def test_list_issues_non_admin(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_read_only_access_token: str,
+) -> None:
+    """Test non-admin users can list issues, the frontend loads them for all users."""
+    assert await async_setup_component(hass, DOMAIN, {})
+    ir.async_create_issue(
+        hass,
+        "test",
+        "issue_1",
+        is_fixable=False,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key="abc_123",
+    )
+
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+
+    await client.send_json_auto_id({"type": "repairs/list_issues"})
+    msg = await client.receive_json()
+    assert msg["success"]
+    assert [issue["issue_id"] for issue in msg["result"]["issues"]] == ["issue_1"]

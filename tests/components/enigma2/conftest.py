@@ -1,10 +1,12 @@
 """Test the Enigma2 config flow."""
 
 from collections.abc import Generator
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 from openwebif.api import OpenWebIfDevice, OpenWebIfServiceEvent, OpenWebIfStatus
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixture
 
 from homeassistant.components.enigma2.const import (
     CONF_DEEP_STANDBY,
@@ -24,8 +26,6 @@ from homeassistant.const import (
     CONF_USERNAME,
     CONF_VERIFY_SSL,
 )
-
-from tests.common import MockConfigEntry, load_json_object_fixture
 
 MAC_ADDRESS = "12:34:56:78:90:ab"
 
@@ -75,8 +75,15 @@ def openwebif_device_mock() -> Generator[AsyncMock]:
         ),
     ):
         device = openwebif_device_mock.return_value
+
+        def _create_device(
+            *args: Any, turn_off_to_deep: bool = False, **kwargs: Any
+        ) -> AsyncMock:
+            device.turn_off_to_deep = turn_off_to_deep
+            return device
+
+        openwebif_device_mock.side_effect = _create_device
         device.status = OpenWebIfStatus(currservice=OpenWebIfServiceEvent())
-        device.turn_off_to_deep = False
         device.sources = {"Test": "1"}
         device.source_list = list(device.sources.keys())
         device.picon_url = "file:///"

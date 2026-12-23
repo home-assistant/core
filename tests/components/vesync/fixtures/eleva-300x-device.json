@@ -1,0 +1,15 @@
+{
+  "deviceRegion": "US",
+  "isOwner": true,
+  "cid": "eleva-300x-purifier",
+  "deviceType": "LAP-C341S-WUSZ",
+  "deviceName": "Levoit Eleva 300X",
+  "deviceImg": "",
+  "subDeviceNo": null,
+  "deviceStatus": "on",
+  "type": "wifi-air",
+  "connectionType": "",
+  "connectionStatus": "online",
+  "uuid": "00000000-1111-2222-3333-999999999991",
+  "configModule": "configModule"
+}

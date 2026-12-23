@@ -608,7 +608,8 @@ def _browse_clip_preview(
         domain=DOMAIN,
         identifier=event_id.identifier,
         media_class=MediaClass.IMAGE,
-        media_content_type=MediaType.IMAGE,
+        # Media pickers filter on MIME types, such as image/*.
+        media_content_type=EventImageType.CLIP_PREVIEW.content_type,
         title=CLIP_TITLE_FORMAT.format(
             event_name=", ".join(types),
             event_time=dt_util.as_local(event.timestamp).strftime(DATE_STR_FORMAT),
@@ -630,7 +631,7 @@ def _browse_image_event(
         domain=DOMAIN,
         identifier=event_id.identifier,
         media_class=MediaClass.IMAGE,
-        media_content_type=MediaType.IMAGE,
+        media_content_type=EventImageType.IMAGE.content_type,
         title=CLIP_TITLE_FORMAT.format(
             event_name=MEDIA_SOURCE_EVENT_TITLE_MAP.get(event.event_type, "Event"),
             event_time=dt_util.as_local(event.timestamp).strftime(DATE_STR_FORMAT),

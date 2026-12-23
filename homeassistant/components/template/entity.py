@@ -3,8 +3,11 @@
 from abc import abstractmethod
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from functools import partial
 import logging
 from typing import Any, override
+
+from typing_extensions import Sentinel as sentinel
 
 from homeassistant.const import (
     CONF_DEVICE_ID,
@@ -16,6 +19,7 @@ from homeassistant.const import (
     EntityStateAttribute,
 )
 from homeassistant.core import Context, HomeAssistant, State, callback
+from homeassistant.exceptions import TemplateError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity import Entity, async_generate_entity_id
 from homeassistant.helpers.script import Script, _VarsType
@@ -26,7 +30,7 @@ from .const import CONF_ATTRIBUTES, CONF_DEFAULT_ENTITY_ID, CONF_PICTURE
 from .validators import BlockedTemplateAttributes
 
 _LOGGER = logging.getLogger(__name__)
-_SENTINEL = object()
+_SENTINEL = sentinel("_SENTINEL")
 
 
 @dataclass
@@ -93,6 +97,7 @@ class AbstractTemplateEntity(Entity):
         self._action_scripts: dict[str, Script] = {}
         self._attr_extra_state_attributes = {}
         self._assumed_attributes: dict[str, str] = {}
+        self._rendered_list_items: dict[str, Any] = {}
 
         self._attribute_templates: dict[str, Template] | None = None
         self._attributes_template: Template | None = None
@@ -191,6 +196,71 @@ class AbstractTemplateEntity(Entity):
             on_update.
         """
 
+    def setup_list_item_templates(
+        self,
+        list_option: str,
+        list_attribute: str,
+        list_validator: Callable[[Any], Any],
+        option: str,
+        attribute: str,
+        item_validator: Callable[[Any], Any],
+    ) -> None:
+        """Set up a list template and an item template validated against it.
+
+        The item validator must read the list from list_attribute. The raw
+        rendered item is cached because the item attribute holds None when
+        validation fails, and an unchanged item template does not re-render,
+        so the cache is needed to revalidate the item when only the list changes.
+        """
+        # The list template must be set up first, the item validator reads it.
+        self.setup_template(
+            list_option,
+            list_attribute,
+            list_validator,
+            partial(
+                self._update_list, option, list_attribute, attribute, item_validator
+            ),
+            none_on_template_error=False,
+        )
+        self.setup_template(
+            option,
+            attribute,
+            on_update=partial(
+                self._update_list_item, option, attribute, item_validator
+            ),
+            none_on_template_error=False,
+        )
+
+    @callback
+    def _update_list(
+        self,
+        option: str,
+        list_attribute: str,
+        attribute: str,
+        item_validator: Callable[[Any], Any],
+        items: list[Any] | TemplateError | None,
+    ) -> None:
+        """Update a list and revalidate the item rendered against it."""
+        setattr(
+            self, list_attribute, None if isinstance(items, TemplateError) else items
+        )
+        if option in self._rendered_list_items:
+            setattr(self, attribute, item_validator(self._rendered_list_items[option]))
+
+    @callback
+    def _update_list_item(
+        self,
+        option: str,
+        attribute: str,
+        item_validator: Callable[[Any], Any],
+        result: Any,
+    ) -> None:
+        """Store the rendered item and validate it against its list."""
+        if isinstance(result, TemplateError):
+            result = None
+        self._rendered_list_items[option] = result
+        setattr(self, attribute, item_validator(result))
+
     def add_template(
         self,
         option: str,
@@ -212,6 +282,12 @@ class AbstractTemplateEntity(Entity):
                 )
             return template
 
+        return None
+
+    def get_template(self, option: str) -> Template | None:
+        """Return the template registered for an option."""
+        if entity_template := self._templates.get(option):
+            return entity_template.template
         return None
 
     def add_script(
@@ -312,6 +388,22 @@ class AbstractTemplateEntity(Entity):
     def restore_extra_data(self, extra_data: Any) -> None:
         """Restore extra data from the last state."""
 
+    @callback
+    def _async_render_complete(self) -> None:
+        """Handle all template results of a render being applied."""
+
+    def option_restorable(self, option: str, action: str | None = None) -> bool:
+        """Return if a restored value for an option is updated after restoring.
+
+        Without a template or an optimistic action, the restored value would be
+        reported indefinitely. Pass the action when it always updates the value.
+        """
+        return (
+            option in self._config
+            or option in self._assumed_attributes
+            or (action is not None and action in self._config)
+        )
+
     async def async_restore_last_state(self) -> None:
         """Restore the state from the last state."""
         if not hasattr(self, "async_get_last_state"):
@@ -322,7 +414,7 @@ class AbstractTemplateEntity(Entity):
             return
 
         # Handle extra data.
-        extra_data = _SENTINEL
+        extra_data: Any | _SENTINEL | None = _SENTINEL
         if self._restore_state_extra_data is not None:
             extra_data = await self._async_get_last_template_data()
 
@@ -364,7 +456,12 @@ class AbstractTemplateEntity(Entity):
             (CONF_NAME, EntityStateAttribute.FRIENDLY_NAME, "_attr_name"),
             (CONF_PICTURE, EntityStateAttribute.ENTITY_PICTURE, "_attr_entity_picture"),
         ):
-            if conf_key not in self._config or attr not in last_state.attributes:
+            # Static values come from the current configuration
+            if (
+                (template := self._config.get(conf_key)) is None
+                or template.is_static
+                or attr not in last_state.attributes
+            ):
                 continue
             value = last_state.attributes[attr]
             self.restore_attribute(conf_key, _attr, value)

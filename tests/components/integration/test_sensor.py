@@ -1,19 +1,25 @@
 """The tests for the integration sensor platform."""
 
 from datetime import timedelta
+from decimal import Decimal
 from typing import Any
 
 from freezegun import freeze_time
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    mock_restore_cache_with_extra_data,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.integration.const import DOMAIN
+from homeassistant.components.integration.sensor import IntegrationSensorExtraStoredData
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     UnitOfDataRate,
     UnitOfEnergy,
     UnitOfInformation,
@@ -22,6 +28,7 @@ from homeassistant.const import (
     UnitOfVolumeFlowRate,
 )
 from homeassistant.core import (
+    CoreState,
     Event,
     EventStateChangedData,
     HomeAssistant,
@@ -36,12 +43,6 @@ from homeassistant.helpers import (
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
-
-from tests.common import (
-    MockConfigEntry,
-    async_fire_time_changed,
-    mock_restore_cache_with_extra_data,
-)
 
 DEFAULT_MAX_SUB_INTERVAL = {"minutes": 1}
 
@@ -83,8 +84,8 @@ async def test_initial_state(
         "sensor.source",
         "1",
         {
-            ATTR_DEVICE_CLASS: device_class,
-            ATTR_UNIT_OF_MEASUREMENT: unit_of_measurement,
+            EntityStateAttribute.DEVICE_CLASS: device_class,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: unit_of_measurement,
         },
     )
     await hass.async_block_till_done()
@@ -120,7 +121,7 @@ async def test_state(hass: HomeAssistant, method) -> None:
             entity_id,
             1,
             {
-                ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT,
+                EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT,
             },
         )
         await hass.async_block_till_done()
@@ -137,7 +138,7 @@ async def test_state(hass: HomeAssistant, method) -> None:
             1,
             {
                 "device_class": SensorDeviceClass.POWER,
-                ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT,
+                EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT,
             },
             force_update=True,
         )
@@ -161,7 +162,7 @@ async def test_state(hass: HomeAssistant, method) -> None:
             STATE_UNAVAILABLE,
             {
                 "device_class": SensorDeviceClass.POWER,
-                ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT,
+                EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT,
             },
             force_update=True,
         )
@@ -179,7 +180,7 @@ async def test_state(hass: HomeAssistant, method) -> None:
             2,
             {
                 "device_class": SensorDeviceClass.POWER,
-                ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT,
+                EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT,
             },
             force_update=True,
         )
@@ -198,7 +199,7 @@ async def test_state(hass: HomeAssistant, method) -> None:
             2,
             {
                 "device_class": SensorDeviceClass.POWER,
-                ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT,
+                EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT,
             },
             force_update=True,
         )
@@ -302,6 +303,26 @@ async def test_restore_state_failed(hass: HomeAssistant, extra_attributes) -> No
     assert state.state == STATE_UNKNOWN
 
 
+@pytest.mark.parametrize(
+    "last_valid_state",
+    [
+        pytest.param(Decimal(0), id="zero"),
+        pytest.param(Decimal("12.5"), id="non_zero"),
+    ],
+)
+def test_extra_restore_state_data_roundtrip(last_valid_state: Decimal) -> None:
+    """Test the extra restore state data survives a roundtrip, including a 0 state."""
+    data = IntegrationSensorExtraStoredData(
+        last_valid_state, "kWh", "sensor.power", last_valid_state
+    )
+
+    restored = IntegrationSensorExtraStoredData.from_dict(data.as_dict())
+
+    assert restored is not None
+    assert restored.native_value == last_valid_state
+    assert restored.last_valid_state == last_valid_state
+
+
 @pytest.mark.parametrize("extra_config", [{}, {"max_sub_interval": {"minutes": 9999}}])
 @pytest.mark.parametrize("force_update", [False, True])
 @pytest.mark.parametrize(
@@ -379,7 +400,8 @@ async def test_trapezoidal(
             hass.states.async_set(
                 entity_id,
                 value,
-                {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT} | extra_attributes,
+                {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT}
+                | extra_attributes,
                 force_update=force_update,
             )
 
@@ -458,7 +480,7 @@ async def test_left(
 
     entity_id = config["sensor"]["source"]
     hass.states.async_set(
-        entity_id, 0, {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT}
+        entity_id, 0, {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT}
     )
     await hass.async_block_till_done()
     state = hass.states.get("sensor.integration")
@@ -472,7 +494,8 @@ async def test_left(
             hass.states.async_set(
                 entity_id,
                 value,
-                {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT} | extra_attributes,
+                {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT}
+                | extra_attributes,
                 force_update=force_update,
             )
 
@@ -556,7 +579,7 @@ async def test_right(
 
     entity_id = config["sensor"]["source"]
     hass.states.async_set(
-        entity_id, 0, {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT}
+        entity_id, 0, {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT}
     )
     await hass.async_block_till_done()
     state = hass.states.get("sensor.integration")
@@ -570,7 +593,8 @@ async def test_right(
             hass.states.async_set(
                 entity_id,
                 value,
-                {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT} | extra_attributes,
+                {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT}
+                | extra_attributes,
                 force_update=force_update,
             )
 
@@ -643,7 +667,9 @@ async def test_suffix(hass: HomeAssistant) -> None:
 
     entity_id = config["sensor"]["source"]
     hass.states.async_set(
-        entity_id, 1000, {ATTR_UNIT_OF_MEASUREMENT: UnitOfDataRate.BYTES_PER_SECOND}
+        entity_id,
+        1000,
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfDataRate.BYTES_PER_SECOND},
     )
     await hass.async_block_till_done()
 
@@ -652,7 +678,7 @@ async def test_suffix(hass: HomeAssistant) -> None:
         hass.states.async_set(
             entity_id,
             1000,
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfDataRate.BYTES_PER_SECOND},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfDataRate.BYTES_PER_SECOND},
             force_update=True,
         )
         await hass.async_block_till_done()
@@ -662,7 +688,10 @@ async def test_suffix(hass: HomeAssistant) -> None:
 
     # Testing a network speed sensor at 1000 bytes/s over 10s  = 10kbytes
     assert round(float(state.state)) == 10
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfInformation.KILOBYTES
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfInformation.KILOBYTES
+    )
 
 
 async def test_suffix_2(hass: HomeAssistant) -> None:
@@ -680,7 +709,9 @@ async def test_suffix_2(hass: HomeAssistant) -> None:
     assert await async_setup_component(hass, "sensor", config)
 
     entity_id = config["sensor"]["source"]
-    hass.states.async_set(entity_id, 1000, {ATTR_UNIT_OF_MEASUREMENT: "m³/h"})
+    hass.states.async_set(
+        entity_id, 1000, {EntityStateAttribute.UNIT_OF_MEASUREMENT: "m³/h"}
+    )
     await hass.async_block_till_done()
 
     now = dt_util.utcnow() + timedelta(hours=1)
@@ -688,7 +719,7 @@ async def test_suffix_2(hass: HomeAssistant) -> None:
         hass.states.async_set(
             entity_id,
             1000,
-            {ATTR_UNIT_OF_MEASUREMENT: "m³/h"},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: "m³/h"},
             force_update=True,
         )
         await hass.async_block_till_done()
@@ -698,7 +729,7 @@ async def test_suffix_2(hass: HomeAssistant) -> None:
 
     # Testing a flow sensor at 1000 m³/h over 1h = 1000 m³
     assert round(float(state.state)) == 1000
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "m³"
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "m³"
 
 
 async def test_units(hass: HomeAssistant) -> None:
@@ -753,7 +784,7 @@ async def test_units(hass: HomeAssistant) -> None:
     ("source_config", "extra_config", "expected_class"),
     [
         (
-            {ATTR_UNIT_OF_MEASUREMENT: "m³/h"},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: "m³/h"},
             {
                 "source": "sensor.cubic_meters_per_hour",
                 "unit_time": UnitOfTime.HOURS,
@@ -762,7 +793,7 @@ async def test_units(hass: HomeAssistant) -> None:
             SensorDeviceClass.WATER,
         ),
         (
-            {ATTR_UNIT_OF_MEASUREMENT: "m³/h"},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: "m³/h"},
             {
                 "source": "sensor.cubic_meters_per_hour",
                 "unit_time": UnitOfTime.HOURS,
@@ -771,7 +802,7 @@ async def test_units(hass: HomeAssistant) -> None:
             None,
         ),
         (
-            {ATTR_UNIT_OF_MEASUREMENT: "m³/h"},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: "m³/h"},
             {
                 "source": "sensor.cubic_meters_per_hour",
                 "unit_time": UnitOfTime.HOURS,
@@ -780,8 +811,8 @@ async def test_units(hass: HomeAssistant) -> None:
         ),
         (
             {
-                ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT,
-                ATTR_DEVICE_CLASS: SensorDeviceClass.POWER,
+                EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT,
+                EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.POWER,
             },
             {
                 "source": "sensor.power",
@@ -792,8 +823,8 @@ async def test_units(hass: HomeAssistant) -> None:
         ),
         (
             {
-                ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT,
-                ATTR_DEVICE_CLASS: SensorDeviceClass.POWER,
+                EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT,
+                EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.POWER,
             },
             {
                 "source": "sensor.power",
@@ -802,7 +833,7 @@ async def test_units(hass: HomeAssistant) -> None:
             SensorDeviceClass.ENERGY,
         ),
         (
-            {ATTR_UNIT_OF_MEASUREMENT: "m³/h"},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: "m³/h"},
             {
                 "source": "sensor.cubic_meters_per_hour",
                 "unit_time": UnitOfTime.HOURS,
@@ -811,7 +842,7 @@ async def test_units(hass: HomeAssistant) -> None:
             None,
         ),
         (
-            {ATTR_UNIT_OF_MEASUREMENT: "m³/h"},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: "m³/h"},
             {
                 "source": "sensor.cubic_meters_per_hour",
                 "unit_time": UnitOfTime.HOURS,
@@ -821,8 +852,8 @@ async def test_units(hass: HomeAssistant) -> None:
         ),
         (
             {
-                ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT,
-                ATTR_DEVICE_CLASS: "NotADeviceClass",
+                EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT,
+                EntityStateAttribute.DEVICE_CLASS: "NotADeviceClass",
             },
             {
                 "source": "sensor.bad_sensor_class",
@@ -862,7 +893,7 @@ async def test_device_class_user(
     state = hass.states.get("sensor.integration")
     assert state is not None
 
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == expected_class
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == expected_class
 
 
 async def test_device_class_user_incompatible_logs_warning(
@@ -888,7 +919,10 @@ async def test_device_class_user_incompatible_logs_warning(
     await _setup_device_class_test(hass, entity_id)
 
     hass.states.async_set(
-        entity_id, 300, {ATTR_UNIT_OF_MEASUREMENT: "m³/h"}, force_update=True
+        entity_id,
+        300,
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: "m³/h"},
+        force_update=True,
     )
 
     await hass.async_block_till_done()
@@ -1141,7 +1175,7 @@ async def _update_source_sensor(hass: HomeAssistant, value: int | str) -> None:
             "source"
         ],
         value,
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT},
         force_update=True,
     )
     await hass.async_block_till_done()
@@ -1290,3 +1324,39 @@ async def test_on_no_max_sub_interval_expect_no_timebased_updates(
         await hass.async_block_till_done()
         state_after_100s = hass.states.get("sensor.integration")
         assert state_after_100s == state_after_last_state_change
+
+
+async def test_no_integration_while_stopping(
+    hass: HomeAssistant,
+) -> None:
+    """Test integral does not advance once Home Assistant is stopping."""
+    start_time = dt_util.utcnow()
+    with freeze_time(start_time) as freezer:
+        await _setup_integral_sensor(hass, max_sub_interval=DEFAULT_MAX_SUB_INTERVAL)
+        await _update_source_sensor(hass, 100)
+
+        freezer.tick(30)
+        async_fire_time_changed(hass, dt_util.now())
+        await _update_source_sensor(hass, 100)
+
+        state_before_stop = hass.states.get("sensor.integration")
+        assert state_before_stop is not None
+        assert float(state_before_stop.state) > 0
+
+        hass.set_state(CoreState.stopping)
+
+        freezer.tick(30)
+        async_fire_time_changed(hass, dt_util.now())
+        await _update_source_sensor(hass, 200)
+
+        state_after_event = hass.states.get("sensor.integration")
+        assert state_after_event is not None
+        assert state_after_event.state == state_before_stop.state
+
+        freezer.tick(61)
+        async_fire_time_changed(hass, dt_util.now())
+        await hass.async_block_till_done()
+
+        state_after_timer = hass.states.get("sensor.integration")
+        assert state_after_timer is not None
+        assert state_after_timer.state == state_before_stop.state

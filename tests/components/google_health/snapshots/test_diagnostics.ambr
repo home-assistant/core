@@ -3,16 +3,26 @@
   dict({
     'activity_coordinator': dict({
       'active_energy_burned': False,
+      'active_minutes': False,
+      'active_zone_minutes': False,
+      'altitude': False,
       'distance': False,
       'floors': False,
       'last_update_success': True,
+      'sedentary_period': False,
       'steps': False,
       'total_calories': False,
     }),
     'body_coordinator': dict({
+      'bmi': False,
       'body_fat': False,
+      'heart_rate_variability': False,
+      'height': False,
       'last_update_success': True,
+      'oxygen_saturation': False,
+      'respiratory_rate': False,
       'resting_heart_rate': False,
+      'vo2_max': False,
       'weight': False,
     }),
     'config_entry': dict({
@@ -25,6 +35,11 @@
         'token_type': 'Bearer',
       }),
     }),
+    'heart_rate_coordinator': dict({
+      'heart_rate': False,
+      'heart_rate_rollup': False,
+      'last_update_success': True,
+    }),
     'sleep_coordinator': dict({
       'last_update_success': True,
       'sleep': False,
@@ -35,16 +50,26 @@
   dict({
     'activity_coordinator': dict({
       'active_energy_burned': True,
+      'active_minutes': True,
+      'active_zone_minutes': True,
+      'altitude': True,
       'distance': True,
       'floors': True,
       'last_update_success': True,
+      'sedentary_period': True,
       'steps': True,
       'total_calories': True,
     }),
     'body_coordinator': dict({
+      'bmi': True,
       'body_fat': True,
+      'heart_rate_variability': True,
+      'height': True,
       'last_update_success': True,
+      'oxygen_saturation': True,
+      'respiratory_rate': True,
       'resting_heart_rate': True,
+      'vo2_max': True,
       'weight': True,
     }),
     'config_entry': dict({
@@ -57,6 +82,11 @@
         'token_type': 'Bearer',
       }),
     }),
+    'heart_rate_coordinator': dict({
+      'heart_rate': True,
+      'heart_rate_rollup': True,
+      'last_update_success': True,
+    }),
     'sleep_coordinator': dict({
       'last_update_success': True,
       'sleep': True,
@@ -67,9 +97,13 @@
   dict({
     'activity_coordinator': dict({
       'active_energy_burned': True,
+      'active_minutes': True,
+      'active_zone_minutes': True,
+      'altitude': True,
       'distance': True,
       'floors': True,
       'last_update_success': True,
+      'sedentary_period': True,
       'steps': True,
       'total_calories': True,
     }),
@@ -84,6 +118,7 @@
         'token_type': 'Bearer',
       }),
     }),
+    'heart_rate_coordinator': None,
     'sleep_coordinator': None,
   })
 # ---
@@ -91,16 +126,26 @@
   dict({
     'activity_coordinator': dict({
       'active_energy_burned': True,
+      'active_minutes': True,
+      'active_zone_minutes': True,
+      'altitude': True,
       'distance': True,
       'floors': True,
       'last_update_success': False,
+      'sedentary_period': True,
       'steps': True,
       'total_calories': True,
     }),
     'body_coordinator': dict({
+      'bmi': True,
       'body_fat': True,
+      'heart_rate_variability': True,
+      'height': True,
       'last_update_success': True,
+      'oxygen_saturation': True,
+      'respiratory_rate': True,
       'resting_heart_rate': True,
+      'vo2_max': True,
       'weight': True,
     }),
     'config_entry': dict({
@@ -112,6 +157,11 @@
         'scope': 'https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly https://www.googleapis.com/auth/googlehealth.profile.readonly https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly https://www.googleapis.com/auth/googlehealth.nutrition.readonly https://www.googleapis.com/auth/googlehealth.settings.readonly https://www.googleapis.com/auth/googlehealth.sleep.readonly https://www.googleapis.com/auth/userinfo.profile',
         'token_type': 'Bearer',
       }),
+    }),
+    'heart_rate_coordinator': dict({
+      'heart_rate': True,
+      'heart_rate_rollup': True,
+      'last_update_success': True,
     }),
     'sleep_coordinator': dict({
       'last_update_success': True,

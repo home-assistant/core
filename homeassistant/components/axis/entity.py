@@ -34,7 +34,18 @@ TOPIC_TO_EVENT_TYPE = {
     EventTopic.PTZ_ON_PRESET: "on_preset",
     EventTopic.RELAY: "Relay",
     EventTopic.SOUND_TRIGGER_LEVEL: "Sound",
+    EventTopic.VIRTUAL_INPUT: "Virtual input",
 }
+
+
+@callback
+def event_id_is_int(event_id: str) -> bool:
+    """Return whether the event ID is an integer."""
+    try:
+        int(event_id)
+    except ValueError:
+        return False
+    return True
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -99,8 +110,10 @@ class AxisEventEntity(AxisEntity):
         self._event_id = event.id
         self._event_topic = event.topic_base
 
-        event_type = TOPIC_TO_EVENT_TYPE[event.topic_base]
-        self._attr_name = description.name_fn(hub, event) or f"{event_type} {event.id}"
+        if event_type := TOPIC_TO_EVENT_TYPE.get(event.topic_base):
+            self._attr_name = (
+                description.name_fn(hub, event) or f"{event_type} {event.id}"
+            )
 
         self._attr_unique_id = f"{hub.unique_id}-{event.topic}-{event.id}"
 

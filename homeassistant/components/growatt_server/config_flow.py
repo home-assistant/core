@@ -9,7 +9,7 @@ from growattServer import GrowattV1ApiErrorCode
 import probatio
 import requests
 
-from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import (
     CONF_NAME,
     CONF_PASSWORD,
@@ -34,6 +34,9 @@ from .const import (
     LOGIN_INVALID_AUTH_CODE,
     SERVER_URLS_NAMES,
 )
+from .coordinator import GrowattConfigEntry
+
+ERROR_RATE_LIMITED = "rate_limited"
 
 _URL_TO_REGION = {v: k for k, v in SERVER_URLS_NAMES.items()}
 
@@ -92,7 +95,7 @@ class GrowattServerConfigFlow(ConfigFlow, domain=DOMAIN):
     async def _async_step_credentials(
         self,
         step_id: str,
-        entry: ConfigEntry,
+        entry: GrowattConfigEntry,
         user_input: dict[str, Any] | None,
     ) -> ConfigFlowResult:
         """Handle credential update for both reauth and reconfigure."""
@@ -116,6 +119,8 @@ class GrowattServerConfigFlow(ConfigFlow, domain=DOMAIN):
                 except requests.exceptions.RequestException as ex:
                     _LOGGER.debug("Network error during credential update: %s", ex)
                     errors["base"] = ERROR_CANNOT_CONNECT
+                except growattServer.GrowattRateLimitError:
+                    errors["base"] = ERROR_RATE_LIMITED
                 except (ValueError, KeyError, TypeError, AttributeError) as ex:
                     _LOGGER.debug(
                         "Invalid response format during credential update: %s", ex
@@ -258,6 +263,8 @@ class GrowattServerConfigFlow(ConfigFlow, domain=DOMAIN):
         except requests.exceptions.RequestException as ex:
             _LOGGER.error("Network error during Growatt API login: %s", ex)
             return self._async_show_password_form({"base": ERROR_CANNOT_CONNECT})
+        except growattServer.GrowattRateLimitError:
+            return self._async_show_password_form({"base": ERROR_RATE_LIMITED})
         except (ValueError, KeyError, TypeError, AttributeError) as ex:
             _LOGGER.error("Invalid response format during login: %s", ex)
             return self._async_show_password_form({"base": ERROR_CANNOT_CONNECT})
@@ -402,6 +409,8 @@ class GrowattServerConfigFlow(ConfigFlow, domain=DOMAIN):
             except requests.exceptions.RequestException as ex:
                 _LOGGER.error("Network error during Growatt API plant list: %s", ex)
                 return self.async_abort(reason=ERROR_CANNOT_CONNECT)
+            except growattServer.GrowattRateLimitError:
+                return self.async_abort(reason=ERROR_RATE_LIMITED)
 
             # Access plant_info["data"] - validate response structure
             if not isinstance(plant_info, dict) or "data" not in plant_info:

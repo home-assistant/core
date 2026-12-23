@@ -3,7 +3,7 @@
 from unittest.mock import AsyncMock
 
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonDeviceClass
-from homeassistant.const import ATTR_DEVICE_CLASS, ATTR_ENTITY_ID, STATE_UNKNOWN
+from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -19,7 +19,10 @@ async def test_reboot_button(
     state = hass.states.get("button.testcamera_reboot")
     assert state
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == ButtonDeviceClass.RESTART
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == ButtonDeviceClass.RESTART
+    )
 
     entry = entity_registry.async_get("button.testcamera_reboot")
     assert entry

@@ -1,7 +1,9 @@
 """Test Home Assistant file utility functions."""
 
+from collections.abc import Callable
 import os
 from pathlib import Path
+import re
 from unittest.mock import patch
 
 import py
@@ -94,6 +96,33 @@ def test_write_utf8_file_with_non_ascii_content(tmp_path: Path, func) -> None:
 
     file_text = test_file.read_text(encoding="utf-8")
     assert file_text == non_ascii_data
+
+
+@pytest.mark.parametrize(
+    ("func", "target"),
+    [
+        (write_utf8_file, "homeassistant.util.file.os.replace"),
+        (write_utf8_file_atomic, "homeassistant.util.file.AtomicWriter.open"),
+    ],
+)
+def test_write_utf8_file_raises_without_logging(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    func: Callable[..., None],
+    target: str,
+) -> None:
+    """Test a failed write raises an error naming the file and logs nothing."""
+    test_file = tmp_path / "test.json"
+
+    with (
+        pytest.raises(
+            WriteError, match=re.escape(f"Saving file {test_file} failed: Disk full")
+        ),
+        patch(target, side_effect=OSError("Disk full")),
+    ):
+        func(str(test_file), '{"some":"data"}', False)
+
+    assert caplog.text == ""
 
 
 def test_write_utf8_file_atomic_fails(tmpdir: py.path.local) -> None:

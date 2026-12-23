@@ -35,7 +35,7 @@
         "data": {
           "host": "[%key:common::config_flow::data::host%]",
           "password": "[%key:common::config_flow::data::password%]",
-          "username": "Device ID"
+          "username": "[%key:component::airobot::config::step::thermostat::data::username%]"
         },
         "data_description": {
           "host": "[%key:component::airobot::config::step::thermostat::data_description::host%]",

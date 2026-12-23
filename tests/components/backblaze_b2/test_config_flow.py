@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from b2sdk.v2 import exception
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.backblaze_b2.const import (
     CONF_APPLICATION_KEY,
@@ -16,8 +17,6 @@ from homeassistant.data_entry_flow import FlowResultType
 
 from .conftest import BackblazeFixture
 from .const import USER_INPUT
-
-from tests.common import MockConfigEntry
 
 
 async def _async_start_flow(
@@ -256,11 +255,6 @@ async def test_config_flow_errors(
         assert result.get("description_placeholders") == {
             "brand_name": "Backblaze B2",
             "allowed_prefix": "test/",
-        }
-    elif error_type == "bad_request":
-        assert result.get("description_placeholders") == {
-            "brand_name": "Backblaze B2",
-            "error_message": "test (bad_request)",
         }
 
     result = await hass.config_entries.flow.async_configure(

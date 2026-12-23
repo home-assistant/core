@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 from freezegun.api import FrozenDateTimeFactory
 from pylutron_caseta import BridgeDisconnectedError, BridgeResponseError
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed
 
 from homeassistant.components.binary_sensor import (
     DOMAIN as BINARY_SENSOR_DOMAIN,
@@ -13,13 +14,11 @@ from homeassistant.components.binary_sensor import (
 )
 from homeassistant.components.lutron_caseta import DOMAIN
 from homeassistant.components.lutron_caseta.binary_sensor import SCAN_INTERVAL
-from homeassistant.const import ATTR_DEVICE_CLASS, STATE_OFF, STATE_ON, STATE_UNKNOWN
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from . import MockBridge, async_setup_integration
-
-from tests.common import async_fire_time_changed
 
 
 class SingleSubscriberMockBridge(MockBridge):
@@ -104,7 +103,8 @@ async def test_battery_sensor_updates_on_schedule(
     assert initial_state.state == STATE_OFF
     assert initial_state.name == "Basement Bedroom Left Shade Battery"
     assert (
-        initial_state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.BATTERY
+        initial_state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.BATTERY
     )
 
     instance.battery_statuses["802"] = " Low "

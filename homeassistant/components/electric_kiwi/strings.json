@@ -54,6 +54,9 @@
     "connection_failed": {
       "message": "Failed to connect to Electric Kiwi"
     },
+    "migration_auth_failed": {
+      "message": "Authentication with Electric Kiwi failed. Remove the integration and set it up again."
+    },
     "set_hop_failed": {
       "message": "Failed to set the hour of free power."
     }

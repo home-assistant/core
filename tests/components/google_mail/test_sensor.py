@@ -6,11 +6,12 @@ from unittest.mock import Mock, patch
 from aiohttp.client_exceptions import ClientResponseError
 from httplib2 import Response
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed, async_load_fixture
 
 from homeassistant import config_entries
 from homeassistant.components.google_mail.const import DOMAIN
 from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.const import ATTR_DEVICE_CLASS, STATE_UNKNOWN
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
     OAuth2TokenRequestError,
@@ -20,8 +21,6 @@ from homeassistant.exceptions import (
 from homeassistant.util import dt as dt_util
 
 from .conftest import SENSOR, TOKEN, ComponentSetup
-
-from tests.common import async_fire_time_changed, async_load_fixture
 
 
 @pytest.mark.parametrize(
@@ -40,7 +39,10 @@ async def test_sensors(
 
     state = hass.states.get(SENSOR)
     assert state.state == "2022-11-18T05:00:00+00:00"
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.TIMESTAMP
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == SensorDeviceClass.TIMESTAMP
+    )
 
     with patch(
         "httplib2.Http.request",

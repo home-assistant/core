@@ -3,6 +3,7 @@
 from unittest.mock import AsyncMock
 
 from nyt_games import NYTGamesAuthenticationError
+from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.nyt_games.const import DOMAIN
@@ -11,8 +12,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
 from . import setup_integration
-
-from tests.common import MockConfigEntry
 
 
 async def test_device_info(
@@ -24,7 +23,7 @@ async def test_device_info(
 ) -> None:
     """Test device registry integration."""
     await setup_integration(hass, mock_config_entry)
-    for entity in ("wordle", "spelling_bee", "connections"):
+    for entity in ("wordle", "spelling_bee", "connections", "strands"):
         device_entry = device_registry.async_get_device_by_identifier(
             (DOMAIN, f"{mock_config_entry.unique_id}_{entity}"),
             mock_config_entry.entry_id,

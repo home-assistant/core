@@ -12,6 +12,8 @@ from pyairobotmodbus.exceptions import (
 )
 from pyairobotmodbus.models import AirobotIdentity
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.airobot.const import (
     CONF_DEVICE_TYPE,
@@ -24,9 +26,6 @@ from homeassistant.const import CONF_HOST, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-
-from tests.common import MockConfigEntry, async_fire_time_changed
-from tests.typing import WebSocketGenerator
 
 
 @pytest.fixture

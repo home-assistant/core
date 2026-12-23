@@ -132,7 +132,9 @@ async def async_setup_entry(
     )
 
 
-class HvvDepartureBinarySensor(CoordinatorEntity, BinarySensorEntity):
+class HvvDepartureBinarySensor(
+    CoordinatorEntity[DataUpdateCoordinator[dict[str, Any]]], BinarySensorEntity
+):
     """HVVDepartureBinarySensor class."""
 
     _attr_attribution = ATTRIBUTION
@@ -147,7 +149,6 @@ class HvvDepartureBinarySensor(CoordinatorEntity, BinarySensorEntity):
     ) -> None:
         """Initialize."""
         super().__init__(coordinator)
-        self.coordinator = coordinator
         self.idx = idx
 
         self._attr_name = coordinator.data[idx]["name"]

@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 from zha.application.const import ZHA_EVENT
-from zigpy.device import Device
+from zigpy.device import ZigbeeDevice
 import zigpy.profiles.zha
 from zigpy.zcl.clusters import general
 
@@ -22,7 +22,7 @@ from homeassistant.setup import async_setup_component
 
 from .conftest import SIG_EP_INPUT, SIG_EP_OUTPUT, SIG_EP_PROFILE, SIG_EP_TYPE
 
-from tests.components.logbook.common import MockRow, mock_humanify
+from tests.components.logbook.common import MockRow, mock_humanify, mock_recorder_loaded
 
 ON = 1
 OFF = 0
@@ -52,7 +52,7 @@ def sensor_platform_only():
 async def mock_devices(
     hass: HomeAssistant,
     setup_zha: Callable[..., Coroutine[None]],
-    zigpy_device_mock: Callable[..., Device],
+    zigpy_device_mock: Callable[..., ZigbeeDevice],
 ):
     """IAS device fixture."""
 
@@ -102,7 +102,7 @@ async def test_zha_logbook_event_device_with_triggers(
         ("zha", ieee_address), hass.config_entries.async_entries("zha")[0].entry_id
     )
 
-    hass.config.components.add("recorder")
+    mock_recorder_loaded(hass)
     assert await async_setup_component(hass, "logbook", {})
     await hass.async_block_till_done()
 
@@ -180,7 +180,7 @@ async def test_zha_logbook_event_device_no_triggers(
         ("zha", ieee_address), hass.config_entries.async_entries("zha")[0].entry_id
     )
 
-    hass.config.components.add("recorder")
+    mock_recorder_loaded(hass)
     assert await async_setup_component(hass, "logbook", {})
     await hass.async_block_till_done()
 
@@ -284,12 +284,11 @@ async def test_zha_logbook_event_device_no_triggers(
     )
 
 
-async def test_zha_logbook_event_device_no_device(
-    hass: HomeAssistant, mock_devices
-) -> None:
+@pytest.mark.usefixtures("mock_devices")
+async def test_zha_logbook_event_device_no_device(hass: HomeAssistant) -> None:
     """Test ZHA logbook events without device and without triggers."""
 
-    hass.config.components.add("recorder")
+    mock_recorder_loaded(hass)
     assert await async_setup_component(hass, "logbook", {})
     await hass.async_block_till_done()
 

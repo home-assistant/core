@@ -5,10 +5,9 @@ import uuid
 
 from homeassistant.components import person
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
-from homeassistant.const import ATTR_DEVICE_ID
 from homeassistant.helpers import entity_registry as er
 
-from .const import ATTR_APP_ID, ATTR_DEVICE_NAME, CONF_USER_ID, DOMAIN
+from .const import ATTR_APP_ID, ATTR_DEVICE_ID, ATTR_DEVICE_NAME, CONF_USER_ID, DOMAIN
 
 
 class MobileAppFlowHandler(ConfigFlow, domain=DOMAIN):
@@ -38,6 +37,8 @@ class MobileAppFlowHandler(ConfigFlow, domain=DOMAIN):
             await self.async_set_unique_id(
                 f"{user_input[ATTR_APP_ID]}-{user_input[ATTR_DEVICE_ID]}"
             )
+            # The registration view updates the entry of an app which registers again
+            self._abort_if_unique_id_configured()
         else:
             user_input[ATTR_DEVICE_ID] = str(uuid.uuid4()).replace("-", "")
 

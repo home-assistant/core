@@ -1,0 +1,108 @@
+rules:
+  # Bronze
+  action-setup:
+    status: exempt
+    comment: Integration does not register any actions.
+  appropriate-polling: done
+  brands: done
+  common-modules: done
+  config-flow-test-coverage: done
+  config-flow: done
+  dependency-transparency: done
+  docs-actions:
+    status: exempt
+    comment: Integration does not register any actions.
+  docs-conditions:
+    status: exempt
+    comment: Integration does not have any conditions.
+  docs-high-level-description: done
+  docs-installation-instructions: done
+  docs-removal-instructions: todo
+  docs-triggers:
+    status: exempt
+    comment: Integration does not have any triggers.
+  entity-event-setup: done
+  entity-unique-id: done
+  has-entity-name: done
+  runtime-data: done
+  test-before-configure:
+    status: exempt
+    comment: Integration reads local system data and has no connection to test.
+  test-before-setup: done
+  unique-config-entry: done
+
+  # Silver
+  action-exceptions:
+    status: exempt
+    comment: Integration does not register any actions.
+  config-entry-unloading: done
+  docs-configuration-parameters: todo
+  docs-installation-parameters:
+    status: exempt
+    comment: Integration has no installation parameters.
+  entity-unavailable:
+    status: todo
+    comment: A fan speed sensor fails when the fan is removed.
+  integration-owner: done
+  log-when-unavailable:
+    status: todo
+    comment: Disk errors are logged on every update.
+  parallel-updates: todo
+  reauthentication-flow:
+    status: exempt
+    comment: Integration does not require authentication.
+  test-coverage: done
+
+  # Gold
+  devices: done
+  diagnostics: done
+  discovery:
+    status: exempt
+    comment: Integration monitors the local host, which cannot be discovered.
+  discovery-update-info:
+    status: exempt
+    comment: Integration monitors the local host, which cannot be discovered.
+  docs-data-update: todo
+  docs-examples: todo
+  docs-known-limitations: todo
+  docs-supported-devices:
+    status: exempt
+    comment: Integration monitors the local host and supports no physical devices.
+  docs-supported-functions: todo
+  docs-troubleshooting: todo
+  docs-use-cases: todo
+  dynamic-devices:
+    status: exempt
+    comment: Integration has one device for the local host.
+  entity-category: done
+  entity-device-class:
+    status: todo
+    comment: The pressure total sensors have no duration device class.
+  entity-disabled-by-default: done
+  entity-translations: done
+  exception-translations:
+    status: exempt
+    comment: Integration does not raise any exceptions.
+  icon-translations:
+    status: todo
+    comment: Some entities set the processor icon at runtime.
+  reconfiguration-flow:
+    status: exempt
+    comment: Integration has no configuration to change.
+  repair-issues:
+    status: exempt
+    comment: Integration has no issues that the user can repair.
+  stale-devices:
+    status: exempt
+    comment: Integration has one device for the local host.
+
+  # Platinum
+  async-dependency:
+    status: todo
+    comment: psutil is a synchronous library. Its calls run in the executor.
+  inject-websession:
+    status: exempt
+    comment: Integration does not make HTTP requests.
+  strict-typing:
+    status: todo
+    comment: psutil-home-assistant has no type information, so psutil calls are not type checked.

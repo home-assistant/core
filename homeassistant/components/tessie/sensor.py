@@ -63,6 +63,7 @@ class TessieSensorEntityDescription(SensorEntityDescription):
     data_key: str | None = None
     value_fn: Callable[[StateType], StateType | datetime] = lambda x: x
     available_fn: Callable[[StateType], bool] = lambda _: True
+    ignored_variance: timedelta | None = None
 
 
 DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
@@ -330,10 +331,8 @@ DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
     TessieSensorEntityDescription(
         key="drive_state_active_route_minutes_to_arrival",
         device_class=SensorDeviceClass.TIMESTAMP,
-        value_fn=ignore_variance(
-            lambda value: dt_util.now() + timedelta(minutes=cast(float, value)),
-            timedelta(seconds=30),
-        ),
+        value_fn=lambda value: dt_util.now() + timedelta(minutes=cast(float, value)),
+        ignored_variance=timedelta(seconds=30),
         available_fn=lambda x: x is not None,
     ),
     TessieSensorEntityDescription(
@@ -540,13 +539,21 @@ class TessieVehicleSensorEntity(TessieEntity, SensorEntity):
     ) -> None:
         """Initialize the sensor."""
         self.entity_description = description
+        self._ignore_variance: Callable[[datetime], datetime] | None = None
+        if description.ignored_variance is not None:
+            self._ignore_variance = ignore_variance(
+                lambda value: value, description.ignored_variance
+            )
         super().__init__(vehicle, description.key, description.data_key)
 
     @property
     @override
     def native_value(self) -> StateType | datetime:
         """Return the state of the sensor."""
-        return self.entity_description.value_fn(self.get())
+        value = self.entity_description.value_fn(self.get())
+        if self._ignore_variance is not None:
+            return self._ignore_variance(cast(datetime, value))
+        return value
 
     @property
     @override

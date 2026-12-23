@@ -9,14 +9,16 @@ from typing import TYPE_CHECKING, Any, Concatenate, overload
 
 from requests.exceptions import Timeout
 from soco import SoCo
+import soco.config as soco_config
 from soco.exceptions import SoCoException, SoCoUPnPException
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import CALLBACK_TYPE
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import dispatcher_send
 
-from .const import DOMAIN, SONOS_SPEAKER_ACTIVITY
+from .const import DOMAIN, SONOS_SPEAKER_ACTIVITY, SUB_FAIL_ISSUE_ID, SUB_FAIL_URL
 from .exception import SonosUpdateError
 
 if TYPE_CHECKING:
@@ -173,3 +175,41 @@ class SonosData:
 
 
 type SonosConfigEntry = ConfigEntry[SonosData]
+
+
+@callback
+def async_create_subscriptions_failed_issue(
+    hass: HomeAssistant,
+    config_entry: SonosConfigEntry,
+    uid: str,
+    speaker_name: str,
+    ip_address: str,
+    listener_address: str,
+) -> None:
+    """Create the subscription failure repair issue for a speaker."""
+    translation_key = "subscriptions_failed"
+    translation_placeholders = {
+        "speaker_name": speaker_name,
+        "device_ip": ip_address,
+        "listener_address": listener_address,
+        "sub_fail_url": SUB_FAIL_URL,
+    }
+    if advertise_ip := soco_config.EVENT_ADVERTISE_IP:
+        translation_key = "subscriptions_failed_advertise"
+        translation_placeholders["advertise_ip"] = advertise_ip
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        f"{SUB_FAIL_ISSUE_ID}_{uid}",
+        config_entry_id=config_entry.entry_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key=translation_key,
+        translation_placeholders=translation_placeholders,
+    )
+
+
+@callback
+def async_delete_subscriptions_failed_issue(hass: HomeAssistant, uid: str) -> None:
+    """Delete the subscription failure repair issue for a speaker."""
+    ir.async_delete_issue(hass, DOMAIN, f"{SUB_FAIL_ISSUE_ID}_{uid}")

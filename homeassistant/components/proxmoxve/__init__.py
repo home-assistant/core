@@ -1,5 +1,6 @@
 """Support for Proxmox VE."""
 
+import asyncio
 import logging
 
 from homeassistant.const import CONF_TOKEN, CONF_USERNAME, Platform
@@ -14,7 +15,14 @@ from .const import (
     CONF_REALM,
     DEFAULT_REALM,
 )
-from .coordinator import ProxmoxConfigEntry, ProxmoxCoordinator, node_device_info
+from .coordinator import (
+    ProxmoxAgentCoordinator,
+    ProxmoxConfigEntry,
+    ProxmoxRuntimeData,
+    ProxmoxSoftwareCoordinator,
+    ProxmoxStatusCoordinator,
+    node_device_info,
+)
 
 PLATFORMS = [
     Platform.BINARY_SENSOR,
@@ -29,18 +37,29 @@ _LOGGER = logging.getLogger(__name__)
 
 async def async_setup_entry(hass: HomeAssistant, entry: ProxmoxConfigEntry) -> None:
     """Set up a ProxmoxVE from a config entry."""
-    coordinator = ProxmoxCoordinator(hass, entry)
-    await coordinator.async_config_entry_first_refresh()
+    status_coordinator = ProxmoxStatusCoordinator(hass, entry)
+    await status_coordinator.async_config_entry_first_refresh()
+    software_coordinator = ProxmoxSoftwareCoordinator(hass, entry, status_coordinator)
+    agent_coordinator = ProxmoxAgentCoordinator(hass, entry, status_coordinator)
+    await asyncio.gather(
+        software_coordinator.async_config_entry_first_refresh(),
+        # Guest agents are optional, so failing to ping them does not fail the setup
+        agent_coordinator.async_refresh(),
+    )
 
-    entry.runtime_data = coordinator
+    entry.runtime_data = ProxmoxRuntimeData(
+        status=status_coordinator,
+        software=software_coordinator,
+        agent=agent_coordinator,
+    )
 
     # Register node devices before forwarding platforms so that child devices
     # (VMs, containers, storages) can deterministically resolve their via_device.
     device_registry = dr.async_get(hass)
-    for node_data in coordinator.data.values():
-        device_registry.async_get_or_create(
+    for node_data in status_coordinator.data.values():
+        device_registry.async_get_or_create_from_info(
             config_entry_id=entry.entry_id,
-            **node_device_info(coordinator, node_data),
+            device_info=node_device_info(status_coordinator, node_data),
         )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

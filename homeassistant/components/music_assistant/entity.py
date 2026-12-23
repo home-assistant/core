@@ -72,18 +72,34 @@ class MusicAssistantEntity(Entity):
     @override
     def available(self) -> bool:
         """Return availability of entity."""
-        return self.player.available and bool(self.mass.connection.connected)
+        return (
+            (player := self.mass.players.get(self.player_id)) is not None
+            and player.available
+            and bool(self.mass.connection.connected)
+        )
 
     async def __on_mass_update(self, event: MassEvent) -> None:
         """Call when we receive an event from MusicAssistant."""
+        # the client drops a removed player before its last queue update gets here
+        if (player := self.mass.players.get(self.player_id)) is None:
+            return
         if event.event == EventType.QUEUE_UPDATED and event.object_id not in (
-            self.player.active_source,
-            self.player.active_group,
-            self.player.player_id,
+            player.active_source,
+            player.active_group,
+            player.player_id,
         ):
             return
+        if event.event == EventType.PLAYER_UPDATED:
+            self._update_device_name()
         await self.async_on_update()
         self.async_write_ha_state()
+
+    def _update_device_name(self) -> None:
+        """Update the device name if the player was renamed on the server."""
+        if self.device_entry is not None and self.device_entry.name != self.player.name:
+            dr.async_get(self.hass).async_update_device(
+                self.device_entry.id, name=self.player.name
+            )
 
     async def async_on_update(self) -> None:
         """Handle player updates."""

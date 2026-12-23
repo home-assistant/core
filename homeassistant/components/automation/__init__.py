@@ -1,63 +1,83 @@
 """Allow to set up simple automation rules via the config file."""
 
+from functools import partial
 from typing import Any
 
 from homeassistant.components import websocket_api
-from homeassistant.const import (  # noqa: F401
-    ATTR_AREA_ID,
-    ATTR_ENTITY_ID,
-    ATTR_FLOOR_ID,
-    ATTR_LABEL_ID,
-    ATTR_MODE,
-    ATTR_NAME,
-    CONF_ACTIONS,
-    CONF_ALIAS,
-    CONF_CONDITIONS,
-    CONF_ID,
-    CONF_MODE,
-    CONF_PATH,
-    CONF_TRIGGERS,
-    CONF_VARIABLES,
-    SERVICE_RELOAD,
-    SERVICE_TOGGLE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_ON,
-)
+from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.entity_component import EntityComponent
-from homeassistant.helpers.script import (  # noqa: F401
-    ATTR_CUR,
-    ATTR_MAX,
-    CONF_MAX,
-    CONF_MAX_EXCEEDED,
-    Script,
-    ScriptRunResult,
-    script_stack_cv,
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
 )
+from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 
-from .const import (  # noqa: F401
+from .const import (
     ATTR_SOURCE,
     DATA_COMPONENT,
     DOMAIN,
     EVENT_AUTOMATION_RELOADED,
     EVENT_AUTOMATION_TRIGGERED,
     LOGGER,
+    AutomationEntityCapabilityAttribute,
+    AutomationEntityStateAttribute,
+    AutomationService,
 )
-from .entity import (  # noqa: F401
-    AutomationEntity,
-    BaseAutomationEntity,
-    UnavailableAutomationEntity,
-)
+from .entity import AutomationEntity, BaseAutomationEntity, UnavailableAutomationEntity
 from .helpers import async_get_blueprints
 from .services import async_setup_services
 from .util import async_process_config
 
 ENTITY_ID_FORMAT = DOMAIN + ".{}"
 
+_DEPRECATED_ATTR_LAST_TRIGGERED = DeprecatedConstantEnum(
+    AutomationEntityStateAttribute.LAST_TRIGGERED, "2028.2.0"
+)
+_DEPRECATED_SERVICE_RELOAD = DeprecatedConstantEnum(
+    AutomationService.RELOAD, "2028.2.0"
+)
+_DEPRECATED_SERVICE_TOGGLE = DeprecatedConstantEnum(
+    AutomationService.TOGGLE, "2028.2.0"
+)
+_DEPRECATED_SERVICE_TURN_OFF = DeprecatedConstantEnum(
+    AutomationService.TURN_OFF, "2028.2.0"
+)
+_DEPRECATED_SERVICE_TURN_ON = DeprecatedConstantEnum(
+    AutomationService.TURN_ON, "2028.2.0"
+)
 
-ATTR_LAST_TRIGGERED = "last_triggered"
+__all__ = [
+    "ATTR_LAST_TRIGGERED",
+    "ATTR_SOURCE",
+    "DOMAIN",
+    "ENTITY_ID_FORMAT",
+    "EVENT_AUTOMATION_RELOADED",
+    "EVENT_AUTOMATION_TRIGGERED",
+    "SERVICE_RELOAD",
+    "SERVICE_TOGGLE",
+    "SERVICE_TURN_OFF",
+    "SERVICE_TURN_ON",
+    "AutomationEntity",
+    "AutomationEntityCapabilityAttribute",
+    "AutomationEntityStateAttribute",
+    "AutomationService",
+    "BaseAutomationEntity",
+    "UnavailableAutomationEntity",
+    "areas_in_automation",
+    "automations_with_area",
+    "automations_with_blueprint",
+    "automations_with_device",
+    "automations_with_entity",
+    "automations_with_floor",
+    "automations_with_label",
+    "blueprint_in_automation",
+    "devices_in_automation",
+    "entities_in_automation",
+    "floors_in_automation",
+    "labels_in_automation",
+]
 
 
 def is_on(hass: HomeAssistant, entity_id: str) -> bool:
@@ -229,3 +249,9 @@ def websocket_config(
             "config": automation.raw_config,
         },
     )
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

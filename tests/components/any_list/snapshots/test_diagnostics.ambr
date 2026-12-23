@@ -1,0 +1,20 @@
+# serializer version: 1
+# name: test_diagnostics
+  dict({
+    'realtime': dict({
+      'connected': True,
+    }),
+    'shopping_lists': dict({
+      'completed_item_count': 1,
+      'count': 1,
+      'item_count': 2,
+      'pending_operations': 0,
+    }),
+    'sync': dict({
+      'client_ready': True,
+      'error_type': None,
+      'last_update_success': True,
+      'loaded_once': True,
+    }),
+  })
+# ---

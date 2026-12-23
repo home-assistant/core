@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, PropertyMock, patch
 
 from pynobo import PynoboConnectionError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
 from homeassistant.components.nobo_hub.const import (
@@ -17,8 +18,6 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
 from .conftest import SERIAL, STORED_IP
-
-from tests.common import MockConfigEntry
 
 DHCP_DISCOVERY = DhcpServiceInfo(
     ip="192.168.1.106",
@@ -540,6 +539,7 @@ async def test_dhcp_discovery_backfill_aborts_when_ip_matches(
     """Matching IP + prefix backfills the MAC and aborts as already_configured."""
     config_entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=3,
         unique_id="102000100098",
         data={
             CONF_SERIAL: "102000100098",
@@ -631,6 +631,7 @@ async def test_dhcp_discovery_skips_broadcast_when_mac_known(
     """A configured entry with a stored MAC refreshes its IP without broadcasting."""
     config_entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=3,
         unique_id="102000100098",
         data={
             CONF_SERIAL: "102000100098",
@@ -748,6 +749,7 @@ async def test_dhcp_discovery_configured_wins_over_ignored_mac(
     ignored_entry.add_to_hass(hass)
     configured_entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=3,
         unique_id="102000100098",
         data={
             CONF_SERIAL: "102000100098",

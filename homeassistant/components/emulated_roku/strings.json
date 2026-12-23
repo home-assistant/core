@@ -10,7 +10,6 @@
           "advertise_port": "Advertise port",
           "host_ip": "Host IP address",
           "listen_port": "Listen port",
-          "name": "[%key:common::config_flow::data::name%]",
           "upnp_bind_multicast": "Bind multicast"
         },
         "title": "Define server configuration"

@@ -7,14 +7,11 @@ import lw12
 import probatio
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_EFFECT,
-    ATTR_HS_COLOR,
-    ATTR_TRANSITION,
     PLATFORM_SCHEMA as LIGHT_PLATFORM_SCHEMA,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.const import CONF_HOST, CONF_NAME, CONF_PORT
 from homeassistant.core import HomeAssistant
@@ -102,16 +99,18 @@ class LW12WiFi(LightEntity):
     def turn_on(self, **kwargs: Any) -> None:
         """Instruct the light to turn on."""
         self._light.light_on()
-        if ATTR_HS_COLOR in kwargs:
-            self._rgb_color = color_util.color_hs_to_RGB(*kwargs[ATTR_HS_COLOR])
+        if LightServiceArgument.HS_COLOR in kwargs:
+            self._rgb_color = color_util.color_hs_to_RGB(
+                *kwargs[LightServiceArgument.HS_COLOR]
+            )
             self._light.set_color(*self._rgb_color)
             self._effect = None
-        if ATTR_BRIGHTNESS in kwargs:
-            self._attr_brightness = kwargs[ATTR_BRIGHTNESS]
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            self._attr_brightness = kwargs[LightServiceArgument.BRIGHTNESS]
             brightness = int(self._attr_brightness / 255 * 100)
             self._light.set_light_option(lw12.LW12_LIGHT.BRIGHTNESS, brightness)
-        if ATTR_EFFECT in kwargs:
-            self._effect = kwargs[ATTR_EFFECT].replace(" ", "_").upper()
+        if LightServiceArgument.EFFECT in kwargs:
+            self._effect = kwargs[LightServiceArgument.EFFECT].replace(" ", "_").upper()
             # Check if a known and supported effect was selected.
             if self._effect in [eff.name for eff in lw12.LW12_EFFECT]:
                 # Selected effect is supported and will be applied.
@@ -121,8 +120,8 @@ class LW12WiFi(LightEntity):
                 # mode and log an error.
                 _LOGGER.error("Unknown effect selected: %s", self._effect)
                 self._effect = None
-        if ATTR_TRANSITION in kwargs:
-            transition_speed = int(kwargs[ATTR_TRANSITION])
+        if LightServiceArgument.TRANSITION in kwargs:
+            transition_speed = int(kwargs[LightServiceArgument.TRANSITION])
             self._light.set_light_option(lw12.LW12_LIGHT.FLASH, transition_speed)
         self._attr_is_on = True
 

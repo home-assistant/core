@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from modbus_connection import ModbusError, ModbusTcpParams
 from modbus_connection.mock import MockModbusUnit
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.flexit.const import (
     CONF_BAUDRATE,
@@ -12,13 +13,12 @@ from homeassistant.components.flexit.const import (
     DOMAIN,
     TYPE_TCP,
 )
+from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_PORT, CONF_TYPE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.exceptions import HomeAssistantError
-
-from tests.common import MockConfigEntry
 
 TCP_USER_INPUT = {CONF_HOST: "1.1.1.1", CONF_PORT: 502, CONF_UNIT: 1}
 TCP_ENTRY_DATA = {CONF_TYPE: TYPE_TCP, **TCP_USER_INPUT}
@@ -210,9 +210,9 @@ async def test_form_shared_link_conflict(
     hass: HomeAssistant,
     mock_get_temporary_modbus_unit: MagicMock,
 ) -> None:
-    """Test an incompatible shared connection is a connection error."""
+    """Test an incompatible shared connection is reported as in use."""
     temporary_unit = mock_get_temporary_modbus_unit.side_effect
-    mock_get_temporary_modbus_unit.side_effect = HomeAssistantError
+    mock_get_temporary_modbus_unit.side_effect = ModbusDeviceInUseError
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
@@ -225,7 +225,7 @@ async def test_form_shared_link_conflict(
     )
 
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "cannot_connect"}
+    assert result["errors"] == {"base": "device_in_use"}
 
     mock_get_temporary_modbus_unit.side_effect = temporary_unit
     result = await hass.config_entries.flow.async_configure(
@@ -235,9 +235,18 @@ async def test_form_shared_link_conflict(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
+@pytest.mark.parametrize(
+    "exception",
+    [
+        Exception,
+        # Only the dedicated error means an incompatible shared connection
+        HomeAssistantError,
+    ],
+)
 async def test_form_unknown_exception(
     hass: HomeAssistant,
     mock_get_temporary_modbus_unit: MagicMock,
+    exception: type[Exception],
 ) -> None:
     """Test we handle unknown exception."""
     result = await hass.config_entries.flow.async_init(
@@ -248,7 +257,7 @@ async def test_form_unknown_exception(
     )
 
     temporary_unit = mock_get_temporary_modbus_unit.side_effect
-    mock_get_temporary_modbus_unit.side_effect = Exception
+    mock_get_temporary_modbus_unit.side_effect = exception
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],

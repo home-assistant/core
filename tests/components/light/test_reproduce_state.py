@@ -1,13 +1,12 @@
 """Test reproduce state for Light."""
 
 import pytest
+from pytest_homeassistant.common import async_mock_service
 
 from homeassistant.components import light
-from homeassistant.components.light import DOMAIN
+from homeassistant.components.light import DOMAIN, LightServiceArgument
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers.state import async_reproduce_state
-
-from tests.common import async_mock_service
 
 VALID_BRIGHTNESS = {"brightness": 180}
 VALID_EFFECT = {"effect": "random"}
@@ -174,10 +173,7 @@ async def test_filter_color_modes(
             **VALID_BRIGHTNESS,
             **VALID_HS_COLOR,
         },
-        light.ColorMode.WHITE: {
-            **VALID_BRIGHTNESS,
-            light.ATTR_WHITE: VALID_BRIGHTNESS[light.ATTR_BRIGHTNESS],
-        },
+        light.ColorMode.WHITE: {**VALID_BRIGHTNESS, LightServiceArgument.WHITE: True},
         light.ColorMode.XY: {**VALID_BRIGHTNESS, **VALID_XY_COLOR},
     }
     expected = expected_map[color_mode]

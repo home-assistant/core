@@ -15,6 +15,7 @@ from pyairobotrest.exceptions import (
     AirobotError,
 )
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
 from homeassistant.components.airobot.const import (
@@ -28,8 +29,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
-
-from tests.common import MockConfigEntry
 
 TEST_USER_INPUT = {
     CONF_HOST: "192.168.1.100",
@@ -999,6 +998,7 @@ async def test_reconfigure_ventilation_without_identity(
     """Test reconfiguring to a unit that doesn't report its identity."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=2,
         data={CONF_HOST: "192.168.1.200", CONF_DEVICE_TYPE: DEVICE_TYPE_VENTILATION},
         unique_id=unique_id,
         title="Airobot Ventilation",

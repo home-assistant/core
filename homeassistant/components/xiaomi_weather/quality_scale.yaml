@@ -1,21 +1,21 @@
 rules:
-  action-exceptions: todo
+  action-exceptions:
+    status: exempt
+    comment: The integration does not register actions.
   action-setup:
     status: exempt
     comment: The integration does not register actions.
   appropriate-polling: done
   async-dependency: done
-  brands:
-    status: done
-    comment: Xiaomi assets are reused via the alias proposed in https://github.com/home-assistant/brands/pull/11187 (open, awaiting merge).
+  brands: done
   common-modules: done
-  config-entry-unloading: todo
+  config-entry-unloading: done
   config-flow: done
   config-flow-test-coverage:
     status: done
     comment: The coordinate setup flow has full line and branch coverage.
   dependency-transparency: done
-  devices: todo
+  devices: done
   diagnostics: todo
   discovery: todo
   discovery-update-info: todo
@@ -25,20 +25,16 @@ rules:
   docs-conditions:
     status: exempt
     comment: The integration does not provide conditions.
-  docs-configuration-parameters: todo
+  docs-configuration-parameters:
+    status: exempt
+    comment: The integration has no options flow.
   docs-data-update: todo
   docs-examples: todo
-  docs-high-level-description:
-    status: done
-    comment: https://github.com/home-assistant/home-assistant.io/pull/49161
-  docs-installation-instructions:
-    status: done
-    comment: https://github.com/home-assistant/home-assistant.io/pull/49161
-  docs-installation-parameters: todo
+  docs-high-level-description: done
+  docs-installation-instructions: done
+  docs-installation-parameters: done
   docs-known-limitations: todo
-  docs-removal-instructions:
-    status: done
-    comment: https://github.com/home-assistant/home-assistant.io/pull/49161
+  docs-removal-instructions: done
   docs-supported-devices: todo
   docs-supported-functions: todo
   docs-triggers:
@@ -52,22 +48,24 @@ rules:
   entity-disabled-by-default: todo
   entity-event-setup: done
   entity-translations: todo
-  entity-unavailable: todo
+  entity-unavailable: done
   entity-unique-id: done
   exception-translations: todo
   has-entity-name: done
   icon-translations: todo
   inject-websession: done
-  integration-owner: todo
-  log-when-unavailable: todo
-  parallel-updates: todo
-  reauthentication-flow: todo
+  integration-owner: done
+  log-when-unavailable: done
+  parallel-updates: done
+  reauthentication-flow:
+    status: exempt
+    comment: The API does not require authentication.
   reconfiguration-flow: todo
   repair-issues: todo
   runtime-data: done
   stale-devices: todo
-  strict-typing: todo
+  strict-typing: done
   test-before-configure: done
   test-before-setup: done
-  test-coverage: todo
+  test-coverage: done
   unique-config-entry: done

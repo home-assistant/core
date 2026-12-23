@@ -85,6 +85,7 @@ async def browse_top_level(current_mode, afsapi: AFSAPI):
     children = [
         BrowseMedia(
             title=name,
+            thumbnail="/api/brands/integration/frontier_silicon/logo.png",
             media_class=MediaClass.DIRECTORY,
             media_content_type=MediaType.CHANNELS,
             media_content_id=(

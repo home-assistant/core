@@ -12,7 +12,7 @@
           "api_key": "[%key:common::config_flow::data::api_key%]"
         },
         "description": "Enter a new 'Subscription key' for your account generated at {portal_url}",
-        "title": "OSO Energy auth"
+        "title": "[%key:component::osoenergy::config::step::user::title%]"
       },
       "user": {
         "data": {

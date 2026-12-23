@@ -19,6 +19,11 @@
         "default": "mdi:arrow-up-bold"
       }
     },
+    "light": {
+      "bulb": {
+        "default": "mdi:lightbulb"
+      }
+    },
     "select": {
       "collection_point": {
         "default": "mdi:crosshairs-gps"
@@ -60,6 +65,9 @@
     "switch": {
       "ab_alarm_sound": {
         "default": "mdi:home-sound-in"
+      },
+      "alarm_pir": {
+        "default": "mdi:radar"
       },
       "audio_encode_control": {
         "default": "mdi:audio-input-rca"

@@ -1,5 +1,6 @@
 """Config flow for Nibe Heat Pump integration."""
 
+from datetime import timedelta
 from typing import Any, override
 
 from nibe.connection.modbus import Modbus
@@ -16,9 +17,15 @@ from nibe.heatpump import HeatPump, Model
 import probatio
 import yarl
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.components.http import auth as http_auth
+from homeassistant.config_entries import (
+    ConfigEntryState,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
 from homeassistant.const import CONF_IP_ADDRESS, CONF_MODEL
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import selector
 
 from .const import (
@@ -34,6 +41,8 @@ from .const import (
     DOMAIN,
     LOGGER,
 )
+from .coordinator import NibeHeatpumpConfigEntry
+from .http import LOG_SET_URL, supports_log_set
 
 PORT_SELECTOR = probatio.All(
     selector.NumberSelector(
@@ -55,9 +64,8 @@ STEP_NIBEGW_DATA_SCHEMA = probatio.Schema(
 )
 
 
-STEP_MODBUS_DATA_SCHEMA = probatio.Schema(
+STEP_MODBUS_CONNECTION_SCHEMA = probatio.Schema(
     {
-        probatio.Required(CONF_MODEL): probatio.In(list(Model.__members__)),
         probatio.Required(CONF_MODBUS_URL): selector.TextSelector(),
         probatio.Required(CONF_MODBUS_UNIT, default=0): probatio.All(
             selector.NumberSelector(
@@ -69,6 +77,10 @@ STEP_MODBUS_DATA_SCHEMA = probatio.Schema(
         ),
     }
 )
+
+STEP_MODBUS_DATA_SCHEMA = probatio.Schema(
+    {probatio.Required(CONF_MODEL): probatio.In(list(Model.__members__))}
+).extend(STEP_MODBUS_CONNECTION_SCHEMA.schema)
 
 
 STEP_MODBUS_PLACEHOLDERS = {
@@ -196,6 +208,13 @@ class NibeHeatPumpConfigFlow(ConfigFlow, domain=DOMAIN):
                 description_placeholders=STEP_MODBUS_PLACEHOLDERS,
             )
 
+        self._async_abort_entries_match(
+            {
+                CONF_MODBUS_URL: user_input[CONF_MODBUS_URL],
+                CONF_MODBUS_UNIT: user_input[CONF_MODBUS_UNIT],
+            }
+        )
+
         errors = {}
 
         try:
@@ -207,6 +226,13 @@ class NibeHeatPumpConfigFlow(ConfigFlow, domain=DOMAIN):
             LOGGER.exception("Unexpected exception")
             errors["base"] = "unknown"
         else:
+            # Another flow may have added the same pump while this one connected
+            self._async_abort_entries_match(
+                {
+                    CONF_MODBUS_URL: user_input[CONF_MODBUS_URL],
+                    CONF_MODBUS_UNIT: user_input[CONF_MODBUS_UNIT],
+                }
+            )
             return self.async_create_entry(title=title, data=data)
 
         return self.async_show_form(
@@ -225,6 +251,8 @@ class NibeHeatPumpConfigFlow(ConfigFlow, domain=DOMAIN):
                 step_id="nibegw", data_schema=STEP_NIBEGW_DATA_SCHEMA
             )
 
+        self._async_abort_entries_match({CONF_IP_ADDRESS: user_input[CONF_IP_ADDRESS]})
+
         errors = {}
 
         try:
@@ -236,8 +264,117 @@ class NibeHeatPumpConfigFlow(ConfigFlow, domain=DOMAIN):
             LOGGER.exception("Unexpected exception")
             errors["base"] = "unknown"
         else:
+            # Another flow may have added the same pump while this one connected
+            self._async_abort_entries_match(
+                {CONF_IP_ADDRESS: user_input[CONF_IP_ADDRESS]}
+            )
             return self.async_create_entry(title=title, data=data)
 
         return self.async_show_form(
             step_id="nibegw", data_schema=STEP_NIBEGW_DATA_SCHEMA, errors=errors
         )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle reconfiguration of the connection."""
+        entry = self._get_reconfigure_entry()
+        if entry.data[CONF_CONNECTION_TYPE] == CONF_CONNECTION_TYPE_MODBUS:
+            return await self.async_step_reconfigure_modbus()
+        return self.async_abort(reason="reconfigure_nibegw_unsupported")
+
+    async def async_step_reconfigure_modbus(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Change the Modbus connection to the pump."""
+        entry = self._get_reconfigure_entry()
+        errors = {}
+        if user_input is not None:
+            connection = {
+                CONF_MODBUS_URL: user_input[CONF_MODBUS_URL],
+                CONF_MODBUS_UNIT: user_input[CONF_MODBUS_UNIT],
+            }
+            self._async_abort_entries_match(connection)
+
+            try:
+                await validate_modbus_input(self.hass, {**entry.data, **connection})
+            except FieldError as exception:
+                LOGGER.debug("Validation error %s", exception)
+                errors[exception.field] = exception.error
+            except Exception:  # noqa: BLE001
+                LOGGER.exception("Unexpected exception")
+                errors["base"] = "unknown"
+
+            if not errors:
+                self._async_abort_entries_match(connection)
+                return self.async_update_reload_and_abort(
+                    entry, data_updates=connection
+                )
+
+        return self.async_show_form(
+            step_id="reconfigure_modbus",
+            data_schema=self.add_suggested_values_to_schema(
+                STEP_MODBUS_CONNECTION_SCHEMA, user_input or entry.data
+            ),
+            errors=errors,
+            description_placeholders=STEP_MODBUS_PLACEHOLDERS,
+        )
+
+    @staticmethod
+    @callback
+    @override
+    def async_get_options_flow(
+        config_entry: NibeHeatpumpConfigEntry,
+    ) -> NibeHeatPumpOptionsFlow:
+        """Get the options flow for this handler."""
+        return NibeHeatPumpOptionsFlow()
+
+    @classmethod
+    @callback
+    @override
+    def async_supports_options_flow(cls, config_entry: NibeHeatpumpConfigEntry) -> bool:
+        """Return options flow support for this handler."""
+        return supports_log_set(config_entry)
+
+
+class NibeHeatPumpOptionsFlow(OptionsFlow):
+    """Offer a LOG.SET for the coils in use."""
+
+    config_entry: NibeHeatpumpConfigEntry
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show the LOG.SET download, or why it is unavailable."""
+        if self.config_entry.state is not ConfigEntryState.LOADED:
+            return await self.async_step_log_set_unavailable()
+        return await self.async_step_log_set()
+
+    async def async_step_log_set(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show a link to download the LOG.SET."""
+        if user_input is not None:
+            return self.async_create_entry(data=dict(self.config_entry.options))
+
+        url = http_auth.async_sign_path(
+            self.hass,
+            LOG_SET_URL.format(entry_id=self.config_entry.entry_id),
+            timedelta(minutes=5),
+        )
+        return self.async_show_form(
+            step_id="log_set",
+            description_placeholders={
+                # A target keeps the frontend from treating the link as navigation,
+                # which closes the flow.
+                "link": f'<a href="{url}" target="_blank">LOG.SET</a>',
+            },
+        )
+
+    async def async_step_log_set_unavailable(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show that the LOG.SET is unavailable."""
+        if user_input is not None:
+            return self.async_create_entry(data=dict(self.config_entry.options))
+        return self.async_show_form(step_id="log_set_unavailable")

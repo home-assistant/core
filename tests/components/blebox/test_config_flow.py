@@ -1,4 +1,4 @@
-"""Test Home Assistant config flow for BleBox devices."""
+"""Test Home Assistant config flow for BleBox."""
 
 from contextlib import AbstractContextManager
 from ipaddress import ip_address
@@ -14,6 +14,7 @@ from unittest.mock import (
 import blebox_uniapi
 import blebox_uniapi.box
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
 from homeassistant.components.blebox import config_flow
@@ -23,7 +24,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
-from homeassistant.setup import async_setup_component
 
 from .conftest import (
     async_setup_config_entry,
@@ -32,8 +32,6 @@ from .conftest import (
     mock_only_feature,
     setup_product_mock,
 )
-
-from tests.common import MockConfigEntry
 
 DHCP_SERVICE_INFO = DhcpServiceInfo(
     ip="172.100.123.4",
@@ -290,12 +288,6 @@ async def test_flow_with_auth_failure(
         assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
-async def test_async_setup(hass: HomeAssistant) -> None:
-    """Test async_setup (for coverage)."""
-    assert await async_setup_component(hass, DOMAIN, {"host": "172.2.3.4"})
-    await hass.async_block_till_done()
-
-
 async def test_already_configured(hass: HomeAssistant, valid_feature_mock) -> None:
     """Test that same device cannot be added twice."""
 
@@ -360,7 +352,7 @@ async def test_flow_with_zeroconf(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "confirm_discovery"
 
-    with patch("homeassistant.components.blebox.async_setup_entry", return_value=True):
+    with patch("homeassistant.components.blebox.async_setup_entry", return_value=None):
         result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
         await hass.async_block_till_done()
 
@@ -529,7 +521,7 @@ async def test_flow_with_dhcp(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "confirm_discovery"
 
-    with patch("homeassistant.components.blebox.async_setup_entry", return_value=True):
+    with patch("homeassistant.components.blebox.async_setup_entry", return_value=None):
         result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
         await hass.async_block_till_done()
 

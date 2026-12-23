@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from bond_async import BPUPSubscriptions, DeviceType
 from bond_async.bpup import BPUP_ALIVE_TIMEOUT
+from pytest_homeassistant.common import async_fire_time_changed
 
 from homeassistant.components import fan
 from homeassistant.components.fan import DOMAIN as FAN_DOMAIN
@@ -13,8 +14,6 @@ from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.util import utcnow
 
 from .common import patch_bond_device_state, setup_platform
-
-from tests.common import async_fire_time_changed
 
 
 def ceiling_fan(name: str):
@@ -49,7 +48,10 @@ async def test_bpup_goes_offline_and_recovers_same_entity(hass: HomeAssistant) -
         }
     )
     await hass.async_block_till_done()
-    assert hass.states.get("fan.name_1").attributes[fan.ATTR_PERCENTAGE] == 100
+    assert (
+        hass.states.get("fan.name_1").attributes[fan.FanEntityStateAttribute.PERCENTAGE]
+        == 100
+    )
 
     # Send a message for the wrong device to make sure its ignored
     # we should never get this callback
@@ -61,7 +63,10 @@ async def test_bpup_goes_offline_and_recovers_same_entity(hass: HomeAssistant) -
         }
     )
     await hass.async_block_till_done()
-    assert hass.states.get("fan.name_1").attributes[fan.ATTR_PERCENTAGE] == 100
+    assert (
+        hass.states.get("fan.name_1").attributes[fan.FanEntityStateAttribute.PERCENTAGE]
+        == 100
+    )
 
     # Test we ignore messages for the wrong topic
     bpup_subs.notify(
@@ -72,7 +77,10 @@ async def test_bpup_goes_offline_and_recovers_same_entity(hass: HomeAssistant) -
         }
     )
     await hass.async_block_till_done()
-    assert hass.states.get("fan.name_1").attributes[fan.ATTR_PERCENTAGE] == 100
+    assert (
+        hass.states.get("fan.name_1").attributes[fan.FanEntityStateAttribute.PERCENTAGE]
+        == 100
+    )
 
     bpup_subs.notify(
         {
@@ -82,7 +90,10 @@ async def test_bpup_goes_offline_and_recovers_same_entity(hass: HomeAssistant) -
         }
     )
     await hass.async_block_till_done()
-    assert hass.states.get("fan.name_1").attributes[fan.ATTR_PERCENTAGE] == 33
+    assert (
+        hass.states.get("fan.name_1").attributes[fan.FanEntityStateAttribute.PERCENTAGE]
+        == 33
+    )
 
     bpup_subs.last_message_time = -BPUP_ALIVE_TIMEOUT
     with patch_bond_device_state(side_effect=TimeoutError):
@@ -106,7 +117,7 @@ async def test_bpup_goes_offline_and_recovers_same_entity(hass: HomeAssistant) -
 
     state = hass.states.get("fan.name_1")
     assert state.state == STATE_ON
-    assert state.attributes[fan.ATTR_PERCENTAGE] == 66
+    assert state.attributes[fan.FanEntityStateAttribute.PERCENTAGE] == 66
 
 
 async def test_bpup_goes_offline_and_recovers_different_entity(
@@ -134,7 +145,10 @@ async def test_bpup_goes_offline_and_recovers_different_entity(
         }
     )
     await hass.async_block_till_done()
-    assert hass.states.get("fan.name_1").attributes[fan.ATTR_PERCENTAGE] == 100
+    assert (
+        hass.states.get("fan.name_1").attributes[fan.FanEntityStateAttribute.PERCENTAGE]
+        == 100
+    )
 
     bpup_subs.notify(
         {
@@ -144,7 +158,10 @@ async def test_bpup_goes_offline_and_recovers_different_entity(
         }
     )
     await hass.async_block_till_done()
-    assert hass.states.get("fan.name_1").attributes[fan.ATTR_PERCENTAGE] == 33
+    assert (
+        hass.states.get("fan.name_1").attributes[fan.FanEntityStateAttribute.PERCENTAGE]
+        == 33
+    )
 
     bpup_subs.last_message_time = -BPUP_ALIVE_TIMEOUT
     with patch_bond_device_state(side_effect=TimeoutError):
@@ -169,7 +186,7 @@ async def test_bpup_goes_offline_and_recovers_different_entity(
 
     state = hass.states.get("fan.name_1")
     assert state.state == STATE_ON
-    assert state.attributes[fan.ATTR_PERCENTAGE] == 33
+    assert state.attributes[fan.FanEntityStateAttribute.PERCENTAGE] == 33
 
 
 async def test_polling_fails_and_recovers(hass: HomeAssistant) -> None:
@@ -190,7 +207,7 @@ async def test_polling_fails_and_recovers(hass: HomeAssistant) -> None:
 
     state = hass.states.get("fan.name_1")
     assert state.state == STATE_ON
-    assert state.attributes[fan.ATTR_PERCENTAGE] == 33
+    assert state.attributes[fan.FanEntityStateAttribute.PERCENTAGE] == 33
 
 
 async def test_polling_stops_at_the_stop_event(hass: HomeAssistant) -> None:

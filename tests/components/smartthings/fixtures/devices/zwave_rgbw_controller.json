@@ -1,0 +1,51 @@
+{
+  "items": [
+    {
+      "deviceId": "4c6a8a6c-7b3e-4b8e-9f2a-1d2e3f4a5b6c",
+      "name": "zwave-rgbw-controller",
+      "label": "RGBW strip",
+      "manufacturerName": "SmartThingsCommunity",
+      "presentationId": "ST_rgbw_controller",
+      "locationId": "88a3a314-f0c8-40b4-bb44-44ba06c9c42f",
+      "ownerId": "12d4af93-cb68-b108-87f5-625437d7371f",
+      "components": [
+        {
+          "id": "main",
+          "label": "main",
+          "capabilities": [
+            { "id": "switchLevel", "version": 1 },
+            { "id": "refresh", "version": 1 }
+          ],
+          "categories": [{ "name": "Light", "categoryType": "manufacturer" }]
+        },
+        {
+          "id": "rgb",
+          "label": "rgb",
+          "capabilities": [
+            { "id": "switch", "version": 1 },
+            { "id": "colorControl", "version": 1 }
+          ],
+          "categories": [{ "name": "Light", "categoryType": "manufacturer" }]
+        }
+      ],
+      "createTime": "2026-11-20T10:00:00.000Z",
+      "profile": { "id": "a1b2c3d4-0000-1111-2222-333344445555" },
+      "zwave": {
+        "networkId": "0B",
+        "driverId": "a1b2c3d4-aaaa-bbbb-cccc-ddddeeeeffff",
+        "executingLocally": true,
+        "hubId": "6a2d07a4-dd77-48bc-9acf-017029aaf099",
+        "networkSecurityLevel": "ZWAVE_S2_AUTHENTICATED",
+        "provisioningState": "PROVISIONED",
+        "manufacturerId": 271,
+        "productType": 2304,
+        "productId": 4096
+      },
+      "type": "ZWAVE",
+      "restrictionTier": 0,
+      "allowed": [],
+      "executionContext": "LOCAL"
+    }
+  ],
+  "_links": {}
+}

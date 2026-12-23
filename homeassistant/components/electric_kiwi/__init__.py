@@ -97,10 +97,9 @@ async def async_migrate_entry(
             await ek_api.set_active_session()
             connection_details = await ek_api.get_connection_details()
         except AuthException as err:
-            config_entry.async_start_reauth(hass)
             raise ConfigEntryError(
                 translation_domain=DOMAIN,
-                translation_key="auth_failed",
+                translation_key="migration_auth_failed",
             ) from err
         except ApiException as err:
             raise ConfigEntryNotReady(

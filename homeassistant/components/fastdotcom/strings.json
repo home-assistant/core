@@ -10,6 +10,12 @@
     "sensor": {
       "download": {
         "name": "Download"
+      },
+      "unloaded_ping": {
+        "name": "Unloaded ping"
+      },
+      "upload": {
+        "name": "Upload"
       }
     }
   }

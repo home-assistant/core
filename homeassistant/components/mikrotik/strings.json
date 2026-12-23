@@ -89,6 +89,9 @@
       "disk_usage": {
         "name": "Disk usage"
       },
+      "fan_speed_with_index": {
+        "name": "Fan {index} speed"
+      },
       "memory_usage": {
         "name": "Memory usage"
       },
@@ -122,9 +125,6 @@
   "exceptions": {
     "cannot_connect": {
       "message": "Error connecting: {error}"
-    },
-    "cannot_login": {
-      "message": "Cannot login: {error}"
     },
     "cannot_retrieve_data": {
       "message": "Error retrieving data: {error}"

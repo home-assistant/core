@@ -1,6 +1,10 @@
 """The OpenRouter integration."""
 
 from openai import AsyncOpenAI, AuthenticationError, OpenAIError
+
+# The client imports its chat resource lazily on first use,
+# which would happen inside the event loop. Import it with the integration.
+from openai.resources.chat import AsyncChat  # noqa: F401
 from python_open_router import (
     OpenRouterAuthenticationError,
     OpenRouterClient,

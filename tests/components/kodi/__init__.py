@@ -3,6 +3,8 @@
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+from pytest_homeassistant.common import MockConfigEntry, async_load_json_object_fixture
+
 from homeassistant.components.kodi.const import CONF_WS_PORT, DOMAIN
 from homeassistant.const import (
     CONF_HOST,
@@ -15,8 +17,6 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 
 from .util import MockConnection
-
-from tests.common import MockConfigEntry, async_load_json_object_fixture
 
 VIDEO_PLAYER = {"playerid": 1, "type": "video"}
 AUDIO_PLAYER = {"playerid": 0, "type": "audio"}
@@ -59,6 +59,7 @@ async def init_integration(hass: HomeAssistant) -> MockConfigEntry:
             "homeassistant.components.kodi.Kodi.get_application_properties",
             return_value={"version": {"major": 1, "minor": 1}},
         ),
+        patch("homeassistant.components.kodi.Kodi.get_players", return_value=[]),
         patch(
             "homeassistant.components.kodi.get_kodi_connection",
             return_value=MockConnection(),

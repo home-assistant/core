@@ -9,8 +9,9 @@ from homeassistant.components.water_heater import (
     WaterHeaterEntity,
     WaterHeaterEntityDescription,
     WaterHeaterEntityFeature,
+    WaterHeaterServiceArgument,
 )
-from homeassistant.const import ATTR_TEMPERATURE, STATE_OFF, UnitOfTemperature
+from homeassistant.const import STATE_OFF, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -133,14 +134,13 @@ class PlugwiseWaterHeaterEntity(PlugwiseEntity, WaterHeaterEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        temperature = float(kwargs[ATTR_TEMPERATURE])
+        temperature = float(kwargs[WaterHeaterServiceArgument.TEMPERATURE])
         if temperature < self._attr_min_temp or temperature > self._attr_max_temp:
             temperature_unit = self.hass.config.units.temperature_unit
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key=FAIL_SET_TEMP,
                 translation_placeholders={
-                    "temperature": str(temperature),
                     "max_temp": str(
                         TemperatureConverter.convert(
                             self._attr_max_temp,

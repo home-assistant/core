@@ -284,11 +284,11 @@
     "account_locked": {
       "message": "[%key:component::whirlpool::common::account_locked_error%]"
     },
-    "appliances_fetch_failed": {
-      "message": "Failed to fetch appliances"
-    },
     "cannot_connect": {
       "message": "[%key:common::config_flow::error::cannot_connect%]"
+    },
+    "cook_mode_change_while_cooking": {
+      "message": "The cook mode cannot be changed while the oven is cooking. Stop the current cook first."
     },
     "invalid_auth": {
       "message": "[%key:common::config_flow::error::invalid_auth%]"

@@ -81,7 +81,9 @@ BINARY_SENSOR_DESCRIPTIONS: list[OverkizBinarySensorDescription] = [
         key=OverkizState.CORE_CONTACT,
         name="Contact",
         device_class=BinarySensorDeviceClass.DOOR,
-        value_fn=lambda state: state == OverkizCommandParam.OPEN,
+        value_fn=lambda state: (
+            state in (OverkizCommandParam.OPEN, OverkizCommandParam.OPENED)
+        ),
     ),
     # Siren/SirenStatus
     OverkizBinarySensorDescription(
@@ -155,6 +157,20 @@ BINARY_SENSOR_DESCRIPTIONS: list[OverkizBinarySensorDescription] = [
         name="Tilt",
         icon="mdi:angle-acute",
         value_fn=bool,
+    ),
+    # Oven/DynamicOven
+    OverkizBinarySensorDescription(
+        key=OverkizState.CORE_OPEN,
+        name="Door",
+        device_class=BinarySensorDeviceClass.DOOR,
+        value_fn=bool,
+        device_types=[UIClass.OVEN],
+    ),
+    OverkizBinarySensorDescription(
+        key=OverkizState.CORE_TARGET_TEMPERATURE_REACHED,
+        name="Temperature reached",
+        value_fn=bool,
+        device_types=[UIClass.OVEN],
     ),
 ]
 

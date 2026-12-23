@@ -7,14 +7,13 @@ from typing import Any, override
 from evolutionhttp import BryantEvolutionLocalClient
 
 from homeassistant.components.climate import (
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
@@ -224,7 +223,7 @@ class BryantEvolutionClimate(ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        if value := kwargs.get(ATTR_TARGET_TEMP_HIGH):
+        if value := kwargs.get(ClimateServiceArgument.TARGET_TEMP_HIGH):
             temp = int(value)
             if not await self._client.set_cooling_setpoint(temp):
                 raise HomeAssistantError(
@@ -232,7 +231,7 @@ class BryantEvolutionClimate(ClimateEntity):
                 )
             self._attr_native_target_temperature_high = temp
 
-        if value := kwargs.get(ATTR_TARGET_TEMP_LOW):
+        if value := kwargs.get(ClimateServiceArgument.TARGET_TEMP_LOW):
             temp = int(value)
             if not await self._client.set_heating_setpoint(temp):
                 raise HomeAssistantError(
@@ -240,7 +239,7 @@ class BryantEvolutionClimate(ClimateEntity):
                 )
             self._attr_native_target_temperature_low = temp
 
-        if value := kwargs.get(ATTR_TEMPERATURE):
+        if value := kwargs.get(ClimateServiceArgument.TEMPERATURE):
             temp = int(value)
             fn = (
                 self._client.set_heating_setpoint

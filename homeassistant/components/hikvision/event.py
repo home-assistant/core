@@ -22,7 +22,7 @@ PARALLEL_UPDATES = 0
 
 # Smart events classify what tripped them. Firmware that does not classify, and
 # every trip of a non-smart event, reports no target at all.
-DETECTION_TARGETS = ("human", "pet", "vehicle")
+DETECTION_TARGETS = ("human", "others", "pet", "vehicle")
 EVENT_TYPE_TRIGGERED = "triggered"
 EVENT_TYPES = [EVENT_TYPE_TRIGGERED, *DETECTION_TARGETS]
 
@@ -150,6 +150,8 @@ class HikvisionEvent(HikvisionEntity, EventEntity):
         self, attributes: tuple[bool, Any, Any, Any, str | None]
     ) -> None:
         """Trigger an event when the underlying event has turned on."""
+        if not self._stream_updates_wanted:
+            return
         is_on = attributes[0]
         if is_on and not self._is_on:
             self._trigger_event(event_type_for_target(attributes[4]))

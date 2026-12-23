@@ -18,13 +18,12 @@ from music_assistant_models.media_items import (
 )
 from music_assistant_models.player import Player
 from music_assistant_models.player_queue import PlayerQueue
+from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixture
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-
-from tests.common import MockConfigEntry, load_json_object_fixture
 
 MASS_DOMAIN = "music_assistant"
 MOCK_URL = "http://mock-music_assistant-server-url"
@@ -74,6 +73,7 @@ async def setup_integration_from_fixtures(
     library_podcasts = create_library_podcasts_from_fixture()
     music.get_library_podcasts = AsyncMock(return_value=library_podcasts)
     music.get_item_by_uri = AsyncMock()
+    music.browse = AsyncMock(return_value=[])
 
     config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(config_entry.entry_id)

@@ -4,11 +4,12 @@ import logging
 from typing import Any, override
 
 from homeassistant.components.lock import LockEntity
-from homeassistant.const import SERVICE_LOCK, SERVICE_UNLOCK
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
+    SERVICE_LOCK,
+    SERVICE_UNLOCK,
     UNLOCK_DOOR_ALL,
     UNLOCK_VALID_DOORS,
     VEHICLE_HAS_REMOTE_SERVICE,

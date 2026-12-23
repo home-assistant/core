@@ -1,20 +1,20 @@
 """Provide the functionality to group entities."""
 
+from functools import partial
 import logging
 from typing import Any
 
 import probatio
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    ATTR_ENTITY_ID,  # noqa: F401
-    CONF_ENTITIES,
-    CONF_ICON,
-    CONF_NAME,
-    SERVICE_RELOAD,  # noqa: F401
-)
+from homeassistant.const import CONF_ENTITIES, CONF_ICON, CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv, entity_registry as er
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.group import (
     expand_entity_ids as _expand_entity_ids,
     get_entity_ids as _get_entity_ids,
@@ -31,29 +31,40 @@ from homeassistant.helpers.typing import ConfigType
 # executor.
 #
 from . import config_flow as config_flow_pre_import  # noqa: F401
-from .const import (  # noqa: F401
-    ATTR_ADD_ENTITIES,
-    ATTR_ALL,
-    ATTR_AUTO,
-    ATTR_ENTITIES,
-    ATTR_OBJECT_ID,
-    ATTR_ORDER,
-    ATTR_REMOVE_ENTITIES,
+from .const import (
+    _DEPRECATED_SERVICE_REMOVE as _DEPRECATED_SERVICE_REMOVE,
+    _DEPRECATED_SERVICE_SET as _DEPRECATED_SERVICE_SET,
     CONF_ALL,
     CONF_HIDE_MEMBERS,
+    CONF_IGNORE_NON_NUMERIC,
     DATA_COMPONENT,
     DOMAIN,
-    GROUP_ORDER,
-    PLATFORMS,
     REG_KEY,
-    SERVICE_REMOVE,
-    SERVICE_SET,
+    GroupEntityStateAttribute,
+    GroupService,
+    GroupServiceArgument,
 )
-from .entity import Group  # noqa: F401
+from .entity import Group
 from .registry import async_setup as async_setup_registry
 from .services import async_process_config, async_setup_services
 
+_DEPRECATED_SERVICE_RELOAD = DeprecatedConstantEnum(GroupService.RELOAD, "2028.2.0")
+
 _LOGGER = logging.getLogger(__name__)
+
+__all__ = [
+    "DOMAIN",
+    "SERVICE_RELOAD",
+    "SERVICE_REMOVE",
+    "SERVICE_SET",
+    "Group",
+    "GroupEntityStateAttribute",
+    "GroupService",
+    "GroupServiceArgument",
+    "expand_entity_ids",
+    "get_entity_ids",
+    "groups_with_entity",
+]
 
 
 def _conf_preprocess(value: Any) -> dict[str, Any]:
@@ -159,6 +170,16 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     )
 
 
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Migrate an old config entry."""
+    if entry.version == 1 and entry.minor_version < 2:
+        options = dict(entry.options)
+        # Sensor groups without the option used to ignore non-numeric members
+        if options["group_type"] == "sensor":
+            options.setdefault(CONF_IGNORE_NON_NUMERIC, True)
+        hass.config_entries.async_update_entry(entry, options=options, minor_version=2)
+
+
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Remove a config entry."""
     # Unhide the group members
@@ -187,3 +208,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async_setup_services(hass)
 
     return True
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

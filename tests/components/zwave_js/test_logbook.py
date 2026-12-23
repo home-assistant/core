@@ -1,6 +1,7 @@
 """The tests for Z-Wave JS logbook."""
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 from zwave_js_server.const import CommandClass
 
 from homeassistant.components.zwave_js.const import (
@@ -13,8 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
 
-from tests.common import MockConfigEntry
-from tests.components.logbook.common import MockRow, mock_humanify
+from tests.components.logbook.common import MockRow, mock_humanify, mock_recorder_loaded
 
 
 async def test_humanifying_zwave_js_notification_event(
@@ -30,7 +30,7 @@ async def test_humanifying_zwave_js_notification_event(
     )
     assert device
 
-    hass.config.components.add("recorder")
+    mock_recorder_loaded(hass)
     assert await async_setup_component(hass, "logbook", {})
     await hass.async_block_till_done()
 
@@ -131,7 +131,7 @@ async def test_humanifying_zwave_js_value_notification_event(
     )
     assert device
 
-    hass.config.components.add("recorder")
+    mock_recorder_loaded(hass)
     assert await async_setup_component(hass, "logbook", {})
     await hass.async_block_till_done()
 
@@ -195,7 +195,7 @@ async def test_humanifying_zwave_js_events_no_device_name(
     nameless_device_id: str,
 ) -> None:
     """Test humanifying Z-Wave JS events when the device name is unavailable."""
-    hass.config.components.add("recorder")
+    mock_recorder_loaded(hass)
     assert await async_setup_component(hass, "logbook", {})
     await hass.async_block_till_done()
 

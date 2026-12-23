@@ -1,7 +1,7 @@
 {
   "entity": {
     "sensor": {
-      "meter_price": {
+      "energy_price": {
         "default": "mdi:cash"
       },
       "signal_strength": {

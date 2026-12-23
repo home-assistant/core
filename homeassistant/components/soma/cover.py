@@ -3,11 +3,10 @@
 from typing import Any, override
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -108,14 +107,16 @@ class SomaTilt(SomaEntity, CoverEntity):
         # 0 -> Closed down (api: 100)
         # 50 -> Fully open (api: 0)
         # 100 -> Closed up (api: -100)
-        target_api_position = 100 - ((kwargs[ATTR_TILT_POSITION] / 50) * 100)
+        target_api_position = 100 - (
+            (kwargs[CoverServiceArgument.TILT_POSITION] / 50) * 100
+        )
         response = self.api.set_shade_position(self.device["mac"], target_api_position)
         if not is_api_response_success(response):
             raise HomeAssistantError(
                 f"Error while setting the cover position ({self.name}):"
                 f" {response['msg']}"
             )
-        self.set_position(kwargs[ATTR_TILT_POSITION])
+        self.set_position(kwargs[CoverServiceArgument.TILT_POSITION])
 
     async def async_update(self) -> None:
         """Update the entity with the latest data."""
@@ -185,9 +186,9 @@ class SomaShade(SomaEntity, CoverEntity):
     @override
     def set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover shutter to a specific position."""
-        self.current_position = kwargs[ATTR_POSITION]
+        self.current_position = kwargs[CoverServiceArgument.POSITION]
         response = self.api.set_shade_position(
-            self.device["mac"], 100 - kwargs[ATTR_POSITION]
+            self.device["mac"], 100 - kwargs[CoverServiceArgument.POSITION]
         )
         if not is_api_response_success(response):
             raise HomeAssistantError(

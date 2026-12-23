@@ -11,10 +11,11 @@ from homeassistant.components.climate import (
     PRESET_NONE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -98,7 +99,7 @@ class HiveClimateEntity(HiveEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        new_temperature = kwargs.get(ATTR_TEMPERATURE)
+        new_temperature = kwargs.get(ClimateServiceArgument.TEMPERATURE)
         if new_temperature is not None:
             await self.hive.heating.setTargetTemperature(self.device, new_temperature)
 

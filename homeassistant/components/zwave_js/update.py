@@ -2,7 +2,8 @@
 
 import asyncio
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Final, cast, override
@@ -24,6 +25,7 @@ from homeassistant.components.update import (
     UpdateEntityDescription,
     UpdateEntityFeature,
     UpdateEntityStateAttribute,
+    UpdateReleaseNotesMessage,
 )
 from homeassistant.const import EntityCategory
 from homeassistant.core import CoreState, HomeAssistant, callback
@@ -37,17 +39,65 @@ from .const import API_KEY_FIRMWARE_UPDATE_SERVICE, DOMAIN, LOGGER
 from .entity import ZWaveNodeBaseEntity
 from .models import ZwaveJSConfigEntry
 
-PARALLEL_UPDATES = 1
+PARALLEL_UPDATES = 0
 
 UPDATE_DELAY_STRING = "delay"
 UPDATE_DELAY_INTERVAL = 15  # In seconds
 ATTR_LATEST_VERSION_FIRMWARE = "latest_version_firmware"
+
+RELEASE_NOTES_MESSAGE_SLEEPING_DEVICE = UpdateReleaseNotesMessage(
+    translation_domain=DOMAIN,
+    translation_key="sleeping_device",
+)
+
+
+class FirmwareInstallCoordinator:
+    """Run node firmware installs in parallel and the controller install alone."""
+
+    def __init__(self) -> None:
+        """Initialize the coordinator."""
+        self._condition = asyncio.Condition()
+        self._node_installs = 0
+        self._controller_install = False
+
+    @asynccontextmanager
+    async def node_install(self) -> AsyncIterator[None]:
+        """Run a node firmware install."""
+        # Fail right away because the driver restarts after a controller update
+        if self._controller_install:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="controller_firmware_update_in_progress",
+            )
+        self._node_installs += 1
+        try:
+            yield
+        finally:
+            async with self._condition:
+                self._node_installs -= 1
+                self._condition.notify_all()
+
+    @asynccontextmanager
+    async def controller_install(self) -> AsyncIterator[None]:
+        """Run the controller firmware install once no node install is running."""
+        # Yield once so node installs from the same service call start first
+        await asyncio.sleep(0)
+        async with self._condition:
+            await self._condition.wait_for(lambda: self._node_installs == 0)
+            self._controller_install = True
+        try:
+            yield
+        finally:
+            self._controller_install = False
 
 
 @dataclass(frozen=True, kw_only=True)
 class ZWaveUpdateEntityDescription(UpdateEntityDescription):
     """Class describing Z-Wave update entity."""
 
+    install_slot: Callable[
+        [FirmwareInstallCoordinator], AbstractAsyncContextManager[None]
+    ]
     install_method: Callable[
         [ZWaveFirmwareUpdateEntity, FirmwareUpdateInfo],
         Awaitable[FirmwareUpdateResult],
@@ -58,6 +108,7 @@ class ZWaveUpdateEntityDescription(UpdateEntityDescription):
 
 CONTROLLER_UPDATE_ENTITY_DESCRIPTION = ZWaveUpdateEntityDescription(
     key="controller_firmware_update",
+    install_slot=lambda coordinator: coordinator.controller_install(),
     install_method=(
         lambda entity, firmware_update_info: entity.driver.async_firmware_update_otw(
             update_info=firmware_update_info
@@ -72,6 +123,7 @@ CONTROLLER_UPDATE_ENTITY_DESCRIPTION = ZWaveUpdateEntityDescription(
 )
 NODE_UPDATE_ENTITY_DESCRIPTION = ZWaveUpdateEntityDescription(
     key="node_firmware_update",
+    install_slot=lambda coordinator: coordinator.node_install(),
     install_method=(
         lambda entity, firmware_update_info: (
             entity.driver.controller.async_firmware_update_ota(
@@ -124,7 +176,9 @@ async def async_setup_entry(
 ) -> None:
     """Set up Z-Wave update entity from config entry."""
     client = config_entry.runtime_data.client
+    beta_firmware_node_ids = config_entry.runtime_data.beta_firmware_node_ids
     cnt: Counter = Counter()
+    install_coordinator = FirmwareInstallCoordinator()
 
     @callback
     def async_add_firmware_update_entity(node: ZwaveNode) -> None:
@@ -142,6 +196,8 @@ async def async_setup_entry(
                 driver,
                 node,
                 delay=delay,
+                install_coordinator=install_coordinator,
+                beta_firmware_node_ids=beta_firmware_node_ids,
                 entity_description=CONTROLLER_UPDATE_ENTITY_DESCRIPTION,
             )
         else:
@@ -150,6 +206,8 @@ async def async_setup_entry(
                 driver,
                 node,
                 delay=delay,
+                install_coordinator=install_coordinator,
+                beta_firmware_node_ids=beta_firmware_node_ids,
                 entity_description=NODE_UPDATE_ENTITY_DESCRIPTION,
             )
         async_add_entities([entity])
@@ -181,6 +239,8 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
         driver: Driver,
         node: ZwaveNode,
         delay: timedelta,
+        install_coordinator: FirmwareInstallCoordinator,
+        beta_firmware_node_ids: set[int],
         entity_description: ZWaveUpdateEntityDescription,
     ) -> None:
         """Initialize a Z-Wave device firmware update entity."""
@@ -193,6 +253,12 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
         self._finished_event = asyncio.Event()
         self._result: FirmwareUpdateResult | None = None
         self._delay: Final[timedelta] = delay
+        self._install_coordinator = install_coordinator
+        self._beta_firmware_node_ids = beta_firmware_node_ids
+        # Checks must run one at a time, so only one daily check is scheduled.
+        # Toggling the beta firmware switch quickly starts overlapping checks.
+        self._update_lock = asyncio.Lock()
+        self._removed = False
 
         # Entity class attributes
         self._attr_name = "Firmware"
@@ -245,60 +311,117 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
 
     async def _async_update(self, _: HomeAssistant | datetime | None = None) -> None:
         """Update the entity."""
+        async with self._update_lock:
+            # Checks must not run once the entity is removed. This covers checks
+            # queued behind the lock and timers that fire after the removal.
+            if self._removed:
+                return
+            await self._async_check_for_updates()
+
+    async def _async_check_for_updates(self) -> None:
+        """Check for firmware updates and schedule the next check."""
         if self._poll_unsub:
             self._poll_unsub()
             self._poll_unsub = None
 
-        # If hass hasn't started yet, push the next update to the next day so that we
-        # can preserve the offsets we've created between each node
-        if self.hass.state is not CoreState.running:
+        # Push the check to the next day while hass is starting, so the offsets
+        # between the nodes stay. Also skip it during an install, because the
+        # offered firmware must not change until the install ends.
+        if self.hass.state is not CoreState.running or self._attr_in_progress:
+            # Drop a restored beta offer now, because the check waits a day
+            if not self._attr_in_progress:
+                self._async_drop_beta_firmware()
             self._poll_unsub = async_call_later(
                 self.hass, timedelta(days=1), self._async_update
             )
             return
 
+        all_updates: list[NodeFirmwareUpdateInfo] | None = None
         try:
-            # Retrieve all firmware updates including non-stable ones but filter
-            # non-stable channels out
+            # Request beta firmware too and drop it unless the beta firmware
+            # switch for this node is on
             all_updates = (
                 await self.driver.controller.async_get_available_firmware_updates(
                     self.node, API_KEY_FIRMWARE_UPDATE_SERVICE, True
                 )
             )
-            available_firmware_updates = [
-                update for update in all_updates if update.channel == "stable"
-            ]
         except FailedZWaveCommand as err:
             LOGGER.debug(
                 "Failed to get firmware updates for node %s: %s",
                 self.node.node_id,
                 err,
             )
-        else:
-            # If we have an available firmware update that is a higher version than
-            # what's on the node, we should advertise it, otherwise the installed
-            # version is the latest.
-            if (
-                available_firmware_updates
-                and (
-                    latest_firmware := max(
-                        available_firmware_updates,
-                        key=lambda x: AwesomeVersion(x.version),
-                    )
+        finally:
+            # Skip the daily check for an entity removed during the request
+            if not self._removed:
+                self._poll_unsub = async_call_later(
+                    self.hass, timedelta(days=1), self._async_update
                 )
-                and AwesomeVersion(latest_firmware.version)
-                > AwesomeVersion(self.node.firmware_version)
-            ):
-                self._latest_version_firmware = latest_firmware
-                self._attr_latest_version = latest_firmware.version
-                self.async_write_ha_state()
-            elif self._attr_latest_version != self._attr_installed_version:
+
+        # Drop the result if the entity was removed or an install started
+        # during the request
+        if self._removed or self.in_progress:
+            return
+
+        if all_updates is None:
+            self._async_drop_beta_firmware()
+            return
+
+        include_beta = self.node.node_id in self._beta_firmware_node_ids
+
+        # If we have an available firmware update that is a higher version than
+        # what's on the node, we should advertise it, otherwise the installed
+        # version is the latest.
+        latest_firmware = max(
+            (
+                update
+                for update in all_updates
+                if include_beta or update.channel == "stable"
+            ),
+            key=lambda x: AwesomeVersion(x.version),
+            default=None,
+        )
+        if latest_firmware is not None and AwesomeVersion(
+            latest_firmware.version
+        ) > AwesomeVersion(self.node.firmware_version):
+            self._latest_version_firmware = latest_firmware
+            self._attr_latest_version = latest_firmware.version
+            self.async_write_ha_state()
+        else:
+            self._latest_version_firmware = None
+            if self._attr_latest_version != self._attr_installed_version:
                 self._attr_latest_version = self._attr_installed_version
                 self.async_write_ha_state()
-        finally:
-            self._poll_unsub = async_call_later(
-                self.hass, timedelta(days=1), self._async_update
+
+    @callback
+    def _async_drop_beta_firmware(self) -> None:
+        """Stop offering beta firmware unless the beta firmware switch is on."""
+        # The entity then shows no update until the next successful check, even
+        # when an older stable update exists
+        if (
+            self.node.node_id not in self._beta_firmware_node_ids
+            and self._latest_version_firmware is not None
+            and self._latest_version_firmware.channel != "stable"
+        ):
+            self._latest_version_firmware = None
+            self._attr_latest_version = self._attr_installed_version
+            self.async_write_ha_state()
+
+    @property
+    @override
+    def release_notes_messages(self) -> tuple[UpdateReleaseNotesMessage, ...]:
+        """Messages shown before the release notes."""
+        if not self.node.can_sleep:
+            return ()
+        if wakeup := (self.node.device_config.metadata.wakeup or "").strip():
+            return (
+                UpdateReleaseNotesMessage(
+                    translation_domain=DOMAIN,
+                    translation_key="sleeping_device_wakeup",
+                    translation_placeholders={"wakeup_instructions": wakeup},
+                ),
             )
+        return (RELEASE_NOTES_MESSAGE_SLEEPING_DEVICE,)
 
     @override
     async def async_release_notes(self) -> str | None:
@@ -319,13 +442,28 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
         self._attr_update_percentage = None
         self.async_write_ha_state()
 
+        try:
+            async with self.entity_description.install_slot(self._install_coordinator):
+                await self._async_install_firmware(firmware)
+        except HomeAssistantError:
+            self._unsub_firmware_events_and_reset_progress()
+            # Run the checks that were skipped during the install
+            self.hass.async_create_task(self._async_update())
+            raise
+
+        # If we get here, all files were installed successfully
+        self._attr_installed_version = self._attr_latest_version = firmware.version
+        self._latest_version_firmware = None
+        self._unsub_firmware_events_and_reset_progress()
+
+    async def _async_install_firmware(self, firmware: FirmwareUpdateInfo) -> None:
+        """Install the firmware and wait until the update finishes."""
         self._progress_unsub = self.entity_description.progress_method(self)
         self._finished_unsub = self.entity_description.finished_method(self)
 
         try:
             await self.entity_description.install_method(self, firmware)
         except BaseZwaveJSServerError as err:
-            self._unsub_firmware_events_and_reset_progress()
             raise HomeAssistantError(err) from err
 
         # We need to block until we receive the `firmware update finished` event
@@ -336,13 +474,7 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
         # to let the user know
         if not self._result.success:
             error_msg = self._result.status.name.replace("_", " ").title()
-            self._unsub_firmware_events_and_reset_progress()
             raise HomeAssistantError(error_msg)
-
-        # If we get here, all files were installed successfully
-        self._attr_installed_version = self._attr_latest_version = firmware.version
-        self._latest_version_firmware = None
-        self._unsub_firmware_events_and_reset_progress()
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -384,6 +516,14 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
         ):
             self._attr_latest_version = self._attr_installed_version
 
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                f"{DOMAIN}_{self._base_unique_id}_beta_firmware_changed",
+                self._async_update,
+            )
+        )
+
         # Spread updates out in 15 second increments
         # to avoid spamming the firmware server
         self.async_on_remove(
@@ -393,6 +533,7 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
     @override
     async def async_will_remove_from_hass(self) -> None:
         """Call when entity will be removed."""
+        self._removed = True
         if self._poll_unsub:
             self._poll_unsub()
             self._poll_unsub = None

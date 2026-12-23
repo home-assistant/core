@@ -2,7 +2,7 @@
 
 from abc import abstractmethod
 from enum import StrEnum
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, Any, override
 from uuid import UUID
 
 from aiohttp import ClientError
@@ -105,7 +105,9 @@ class HabiticaBaseNotifyEntity(HabiticaBase, NotifyEntity):
         """Send a Habitica message."""
 
     @override
-    async def async_send_message(self, message: str, title: str | None = None) -> None:
+    async def async_send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a message."""
         try:
             await self._send_message(message)
@@ -114,7 +116,7 @@ class HabiticaBaseNotifyEntity(HabiticaBase, NotifyEntity):
                 translation_domain=DOMAIN,
                 translation_key="send_message_forbidden",
                 translation_placeholders={
-                    CONF_NAME: self.translation_placeholders[CONF_NAME],
+                    "name": self.translation_placeholders[CONF_NAME],
                     "reason": e.error.message,
                 },
             ) from e
@@ -123,7 +125,7 @@ class HabiticaBaseNotifyEntity(HabiticaBase, NotifyEntity):
                 translation_domain=DOMAIN,
                 translation_key="send_message_not_found",
                 translation_placeholders={
-                    CONF_NAME: self.translation_placeholders[CONF_NAME],
+                    "name": self.translation_placeholders[CONF_NAME],
                     "reason": e.error.message,
                 },
             ) from e
@@ -156,7 +158,7 @@ class HabiticaPartyChatNotifyEntity(HabiticaBaseNotifyEntity):
         party: GroupData,
     ) -> None:
         """Initialize a Habitica entity."""
-        self._attr_translation_placeholders = {CONF_NAME: party.name}
+        self._attr_translation_placeholders = {"name": party.name}
 
         self.entity_description = NotifyEntityDescription(
             key=HabiticaNotify.PARTY_CHAT,
@@ -184,7 +186,7 @@ class HabiticaPrivateMessageNotifyEntity(HabiticaBaseNotifyEntity):
         member: UserData,
     ) -> None:
         """Initialize a Habitica entity."""
-        self._attr_translation_placeholders = {CONF_NAME: member.profile.name or ""}
+        self._attr_translation_placeholders = {"name": member.profile.name or ""}
         self.entity_description = NotifyEntityDescription(
             key=f"{member.id!s}_{HabiticaNotify.PRIVATE_MESSAGE}",
             translation_key=HabiticaNotify.PRIVATE_MESSAGE,

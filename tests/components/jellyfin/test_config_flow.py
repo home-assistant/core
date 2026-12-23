@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 
 from probatio.error import Invalid
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
 
 from homeassistant import config_entries
 from homeassistant.components.jellyfin.client_wrapper import CannotConnect, InvalidAuth
@@ -26,8 +27,6 @@ from .const import (
     TEST_USERNAME,
     USER_INPUT,
 )
-
-from tests.common import MockConfigEntry, get_schema_suggested_value
 
 pytestmark = pytest.mark.usefixtures("mock_setup_entry")
 
@@ -632,7 +631,7 @@ async def test_options_flow(
     mock_client: MagicMock,
 ) -> None:
     """Test config flow options."""
-    config_entry = MockConfigEntry(domain=DOMAIN)
+    config_entry = MockConfigEntry(domain=DOMAIN, minor_version=2)
     config_entry.add_to_hass(hass)
 
     assert config_entry.options == {}
@@ -668,7 +667,7 @@ async def test_setting_codec(
     codec: str,
 ) -> None:
     """Test setting the audio_codec."""
-    config_entry = MockConfigEntry(domain=DOMAIN)
+    config_entry = MockConfigEntry(domain=DOMAIN, minor_version=2)
     config_entry.add_to_hass(hass)
 
     result = await hass.config_entries.options.async_init(config_entry.entry_id)

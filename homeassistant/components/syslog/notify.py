@@ -6,10 +6,10 @@ from typing import Any, override
 import probatio
 
 from homeassistant.components.notify import (
-    ATTR_TITLE,
     ATTR_TITLE_DEFAULT,
     PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
@@ -23,7 +23,7 @@ SYSLOG_FACILITY = {
     "user": "LOG_USER",
     "mail": "LOG_MAIL",
     "daemon": "LOG_DAEMON",
-    "auth": "LOG_KERN",
+    "auth": "LOG_AUTH",
     "LPR": "LOG_LPR",
     "news": "LOG_NEWS",
     "uucp": "LOG_UUCP",
@@ -90,7 +90,7 @@ def get_service(
 class SyslogNotificationService(BaseNotificationService):
     """Implement the syslog notification service."""
 
-    def __init__(self, facility, option, priority):
+    def __init__(self, facility, option, priority) -> None:
         """Initialize the service."""
         self._facility = facility
         self._option = option
@@ -100,7 +100,7 @@ class SyslogNotificationService(BaseNotificationService):
     def send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send a message to syslog."""
 
-        title = kwargs.get(ATTR_TITLE, ATTR_TITLE_DEFAULT)
+        title = kwargs.get(NotifyServiceArgument.TITLE, ATTR_TITLE_DEFAULT)
 
         syslog.openlog(title, self._option, self._facility)
         syslog.syslog(self._priority, message)

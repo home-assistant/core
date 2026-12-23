@@ -1,14 +1,13 @@
 """Tests for the Jewish Calendar component's init."""
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.jewish_calendar.const import CONF_DAILY_EVENTS, DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.const import CONF_LANGUAGE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-
-from tests.common import MockConfigEntry
 
 
 @pytest.mark.parametrize(
@@ -19,6 +18,7 @@ from tests.common import MockConfigEntry
         ("havdalah", "havdalah"),  # Test no change
     ],
 )
+@pytest.mark.parametrize("config_entry_version", [1])
 async def test_migrate_unique_id(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,

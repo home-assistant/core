@@ -9,11 +9,9 @@ from zha.application.platforms.siren import (
 )
 
 from homeassistant.components.siren import (
-    ATTR_DURATION,
-    ATTR_TONE,
-    ATTR_VOLUME_LEVEL,
     SirenEntity,
     SirenEntityFeature,
+    SirenServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
@@ -94,9 +92,9 @@ class ZHASiren(ZHASupportedFeaturesEntity, SirenEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on siren."""
         await self.entity_data.entity.async_turn_on(
-            duration=kwargs.get(ATTR_DURATION),
-            tone=kwargs.get(ATTR_TONE),
-            volume_level=kwargs.get(ATTR_VOLUME_LEVEL),
+            duration=kwargs.get(SirenServiceArgument.DURATION),
+            tone=kwargs.get(SirenServiceArgument.TONE),
+            volume_level=kwargs.get(SirenServiceArgument.VOLUME_LEVEL),
         )
         self.async_write_ha_state()
 

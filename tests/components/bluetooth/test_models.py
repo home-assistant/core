@@ -8,15 +8,7 @@ from bleak.backends.device import BLEDevice
 from bleak.backends.scanner import AdvertisementData
 from habluetooth.wrappers import HaBleakClientWrapper, HaBleakScannerWrapper
 import pytest
-
-from homeassistant.components.bluetooth import (
-    BaseHaRemoteScanner,
-    BaseHaScanner,
-    HaBluetoothConnector,
-)
-from homeassistant.core import HomeAssistant
-
-from . import (
+from pytest_homeassistant.components.bluetooth import (
     FakeScannerMixin,
     MockBleakClient,
     _get_manager,
@@ -26,6 +18,13 @@ from . import (
     inject_advertisement_with_source,
     patch_bleak_backend_type,
 )
+
+from homeassistant.components.bluetooth import (
+    BaseHaRemoteScanner,
+    BaseHaScanner,
+    HaBluetoothConnector,
+)
+from homeassistant.core import HomeAssistant
 
 
 @pytest.mark.usefixtures("enable_bluetooth")
@@ -106,7 +105,6 @@ async def test_wrapped_bleak_client_local_adapter_only(hass: HomeAssistant) -> N
         "00:00:00:00:00:01",
         "hci0",
     )
-    # pylint: disable-next=attribute-defined-outside-init
     scanner.connectable = True
     cancel = manager.async_register_scanner(scanner)
     inject_advertisement_with_source(

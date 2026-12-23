@@ -10,6 +10,7 @@ from mysensors import BaseSyncGateway
 from mysensors.persistence import MySensorsJSONDecoder
 from mysensors.sensor import Sensor
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, load_fixture
 
 from homeassistant.components.mqtt import DOMAIN as MQTT_DOMAIN
 from homeassistant.components.mysensors.config_flow import DEFAULT_BAUD_RATE
@@ -22,9 +23,6 @@ from homeassistant.components.mysensors.const import (
 )
 from homeassistant.const import CONF_DEVICE
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
-
-from tests.common import MockConfigEntry, load_fixture
 
 
 @pytest.fixture(name="mqtt")
@@ -143,7 +141,6 @@ async def integration_fixture(
     hass: HomeAssistant, transport: MagicMock, config_entry: MockConfigEntry
 ) -> AsyncGenerator[MockConfigEntry]:
     """Set up the mysensors integration with a config entry."""
-    config: dict[str, Any] = {}
     config_entry.add_to_hass(hass)
     with patch(
         "homeassistant.components.mysensors.entity.Debouncer", autospec=True
@@ -165,7 +162,7 @@ async def integration_fixture(
 
         debouncer_class.side_effect = debouncer
 
-        await async_setup_component(hass, DOMAIN, config)
+        await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
         yield config_entry
 

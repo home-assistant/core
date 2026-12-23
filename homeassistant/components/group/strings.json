@@ -21,6 +21,14 @@
         },
         "title": "[%key:component::group::config::step::user::title%]"
       },
+      "calendar": {
+        "data": {
+          "entities": "[%key:component::group::config::step::binary_sensor::data::entities%]",
+          "hide_members": "[%key:component::group::config::step::binary_sensor::data::hide_members%]",
+          "name": "[%key:common::config_flow::data::name%]"
+        },
+        "title": "[%key:component::group::config::step::user::title%]"
+      },
       "cover": {
         "data": {
           "entities": "[%key:component::group::config::step::binary_sensor::data::entities%]",
@@ -115,6 +123,7 @@
         "menu_options": {
           "binary_sensor": "Binary sensor group",
           "button": "Button group",
+          "calendar": "Calendar group",
           "cover": "Cover group",
           "event": "Event group",
           "fan": "Fan group",
@@ -179,7 +188,7 @@
     },
     "uoms_not_matching_no_device_class": {
       "description": "Units of measurement `{uoms}` of input sensors `{source_entities}` are not compatible when not using a device class on sensor group `{entity_id}`.\n\nPlease correct the unit of measurement on the source entities or set a proper device class on the sensor group and reload the group sensor to fix this issue.",
-      "title": "Units of measurement are not correct"
+      "title": "[%key:component::group::issues::uoms_not_matching_device_class::title%]"
     }
   },
   "options": {
@@ -195,6 +204,12 @@
         }
       },
       "button": {
+        "data": {
+          "entities": "[%key:component::group::config::step::binary_sensor::data::entities%]",
+          "hide_members": "[%key:component::group::config::step::binary_sensor::data::hide_members%]"
+        }
+      },
+      "calendar": {
         "data": {
           "entities": "[%key:component::group::config::step::binary_sensor::data::entities%]",
           "hide_members": "[%key:component::group::config::step::binary_sensor::data::hide_members%]"

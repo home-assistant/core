@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 from bsblan import BSBLANAuthError, BSBLANConnectionError, BSBLANError
 import probatio
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.bsblan.const import (
     CONF_HEATING_CIRCUITS,
@@ -18,8 +19,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
-
-from tests.common import MockConfigEntry
 
 # ZeroconfServiceInfo fixtures for different discovery scenarios
 
@@ -555,8 +554,11 @@ async def test_zeroconf_discovery_updates_host_port_on_existing_entry(
             CONF_PORT: 8080,  # Different port
             CONF_USERNAME: "admin",
             CONF_PASSWORD: "admin1234",
+            CONF_HEATING_CIRCUITS: [1],
         },
         unique_id="00:80:41:19:69:90",
+        version=1,
+        minor_version=3,
     )
     entry.add_to_hass(hass)
 
@@ -581,8 +583,11 @@ async def test_user_flow_can_update_existing_host_port(
             CONF_PORT: 8080,
             CONF_USERNAME: "admin",
             CONF_PASSWORD: "admin1234",
+            CONF_HEATING_CIRCUITS: [1],
         },
         unique_id="00:80:41:19:69:90",
+        version=1,
+        minor_version=3,
     )
     entry.add_to_hass(hass)
 
@@ -978,8 +983,11 @@ async def test_reauth_flow_preserves_non_credential_fields(
             # Add some custom fields that should be preserved
             "custom_field": "should_be_preserved",
             "another_field": 42,
+            CONF_HEATING_CIRCUITS: [1],
         },
         unique_id="00:80:41:19:69:90",
+        version=1,
+        minor_version=3,
     )
     entry.add_to_hass(hass)
 
@@ -1025,8 +1033,11 @@ async def test_reauth_flow_clears_credentials_with_empty_strings(
             CONF_PASSKEY: "existing_key",
             CONF_USERNAME: "existing_user",
             CONF_PASSWORD: "existing_pass",
+            CONF_HEATING_CIRCUITS: [1],
         },
         unique_id="00:80:41:19:69:90",
+        version=1,
+        minor_version=3,
     )
     entry.add_to_hass(hass)
 
@@ -1070,8 +1081,11 @@ async def test_reauth_flow_partial_clear_credentials(
             CONF_PASSKEY: "existing_key",
             CONF_USERNAME: "existing_user",
             CONF_PASSWORD: "existing_pass",
+            CONF_HEATING_CIRCUITS: [1],
         },
         unique_id="00:80:41:19:69:90",
+        version=1,
+        minor_version=3,
     )
     entry.add_to_hass(hass)
 

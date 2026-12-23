@@ -1,6 +1,11 @@
 """The jvc_projector integration."""
 
-from jvcprojector import JvcProjector, JvcProjectorAuthError, JvcProjectorTimeoutError
+from jvcprojector import (
+    JvcProjector,
+    JvcProjectorAuthError,
+    JvcProjectorConnectionError,
+    JvcProjectorTimeoutError,
+)
 
 from homeassistant.const import (
     CONF_HOST,
@@ -34,7 +39,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: JVCConfigEntry) -> None:
 
     try:
         await device.connect()
-    except JvcProjectorTimeoutError as err:
+    except (JvcProjectorConnectionError, JvcProjectorTimeoutError) as err:
         await device.disconnect()
         raise ConfigEntryNotReady(
             f"Unable to connect to {entry.data[CONF_HOST]}"

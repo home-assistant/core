@@ -13,15 +13,19 @@ if TYPE_CHECKING:
 DOMAIN = "broadlink"
 
 DOMAINS_AND_TYPES = {
+    Platform.BINARY_SENSOR: {"HYS", "LIFAAIR"},
     Platform.CLIMATE: {"HYS"},
+    Platform.FAN: {"LIFAAIR"},
     Platform.INFRARED: {"RM4MINI", "RM4PRO", "RM5PLUS", "RMMINI", "RMMINIB", "RMPRO"},
     Platform.LIGHT: {"LB1", "LB2"},
+    Platform.NUMBER: {"HYS"},
     Platform.RADIO_FREQUENCY: {"RM4PRO", "RMPRO"},
     Platform.REMOTE: {"RM4MINI", "RM4PRO", "RM5PLUS", "RMMINI", "RMMINIB", "RMPRO"},
     Platform.SELECT: {"HYS"},
     Platform.SENSOR: {
         "A1",
         "A2",
+        "LIFAAIR",
         "MP1S",
         "RM4MINI",
         "RM4PRO",

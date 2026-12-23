@@ -18,6 +18,7 @@ from homeassistant.const import (
     UnitOfPower,
     UnitOfPressure,
     UnitOfRatio,
+    UnitOfReactivePower,
     UnitOfTemperature,
     UnitOfVolume,
     UnitOfVolumetricFlux,
@@ -474,6 +475,11 @@ class DeviceCategory(StrEnum):
     """Single Phase power meter (undocumented)"""
     BZYD = "bzyd"
     """White noise machine (undocumented)"""
+    CDSXJ = "cdsxj"
+    """Security camera (undocumented)
+
+    see https://github.com/home-assistant/core/issues/177197
+    """
     CWJWQ = "cwjwq"
     """Smart Odor Eliminator-Pro (undocumented)
 
@@ -592,6 +598,7 @@ class DPCode(StrEnum):
     https://developer.tuya.com/en/docs/iot/standarddescription?id=K9i5ql6waswzq
     """
 
+    ACTIVE_ENERGY_TOTAL = "active_energy_total"
     ADD_ELE = "add_ele"  # energy
     AIR_QUALITY = "air_quality"
     AIR_QUALITY_INDEX = "air_quality_index"
@@ -718,6 +725,7 @@ class DPCode(StrEnum):
     DOORCONTACT_STATE = "doorcontact_state"  # Status of door window sensor
     DOORCONTACT_STATE_2 = "doorcontact_state_2"
     DOORCONTACT_STATE_3 = "doorcontact_state_3"
+    DROP_STATE = "drop_state"
     DUSTER_CLOTH = "duster_cloth"
     EC_CURRENT = "ec_current"
     ECO2 = "eco2"
@@ -739,8 +747,10 @@ class DPCode(StrEnum):
     FAN_VERTICAL = "fan_vertical"  # Vertical swing flap angle
     FAR_DETECTION = "far_detection"
     FAULT = "fault"
+    FEED_BLOCK_STATUS = "feed_block_status"
     FEED_REPORT = "feed_report"
     FEED_STATE = "feed_state"
+    FEED_STUCK_STATUS = "feed_stuck_status"
     FEEDIN_POWER_LIMIT_ENABLE = "feedin_power_limit_enable"
     FEELLIKE_TEMP = "feellike_temp"
     FILTER = "filter"
@@ -749,12 +759,35 @@ class DPCode(StrEnum):
     FILTER_RESET = "filter_reset"  # Filter (cartridge) reset
     FLOODLIGHT_LIGHTNESS = "floodlight_lightness"
     FLOODLIGHT_SWITCH = "floodlight_switch"
+    FLOW_RATE = "flow_rate"
+    FOOD_STORAGE_STATUS = "food_storage_status"
+    FORWARD_ENERGY_1 = "forward_energy_1"
+    FORWARD_ENERGY_2 = "forward_energy_2"
+    FORWARD_ENERGY_3 = "forward_energy_3"
+    FORWARD_ENERGY_4 = "forward_energy_4"
+    FORWARD_ENERGY_5 = "forward_energy_5"
+    FORWARD_ENERGY_6 = "forward_energy_6"
+    FORWARD_ENERGY_7 = "forward_energy_7"
+    FORWARD_ENERGY_8 = "forward_energy_8"
+    FORWARD_ENERGY_9 = "forward_energy_9"
+    FORWARD_ENERGY_10 = "forward_energy_10"
+    FORWARD_ENERGY_11 = "forward_energy_11"
+    FORWARD_ENERGY_12 = "forward_energy_12"
+    FORWARD_ENERGY_13 = "forward_energy_13"
+    FORWARD_ENERGY_14 = "forward_energy_14"
+    FORWARD_ENERGY_15 = "forward_energy_15"
+    FORWARD_ENERGY_16 = "forward_energy_16"
+    FORWARD_ENERGY_17 = "forward_energy_17"
+    FORWARD_ENERGY_18 = "forward_energy_18"
+    FORWARD_ENERGY_19 = "forward_energy_19"
+    FORWARD_ENERGY_20 = "forward_energy_20"
     FORWARD_ENERGY_TOTAL = "forward_energy_total"
     FROST = "frost"  # Frost protection
     GAS_SENSOR_STATE = "gas_sensor_state"
     GAS_SENSOR_STATUS = "gas_sensor_status"
     GAS_SENSOR_VALUE = "gas_sensor_value"
     HEAT_INDEX = "heat_index"
+    HEIGHT = "height"
     HUMIDIFIER = "humidifier"  # Humidification
     HUMIDITY = "humidity"  # Humidity
     HUMIDITY_CURRENT = "humidity_current"  # Current humidity
@@ -765,6 +798,7 @@ class DPCode(StrEnum):
     HUMIDITY_OUTDOOR_3 = "humidity_outdoor_3"  # Outdoor humidity
     HUMIDITY_SET = "humidity_set"  # Humidity setting
     HUMIDITY_VALUE = "humidity_value"  # Humidity
+    INLET_TEMP = "inlet_temp"  # Inlet temperature
     INSTALLATION_HEIGHT = "installation_height"
     INVERTER_OUTPUT_POWER = "inverter_output_power"
     IPC_AUTO_SIREN = "ipc_auto_siren"
@@ -772,6 +806,7 @@ class DPCode(StrEnum):
     IPC_CONTRAST = "ipc_contrast"
     IPC_SHARP = "ipc_sharp"
     IPC_WORK_MODE = "ipc_work_mode"
+    LEAKAGE_CURRENT = "leakage_current"
     LED_TYPE_1 = "led_type_1"
     LED_TYPE_2 = "led_type_2"
     LED_TYPE_3 = "led_type_3"
@@ -795,6 +830,7 @@ class DPCode(StrEnum):
     MAX_SET = "max_set"
     MINI_SET = "mini_set"
     MODE = "mode"  # Working mode / Mode
+    MODE_ECO = "mode_eco"  # Eco mode
     MOODLIGHTING = "moodlighting"  # Mood light
     MOTION_AREA_SWITCH = "motion_area_switch"  # Activity area
     MOTION_RECORD = "motion_record"
@@ -806,6 +842,7 @@ class DPCode(StrEnum):
     NEAR_DETECTION = "near_detection"
     OPPOSITE = "opposite"
     ORP_CURRENT = "orp_current"
+    OUTLET_TEMP = "outlet_temp"  # Outlet temperature
     OUTPUT_POWER_LIMIT = "output_power_limit"
     OXYGEN = "oxygen"  # Oxygen bar
     PAUSE = "pause"
@@ -818,6 +855,26 @@ class DPCode(StrEnum):
     PHASE_A = "phase_a"
     PHASE_B = "phase_b"
     PHASE_C = "phase_c"
+    PHASE_1 = "phase_1"
+    PHASE_2 = "phase_2"
+    PHASE_3 = "phase_3"
+    PHASE_4 = "phase_4"
+    PHASE_5 = "phase_5"
+    PHASE_6 = "phase_6"
+    PHASE_7 = "phase_7"
+    PHASE_8 = "phase_8"
+    PHASE_9 = "phase_9"
+    PHASE_10 = "phase_10"
+    PHASE_11 = "phase_11"
+    PHASE_12 = "phase_12"
+    PHASE_13 = "phase_13"
+    PHASE_14 = "phase_14"
+    PHASE_15 = "phase_15"
+    PHASE_16 = "phase_16"
+    PHASE_17 = "phase_17"
+    PHASE_18 = "phase_18"
+    PHASE_19 = "phase_19"
+    PHASE_20 = "phase_20"
     PHASE_S1 = "phase_s1"
     PHASE_S2 = "phase_s2"
     PHASE_S3 = "phase_s3"
@@ -848,6 +905,8 @@ class DPCode(StrEnum):
     POSITION = "position"
     POWDER_SET = "powder_set"  # Powder
     POWER = "power"
+    POWER_APPARENT = "power_apparent"
+    POWER_FACTOR = "power_factor"
     POWER_GO = "power_go"
     POWER_TOTAL = "power_total"
     PREHEAT = "preheat"
@@ -865,6 +924,9 @@ class DPCode(StrEnum):
     PV_POWER_TOTAL = "pv_power_total"
     RAIN_24H = "rain_24h"  # Total daily rainfall in mm
     RAIN_RATE = "rain_rate"  # Rain intensity in mm/h
+    REACTIVE_POWER = "reactive_power"
+    REACTIVE_POWER1 = "reactive_power1"
+    REACTIVE_POWER2 = "reactive_power2"
     RECORD_MODE = "record_mode"
     RECORD_SWITCH = "record_switch"  # Recording switch
     RELAY_STATUS = "relay_status"
@@ -874,6 +936,28 @@ class DPCode(StrEnum):
     RESET_FILTER = "reset_filter"
     RESET_MAP = "reset_map"
     RESET_ROLL_BRUSH = "reset_roll_brush"
+    REVERSE_ENERGY1 = "reverse_energy1"
+    REVERSE_ENERGY2 = "reverse_energy2"
+    REVERSE_ENERGY_1 = "reverse_energy_1"
+    REVERSE_ENERGY_2 = "reverse_energy_2"
+    REVERSE_ENERGY_3 = "reverse_energy_3"
+    REVERSE_ENERGY_4 = "reverse_energy_4"
+    REVERSE_ENERGY_5 = "reverse_energy_5"
+    REVERSE_ENERGY_6 = "reverse_energy_6"
+    REVERSE_ENERGY_7 = "reverse_energy_7"
+    REVERSE_ENERGY_8 = "reverse_energy_8"
+    REVERSE_ENERGY_9 = "reverse_energy_9"
+    REVERSE_ENERGY_10 = "reverse_energy_10"
+    REVERSE_ENERGY_11 = "reverse_energy_11"
+    REVERSE_ENERGY_12 = "reverse_energy_12"
+    REVERSE_ENERGY_13 = "reverse_energy_13"
+    REVERSE_ENERGY_14 = "reverse_energy_14"
+    REVERSE_ENERGY_15 = "reverse_energy_15"
+    REVERSE_ENERGY_16 = "reverse_energy_16"
+    REVERSE_ENERGY_17 = "reverse_energy_17"
+    REVERSE_ENERGY_18 = "reverse_energy_18"
+    REVERSE_ENERGY_19 = "reverse_energy_19"
+    REVERSE_ENERGY_20 = "reverse_energy_20"
     REVERSE_ENERGY_TOTAL = "reverse_energy_total"
     ROLL_BRUSH = "roll_brush"
     SEEK = "seek"
@@ -893,6 +977,7 @@ class DPCode(StrEnum):
     SOS = "sos"  # Emergency State
     SOS_STATE = "sos_state"  # Emergency mode
     SPEED = "speed"  # Speed level
+    SPEED_CURRENT = "speed_current"
     SPEED_SET = "speed_set"
     SPRAY_MODE = "spray_mode"  # Spraying mode
     START = "start"  # Start
@@ -1171,6 +1256,11 @@ UNITS = (
         unit=UnitOfPower.KILO_WATT,
         aliases={"kilowatt"},
         device_classes={SensorDeviceClass.POWER},
+    ),
+    UnitOfMeasurement(
+        unit=UnitOfReactivePower.KILO_VOLT_AMPERE_REACTIVE,
+        aliases={"kVar"},
+        device_classes={SensorDeviceClass.REACTIVE_POWER},
     ),
     UnitOfMeasurement(
         unit=UnitOfPressure.BAR,

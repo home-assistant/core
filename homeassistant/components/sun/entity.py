@@ -14,7 +14,7 @@ from homeassistant.const import (
     SUN_EVENT_SUNSET,
 )
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
-from homeassistant.helpers import event
+from homeassistant.helpers import entity_registry as er, event
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.sun import (
@@ -24,6 +24,7 @@ from homeassistant.helpers.sun import (
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    DOMAIN,
     ELEVATION_ASTRONOMICAL,
     ELEVATION_CIVIL,
     ELEVATION_HORIZON,
@@ -32,23 +33,12 @@ from .const import (
     SIGNAL_POSITION_CHANGED,
     STATE_ABOVE_HORIZON,
     STATE_BELOW_HORIZON,
+    SunEntityStateAttribute,
 )
 
 type SunConfigEntry = ConfigEntry[Sun]
 
 _LOGGER = logging.getLogger(__name__)
-
-ENTITY_ID = "sun.sun"
-
-STATE_ATTR_AZIMUTH = "azimuth"
-STATE_ATTR_ELEVATION = "elevation"
-STATE_ATTR_RISING = "rising"
-STATE_ATTR_NEXT_DAWN = "next_dawn"
-STATE_ATTR_NEXT_DUSK = "next_dusk"
-STATE_ATTR_NEXT_MIDNIGHT = "next_midnight"
-STATE_ATTR_NEXT_NOON = "next_noon"
-STATE_ATTR_NEXT_RISING = "next_rising"
-STATE_ATTR_NEXT_SETTING = "next_setting"
 
 # The algorithm used here is somewhat complicated. It aims to cut down
 # the number of sensor updates over the day. It's documented best in
@@ -87,25 +77,33 @@ _PHASE_UPDATES = {
 }
 
 
+@callback
+def async_get_sun_entity_id(hass: HomeAssistant) -> str | None:
+    """Return the entity ID of the sun entity, if registered."""
+    if not (entries := hass.config_entries.async_entries(DOMAIN)):
+        return None
+    return er.async_get(hass).async_get_entity_id(DOMAIN, DOMAIN, entries[0].entry_id)
+
+
 class Sun(Entity):
     """Representation of the Sun."""
 
     _unrecorded_attributes = frozenset(
         {
-            STATE_ATTR_AZIMUTH,
-            STATE_ATTR_ELEVATION,
-            STATE_ATTR_RISING,
-            STATE_ATTR_NEXT_DAWN,
-            STATE_ATTR_NEXT_DUSK,
-            STATE_ATTR_NEXT_MIDNIGHT,
-            STATE_ATTR_NEXT_NOON,
-            STATE_ATTR_NEXT_RISING,
-            STATE_ATTR_NEXT_SETTING,
+            SunEntityStateAttribute.AZIMUTH,
+            SunEntityStateAttribute.ELEVATION,
+            SunEntityStateAttribute.RISING,
+            SunEntityStateAttribute.NEXT_DAWN,
+            SunEntityStateAttribute.NEXT_DUSK,
+            SunEntityStateAttribute.NEXT_MIDNIGHT,
+            SunEntityStateAttribute.NEXT_NOON,
+            SunEntityStateAttribute.NEXT_RISING,
+            SunEntityStateAttribute.NEXT_SETTING,
         }
     )
 
-    _attr_name = "Sun"
-    entity_id = ENTITY_ID
+    _attr_has_entity_name = True
+    _attr_translation_key = DOMAIN
 
     observer: Observer
     next_rising: datetime
@@ -119,9 +117,10 @@ class Sun(Entity):
     rising: bool
     _next_change: datetime
 
-    def __init__(self, hass: HomeAssistant) -> None:
+    def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
         """Initialize the sun."""
         self.hass = hass
+        self._attr_unique_id = entry_id
         self.phase: str | None = None
 
         self._config_listener: CALLBACK_TYPE | None = None
@@ -172,15 +171,15 @@ class Sun(Entity):
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the state attributes of the sun."""
         return {
-            STATE_ATTR_NEXT_DAWN: self.next_dawn.isoformat(),
-            STATE_ATTR_NEXT_DUSK: self.next_dusk.isoformat(),
-            STATE_ATTR_NEXT_MIDNIGHT: self.next_midnight.isoformat(),
-            STATE_ATTR_NEXT_NOON: self.next_noon.isoformat(),
-            STATE_ATTR_NEXT_RISING: self.next_rising.isoformat(),
-            STATE_ATTR_NEXT_SETTING: self.next_setting.isoformat(),
-            STATE_ATTR_ELEVATION: self.solar_elevation,
-            STATE_ATTR_AZIMUTH: self.solar_azimuth,
-            STATE_ATTR_RISING: self.rising,
+            SunEntityStateAttribute.NEXT_DAWN: self.next_dawn.isoformat(),
+            SunEntityStateAttribute.NEXT_DUSK: self.next_dusk.isoformat(),
+            SunEntityStateAttribute.NEXT_MIDNIGHT: self.next_midnight.isoformat(),
+            SunEntityStateAttribute.NEXT_NOON: self.next_noon.isoformat(),
+            SunEntityStateAttribute.NEXT_RISING: self.next_rising.isoformat(),
+            SunEntityStateAttribute.NEXT_SETTING: self.next_setting.isoformat(),
+            SunEntityStateAttribute.ELEVATION: self.solar_elevation,
+            SunEntityStateAttribute.AZIMUTH: self.solar_azimuth,
+            SunEntityStateAttribute.RISING: self.rising,
         }
 
     def _check_event(

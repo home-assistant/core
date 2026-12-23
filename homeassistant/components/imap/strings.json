@@ -156,12 +156,12 @@
       "description": "Fetches an email message from the server.",
       "fields": {
         "entry": {
-          "description": "The IMAP config entry.",
-          "name": "Entry"
+          "description": "[%key:component::imap::services::seen::fields::entry::description%]",
+          "name": "[%key:component::imap::services::seen::fields::entry::name%]"
         },
         "uid": {
-          "description": "The email identifier (UID).",
-          "name": "UID"
+          "description": "[%key:component::imap::services::seen::fields::uid::description%]",
+          "name": "[%key:component::imap::services::seen::fields::uid::name%]"
         }
       },
       "name": "Fetch message"
@@ -170,16 +170,16 @@
       "description": "Fetches a message part or attachment from an email message.",
       "fields": {
         "entry": {
-          "description": "[%key:component::imap::services::fetch::fields::entry::description%]",
-          "name": "[%key:component::imap::services::fetch::fields::entry::name%]"
+          "description": "[%key:component::imap::services::seen::fields::entry::description%]",
+          "name": "[%key:component::imap::services::seen::fields::entry::name%]"
         },
         "part": {
           "description": "The message part index.",
           "name": "Part"
         },
         "uid": {
-          "description": "[%key:component::imap::services::fetch::fields::uid::description%]",
-          "name": "[%key:component::imap::services::fetch::fields::uid::name%]"
+          "description": "[%key:component::imap::services::seen::fields::uid::description%]",
+          "name": "[%key:component::imap::services::seen::fields::uid::name%]"
         }
       },
       "name": "Fetch message part"

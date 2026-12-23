@@ -12,13 +12,12 @@ from requests import RequestException
 from homeassistant.components.climate import PRESET_AWAY, PRESET_HOME
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_FALLBACK,
-    CONF_REFRESH_TOKEN,
     CONST_OVERLAY_TADO_DEFAULT,
     DOMAIN,
     INSIDE_TEMPERATURE_MEASUREMENT,
@@ -59,7 +58,6 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=SCAN_INTERVAL,
         )
         self._tado = tado
-        self._refresh_token = config_entry.data[CONF_REFRESH_TOKEN]
         self._fallback = config_entry.options.get(
             CONF_FALLBACK, CONST_OVERLAY_TADO_DEFAULT
         )
@@ -115,6 +113,16 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise UpdateFailed(f"Error during Tado setup: {err}") from err
 
         tado_home = tado_home_call["homes"][0]
+        # /me usually has no generation, but Tado X homes return rooms
+        # (roomId) instead of zones.
+        if tado_home.get("generation", "").lower() == "line_x" or any(
+            "roomId" in zone for zone in self.zones
+        ):
+            raise ConfigEntryError(
+                translation_domain=DOMAIN,
+                translation_key="tado_x_unsupported",
+                translation_placeholders={"home": tado_home["name"]},
+            )
         self.home_id = tado_home["id"]
         self.home_name = tado_home["name"]
 
@@ -132,18 +140,6 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.data["weather"] = home["weather"]
         self.data["geofence"] = home["geofence"]
         self.data["rate_limit"] = self.get_rate_limit()
-
-        refresh_token = await self.hass.async_add_executor_job(
-            self._tado.get_refresh_token
-        )
-
-        if refresh_token != self._refresh_token:
-            _LOGGER.debug("New refresh token obtained from Tado: %s", refresh_token)
-            self._refresh_token = refresh_token
-            self.hass.config_entries.async_update_entry(
-                self.config_entry,
-                data={**self.config_entry.data, CONF_REFRESH_TOKEN: refresh_token},
-            )
 
         # Calculate the most recent update interval
         self._calculate_update_interval()

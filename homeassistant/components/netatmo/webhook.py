@@ -15,22 +15,20 @@ from homeassistant.components.webhook import (
     async_register as webhook_register,
     async_unregister as webhook_unregister,
 )
-from homeassistant.const import (
-    ATTR_DEVICE_ID,
-    ATTR_ID,
-    ATTR_NAME,
-    ATTR_PERSONS,
-    CONF_WEBHOOK_ID,
-)
+from homeassistant.const import CONF_WEBHOOK_ID
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later
 
 from .const import (
+    ATTR_DEVICE_ID,
     ATTR_EVENT_TYPE,
     ATTR_FACE_URL,
     ATTR_HOME_ID,
+    ATTR_ID,
     ATTR_IS_KNOWN,
+    ATTR_NAME,
+    ATTR_PERSONS,
     CONF_CLOUDHOOK_URL,
     DEFAULT_PERSON,
     DOMAIN,
@@ -153,13 +151,18 @@ async def async_cloudhook_generate_url(
 async def async_unregister_webhook(
     hass: HomeAssistant, entry: NetatmoConfigEntry
 ) -> None:
-    """Unregister the webhook from the Netatmo backend."""
+    """Unregister the webhook from the Netatmo backend.
+
+    Dropped at most once per teardown, and never gated on whether this load was
+    the one that registered: what Netatmo holds outlives a restart.
+    """
     if CONF_WEBHOOK_ID not in entry.data:
         return
 
-    if not entry.runtime_data.webhook_registered:
+    if entry.runtime_data.webhook_dropped:
         return
 
+    entry.runtime_data.webhook_dropped = True
     entry.runtime_data.webhook_registered = False
 
     _LOGGER.debug("Unregister Netatmo webhook (%s)", entry.data[CONF_WEBHOOK_ID])
@@ -219,6 +222,7 @@ async def async_register_webhook(
         async_handle_webhook,
     )
     entry.runtime_data.webhook_registered = True
+    entry.runtime_data.webhook_dropped = False
 
     try:
         await entry.runtime_data.auth.async_addwebhook(webhook_url)

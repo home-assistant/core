@@ -1,16 +1,16 @@
 """Tests for the Nanoleaf event platform."""
 
+import logging
 from unittest.mock import AsyncMock
 
 from aionanoleaf2 import TouchEvent
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.const import STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 
 from . import setup_integration
-
-from tests.common import MockConfigEntry
 
 
 @pytest.mark.parametrize(
@@ -67,8 +67,15 @@ async def test_unknown_touch_event(
     assert previous_state.state != STATE_UNKNOWN
     assert previous_state.attributes["event_type"] == "swipe_up"
 
+    caplog.set_level(logging.DEBUG, logger="homeassistant.components.nanoleaf")
     await touch_callback(TouchEvent({"gesture": 6, "panelId": 7}))
     await hass.async_block_till_done()
 
     assert hass.states.get("event.nanoleaf_touch_gesture") == previous_state
-    assert "Received unknown touch gesture ID 6" in caplog.text
+    records = [
+        record
+        for record in caplog.records
+        if record.getMessage() == "Received unknown touch gesture ID 6"
+    ]
+    assert len(records) == 1
+    assert records[0].levelno == logging.DEBUG

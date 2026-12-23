@@ -1,17 +1,92 @@
 """Tests for Victron GX MQTT sensors."""
 
+from pathlib import Path
+from unittest.mock import patch
+
 import pytest
-from victron_mqtt import Hub as VictronVenusHub
-from victron_mqtt.testing import finalize_injection, inject_message
+from pytest_homeassistant.common import MockConfigEntry
+from victron_mqtt import Hub as VictronVenusHub, ValueType
+from victron_mqtt.testing import create_mocked_hub, finalize_injection, inject_message
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 from homeassistant.components.victron_gx.const import DOMAIN
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .const import MOCK_INSTALLATION_ID
 
-from tests.common import MockConfigEntry
+
+async def test_battery_charge_energy_survives_reload(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    tmp_path: Path,
+) -> None:
+    """The battery charge energy sensor resumes from the checkpoint after reload."""
+    mock_config_entry.add_to_hass(hass)
+    entity_id = "sensor.victron_venus_dc_battery_charge_energy"
+    power_topic = f"N/{MOCK_INSTALLATION_ID}/system/0/Dc/Battery/Power"
+
+    async def setup_with_battery_power() -> VictronVenusHub:
+        hub = await create_mocked_hub(checkpoint_path=str(tmp_path / "energy.json"))
+        with patch(
+            "homeassistant.components.victron_gx.hub.VictronVenusHub", return_value=hub
+        ):
+            assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await inject_message(hub, power_topic, '{"value": 3600}')
+        await finalize_injection(hub, disconnect=False)
+        await hass.async_block_till_done()
+        return hub
+
+    with patch("victron_mqtt.formula_common.time") as clock:
+        clock.monotonic.return_value = 0
+        hub = await setup_with_battery_power()
+        assert hass.states.is_state(entity_id, "0.0")
+
+        clock.monotonic.return_value = 10
+        await inject_message(hub, power_topic, '{"value": 1800}')
+        await hass.async_block_till_done()
+        assert hass.states.is_state(entity_id, "0.01")
+
+        assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+        clock.monotonic.return_value += 3600
+        hub = await setup_with_battery_power()
+        assert hass.states.is_state(entity_id, "0.01")
+
+        clock.monotonic.return_value += 10
+        await inject_message(hub, power_topic, '{"value": 0}')
+        await hass.async_block_till_done()
+        assert hass.states.is_state(entity_id, "0.02")
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_json_metric_does_not_create_entity(
+    hass: HomeAssistant,
+    init_integration: tuple[VictronVenusHub, MockConfigEntry],
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test JSON metrics are discovered without creating entities or devices."""
+    victron_hub, mock_config_entry = init_integration
+
+    await inject_message(
+        victron_hub,
+        f"N/{MOCK_INSTALLATION_ID}/platform/0/Network/Services",
+        '{"value": {"ethernet": {}, "wifi": {}}}',
+    )
+    await finalize_injection(victron_hub)
+    await hass.async_block_till_done()
+
+    metric = victron_hub.devices["system_0"].get_metric("platform_network_services")
+    assert metric is not None
+    assert metric.value_type is ValueType.JSON
+    assert not er.async_entries_for_config_entry(
+        entity_registry, mock_config_entry.entry_id
+    )
+    assert not dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert not hass.states.async_all(Platform.SENSOR)
 
 
 async def test_victron_battery_sensor(
@@ -235,6 +310,6 @@ async def test_native_unit_of_measurement_special_unit(
     await finalize_injection(victron_hub)
     await hass.async_block_till_done()
 
-    state = hass.states.get("sensor.battery_charge")
+    state = hass.states.get("sensor.battery_state_of_charge")
     assert state is not None
     assert state.attributes["unit_of_measurement"] == "%"

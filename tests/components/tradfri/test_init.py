@@ -3,6 +3,7 @@
 import json
 from unittest.mock import MagicMock
 
+from pytest_homeassistant.common import MockConfigEntry, async_load_json_object_fixture
 from pytradfri.const import ATTR_GATEWAY_ID
 from pytradfri.gateway import Gateway
 
@@ -10,12 +11,9 @@ from homeassistant.components import tradfri
 from homeassistant.components.tradfri.const import DOMAIN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
-from homeassistant.setup import async_setup_component
 
 from . import GATEWAY_ID, GATEWAY_ID1, GATEWAY_ID2
 from .common import CommandStore
-
-from tests.common import MockConfigEntry, async_load_json_object_fixture
 
 
 async def test_entry_setup_unload(
@@ -172,8 +170,9 @@ async def test_migrate_config_entry_and_identifiers(
         name="device",
     )
 
-    # Set up all tradfri config entries.
-    await async_setup_component(hass, DOMAIN, {})
+    # Setting up one entry sets up the integration, which sets up all tradfri
+    # config entries.
+    assert await hass.config_entries.async_setup(config_entry1.entry_id)
     await hass.async_block_till_done()
 
     # Bulb 1 kept the same device entry, its identifier migrated to the unique

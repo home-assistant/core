@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed, snapshot_platform
 from renault_api.exceptions import NotAuthenticatedException
 from renault_api.kamereon.exceptions import (
     AccessDeniedException,
@@ -15,13 +16,11 @@ from renault_api.kamereon.exceptions import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry
-from homeassistant.const import ATTR_ASSUMED_STATE, STATE_UNAVAILABLE, Platform
+from homeassistant.const import STATE_UNAVAILABLE, EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from .conftest import _get_fixtures, patch_get_vehicle_data
-
-from tests.common import async_fire_time_changed, snapshot_platform
 
 pytestmark = pytest.mark.usefixtures("patch_renault_account", "patch_get_vehicles")
 
@@ -159,7 +158,9 @@ async def test_sensor_throttling_after_init(
     # Initial state
     entity_id = "sensor.reg_zoe_40_battery"
     assert hass.states.get(entity_id).state == "60"
-    assert not hass.states.get(entity_id).attributes.get(ATTR_ASSUMED_STATE)
+    assert not hass.states.get(entity_id).attributes.get(
+        EntityStateAttribute.ASSUMED_STATE
+    )
     assert "Renault API throttled: scan skipped" not in caplog.text
 
     # Test QuotaLimitException state
@@ -173,7 +174,7 @@ async def test_sensor_throttling_after_init(
     await hass.async_block_till_done()
 
     assert hass.states.get(entity_id).state == "60"
-    assert hass.states.get(entity_id).attributes.get(ATTR_ASSUMED_STATE)
+    assert hass.states.get(entity_id).attributes.get(EntityStateAttribute.ASSUMED_STATE)
     assert "Renault API throttled" in caplog.text
     assert "Renault hub currently throttled: scan skipped" in caplog.text
 
@@ -187,7 +188,9 @@ async def test_sensor_throttling_after_init(
     await hass.async_block_till_done()
 
     assert hass.states.get(entity_id).state == "55"
-    assert not hass.states.get(entity_id).attributes.get(ATTR_ASSUMED_STATE)
+    assert not hass.states.get(entity_id).attributes.get(
+        EntityStateAttribute.ASSUMED_STATE
+    )
     assert "Renault API throttled" not in caplog.text
     assert "Renault hub currently throttled: scan skipped" not in caplog.text
 
@@ -226,16 +229,17 @@ async def test_sensor_authentication_expired(
     assert flows[0]["context"]["entry_id"] == config_entry.entry_id
 
 
-# scan interval in seconds = (3600 * num_calls) / MAX_CALLS_PER_HOURS
-# MAX_CALLS_PER_HOURS being a constant, for now 60 calls per hour
+# scan interval in seconds = (3600 * num_calls) / (MAX_CALLS_PER_HOURS - 1)
+# MAX_CALLS_PER_HOURS being a constant, for now 60 calls per hour, with one
+# call per hour kept for the vehicle list
 # num_calls = num_coordinator_car_0 + num_coordinator_car_1 + ...
 # + num_coordinator_car_n
 @pytest.mark.parametrize(
     ("vehicle_type", "vehicle_count", "scan_interval"),
     [
-        ("zoe_50", 1, 420),  # 7 coordinators => 7 minutes interval
-        ("captur_fuel", 1, 180),  # 3 coordinators => 3 minutes interval
-        ("multi", 2, 540),  # 9 coordinators => 9 minutes interval
+        ("zoe_50", 1, 427),  # 7 coordinators => 7 minutes 7 seconds interval
+        ("captur_fuel", 1, 183),  # 3 coordinators => 3 minutes 3 seconds interval
+        ("multi", 2, 549),  # 9 coordinators => 9 minutes 9 seconds interval
     ],
     indirect=["vehicle_type"],
 )
@@ -266,16 +270,17 @@ async def test_dynamic_scan_interval(
     assert fixtures_with_data["cockpit"].call_count == vehicle_count * 2
 
 
-# scan interval in seconds = (3600 * num_calls) / MAX_CALLS_PER_HOURS
-# MAX_CALLS_PER_HOURS being a constant, for now 60 calls per hour
+# scan interval in seconds = (3600 * num_calls) / (MAX_CALLS_PER_HOURS - 1)
+# MAX_CALLS_PER_HOURS being a constant, for now 60 calls per hour, with one
+# call per hour kept for the vehicle list
 # num_calls = num_coordinator_car_0 + num_coordinator_car_1 + ...
 # + num_coordinator_car_n
 @pytest.mark.parametrize(
     ("vehicle_type", "vehicle_count", "scan_interval"),
     [
-        ("zoe_50", 1, 360),  # (7-1) coordinators => 6 minutes interval
-        ("captur_fuel", 1, 180),  # (4-1) coordinators => 3 minutes interval
-        ("multi", 2, 480),  # (10-2) coordinators => 8 minutes interval
+        ("zoe_50", 1, 366),  # (7-1) coordinators => 6 minutes 6 seconds interval
+        ("captur_fuel", 1, 183),  # (4-1) coordinators => 3 minutes 3 seconds interval
+        ("multi", 2, 488),  # (10-2) coordinators => 8 minutes 8 seconds interval
     ],
     indirect=["vehicle_type"],
 )

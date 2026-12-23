@@ -20,7 +20,6 @@ class SonarrEntity(CoordinatorEntity[SonarrDataUpdateCoordinator[SonarrDataT]]):
     ) -> None:
         """Initialize the Sonarr entity."""
         super().__init__(coordinator)
-        self.coordinator = coordinator
         self.entity_description = description
         self._attr_unique_id = f"{coordinator.config_entry.entry_id}_{description.key}"
         self._attr_device_info = DeviceInfo(

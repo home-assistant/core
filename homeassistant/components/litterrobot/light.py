@@ -6,11 +6,10 @@ from pylitterbot import LitterRobot5
 from pylitterbot.robot.litterrobot4 import NightLightMode
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_RGB_COLOR,
     ColorMode,
     LightEntity,
     LightEntityDescription,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -38,10 +37,11 @@ async def async_setup_entry(
     def _check_robots() -> None:
         all_robots = [
             robot
-            for robot in coordinator.account.robots
+            for robot in coordinator.litter_robots()
             if isinstance(robot, LitterRobot5)
         ]
         current_robots = {robot.serial for robot in all_robots}
+        known_robots.intersection_update(current_robots)
         new_robots = current_robots - known_robots
         if new_robots:
             known_robots.update(new_robots)
@@ -88,11 +88,11 @@ class LitterRobotNightLight(LitterRobotEntity[LitterRobot5], LightEntity):
         brightness = self.robot.night_light_brightness
         color = self.robot.night_light_rgb_color or (255, 255, 255)
 
-        if ATTR_RGB_COLOR in kwargs:
-            color = kwargs[ATTR_RGB_COLOR]
+        if LightServiceArgument.RGB_COLOR in kwargs:
+            color = kwargs[LightServiceArgument.RGB_COLOR]
 
-        if ATTR_BRIGHTNESS in kwargs:
-            brightness = round(kwargs[ATTR_BRIGHTNESS] * 100 / 255)
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            brightness = round(kwargs[LightServiceArgument.BRIGHTNESS] * 100 / 255)
         # Preserve the auto mode when the light is already on; otherwise switch on.
         if mode is None or mode is NightLightMode.OFF:
             mode = NightLightMode.ON

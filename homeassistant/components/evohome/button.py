@@ -7,42 +7,36 @@ import evohomeasync2 as evo
 from homeassistant.components.button import ButtonEntity
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import EVOHOME_DATA
-from .coordinator import EvoDataUpdateCoordinator
+from .coordinator import EvoConfigEntry, EvoLocationCoordinator
 from .entity import is_valid_zone, unique_zone_id
 
 
-async def async_setup_platform(
+async def async_setup_entry(
     hass: HomeAssistant,
-    _: ConfigType,
-    async_add_entities: AddEntitiesCallback,
-    discovery_info: DiscoveryInfoType | None = None,
+    entry: EvoConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the button platform for Evohome."""
 
-    if discovery_info is None:
-        return
+    entities: list[EvoResetButtonBase] = []
 
-    coordinator = hass.data[EVOHOME_DATA].coordinator
-    tcs = hass.data[EVOHOME_DATA].tcs
+    for coordinator in entry.runtime_data.locations:
+        tcs = coordinator.tcs
 
-    entities: list[EvoResetButtonBase] = [EvoSystemResetButton(coordinator, tcs)]
-
-    entities.extend(
-        EvoZoneResetButton(coordinator, z) for z in tcs.zones if is_valid_zone(z)
-    )
-
-    if tcs.hotwater:
-        entities.append(EvoDhwResetButton(coordinator, tcs.hotwater))
+        entities.append(EvoSystemResetButton(coordinator, tcs))
+        entities.extend(
+            EvoZoneResetButton(coordinator, z) for z in tcs.zones if is_valid_zone(z)
+        )
+        if tcs.hotwater:
+            entities.append(EvoDhwResetButton(coordinator, tcs.hotwater))
 
     async_add_entities(entities)
 
 
-class EvoResetButtonBase(CoordinatorEntity[EvoDataUpdateCoordinator], ButtonEntity):
+class EvoResetButtonBase(CoordinatorEntity[EvoLocationCoordinator], ButtonEntity):
     """Base for Evohome's Button entities."""
 
     # for _attr_device_class, ButtonDeviceClass.RESET is not available
@@ -52,7 +46,7 @@ class EvoResetButtonBase(CoordinatorEntity[EvoDataUpdateCoordinator], ButtonEnti
 
     def __init__(
         self,
-        coordinator: EvoDataUpdateCoordinator,
+        coordinator: EvoLocationCoordinator,
         evo_device: evo.ControlSystem | evo.HotWater | evo.Zone,
     ) -> None:
         """Initialize an Evohome reset button entity."""
@@ -71,6 +65,7 @@ class EvoResetButtonBase(CoordinatorEntity[EvoDataUpdateCoordinator], ButtonEnti
 class EvoSystemResetButton(EvoResetButtonBase):
     """Button entity for system reset."""
 
+    _attr_translation_key = "reset_system_mode"
     _evo_device: evo.ControlSystem
 
     @property
@@ -83,6 +78,7 @@ class EvoSystemResetButton(EvoResetButtonBase):
 class EvoDhwResetButton(EvoResetButtonBase):
     """Button entity for DHW override reset."""
 
+    _attr_translation_key = "clear_dhw_override"
     _evo_device: evo.HotWater
 
     @property
@@ -95,11 +91,12 @@ class EvoDhwResetButton(EvoResetButtonBase):
 class EvoZoneResetButton(EvoResetButtonBase):
     """Button entity for zone override reset."""
 
+    _attr_translation_key = "clear_zone_override"
     _evo_device: evo.Zone
 
     def __init__(
         self,
-        coordinator: EvoDataUpdateCoordinator,
+        coordinator: EvoLocationCoordinator,
         evo_device: evo.Zone,
     ) -> None:
         """Initialize the zone reset button."""

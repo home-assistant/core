@@ -15,10 +15,11 @@ from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityDescription,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -111,6 +112,7 @@ ATW_OPERATION_TO_HVAC_ACTION: dict[ATWOperationMode, HVACAction] = {
     ATWOperationMode.HEAT_ZONES: HVACAction.HEATING,
     ATWOperationMode.HEATING: HVACAction.HEATING,
     ATWOperationMode.FREEZE_STAT: HVACAction.HEATING,
+    ATWOperationMode.LEGIONELLA_PREVENTION: HVACAction.IDLE,
     ATWOperationMode.COOL: HVACAction.COOLING,
     ATWOperationMode.COOLING: HVACAction.COOLING,
 }
@@ -195,7 +197,9 @@ class ATAClimateEntity(MelCloudHomeATAUnitEntity, ClimateEntity):
                 HVACMode.FAN_ONLY,
             ]
 
-        modes = [HVACMode.OFF, HVACMode.HEAT]
+        modes = [HVACMode.OFF]
+        if self.unit.capabilities.has_heat_operation_mode is not False:
+            modes.append(HVACMode.HEAT)
         if self.unit.capabilities.has_cool_operation_mode is not False:
             modes.append(HVACMode.COOL)
         if self.unit.capabilities.has_auto_operation_mode is not False:
@@ -218,6 +222,8 @@ class ATAClimateEntity(MelCloudHomeATAUnitEntity, ClimateEntity):
             else len(ATA_FAN_SPEED_TO_HA) - 1
         )
         all_speeds = list(ATA_FAN_SPEED_TO_HA.values())
+        if capabilities is not None and capabilities.has_automatic_fan_speed is False:
+            return all_speeds[1 : number + 1]
         return [all_speeds[0], *all_speeds[1 : number + 1]]
 
     @property
@@ -235,17 +241,18 @@ class ATAClimateEntity(MelCloudHomeATAUnitEntity, ClimateEntity):
     @property
     @override
     def min_temp(self) -> float:
-        """Return the minimum temperature based on the current HVAC mode."""
+        """Return the minimum temperature based on the operation mode."""
         capabilities = self.unit.capabilities
         if capabilities is not None:
-            hvac_mode = self.hvac_mode
-            if hvac_mode in (HVACMode.COOL, HVACMode.DRY):
+            # The unit keeps its operation mode while off, so the range still applies
+            operation_mode = self.unit.operation_mode
+            if operation_mode in (ATAOperationMode.COOL, ATAOperationMode.DRY):
                 if capabilities.min_temp_cool is not None:
                     return capabilities.min_temp_cool
-            elif hvac_mode == HVACMode.AUTO:
+            elif operation_mode == ATAOperationMode.AUTOMATIC:
                 if capabilities.min_temp_auto is not None:
                     return capabilities.min_temp_auto
-            elif hvac_mode == HVACMode.HEAT:
+            elif operation_mode == ATAOperationMode.HEAT:
                 if capabilities.min_temp_heat is not None:
                     return capabilities.min_temp_heat
         return super().min_temp
@@ -253,17 +260,18 @@ class ATAClimateEntity(MelCloudHomeATAUnitEntity, ClimateEntity):
     @property
     @override
     def max_temp(self) -> float:
-        """Return the maximum temperature based on the current HVAC mode."""
+        """Return the maximum temperature based on the operation mode."""
         capabilities = self.unit.capabilities
         if capabilities is not None:
-            hvac_mode = self.hvac_mode
-            if hvac_mode in (HVACMode.COOL, HVACMode.DRY):
+            # The unit keeps its operation mode while off, so the range still applies
+            operation_mode = self.unit.operation_mode
+            if operation_mode in (ATAOperationMode.COOL, ATAOperationMode.DRY):
                 if capabilities.max_temp_cool is not None:
                     return capabilities.max_temp_cool
-            elif hvac_mode == HVACMode.AUTO:
+            elif operation_mode == ATAOperationMode.AUTOMATIC:
                 if capabilities.max_temp_auto is not None:
                     return capabilities.max_temp_auto
-            elif hvac_mode == HVACMode.HEAT:
+            elif operation_mode == ATAOperationMode.HEAT:
                 if capabilities.max_temp_heat is not None:
                     return capabilities.max_temp_heat
         return super().max_temp
@@ -322,7 +330,8 @@ class ATAClimateEntity(MelCloudHomeATAUnitEntity, ClimateEntity):
         await perform_action(
             self.coordinator,
             self.coordinator.client.control_ata_unit(
-                self._unit_id, set_temperature=kwargs[ATTR_TEMPERATURE]
+                self._unit_id,
+                set_temperature=kwargs[ClimateServiceArgument.TEMPERATURE],
             ),
         )
 
@@ -536,7 +545,7 @@ class ATWZoneClimateEntity(MelCloudHomeATWZoneEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the target temperature."""
-        temperature = kwargs[ATTR_TEMPERATURE]
+        temperature = kwargs[ClimateServiceArgument.TEMPERATURE]
         if self.zone_number == 1:
             await perform_action(
                 self.coordinator,

@@ -63,6 +63,9 @@ def zone_device() -> Generator[ZoneDevice]:
     device.support_humidity = False
     device.support_compressor_frequency = False
     device.support_demand_control = False
+    device.support_heat_exchanger_temperature = False
+    device.support_fan_speed = False
+    device.enable_monitor_data = AsyncMock(return_value=False)
     device.get_demand_control = MagicMock(return_value={})
     device.compressor_frequency = 0
     device.inside_temperature = 21.0

@@ -1,0 +1,80 @@
+[
+  {
+    "id": 102400584,
+    "tag": "homeowneruser:54321",
+    "type": "EngineStoppedNotice",
+    "message": "The engine on your generator \"mygenerator\" has stopped.",
+    "timestamp": "2026-11-30T14:28:04.8+00:00",
+    "deviceId": 12345,
+    "serialNumber": "1234567890",
+    "displayName": "mygenerator",
+    "ctaText": null,
+    "ctaLink": null,
+    "isEStopEvent": false
+  },
+  {
+    "id": 102400559,
+    "tag": "homeowneruser:54321",
+    "type": "ExerciseEndedNotice",
+    "message": "An exercise has ended on your generator \"other\".",
+    "timestamp": "2026-11-30T14:27:57.6+00:00",
+    "deviceId": 67890,
+    "serialNumber": "other",
+    "displayName": "other",
+    "ctaText": null,
+    "ctaLink": null,
+    "isEStopEvent": false
+  },
+  {
+    "id": 102371149,
+    "tag": "homeowneruser:54321",
+    "type": "EngineStartedNotice",
+    "message": "The engine on your generator \"mygenerator\" has started.",
+    "timestamp": "2026-11-30T14:07:56.7+00:00",
+    "deviceId": 12345,
+    "serialNumber": "1234567890",
+    "displayName": "mygenerator",
+    "ctaText": null,
+    "ctaLink": null,
+    "isEStopEvent": false
+  },
+  {
+    "id": 102371148,
+    "tag": "homeowneruser:54321",
+    "type": "ExerciseStartedNotice",
+    "message": "An exercise has started on your generator \"mygenerator\"",
+    "timestamp": "2026-11-30T14:07:56.6+00:00",
+    "deviceId": 12345,
+    "serialNumber": "1234567890",
+    "displayName": "mygenerator",
+    "ctaText": null,
+    "ctaLink": null,
+    "isEStopEvent": false
+  },
+  {
+    "id": 97313143,
+    "tag": "homeowneruser:54321",
+    "type": "OnlineNotice",
+    "message": "Your generator \"other\" is connected and online.",
+    "timestamp": "2026-11-10T07:46:52.6+00:00",
+    "deviceId": 67890,
+    "serialNumber": "other",
+    "displayName": "other",
+    "ctaText": null,
+    "ctaLink": null,
+    "isEStopEvent": false
+  },
+  {
+    "id": 97312767,
+    "tag": "homeowneruser:54321",
+    "type": "OfflineNotice",
+    "message": "Your generator \"1234567890\" has been offline for at least 30 minutes.",
+    "timestamp": "2026-11-10T07:36:18.4+00:00",
+    "deviceId": 12345,
+    "serialNumber": "1234567890",
+    "displayName": "mygenerator",
+    "ctaText": null,
+    "ctaLink": null,
+    "isEStopEvent": false
+  }
+]

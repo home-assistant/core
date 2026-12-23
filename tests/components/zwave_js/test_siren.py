@@ -1,15 +1,17 @@
 """Test the Z-Wave JS siren platform."""
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 from zwave_js_server.event import Event
 
 from homeassistant.components.siren import (
-    ATTR_AVAILABLE_TONES,
-    ATTR_TONE,
-    ATTR_VOLUME_LEVEL,
+    SirenEntityCapabilityAttribute,
+    SirenServiceArgument,
 )
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 SIREN_ENTITY = "siren.indoor_siren_6_play_tone_2"
 
@@ -71,6 +73,65 @@ def platforms() -> list[str]:
     return [Platform.SIREN]
 
 
+@pytest.mark.usefixtures("aeotec_zw164_siren")
+async def test_siren_entities(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    integration: MockConfigEntry,
+) -> None:
+    """Test one siren entity per Sound Switch CC tone ID value."""
+    await snapshot_platform(hass, entity_registry, snapshot, integration.entry_id)
+
+
+@pytest.mark.parametrize(
+    ("platforms", "entity_ids"),
+    [
+        pytest.param(
+            [Platform.SELECT],
+            [
+                "select.indoor_siren_6_default_tone",
+                "select.indoor_siren_6_default_tone_2",
+                "select.indoor_siren_6_default_tone_3",
+                "select.indoor_siren_6_default_tone_4",
+                "select.indoor_siren_6_default_tone_5",
+                "select.indoor_siren_6_default_tone_6",
+                "select.indoor_siren_6_default_tone_7",
+                "select.indoor_siren_6_default_tone_8",
+            ],
+            id="default_tone_select",
+        ),
+        pytest.param(
+            [Platform.NUMBER],
+            [
+                "number.indoor_siren_6_default_volume",
+                "number.indoor_siren_6_default_volume_2",
+                "number.indoor_siren_6_default_volume_3",
+                "number.indoor_siren_6_default_volume_4",
+                "number.indoor_siren_6_default_volume_5",
+                "number.indoor_siren_6_default_volume_6",
+                "number.indoor_siren_6_default_volume_7",
+                "number.indoor_siren_6_default_volume_8",
+            ],
+            id="default_volume_number",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("aeotec_zw164_siren", "integration")
+async def test_siren_default_tone_and_volume_entities(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    entity_ids: list[str],
+) -> None:
+    """Test the Sound Switch CC default tone selects and volume numbers are discovered."""
+    for entity_id in entity_ids:
+        assert entity_registry.async_get(entity_id) == snapshot(
+            name=f"{entity_id}-entry"
+        )
+        assert hass.states.get(entity_id) == snapshot(name=f"{entity_id}-state")
+
+
 async def test_siren(
     hass: HomeAssistant, client, aeotec_zw164_siren, integration
 ) -> None:
@@ -80,7 +141,7 @@ async def test_siren(
 
     assert state
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_AVAILABLE_TONES) == {
+    assert state.attributes.get(SirenEntityCapabilityAttribute.AVAILABLE_TONES) == {
         0: "off",
         1: "01DING~1 (5 sec)",
         2: "02DING~1 (9 sec)",
@@ -164,8 +225,8 @@ async def test_siren(
         "turn_on",
         {
             "entity_id": SIREN_ENTITY,
-            ATTR_TONE: "01DING~1 (5 sec)",
-            ATTR_VOLUME_LEVEL: 0.5,
+            SirenServiceArgument.TONE: "01DING~1 (5 sec)",
+            SirenServiceArgument.VOLUME_LEVEL: 0.5,
         },
         blocking=True,
     )
@@ -190,8 +251,8 @@ async def test_siren(
         "turn_on",
         {
             "entity_id": SIREN_ENTITY,
-            ATTR_TONE: 1,
-            ATTR_VOLUME_LEVEL: 0.5,
+            SirenServiceArgument.TONE: 1,
+            SirenServiceArgument.VOLUME_LEVEL: 0.5,
         },
         blocking=True,
     )

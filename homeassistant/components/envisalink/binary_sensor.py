@@ -10,7 +10,6 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
-from homeassistant.const import ATTR_LAST_TRIP_TIME
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -106,7 +105,7 @@ class EnvisalinkBinarySensor(EnvisalinkEntity, BinarySensorEntity):
         else:
             last_trip_time = None
 
-        attr[ATTR_LAST_TRIP_TIME] = last_trip_time
+        attr["last_tripped_time"] = last_trip_time
 
         # Expose the zone number as an attribute to allow
         # for easier entity to zone mapping (e.g. to bypass

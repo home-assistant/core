@@ -42,6 +42,11 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "night_vision": {
+        "name": "Night vision"
+      }
+    },
     "select": {
       "night_mode_preference": {
         "name": "Night mode",

@@ -57,11 +57,7 @@ def _effect_brightness(brightness: int) -> int:
 
 def _str_to_multi_color_effect(effect_str: str) -> MultiColorEffects:
     """Convert an multicolor effect string to MultiColorEffects."""
-    for effect in MultiColorEffects:
-        if effect.name.lower() == effect_str:
-            return effect
-    # unreachable due to schema validation
-    raise RuntimeError  # pragma: no cover
+    return MultiColorEffects[effect_str.upper()]
 
 
 def _is_zero_rgb_brightness(rgb: tuple[int, int, int]) -> bool:

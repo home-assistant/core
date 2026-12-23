@@ -3,6 +3,8 @@
 from typing import cast
 from unittest.mock import Mock, patch
 
+from pytest_homeassistant.common import MockConfigEntry
+
 from homeassistant.components.dlna_dms.const import (
     CONF_SOURCE_ID,
     CONFIG_VERSION,
@@ -12,7 +14,6 @@ from homeassistant.components.dlna_dms.dms import DlnaDmsData
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_DEVICE_ID, CONF_URL
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 
 from .conftest import (
     MOCK_DEVICE_LOCATION,
@@ -21,8 +22,6 @@ from .conftest import (
     MOCK_DEVICE_USN,
     MOCK_SOURCE_ID,
 )
-
-from tests.common import MockConfigEntry
 
 
 async def test_resource_lifecycle(
@@ -35,7 +34,7 @@ async def test_resource_lifecycle(
     """Test that resources are acquired/released as the entity is setup/unloaded."""
     # Set up the config entry
     config_entry_mock.add_to_hass(hass)
-    assert await async_setup_component(hass, DOMAIN, {}) is True
+    assert await hass.config_entries.async_setup(config_entry_mock.entry_id)
     await hass.async_block_till_done()
 
     # Check the device source is created and working
@@ -91,7 +90,7 @@ async def test_migrate_entry(hass: HomeAssistant) -> None:
 
     # Set it up
     mock_entry.add_to_hass(hass)
-    assert await async_setup_component(hass, DOMAIN, {}) is True
+    assert await hass.config_entries.async_setup(mock_entry.entry_id)
     await hass.async_block_till_done()
 
     # Check that it has a source_id now
@@ -121,8 +120,8 @@ async def test_migrate_entry_collision(
     )
     mock_entry.add_to_hass(hass)
 
-    # Set the integration up
-    assert await async_setup_component(hass, DOMAIN, {}) is True
+    # Set the config entry up
+    assert await hass.config_entries.async_setup(mock_entry.entry_id)
     await hass.async_block_till_done()
 
     # Check that it has a source_id now

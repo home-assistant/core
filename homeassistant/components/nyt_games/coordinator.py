@@ -10,6 +10,7 @@ from nyt_games import (
     NYTGamesClient,
     NYTGamesError,
     SpellingBee,
+    Strands,
     Wordle,
 )
 
@@ -28,6 +29,7 @@ class NYTGamesData:
     wordle: Wordle
     spelling_bee: SpellingBee | None
     connections: Connections | None
+    strands: Strands | None
 
 
 type NYTGamesConfigEntry = ConfigEntry[NYTGamesCoordinator]
@@ -59,6 +61,7 @@ class NYTGamesCoordinator(DataUpdateCoordinator[NYTGamesData]):
         try:
             stats_data = await self.client.get_latest_stats()
             connections_data = await self.client.get_connections()
+            strands_data = await self.client.get_strands()
         except NYTGamesAuthenticationError as error:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN,
@@ -74,4 +77,5 @@ class NYTGamesCoordinator(DataUpdateCoordinator[NYTGamesData]):
             wordle=stats_data.wordle,
             spelling_bee=stats_data.spelling_bee,
             connections=connections_data,
+            strands=strands_data,
         )

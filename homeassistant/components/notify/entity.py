@@ -12,7 +12,7 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.util import dt as dt_util
 from homeassistant.util.async_ import run_callback_threadsafe
 
-from .const import ATTR_TITLE, NotifyEntityFeature
+from .const import NotifyEntityFeature, NotifyServiceArgument
 
 
 class NotifyEntityDescription(EntityDescription, frozen_or_thawed=True):
@@ -72,19 +72,22 @@ class NotifyEntity(RestoreEntity):
         await self.async_send_message(**kwargs)
         self._async_record_notification()
 
-    def send_message(self, message: str, title: str | None = None) -> None:
+    def send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a message."""
         raise NotImplementedError
 
-    async def async_send_message(self, message: str, title: str | None = None) -> None:
+    async def async_send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a message."""
-        kwargs: dict[str, Any] = {}
         if (
             title is not None
             and self.supported_features
             and self.supported_features & NotifyEntityFeature.TITLE
         ):
-            kwargs[ATTR_TITLE] = title
+            kwargs[NotifyServiceArgument.TITLE] = title
         await self.hass.async_add_executor_job(
             partial(self.send_message, message, **kwargs)
         )

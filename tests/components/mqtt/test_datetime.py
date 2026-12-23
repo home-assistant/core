@@ -7,13 +7,8 @@ from unittest.mock import patch
 from dateutil.tz import UTC
 from freezegun import freeze_time
 import pytest
-
-from homeassistant.components import datetime
-from homeassistant.components.mqtt.const import DOMAIN
-from homeassistant.const import ATTR_ASSUMED_STATE, ATTR_ENTITY_ID, STATE_UNKNOWN
-from homeassistant.core import HomeAssistant
-
-from .common import (
+from pytest_homeassistant.common import async_fire_mqtt_message
+from pytest_homeassistant.components.mqtt.common import (
     help_custom_config,
     help_test_availability_when_connection_lost,
     help_test_availability_without_topic,
@@ -42,9 +37,13 @@ from .common import (
     help_test_update_with_json_attrs_bad_json,
     help_test_update_with_json_attrs_not_dict,
 )
+from pytest_homeassistant.typing import MqttMockHAClientGenerator, MqttMockPahoClient
 
-from tests.common import async_fire_mqtt_message
-from tests.typing import MqttMockHAClientGenerator, MqttMockPahoClient
+from homeassistant.components import datetime
+from homeassistant.components.datetime import DateTimeService, DateTimeServiceArgument
+from homeassistant.components.mqtt.const import DOMAIN
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, TargetKey
+from homeassistant.core import HomeAssistant
 
 DEFAULT_CONFIG = {
     DOMAIN: {datetime.DOMAIN: {"name": "test", "command_topic": "test-topic"}}
@@ -57,8 +56,8 @@ async def async_set_value(
     """Set date and time value."""
     await hass.services.async_call(
         datetime.DOMAIN,
-        datetime.SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: entity_id, datetime.ATTR_DATETIME: value},
+        DateTimeService.SET_VALUE,
+        {TargetKey.ENTITY_ID: entity_id, DateTimeServiceArgument.DATETIME: value},
         blocking=True,
     )
 
@@ -114,7 +113,7 @@ async def test_controlling_state_via_topic(
     await hass.async_block_till_done()
     state = hass.states.get("datetime.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     for update, state_update in update_state:
         async_fire_mqtt_message(hass, "state-topic", update)
@@ -277,7 +276,7 @@ async def test_sending_mqtt_commands_and_optimistic(
 
     state = hass.states.get("datetime.test")
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await async_set_value(
         hass,

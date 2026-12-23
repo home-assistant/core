@@ -3,8 +3,8 @@
 import logging
 from typing import Any, override
 
-from homematicip.base.enums import LockState, MotorState
-from homematicip.device import DoorLockDrive
+from homematicip.base.enums import FunctionalChannelType, LockState, MotorState
+from homematicip.device import Device
 
 from homeassistant.components.lock import LockEntity, LockEntityFeature
 from homeassistant.core import HomeAssistant
@@ -30,6 +30,11 @@ DEVICE_DLD_ATTRIBUTES = {
     "doorLockTurns": ATTR_DOOR_LOCK_TURNS,
 }
 
+DOOR_LOCK_CHANNELS = (
+    FunctionalChannelType.DOOR_LOCK_CHANNEL,
+    FunctionalChannelType.DOOR_LOCK_PRO_CHANNEL,
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -40,9 +45,10 @@ async def async_setup_entry(
     hap = config_entry.runtime_data
 
     async_add_entities(
-        HomematicipDoorLockDrive(hap, device)
+        HomematicipDoorLockDrive(hap, device, channel.index)
         for device in hap.home.devices
-        if isinstance(device, DoorLockDrive)
+        for channel in device.functionalChannels
+        if channel.functionalChannelType in DOOR_LOCK_CHANNELS
     )
 
 
@@ -51,48 +57,51 @@ class HomematicipDoorLockDrive(HomematicipGenericEntity, LockEntity):
 
     _attr_supported_features = LockEntityFeature.OPEN
 
-    def __init__(self, hap: HomematicipHAP, device: DoorLockDrive) -> None:
+    def __init__(self, hap: HomematicipHAP, device: Device, channel: int) -> None:
         """Initialize the door lock drive."""
-        super().__init__(hap, device, feature_id="lock")
+        super().__init__(hap, device, channel_real_index=channel, feature_id="lock")
 
     @property
     @override
     def is_locked(self) -> bool | None:
         """Return true if device is locked."""
+        channel = self.get_channel_or_raise()
         return (
-            self._device.lockState == LockState.LOCKED
-            and self._device.motorState == MotorState.STOPPED
+            channel.lockState == LockState.LOCKED
+            and channel.motorState == MotorState.STOPPED
         )
 
     @property
     @override
     def is_locking(self) -> bool:
         """Return true if device is locking."""
-        return self._device.motorState == MotorState.CLOSING
+        return self.get_channel_or_raise().motorState == MotorState.CLOSING
 
     @property
     @override
     def is_unlocking(self) -> bool:
         """Return true if device is unlocking."""
-        return self._device.motorState == MotorState.OPENING
+        return self.get_channel_or_raise().motorState == MotorState.OPENING
 
     @handle_errors
     @override
     async def async_lock(self, **kwargs: Any) -> None:
         """Lock the device."""
-        return await self._device.set_lock_state_async(LockState.LOCKED)
+        return await self.get_channel_or_raise().async_set_lock_state(LockState.LOCKED)
 
     @handle_errors
     @override
     async def async_unlock(self, **kwargs: Any) -> None:
         """Unlock the device."""
-        return await self._device.set_lock_state_async(LockState.UNLOCKED)
+        return await self.get_channel_or_raise().async_set_lock_state(
+            LockState.UNLOCKED
+        )
 
     @handle_errors
     @override
     async def async_open(self, **kwargs: Any) -> None:
         """Open the door latch."""
-        return await self._device.set_lock_state_async(LockState.OPEN)
+        return await self.get_channel_or_raise().async_set_lock_state(LockState.OPEN)
 
     @property
     @override
@@ -101,5 +110,5 @@ class HomematicipDoorLockDrive(HomematicipGenericEntity, LockEntity):
         return super().extra_state_attributes | {
             attr_key: attr_value
             for attr, attr_key in DEVICE_DLD_ATTRIBUTES.items()
-            if (attr_value := getattr(self._device, attr, None)) is not None
+            if (attr_value := getattr(self.functional_channel, attr, None)) is not None
         }

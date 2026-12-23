@@ -6,8 +6,6 @@ from typing import Any, override
 from wirelesstagpy import SensorTag
 
 from homeassistant.const import (
-    ATTR_BATTERY_LEVEL,
-    ATTR_VOLTAGE,
     PERCENTAGE,
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
     UnitOfElectricPotential,
@@ -17,14 +15,6 @@ from homeassistant.helpers.entity import Entity
 from . import WirelessTagPlatform
 
 _LOGGER = logging.getLogger(__name__)
-
-
-# Strength of signal in dBm
-ATTR_TAG_SIGNAL_STRENGTH = "signal_strength"
-# Indicates if tag is out of range or not
-ATTR_TAG_OUT_OF_RANGE = "out_of_range"
-# Number in percents from max power of tag receiver
-ATTR_TAG_POWER_CONSUMPTION = "power_consumption"
 
 
 class WirelessTagBaseSensor(Entity):
@@ -92,15 +82,12 @@ class WirelessTagBaseSensor(Entity):
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the state attributes."""
         return {
-            ATTR_BATTERY_LEVEL: int(self._tag.battery_remaining * 100),
-            ATTR_VOLTAGE: (
-                f"{self._tag.battery_volts:.2f}{UnitOfElectricPotential.VOLT}"
-            ),
-            ATTR_TAG_SIGNAL_STRENGTH: (
+            "battery_level": int(self._tag.battery_remaining * 100),
+            "voltage": f"{self._tag.battery_volts:.2f}{UnitOfElectricPotential.VOLT}",
+            "signal_strength": (
                 f"{self._tag.signal_strength}{SIGNAL_STRENGTH_DECIBELS_MILLIWATT}"
             ),
-            ATTR_TAG_OUT_OF_RANGE: not self._tag.is_in_range,
-            ATTR_TAG_POWER_CONSUMPTION: (
-                f"{self._tag.power_consumption:.2f}{PERCENTAGE}"
-            ),
+            "out_of_range": not self._tag.is_in_range,
+            # Percentage of the maximum power of the tag receiver
+            "power_consumption": f"{self._tag.power_consumption:.2f}{PERCENTAGE}",
         }
