@@ -43,7 +43,6 @@ from .entity import (
     ProtectSettableKeysMixin,
     T,
     async_all_device_entities,
-    async_skip_existing,
 )
 from .utils import async_get_doorbell_settings_public, async_ufp_instance_command
 
@@ -271,8 +270,6 @@ async def async_setup_entry(
     """Set up number entities for UniFi Protect integration."""
     data = entry.runtime_data
 
-    add_missing = async_skip_existing(async_add_entities)
-
     @callback
     def _add_new_device(device: ProtectAdoptableDeviceModel) -> None:
         entities = list(
@@ -286,7 +283,7 @@ async def async_setup_entry(
         if isinstance(device, Camera) and device.feature_flags.is_ptz:
             patrols = data.ptz_patrols.get(device.id, [])
             entities.append(ProtectPTZPatrolSelect(data, device, patrols))
-        add_missing(entities)
+        async_add_entities(entities)
 
     @callback
     def _add_new_public_device(device: PublicDeviceModel) -> None:

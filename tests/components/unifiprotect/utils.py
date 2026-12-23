@@ -951,7 +951,6 @@ async def remove_entities(
 
         devices = getattr(ufp.api.bootstrap, f"{ufp_device.model.value}s")
         del devices[ufp_device.id]
-        ufp.api.bootstrap.id_lookup.pop(ufp_device.id, None)
 
         mock_msg = Mock()
         mock_msg.changed_data = {}

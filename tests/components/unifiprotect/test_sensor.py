@@ -88,7 +88,6 @@ async def test_sensor_sensor_remove(
     """Test removing and re-adding a light device."""
 
     ufp.api.bootstrap.nvr.system_info.ustorage = None
-    setup_public_sensor(ufp)
     await init_entry(hass, ufp, [sensor_all])
     assert_entity_counts(hass, Platform.SENSOR, 18, 13)
     await remove_entities(hass, ufp, [sensor_all])

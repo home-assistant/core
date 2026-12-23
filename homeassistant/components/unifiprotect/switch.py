@@ -40,7 +40,6 @@ from .entity import (
     T,
     async_all_device_entities,
     async_remove_unsupported_sense_entities,
-    async_skip_existing,
 )
 from .utils import async_ufp_instance_command
 
@@ -453,15 +452,13 @@ async def async_setup_entry(
     data = entry.runtime_data
     async_remove_unsupported_sense_entities(hass, Platform.SWITCH, data, SENSE_SWITCHES)
 
-    add_missing = async_skip_existing(async_add_entities)
-
     @callback
     def _add_new_device(device: ProtectAdoptableDeviceModel) -> None:
         _make_entities = partial(async_all_device_entities, data, ufp_device=device)
         entities: list[BaseProtectEntity] = []
         entities += _make_entities(ProtectSwitch, _MODEL_DESCRIPTIONS)
         entities += _make_entities(ProtectPrivacyModeSwitch, _PRIVACY_DESCRIPTIONS)
-        add_missing(entities)
+        async_add_entities(entities)
 
     relay_output_unique_ids: set[str] = set()
 

@@ -98,7 +98,6 @@ async def test_binary_sensor_sensor_remove(
     """Test removing and re-adding a light device."""
 
     ufp.api.bootstrap.nvr.system_info.ustorage = None
-    setup_public_sensor(ufp)
     await init_entry(hass, ufp, [sensor_all])
     assert_entity_counts(hass, Platform.BINARY_SENSOR, 5, 5)
     await remove_entities(hass, ufp, [sensor_all])
@@ -117,7 +116,6 @@ async def test_binary_sensor_adopt_adds_only_the_adopted_device(
     """Adopting one device does not add the other devices' entities again."""
 
     ufp.api.bootstrap.nvr.system_info.ustorage = None
-    setup_public_sensor(ufp)
     await init_entry(hass, ufp, [sensor_all, light])
     assert_entity_counts(hass, Platform.BINARY_SENSOR, 7, 7)
     await remove_entities(hass, ufp, [sensor_all])

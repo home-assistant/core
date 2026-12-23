@@ -19,7 +19,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
 from .data import ProtectData, ProtectDeviceType, UFPConfigEntry
-from .entity import ProtectDeviceEntity, async_skip_existing
+from .entity import ProtectDeviceEntity
 from .utils import async_ufp_instance_command
 
 _LOGGER = logging.getLogger(__name__)
@@ -34,14 +34,12 @@ async def async_setup_entry(
     """Set up lights for UniFi Protect integration."""
     data = entry.runtime_data
 
-    add_missing = async_skip_existing(async_add_entities)
-
     @callback
     def _add_new_device(device: ProtectAdoptableDeviceModel) -> None:
         if device.model is ModelType.LIGHT:
             light = cast(Light, device)
             public = data.async_get_public_device(light)
-            add_missing(
+            async_add_entities(
                 [
                     ProtectLight(
                         data,

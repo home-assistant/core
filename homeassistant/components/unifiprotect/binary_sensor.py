@@ -49,7 +49,6 @@ from .entity import (
     ProtectPublicChannelEntity,
     async_all_device_entities,
     async_remove_unsupported_sense_entities,
-    async_skip_existing,
 )
 
 _KEY_DOOR = "door"
@@ -517,11 +516,9 @@ async def async_setup_entry(
             return
         async_add_entities(_async_model_entities(data, public_device=device))
 
-    add_missing = async_skip_existing(async_add_entities)
-
     @callback
     def _add_new_device(device: ProtectAdoptableDeviceModel) -> None:
-        add_missing(_async_model_entities(data, ufp_device=device))
+        async_add_entities(_async_model_entities(data, ufp_device=device))
 
     entry.async_on_unload(
         async_dispatcher_connect(hass, data.public_add_signal, _add_new_public_device)
