@@ -23,7 +23,10 @@ network:
     - gitlab.com
     - codeberg.org
 tools:
-  bash: [cat, head, tail, grep, wc, jq]
+  # An allowlist cannot restrict arguments, and `sort --compress-program`
+  # runs arbitrary commands.
+  bash: []
+  cli-proxy: false
   web-fetch: {}
   github:
     toolsets: [repos, pull_requests]
@@ -202,10 +205,12 @@ rubric:
 
 1. Locate the publish workflow / job (name or filename contains
    `release`, `publish`, `pypi`, or `deploy`).
-   - GitHub: list `.github/workflows/` via the `repos` MCP, pick the
-     promising file by name, fetch its contents. If the MCP refuses the
-     file, `web-fetch`
-     `https://raw.githubusercontent.com/{owner}/{repo}/HEAD/.github/workflows/{file}`.
+   - GitHub: list `.github/workflows` (no trailing slash) via the `repos`
+     MCP, or `web-fetch`
+     `https://github.com/{owner}/{repo}/tree/HEAD/.github/workflows` if
+     that is refused. Pick the promising file by name and `web-fetch`
+     `https://raw.githubusercontent.com/{owner}/{repo}/HEAD/.github/workflows/{file}`;
+     the MCP never returns workflow files.
    - GitLab: fetch `.gitlab-ci.yml` from the default ref via
      `https://gitlab.com/api/v4/projects/{id}/repository/files/.gitlab-ci.yml/raw?ref=HEAD`.
    - Codeberg (Forgejo): list `.forgejo/workflows/` (Forgejo Actions) — also
@@ -259,7 +264,7 @@ wrap calls in an executor.` (Same verdict for both modes.)
 - New package: grep public modules for `async def`, inspect each
   async body and transitive helpers.
 - Bump: fetch the compare diff
-  (`/repos/{owner}/{repo}/compare/{old}...{new}` on GitHub,
+  (`https://github.com/{owner}/{repo}/compare/{old}...{new}.diff` on GitHub,
   `/api/v4/projects/{id}/repository/compare?from={old}&to={new}` on
   GitLab, `/api/v1/repos/{owner}/{repo}/compare/{old}...{new}` on
   Codeberg, equivalent on other hosts). Only flag patterns on **added**
@@ -412,14 +417,10 @@ workflow on its own; a human reviewer decides whether to merge.
 
 ## Notes
 
-- Shell is limited to `cat`, `head`, `tail`, `grep`, `wc`, `jq`, `yq`,
-  `sort`, `uniq`, `ls`, `echo`, `printf`, `date` and `pwd`. There is no
-  `python3`, `curl`, `sed` or `find`. Use absolute paths instead of `cd`,
-  and do not use heredocs or command substitution (`$(...)`).
-- When a tool result is too large and is saved to a file under `/tmp`,
-  read it with `jq`, `grep` or `head`.
-- Do not download, unpack or install packages. Inspect upstream source
-  only through the `repos` MCP and `web-fetch`.
+- There is no shell. Read `/tmp/gh-aw/deterministic/results.json`, and
+  any tool result that is too large and is saved to a file under `/tmp`,
+  with the built-in file view and search tools.
+- Inspect upstream source only through the `repos` MCP and `web-fetch`.
 - Be constructive; reference the inspected file by URL when useful.
 - Comment dedup is handled by gh-aw's `add_comment` safe-output via
   the `<!-- requirements-check -->` marker.
