@@ -3162,6 +3162,19 @@ REQUIRED_OPTION_ERROR = (
             },
         ),
         (
+            "cover",
+            "{{ 'open' }}",
+            {
+                **COVER_OPEN_CLOSE_INPUT,
+                "tilt_options": {"tilt_start_angle": "{{ -45 }}"},
+            },
+            {
+                "tilt_start_angle": REQUIRED_OPTION_ERROR.format(
+                    "set_cover_tilt_position", "tilt_start_angle"
+                ),
+            },
+        ),
+        (
             "light",
             "",
             {"hs_options": {"hs": "{{ (40, 50) }}"}},

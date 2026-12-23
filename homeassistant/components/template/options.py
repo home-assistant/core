@@ -165,7 +165,7 @@ class TemplatePlatformOptions:
             try:
                 rule.validator(config)
             except probatio.Invalid as err:
-                errors[rule.field] = str(err.msg)
+                errors.setdefault(rule.field, str(err.msg))
         return errors
 
     def flow_schema(self, flow_type: str) -> dict[probatio.Marker, Any]:
