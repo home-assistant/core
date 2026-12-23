@@ -216,6 +216,28 @@ def grep_dir(path: pathlib.Path, glob_pattern: str, search_pattern: str) -> bool
     return False
 
 
+def check_unknown_service_icons(
+    integration: Integration,
+    services: dict[str, Any],
+    service_icons: dict[str, Any],
+) -> None:
+    """Check every service and section icon belongs to a service or section."""
+    for service_name, icon in service_icons.items():
+        if service_name not in services:
+            integration.add_error(
+                "services", f"Icon for unknown service {service_name} in icons.json"
+            )
+            continue
+        fields = (services[service_name] or {}).get("fields", {})
+        for section_name in icon.get("sections", {}) if isinstance(icon, dict) else ():
+            if "fields" not in fields.get(section_name, {}):
+                integration.add_error(
+                    "services",
+                    f"Service {service_name} has an icon for unknown"
+                    f" section {section_name} in icons.json",
+                )
+
+
 def validate_services(config: Config, integration: Integration) -> None:  # noqa: C901
     """Validate services."""
     try:
@@ -257,6 +279,8 @@ def validate_services(config: Config, integration: Integration) -> None:  # noqa
         with contextlib.suppress(ValueError):
             icons = json.loads(icons_file.read_text())
     service_icons = icons.get("services", {})
+    if integration.core:
+        check_unknown_service_icons(integration, services, service_icons)
 
     # Try loading translation strings
     if integration.core:
