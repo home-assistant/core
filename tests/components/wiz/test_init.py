@@ -27,7 +27,7 @@ from . import (
 
 
 async def test_hostname_without_ipv4(hass: HomeAssistant) -> None:
-    """Retry setup when the name has only an IPv6 address."""
+    """Attempt IPv6 when the name has only an IPv6 address."""
     entry = MockConfigEntry(
         domain=DOMAIN, unique_id=FAKE_MAC, data={CONF_HOST: "bulb.local"}
     )
@@ -38,12 +38,16 @@ async def test_hostname_without_ipv4(hass: HomeAssistant) -> None:
             "homeassistant.helpers.aiohttp_client.HomeAssistantTCPConnector.async_resolve_host",
             return_value=[{"host": "2001:db8::1"}],
         ),
-        patch("homeassistant.components.wiz.wizlight") as create,
+        patch(
+            "homeassistant.components.wiz.wizlight",
+            return_value=_mocked_wizlight(None, None, FAKE_SOCKET),
+        ) as create,
     ):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
-        create.assert_not_called()
-    assert entry.state is ConfigEntryState.SETUP_RETRY
+        create.assert_called_once_with("2001:db8::1")
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.data[CONF_HOST] == "bulb.local"
 
 
 async def test_hostname_address_change(hass: HomeAssistant) -> None:
@@ -59,7 +63,7 @@ async def test_hostname_address_change(hass: HomeAssistant) -> None:
         _patch_discovery(),
         patch(
             "homeassistant.helpers.aiohttp_client.HomeAssistantTCPConnector.async_resolve_host",
-            return_value=[{"host": FAKE_IP}],
+            return_value=[{"host": "2001:db8::1"}, {"host": FAKE_IP}],
         ) as resolve,
         patch(
             "homeassistant.components.wiz.wizlight", side_effect=[bulb, replacement]

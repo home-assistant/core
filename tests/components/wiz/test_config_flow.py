@@ -711,7 +711,12 @@ async def test_reconfigure_flow_loaded_entry(hass: HomeAssistant) -> None:
     ("host", "side_effect", "error_base"),
     [
         pytest.param("bad..host", None, "invalid_host", id="invalid_host"),
-        pytest.param("2001:db8::1", None, "cannot_connect", id="ipv6"),
+        pytest.param(
+            "2001:db8::1",
+            ValueError("too many values to unpack (expected 2)"),
+            "cannot_connect",
+            id="ipv6",
+        ),
         pytest.param("1.1.1.2", WizLightTimeOutError, "bulb_time_out", id="timeout"),
         pytest.param(
             "1.1.1.2", WizLightConnectionError, "no_wiz_light", id="no_wiz_light"
@@ -725,7 +730,7 @@ async def test_reconfigure_flow_loaded_entry(hass: HomeAssistant) -> None:
 async def test_reconfigure_flow_errors(
     hass: HomeAssistant,
     host: str,
-    side_effect: type[Exception] | None,
+    side_effect: type[Exception] | Exception | None,
     error_base: str,
 ) -> None:
     """Test reconfigure flow errors and recovery."""

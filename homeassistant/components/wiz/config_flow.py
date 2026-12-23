@@ -17,7 +17,12 @@ from homeassistant.util.network import is_host_valid, is_ip_address
 
 from .const import DEFAULT_NAME, DISCOVER_SCAN_TIMEOUT, DOMAIN, WIZ_CONNECT_EXCEPTIONS
 from .discovery import async_discover_devices
-from .utils import _short_mac, async_resolve_host, name_from_bulb_type_and_mac
+from .utils import (
+    _short_mac,
+    async_resolve_host,
+    handle_ipv6_connection_error,
+    name_from_bulb_type_and_mac,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -224,11 +229,12 @@ class WizConfigFlow(ConfigFlow, domain=DOMAIN):
             return None, {"base": "cannot_connect"}
         bulb = wizlight(ip_address)
         try:
-            bulbtype = await bulb.get_bulbtype()
+            with handle_ipv6_connection_error(ip_address):
+                bulbtype = await bulb.get_bulbtype()
             mac = await bulb.getMac()
         except WizLightTimeOutError:
             return None, {"base": "bulb_time_out"}
-        except ConnectionRefusedError:
+        except OSError:
             return None, {"base": "cannot_connect"}
         except WizLightConnectionError:
             return None, {"base": "no_wiz_light"}

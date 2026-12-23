@@ -23,7 +23,7 @@ from .const import (
 )
 from .coordinator import WizConfigEntry, WizCoordinator, WizData
 from .discovery import async_discover_devices, async_trigger_discovery
-from .utils import async_resolve_host
+from .utils import async_resolve_host, handle_ipv6_connection_error
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -73,7 +73,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: WizConfigEntry) -> None:
     _LOGGER.debug("Get bulb with IP: %s", ip_address)
     bulb = wizlight(ip_address)
     try:
-        scenes = await bulb.getSupportedScenes()
+        with handle_ipv6_connection_error(ip_address):
+            scenes = await bulb.getSupportedScenes()
         await bulb.getMac()
     except WIZ_CONNECT_EXCEPTIONS as err:
         await bulb.async_close()
