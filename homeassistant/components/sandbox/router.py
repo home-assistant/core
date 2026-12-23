@@ -44,6 +44,9 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
+# Core holds the entry's lock and does not save a deletion while it waits for these.
+CLEANUP_TIMEOUT = 60
+
 
 class SandboxFlowRouter:
     """Route config flows and entry setup to sandbox processes."""
@@ -202,8 +205,12 @@ class SandboxFlowRouter:
             return True
         try:
             result = await sandbox.channel.call(
-                MSG_ENTRY_UNLOAD, pb.EntryUnload(entry_id=entry.entry_id)
+                MSG_ENTRY_UNLOAD,
+                pb.EntryUnload(entry_id=entry.entry_id),
+                timeout=CLEANUP_TIMEOUT,
             )
+        except TimeoutError as err:
+            raise ConfigEntryError("Sandbox did not finish the unload in time") from err
         except ChannelClosedError:
             # The channel died mid-unload — same as "down": the process is
             # effectively gone, so clean up the main side anyway rather than
@@ -231,6 +238,8 @@ class SandboxFlowRouter:
         """Run the integration's cleanup for a deleted entry in its worker."""
         group = entry.sandbox
         assert group is not None
+        # A failed unload leaves the proxies in place.
+        await self._async_unload_main_side(group, entry)
         try:
             sandbox = await self._manager.ensure_started(group)
             request = pb.EntryRemove(
@@ -247,12 +256,15 @@ class SandboxFlowRouter:
             ):
                 bridge.async_prepare_entry(entry, request.entry)
             assert sandbox.channel is not None
-            await sandbox.channel.call(MSG_ENTRY_REMOVE, request)
+            await sandbox.channel.call(
+                MSG_ENTRY_REMOVE, request, timeout=CLEANUP_TIMEOUT
+            )
         except (
             SandboxError,
             SandboxSourceError,
             ChannelClosedError,
             ChannelRemoteError,
+            TimeoutError,
         ) as err:
             # The user wants the entry gone, so a broken worker must not keep it.
             _LOGGER.warning(
@@ -260,7 +272,7 @@ class SandboxFlowRouter:
                 group,
                 entry.title,
                 entry.domain,
-                err,
+                str(err) or "the cleanup did not finish in time",
             )
 
     async def async_remove_config_entry_device(

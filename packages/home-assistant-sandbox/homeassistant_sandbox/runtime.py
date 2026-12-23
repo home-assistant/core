@@ -330,10 +330,27 @@ def _transport_scheme(url: str) -> str:
     raise ValueError(f"unsupported sandbox transport url: {url!r}")
 
 
+def _build_channel(
+    reader: asyncio.StreamReader, writer: asyncio.StreamWriter, name: str
+) -> Channel:
+    """Build a channel on which calls that hang cannot block other calls.
+
+    Main is trusted, and Home Assistant does not limit running actions either.
+    """
+    return Channel(
+        reader,
+        writer,
+        name=name,
+        codec=ProtobufCodec(),
+        max_inflight=sys.maxsize,
+        max_queued=sys.maxsize,
+    )
+
+
 async def _open_unix_channel(path: str, *, name: str) -> Channel:
     """Connect to the manager's unix socket and wrap it in a :class:`Channel`."""
     reader, writer = await asyncio.open_unix_connection(path)
-    return Channel(reader, writer, name=name, codec=ProtobufCodec())
+    return _build_channel(reader, writer, name)
 
 
 async def _open_stdio_channel(*, name: str) -> Channel:
@@ -349,7 +366,7 @@ async def _open_stdio_channel(*, name: str) -> Channel:
         os.fdopen(sys.stdout.fileno(), "wb"),
     )
     writer = asyncio.StreamWriter(transport, protocol, reader=None, loop=loop)
-    return Channel(reader, writer, name=name, codec=ProtobufCodec())
+    return _build_channel(reader, writer, name)
 
 
 async def _handle_ping(_payload: object) -> pb.PingResult:

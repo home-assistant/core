@@ -191,7 +191,8 @@ class SandboxBridge:
         channel.register_push_inline(MSG_FIRE_EVENT, self._handle_fire_event)
         channel.register_push_inline(MSG_FLOW_UPDATE, self._handle_flow_update)
         channel.register_push_inline(MSG_ISSUE_UPDATE, self._handle_issue_update)
-        channel.register(MSG_ENTRY_RELOAD, self._handle_entry_reload)
+        # A reload waits for other calls from the worker, which need free slots.
+        channel.register(MSG_ENTRY_RELOAD, self._handle_entry_reload, unthrottled=True)
         channel.register(MSG_START_FLOW, self._handle_start_flow)
         channel.register(MSG_STORE_LOAD, self._handle_store_load)
         channel.register(MSG_STORE_SAVE, self._handle_store_save)
