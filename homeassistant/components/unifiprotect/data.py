@@ -727,7 +727,10 @@ class ProtectData:
     async def _async_adopt_ptz_camera(self, camera: Camera) -> None:
         """Load PTZ patrol data and dispatch adopt signal for a PTZ camera."""
         await self.async_load_ptz_patrols_for_camera(camera)
-        async_dispatcher_send(self._hass, self.adopt_signal, camera)
+        # It can be removed or replaced while the patrols load.
+        current = self.api.bootstrap.cameras.get(camera.id)
+        if current is not None and current.is_adopted_by_us:
+            async_dispatcher_send(self._hass, self.adopt_signal, current)
 
     @callback
     def _async_remove_device(self, device: ProtectAdoptableDeviceModel) -> None:

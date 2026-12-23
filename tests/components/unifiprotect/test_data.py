@@ -10,6 +10,7 @@ from uiprotect.data import (
     Chime,
     Light,
     ProtectAdoptableDeviceModel,
+    PTZPatrol,
     Sensor,
     WSAction,
 )
@@ -189,3 +190,24 @@ async def test_device_removed_during_refresh(
     ufp.api.update = AsyncMock(side_effect=update)
     await _refresh(hass, freezer)
     assert not _unique_ids(entity_registry, light)
+
+
+async def test_ptz_camera_removed_while_patrols_load(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    ufp: MockUFPFixture,
+    ptz_camera: Camera,
+) -> None:
+    """A PTZ camera is not added when it is gone once its patrols are loaded."""
+    await init_entry(hass, ufp, [])
+    ptz_camera._api = ufp.api
+
+    async def get_ptz_patrols() -> list[PTZPatrol]:
+        del ufp.api.bootstrap.cameras[ptz_camera.id]
+        ufp.ws_msg(Mock(changed_data={}, old_obj=ptz_camera, new_obj=None))
+        return []
+
+    ptz_camera.get_ptz_patrols.side_effect = get_ptz_patrols
+    await adopt_devices(hass, ufp, [ptz_camera])
+    ptz_camera.get_ptz_patrols.assert_awaited_once_with()
+    assert not _unique_ids(entity_registry, ptz_camera)
