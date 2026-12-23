@@ -286,3 +286,41 @@ async def test_remove_legacy_resources_keeps_mounted_disks(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert not [event for event in events if event.data["action"] == "remove"]
+
+
+@pytest.mark.usefixtures("mock_os", "mock_psutil")
+async def test_remove_legacy_resources_keeps_shared_entity(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test removing a resource keeps the entity it shares with a kept resource."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        options={
+            "binary_sensor": {"process": []},
+            "resources": [
+                "disk_use_percent_/media/frigate",
+                "disk_use_percent_/media/FRIGATE",
+            ],
+        },
+    )
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert entity_registry.async_get_entity_id(
+        "sensor", DOMAIN, "disk_use_percent_media_frigate"
+    )
+    events = async_capture_events(hass, er.EVENT_ENTITY_REGISTRY_UPDATED)
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_PROCESS: [],
+            "legacy": {"resources": ["disk_use_percent_/media/frigate"]},
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert not [event for event in events if event.data["action"] == "remove"]

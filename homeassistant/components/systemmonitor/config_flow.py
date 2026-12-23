@@ -55,15 +55,17 @@ async def remove_legacy_resources(
         return
     disk_mounts = await hass.async_add_executor_job(_get_disk_mounts)
     # Paths can hold underscores, so compare unique IDs instead of parsing
-    mounted_ids = {
+    kept_ids = {
         slugify(f"{sensor_type}_{mount}")
         for sensor_type in ("disk_free", "disk_use", "disk_use_percent")
         for mount in disk_mounts
     }
+    # Resources that differ only in case share one entity
+    kept_ids.update(slugify(resource) for resource in resources)
     entity_registry = er.async_get(hass)
     for resource in removed_disks:
         # Disks that are not mounted are only created from the resource
-        if slugify(resource) not in mounted_ids and (
+        if slugify(resource) not in kept_ids and (
             entity_id := entity_registry.async_get_entity_id(
                 SENSOR_DOMAIN, DOMAIN, slugify(resource)
             )
