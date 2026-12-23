@@ -72,6 +72,7 @@ from homeassistant.components.esphome.const import (
     STABLE_BLE_URL_VERSION,
     STABLE_BLE_VERSION_STR,
 )
+from homeassistant.components.esphome.dashboard import async_set_dashboard_info
 from homeassistant.components.esphome.encryption_key_storage import (
     ENCRYPTION_KEY_STORAGE_KEY,
 )
@@ -107,6 +108,8 @@ from homeassistant.helpers import (
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.setup import async_setup_component
 
+from . import DASHBOARD_HOST, DASHBOARD_PORT, DASHBOARD_SLUG
+from .common import MockDashboardRefresh
 from .conftest import (
     SUB_DEVICE_RELATIONS,
     MockESPHomeDeviceType,
@@ -4200,6 +4203,77 @@ async def test_existing_key_resynced_to_dashboard_on_connect(
     # No success latch: every connect re-offers so a dashboard whose
     # copy was deleted gets it back; the dashboard no-ops otherwise.
     assert mock_post_key.await_count == 2
+
+
+async def test_existing_key_synced_when_dashboard_becomes_available(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    hass_storage: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the key waits for a dashboard started after the device connects."""
+    mac_address = "11:22:33:44:55:aa"
+    test_key = base64.b64encode(b"existing_key_32_bytes_long!!!").decode()
+
+    hass_storage[ENCRYPTION_KEY_STORAGE_KEY] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": ENCRYPTION_KEY_STORAGE_KEY,
+        "data": {"keys": {mac_address: test_key}},
+    }
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_HOST: "192.168.1.100",
+            CONF_PORT: 6053,
+            CONF_PASSWORD: "",
+            CONF_DEVICE_NAME: "test-device",
+            CONF_NOISE_PSK: test_key,
+        },
+        unique_id=mac_address,
+    )
+    entry.add_to_hass(hass)
+
+    with patch(
+        "esphome_dashboard_api.ESPHomeDashboardAPI.get_devices",
+        side_effect=aiohttp.ClientError,
+    ):
+        await async_set_dashboard_info(
+            hass, DASHBOARD_SLUG, DASHBOARD_HOST, DASHBOARD_PORT
+        )
+
+    with patch(
+        "esphome_dashboard_api.ESPHomeDashboardAPI.post_encryption_key",
+        new_callable=AsyncMock,
+        return_value={"result": "unchanged", "configurations": ["test-device.yaml"]},
+    ) as mock_post_key:
+        device = await mock_esphome_device(
+            mock_client=mock_client,
+            entry=entry,
+            device_info={
+                "uses_password": False,
+                "name": "test-device",
+                "mac_address": mac_address,
+                "esphome_version": "2023.12.0",
+                "api_encryption_supported": True,
+            },
+        )
+        await device.mock_disconnect(True)
+        await device.mock_connect()
+        await hass.async_block_till_done()
+        mock_post_key.assert_not_awaited()
+
+        with patch(
+            "esphome_dashboard_api.ESPHomeDashboardAPI.get_devices",
+            return_value={"configured": [], "importable": []},
+        ):
+            await MockDashboardRefresh(hass).async_refresh()
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_post_key.assert_awaited_once_with("test-device", test_key, mac=mac_address)
+    assert "could not store the encryption key" not in caplog.text
 
 
 async def test_user_provided_key_not_resynced_to_dashboard(

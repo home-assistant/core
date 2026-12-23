@@ -1,5 +1,6 @@
 """Coordinator to interact with an ESPHome dashboard."""
 
+import asyncio
 from datetime import timedelta
 import logging
 from typing import override
@@ -7,7 +8,7 @@ from typing import override
 from awesomeversion import AwesomeVersion
 from esphome_dashboard_api import ConfiguredDevice, ESPHomeDashboardAPI
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
@@ -54,3 +55,19 @@ class ESPHomeDashboardCoordinator(DataUpdateCoordinator[dict[str, ConfiguredDevi
             self.supports_build_queue = version >= MIN_VERSION_SUPPORTS_BUILD_QUEUE
 
         return {dev["name"]: dev for dev in configured_devices}
+
+    async def async_wait_available(self) -> None:
+        """Wait until the last refresh succeeded."""
+        available = asyncio.Event()
+
+        @callback
+        def _async_check_available() -> None:
+            if self.last_update_success:
+                available.set()
+
+        remove_listener = self.async_add_listener(_async_check_available)
+        _async_check_available()
+        try:
+            await available.wait()
+        finally:
+            remove_listener()
