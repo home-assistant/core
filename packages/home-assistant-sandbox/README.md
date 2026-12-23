@@ -42,7 +42,7 @@ Each worker runs its own Home Assistant instance.
 
 On a worker crash, its proxy entities become unavailable. The host starts a new worker and reloads its entries. One crash affects every integration in that worker.
 
-The host pings each worker. After three missed pings in a row it kills the worker, which then restarts like a crashed one. A worker that stops three times within 60 seconds is not restarted again. The host raises a repair issue, and reloading any entry in that worker tries again and brings back the others.
+The host pings each worker. After three missed pings in a row it kills the worker, which then restarts like a crashed one. A worker that stops three times in a row, without staying responsive for 60 seconds in between, is not restarted again. The host raises a repair issue, and reloading any entry in that worker tries again and brings back the others.
 
 Actions that the host forwards to a worker have no timeout, like actions on the host. Actions that hang do not block other calls to the worker. Unloading an entry and cleaning up after a deleted one each time out after 60 seconds, so that an integration that hangs there does not block deleting its entry.
 

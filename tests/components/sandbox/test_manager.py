@@ -2,6 +2,9 @@
 
 import asyncio
 from collections.abc import AsyncIterator
+from dataclasses import replace
+import os
+import signal
 import sys
 import time
 
@@ -89,6 +92,62 @@ async def test_crash_restart_budget(hass: HomeAssistant) -> None:
         await mgr.ensure_started("built-in")
 
     await mgr.async_stop_all()
+
+
+FREEZE_CONFIG = SandboxConfig(
+    restart_limit=2,
+    restart_window=1,
+    restart_backoff=0.05,
+    ready_timeout=15,
+    shutdown_grace=1,
+    ping_interval=0.1,
+    ping_timeout=0.3,
+)
+
+
+async def test_freezing_worker_uses_up_restarts(hass: HomeAssistant) -> None:
+    """Freezes count even though noticing one takes longer than the window."""
+    failed = asyncio.Event()
+    frozen: list[int] = []
+
+    def freeze(group: str) -> None:
+        pid = mgr.get(group).pid
+        os.kill(pid, signal.SIGSTOP)
+        frozen.append(pid)
+
+    mgr = SandboxManager(
+        hass,
+        config=FREEZE_CONFIG,
+        on_ready=freeze,
+        on_failed=lambda _group: failed.set(),
+    )
+    try:
+        await mgr.ensure_started("built-in")
+        async with asyncio.timeout(30):
+            await failed.wait()
+    finally:
+        await mgr.async_stop_all()
+    assert len(frozen) == FREEZE_CONFIG.restart_limit
+
+
+async def test_responsive_worker_regains_restarts(hass: HomeAssistant) -> None:
+    """A worker that froze after working well for a while does not use up restarts."""
+    ready: asyncio.Queue[None] = asyncio.Queue()
+    mgr = SandboxManager(
+        hass,
+        config=replace(FREEZE_CONFIG, restart_limit=1),
+        on_ready=lambda _group: ready.put_nowait(None),
+    )
+    try:
+        process = await mgr.ensure_started("built-in")
+        await ready.get()
+        await asyncio.sleep(FREEZE_CONFIG.restart_window * 2)
+        os.kill(process.pid, signal.SIGSTOP)
+        async with asyncio.timeout(20):
+            await ready.get()
+        assert process.state == "running"
+    finally:
+        await mgr.async_stop_all()
 
 
 async def test_multiple_groups_independent(hass: HomeAssistant) -> None:

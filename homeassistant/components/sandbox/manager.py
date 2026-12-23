@@ -1,7 +1,6 @@
 """Sandbox — subprocess lifecycle and supervision."""
 
 import asyncio
-from collections import deque
 from collections.abc import Awaitable, Callable
 import contextlib
 from dataclasses import dataclass
@@ -104,7 +103,9 @@ class SandboxProcess:
         self._stopped: asyncio.Event = asyncio.Event()
         self._stopped.set()
         self._stopping: bool = False
-        self._attempts: deque[float] = deque()
+        # Starts in a row after which the worker did not stay responsive.
+        self._failures = 0
+        self._responsive_for = 0.0
         self._channel: Channel | None = None
 
     @property
@@ -131,7 +132,7 @@ class SandboxProcess:
         self._stopped.clear()
         self._ready.clear()
         self._state = "starting"
-        self._attempts.clear()
+        self._failures = 0
         self._supervisor = asyncio.create_task(
             self._supervise(), name=f"sandbox[{self.group}]"
         )
@@ -272,16 +273,10 @@ class SandboxProcess:
         """Loop spawning the subprocess, applying the restart budget."""
         try:
             while not self._stopping:
-                now = time.monotonic()
-                while (
-                    self._attempts
-                    and now - self._attempts[0] > self._config.restart_window
-                ):
-                    self._attempts.popleft()
-                if len(self._attempts) >= self._config.restart_limit:
+                if self._failures >= self._config.restart_limit:
                     _LOGGER.error(
-                        "Sandbox %s exceeded restart limit (%d attempts in %.0fs);"
-                        " marking failed",
+                        "Sandbox %s exceeded restart limit (%d starts in a row that"
+                        " did not stay responsive for %.0fs); marking failed",
                         self.group,
                         self._config.restart_limit,
                         self._config.restart_window,
@@ -296,10 +291,14 @@ class SandboxProcess:
                             )
                     return
 
-                self._attempts.append(now)
                 self._state = "starting"
                 self._ready.clear()
+                self._responsive_for = 0.0
                 await self._run_one()
+                if self._responsive_for >= self._config.restart_window:
+                    self._failures = 0
+                else:
+                    self._failures += 1
 
                 if self._stopping:
                     return
@@ -515,6 +514,7 @@ class SandboxProcess:
 
     async def _ping_until_unresponsive(self, channel: Channel) -> None:
         """Return once the runtime misses several pings in a row."""
+        started = time.monotonic()
         misses = 0
         while misses < self._config.ping_misses:
             await asyncio.sleep(self._config.ping_interval)
@@ -522,10 +522,11 @@ class SandboxProcess:
                 await channel.call(MSG_PING, None, timeout=self._config.ping_timeout)
             except TimeoutError, ChannelClosedError:
                 misses += 1
+                continue
             except ChannelRemoteError:
-                misses = 0
-            else:
-                misses = 0
+                pass
+            misses = 0
+            self._responsive_for = time.monotonic() - started
 
     def _build_channel(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
