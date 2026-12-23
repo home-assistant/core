@@ -328,6 +328,8 @@ def shutter_control_device(
     level: float = 1.0,
     operation_state: ShutterControlService.State = ShutterControlService.State.STOPPED,
     calibrated: bool = True,
+    reference_moving_time_top_to_bottom_ms: int | None = None,
+    reference_moving_time_bottom_to_top_ms: int | None = None,
 ) -> SHCShutterControl:
     """Build a minimal device double for the shutter_controls/micromodule_shutter_controls buckets."""
     device = create_autospec(SHCShutterControl, instance=True, spec_set=True)
@@ -343,6 +345,12 @@ def shutter_control_device(
     device.level = level
     device.operation_state = operation_state
     device.calibrated = calibrated
+    device.reference_moving_time_top_to_bottom_ms = (
+        reference_moving_time_top_to_bottom_ms
+    )
+    device.reference_moving_time_bottom_to_top_ms = (
+        reference_moving_time_bottom_to_top_ms
+    )
     return device
 
 
