@@ -4431,7 +4431,7 @@
     'state': 'unknown',
   })
 # ---
-# name: test_buttons[inovelli_vtm30][button.white_series_onoff_switch_identify_load_control-entry]
+# name: test_buttons[inovelli_vtm30][button.white_series_onoff_switch_identify_ceiling_light-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -4445,7 +4445,7 @@
     'disabled_by': None,
     'domain': 'button',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'button.white_series_onoff_switch_identify_load_control',
+    'entity_id': 'button.white_series_onoff_switch_identify_ceiling_light',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -4453,12 +4453,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Identify (Load Control)',
+    'object_id_base': 'Identify (Ceiling light)',
     'options': dict({
     }),
     'original_device_class': <ButtonDeviceClass.IDENTIFY: 'identify'>,
     'original_icon': None,
-    'original_name': 'Identify (Load Control)',
+    'original_name': 'Identify (Ceiling light)',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -4468,14 +4468,14 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_buttons[inovelli_vtm30][button.white_series_onoff_switch_identify_load_control-state]
+# name: test_buttons[inovelli_vtm30][button.white_series_onoff_switch_identify_ceiling_light-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'identify',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Identify (Load Control)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Identify (Ceiling light)',
     }),
     'context': <ANY>,
-    'entity_id': 'button.white_series_onoff_switch_identify_load_control',
+    'entity_id': 'button.white_series_onoff_switch_identify_ceiling_light',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
