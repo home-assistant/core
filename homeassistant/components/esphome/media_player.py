@@ -158,7 +158,7 @@ class EsphomeMediaPlayer(
         # Only speech gets the gain. Other announcement media keeps its level.
         gain_db = (
             SPEECH_GAIN_DB
-            if announcement is True and media_id.startswith(_TTS_MEDIA_SOURCE_PREFIX)
+            if announcement is True and _needs_speech_gain(media_id)
             else None
         )
         if media_source.is_media_source_id(media_id):
@@ -404,6 +404,19 @@ def _is_url(url: str) -> bool:
     """Validate the URL can be parsed and at least has scheme + netloc."""
     result = urlparse(url)
     return all([result.scheme, result.netloc])
+
+
+def _needs_speech_gain(media_id: str) -> bool:
+    """Return if the media is speech without a gain in its own options."""
+    if not media_id.startswith(_TTS_MEDIA_SOURCE_PREFIX):
+        return False
+    parsed = tts.parse_media_source_id(media_id.removeprefix(_TTS_MEDIA_SOURCE_PREFIX))
+    if "stream" in parsed:
+        return True
+    # Text-to-speech applies a gain from the options itself
+    return tts.TextToSpeechCommonOption.PREFERRED_GAIN not in (
+        parsed["options"]["options"] or {}
+    )
 
 
 async_setup_entry = partial(

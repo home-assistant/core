@@ -912,17 +912,28 @@ async def test_media_player_proxy(
         # Speech gets a gain as an announcement only
         tts_media_id = "media-source://tts/tts.test?message=hello"
         tts_url = "http://127.0.0.1/api/tts_proxy/test-token.mp3"
-        for announce, expected_format, expected_gain in (
+        announce_format = {
+            "media_format": "wav",
+            "rate": 16000,
+            "channels": 1,
+            "width": 2,
+        }
+        for speech_media_id, announce, expected_format, expected_gain in (
+            (tts_media_id, True, announce_format, 6),
             (
-                True,
-                {"media_format": "wav", "rate": 16000, "channels": 1, "width": 2},
-                6,
-            ),
-            (
+                tts_media_id,
                 False,
                 {"media_format": "flac", "rate": None, "channels": None, "width": None},
                 None,
             ),
+            # A gain in the options is applied by text-to-speech itself
+            (
+                f'{tts_media_id}&tts_options={{"preferred_gain":0}}',
+                True,
+                announce_format,
+                None,
+            ),
+            ("media-source://tts/-stream-/test-token.mp3", True, announce_format, 6),
         ):
             mock_async_create_proxy_url.reset_mock()
             with patch(
@@ -937,7 +948,7 @@ async def test_media_player_proxy(
                     {
                         TargetKey.ENTITY_ID: "media_player.test_my_media_player",
                         MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
-                        MediaPlayerServiceArgument.MEDIA_CONTENT_ID: tts_media_id,
+                        MediaPlayerServiceArgument.MEDIA_CONTENT_ID: speech_media_id,
                         MediaPlayerServiceArgument.ANNOUNCE: announce,
                     },
                     blocking=True,

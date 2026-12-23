@@ -122,6 +122,7 @@ __all__ = [
     "async_get_media_source_audio",
     "generate_media_source_id",
     "get_engine_instance",
+    "parse_media_source_id",
 ]
 
 _LOGGER = logging.getLogger(__name__)
