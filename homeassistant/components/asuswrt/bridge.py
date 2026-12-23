@@ -1,4 +1,4 @@
-"""aioasuswrt and pyasuswrt bridge classes."""
+"""aioasuswrt and AsusRouter bridge classes."""
 
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Coroutine
@@ -7,14 +7,19 @@ import logging
 from typing import Any, NamedTuple, override
 
 from aioasuswrt.asuswrt import AsusWrt as AsusWrtLegacy
-from aiohttp import ClientSession
+from aiohttp import ClientSession, CookieJar
 from asusrouter import AsusRouter, AsusRouterError
 from asusrouter.config import ARConfigKey
-from asusrouter.modules.client import AsusClient
-from asusrouter.modules.connection import ConnectionState
-from asusrouter.modules.data import AsusData
-from asusrouter.modules.homeassistant import convert_to_ha_data, convert_to_ha_sensors
-from asusrouter.tools.connection import get_cookie_jar
+from asusrouter.config.connection import ARConnectionConfigKey
+from asusrouter.modules.clients import ARClient, ARClientsSourceUniversal
+from asusrouter.modules.clock import ARClockSourceUniversal
+from asusrouter.modules.common.metrics import ARMetricType
+from asusrouter.modules.source import ARDataSource
+from asusrouter.modules.sysinfo import ARSysInfoSourceUniversal, ARSysInfoType
+from asusrouter.modules.system_status import ARSystemStatusSource, ARSystemType
+from asusrouter.modules.temperature import ARTemperatureSourceUniversal
+from asusrouter.modules.traffic import ARTrafficSource, ARTrafficType
+from asusrouter.tools.identifiers import MacAddress
 
 from homeassistant.const import (
     CONF_HOST,
@@ -48,7 +53,17 @@ from .const import (
     SENSORS_TEMPERATURES_LEGACY,
     SENSORS_UPTIME,
 )
-from .helpers import clean_dict, translate_to_legacy
+from .helpers import (
+    CPU,
+    LOAD_AVG,
+    MEMORY,
+    MEMORY_SIZES,
+    TEMPERATURES,
+    UPTIME,
+    WAN_BYTES,
+    WAN_RATES,
+    rename,
+)
 
 SENSORS_TYPE_BYTES = "sensors_bytes"
 SENSORS_TYPE_COUNT = "sensors_count"
@@ -129,7 +144,7 @@ class AsusWrtBridge(ABC):
         if conf[CONF_PROTOCOL] in (PROTOCOL_HTTPS, PROTOCOL_HTTP):
             session = async_create_clientsession(
                 hass,
-                cookie_jar=get_cookie_jar(),
+                cookie_jar=CookieJar(unsafe=True, quote_cookie=False),
             )
             return AsusWrtHttpBridge(conf, session)
         return AsusWrtLegacyBridge(conf, options)
@@ -356,6 +371,7 @@ class AsusWrtHttpBridge(AsusWrtBridge):
         # Get API configuration
         config = self._get_api_config()
         self._api = self._get_api(conf, session, config)
+        self._system_status_source = ARSystemStatusSource()
 
     @staticmethod
     def _get_api(
@@ -370,6 +386,10 @@ class AsusWrtHttpBridge(AsusWrtBridge):
             port=conf.get(CONF_PORT),
             session=session,
             config=config,
+            connection_config={
+                # Force legacy CPU/RAM data fetch for a unified data format
+                ARConnectionConfigKey.FORCE_LEGACY_SYSTEM_STATUS: True,
+            },
         )
 
     def _get_api_config(self) -> dict[ARConfigKey, Any]:
@@ -391,77 +411,69 @@ class AsusWrtHttpBridge(AsusWrtBridge):
     @override
     async def async_connect(self) -> None:
         """Connect to the device."""
-        await self._api.async_connect()
-
-        # Collect the identity
-        _identity = await self._api.async_get_identity()
+        if not await self._api.async_connect():
+            raise AsusRouterError("Cannot connect to the device")
 
         # get main router properties
-        if mac := _identity.mac:
-            self._label_mac = format_mac(mac)
+        identity = self._api.description
+        if mac := identity.mac:
+            self._label_mac = format_mac(str(mac))
         self._configuration_url = self._api.webpanel
-        self._firmware = str(_identity.firmware)
-        self._model = _identity.model
-        self._model_id = _identity.product_id
-        self._serial_number = _identity.serial
+        self._firmware = str(identity.firmware) or None
+        # The AiMesh model name is the friendliest one
+        node = identity.aimesh.get(identity.mac)
+        self._model = (
+            (node.model_display if node else None)
+            or identity.model_original
+            or identity.model
+        )
+        self._model_id = identity.model
+        self._serial_number = (
+            str(identity.serial) if identity.serial is not None else None
+        )
 
     @override
     async def async_disconnect(self) -> None:
         """Disconnect to the device."""
         await self._api.async_disconnect()
 
-    async def _get_data(
-        self,
-        datatype: AsusData,
-        force: bool = False,
-    ) -> dict[str, Any]:
-        """Get data from the device.
-
-        This is a generic method which automatically converts to
-        the Home Assistant-compatible format.
-        """
+    async def _get_data(self, source: ARDataSource, force: bool = False) -> Any:
+        """Get data from the device."""
         try:
-            raw = await self._api.async_get_data(datatype, force=force)
-            return translate_to_legacy(clean_dict(convert_to_ha_data(raw)))
+            data = await self._api.async_fetch_data(source, force=force)
         except AsusRouterError as ex:
             raise UpdateFailed(ex) from ex
+        return (data or {}).get(source) or {}
 
-    async def _get_sensors(self, datatype: AsusData) -> list[str]:
-        """Get the available sensors.
-
-        This is a generic method which automatically converts to
-        the Home Assistant-compatible format.
-        """
-        sensors = []
+    async def _get_sensors(
+        self, method: Callable[[], Awaitable[dict[str, Any]]]
+    ) -> list[str]:
+        """Get the available sensors."""
         try:
-            data = await self._api.async_get_data(datatype)
-            # Get the list of sensors from the raw data
-            # and translate in to the legacy format
-            sensors = translate_to_legacy(convert_to_ha_sensors(data, datatype))
-            _LOGGER.debug("Available `%s` sensors: %s", datatype.value, sensors)
-        except AsusRouterError as ex:
-            _LOGGER.warning(
-                "Cannot get available `%s` sensors with exception: %s",
-                datatype.value,
-                ex,
-            )
+            sensors = list(await method())
+        except UpdateFailed as ex:
+            _LOGGER.warning("Cannot get available sensors with exception: %s", ex)
+            return []
+        _LOGGER.debug("Available sensors: %s", sensors)
         return sensors
 
     @override
     async def async_get_connected_devices(self) -> dict[str, WrtDevice]:
         """Get list of connected devices."""
-        api_devices: dict[str, AsusClient] = await self._api.async_get_data(
-            AsusData.CLIENTS, force=True
-        )
+        data = await self._api.async_fetch_data(ARClientsSourceUniversal)
+        clients: dict[MacAddress, ARClient] = (data or {}).get(
+            ARClientsSourceUniversal
+        ) or {}
         return {
-            format_mac(mac): WrtDevice(
-                dev.connection.ip_address, dev.description.name, dev.connection.node
+            format_mac(str(mac)): WrtDevice(
+                str(client.connection.ip),
+                client.name,
+                str(client.connection.node) if client.connection.node else None,
             )
-            for mac, dev in api_devices.items()
-            if dev.connection is not None
-            and dev.description is not None
-            and dev.connection.ip_address is not None
-            and dev.state is ConnectionState.CONNECTED
+            for mac, client in clients.items()
+            if client.online
+            and client.connection is not None
+            and client.connection.ip is not None
         }
 
     @override
@@ -473,11 +485,11 @@ class AsusWrtHttpBridge(AsusWrtBridge):
                 KEY_METHOD: self._get_bytes,
             },
             SENSORS_TYPE_CPU: {
-                KEY_SENSORS: await self._get_sensors(AsusData.CPU),
+                KEY_SENSORS: await self._get_sensors(self._get_cpu_usage_fresh),
                 KEY_METHOD: self._get_cpu_usage,
             },
             SENSORS_TYPE_LOAD_AVG: {
-                KEY_SENSORS: await self._get_sensors(AsusData.SYSINFO),
+                KEY_SENSORS: await self._get_sensors(self._get_load_avg),
                 KEY_METHOD: self._get_load_avg,
             },
             SENSORS_TYPE_MEMORY: {
@@ -493,44 +505,68 @@ class AsusWrtHttpBridge(AsusWrtBridge):
                 KEY_METHOD: self._get_uptime,
             },
             SENSORS_TYPE_TEMPERATURES: {
-                KEY_SENSORS: await self._get_sensors(AsusData.TEMPERATURE),
+                KEY_SENSORS: await self._get_sensors(self._get_temperatures),
                 KEY_METHOD: self._get_temperatures,
             },
         }
 
-    async def _get_bytes(self) -> Any:
-        """Fetch byte information from the router."""
-        return await self._get_data(AsusData.NETWORK)
+    async def _get_wan(self) -> dict[ARMetricType, Any]:
+        """Fetch the WAN traffic of the router."""
+        data = await self._get_data(ARTrafficSource(link=ARTrafficType.WAN))
+        return data.get(ARTrafficType.WAN) or {}
 
-    async def _get_rates(self) -> Any:
+    async def _get_system_status(self, force: bool = False) -> dict[ARSystemType, Any]:
+        """Fetch the CPU and RAM status of the router."""
+        data = await self._get_data(self._system_status_source, force=force)
+        return data.get(self._api.description.mac) or {}
+
+    async def _get_bytes(self) -> dict[str, Any]:
+        """Fetch byte information from the router."""
+        return rename(await self._get_wan(), WAN_BYTES)
+
+    async def _get_rates(self) -> dict[str, Any]:
         """Fetch rates information from the router."""
-        data = await self._get_data(AsusData.NETWORK)
         # Convert from bits/s to Bytes/s for compatibility with legacy sensors
         return {
-            key: (
-                value / 8
-                if key in SENSORS_RATES and isinstance(value, (int, float))
-                else value
-            )
-            for key, value in data.items()
+            key: value / 8
+            for key, value in rename(await self._get_wan(), WAN_RATES).items()
         }
 
-    async def _get_load_avg(self) -> Any:
+    async def _get_load_avg(self) -> dict[str, Any]:
         """Fetch cpu load avg information from the router."""
-        return await self._get_data(AsusData.SYSINFO)
+        data = await self._get_data(ARSysInfoSourceUniversal)
+        return rename(data.get(ARSysInfoType.LOAD_AVERAGE) or {}, LOAD_AVG)
 
-    async def _get_temperatures(self) -> Any:
+    async def _get_temperatures(self) -> dict[str, Any]:
         """Fetch temperatures information from the router."""
-        return await self._get_data(AsusData.TEMPERATURE)
+        return rename(await self._get_data(ARTemperatureSourceUniversal), TEMPERATURES)
 
-    async def _get_cpu_usage(self) -> Any:
+    async def _get_cpu_usage(self, force: bool = False) -> dict[str, Any]:
         """Fetch cpu information from the router."""
-        return await self._get_data(AsusData.CPU)
+        status = await self._get_system_status(force=force)
+        usage = {
+            system_type: values.get(ARMetricType.USAGE)
+            for system_type, values in status.items()
+        }
+        return rename(usage, CPU)
 
-    async def _get_memory_usage(self) -> Any:
+    async def _get_cpu_usage_fresh(self) -> dict[str, Any]:
+        """Fetch cpu information from two fresh samples."""
+        # Legacy CPU usage is a delta, so the first sample has none
+        await self._get_system_status(force=True)
+        return await self._get_cpu_usage(force=True)
+
+    async def _get_memory_usage(self) -> dict[str, Any]:
         """Fetch memory information from the router."""
-        return await self._get_data(AsusData.RAM)
+        status = await self._get_system_status()
+        ram = status.get(ARSystemType.RAM) or {}
+        # Convert sizes from bytes to KiB for compatibility with legacy sensors
+        memory = {
+            metric: value / 1024 if metric in MEMORY_SIZES else value
+            for metric, value in ram.items()
+        }
+        return rename(memory, MEMORY)
 
     async def _get_uptime(self) -> dict[str, Any]:
         """Fetch uptime from the router."""
-        return await self._get_data(AsusData.BOOTTIME)
+        return rename(await self._get_data(ARClockSourceUniversal), UPTIME)

@@ -37,12 +37,14 @@ async def async_setup_entry(
             EngieBeEpexTomorrowAvailableSensor(
                 epex,
                 ban=ban,
-                device_info=runtime_data.households[ban].prices.device_info,
+                device_info=runtime_data.households[ban].ban_device_info,
             )
             for ban in bans
         )
 
-    runtime_data.async_add_epex_entities(_async_add_tomorrow_available_sensors)
+    entry.async_on_unload(
+        runtime_data.async_add_epex_entities(_async_add_tomorrow_available_sensors)
+    )
 
 
 class EngieBeEpexTomorrowAvailableSensor(

@@ -735,6 +735,7 @@ async def test_white(hass: HomeAssistant) -> None:
         "white",
     ]
 
+    service_call_events = async_capture_events(hass, EVENT_CALL_SERVICE)
     await hass.services.async_call(
         "light",
         "turn_on",
@@ -742,6 +743,12 @@ async def test_white(hass: HomeAssistant) -> None:
         blocking=True,
     )
     await hass.async_block_till_done()
+
+    assert service_call_events[-1].data["service_data"] == {
+        TargetKey.ENTITY_ID: ["light.test1", "light.test2"],
+        LightServiceArgument.WHITE: True,
+        LightServiceArgument.BRIGHTNESS: 128,
+    }
 
     state = hass.states.get("light.light_group")
     assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "white"

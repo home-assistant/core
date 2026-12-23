@@ -1,5 +1,6 @@
 """Constants for the Imou tests."""
 
+from pyimouapi.bulb_light import empty_bulb_state
 from pyimouapi.const import (
     PARAM_BATTERY,
     PARAM_COLLECTION_POINT,
@@ -121,23 +122,31 @@ def create_online_device(
     name: str,
     *,
     channel_id: str | None = None,
+    channel_name: str | None = None,
+    parent_device_id: str | None = None,
+    parent_product_id: str | None = None,
     button_keys: tuple[str, ...] = (),
     switches: dict[str, dict] | None = None,
     sensors: dict[str, dict] | None = None,
     selects: dict[str, dict] | None = None,
     binary_sensors: dict[str, dict] | None = None,
+    bulb: dict[str, int | bool] | None = None,
 ) -> ImouHaDevice:
     """Build an online ImouHaDevice for tests."""
     return create_device(
         device_id,
         name,
         channel_id=channel_id,
+        channel_name=channel_name,
+        parent_device_id=parent_device_id,
+        parent_product_id=parent_product_id,
         button_keys=button_keys,
         status=DeviceStatus.ONLINE,
         switches=switches,
         sensors=sensors,
         selects=selects,
         binary_sensors=binary_sensors,
+        bulb=bulb,
     )
 
 
@@ -165,17 +174,27 @@ def create_device(
     name: str,
     *,
     channel_id: str | None = None,
+    channel_name: str | None = None,
+    parent_device_id: str | None = None,
+    parent_product_id: str | None = None,
     button_keys: tuple[str, ...] = (),
     status: DeviceStatus = DeviceStatus.ONLINE,
     switches: dict[str, dict] | None = None,
     sensors: dict[str, dict] | None = None,
     selects: dict[str, dict] | None = None,
     binary_sensors: dict[str, dict] | None = None,
+    bulb: dict[str, int | bool] | None = None,
 ) -> ImouHaDevice:
     """Build an ImouHaDevice for tests."""
     device = ImouHaDevice(device_id, name, "Imou", "m1", "1.0")
     if channel_id is not None:
         device.set_channel_id(channel_id)
+    if channel_name is not None:
+        device.set_channel_name(channel_name)
+    if parent_device_id is not None:
+        device.set_parent_device_id(parent_device_id)
+    if parent_product_id is not None:
+        device.set_parent_product_id(parent_product_id)
     for key in button_keys:
         device._buttons[key] = {}
     device._sensors[PARAM_STATUS] = {
@@ -192,7 +211,23 @@ def create_device(
         device._binary_sensors.update(
             {key: dict(value) for key, value in binary_sensors.items()}
         )
+    if bulb is not None:
+        device.bulb_light = dict(bulb)
     return device
+
+
+def light_mock_devices() -> list[ImouHaDevice]:
+    """Return a fresh color-bulb device list for tests."""
+    state = empty_bulb_state()
+    state["on"] = True
+    return [
+        create_online_device(
+            "d1",
+            "Device 1",
+            button_keys=(),
+            bulb=state,
+        ),
+    ]
 
 
 def default_mock_devices() -> list[ImouHaDevice]:

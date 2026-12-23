@@ -28,6 +28,7 @@ from homeassistant.const import (
     UnitOfVolumeFlowRate,
 )
 from homeassistant.core import (
+    CoreState,
     Event,
     EventStateChangedData,
     HomeAssistant,
@@ -1323,3 +1324,39 @@ async def test_on_no_max_sub_interval_expect_no_timebased_updates(
         await hass.async_block_till_done()
         state_after_100s = hass.states.get("sensor.integration")
         assert state_after_100s == state_after_last_state_change
+
+
+async def test_no_integration_while_stopping(
+    hass: HomeAssistant,
+) -> None:
+    """Test integral does not advance once Home Assistant is stopping."""
+    start_time = dt_util.utcnow()
+    with freeze_time(start_time) as freezer:
+        await _setup_integral_sensor(hass, max_sub_interval=DEFAULT_MAX_SUB_INTERVAL)
+        await _update_source_sensor(hass, 100)
+
+        freezer.tick(30)
+        async_fire_time_changed(hass, dt_util.now())
+        await _update_source_sensor(hass, 100)
+
+        state_before_stop = hass.states.get("sensor.integration")
+        assert state_before_stop is not None
+        assert float(state_before_stop.state) > 0
+
+        hass.set_state(CoreState.stopping)
+
+        freezer.tick(30)
+        async_fire_time_changed(hass, dt_util.now())
+        await _update_source_sensor(hass, 200)
+
+        state_after_event = hass.states.get("sensor.integration")
+        assert state_after_event is not None
+        assert state_after_event.state == state_before_stop.state
+
+        freezer.tick(61)
+        async_fire_time_changed(hass, dt_util.now())
+        await hass.async_block_till_done()
+
+        state_after_timer = hass.states.get("sensor.integration")
+        assert state_after_timer is not None
+        assert state_after_timer.state == state_before_stop.state

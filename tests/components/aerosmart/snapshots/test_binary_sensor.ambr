@@ -202,6 +202,56 @@
     'state': 'off',
   })
 # ---
+# name: test_all_entities[binary_sensor.aerosmart_co2_measurement_active-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('aerosmart', '01JZ8M2Q4T6Y9V3B5N7K1W0XAE')]>,
+    'disabled_by': None,
+    'domain': 'binary_sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'binary_sensor.aerosmart_co2_measurement_active',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'CO₂ measurement active',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'CO₂ measurement active',
+    'platform': 'aerosmart',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'carbon_dioxide_co2_measurement',
+    'unique_id': '01JZ8M2Q4T6Y9V3B5N7K1W0XAE_carbon_dioxide_co2_measurement',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities[binary_sensor.aerosmart_co2_measurement_active-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'aerosmart CO₂ measurement active',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.aerosmart_co2_measurement_active',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'on',
+  })
+# ---
 # name: test_all_entities[binary_sensor.aerosmart_co2_sensor_fault-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -1309,6 +1359,56 @@
     'state': 'off',
   })
 # ---
+# name: test_all_entities[binary_sensor.aerosmart_heat_pump_high_pressure_input-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('aerosmart', '01JZ8M2Q4T6Y9V3B5N7K1W0XAE')]>,
+    'disabled_by': None,
+    'domain': 'binary_sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'binary_sensor.aerosmart_heat_pump_high_pressure_input',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Heat pump high pressure input',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Heat pump high pressure input',
+    'platform': 'aerosmart',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'heat_pump_wp_hochdruck',
+    'unique_id': '01JZ8M2Q4T6Y9V3B5N7K1W0XAE_heat_pump_wp_hochdruck',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities[binary_sensor.aerosmart_heat_pump_high_pressure_input-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'aerosmart Heat pump high pressure input',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.aerosmart_heat_pump_high_pressure_input',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'on',
+  })
+# ---
 # name: test_all_entities[binary_sensor.aerosmart_heat_pump_low_pressure_fault-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -1354,6 +1454,56 @@
     }),
     'context': <ANY>,
     'entity_id': 'binary_sensor.aerosmart_heat_pump_low_pressure_fault',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_all_entities[binary_sensor.aerosmart_heat_pump_low_pressure_input-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('aerosmart', '01JZ8M2Q4T6Y9V3B5N7K1W0XAE')]>,
+    'disabled_by': None,
+    'domain': 'binary_sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'binary_sensor.aerosmart_heat_pump_low_pressure_input',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Heat pump low pressure input',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Heat pump low pressure input',
+    'platform': 'aerosmart',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'heat_pump_wp_niederdruck',
+    'unique_id': '01JZ8M2Q4T6Y9V3B5N7K1W0XAE_heat_pump_wp_niederdruck',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities[binary_sensor.aerosmart_heat_pump_low_pressure_input-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'aerosmart Heat pump low pressure input',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.aerosmart_heat_pump_low_pressure_input',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -2066,6 +2216,57 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'off',
+  })
+# ---
+# name: test_all_entities[binary_sensor.aerosmart_service_door-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('aerosmart', '01JZ8M2Q4T6Y9V3B5N7K1W0XAE')]>,
+    'disabled_by': None,
+    'domain': 'binary_sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'binary_sensor.aerosmart_service_door',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Service door',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.DOOR: 'door'>,
+    'original_icon': None,
+    'original_name': 'Service door',
+    'platform': 'aerosmart',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'general_revisionstuer',
+    'unique_id': '01JZ8M2Q4T6Y9V3B5N7K1W0XAE_general_revisionstuer',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities[binary_sensor.aerosmart_service_door-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'door',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'aerosmart Service door',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.aerosmart_service_door',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'on',
   })
 # ---
 # name: test_all_entities[binary_sensor.aerosmart_shading_request-entry]
