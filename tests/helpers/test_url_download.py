@@ -219,8 +219,13 @@ async def tls_server(hass: HomeAssistant, tmp_path: Path) -> AsyncGenerator[Test
         loop: asyncio.AbstractEventLoop, context: dict[str, Any]
     ) -> None:
         # The server sees a failed handshake when the client rejects the certificate
-        if not isinstance(context.get("exception"), ConnectionResetError):
-            exception_handler(loop, context)
+        if context.get(
+            "message"
+        ) == "Error on transport creation for incoming connection" and isinstance(
+            context.get("exception"), ConnectionResetError
+        ):
+            return
+        exception_handler(loop, context)
 
     loop.set_exception_handler(ignore_handshake_errors)
     test_server = TestServer(_make_app())
@@ -255,6 +260,7 @@ async def test_untrusted_certificate(
 
     assert exc_info.value.translation_key == "download_certificate_error"
     assert exc_info.value.__cause__ is None
+    assert exc_info.value.__suppress_context__
 
 
 async def test_untrusted_certificate_no_verify(
