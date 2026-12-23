@@ -35,6 +35,7 @@ ATTR_APP_DATA = "app_data"
 ATTR_APP_ID = "app_id"
 ATTR_APP_NAME = "app_name"
 ATTR_APP_VERSION = "app_version"
+ATTR_DEVICE_ID = "device_id"
 ATTR_DEVICE_NAME = "device_name"
 ATTR_MANUFACTURER = "manufacturer"
 ATTR_MODEL = "model"
@@ -73,6 +74,10 @@ ATTR_EVENT_TYPE = "event_type"
 
 ATTR_TEMPLATE = "template"
 ATTR_TEMPLATE_VARIABLES = "variables"
+
+ATTR_DOMAIN = "domain"
+ATTR_SERVICE = "service"
+ATTR_SERVICE_DATA = "service_data"
 
 ATTR_WEBHOOK_DATA = "data"
 ATTR_WEBHOOK_ENCRYPTED = "encrypted"

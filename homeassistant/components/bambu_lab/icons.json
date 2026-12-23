@@ -29,6 +29,15 @@
       "current_layer": {
         "default": "mdi:layers"
       },
+      "current_stage": {
+        "default": "mdi:list-status"
+      },
+      "external_spool": {
+        "default": "mdi:album",
+        "state": {
+          "empty": "mdi:circle-outline"
+        }
+      },
       "hotend": {
         "default": "mdi:printer-3d-nozzle-outline",
         "state": {

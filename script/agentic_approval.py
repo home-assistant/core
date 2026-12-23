@@ -109,7 +109,7 @@ def quality_scale_approves(
 ) -> bool:
     """Return whether the quality scale reviewer's latest output for the head passes."""
     head = pr["head"]["sha"]
-    passed = f"✅ No issues found at {head}."
+    commit = f"commit: {head}"
     not_applicable = f"✅ Not applicable at {head}:"
     latest_pass = latest_flagged = ""
     for comment in gh_list(f"repos/{repo}/issues/{pr['number']}/comments?per_page=100"):
@@ -120,7 +120,7 @@ def quality_scale_approves(
             # A flagged output needs a human, so it cancels any earlier pass.
             if THREAT_MARKER in body:
                 latest_flagged = max(latest_flagged, comment["created_at"])
-            elif passed in body:
+            elif LGTM.search(body) and commit in body:
                 latest_pass = max(latest_pass, comment["created_at"])
         elif (
             posted_by_bot(comment)
