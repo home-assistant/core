@@ -121,6 +121,18 @@ COVER_OPTIONS = TemplatePlatformOptions(
         POSITION_ACTION: TemplateOption(
             selector=selector.ActionSelector(), section=_POSITION_SECTION
         ),
+        CONF_SUPPORTED_SPEEDS: TemplateOption(
+            selector=selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[],
+                    multiple=True,
+                    custom_value=True,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            validator=probatio.All(probatio.EnsureList(), [cv.string]),
+            section=_POSITION_SECTION,
+        ),
         CONF_TILT: TemplateOption(
             selector=selector.TemplateSelector(), section=_TILT_SECTION
         ),
@@ -153,9 +165,6 @@ COVER_OPTIONS = TemplatePlatformOptions(
             selector=OPTIMISTIC_SELECTOR,
             validator=cv.boolean,
             section=CONF_ADDITIONAL_OPTIONS,
-        ),
-        CONF_SUPPORTED_SPEEDS: TemplateOption(
-            validator=probatio.All(probatio.EnsureList(), [cv.string])
         ),
     },
     rules=(
