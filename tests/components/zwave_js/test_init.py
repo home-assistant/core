@@ -849,6 +849,8 @@ async def test_setup_skips_node_removed_before_its_setup_started(
         )
         not in client.async_send_command.call_args_list
     )
+    assert not removed_node._listeners.get("value notification")
+    assert not removed_node._listeners.get("notification")
 
 
 async def test_setup_cancels_started_node_setups_when_cancelled(
@@ -939,34 +941,68 @@ def _scene_activation_event(node: Node) -> Event:
     )
 
 
-async def test_reload_relays_value_notification_of_node_that_waits_for_its_setup(
+async def test_reload_relays_notifications_of_node_that_waits_for_its_setup(
     hass: HomeAssistant,
     client: MagicMock,
     multisensor_6: Node,
     climate_radio_thermostat_ct100_plus: Node,
     integration: MockConfigEntry,
 ) -> None:
-    """Test a reload relays a value notification of a node that still waits for its setup."""
+    """Test a reload relays the stateless notifications of a node that still waits for its setup."""
     thermostat = climate_radio_thermostat_ct100_plus
-    events = async_capture_events(hass, "zwave_js_value_notification")
+    value_notifications = async_capture_events(hass, "zwave_js_value_notification")
+    notifications = async_capture_events(hass, "zwave_js_notification")
+    listener_counts = {
+        event: len(thermostat._listeners[event])
+        for event in ("value notification", "notification")
+    }
+    notification_event = Event(
+        type="notification",
+        data={
+            "source": "node",
+            "event": "notification",
+            "nodeId": thermostat.node_id,
+            "endpointIndex": 0,
+            "ccId": 113,
+            "args": {
+                "type": 6,
+                "event": 5,
+                "label": "Access Control",
+                "eventLabel": "Keypad lock operation",
+                "parameters": {"userId": 1},
+            },
+        },
+    )
 
-    # Reload with a notification of the thermostat while it waits for its setup
+    # Reload with both notifications of the thermostat while it waits for its setup
     with _send_events_when_setup_reaches_node(
-        hass, client, multisensor_6, _scene_activation_event(thermostat)
+        hass,
+        client,
+        multisensor_6,
+        _scene_activation_event(thermostat),
+        notification_event,
     ):
         await hass.config_entries.async_reload(integration.entry_id)
         await hass.async_block_till_done()
 
     assert integration.state is ConfigEntryState.LOADED
-    assert len(events) == 1
-    assert events[0].data["node_id"] == thermostat.node_id
-    assert events[0].data["value"] == 16
+    assert len(value_notifications) == 1
+    assert value_notifications[0].data["node_id"] == thermostat.node_id
+    assert value_notifications[0].data["value"] == 16
+    assert len(notifications) == 1
+    assert notifications[0].data["node_id"] == thermostat.node_id
+    assert notifications[0].data["event_label"] == "Keypad lock operation"
 
-    # A notification after the reload must reach the event bus once
+    # A listener of the setup loop that stays registered adds to these counts
+    assert listener_counts == {
+        event: len(thermostat._listeners[event]) for event in listener_counts
+    }
+
+    # Send a notification after the reload
     client.driver.receive_event(_scene_activation_event(thermostat))
     await hass.async_block_till_done()
 
-    assert len(events) == 2
+    assert len(value_notifications) == 2
 
 
 async def test_reload_relays_value_notification_of_node_that_becomes_ready_before_its_setup(

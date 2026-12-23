@@ -535,8 +535,9 @@ class DriverEvents:
                         f"{DOMAIN}_node_{node.node_id}_added",
                     )
                 )
-                # Relay the buffered events of a ready node. Its task registered
-                # the device and the notification listeners before its first wait
+                # Relay the buffered events of a ready node. async_on_node_added
+                # must register its device and its notification listeners
+                # before the first await
                 stop_buffering(bool(node.ready))
                 await asyncio.sleep(0)
         except asyncio.CancelledError:
