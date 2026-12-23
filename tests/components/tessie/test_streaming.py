@@ -20,7 +20,11 @@ from tesla_fleet_api.exceptions import (
 
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockService, LockState
 from homeassistant.components.tessie.coordinator import TESSIE_SYNC_INTERVAL
-from homeassistant.components.tessie.entity import STREAM_DISCONNECT_GRACE_PERIOD
+from homeassistant.components.tessie.entity import (
+    STREAM_DISCONNECT_GRACE_PERIOD,
+    stream_float,
+    stream_int,
+)
 from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
@@ -98,6 +102,28 @@ async def test_streaming_locks(
         )
         mock_run.assert_called_once()
     assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+
+    with patch("homeassistant.components.tessie.lock.unlock") as mock_unlock:
+        await hass.services.async_call(
+            LOCK_DOMAIN,
+            LockService.UNLOCK,
+            {TargetKey.ENTITY_ID: ["lock.test_lock"]},
+            blocking=True,
+        )
+        mock_unlock.assert_called_once()
+    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+
+    with patch(
+        "homeassistant.components.tessie.lock.open_unlock_charge_port"
+    ) as mock_unlock_cable:
+        await hass.services.async_call(
+            LOCK_DOMAIN,
+            LockService.UNLOCK,
+            {TargetKey.ENTITY_ID: ["lock.test_charge_cable_lock"]},
+            blocking=True,
+        )
+        mock_unlock_cable.assert_called_once()
+    assert hass.states.get("lock.test_charge_cable_lock").state == LockState.UNLOCKED
 
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
@@ -398,3 +424,17 @@ async def test_streaming_unavailable_on_initial_connection_failure(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get("lock.test_lock").state == STATE_UNAVAILABLE
+
+
+def test_stream_numeric_helpers() -> None:
+    """Test stream_float and stream_int coercion for telemetry values."""
+    assert stream_float(None) is None
+    assert stream_float(True) is None
+    assert stream_float("not-a-number") is None
+    assert stream_float("54.5") == 54.5
+    assert stream_float(42) == 42.0
+
+    assert stream_int(None) is None
+    assert stream_int("bad") is None
+    assert stream_int("180000") == 180000
+    assert stream_int(12.9) == 12
