@@ -1,8 +1,10 @@
 """The tests for the device tracker component."""
 
 from datetime import datetime, timedelta
+from enum import StrEnum
 import json
 import logging
+from types import ModuleType
 from unittest.mock import call, patch
 
 import pytest
@@ -12,6 +14,8 @@ from pytest_homeassistant.common import (
     RegistryEntryWithDefaults,
     assert_setup_component,
     async_fire_time_changed,
+    import_and_test_deprecated_constant,
+    import_and_test_deprecated_constant_enum,
     mock_integration,
     mock_platform,
     mock_registry,
@@ -22,7 +26,9 @@ from pytest_homeassistant.common import (
 from homeassistant.components import device_tracker, zone
 from homeassistant.components.device_tracker import (
     DOMAIN,
+    DeviceTrackerEntityCapabilityAttribute,
     DeviceTrackerEntityStateAttribute,
+    ScannerEntityStateAttribute,
     SourceType,
     TrackerEntity,
     TrackerEntityStateAttribute,
@@ -650,7 +656,7 @@ async def test_async_added_to_hass(hass: HomeAssistant) -> None:
         EntityStateAttribute.LATITUDE: -33,
         DeviceTrackerEntityStateAttribute.SOURCE_TYPE: "gps",
         TrackerEntityStateAttribute.GPS_ACCURACY: 2,
-        const.ATTR_BATTERY: 100,
+        legacy.ATTR_BATTERY: 100,
     }
     mock_restore_cache(hass, [State("device_tracker.jk", "home", attr)])
 
@@ -718,7 +724,7 @@ async def test_backward_compatibility_for_track_new(
 ) -> None:
     """Test backward compatibility for track new."""
     tracker = legacy.DeviceTracker(
-        hass, timedelta(seconds=60), False, {device_tracker.CONF_TRACK_NEW: True}, []
+        hass, timedelta(seconds=60), False, {legacy.CONF_TRACK_NEW: True}, []
     )
     await tracker.async_see(dev_id=13)
     await hass.async_block_till_done()
@@ -731,7 +737,7 @@ async def test_old_style_track_new_is_skipped(
 ) -> None:
     """Test old style config is skipped."""
     tracker = legacy.DeviceTracker(
-        hass, timedelta(seconds=60), None, {device_tracker.CONF_TRACK_NEW: False}, []
+        hass, timedelta(seconds=60), None, {legacy.CONF_TRACK_NEW: False}, []
     )
     await tracker.async_see(dev_id=14)
     await hass.async_block_till_done()
@@ -901,3 +907,93 @@ async def test_unsupported_legacy_config_creates_issue(
         "platform_key": f"platform: {integration_domain}",
         "yaml_example": f"```yaml\n{device_tracker.DOMAIN}:\n  - platform: {integration_domain}\n```",
     }
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(device_tracker, id="device_tracker"),
+        pytest.param(const, id="device_tracker.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("constant_name", "value"),
+    [
+        pytest.param("ATTR_ATTRIBUTES", "attributes", id="ATTR_ATTRIBUTES"),
+        pytest.param("ATTR_BATTERY", "battery", id="ATTR_BATTERY"),
+        pytest.param("ATTR_DEV_ID", "dev_id", id="ATTR_DEV_ID"),
+        pytest.param("ATTR_GPS", "gps", id="ATTR_GPS"),
+        pytest.param("ATTR_LOCATION_NAME", "location_name", id="ATTR_LOCATION_NAME"),
+        pytest.param(
+            "CONF_NEW_DEVICE_DEFAULTS",
+            "new_device_defaults",
+            id="CONF_NEW_DEVICE_DEFAULTS",
+        ),
+        pytest.param("CONF_SCAN_INTERVAL", "interval_seconds", id="CONF_SCAN_INTERVAL"),
+        pytest.param("CONF_TRACK_NEW", "track_new_devices", id="CONF_TRACK_NEW"),
+        pytest.param("DEFAULT_TRACK_NEW", True, id="DEFAULT_TRACK_NEW"),
+    ],
+)
+def test_deprecated_legacy_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    constant_name: str,
+    value: str | bool,
+) -> None:
+    """Test the deprecated legacy constants."""
+    import_and_test_deprecated_constant(
+        caplog, module, constant_name, None, value, "2027.5.0"
+    )
+
+
+@pytest.mark.parametrize(
+    ("constant_name", "value"),
+    [
+        pytest.param("ATTR_CONSIDER_HOME", "consider_home", id="ATTR_CONSIDER_HOME"),
+        pytest.param(
+            "PLATFORM_TYPE_ENTITY", "entity_platform", id="PLATFORM_TYPE_ENTITY"
+        ),
+        pytest.param("PLATFORM_TYPE_LEGACY", "legacy", id="PLATFORM_TYPE_LEGACY"),
+    ],
+)
+def test_deprecated_legacy_const_only_constants(
+    caplog: pytest.LogCaptureFixture,
+    constant_name: str,
+    value: str,
+) -> None:
+    """Test the deprecated legacy constants only defined in const.py."""
+    import_and_test_deprecated_constant(
+        caplog, const, constant_name, None, value, "2027.5.0"
+    )
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(device_tracker, id="device_tracker"),
+        pytest.param(const, id="device_tracker.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param(ScannerEntityStateAttribute.HOST_NAME, id="ATTR_HOST_NAME"),
+        pytest.param(DeviceTrackerEntityStateAttribute.IN_ZONES, id="ATTR_IN_ZONES"),
+        pytest.param(ScannerEntityStateAttribute.IP, id="ATTR_IP"),
+        pytest.param(ScannerEntityStateAttribute.MAC, id="ATTR_MAC"),
+        pytest.param(
+            DeviceTrackerEntityStateAttribute.SOURCE_TYPE, id="ATTR_SOURCE_TYPE"
+        ),
+        pytest.param(
+            DeviceTrackerEntityCapabilityAttribute.TRACKING_TYPE,
+            id="ATTR_TRACKING_TYPE",
+        ),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture, module: ModuleType, replacement: StrEnum
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, "ATTR_", "2028.2.0"
+    )

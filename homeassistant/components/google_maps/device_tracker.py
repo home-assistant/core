@@ -12,13 +12,7 @@ from homeassistant.components.device_tracker import (
     SeeCallback,
     SourceType,
 )
-from homeassistant.const import (
-    ATTR_BATTERY_CHARGING,
-    ATTR_BATTERY_LEVEL,
-    ATTR_ID,
-    CONF_SCAN_INTERVAL,
-    CONF_USERNAME,
-)
+from homeassistant.const import CONF_SCAN_INTERVAL, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import track_time_interval
@@ -26,11 +20,6 @@ from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.util import dt as dt_util, slugify
 
 _LOGGER = logging.getLogger(__name__)
-
-ATTR_ADDRESS = "address"
-ATTR_FULL_NAME = "full_name"
-ATTR_LAST_SEEN = "last_seen"
-ATTR_NICKNAME = "nickname"
 
 CONF_MAX_GPS_ACCURACY = "max_gps_accuracy"
 
@@ -130,13 +119,13 @@ class GoogleMapsScanner:
             self._prev_seen[dev_id] = last_seen
 
             attrs = {
-                ATTR_ADDRESS: person.address,
-                ATTR_FULL_NAME: person.full_name,
-                ATTR_ID: person.id,
-                ATTR_LAST_SEEN: last_seen,
-                ATTR_NICKNAME: person.nickname,
-                ATTR_BATTERY_CHARGING: person.charging,
-                ATTR_BATTERY_LEVEL: person.battery_level,
+                "address": person.address,
+                "full_name": person.full_name,
+                "id": person.id,
+                "last_seen": last_seen,
+                "nickname": person.nickname,
+                "battery_charging": person.charging,
+                "battery_level": person.battery_level,
             }
             self.see(
                 dev_id=dev_id,

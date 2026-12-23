@@ -824,6 +824,7 @@ async def test_reauth_flow(hass: HomeAssistant) -> None:
         state=config_entries.ConfigEntryState.LOADED,
         title="Gemini",
         version=2,
+        minor_version=4,
     )
     mock_config_entry.add_to_hass(hass)
     mock_config_entry.async_start_reauth(hass)
@@ -865,6 +866,30 @@ async def test_reauth_flow(hass: HomeAssistant) -> None:
     assert hass.config_entries.async_entries(DOMAIN)[0].data == {"api_key": "1234"}
     assert len(mock_unload_entry.mock_calls) == 1
     assert len(mock_setup_entry.mock_calls) == 1
+
+
+@pytest.mark.usefixtures("mock_init_component")
+async def test_reauth_flow_loaded_entry(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test the reauth flow of a loaded entry, which has an update listener."""
+    result = await mock_config_entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "api"
+
+    with (
+        patch("google.genai.models.AsyncModels.list"),
+        patch.object(hass.config_entries, "async_reload") as mock_reload,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"api_key": "1234"}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert mock_config_entry.data == {"api_key": "1234"}
+    mock_reload.assert_called_once_with(mock_config_entry.entry_id)
 
 
 @pytest.mark.parametrize(
