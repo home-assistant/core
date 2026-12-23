@@ -225,7 +225,7 @@ def test_invalid_schemas() -> None:
     "invalid_value",
     ["invalid", [], {}, ("tuple",)],
 )
-def test_invalid_ir_control_configuration(invalid_value) -> None:
+def test_invalid_ir_control_configuration(invalid_value: object) -> None:
     """Test invalid IR control configuration."""
 
     config = {
