@@ -266,8 +266,9 @@ async def async_download_url_to_file(
     Without a target, the download goes to a temporary file that is removed on
     exit. With a target, the download goes to a temporary file next to it, which
     replaces the target only when the download is complete. The target must be
-    in allowlist_external_dirs. A target that is a link is resolved first, and
-    the file the link points to is checked and replaced.
+    in allowlist_external_dirs. A link to an existing file is resolved first,
+    and that file is checked and replaced. A link to a missing file is replaced
+    itself.
 
     Errors are DownloadError subclasses, and the translated HomeAssistantError
     from homeassistant.helpers.os_error when the file can't be written.
@@ -677,7 +678,8 @@ def _resolve_allowed_target(hass: HomeAssistant, url: str, target: Path) -> Path
     except OSError, RuntimeError:
         raise DownloadTargetNotAllowedError(url, target) from None
     for allowed_dir in hass.config.allowlist_external_dirs:
-        if resolved.is_relative_to(allowed_dir):
+        # The staging file is created in the parent, so it must be allowed too
+        if resolved.parent.is_relative_to(allowed_dir):
             return resolved
     raise DownloadTargetNotAllowedError(url, target)
 

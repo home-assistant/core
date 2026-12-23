@@ -1474,6 +1474,23 @@ async def test_target_not_allowed(
     assert not any(tmp_path.iterdir())
 
 
+async def test_allowed_dir_as_target_not_allowed(
+    hass: HomeAssistant, server: TestServer, tmp_path: Path
+) -> None:
+    """Test that an allowed folder can't be the target, as its parent isn't allowed."""
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    hass.config.allowlist_external_dirs = {str(allowed.resolve())}
+
+    with pytest.raises(DownloadTargetNotAllowedError):
+        async with async_download_url_to_file(
+            hass, _url(server, "/file"), target=allowed
+        ):
+            pass
+
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["allowed"]
+
+
 async def test_link_target_outside_not_allowed(
     hass: HomeAssistant, server: TestServer, tmp_path: Path
 ) -> None:
