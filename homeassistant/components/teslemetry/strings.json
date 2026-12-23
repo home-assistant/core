@@ -1506,6 +1506,26 @@
             },
             "description": "Home Assistant cannot reach the Powerwall system for {site} at its saved address on your local network, so local control is unavailable and commands are sent through the cloud. Enter its current local network address.",
             "title": "[%key:component::teslemetry::issues::gateway_not_found::title%]"
+          },
+          "host_internal": {
+            "data": {
+              "host": "[%key:common::config_flow::data::host%]"
+            },
+            "data_description": {
+              "host": "[%key:component::teslemetry::issues::gateway_not_found::fix_flow::step::host::data_description::host%]"
+            },
+            "description": "Home Assistant cannot reach the Powerwall system for {site} at its saved address on your local network, so local control is unavailable and commands are sent through the cloud. Tesla only reported an address on the Powerwall's internal network, so the Powerwall may be off your home network. Reconnect it to your home network in the Tesla app, or enter its local network address below. The pre-filled internal address only works if you have bridged into that network.",
+            "title": "[%key:component::teslemetry::issues::gateway_not_found::title%]"
+          },
+          "host_off_network": {
+            "data": {
+              "host": "[%key:common::config_flow::data::host%]"
+            },
+            "data_description": {
+              "host": "[%key:component::teslemetry::issues::gateway_not_found::fix_flow::step::host::data_description::host%]"
+            },
+            "description": "Home Assistant cannot reach the Powerwall system for {site} at its saved address on your local network, so local control is unavailable and commands are sent through the cloud. Tesla did not report a local network address, so the Powerwall may be off your home network. Reconnect it to your home network in the Tesla app, or enter its local network address below.",
+            "title": "[%key:component::teslemetry::issues::gateway_not_found::title%]"
           }
         }
       },

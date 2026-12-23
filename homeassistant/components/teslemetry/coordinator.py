@@ -1,6 +1,7 @@
 """Teslemetry Data Coordinator."""
 
 from abc import abstractmethod
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import asdict
 from datetime import date, datetime, time, timedelta, tzinfo
@@ -30,6 +31,7 @@ from tesla_fleet_api.tesla.powerwall import (
     PowerwallClient,
     PowerwallEnergySite,
     PowerwallError,
+    PowerwallRateLimitError,
 )
 from tesla_fleet_api.teslemetry import EnergySite, Teslemetry, Vehicle
 from teslemetry_stream import TeslemetryStream
@@ -44,6 +46,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, LOGGER
 from .helpers import (
+    GatewayMismatchError,
     async_call_with_token_refresh,
     async_update_device_sw_version,
     flatten,
@@ -76,6 +79,9 @@ METADATA_INTERVAL = timedelta(hours=1)
 # live document every 5s and the slower-changing config.json every 30s.
 ENERGY_LIVE_INTERVAL = timedelta(seconds=5)
 ENERGY_LIVE_LOCAL_MAX_BACKOFF = timedelta(minutes=1)
+# Wait for consecutive failed local polls before raising gateway_not_found so a
+# brief startup miss does not surface a repair.
+ENERGY_LIVE_LOCAL_FAILURE_THRESHOLD = 3
 ENERGY_CONFIG_INTERVAL = timedelta(seconds=30)
 LOCAL_STATUS_INTERVAL = timedelta(seconds=10)
 LOCAL_COMPONENTS_INTERVAL = timedelta(seconds=30)
@@ -298,12 +304,20 @@ class TeslemetryEnergySiteLiveCoordinator(DataUpdateCoordinator[dict[str, Any]])
         self._local_poll_in_progress = False
         self._local_backoff_ticks = 1
         self._local_ticks_to_skip = 0
+        self._local_failures = 0
+        self._on_gateway_not_found: Callable[[], None] | None = None
         self._local_reached = False
         self.data = _index_wall_connectors(data)
 
-    def enable_local_polling(self, local: PowerwallEnergySite) -> None:
+    def enable_local_polling(
+        self,
+        local: PowerwallEnergySite,
+        *,
+        on_gateway_not_found: Callable[[], None] | None = None,
+    ) -> None:
         """Poll a paired site's LAN gateway and merge it over the cloud stream."""
         self._local = local
+        self._on_gateway_not_found = on_gateway_not_found
         # Its own timer, not update_interval, so stream pushes cannot postpone it.
         self.config_entry.async_on_unload(
             async_track_time_interval(
@@ -345,12 +359,22 @@ class TeslemetryEnergySiteLiveCoordinator(DataUpdateCoordinator[dict[str, Any]])
                     ENERGY_LIVE_LOCAL_MAX_BACKOFF // ENERGY_LIVE_INTERVAL,
                 )
                 self._local_ticks_to_skip = self._local_backoff_ticks - 1
+                if self._on_gateway_not_found is not None and not isinstance(
+                    e, (PowerwallRateLimitError, GatewayMismatchError)
+                ):
+                    self._local_failures += 1
+                    if self._local_failures >= ENERGY_LIVE_LOCAL_FAILURE_THRESHOLD:
+                        on_gateway_not_found = self._on_gateway_not_found
+                        self._on_gateway_not_found = None
+                        on_gateway_not_found()
             else:
                 if self._local_backoff_ticks > 1:
                     LOGGER.info(
                         "Local live poll for %s recovered", self.api.energy_site_id
                     )
                 self._local_backoff_ticks = 1
+                self._local_failures = 0
+                self._on_gateway_not_found = None
                 # The gateway omits unmeasured AC-coupled solar, so its load can go
                 # negative; Tesla's cloud never reports a load below 0.
                 if (local_live.get("load_power") or 0) < 0:

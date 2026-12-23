@@ -587,19 +587,19 @@ async def _async_resolve_local_control(
     site_id: int,
     cloud_energy_site: TeslemetryEnergySite,
     gateway_din: str | None,
-) -> tuple[bool, str | None, EnergySite | EnergySiteRouter]:
+) -> tuple[bool, str | None, EnergySite | EnergySiteRouter, Callable[[], None] | None]:
     """Resolve opt-in local control for an energy site."""
     # Only a battery/Powerwall gateway can pair for local (TEDAPI) control.
     if not battery:
-        return False, None, cloud_energy_site
+        return False, None, cloud_energy_site, None
     subentry_id = _find_energy_subentry_id(entry, site_id)
     failed_issue_id = f"{ISSUE_LOCAL_CONTROL_FAILED}_{entry.entry_id}_{site_id}"
     if subentry_id is None:
         ir.async_delete_issue(hass, DOMAIN, failed_issue_id)
-        return True, None, cloud_energy_site
+        return True, None, cloud_energy_site, None
     # A local-gateway failure for one site must not tear down the integration.
     try:
-        api = await _async_resolve_energy_site_api(
+        api, on_gateway_not_found = await _async_resolve_energy_site_api(
             hass, entry, subentry_id, cloud_energy_site, gateway_din
         )
     except _LOCAL_CONTROL_ERRORS:
@@ -625,9 +625,9 @@ async def _async_resolve_local_control(
         )
         # Whether the gateway is found is unknown
         ir.async_keep_issue(hass, DOMAIN, gateway_issue_id(entry.entry_id, site_id))
-        return True, subentry_id, cloud_energy_site
+        return True, subentry_id, cloud_energy_site, None
     ir.async_delete_issue(hass, DOMAIN, failed_issue_id)
-    return True, subentry_id, api
+    return True, subentry_id, api, on_gateway_not_found
 
 
 async def _async_resolve_energy_site_api(
@@ -636,13 +636,13 @@ async def _async_resolve_energy_site_api(
     subentry_id: str,
     cloud_energy_site: TeslemetryEnergySite,
     gateway_din: str | None,
-) -> EnergySite | EnergySiteRouter:
-    """Return the API an energy site's platforms should call."""
+) -> tuple[EnergySite | EnergySiteRouter, Callable[[], None] | None]:
+    """Return the API an energy site's platforms should call and any deferred repair callback."""
     subentry = entry.subentries[subentry_id]
     host = subentry.data.get(CONF_HOST)
     password = subentry.data.get(CONF_PASSWORD)
     if not host or not password:
-        return cloud_energy_site
+        return cloud_energy_site, None
 
     key_pem = await _async_get_rsa_key_pem(hass)
     powerwall_client = create_powerwall_client(
@@ -652,6 +652,7 @@ async def _async_resolve_energy_site_api(
         key_pem,
         legacy_gateway=subentry.data.get(CONF_LEGACY_GATEWAY, False),
     )
+    on_gateway_not_found: Callable[[], None] | None = None
     try:
         check_gateway_din(await powerwall_client.connect(), gateway_din)
     except PowerwallRateLimitError as err:
@@ -667,7 +668,7 @@ async def _async_resolve_energy_site_api(
         )
     except PowerwallError as err:
         # Another device may have taken the old address, so any refusal is a lead.
-        rediscovered_client = await _async_rediscover_gateway(
+        rediscovered_client, on_gateway_not_found = await _async_rediscover_gateway(
             hass,
             entry,
             subentry,
@@ -682,7 +683,9 @@ async def _async_resolve_energy_site_api(
             isinstance(err, GatewayMismatchError)
             and rediscovered_client is powerwall_client
         ):
-            return cloud_energy_site
+            if on_gateway_not_found is not None:
+                on_gateway_not_found()
+            return cloud_energy_site, None
         powerwall_client = rediscovered_client
     else:
         ir.async_delete_issue(
@@ -704,8 +707,40 @@ async def _async_resolve_energy_site_api(
         return True
 
     local_energy_site = PowerwallEnergySite(powerwall_client)
-    return EnergySiteRouter(
-        local_energy_site, cloud_energy_site, health=_async_local_gateway_matches
+    return (
+        EnergySiteRouter(
+            local_energy_site, cloud_energy_site, health=_async_local_gateway_matches
+        ),
+        on_gateway_not_found,
+    )
+
+
+@callback
+def _async_create_gateway_not_found_issue(
+    hass: HomeAssistant,
+    entry: TeslemetryConfigEntry,
+    subentry_id: str,
+    site_title: str,
+    site_id: int,
+    gateway_din: str | None,
+) -> None:
+    """Create the gateway_not_found repair issue for an energy site."""
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        gateway_issue_id(entry.entry_id, site_id),
+        config_entry_id=entry.entry_id,
+        # The subentry can be removed while the gateway lookup or poll is awaited.
+        config_subentry_id=(subentry_id if subentry_id in entry.subentries else None),
+        is_fixable=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key=ISSUE_GATEWAY_NOT_FOUND,
+        translation_placeholders={"site": site_title},
+        data={
+            "entry_id": entry.entry_id,
+            "subentry_id": subentry_id,
+            "gateway_din": gateway_din,
+        },
     )
 
 
@@ -718,8 +753,8 @@ async def _async_rediscover_gateway(
     key_pem: bytes,
     gateway_din: str | None,
     error: PowerwallError,
-) -> PowerwallClient:
-    """Return a client at the gateway's new address, or the stale client if not found."""
+) -> tuple[PowerwallClient, Callable[[], None] | None]:
+    """Return a client at the gateway's new address, or the stale client with a deferred repair."""
     site_id = cloud_energy_site.energy_site_id
     issue_id = gateway_issue_id(entry.entry_id, site_id)
     networks = await async_get_local_networks(hass)
@@ -729,8 +764,15 @@ async def _async_rediscover_gateway(
         LOGGER.debug(
             "Gateway address lookup failed for energy site %s: %s", site_id, err
         )
+        lookup_failed = True
         host = None
-    if host == stale_client.host and not isinstance(error, PowerwallConnectionError):
+    else:
+        lookup_failed = False
+    if (
+        not lookup_failed
+        and host == stale_client.host
+        and not isinstance(error, PowerwallConnectionError)
+    ):
         # The cloud confirms the address, so the refusing device is the gateway itself.
         LOGGER.warning(
             "Local gateway for energy site %s refused the connection; "
@@ -739,8 +781,8 @@ async def _async_rediscover_gateway(
             error,
         )
         ir.async_delete_issue(hass, DOMAIN, issue_id)
-        return stale_client
-    if host and host != stale_client.host:
+        return stale_client, None
+    if not lookup_failed and host and host != stale_client.host:
         client = create_powerwall_client(
             hass,
             host,
@@ -763,7 +805,7 @@ async def _async_rediscover_gateway(
                 entry, subentry, data={**subentry.data, CONF_HOST: host}
             )
             ir.async_delete_issue(hass, DOMAIN, issue_id)
-            return client
+            return client, None
 
     LOGGER.warning(
         "Local gateway for energy site %s could not be found; "
@@ -771,26 +813,23 @@ async def _async_rediscover_gateway(
         site_id,
         error,
     )
-    ir.async_create_issue(
-        hass,
-        DOMAIN,
-        issue_id,
-        config_entry_id=entry.entry_id,
-        # The subentry can be removed while the gateway lookup is awaited
-        config_subentry_id=(
-            subentry.subentry_id if subentry.subentry_id in entry.subentries else None
+    # Keep an already-raised (or ignored) issue alive across reloads without recreating it;
+    # a new outage waits for local polls to confirm it before raising the repair.
+    if ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is not None:
+        ir.async_keep_issue(hass, DOMAIN, issue_id)
+        return stale_client, None
+    return (
+        stale_client,
+        partial(
+            _async_create_gateway_not_found_issue,
+            hass,
+            entry,
+            subentry.subentry_id,
+            subentry.title,
+            site_id,
+            gateway_din,
         ),
-        is_fixable=True,
-        severity=ir.IssueSeverity.WARNING,
-        translation_key=ISSUE_GATEWAY_NOT_FOUND,
-        translation_placeholders={"site": subentry.title},
-        data={
-            "entry_id": entry.entry_id,
-            "subentry_id": subentry.subentry_id,
-            "gateway_din": gateway_din,
-        },
     )
-    return stale_client
 
 
 async def _async_setup_charge_on_solar(
@@ -1080,6 +1119,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
                 can_local_control,
                 subentry_id,
                 energy_site_api,
+                on_gateway_not_found,
             ) = await _async_resolve_local_control(
                 hass,
                 entry,
@@ -1092,7 +1132,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
             if isinstance(energy_site_api, EnergySiteRouter):
                 info_coordinator.enable_local_polling(energy_site_api.primary)
                 if live_coordinator is not None:
-                    live_coordinator.enable_local_polling(energy_site_api.primary)
+                    live_coordinator.enable_local_polling(
+                        energy_site_api.primary,
+                        on_gateway_not_found=on_gateway_not_found,
+                    )
+                elif on_gateway_not_found is not None:
+                    on_gateway_not_found()
 
             local_status_coordinator = (
                 TeslemetryLocalStatusCoordinator(
