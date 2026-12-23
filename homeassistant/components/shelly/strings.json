@@ -170,9 +170,6 @@
       "input_with_number": {
         "name": "Input {input_number}"
       },
-      "is_heating": {
-        "name": "Heating"
-      },
       "motion_with_channel_name": {
         "name": "{channel_name} motion"
       },
@@ -214,6 +211,9 @@
       },
       "overvoltage_with_channel_name": {
         "name": "{channel_name} overvoltage"
+      },
+      "relay_status": {
+        "name": "Relay status"
       },
       "restart_required": {
         "name": "Restart required"
