@@ -17,6 +17,7 @@ from aiohomekit.model.characteristics import CharacteristicsTypes
 from aiohomekit.model.services import Service, ServicesTypes
 from aiohomekit.testing import FakeController
 import attr
+from bleak.exc import BleakError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, load_fixture
 
@@ -1042,6 +1043,7 @@ def _create_outlet(accessory: Accessory) -> None:
         AccessoryNotFoundError("Accessory not found"),
         EncryptionError("Encryption failed"),
         TimeoutError(),
+        BleakError("Write failed"),
     ],
 )
 async def test_write_communication_error(
@@ -1062,5 +1064,5 @@ async def test_write_communication_error(
 
     assert error.value.translation_domain == DOMAIN
     assert error.value.translation_key == "communication_error"
-    assert error.value.translation_placeholders == {"name": helper.config_entry.title}
+    assert str(error.value) == f"Error communicating with {helper.config_entry.title}"
     assert error.value.__cause__ is exception

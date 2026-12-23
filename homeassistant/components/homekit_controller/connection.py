@@ -26,6 +26,7 @@ from aiohomekit.model.characteristics import (
     CharacteristicsTypes,
 )
 from aiohomekit.model.services import Service, ServicesTypes
+from bleak.exc import BleakError
 
 from homeassistant.components.thread import async_get_preferred_dataset
 from homeassistant.config_entries import ConfigEntry
@@ -1111,6 +1112,7 @@ class HKDevice:
         except (
             AccessoryDisconnectedError,
             AccessoryNotFoundError,
+            BleakError,
             EncryptionError,
             TimeoutError,
         ) as err:
