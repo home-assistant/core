@@ -67,7 +67,7 @@ async def async_setup_entry(
     @callback
     def _async_add_new_thermostats() -> None:
         """Add entities for thermostats paired since the last update."""
-        if new_room_ids := coordinator.data.keys() - known_room_ids:
+        if new_room_ids := coordinator.data.rooms.keys() - known_room_ids:
             known_room_ids.update(new_room_ids)
             async_add_entities(
                 Touchline(coordinator, room_id, controller_device_id)
@@ -113,13 +113,13 @@ class Touchline(CoordinatorEntity[TouchlineCoordinator], ClimateEntity):
     @property
     def _room(self) -> RoomStatus:
         """Return the latest state of this thermostat."""
-        return self.coordinator.data[self._room_id]
+        return self.coordinator.data.rooms[self._room_id]
 
     @property
     @override
     def available(self) -> bool:
         """Return if the thermostat is still reported by the controller."""
-        return super().available and self._room_id in self.coordinator.data
+        return super().available and self._room_id in self.coordinator.data.rooms
 
     @property
     @override
