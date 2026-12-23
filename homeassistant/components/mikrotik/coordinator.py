@@ -465,14 +465,33 @@ class MikrotikDataUpdateCoordinator(DataUpdateCoordinator[None]):
     @override
     async def _async_update_data(self) -> None:
         """Update Mikrotik devices information."""
-        try:
-            await self.hass.async_add_executor_job(self._mk_data.update_devices)
-        except UpdateFailed as err:
-            if err.translation_key != self._last_error_key:
-                LOGGER.warning("Mikrotik %s update failed: %s", self.host, err)
-                self._last_error_key = err.translation_key
-            raise
-        else:
+        await self.hass.async_add_executor_job(self._mk_data.update_devices)
+
+    @override
+    async def _async_refresh(
+        self,
+        log_failures: bool = True,
+        raise_on_auth_failed: bool = False,
+        scheduled: bool = False,
+        raise_on_entry_error: bool = False,
+    ) -> None:
+        """Refresh data and log a changed certificate failure once."""
+        previous_success = self.last_update_success
+        previous_key = self._last_error_key
+        await super()._async_refresh(
+            log_failures=log_failures,
+            raise_on_auth_failed=raise_on_auth_failed,
+            scheduled=scheduled,
+            raise_on_entry_error=raise_on_entry_error,
+        )
+        if isinstance(self.last_exception, UpdateFailed):
+            key = self.last_exception.translation_key
+            if log_failures and not previous_success and key != previous_key:
+                LOGGER.warning(
+                    "Mikrotik %s update failed: %s", self.host, self.last_exception
+                )
+            self._last_error_key = key
+        elif self.last_update_success:
             self._last_error_key = None
 
 
