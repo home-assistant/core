@@ -202,6 +202,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
+# Domains whose state can be an empty string, because it is one of the options.
+_EMPTY_STATE_DOMAINS = {"input_select", "select"}
+
+
 @dataclass(frozen=True, slots=True)
 class MetricNameWithLabelValues:
     """Class to represent a metric with its label values.
@@ -331,7 +335,10 @@ class PrometheusMetrics:
         else:
             domain, _ = hacore.split_entity_id(entity_id)
             handler = f"_handle_{domain}"
-            if hasattr(self, handler) and state.state:
+            # An empty state is skipped, except where it is a valid option.
+            if hasattr(self, handler) and (
+                state.state or domain in _EMPTY_STATE_DOMAINS
+            ):
                 getattr(self, handler)(state)
 
     @callback
@@ -728,12 +735,30 @@ class PrometheusMetrics:
         if current_value is None or values is None:
             return
 
-        for value in values:
+        labelsets = [self._labels(state, {enum_label_name: value}) for value in values]
+
+        # Remove series for values that are no longer offered, such as an
+        # option removed from a select, so that only one value reads 1.
+        current = {
+            MetricNameWithLabelValues(metric_name, tuple(labels.values()))
+            for labels in labelsets
+        }
+        metric_set = self._metrics_by_entity_id[state.entity_id]
+        stale = {
+            metric
+            for metric in metric_set
+            if metric.metric_name == metric_name and metric not in current
+        }
+        for metric in stale:
+            self._metrics[metric_name].remove(*metric.label_values)
+        metric_set -= stale
+
+        for value, labels in zip(values, labelsets, strict=True):
             self._metric(
                 metric_name,
                 prometheus_client.Gauge,
                 metric_description,
-                self._labels(state, {enum_label_name: value}),
+                labels,
             ).set(float(value == current_value))
 
     def _numeric_metric(self, state: State, domain: str, title: str) -> None:
