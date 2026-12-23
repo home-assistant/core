@@ -2,13 +2,13 @@
 
 from airos.airos6 import AirOS6Data
 from airos.airos8 import AirOS8Data
-from airos.data import GigaBeamData
+from airos.data import GigaBeamData, WaveData
 from pytest_homeassistant.common import MockConfigEntry, patch
 
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
-AirOSData = AirOS8Data | AirOS6Data | GigaBeamData
+AirOSData = AirOS8Data | AirOS6Data | GigaBeamData | WaveData
 
 
 async def setup_integration(

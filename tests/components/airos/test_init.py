@@ -8,6 +8,7 @@ from airos.exceptions import (
     AirOSDeviceConnectionError,
     AirOSKeyDataMissingError,
 )
+from airos.wave import WAVE_FAMILY
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -506,3 +507,30 @@ async def test_setup_entry_with_legacy_ssl_fails_coordinator(
     mock_client_session.assert_called_once()
     mock_build_legacy_context.assert_called_once_with(verify_ssl=DEFAULT_VERIFY_SSL)
     legacy_session.close.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("ap_status_fixture", "family"),
+    [
+        pytest.param("airos_loco5ac_ap-ptp.json", "airos", id="airos8"),
+        pytest.param("airos_wave_nano_ap-ptp.json", WAVE_FAMILY, id="wave"),
+    ],
+    indirect=["ap_status_fixture"],
+)
+@pytest.mark.usefixtures("mock_airos_client")
+async def test_setup_entry_selects_client(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_async_get_firmware_data: AsyncMock,
+    mock_get_device_class: MagicMock,
+    family: str,
+) -> None:
+    """Test the client is selected from the detected device data."""
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    device_data = mock_async_get_firmware_data.return_value
+    assert device_data["family"] == family
+    mock_get_device_class.assert_called_once_with(device_data)
