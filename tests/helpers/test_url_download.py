@@ -623,6 +623,18 @@ async def test_digest_auth_keeps_session_middlewares(
             ),
             id="colon_in_digest_username",
         ),
+        pytest.param(
+            "http://user:pw@{host}/digest",
+            DownloadOptions(
+                auth=DownloadAuth(method="digest", username=USERNAME, password=PASSWORD)
+            ),
+            id="url_credentials_and_digest",
+        ),
+        pytest.param(
+            "http://user:pw@{host}/headers",
+            DownloadOptions(headers={"Authorization": "Bearer other"}),
+            id="url_credentials_and_authorization_header",
+        ),
     ],
 )
 async def test_request_invalid(

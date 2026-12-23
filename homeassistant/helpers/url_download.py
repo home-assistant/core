@@ -465,12 +465,16 @@ async def _async_request(
             "timeout": timeout,
         }
         if _is_same_origin(url, origin):
+            if auth is not None and url.user is not None:
+                # aiohttp would send the URL credentials, not the configured auth
+                raise DownloadRequestInvalidError(url)
             request_kwargs["headers"] = headers
             request_kwargs["middlewares"] = middlewares
         try:
             response = await session.get(url, **request_kwargs)
         except ValueError:
-            # For example credentials in the URL and an Authorization header.
+            # For example credentials in the URL and an Authorization header
+            # from the caller.
             # The error can hold the URL with its credentials.
             raise DownloadRequestInvalidError(url) from None
         if response.status not in _REDIRECT_STATUSES:
