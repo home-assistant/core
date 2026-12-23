@@ -69,7 +69,7 @@ async def async_get_channel(hass: HomeAssistant, data: OTBRData) -> int | None:
         aiohttp.ClientError,
         TimeoutError,
     ) as err:
-        _LOGGER.warning("Failed to communicate with OTBR %s", err)
+        _LOGGER.warning("Failed to get the channel from the OTBR: %s", err)
         return None
 
     if dataset is None:

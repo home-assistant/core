@@ -35,3 +35,24 @@
     'pending_dataset': False,
   })
 # ---
+# name: test_diagnostics_active_dataset[api_error]
+  dict({
+    'error': 'Failed to call OTBR API',
+  })
+# ---
+# name: test_diagnostics_active_dataset[incomplete_dataset]
+  dict({
+    'active_timestamp': None,
+    'channel': None,
+    'channel_mask': None,
+    'security_policy': None,
+  })
+# ---
+# name: test_diagnostics_active_dataset[invalid_dataset]
+  dict({
+    'error': 'The OTBR returned a dataset that could not be parsed',
+  })
+# ---
+# name: test_diagnostics_active_dataset[no_dataset]
+  None
+# ---

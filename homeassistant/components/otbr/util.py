@@ -192,11 +192,10 @@ class OTBRData:
                 translation_domain=DOMAIN,
                 translation_key="pending_dataset_unsupported",
             )
-        if (active_dataset := await self.api.get_active_dataset_tlvs()) is None:
+        if (dataset := await self.get_active_dataset()) is None:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="router_has_no_dataset"
             )
-        dataset = tlv_parser.parse_tlv(active_dataset.hex())
         dataset[MeshcopTLVType.CHANNEL] = tlv_parser.Channel.from_channel(channel)
         pending_dataset = tlv_parser.pending_dataset(dataset, int(delay * 1000))
         await self.api.set_pending_dataset_tlvs(
@@ -244,10 +243,9 @@ async def _warn_on_channel_collision(
 
     dataset = tlv_parser.parse_tlv(dataset_tlvs.hex())
 
-    if (channel_s := dataset.get(MeshcopTLVType.CHANNEL)) is None:
+    if (channel := get_dataset_channel(dataset)) is None:
         delete_issue()
         return
-    channel = cast(tlv_parser.Channel, channel_s).channel
 
     if channel == allowed_channel:
         delete_issue()

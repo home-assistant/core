@@ -114,16 +114,25 @@ async def test_get_info_no_entry(
 
 
 @pytest.mark.parametrize(
-    "dataset_read",
+    ("dataset_read", "message"),
     [
-        pytest.param({"side_effect": python_otbr_api.OTBRError}, id="api_error"),
-        pytest.param({"return_value": b"\x0e\x08"}, id="invalid_dataset"),
+        pytest.param(
+            {"side_effect": python_otbr_api.OTBRError},
+            "Failed to call OTBR API",
+            id="api_error",
+        ),
+        pytest.param(
+            {"return_value": b"\x0e\x08"},
+            "The OTBR returned a dataset that could not be parsed",
+            id="invalid_dataset",
+        ),
     ],
 )
 @pytest.mark.usefixtures("otbr_config_entry_multipan")
 async def test_get_info_fetch_fails(
     websocket_client: MockHAClientWebSocket,
     dataset_read: dict[str, type[Exception] | bytes],
+    message: str,
 ) -> None:
     """Test async_get_info."""
     with (
@@ -137,7 +146,7 @@ async def test_get_info_fetch_fails(
         msg = await websocket_client.receive_json()
 
     assert not msg["success"]
-    assert msg["error"]["code"] == "otbr_info_failed"
+    assert msg["error"] == {"code": "otbr_info_failed", "message": message}
 
 
 async def test_create_network(
@@ -888,7 +897,11 @@ async def test_set_channel_write_fails(
     ("active_dataset", "message"),
     [
         pytest.param(None, "The OTBR is not part of a Thread network", id="no_dataset"),
-        pytest.param(b"\x0e\x08", "Failed to call OTBR API", id="invalid_dataset"),
+        pytest.param(
+            b"\x0e\x08",
+            "The OTBR returned a dataset that could not be parsed",
+            id="invalid_dataset",
+        ),
     ],
 )
 @pytest.mark.usefixtures("otbr_config_entry_thread")
