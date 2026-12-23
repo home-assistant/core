@@ -104,7 +104,8 @@ async def async_setup_entry(
         ) from ex
 
     except aiosomecomfort.AuthError as ex:
-        _async_clear_null_cookie_state(hass, config_entry)
+        if not any(config_entry.async_get_active_flows(hass, {SOURCE_REAUTH})):
+            _async_clear_null_cookie_state(hass, config_entry)
         raise ConfigEntryAuthFailed("Incorrect Password") from ex
 
     except (

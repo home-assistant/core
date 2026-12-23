@@ -144,3 +144,52 @@ async def test_null_cookie_recovery_aborts_pending_reauth(
     assert config_entry.state is ConfigEntryState.LOADED
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
     assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+
+
+async def test_null_cookie_auth_error_keeps_issue_while_reauth_pending(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test AuthError on retry keeps the repair issue while reauth is pending."""
+    issue_id = await _trigger_null_cookie_issue(hass, client, config_entry, freezer)
+
+    http_client = await hass_client()
+    result = await start_repair_fix_flow(http_client, DOMAIN, issue_id)
+    result = await process_repair_fix_flow(http_client, result["flow_id"], json={})
+    assert result["type"] == FlowResultType.ABORT
+    assert result["reason"] == "reauth_started"
+
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert len(flows) == 1
+    flow_id = flows[0]["flow_id"]
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+    # A background retry hitting AuthError must keep the repair issue while reauth is open.
+    client.login.side_effect = aiosomecomfort.AuthError
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+    active_flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert len(active_flows) == 1
+    assert active_flows[0]["flow_id"] == flow_id
+
+    # Completing reauth reloads the entry and clears the repair issue.
+    client.login.side_effect = None
+    reauth_result = await hass.config_entries.flow.async_configure(
+        flow_id,
+        {CONF_USERNAME: "fake", CONF_PASSWORD: "new-password"},
+    )
+    await hass.async_block_till_done()
+
+    assert reauth_result["type"] is FlowResultType.ABORT
+    assert reauth_result["reason"] == "reauth_successful"
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
