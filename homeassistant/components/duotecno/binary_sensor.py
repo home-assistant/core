@@ -62,13 +62,20 @@ class DuotecnoMotionSensor(DuotecnoBinarySensor):
 
     @override
     async def async_added_to_hass(self) -> None:
-        """Stop the hold timer when the entity is removed."""
+        """Hold motion that is already seen, and stop the timer on removal."""
         await super().async_added_to_hass()
         self.async_on_remove(self._stop_hold)
+        if self.available:
+            self._update_hold()
 
     @override
     async def _on_update(self) -> None:
-        """Start the hold when the input reports motion."""
+        """Update the hold before the new state is written."""
+        self._update_hold()
+        await super()._on_update()
+
+    def _update_hold(self) -> None:
+        """Start the hold when the input starts to see motion."""
         motion_seen = self._sees_motion()
         if motion_seen and not self._motion_seen:
             self._stop_hold()
@@ -76,7 +83,6 @@ class DuotecnoMotionSensor(DuotecnoBinarySensor):
                 self.hass, MOTION_HOLD, self._hold_ended
             )
         self._motion_seen = motion_seen
-        await super()._on_update()
 
     def _sees_motion(self) -> bool:
         """Return whether the input is off; an input in error is not."""

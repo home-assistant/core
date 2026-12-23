@@ -103,6 +103,43 @@ async def test_motion_stays_on(
     assert await _report(hass, motion, on=True) == STATE_OFF
 
 
+async def test_motion_during_setup(
+    hass: HomeAssistant,
+    mock_get_units: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test motion that is seen while setting up is held on too."""
+    motion = mock_unit(
+        ControlUnit, 1, "Hall", device_class="motion", is_on=False, is_error=False
+    )
+    await setup_units(hass, mock_config_entry, mock_get_units, motion)
+
+    assert await _report(hass, motion, on=True) == STATE_ON
+    assert await _wait(hass, freezer, 61) == STATE_OFF
+
+
+async def test_motion_unknown_during_setup(
+    hass: HomeAssistant,
+    mock_get_units: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test an input without a known state yet is not seen as motion."""
+    motion = mock_unit(
+        ControlUnit,
+        1,
+        "Hall",
+        device_class="motion",
+        is_on=False,
+        is_error=False,
+        is_available=False,
+    )
+    await setup_units(hass, mock_config_entry, mock_get_units, motion)
+
+    motion.is_available.return_value = True
+    assert await _report(hass, motion, on=True) == STATE_OFF
+
+
 async def test_motion_error(
     hass: HomeAssistant,
     mock_get_units: MagicMock,
