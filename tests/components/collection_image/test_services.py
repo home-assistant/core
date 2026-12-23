@@ -486,6 +486,8 @@ async def test_select_image_not_in_list(
     # The selected image overrides the list, so an empty list is fine.
     media_source_state.browse_results[MOCK_MEDIA_DIR_URI_1] = directory("Empty")
     await select_image()
+    assert await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done()
     state = hass.states.get(DEFAULT_ENTITY_ID)
     assert state and state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
     assert state.attributes["current_media_id"] == MOCK_MEDIA_IMAGE_URI_2
