@@ -2,7 +2,8 @@
   "config": {
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]"
+      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "login_rejected": "Login was rejected or the Honeywell service is temporarily unavailable. Check your credentials or try again later."
     },
     "step": {
       "reauth_confirm": {
@@ -80,6 +81,9 @@
     "no_devices_found": {
       "message": "No Honeywell devices found"
     },
+    "null_cookie": {
+      "message": "Honeywell login returned an empty session cookie; the service may be temporarily unavailable"
+    },
     "set_hold_failed": {
       "message": "Honeywell could not set permanent hold"
     },
@@ -109,6 +113,22 @@
     },
     "temp_failed_value": {
       "message": "Honeywell set temperature failed: invalid temperature {temperature}"
+    }
+  },
+  "issues": {
+    "null_cookie_login": {
+      "fix_flow": {
+        "abort": {
+          "reauth_started": "Re-authentication started. Enter your Honeywell Total Connect Comfort credentials to reconnect."
+        },
+        "step": {
+          "confirm": {
+            "description": "Honeywell Total Connect Comfort has repeatedly rejected login attempts for {name} for more than 10 minutes, so your devices cannot update.\n\nThis can happen if your password has changed or if the Honeywell service is experiencing an outage.\n\n1. Check that your account can still sign in at [mytotalconnectcomfort.com]({portal_url}).\n2. Select **Submit** to open the re-authentication form and re-enter or update your credentials.\n\nHome Assistant will continue retrying automatically in the background, and this issue will be cleared once login succeeds.",
+            "title": "Re-authenticate {name}"
+          }
+        }
+      },
+      "title": "Repeated login failures for {name}"
     }
   },
   "options": {

@@ -1,21 +1,28 @@
 """Test honeywell setup process."""
 
+from datetime import timedelta
 from unittest.mock import MagicMock, create_autospec, patch
 
 from aiohttp.client_exceptions import ClientConnectionError
 import aiosomecomfort
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
+from homeassistant.components.honeywell import (
+    DATA_NULL_COOKIE_SINCE,
+    NULL_COOKIE_REPAIR_DELAY,
+)
 from homeassistant.components.honeywell.const import (
     CONF_COOL_AWAY_TEMPERATURE,
     CONF_HEAT_AWAY_TEMPERATURE,
     DOMAIN,
 )
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.components.honeywell.repairs import ISSUE_NULL_COOKIE
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
 
 from . import init_integration
 
@@ -112,12 +119,162 @@ async def test_away_temps_migration(hass: HomeAssistant) -> None:
 
 
 async def test_login_error(
-    hass: HomeAssistant, client: MagicMock, config_entry: MagicMock
+    hass: HomeAssistant,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
 ) -> None:
     """Test login errors from API."""
     client.login.side_effect = aiosomecomfort.AuthError
     await init_integration(hass, config_entry)
     assert config_entry.state is ConfigEntryState.SETUP_ERROR
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+    assert (
+        issue_registry.async_get_issue(
+            DOMAIN, f"{ISSUE_NULL_COOKIE}_{config_entry.entry_id}"
+        )
+        is None
+    )
+
+
+async def test_null_cookie_error_retries_and_recovers(
+    hass: HomeAssistant,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test transient null-cookie errors retry without triggering reauth or repairs."""
+    issue_id = f"{ISSUE_NULL_COOKIE}_{config_entry.entry_id}"
+    client.login.side_effect = aiosomecomfort.NullCookieError
+    await init_integration(hass, config_entry)
+
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+    # Still below the 10-minute threshold: keep retrying with no repair issue.
+    freezer.tick(NULL_COOKIE_REPAIR_DELAY - timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+    # Service recovers on the next retry.
+    client.login.side_effect = None
+    freezer.tick(timedelta(minutes=2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+    assert config_entry.entry_id not in hass.data[DATA_NULL_COOKIE_SINCE]
+
+
+async def test_null_cookie_error_creates_and_clears_repair_issue(
+    hass: HomeAssistant,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test persistent null-cookie errors create a repair issue after 10 minutes."""
+    issue_id = f"{ISSUE_NULL_COOKIE}_{config_entry.entry_id}"
+    client.login.side_effect = aiosomecomfort.NullCookieError
+    await init_integration(hass, config_entry)
+
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+    freezer.tick(NULL_COOKIE_REPAIR_DELAY)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
+    assert issue is not None
+    assert issue.is_fixable is True
+    assert issue.is_persistent is False
+    assert issue.severity is ir.IssueSeverity.ERROR
+    assert issue.config_entry_id == config_entry.entry_id
+    assert issue.translation_key == ISSUE_NULL_COOKIE
+    assert issue.translation_placeholders == {"name": config_entry.title}
+
+    # Once login succeeds, the repair issue and failure timer are cleared.
+    client.login.side_effect = None
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+    assert config_entry.entry_id not in hass.data[DATA_NULL_COOKIE_SINCE]
+
+    # A future transient null cookie starts a fresh 10-minute window.
+    client.login.side_effect = aiosomecomfort.NullCookieError
+    await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_null_cookie_issue_cleared_on_auth_error(
+    hass: HomeAssistant,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test plain AuthError clears the null-cookie repair issue and starts reauth."""
+    issue_id = f"{ISSUE_NULL_COOKIE}_{config_entry.entry_id}"
+    client.login.side_effect = aiosomecomfort.NullCookieError
+    await init_integration(hass, config_entry)
+
+    freezer.tick(NULL_COOKIE_REPAIR_DELAY)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+    client.login.side_effect = aiosomecomfort.AuthError
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+    assert config_entry.entry_id not in hass.data[DATA_NULL_COOKIE_SINCE]
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+
+
+async def test_null_cookie_state_cleaned_on_entry_remove(
+    hass: HomeAssistant,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test removing a config entry cleans up null-cookie tracking and repair issue."""
+    issue_id = f"{ISSUE_NULL_COOKIE}_{config_entry.entry_id}"
+    client.login.side_effect = aiosomecomfort.NullCookieError
+    await init_integration(hass, config_entry)
+
+    freezer.tick(NULL_COOKIE_REPAIR_DELAY)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+    assert config_entry.entry_id in hass.data[DATA_NULL_COOKIE_SINCE]
+
+    await hass.config_entries.async_remove(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+    assert config_entry.entry_id not in hass.data[DATA_NULL_COOKIE_SINCE]
 
 
 @pytest.mark.parametrize(

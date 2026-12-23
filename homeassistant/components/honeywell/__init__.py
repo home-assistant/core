@@ -1,6 +1,7 @@
 """Support for Honeywell (US) Total Connect Comfort climate systems."""
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 
 from aiohttp.client_exceptions import ClientConnectionError
 import aiosomecomfort
@@ -16,14 +17,22 @@ from homeassistant.exceptions import (
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util import dt as dt_util
+from homeassistant.util.hass_dict import HassKey
 
 from .const import CONF_COOL_AWAY_TEMPERATURE, CONF_HEAT_AWAY_TEMPERATURE, DOMAIN
+from .repairs import async_create_null_cookie_issue, async_delete_null_cookie_issue
 from .services import async_setup_services
 
 UPDATE_LOOP_SLEEP_TIME = 5
 PLATFORMS = [Platform.CLIMATE, Platform.HUMIDIFIER, Platform.SENSOR, Platform.SWITCH]
 
 MIGRATE_OPTIONS_KEYS = {CONF_COOL_AWAY_TEMPERATURE, CONF_HEAT_AWAY_TEMPERATURE}
+
+DATA_NULL_COOKIE_SINCE: HassKey[dict[str, datetime]] = HassKey(
+    f"{DOMAIN}_null_cookie_since"
+)
+NULL_COOKIE_REPAIR_DELAY = timedelta(minutes=10)
 
 type HoneywellConfigEntry = ConfigEntry[HoneywellData]
 
@@ -54,6 +63,16 @@ def _async_migrate_data_to_options(
     )
 
 
+@callback
+def _async_clear_null_cookie_state(
+    hass: HomeAssistant, config_entry: HoneywellConfigEntry
+) -> None:
+    """Clear null-cookie failure tracking and any active repair issue."""
+    if null_cookie_since := hass.data.get(DATA_NULL_COOKIE_SINCE):
+        null_cookie_since.pop(config_entry.entry_id, None)
+    async_delete_null_cookie_issue(hass, config_entry)
+
+
 async def async_setup_entry(
     hass: HomeAssistant, config_entry: HoneywellConfigEntry
 ) -> None:
@@ -73,19 +92,33 @@ async def async_setup_entry(
         await client.login()
         await client.discover()
 
-    except aiosomecomfort.device.AuthError as ex:
+    except aiosomecomfort.NullCookieError as ex:
+        null_cookie_since = hass.data.setdefault(DATA_NULL_COOKIE_SINCE, {})
+        now = dt_util.utcnow()
+        first_failure = null_cookie_since.setdefault(config_entry.entry_id, now)
+        if now - first_failure >= NULL_COOKIE_REPAIR_DELAY:
+            async_create_null_cookie_issue(hass, config_entry)
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="null_cookie",
+        ) from ex
+
+    except aiosomecomfort.AuthError as ex:
+        _async_clear_null_cookie_state(hass, config_entry)
         raise ConfigEntryAuthFailed("Incorrect Password") from ex
 
     except (
-        aiosomecomfort.device.ConnectionError,
-        aiosomecomfort.device.ConnectionTimeout,
-        aiosomecomfort.device.SomeComfortError,
+        aiosomecomfort.ConnectionError,
+        aiosomecomfort.ConnectionTimeout,
+        aiosomecomfort.SomeComfortError,
         ClientConnectionError,
         TimeoutError,
     ) as ex:
         raise ConfigEntryNotReady(
             "Failed to initialize the Honeywell client: Connection error"
         ) from ex
+
+    _async_clear_null_cookie_state(hass, config_entry)
 
     devices = {}
     for location in client.locations_by_id.values():
@@ -106,6 +139,14 @@ async def async_unload_entry(
 ) -> None:
     """Unload the config and platforms."""
     await hass.config_entries.async_unload_platforms_or_raise(config_entry, PLATFORMS)
+
+
+async def async_remove_entry(
+    hass: HomeAssistant, config_entry: HoneywellConfigEntry
+) -> None:
+    """Clean up state when a config entry is removed."""
+    if null_cookie_since := hass.data.get(DATA_NULL_COOKIE_SINCE):
+        null_cookie_since.pop(config_entry.entry_id, None)
 
 
 @dataclass
