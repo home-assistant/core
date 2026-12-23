@@ -2896,23 +2896,38 @@ async def test_sensor_adopted_before_public_mirror(
     capabilities: set[SensorFeatureCapability],
     expected: set[str],
 ) -> None:
-    """A sensor adopted before its public object gets its entities with it.
+    """A sensor adopted before its public object is unavailable until it arrives.
 
-    Only the public object knows the capabilities.
+    Entities the flags rule out are removed on the next setup.
     """
     public_bootstrap = make_public_bootstrap(sensors={})
     public_bootstrap.nvr = ufp.api.public_bootstrap.nvr
     ufp.api.public_bootstrap = public_bootstrap
     await init_entry(hass, ufp, [])
     sensor._api = ufp.api.bootstrap.api
-    await adopt_devices(hass, ufp, [sensor], fully_adopt=True, known_publicly=False)
-    assert registered_keys(entity_registry, Platform.EVENT, sensor.mac) == set()
+    await adopt_devices(hass, ufp, [sensor], fully_adopt=True)
+
+    assert registered_keys(entity_registry, Platform.EVENT, sensor.mac) == (
+        _SENSOR_EVENT_KEYS
+    )
+    entity_id = _sensor_event_entity_id(entity_registry, sensor, "alarm")
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+    assert state.attributes["event_types"] == ["smoke", "co"]
 
     public = make_public_sensor(sensor, capabilities=capabilities)
     public_bootstrap.sensors[sensor.id] = public
     msg = public_device_ws_message(public)
     msg.action = WSAction.ADD
     ufp.devices_ws_subscription(msg)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state != STATE_UNAVAILABLE
+
+    await hass.config_entries.async_reload(ufp.entry.entry_id)
     await hass.async_block_till_done()
 
     assert registered_keys(entity_registry, Platform.EVENT, sensor.mac) == expected

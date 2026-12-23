@@ -19,7 +19,7 @@ from homeassistant.components.camera import Camera, CameraEntityFeature
 from homeassistant.const import CONF_VERIFY_SSL
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_platform, issue_registry as ir
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.issue_registry import IssueSeverity
@@ -33,7 +33,7 @@ from .const import (
     DOMAIN,
 )
 from .data import ProtectData, ProtectDeviceType, UFPConfigEntry
-from .entity import ProtectDeviceEntity
+from .entity import ProtectDeviceEntity, async_skip_existing
 from .utils import async_ufp_instance_command, get_camera_base_name
 
 _LOGGER = logging.getLogger(__name__)
@@ -209,7 +209,7 @@ async def async_setup_entry(
 ) -> None:
     """Discover cameras on a UniFi Protect NVR."""
     data = entry.runtime_data
-    platform = entity_platform.async_get_current_platform()
+    add_missing = async_skip_existing(async_add_entities)
 
     @callback
     def _add_new_device(device: ProtectAdoptableDeviceModel | PublicCamera) -> None:
@@ -221,10 +221,8 @@ async def async_setup_entry(
                 return
             entities = _async_camera_entities(hass, entry, data, ufp_device=device)
         # A re-enumeration (deferred mirror, RTSPS prime) overlaps entities
-        # that already exist; the platform errors on live duplicates rather
-        # than deduplicating, so add only the missing ones.
-        live = {e.unique_id for e in platform.entities.values()}
-        async_add_entities([e for e in entities if e.unique_id not in live])
+        # that already exist.
+        add_missing(entities)
 
     data.async_subscribe_adopt(_add_new_device)
     entry.async_on_unload(

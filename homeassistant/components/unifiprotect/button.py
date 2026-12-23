@@ -30,6 +30,7 @@ from .entity import (
     T,
     async_all_device_entities,
     async_remove_unsupported_sense_entities,
+    async_skip_existing,
 )
 from .utils import async_ufp_instance_command
 
@@ -133,9 +134,11 @@ async def async_setup_entry(
         model_descriptions=_MODEL_DESCRIPTIONS,
     )
 
+    add_missing = async_skip_existing(async_add_entities)
+
     @callback
     def _add_new_device(device: ProtectAdoptableDeviceModel) -> None:
-        async_add_entities(
+        add_missing(
             [*base_entities(ufp_device=device), *adopt_entities(ufp_device=device)]
         )
         _async_remove_adopt_button(hass, device)

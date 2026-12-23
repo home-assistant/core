@@ -39,6 +39,7 @@ from .entity import (
     T,
     async_all_device_entities,
     async_remove_unsupported_sense_entities,
+    async_skip_existing,
 )
 from .utils import async_ufp_instance_command
 
@@ -299,9 +300,11 @@ async def async_setup_entry(
             entities.append(ChimeRingVolumeNumber(data, device, camera))
         async_add_entities(entities)
 
+    add_missing = async_skip_existing(async_add_entities)
+
     @callback
     def _add_new_device(device: ProtectAdoptableDeviceModel) -> None:
-        async_add_entities(
+        add_missing(
             async_all_device_entities(
                 data,
                 ProtectNumbers,

@@ -469,14 +469,14 @@ async def test_adopt_before_public_bootstrap(
 
     # adopt the camera while it is still absent from the public bootstrap
     camera._api = ufp.api
-    await adopt_devices(hass, ufp, [camera], fully_adopt=True, known_publicly=False)
+    await adopt_devices(hass, ufp, [camera], fully_adopt=True)
     assert_entity_counts(hass, Platform.CAMERA, 0, 0)
 
     # the public mirror arriving on the devices websocket creates the entity
     public = make_public_camera(camera)
     public.rtsps_streams = public_rtsps_for(ChannelQuality.HIGH)
     ufp.api.public_bootstrap.cameras = {camera.id: public}
-    ufp.devices_ws_subscription(public_device_ws_message(public, action=WSAction.ADD))
+    ufp.devices_ws_subscription(public_device_ws_message(public))
     await hass.async_block_till_done()
     assert_entity_counts(hass, Platform.CAMERA, 1, 1)
 

@@ -62,6 +62,7 @@ from .entity import (
     ProtectEventMixin,
     _async_capability_supported,
     async_remove_unsupported_sense_entities,
+    async_skip_existing,
 )
 
 PARALLEL_UPDATES = 0
@@ -1137,13 +1138,15 @@ async def async_setup_entry(
     # Everything below is driven by the private bootstrap, which public-only
     # entries do not have.
 
+    add_missing = async_skip_existing(async_add_entities)
+
     @callback
     def _add_new_device(device: ProtectAdoptableDeviceModel) -> None:
         # AiPort inherits from Camera but should not create camera-specific entities
         if device.is_adopted and device.model is ModelType.CAMERA:
-            async_add_entities(_async_event_entities(data, ufp_device=device))
+            add_missing(_async_event_entities(data, ufp_device=device))
         elif device.model is ModelType.SENSOR:
-            async_add_entities(
+            add_missing(
                 _async_sensor_event_entities(
                     data, device, data.async_get_public_device(device)
                 )

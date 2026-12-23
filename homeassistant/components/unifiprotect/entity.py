@@ -38,6 +38,10 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity, EntityDescription
+from homeassistant.helpers.entity_platform import (
+    AddConfigEntryEntitiesCallback,
+    async_get_current_platform,
+)
 
 from .const import (
     ATTR_EVENT_ID,
@@ -300,6 +304,26 @@ def async_all_device_entities(
         ufp_device,
         public_device,
     )
+
+
+@callback
+def async_skip_existing(
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> Callable[[Iterable[Entity]], None]:
+    """Return a callback that adds only the entities the platform does not have.
+
+    A device can be offered more than once, for example when a console restarts.
+    """
+    platform = async_get_current_platform()
+
+    @callback
+    def _add_missing(entities: Iterable[Entity]) -> None:
+        live = {entity.unique_id for entity in platform.entities.values()}
+        async_add_entities(
+            [entity for entity in entities if entity.unique_id not in live]
+        )
+
+    return _add_missing
 
 
 class BaseProtectEntity(Entity):

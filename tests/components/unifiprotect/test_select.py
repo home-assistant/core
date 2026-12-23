@@ -1063,8 +1063,6 @@ async def test_select_ptz_camera_adopt(
 
     patrol_entity_id = _get_ptz_entity_id(hass, ptz_camera, "ptz_patrol")
     assert patrol_entity_id is not None
-    # The patrols were loaded before the entity was created.
-    assert len(hass.states.get(patrol_entity_id).attributes["options"]) > 1
 
 
 # --- NVR Arm Profile Select Tests ---

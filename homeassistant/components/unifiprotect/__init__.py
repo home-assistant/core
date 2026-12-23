@@ -80,6 +80,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: UFPConfigEntry) -> None:
     if hasattr(entry, "runtime_data"):
         data_service = entry.runtime_data
         data_service.api = protect
+        # The retained object may carry the previous attempt's add-dedup
+        # baseline, taken against another snapshot or another mode.
+        data_service.async_reset_public_add_baseline()
     else:
         data_service = ProtectData(hass, protect, SCAN_INTERVAL, entry)
         entry.runtime_data = data_service
@@ -212,7 +215,7 @@ async def _async_setup_public_only_entry(
     data_service.async_setup()
 
     try:
-        await data_service.api.update_public()
+        await data_service.async_update_public()
     except NotAuthorized as err:
         await data_service.async_stop()
         _raise_buffered_public_auth_error(data_service, err)
@@ -257,7 +260,6 @@ async def _async_setup_public_only_entry(
     )
     data_service.nvr_device_id = nvr_device.id
 
-    data_service.async_set_known_devices()
     await hass.config_entries.async_forward_entry_setups(entry, PUBLIC_ONLY_PLATFORMS)
     public_bootstrap = protect.public_bootstrap
     async_remove_sense_setting_mirrors(
@@ -290,7 +292,7 @@ async def _async_setup_entry(
     # streams depend on it, so a failed prime retries instead of building
     # streamless cameras.
     try:
-        await data_service.api.update_public()
+        await data_service.async_update_public()
     except NotAuthorized as err:
         # A public 401 means a bad/revoked API key (independent of the private
         # session); route to reauth instead of retrying forever.
@@ -331,7 +333,6 @@ async def _async_setup_entry(
     )
     data_service.nvr_device_id = nvr_device.id
 
-    data_service.async_set_known_devices()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # The replacement entities only exist once platforms are set
     # up, so these migrations run here rather than with the others above.
@@ -396,8 +397,7 @@ async def async_remove_config_entry_device(
         for connection in device_entry.connections
         if connection[0] == dr.CONNECTION_NETWORK_MAC
     }
-    data = config_entry.runtime_data
-    api = data.api
+    api = config_entry.runtime_data.api
     # all_devices() walks every public device family (and the NVR), including
     # the ones the private bootstrap does not have, like fobs and relays.
     if any(
@@ -406,15 +406,13 @@ async def async_remove_config_entry_device(
         if isinstance(device, PublicDeviceModel | PublicNVR)
     ):
         return False
-    if not api.is_public_only and (
-        api.bootstrap.nvr.mac in unifi_macs
-        or any(
-            device.is_adopted_by_us and device.mac in unifi_macs
-            for device in async_get_devices(api.bootstrap, DEVICES_THAT_ADOPT)
-        )
-    ):
+    if api.is_public_only:
+        return True
+    if api.bootstrap.nvr.mac in unifi_macs:
         return False
-    data.async_forget_devices(unifi_macs)
+    for device in async_get_devices(api.bootstrap, DEVICES_THAT_ADOPT):
+        if device.is_adopted_by_us and device.mac in unifi_macs:
+            return False
     return True
 
 

@@ -57,7 +57,6 @@ from uiprotect.data.public_devices import (
     PublicSensorThresholdSettings,
     PublicSignalState,
     PublicSmartDetectSettings,
-    PublicViewer,
     PublicWirelessBatteryStatus,
     PublicWirelessConnectionState,
     SensorFeatureCapability,
@@ -963,39 +962,13 @@ async def remove_entities(
     await time_changed(hass, 30)
 
 
-def add_public_device(ufp: MockUFPFixture, device: ProtectAdoptableDeviceModel) -> Mock:
-    """Return the public object of a private device, created when it is missing."""
-    public_bootstrap = ufp.api.public_bootstrap
-    store = public_bootstrap.store_for(device.model)
-    if (
-        public := public_bootstrap.get(device.model, device.id) or store.get(device.id)
-    ) is None:
-        make = {
-            ModelType.CAMERA: make_public_camera,
-            ModelType.CHIME: make_public_chime,
-            ModelType.LIGHT: make_public_light,
-            ModelType.SENSOR: make_public_sensor,
-        }.get(device.model)
-        public = store[device.id] = (
-            Mock(spec=PublicViewer, id=device.id, mac=device.mac, model=device.model)
-            if make is None
-            else make(device)
-        )
-    return public
-
-
 async def adopt_devices(
     hass: HomeAssistant,
     ufp: MockUFPFixture,
     ufp_devices: list[ProtectAdoptableDeviceModel],
     fully_adopt: bool = False,
-    known_publicly: bool = True,
 ):
-    """Emit WS to re-adopt give Protect devices.
-
-    A console announces an adopted device over its public API as well, unless
-    ``known_publicly`` is false because that is still to come.
-    """
+    """Emit WS to re-adopt give Protect devices."""
 
     for ufp_device in ufp_devices:
         if fully_adopt:
@@ -1007,12 +980,6 @@ async def adopt_devices(
         devices[ufp_device.id] = ufp_device
         # Add to id_lookup so get_device_from_id works
         add_device_ref(ufp.api.bootstrap, ufp_device)
-        if known_publicly:
-            ufp.devices_ws_subscription(
-                public_device_ws_message(
-                    add_public_device(ufp, ufp_device), action=WSAction.ADD
-                )
-            )
 
         mock_msg = Mock()
         mock_msg.changed_data = {}

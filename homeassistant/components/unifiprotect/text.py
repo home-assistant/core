@@ -19,6 +19,7 @@ from .entity import (
     ProtectSettableKeysMixin,
     T,
     async_all_device_entities,
+    async_skip_existing,
 )
 from .utils import async_get_doorbell_settings_public, async_ufp_instance_command
 
@@ -67,9 +68,11 @@ async def async_setup_entry(
     """Set up sensors for UniFi Protect integration."""
     data = entry.runtime_data
 
+    add_missing = async_skip_existing(async_add_entities)
+
     @callback
     def _add_new_device(device: ProtectAdoptableDeviceModel) -> None:
-        async_add_entities(
+        add_missing(
             async_all_device_entities(
                 data,
                 ProtectDeviceText,

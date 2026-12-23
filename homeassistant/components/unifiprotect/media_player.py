@@ -30,7 +30,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
 from .data import ProtectData, ProtectDeviceType, UFPConfigEntry
-from .entity import ProtectDeviceEntity
+from .entity import ProtectDeviceEntity, async_skip_existing
 from .utils import async_ufp_instance_command
 
 _LOGGER = logging.getLogger(__name__)
@@ -65,6 +65,8 @@ async def async_setup_entry(
     """Discover cameras with speakers on a UniFi Protect NVR."""
     data = entry.runtime_data
 
+    add_missing = async_skip_existing(async_add_entities)
+
     @callback
     def _add_new_device(device: ProtectAdoptableDeviceModel) -> None:
         # AiPort inherits from Camera but should not create camera-specific entities
@@ -74,7 +76,7 @@ async def async_setup_entry(
             and (device.has_speaker or device.has_removable_speaker)
         ):
             public = data.async_get_public_device(device)
-            async_add_entities(
+            add_missing(
                 [
                     ProtectMediaPlayer(
                         data,
