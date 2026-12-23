@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock, patch
 from probatio import to_field_list
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant import config_entries
 from homeassistant.components.rainforest_eagle.const import (
@@ -29,6 +30,22 @@ from homeassistant.helpers import (
 
 from . import MOCK_200_RESPONSE_WITHOUT_PRICE
 
+HTTPS_URL = "https://192.168.1.55/cgi-bin/post_manager"
+HTTP_URL = "http://192.168.1.55/cgi-bin/post_manager"
+DEVICE_LIST = """
+<DeviceList>
+  <Device>
+    <HardwareAddress>meter-1</HardwareAddress>
+    <ModelId>electric_meter</ModelId>
+    <ConnectionStatus>Connected</ConnectionStatus>
+  </Device>
+</DeviceList>
+"""
+USER_INPUT = {
+    CONF_CLOUD_ID: "abcdef",
+    CONF_INSTALL_CODE: "123456",
+    CONF_HOST: "192.168.1.55",
+}
 RECONFIGURE_INPUT = {CONF_INSTALL_CODE: "654321", CONF_HOST: "192.168.1.56"}
 
 
@@ -474,6 +491,38 @@ async def test_form_cannot_connect(hass: HomeAssistant) -> None:
 
     result = await _async_configure_success(hass, result["flow_id"])
     assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_form_https(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a gateway that needs HTTPS, after a first attempt that times out."""
+    aioclient_mock.post(HTTPS_URL, exc=TimeoutError())
+    aioclient_mock.post(HTTP_URL, exc=TimeoutError())
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], USER_INPUT
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "cannot_connect"}
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(HTTPS_URL, text=DEVICE_LIST)
+    with patch(
+        "homeassistant.components.rainforest_eagle.async_setup_entry",
+        return_value=None,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], USER_INPUT
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_HARDWARE_ADDRESS] == "meter-1"
+    assert result["result"].unique_id == "abcdef"
 
 
 async def test_reconfigure_form(hass: HomeAssistant) -> None:
