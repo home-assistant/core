@@ -62,7 +62,7 @@ Core hooks live in `config_entries.py`, `bootstrap.py`, and `setup.py` for routi
 
 ## Run locally
 
-Use a separate development configuration. Moving existing entities back to local execution is not implemented.
+Use a separate development configuration. **Entering the sandbox is one-way.** Home Assistant does not record which integration owns a stored file, so an entry's data cannot move back to the host. To run the integration on the host again, delete the entry and add it again.
 
 From the Core repository root:
 
@@ -91,7 +91,9 @@ uv run --no-sync hass -c config
 
 In Home Assistant, go to **Settings → Devices & services → Helpers**, select **Create helper**, and choose **Random**. Create a sensor or binary sensor. Its config flow and entity run in the worker. The host launches the worker when needed. Running the worker module alone does not connect it to a host.
 
-Selection is not a compatibility allowlist. A missing or empty list leaves routing inactive. For selected domains, the host skips both `async_setup` and synchronous `setup`, even when YAML is present. Only config entries run in the worker. YAML-created instances are outside scope. Startup or setup failure leaves the entry in error, without local fallback.
+A missing or empty list leaves routing inactive. A selected integration that cannot run in a worker stays on the host, and Home Assistant logs a warning with the reason. The rules are in [classifier.py](../../homeassistant/components/sandbox/classifier.py) and [const.py](../../homeassistant/components/sandbox/const.py). If you remove a domain from the list, its sandboxed entries refuse setup until you add it back.
+
+For selected domains, the host skips both `async_setup` and synchronous `setup`, even when YAML is present. Only config entries run in the worker. YAML-created instances are outside scope. Startup or setup failure leaves the entry in error, without local fallback.
 
 Built-in code comes from the matching checkout. Custom code requires a registered source resolver with a repository URL, commit ref, and integration path. The worker fetches the source before setup. Marketplace installation metadata is not yet connected to this resolver.
 
@@ -128,7 +130,10 @@ The generator uses a temporary environment with pinned compiler dependencies. Do
 
 ## Current limits
 
-- Shared Python managers are outside v1. Integrations that need live MQTT, Bluetooth, mesh, or other manager objects from the host need further work. An integration's own client library or coordinator can run in its worker.
+- Shared Python managers are outside v1. Integrations that need live MQTT, Bluetooth, mesh, or other manager objects stay on the host. An integration's own client library or coordinator can run in its worker.
+- Integrations that use OAuth, webhooks, or their own HTTP or WebSocket endpoints stay on the host, because outside requests cannot reach a worker.
+- Integrations that provide device automations, triggers, or conditions stay on the host.
+- Files that an integration writes to its configuration folder without `Store` are lost when its worker restarts.
 - State or registry access across groups is incomplete. Integrations that depend on other integrations need individual verification.
 - Streaming, voice, camera, and subscription APIs need additional protocol support. A typed proxy entity does not establish full platform compatibility.
 - General options flows, worker-initiated reauth, progress/external flow steps, and registry rename/disable parity remain incomplete. Initial entry setup failures require manual reload.

@@ -11,6 +11,8 @@ from homeassistant.components.sandbox.classifier import (
 )
 from homeassistant.components.sandbox.const import (
     ALWAYS_MAIN,
+    MAIN_ONLY_DEPENDENCIES,
+    MAIN_ONLY_PLATFORMS,
     SANDBOX_INCOMPATIBLE_PLATFORMS,
 )
 from homeassistant.core import HomeAssistant
@@ -23,6 +25,7 @@ def _make_integration(
     *,
     built_in: bool = True,
     integration_type: str = "hub",
+    dependencies: list[str] | None = None,
     platform_files: set[str] | None = None,
 ) -> Integration:
     """Return a fake `Integration` shaped like the classifier needs."""
@@ -33,6 +36,7 @@ def _make_integration(
         hass,
         MockModule(
             domain,
+            dependencies=dependencies,
             partial_manifest={"integration_type": integration_type},
         ),
         built_in=built_in,
@@ -124,7 +128,26 @@ async def test_lockdown_helpers_pin_to_main(hass: HomeAssistant, domain: str) ->
     assert classify(integration).is_main
 
 
-@pytest.mark.parametrize("platform", sorted(SANDBOX_INCOMPATIBLE_PLATFORMS))
+@pytest.mark.parametrize("dependency", sorted(MAIN_ONLY_DEPENDENCIES))
+async def test_main_only_dependency_forces_main(
+    hass: HomeAssistant, dependency: str
+) -> None:
+    """A direct dependency on a main-only integration pins both to main."""
+    dependent = _make_integration(hass, "dependent", dependencies=[dependency])
+    assert classify(dependent).is_main
+    assert classify(_make_integration(hass, dependency)).is_main
+
+
+async def test_transitive_dependency_does_not_force_main(hass: HomeAssistant) -> None:
+    """Only the integration's own manifest counts."""
+    _make_integration(hass, "between", dependencies=["http"])
+    integration = _make_integration(hass, "dependent", dependencies=["between"])
+    assert classify(integration) == SandboxAssignment(group=GROUP_BUILT_IN)
+
+
+@pytest.mark.parametrize(
+    "platform", sorted(SANDBOX_INCOMPATIBLE_PLATFORMS | MAIN_ONLY_PLATFORMS)
+)
 async def test_each_incompatible_platform_forces_main(
     hass: HomeAssistant, platform: str
 ) -> None:

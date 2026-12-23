@@ -773,6 +773,18 @@ class ConfigEntry[_DataT = Any]:
                     self._async_set_state(hass, ConfigEntryState.LOADED, None)
                 return
 
+        if self.sandbox is not None:
+            # The entry's stored data is in the sandbox, so running it here would
+            # start without that data.
+            self._async_set_state(
+                hass,
+                ConfigEntryState.SETUP_ERROR,
+                f"This entry belongs to the sandbox, but {self.domain} does not run"
+                " there anymore. Add it to the sandbox integrations in"
+                " configuration.yaml, or delete this entry and add it again",
+            )
+            return
+
         current_entry.set(self)
         try:
             await self.__async_setup_with_context(hass, integration)
@@ -2684,7 +2696,7 @@ class ConfigEntries:
             )
 
         # Remote custom integrations may have no code available on main.
-        if self.router is not None and entry.sandbox is not None:
+        if entry.sandbox is not None:
             if _lock:
                 async with entry.setup_lock:
                     await entry.async_setup(self.hass)

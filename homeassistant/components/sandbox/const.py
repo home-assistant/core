@@ -31,6 +31,46 @@ SANDBOX_INCOMPATIBLE_PLATFORMS: frozenset[str] = frozenset(
     }
 )
 
+# Main loads these platform modules itself to list and run automations.
+MAIN_ONLY_PLATFORMS: frozenset[str] = frozenset(
+    {"condition", "device_action", "device_condition", "device_trigger", "trigger"}
+)
+
+# Integrations whose live objects or HTTP routes only exist on main. Neither they
+# nor the integrations that depend on them directly can run in a worker.
+MAIN_ONLY_DEPENDENCIES: frozenset[str] = frozenset(
+    {
+        # The OAuth callback and client credentials cannot reach the worker.
+        "application_credentials",
+        # The worker's HTTP server is not reachable from outside.
+        "http",
+        "webhook",
+        "websocket_api",
+        # Hardware and protocol managers that are shared between integrations.
+        "bluetooth",
+        "bluetooth_adapters",
+        "homeassistant_hardware",
+        "infrared",
+        "lorawan",
+        "matter",
+        "modbus",
+        "mqtt",
+        "radio_frequency",
+        "thread",
+        "usb",
+        "zha",
+        "zwave_js",
+        # Media, voice and history services that work on main's own data.
+        "assist_pipeline",
+        "assist_satellite",
+        "cloud",
+        "conversation",
+        "media_source",
+        "recorder",
+        "stream",
+    }
+)
+
 # Integrations that must always run on main, regardless of platform shape.
 ALWAYS_MAIN: frozenset[str] = frozenset(
     {

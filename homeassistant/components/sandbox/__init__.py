@@ -14,10 +14,12 @@ from homeassistant.helpers.translation import (
     async_register_sandbox_translation_provider,
 )
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.loader import async_get_integrations
 
 from ._proto import sandbox_pb2 as pb
 from .bridge import SandboxBridge, async_create_bridge
 from .channel import Channel
+from .classifier import classify
 from .const import DATA_SANDBOX, DOMAIN
 from .manager import SandboxManager
 from .router import SandboxFlowRouter
@@ -50,10 +52,31 @@ class SandboxData:
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Sandbox integration."""
-    domains = frozenset(config.get(DOMAIN, {}).get("integrations", ()))
-    if domains:
+    selected = config.get(DOMAIN, {}).get("integrations", ())
+    if domains := await _async_supported_domains(hass, selected):
         await async_setup_runtime(hass, domains=domains)
     return True
+
+
+async def _async_supported_domains(
+    hass: HomeAssistant, selected: list[str]
+) -> frozenset[str]:
+    """Return the selected domains that can run in a worker."""
+    domains = set()
+    for domain, integration in (await async_get_integrations(hass, selected)).items():
+        # Without code on main there is nothing to classify; the worker fetches it.
+        if not isinstance(integration, Exception):
+            assignment = classify(integration)
+            if assignment.is_main:
+                _LOGGER.warning(
+                    "Integration %s runs in the main process instead of the sandbox"
+                    " because %s",
+                    domain,
+                    assignment.reason,
+                )
+                continue
+        domains.add(domain)
+    return frozenset(domains)
 
 
 async def async_setup_runtime(

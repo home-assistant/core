@@ -128,37 +128,61 @@ async def test_unselected_domain_runs_locally(
     sandbox_manager.ensure_started.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    "domain",
-    [
-        "input_boolean",
-        "input_number",
-        "input_select",
-        "automation",
-        "camera",
-        "unknown_custom",
-    ],
-)
-async def test_explicit_selection_is_not_filtered_by_classifier(
-    hass: HomeAssistant, sandbox_manager: MagicMock, domain: str
+async def test_unsupported_selection_stays_on_main(
+    hass: HomeAssistant,
+    sandbox_manager: MagicMock,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Selection accepts helper, previously excluded and custom domains alike."""
-    mock_integration(hass, MockModule(domain), built_in=False)
-    config = {"sandbox": {"integrations": [domain]}}
+    """A selected domain that cannot run in a worker runs locally with a warning."""
+    mock_integration(hass, MockModule("supported"))
+    mock_integration(
+        hass, MockModule("oauth", dependencies=["application_credentials"])
+    )
+    config = {"sandbox": {"integrations": ["supported", "oauth"]}}
     assert await async_setup_component(hass, "sandbox", config)
     router = hass.config_entries.router
     assert router is not None
-    flow = await router.async_create_flow(
-        domain, context=ConfigFlowContext(source=SOURCE_USER), data=None
+    context = ConfigFlowContext(source=SOURCE_USER)
+    assert isinstance(
+        await router.async_create_flow("supported", context=context, data=None),
+        SandboxFlowProxy,
     )
-    assert isinstance(flow, SandboxFlowProxy)
-    assert (
-        await router.async_create_flow(
-            "unselected", context=ConfigFlowContext(source=SOURCE_USER), data=None
-        )
-        is None
+    assert await router.async_create_flow("oauth", context=context, data=None) is None
+    assert "it depends on application_credentials" in caplog.text
+    assert "Integration supported" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "selected",
+    [
+        pytest.param([], id="no-router"),
+        pytest.param(["other"], id="other-domain-selected"),
+    ],
+)
+async def test_entry_of_deselected_domain_refuses_setup(
+    hass: HomeAssistant, sandbox_manager: MagicMock, selected: list[str]
+) -> None:
+    """An entry with data in the sandbox does not silently start without it."""
+    local_entry_setup = AsyncMock(return_value=None)
+    mock_integration(hass, MockModule("other"))
+    mock_integration(
+        hass, MockModule("deselected", async_setup_entry=local_entry_setup)
     )
+    entry = MockConfigEntry(domain="deselected", sandbox="built-in")
+    entry.add_to_hass(hass)
+    config = {"sandbox": {"integrations": selected}}
+    assert await async_setup_component(hass, "sandbox", config)
+    # The startup path sets up the component, the UI path sets up the entry.
+    assert await async_setup_component(hass, "deselected", config)
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert not await hass.config_entries.async_reload(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert "belongs to the sandbox" in entry.reason
+    local_entry_setup.assert_not_called()
     sandbox_manager.ensure_started.assert_not_called()
+    assert await hass.config_entries.async_remove(entry.entry_id) == {
+        "require_restart": False
+    }
 
 
 @pytest.mark.parametrize(
