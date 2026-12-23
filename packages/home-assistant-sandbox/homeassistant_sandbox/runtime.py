@@ -310,10 +310,7 @@ async def _collect_component_strings(
         for domain, result in ints_or_excs.items()
         if not isinstance(result, Exception)
     }
-    by_language = await _async_get_component_strings(
-        hass, [language], components, integrations
-    )
-    return by_language.get(language, {})
+    return await _async_get_component_strings(hass, language, components, integrations)
 
 
 def _transport_scheme(url: str) -> str:

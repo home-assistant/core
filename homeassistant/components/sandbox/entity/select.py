@@ -2,7 +2,10 @@
 
 from typing import override
 
-from homeassistant.components.select import ATTR_OPTIONS, SelectEntity
+from homeassistant.components.select import (
+    SelectEntity,
+    SelectEntityCapabilityAttribute,
+)
 
 from . import SandboxProxyEntity
 
@@ -24,7 +27,10 @@ class SandboxSelectEntity(SandboxProxyEntity, SelectEntity):
     @override
     def options(self) -> list[str]:
         """Return the cached options list."""
-        value = self.description.capabilities.get(ATTR_OPTIONS) or []
+        value = (
+            self.description.capabilities.get(SelectEntityCapabilityAttribute.OPTIONS)
+            or []
+        )
         return list(value)
 
     @override

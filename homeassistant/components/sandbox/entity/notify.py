@@ -28,6 +28,8 @@ class SandboxNotifyEntity(SandboxProxyEntity, NotifyEntity):
         super().sandbox_apply_state(state, attributes, context)
 
     @override
-    async def async_send_message(self, message: str, title: str | None = None) -> None:
+    async def async_send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Forward send_message."""
-        await self._call_service("send_message", message=message, title=title)
+        await self._call_service("send_message", message=message, title=title, **kwargs)

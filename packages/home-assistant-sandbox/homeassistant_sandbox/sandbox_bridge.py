@@ -5,7 +5,7 @@ from typing import Any
 
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import json as json_helper
-from homeassistant.util.json import SerializationError
+from homeassistant.util.file import WriteError
 
 from ._proto import sandbox_pb2 as pb
 from .channel import Channel, ChannelClosedError, ChannelRemoteError
@@ -36,14 +36,13 @@ class ChannelSandboxBridge:
         return decode_json_dict(result.data)
 
     async def async_store_save(self, key: str, data: Any) -> None:
-        """Push the wrapped payload to main instead of writing to disk."""
+        """Push the wrapped payload to main instead of writing to disk.
+
+        Raises the errors that ``Store`` raises for a local file.
+        """
         if "data_func" in data:
             data["data"] = data.pop("data_func")()
-        try:
-            _mode, json_data = json_helper.prepare_save_json(data, encoder=None)
-        except SerializationError:
-            _LOGGER.exception("sandbox store[%s]: payload not serialisable", key)
-            return
+        _mode, json_data = json_helper.prepare_save_json(data, encoder=None)
         json_bytes = (
             json_data if isinstance(json_data, bytes) else json_data.encode("utf-8")
         )
@@ -51,10 +50,8 @@ class ChannelSandboxBridge:
             await self._channel.call(
                 MSG_STORE_SAVE, pb.StoreSave(key=key, data=json_bytes)
             )
-        except ChannelClosedError:
-            _LOGGER.warning("sandbox store[%s]: channel closed mid-save", key)
-        except ChannelRemoteError as err:
-            _LOGGER.error("sandbox store[%s] save failed: %s", key, err)
+        except (ChannelClosedError, ChannelRemoteError) as err:
+            raise WriteError(f"Saving store {key} failed: {err}") from err
 
     async def async_store_remove(self, key: str) -> None:
         """Unlink ``key`` on main, not on local disk."""

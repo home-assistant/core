@@ -1,7 +1,5 @@
 """Tests for query-shaped RPCs — service-path responses + ``EntityQuery``."""
 
-from __future__ import annotations
-
 import asyncio
 import dataclasses
 import datetime as dt

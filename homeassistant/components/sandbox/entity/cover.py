@@ -3,11 +3,9 @@
 from typing import Any, override
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
-    ATTR_CURRENT_TILT_POSITION,
-    ATTR_IS_CLOSED,
     CoverEntity,
     CoverEntityFeature,
+    CoverEntityStateAttribute,
     CoverState,
 )
 
@@ -35,8 +33,10 @@ class SandboxCoverEntity(SandboxProxyEntity, CoverEntity):
     @property
     @override
     def is_closed(self) -> bool | None:
-        """Derive closed from cached state / ATTR_IS_CLOSED."""
-        if (value := self._state_cache.get(ATTR_IS_CLOSED)) is not None:
+        """Derive closed from cached state / CoverEntityStateAttribute.IS_CLOSED."""
+        if (
+            value := self._state_cache.get(CoverEntityStateAttribute.IS_CLOSED)
+        ) is not None:
             return bool(value)
         state = self._state_cache.get("state")
         if state == CoverState.CLOSED:
@@ -49,14 +49,14 @@ class SandboxCoverEntity(SandboxProxyEntity, CoverEntity):
     @override
     def current_cover_position(self) -> int | None:
         """Return the cached current position."""
-        value = self._state_cache.get(ATTR_CURRENT_POSITION)
+        value = self._state_cache.get(CoverEntityStateAttribute.CURRENT_POSITION)
         return None if value is None else int(value)
 
     @property
     @override
     def current_cover_tilt_position(self) -> int | None:
         """Return the cached current tilt position."""
-        value = self._state_cache.get(ATTR_CURRENT_TILT_POSITION)
+        value = self._state_cache.get(CoverEntityStateAttribute.CURRENT_TILT_POSITION)
         return None if value is None else int(value)
 
     @override

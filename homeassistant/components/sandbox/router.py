@@ -64,7 +64,7 @@ class SandboxFlowRouter:
         self._manager = manager
         self._data = data
         self._domains = domains
-        self._diagnostics: dict[str, tuple[bool, bool]] = {}
+        self._diagnostics: dict[str, tuple[bool, bool, list[str]]] = {}
 
     def is_remote_domain(self, domain: str) -> bool:
         """Return if the integration's code must not run on main."""
@@ -181,6 +181,7 @@ class SandboxFlowRouter:
             self._diagnostics[entry.domain] = (
                 result.capabilities.entry_diagnostics,
                 result.capabilities.device_diagnostics,
+                list(result.capabilities.issue_keys_to_redact),
             )
         if not result.ok:
             raise _setup_error(result)
@@ -291,8 +292,10 @@ class SandboxFlowRouter:
         return bool(result.ok)
 
     @callback
-    def async_get_diagnostics_support(self) -> dict[str, tuple[bool, bool]]:
-        """Return the sandboxed domains that offer entry and device diagnostics."""
+    def async_get_diagnostics_support(
+        self,
+    ) -> dict[str, tuple[bool, bool, list[str]]]:
+        """Return the diagnostics that sandboxed domains offer."""
         return self._diagnostics
 
     async def async_get_diagnostics(

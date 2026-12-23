@@ -189,20 +189,12 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         device = self.data[device_key]
         device_name = device.name
 
-        devices_with_same_name = [
-            (key, dev) for key, dev in self.data.items() if dev.name == device_name
-        ]
+        duplicate_keys = sorted(
+            (key for key, dev in self.data.items() if dev.name == device_name),
+            key=lambda key: self.data[key].id,
+        )
 
-        if len(devices_with_same_name) == 1:
+        if len(duplicate_keys) == 1:
             return device_name
 
-        # Sort duplicates by device.id
-        devices_with_same_name.sort(key=lambda x: x[1].id)
-
-        # Return name with numeric suffix based on the sorted order
-        for idx, (key, _) in enumerate(devices_with_same_name, start=1):
-            if key == device_key:
-                return f"{device_name} {idx}"
-
-        # Should never reach here, but just in case
-        return device_name  # pragma: no cover
+        return f"{device_name} {duplicate_keys.index(device_key) + 1}"

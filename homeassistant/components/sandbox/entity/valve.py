@@ -3,10 +3,9 @@
 from typing import override
 
 from homeassistant.components.valve import (
-    ATTR_CURRENT_POSITION,
-    ATTR_IS_CLOSED,
     ValveEntity,
     ValveEntityFeature,
+    ValveEntityStateAttribute,
     ValveState,
 )
 
@@ -40,8 +39,10 @@ class SandboxValveEntity(SandboxProxyEntity, ValveEntity):
     @property
     @override
     def is_closed(self) -> bool | None:
-        """Derive closed from cached state / ATTR_IS_CLOSED."""
-        if (value := self._state_cache.get(ATTR_IS_CLOSED)) is not None:
+        """Derive closed from cached state / ValveEntityStateAttribute.IS_CLOSED."""
+        if (
+            value := self._state_cache.get(ValveEntityStateAttribute.IS_CLOSED)
+        ) is not None:
             return bool(value)
         state = self._state_cache.get("state")
         if state == ValveState.CLOSED:
@@ -54,7 +55,7 @@ class SandboxValveEntity(SandboxProxyEntity, ValveEntity):
     @override
     def current_valve_position(self) -> int | None:
         """Return the cached current position."""
-        value = self._state_cache.get(ATTR_CURRENT_POSITION)
+        value = self._state_cache.get(ValveEntityStateAttribute.CURRENT_POSITION)
         return None if value is None else int(value)
 
     @override

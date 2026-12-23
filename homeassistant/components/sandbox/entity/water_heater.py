@@ -3,16 +3,10 @@
 from typing import Any, override
 
 from homeassistant.components.water_heater import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP,
-    ATTR_OPERATION_LIST,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
-    ATTR_TARGET_TEMP_STEP,
-    ATTR_TEMPERATURE,
+    WaterHeaterCapabilityAttribute,
     WaterHeaterEntity,
     WaterHeaterEntityFeature,
+    WaterHeaterStateAttribute,
 )
 from homeassistant.const import UnitOfTemperature
 
@@ -48,56 +42,64 @@ class SandboxWaterHeaterEntity(SandboxProxyEntity, WaterHeaterEntity):
     @override
     def operation_list(self) -> list[str] | None:
         """Return the configured operation list."""
-        value = self.description.capabilities.get(ATTR_OPERATION_LIST)
+        value = self.description.capabilities.get(
+            WaterHeaterCapabilityAttribute.OPERATION_LIST
+        )
         return list(value) if value else None
 
     @property
     @override
     def native_current_temperature(self) -> float | None:
         """Return the cached current temperature."""
-        value = self._state_cache.get(ATTR_CURRENT_TEMPERATURE)
+        value = self._state_cache.get(WaterHeaterStateAttribute.CURRENT_TEMPERATURE)
         return None if value is None else float(value)
 
     @property
     @override
     def native_target_temperature(self) -> float | None:
         """Return the cached target temperature."""
-        value = self._state_cache.get(ATTR_TEMPERATURE)
+        value = self._state_cache.get(WaterHeaterStateAttribute.TARGET_TEMPERATURE)
         return None if value is None else float(value)
 
     @property
     @override
     def native_target_temperature_high(self) -> float | None:
         """Return the cached high target temperature."""
-        value = self._state_cache.get(ATTR_TARGET_TEMP_HIGH)
+        value = self._state_cache.get(WaterHeaterStateAttribute.TARGET_TEMP_HIGH)
         return None if value is None else float(value)
 
     @property
     @override
     def native_target_temperature_low(self) -> float | None:
         """Return the cached low target temperature."""
-        value = self._state_cache.get(ATTR_TARGET_TEMP_LOW)
+        value = self._state_cache.get(WaterHeaterStateAttribute.TARGET_TEMP_LOW)
         return None if value is None else float(value)
 
     @property
     @override
     def target_temperature_step(self) -> float | None:
         """Return the configured target temperature step."""
-        value = self.description.capabilities.get(ATTR_TARGET_TEMP_STEP)
+        value = self.description.capabilities.get(
+            WaterHeaterCapabilityAttribute.TARGET_TEMP_STEP
+        )
         return float(value) if value is not None else None
 
     @property
     @override
     def min_temp(self) -> float:
         """Return the configured minimum temperature."""
-        value = self.description.capabilities.get(ATTR_MIN_TEMP)
+        value = self.description.capabilities.get(
+            WaterHeaterCapabilityAttribute.MIN_TEMP
+        )
         return float(value) if value is not None else super().min_temp
 
     @property
     @override
     def max_temp(self) -> float:
         """Return the configured maximum temperature."""
-        value = self.description.capabilities.get(ATTR_MAX_TEMP)
+        value = self.description.capabilities.get(
+            WaterHeaterCapabilityAttribute.MAX_TEMP
+        )
         return float(value) if value is not None else super().max_temp
 
     @property

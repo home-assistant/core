@@ -2,7 +2,7 @@
 
 from typing import Any, override
 
-from homeassistant.components.event import ATTR_EVENT_TYPE, EventEntity
+from homeassistant.components.event import EventEntity, EventEntityStateAttribute
 from homeassistant.core import Context
 from homeassistant.util import dt as dt_util
 
@@ -35,6 +35,8 @@ class SandboxEventEntity(SandboxProxyEntity, EventEntity):
         else:
             self._EventEntity__last_event_triggered = dt_util.parse_datetime(state)
             event_attrs = dict(attributes)
-            self._EventEntity__last_event_type = event_attrs.pop(ATTR_EVENT_TYPE, None)
+            self._EventEntity__last_event_type = event_attrs.pop(
+                EventEntityStateAttribute.EVENT_TYPE, None
+            )
             self._EventEntity__last_event_attributes = event_attrs or None
         super().sandbox_apply_state(state, attributes, context)

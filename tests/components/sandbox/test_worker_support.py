@@ -63,6 +63,8 @@ FILES = {
             pass
     """,
     "diagnostics.py": """
+        ISSUE_KEYS_TO_REDACT = {"version"}
+
         async def async_get_config_entry_diagnostics(hass, entry):
             return {"runtime": entry.runtime_data, "models": {"lamp"}}
 
@@ -118,6 +120,28 @@ async def test_diagnostics_come_from_worker(
     assert await get_diagnostics_for_device(hass, hass_client, entry, device) == {
         "identifiers": [[WORKER_DOMAIN, "lamp"]]
     }
+
+
+async def test_diagnostics_redact_issues(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+    start_worker: StartWorker,
+) -> None:
+    """The host redacts the keys that the integration in the worker lists."""
+    await start_worker(FILES)
+    entry = await _setup_entry(hass)
+    await hass.services.async_call(
+        WORKER_DOMAIN, "create", {"issue_id": "old", "persistent": True}, blocking=True
+    )
+    await _wait_for(lambda: issue_registry.async_get_issue(WORKER_DOMAIN, "old"))
+
+    diagnostics = await get_diagnostics_for_config_entry(
+        hass, hass_client, entry, include_issues=True
+    )
+    assert [issue["translation_placeholders"] for issue in diagnostics["issues"]] == [
+        {"version": "**REDACTED**"}
+    ]
 
 
 async def test_issues_follow_worker(

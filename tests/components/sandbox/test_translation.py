@@ -140,6 +140,7 @@ async def test_non_sandboxed_domain_skipped(hass: HomeAssistant) -> None:
 async def test_flow_in_progress_resolves_group(hass: HomeAssistant) -> None:
     """A brand-new custom (no entry) resolves its group via the live flow."""
     main, sandbox = _serving_channel(hass, {"new_custom": _CUSTOM_STRINGS})
+    # pylint: disable-next=home-assistant-tests-direct-flow-handler
     proxy = SandboxFlowProxy(
         sandbox_group="custom",
         manager=FakeSandboxManager(),  # type: ignore[arg-type]

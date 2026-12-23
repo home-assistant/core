@@ -3,26 +3,11 @@
 from typing import Any, override
 
 from homeassistant.components.media_player import (
-    ATTR_APP_ID,
-    ATTR_APP_NAME,
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_ALBUM_ARTIST,
-    ATTR_MEDIA_ALBUM_NAME,
-    ATTR_MEDIA_ARTIST,
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_DURATION,
-    ATTR_MEDIA_POSITION,
-    ATTR_MEDIA_TITLE,
-    ATTR_MEDIA_TRACK,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
-    ATTR_SOUND_MODE,
-    ATTR_SOUND_MODE_LIST,
     BrowseMedia,
     MediaPlayerEntity,
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerState,
     MediaType,
     RepeatMode,
@@ -83,86 +68,92 @@ class SandboxMediaPlayerEntity(SandboxProxyEntity, MediaPlayerEntity):
     @override
     def volume_level(self) -> float | None:
         """Return the cached volume level."""
-        value = self._state_cache.get(ATTR_MEDIA_VOLUME_LEVEL)
+        value = self._state_cache.get(
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+        )
         return None if value is None else float(value)
 
     @property
     @override
     def is_volume_muted(self) -> bool | None:
         """Return the cached mute state."""
-        value = self._state_cache.get(ATTR_MEDIA_VOLUME_MUTED)
+        value = self._state_cache.get(
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED
+        )
         return None if value is None else bool(value)
 
     @property
     @override
     def media_content_id(self) -> str | None:
         """Return cached media_content_id."""
-        return self._state_cache.get(ATTR_MEDIA_CONTENT_ID)
+        return self._state_cache.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID)
 
     @property
     @override
     def media_content_type(self) -> str | None:
         """Return cached media_content_type."""
-        return self._state_cache.get(ATTR_MEDIA_CONTENT_TYPE)
+        return self._state_cache.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE)
 
     @property
     @override
     def media_duration(self) -> int | None:
         """Return cached media_duration."""
-        value = self._state_cache.get(ATTR_MEDIA_DURATION)
+        value = self._state_cache.get(MediaPlayerEntityStateAttribute.MEDIA_DURATION)
         return None if value is None else int(value)
 
     @property
     @override
     def media_position(self) -> int | None:
         """Return cached media_position."""
-        value = self._state_cache.get(ATTR_MEDIA_POSITION)
+        value = self._state_cache.get(MediaPlayerEntityStateAttribute.MEDIA_POSITION)
         return None if value is None else int(value)
 
     @property
     @override
     def media_title(self) -> str | None:
         """Return cached media_title."""
-        return self._state_cache.get(ATTR_MEDIA_TITLE)
+        return self._state_cache.get(MediaPlayerEntityStateAttribute.MEDIA_TITLE)
 
     @property
     @override
     def media_artist(self) -> str | None:
         """Return cached media_artist."""
-        return self._state_cache.get(ATTR_MEDIA_ARTIST)
+        return self._state_cache.get(MediaPlayerEntityStateAttribute.MEDIA_ARTIST)
 
     @property
     @override
     def media_album_name(self) -> str | None:
         """Return cached media_album_name."""
-        return self._state_cache.get(ATTR_MEDIA_ALBUM_NAME)
+        return self._state_cache.get(MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME)
 
     @property
     @override
     def media_album_artist(self) -> str | None:
         """Return cached media_album_artist."""
-        return self._state_cache.get(ATTR_MEDIA_ALBUM_ARTIST)
+        return self._state_cache.get(MediaPlayerEntityStateAttribute.MEDIA_ALBUM_ARTIST)
 
     @property
     @override
     def media_track(self) -> int | None:
         """Return cached media_track."""
-        value = self._state_cache.get(ATTR_MEDIA_TRACK)
+        value = self._state_cache.get(MediaPlayerEntityStateAttribute.MEDIA_TRACK)
         return None if value is None else int(value)
 
     @property
     @override
     def source(self) -> str | None:
         """Return cached source."""
-        return self._state_cache.get(ATTR_INPUT_SOURCE)
+        return self._state_cache.get(MediaPlayerEntityStateAttribute.INPUT_SOURCE)
 
     @property
     @override
     def source_list(self) -> list[str] | None:
         """Return cached source list."""
         value = self._state_cache.get(
-            ATTR_INPUT_SOURCE_LIST,
-            self.description.capabilities.get(ATTR_INPUT_SOURCE_LIST),
+            MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST,
+            self.description.capabilities.get(
+                MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST
+            ),
         )
         return list(value) if value else None
 
@@ -170,15 +161,17 @@ class SandboxMediaPlayerEntity(SandboxProxyEntity, MediaPlayerEntity):
     @override
     def sound_mode(self) -> str | None:
         """Return cached sound_mode."""
-        return self._state_cache.get(ATTR_SOUND_MODE)
+        return self._state_cache.get(MediaPlayerEntityStateAttribute.SOUND_MODE)
 
     @property
     @override
     def sound_mode_list(self) -> list[str] | None:
         """Return cached sound_mode_list."""
         value = self._state_cache.get(
-            ATTR_SOUND_MODE_LIST,
-            self.description.capabilities.get(ATTR_SOUND_MODE_LIST),
+            MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST,
+            self.description.capabilities.get(
+                MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST
+            ),
         )
         return list(value) if value else None
 
@@ -186,13 +179,13 @@ class SandboxMediaPlayerEntity(SandboxProxyEntity, MediaPlayerEntity):
     @override
     def app_id(self) -> str | None:
         """Return cached app_id."""
-        return self._state_cache.get(ATTR_APP_ID)
+        return self._state_cache.get(MediaPlayerEntityStateAttribute.APP_ID)
 
     @property
     @override
     def app_name(self) -> str | None:
         """Return cached app_name."""
-        return self._state_cache.get(ATTR_APP_NAME)
+        return self._state_cache.get(MediaPlayerEntityStateAttribute.APP_NAME)
 
     @override
     async def async_turn_on(self) -> None:

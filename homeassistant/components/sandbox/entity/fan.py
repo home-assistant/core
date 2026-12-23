@@ -3,13 +3,11 @@
 from typing import Any, override
 
 from homeassistant.components.fan import (
-    ATTR_DIRECTION,
-    ATTR_OSCILLATING,
-    ATTR_PERCENTAGE,
-    ATTR_PRESET_MODE,
-    ATTR_PRESET_MODES,
     FanEntity,
+    FanEntityCapabilityAttribute,
     FanEntityFeature,
+    FanEntityStateAttribute,
+    FanServiceArgument,
 )
 from homeassistant.const import STATE_ON
 
@@ -35,33 +33,35 @@ class SandboxFanEntity(SandboxProxyEntity, FanEntity):
     @override
     def percentage(self) -> int | None:
         """Return the cached fan percentage."""
-        value = self._state_cache.get(ATTR_PERCENTAGE)
+        value = self._state_cache.get(FanEntityStateAttribute.PERCENTAGE)
         return None if value is None else int(value)
 
     @property
     @override
     def current_direction(self) -> str | None:
         """Return the cached direction."""
-        return self._state_cache.get(ATTR_DIRECTION)
+        return self._state_cache.get(FanEntityStateAttribute.DIRECTION)
 
     @property
     @override
     def oscillating(self) -> bool | None:
         """Return the cached oscillation state."""
-        value = self._state_cache.get(ATTR_OSCILLATING)
+        value = self._state_cache.get(FanEntityStateAttribute.OSCILLATING)
         return None if value is None else bool(value)
 
     @property
     @override
     def preset_mode(self) -> str | None:
         """Return the cached preset mode."""
-        return self._state_cache.get(ATTR_PRESET_MODE)
+        return self._state_cache.get(FanEntityStateAttribute.PRESET_MODE)
 
     @property
     @override
     def preset_modes(self) -> list[str] | None:
         """Return the configured preset modes."""
-        modes = self.description.capabilities.get(ATTR_PRESET_MODES)
+        modes = self.description.capabilities.get(
+            FanEntityCapabilityAttribute.PRESET_MODES
+        )
         return list(modes) if modes else None
 
     @override
@@ -74,9 +74,9 @@ class SandboxFanEntity(SandboxProxyEntity, FanEntity):
         """Forward turn_on."""
         payload: dict[str, Any] = dict(kwargs)
         if percentage is not None:
-            payload[ATTR_PERCENTAGE] = percentage
+            payload[FanServiceArgument.PERCENTAGE] = percentage
         if preset_mode is not None:
-            payload[ATTR_PRESET_MODE] = preset_mode
+            payload[FanServiceArgument.PRESET_MODE] = preset_mode
         await self._call_service("turn_on", **payload)
 
     @override

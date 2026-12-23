@@ -3,12 +3,12 @@
 from typing import Any, override
 
 from homeassistant.components.vacuum import (
-    ATTR_FAN_SPEED,
-    ATTR_FAN_SPEED_LIST,
     Segment,
     StateVacuumEntity,
     VacuumActivity,
+    VacuumEntityCapabilityAttribute,
     VacuumEntityFeature,
+    VacuumEntityStateAttribute,
 )
 
 from . import SandboxProxyEntity
@@ -41,13 +41,18 @@ class SandboxVacuumEntity(SandboxProxyEntity, StateVacuumEntity):
     @override
     def fan_speed(self) -> str | None:
         """Return the cached fan speed."""
-        return self._state_cache.get(ATTR_FAN_SPEED)
+        return self._state_cache.get(VacuumEntityStateAttribute.FAN_SPEED)
 
     @property
     @override
     def fan_speed_list(self) -> list[str]:
         """Return the configured fan speed list."""
-        return list(self.description.capabilities.get(ATTR_FAN_SPEED_LIST) or [])
+        return list(
+            self.description.capabilities.get(
+                VacuumEntityCapabilityAttribute.FAN_SPEED_LIST
+            )
+            or []
+        )
 
     @override
     async def async_start(self) -> None:

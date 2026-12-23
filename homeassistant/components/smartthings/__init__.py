@@ -1,5 +1,6 @@
 """Support for SmartThings Cloud."""
 
+import asyncio
 from collections.abc import Callable
 import contextlib
 from copy import deepcopy
@@ -21,8 +22,11 @@ from pysmartthings import (
     SmartThingsAuthenticationFailedError,
     SmartThingsConnectionError,
     SmartThingsError,
+    SmartThingsForbiddenError,
+    SmartThingsQuotaExceededError,
     SmartThingsSinkError,
     Status,
+    Subscription,
 )
 from pysmartthings.models import HealthStatus
 
@@ -41,13 +45,17 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
     Platform,
 )
-from homeassistant.core import Event, HomeAssistant
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryNotReady,
     OAuth2TokenRequestBaseError,
 )
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.config_entry_oauth2_flow import (
     OAuth2Session,
@@ -55,6 +63,7 @@ from homeassistant.helpers.config_entry_oauth2_flow import (
 )
 from homeassistant.helpers.entity_registry import RegistryEntry, async_migrate_entries
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import Undefined
 
 from .const import (
@@ -64,9 +73,12 @@ from .const import (
     CONF_SUBSCRIPTION_ID,
     DOMAIN,
     EVENT_BUTTON,
+    HUB_MANUFACTURERS,
     MAIN,
+    MANAGE_PLANS_URL,
     OLD_DATA,
     SENSOR_ATTRIBUTES_TO_CAPABILITIES,
+    SMARTTHINGS_ACCOUNT_URL,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -87,6 +99,7 @@ class SmartThingsData:
     scenes: dict[str, Scene]
     rooms: dict[str, str]
     client: SmartThings
+    subscription_task: asyncio.Task[None]
 
 
 @dataclass
@@ -121,6 +134,116 @@ PLATFORMS = [
     Platform.VALVE,
     Platform.WATER_HEATER,
 ]
+
+
+def _quota_exceeded_not_ready() -> ConfigEntryNotReady:
+    """Build a retryable setup error explaining the quota problem."""
+    return ConfigEntryNotReady(
+        translation_domain=DOMAIN,
+        translation_key="quota_exceeded",
+        translation_placeholders={"manage_plans_url": MANAGE_PLANS_URL},
+    )
+
+
+async def _async_fetch_devices(
+    client: SmartThings, entry: SmartThingsConfigEntry
+) -> tuple[dict[str, str], dict[str, FullDevice], dict[str, Scene]]:
+    """Fetch rooms, device status and scenes, translating setup failures."""
+    device_status: dict[str, FullDevice] = {}
+    try:
+        rooms = {
+            room.room_id: room.name
+            for room in await client.get_rooms(location_id=entry.data[CONF_LOCATION_ID])
+        }
+        devices = await client.get_devices()
+        for device in devices:
+            if (
+                (main_component := device.components.get(MAIN)) is not None
+                and main_component.manufacturer_category is Category.BLUETOOTH_TRACKER
+            ):
+                device_status[device.device_id] = FullDevice(
+                    device=device,
+                    status={},
+                    online=True,
+                )
+                continue
+            status = process_status(await client.get_device_status(device.device_id))
+            online = await client.get_device_health(device.device_id)
+            device_status[device.device_id] = FullDevice(
+                device=device, status=status, online=online.state == HealthStatus.ONLINE
+            )
+        scenes = {
+            scene.scene_id: scene
+            for scene in await client.get_scenes(
+                location_id=entry.data[CONF_LOCATION_ID]
+            )
+        }
+    except SmartThingsAuthenticationFailedError as err:
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN, translation_key="authentication_failed"
+        ) from err
+    except SmartThingsConnectionError as err:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="cannot_connect",
+            translation_placeholders={"error": str(err)},
+        ) from err
+    except SmartThingsQuotaExceededError as err:
+        raise _quota_exceeded_not_ready() from err
+    except SmartThingsForbiddenError as err:
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN, translation_key="entitlement_required"
+        ) from err
+    return rooms, device_status, scenes
+
+
+async def _async_replace_subscription(
+    client: SmartThings, entry: SmartThingsConfigEntry
+) -> Subscription:
+    """Delete the stale subscription and create a new one, translating failures."""
+    if (old_identifier := entry.data.get(CONF_SUBSCRIPTION_ID)) is not None:
+        _LOGGER.debug("Trying to delete old subscription %s", old_identifier)
+        try:
+            await client.delete_subscription(old_identifier)
+        except SmartThingsConnectionError as err:
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="delete_subscription_error",
+                translation_placeholders={"error": str(err)},
+            ) from err
+        except SmartThingsQuotaExceededError as err:
+            raise _quota_exceeded_not_ready() from err
+        except SmartThingsAuthenticationFailedError as err:
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="authentication_failed"
+            ) from err
+        except SmartThingsForbiddenError as err:
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="entitlement_required"
+            ) from err
+
+    _LOGGER.debug("Trying to create a new subscription")
+    try:
+        subscription = await client.create_subscription(
+            entry.data[CONF_LOCATION_ID],
+        )
+    except SmartThingsQuotaExceededError as err:
+        raise _quota_exceeded_not_ready() from err
+    except (SmartThingsConnectionError, SmartThingsSinkError) as err:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="create_subscription_error",
+            translation_placeholders={"error": str(err)},
+        ) from err
+    except SmartThingsAuthenticationFailedError as err:
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN, translation_key="authentication_failed"
+        ) from err
+    except SmartThingsForbiddenError as err:
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN, translation_key="entitlement_required"
+        ) from err
+    return subscription
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: SmartThingsConfigEntry) -> None:
@@ -191,79 +314,31 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmartThingsConfigEntry) 
 
     client.new_subscription_id_callback = _handle_new_subscription_identifier
 
-    if (old_identifier := entry.data.get(CONF_SUBSCRIPTION_ID)) is not None:
-        _LOGGER.debug("Trying to delete old subscription %s", old_identifier)
-        try:
-            await client.delete_subscription(old_identifier)
-        except SmartThingsConnectionError as err:
-            raise ConfigEntryNotReady(
-                translation_domain=DOMAIN,
-                translation_key="delete_subscription_error",
-                translation_placeholders={"error": str(err)},
-            ) from err
-
-    _LOGGER.debug("Trying to create a new subscription")
-    try:
-        subscription = await client.create_subscription(
-            entry.data[CONF_LOCATION_ID],
-        )
-    except (SmartThingsConnectionError, SmartThingsSinkError) as err:
-        raise ConfigEntryNotReady(
-            translation_domain=DOMAIN,
-            translation_key="create_subscription_error",
-            translation_placeholders={"error": str(err)},
-        ) from err
+    subscription = await _async_replace_subscription(client, entry)
     subscription_id = subscription.subscription_id
     _handle_new_subscription_identifier(subscription_id)
 
-    entry.async_create_background_task(
+    async def _async_subscribe() -> None:
+        try:
+            await client.subscribe(
+                entry.data[CONF_LOCATION_ID],
+                subscription,
+            )
+        except (
+            SmartThingsForbiddenError,
+            SmartThingsAuthenticationFailedError,
+        ):
+            entry.async_start_reauth_if_available(hass)
+
+    subscription_task = entry.async_create_background_task(
         hass,
-        client.subscribe(
-            entry.data[CONF_LOCATION_ID],
-            subscription,
-        ),
+        _async_subscribe(),
         "smartthings_socket",
     )
+    # The task is kept for unload, so asyncio would only report its error then
+    subscription_task.add_done_callback(_log_subscription_error)
 
-    device_status: dict[str, FullDevice] = {}
-    try:
-        rooms = {
-            room.room_id: room.name
-            for room in await client.get_rooms(location_id=entry.data[CONF_LOCATION_ID])
-        }
-        devices = await client.get_devices()
-        for device in devices:
-            if (
-                (main_component := device.components.get(MAIN)) is not None
-                and main_component.manufacturer_category is Category.BLUETOOTH_TRACKER
-            ):
-                device_status[device.device_id] = FullDevice(
-                    device=device,
-                    status={},
-                    online=True,
-                )
-                continue
-            status = process_status(await client.get_device_status(device.device_id))
-            online = await client.get_device_health(device.device_id)
-            device_status[device.device_id] = FullDevice(
-                device=device, status=status, online=online.state == HealthStatus.ONLINE
-            )
-        scenes = {
-            scene.scene_id: scene
-            for scene in await client.get_scenes(
-                location_id=entry.data[CONF_LOCATION_ID]
-            )
-        }
-    except SmartThingsAuthenticationFailedError as err:
-        raise ConfigEntryAuthFailed(
-            translation_domain=DOMAIN, translation_key="authentication_failed"
-        ) from err
-    except SmartThingsConnectionError as err:
-        raise ConfigEntryNotReady(
-            translation_domain=DOMAIN,
-            translation_key="cannot_connect",
-            translation_placeholders={"error": str(err)},
-        ) from err
+    rooms, device_status, scenes = await _async_fetch_devices(client, entry)
 
     device_registry = dr.async_get(hass)
     create_devices(device_registry, device_status, entry, rooms)
@@ -291,15 +366,42 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmartThingsConfigEntry) 
         client=client,
         scenes=scenes,
         rooms=rooms,
+        subscription_task=subscription_task,
     )
 
-    # Events are deprecated and will be removed in 2025.10
+    @callback
+    def update_button_event_issue(_hass: HomeAssistant) -> None:
+        """Raise an issue while something listens to the deprecated button event."""
+        issue_id = f"deprecated_button_event_{entry.entry_id}"
+        if hass.bus.async_listeners().get(EVENT_BUTTON):
+            ir.async_create_issue(
+                hass,
+                DOMAIN,
+                issue_id,
+                breaks_in_ha_version="2027.7.0",
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="deprecated_button_event",
+                config_entry_id=entry.entry_id,
+            )
+        else:
+            ir.async_delete_issue(hass, DOMAIN, issue_id)
+
+    # Automations arm their triggers before Home Assistant has started
+    if any(
+        Capability.BUTTON in capabilities
+        for device in entry.runtime_data.devices.values()
+        for capabilities in device.status.values()
+    ):
+        entry.async_on_unload(async_at_started(hass, update_button_event_issue))
+
     def handle_button_press(event: DeviceEvent) -> None:
         """Handle a button press."""
         if (
             event.capability is Capability.BUTTON
             and event.attribute is Attribute.BUTTON
         ):
+            update_button_event_issue(hass)
             hass.bus.async_fire(
                 EVENT_BUTTON,
                 {
@@ -318,7 +420,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmartThingsConfigEntry) 
 
     async def _handle_shutdown(_: Event) -> None:
         """Handle shutdown."""
-        await client.delete_subscription(subscription_id)
+        await _async_release_subscription(entry, client, subscription_task)
 
     entry.async_on_unload(
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _handle_shutdown)
@@ -345,11 +447,36 @@ async def async_unload_entry(
     hass: HomeAssistant, entry: SmartThingsConfigEntry
 ) -> None:
     """Unload a config entry."""
-    client = entry.runtime_data.client
-    if (subscription_id := entry.data.get(CONF_SUBSCRIPTION_ID)) is not None:
-        with contextlib.suppress(SmartThingsConnectionError):
-            await client.delete_subscription(subscription_id)
+    await _async_release_subscription(
+        entry, entry.runtime_data.client, entry.runtime_data.subscription_task
+    )
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+
+
+def _log_subscription_error(task: asyncio.Task[None]) -> None:
+    """Log why the event stream ended."""
+    if not task.cancelled() and (err := task.exception()) is not None:
+        _LOGGER.error("SmartThings event stream ended: %s", err, exc_info=err)
+
+
+async def _async_release_subscription(
+    entry: SmartThingsConfigEntry, client: SmartThings, task: asyncio.Task[None]
+) -> None:
+    """Stop the event stream, then delete its current subscription."""
+    # The stream creates a new subscription when its current one is deleted
+    if not task.done():
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+    # Reconnects replace the subscription, so the one from the setup may be gone
+    if (subscription_id := entry.data.get(CONF_SUBSCRIPTION_ID)) is not None:
+        with contextlib.suppress(
+            SmartThingsConnectionError,
+            SmartThingsQuotaExceededError,
+            SmartThingsForbiddenError,
+            SmartThingsAuthenticationFailedError,
+        ):
+            await client.delete_subscription(subscription_id)
 
 
 async def async_migrate_entry(
@@ -533,13 +660,16 @@ def create_devices(
     for device in devices.values():
         device_info = dr.DeviceInfo(
             identifiers={(DOMAIN, device.device.device_id)},
-            configuration_url="https://account.smartthings.com",
+            configuration_url=SMARTTHINGS_ACCOUNT_URL,
             name=device.device.label,
         )
         connections: set[tuple[str, str]] = set()
         if device.device.hub is not None:
             device_info.sw_version = device.device.hub.firmware_version
             device_info.model = device.device.hub.hardware_type
+            device_info.manufacturer = HUB_MANUFACTURERS.get(
+                device.device.hub.hardware_type
+            )
             if device.device.hub.mac_address:
                 connections.add(
                     (dr.CONNECTION_NETWORK_MAC, device.device.hub.mac_address)

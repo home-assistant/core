@@ -3,15 +3,10 @@
 from typing import override
 
 from homeassistant.components.weather import (
-    ATTR_WEATHER_HUMIDITY,
-    ATTR_WEATHER_TEMPERATURE,
-    ATTR_WEATHER_TEMPERATURE_UNIT,
-    ATTR_WEATHER_WIND_BEARING,
-    ATTR_WEATHER_WIND_SPEED,
-    ATTR_WEATHER_WIND_SPEED_UNIT,
     Forecast,
     WeatherEntity,
     WeatherEntityFeature,
+    WeatherEntityStateAttribute,
 )
 
 from . import SandboxProxyEntity
@@ -36,40 +31,40 @@ class SandboxWeatherEntity(SandboxProxyEntity, WeatherEntity):
     @override
     def native_temperature(self) -> float | None:
         """Return the cached temperature."""
-        value = self._state_cache.get(ATTR_WEATHER_TEMPERATURE)
+        value = self._state_cache.get(WeatherEntityStateAttribute.TEMPERATURE)
         return None if value is None else float(value)
 
     @property
     @override
     def native_temperature_unit(self) -> str | None:
         """Return the cached temperature unit."""
-        return self._state_cache.get(ATTR_WEATHER_TEMPERATURE_UNIT)
+        return self._state_cache.get(WeatherEntityStateAttribute.TEMPERATURE_UNIT)
 
     @property
     @override
     def humidity(self) -> float | None:
         """Return the cached humidity."""
-        value = self._state_cache.get(ATTR_WEATHER_HUMIDITY)
+        value = self._state_cache.get(WeatherEntityStateAttribute.HUMIDITY)
         return None if value is None else float(value)
 
     @property
     @override
     def native_wind_speed(self) -> float | None:
         """Return the cached wind speed."""
-        value = self._state_cache.get(ATTR_WEATHER_WIND_SPEED)
+        value = self._state_cache.get(WeatherEntityStateAttribute.WIND_SPEED)
         return None if value is None else float(value)
 
     @property
     @override
     def native_wind_speed_unit(self) -> str | None:
         """Return the cached wind speed unit."""
-        return self._state_cache.get(ATTR_WEATHER_WIND_SPEED_UNIT)
+        return self._state_cache.get(WeatherEntityStateAttribute.WIND_SPEED_UNIT)
 
     @property
     @override
     def wind_bearing(self) -> float | str | None:
         """Return the cached wind bearing."""
-        return self._state_cache.get(ATTR_WEATHER_WIND_BEARING)
+        return self._state_cache.get(WeatherEntityStateAttribute.WIND_BEARING)
 
     async def _async_forecast(self, forecast_type: str) -> list[Forecast]:
         """Forward a forecast query as the ``weather.get_forecasts`` service."""

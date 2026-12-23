@@ -4,10 +4,9 @@ from collections.abc import Iterable
 from typing import Any, override
 
 from homeassistant.components.remote import (
-    ATTR_ACTIVITY_LIST,
-    ATTR_CURRENT_ACTIVITY,
     RemoteEntity,
     RemoteEntityFeature,
+    RemoteEntityStateAttribute,
 )
 from homeassistant.const import STATE_ON
 
@@ -33,13 +32,15 @@ class SandboxRemoteEntity(SandboxProxyEntity, RemoteEntity):
     @override
     def current_activity(self) -> str | None:
         """Return the cached current activity."""
-        return self._state_cache.get(ATTR_CURRENT_ACTIVITY)
+        return self._state_cache.get(RemoteEntityStateAttribute.CURRENT_ACTIVITY)
 
     @property
     @override
     def activity_list(self) -> list[str] | None:
         """Return the configured activity list."""
-        value = self.description.capabilities.get(ATTR_ACTIVITY_LIST)
+        value = self.description.capabilities.get(
+            RemoteEntityStateAttribute.ACTIVITY_LIST
+        )
         return list(value) if value else None
 
     @override

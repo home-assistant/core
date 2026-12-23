@@ -1,7 +1,5 @@
 """Per-domain smoke tests for the 28 proxy entities."""
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Callable
 from datetime import date, datetime

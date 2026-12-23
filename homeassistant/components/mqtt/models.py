@@ -9,6 +9,7 @@ from enum import StrEnum
 import logging
 from typing import TYPE_CHECKING, Any, Required, TypedDict, override
 
+from cryptography.x509 import Certificate
 from paho.mqtt.client import MQTTMessage
 
 from homeassistant.const import ATTR_ENTITY_ID, ATTR_NAME, Platform
@@ -167,6 +168,7 @@ class SubscriptionDebugInfo(TypedDict):
 
     messages: deque[ReceiveMessage]
     count: int
+    qos: int
 
 
 class EntityDebugInfo(TypedDict):
@@ -182,13 +184,28 @@ class TriggerDebugInfo(TypedDict):
 
     device_id: str
     discovery_data: DiscoveryInfoType
+    # Only received while an automation uses the trigger
+    messages: deque[ReceiveMessage]
 
 
 class PendingDiscovered(TypedDict):
     """Pending discovered items."""
 
     pending: deque[MQTTDiscoveryPayload]
+    processing: MQTTDiscoveryPayload
     unsub: CALLBACK_TYPE
+
+
+@dataclass(slots=True, frozen=True)
+class KeptDevices:
+    """The parent device and child devices a device discovery payload keeps.
+
+    Used to clean up the devices of the components the payload omits.
+    """
+
+    # None when the parent device of the payload is not registered
+    parent_device_id: str | None
+    child_identifiers: frozenset[str]
 
 
 @dataclass(slots=True, frozen=True)
@@ -502,7 +519,7 @@ class MqttValueTemplate:
                     payload=payload,
                     entity_id=self._entity.entity_id if self._entity else None,
                 ) from exc
-            return rendered_payload
+            return rendered_payload  # type: ignore[no-any-return]
 
         _LOGGER.debug(
             (
@@ -528,7 +545,7 @@ class MqttValueTemplate:
                 payload=payload,
                 entity_id=self._entity.entity_id if self._entity else None,
             ) from exc
-        return rendered_payload
+        return rendered_payload  # type: ignore[no-any-return]
 
 
 class EntityTopicState:
@@ -575,6 +592,8 @@ class MqttData:
 
     client: MQTT
     config: list[ConfigType]
+    # The client certificate that was loaded when the client was set up
+    client_certificate: Certificate | None = None
     debug_info_entities: dict[str, EntityDebugInfo] = field(default_factory=dict)
     debug_info_triggers: dict[tuple[str, str], TriggerDebugInfo] = field(
         default_factory=dict
@@ -587,7 +606,10 @@ class MqttData:
     discovery_discovered_and_disabled: DiscoveredDisabledEntities = field(
         default_factory=DiscoveredDisabledEntities
     )
-    discovery_already_discovered: set[tuple[str, str]] = field(default_factory=set)
+    # Maps a discovery hash to the discovery data the component keeps up to date
+    discovery_already_discovered: dict[tuple[str, str], DiscoveryInfoType] = field(
+        default_factory=dict
+    )
     discovery_pending_discovered: dict[tuple[str, str], PendingDiscovered] = field(
         default_factory=dict
     )
@@ -603,7 +625,7 @@ class MqttData:
     reload_schema: dict[str, VolSchemaType] = field(default_factory=dict)
     state_write_requests: EntityTopicState = field(default_factory=EntityTopicState)
     subscriptions_to_restore: set[Subscription] = field(default_factory=set)
-    tags: dict[str, dict[str, MQTTTagScanner]] = field(default_factory=dict)
+    tags: dict[str | None, dict[str, MQTTTagScanner]] = field(default_factory=dict)
     subscription_id_generator: SubscriptionID = field(default_factory=SubscriptionID)
 
 

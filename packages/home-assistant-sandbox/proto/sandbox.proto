@@ -162,6 +162,7 @@ message EntryCapabilities {
   bytes subentry_types = 5;  // JSON object, ConfigEntry.supported_subentry_types
   bool entry_diagnostics = 6;
   bool device_diagnostics = 7;
+  repeated string issue_keys_to_redact = 8;
 }
 
 message EntrySetupResult {

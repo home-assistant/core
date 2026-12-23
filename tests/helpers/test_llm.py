@@ -138,6 +138,90 @@ async def test_multiple_apis(hass: HomeAssistant, llm_context: llm.LLMContext) -
     assert await llm.async_get_api(hass, "test-2", llm_context)
 
 
+async def test_get_api_with_api_objects(
+    hass: HomeAssistant, llm_context: llm.LLMContext
+) -> None:
+    """Test getting an API from a list of ids and API objects."""
+    llm.async_register_api(hass, MyAPI(hass=hass, id="test-1", name="Test 1"))
+    unregistered_api = MyAPI(hass=hass, id="test-2", name="Test 2")
+
+    instance = await llm.async_get_api(hass, [unregistered_api], llm_context)
+    assert instance.api is unregistered_api
+
+    instance = await llm.async_get_api(hass, ["test-1", unregistered_api], llm_context)
+    assert isinstance(instance.api, llm.MergedAPI)
+    assert instance.api.id == "test-1|test-2"
+    assert instance.api.llm_apis[1] is unregistered_api
+
+    with pytest.raises(HomeAssistantError, match="API test-3 not found"):
+        await llm.async_get_api(hass, ["test-3", unregistered_api], llm_context)
+
+
+async def test_static_api(hass: HomeAssistant, llm_context: llm.LLMContext) -> None:
+    """Test an API made from a prompt and tools."""
+
+    class MyTool(llm.Tool):
+        name = "test_domain__test_tool"
+        description = "Test tool"
+        parameters = probatio.Schema({})
+        integration = "test_domain"
+
+        async def async_call(
+            self,
+            hass: HomeAssistant,
+            tool_input: llm.ToolInput,
+            llm_context: llm.LLMContext,
+        ) -> llm.ToolResult:
+            return llm.ToolResult(data={"called": True})
+
+    tool = MyTool()
+    api = llm.StaticAPI(
+        hass=hass, id="test-api", name="Test", api_prompt="Test prompt", tools=[tool]
+    )
+    instance = await llm.async_get_api(hass, [api], llm_context)
+
+    assert instance.api is api
+    assert instance.api_prompt == "Test prompt"
+    assert instance.tools == [tool]
+    result = await instance.async_call_tool(
+        llm.ToolInput(tool_name="test_domain__test_tool", tool_args={})
+    )
+    assert result.data == {"called": True}
+
+
+@pytest.mark.parametrize("name", ["test_tool", "test-api__test_tool"])
+def test_static_api_rejects_unprefixed_tool_name(
+    hass: HomeAssistant, name: str
+) -> None:
+    """A tool name has to start with the domain of its integration."""
+    tool = llm.Tool()
+    tool.name = name
+    tool.integration = "test_domain"
+
+    with pytest.raises(ValueError, match="has to start with 'test_domain__'"):
+        llm.StaticAPI(
+            hass=hass,
+            id="test-api",
+            name="Test",
+            api_prompt="Test prompt",
+            tools=[tool],
+        )
+
+
+async def test_static_api_tool_without_integration(
+    hass: HomeAssistant, llm_context: llm.LLMContext
+) -> None:
+    """A tool that no integration provides keeps its name."""
+    tool = llm.Tool()
+    tool.name = "test_tool"
+    api = llm.StaticAPI(
+        hass=hass, id="test-api", name="Test", api_prompt="Test prompt", tools=[tool]
+    )
+    instance = await llm.async_get_api(hass, [api], llm_context)
+
+    assert instance.tools == [tool]
+
+
 async def test_get_api_requires_admin(
     hass: HomeAssistant,
     hass_admin_user: MockUser,
@@ -190,6 +274,15 @@ async def test_get_api_requires_admin(
 
     with pytest.raises(Unauthorized):
         await llm.async_get_api(hass, ["user-api", "admin-api"], read_only_context)
+
+    # An API object that is not registered also enforces the check
+    admin_api = MyAPI(
+        hass=hass, id="unregistered-admin-api", name="Admin", requires_admin=True
+    )
+    assert await llm.async_get_api(hass, ["user-api", admin_api], admin_context)
+
+    with pytest.raises(Unauthorized):
+        await llm.async_get_api(hass, ["user-api", admin_api], read_only_context)
 
 
 async def test_call_tool_no_existing(
@@ -1880,3 +1973,36 @@ async def test_deprecated_async_render_no_api_prompt(
         "The deprecated function async_render_no_api_prompt was called. It will be "
         "removed in HA Core 2027.2. Use an empty string instead"
     ) in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("pairs", "expected"),
+    [
+        pytest.param([], {}, id="empty"),
+        pytest.param(
+            [("hue", "01aa1234"), ("zha", "01bb5678")],
+            {"01aa1234": "hue:1234", "01bb5678": "zha:5678"},
+            id="unique_suffixes",
+        ),
+        pytest.param(
+            [("hue", "01aa1234"), ("hue", "01bb1234")],
+            {"01aa1234": "hue:a1234", "01bb1234": "hue:b1234"},
+            id="shared_suffix_expands",
+        ),
+        pytest.param(
+            [("hue", "01aa1234"), ("zha", "01bb1234")],
+            {"01aa1234": "hue:1234", "01bb1234": "zha:1234"},
+            id="shared_suffix_other_prefix",
+        ),
+        pytest.param(
+            [("hue", "01aa1234"), ("hue", "01aa1234"), ("hue", "01bb5678")],
+            {"01aa1234": "hue:1234", "01bb5678": "hue:5678"},
+            id="duplicate_id",
+        ),
+    ],
+)
+def test_format_short_ids(
+    pairs: list[tuple[str, str]], expected: dict[str, str]
+) -> None:
+    """Test full IDs get the shortest suffix that is unique for their prefix."""
+    assert llm.format_short_ids(pairs) == expected

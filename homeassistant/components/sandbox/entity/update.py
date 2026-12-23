@@ -3,10 +3,9 @@
 from typing import Any, override
 
 from homeassistant.components.update import (
-    ATTR_INSTALLED_VERSION,
-    ATTR_LATEST_VERSION,
     UpdateEntity,
     UpdateEntityFeature,
+    UpdateEntityStateAttribute,
 )
 
 from . import SandboxProxyEntity
@@ -30,13 +29,13 @@ class SandboxUpdateEntity(SandboxProxyEntity, UpdateEntity):
     @override
     def installed_version(self) -> str | None:
         """Return the cached installed version."""
-        return self._state_cache.get(ATTR_INSTALLED_VERSION)
+        return self._state_cache.get(UpdateEntityStateAttribute.INSTALLED_VERSION)
 
     @property
     @override
     def latest_version(self) -> str | None:
         """Return the cached latest version."""
-        return self._state_cache.get(ATTR_LATEST_VERSION)
+        return self._state_cache.get(UpdateEntityStateAttribute.LATEST_VERSION)
 
     @property
     @override

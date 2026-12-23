@@ -172,6 +172,9 @@ class EntryRunner:
         result.capabilities.device_diagnostics = hasattr(
             platform, "async_get_device_diagnostics"
         )
+        result.capabilities.issue_keys_to_redact.extend(
+            getattr(platform, "ISSUE_KEYS_TO_REDACT", ())
+        )
         return result
 
     async def _async_diagnostics_platform(self, domain: str) -> ModuleType | None:

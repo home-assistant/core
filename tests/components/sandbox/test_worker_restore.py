@@ -70,6 +70,12 @@ async def _wait_for_levels(hass: HomeAssistant, expected: dict[str, str]) -> Non
         assert levels == expected
 
 
+async def _wait_for_state(hass: HomeAssistant, entity_id: str, expected: str) -> None:
+    async with asyncio.timeout(15):
+        while (state := hass.states.get(entity_id)) is None or state.state != expected:
+            await asyncio.sleep(0.05)
+
+
 async def _restart_gracefully(
     hass: HomeAssistant, entry: MockConfigEntry, data: SandboxData
 ) -> None:
@@ -116,3 +122,55 @@ async def test_state_survives_restart(
     hass.config_entries.async_update_entry(entry, options={"order": ["b", "a"]})
     await restart(hass, entry, data)
     await _wait_for_levels(hass, {"number.level": "11.0", "number.level_2": "22.0"})
+
+
+COORDINATOR_FILES = {
+    "__init__.py": """
+        async def async_setup_entry(hass, entry):
+            await hass.config_entries.async_forward_entry_setups(entry, ["sensor"])
+            return True
+
+        async def async_unload_entry(hass, entry):
+            return await hass.config_entries.async_unload_platforms(entry, ["sensor"])
+    """,
+    "config_flow.py": FILES["config_flow.py"],
+    "sensor.py": """
+        import logging
+
+        from homeassistant.components.sensor import SensorEntity
+        from homeassistant.helpers.update_coordinator import (
+            CoordinatorEntity,
+            RestoreDataUpdateCoordinator,
+        )
+
+        class Starts(CoordinatorEntity, SensorEntity):
+            _attr_name = "Starts"
+            _attr_unique_id = "starts"
+
+            @property
+            def native_value(self):
+                return self.coordinator.data["starts"]
+
+        async def async_setup_entry(hass, entry, async_add_entities):
+            coordinator = RestoreDataUpdateCoordinator(
+                hass, logging.getLogger(__name__), config_entry=entry, name="starts"
+            )
+            starts = coordinator.data["starts"] if coordinator.data else 0
+            coordinator.async_set_updated_data({"starts": starts + 1})
+            async_add_entities([Starts(coordinator)])
+    """,
+}
+
+
+async def test_coordinator_data_survives_restart(
+    hass: HomeAssistant, start_worker: StartWorker
+) -> None:
+    """A coordinator in a new worker starts with the data of the previous one."""
+    data = await start_worker(COORDINATOR_FILES)
+    entry = MockConfigEntry(domain=WORKER_DOMAIN)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await _wait_for_state(hass, "sensor.starts", "1")
+
+    await _restart_gracefully(hass, entry, data)
+    await _wait_for_state(hass, "sensor.starts", "2")

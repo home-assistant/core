@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_capture_events
@@ -10,6 +11,7 @@ from homeassistant.config_entries import (
     SOURCE_INTEGRATION_DISCOVERY,
     SOURCE_REAUTH,
     SOURCE_USER,
+    ConfigEntryDisabler,
     ConfigEntryState,
     ConfigFlowResult,
 )
@@ -325,6 +327,40 @@ async def test_options_flow_rejects_reload_with_listener(
     assert entry.options == {"interval": 5}
 
 
+@pytest.mark.parametrize(
+    ("entry_options", "reason"),
+    [
+        pytest.param(
+            {"disabled_by": ConfigEntryDisabler.USER}, "entry_disabled", id="disabled"
+        ),
+        # Only the worker knows the version of the integration's flow.
+        pytest.param({"minor_version": 0}, "entry_not_migrated", id="not-migrated"),
+    ],
+)
+async def test_flows_do_not_update_unready_entry(
+    hass: HomeAssistant,
+    start_worker: StartWorker,
+    entry_options: dict[str, Any],
+    reason: str,
+) -> None:
+    """Flows that would update an entry abort like they do on the host."""
+    await start_worker(OPTIONS_FILES)
+    entry = MockConfigEntry(
+        domain=WORKER_DOMAIN,
+        data={"listener": False, "reload": False},
+        sandbox="built-in",
+        **entry_options,
+    )
+    entry.add_to_hass(hass)
+
+    options_result = await hass.config_entries.options.async_init(entry.entry_id)
+    reconfigure_result = await entry.start_reconfigure_flow(hass)
+    for result in (options_result, reconfigure_result):
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == reason
+        assert result["translation_domain"] == "homeassistant"
+
+
 PROGRESS_FILES = {
     "__init__.py": "",
     "config_flow.py": """
@@ -361,6 +397,7 @@ PROGRESS_FILES = {
                     progress_action=self.stage,
                     description_placeholders={"stage": self.stage},
                     progress_task=self.task,
+                    translation_domain="homeassistant",
                 )
 
             async def async_step_finish(self, user_input=None):
@@ -426,6 +463,7 @@ async def test_progress_flow(
     assert result["step_id"] == "work"
     assert result["progress_action"] == "pairing"
     assert result["description_placeholders"] == {"stage": "pairing"}
+    assert result["translation_domain"] == "homeassistant"
 
     results = await _follow_progress(hass, result, changes)
     assert results[-1]["type"] is FlowResultType.FORM

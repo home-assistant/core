@@ -3,10 +3,8 @@
 from typing import override
 
 from homeassistant.components.number import (
-    ATTR_MAX,
-    ATTR_MIN,
-    ATTR_STEP,
     NumberEntity,
+    NumberEntityCapabilityAttribute,
     NumberMode,
 )
 
@@ -33,21 +31,21 @@ class SandboxNumberEntity(SandboxProxyEntity, NumberEntity):
     @override
     def native_min_value(self) -> float:
         """Return the configured minimum."""
-        value = self.description.capabilities.get(ATTR_MIN)
+        value = self.description.capabilities.get(NumberEntityCapabilityAttribute.MIN)
         return float(value) if value is not None else super().native_min_value
 
     @property
     @override
     def native_max_value(self) -> float:
         """Return the configured maximum."""
-        value = self.description.capabilities.get(ATTR_MAX)
+        value = self.description.capabilities.get(NumberEntityCapabilityAttribute.MAX)
         return float(value) if value is not None else super().native_max_value
 
     @property
     @override
     def native_step(self) -> float | None:
         """Return the configured step."""
-        value = self.description.capabilities.get(ATTR_STEP)
+        value = self.description.capabilities.get(NumberEntityCapabilityAttribute.STEP)
         return float(value) if value is not None else None
 
     @property

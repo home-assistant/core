@@ -3,11 +3,8 @@
 from typing import override
 
 from homeassistant.components.text import (
-    ATTR_MAX,
-    ATTR_MIN,
-    ATTR_MODE,
-    ATTR_PATTERN,
     TextEntity,
+    TextEntityCapabilityAttribute,
     TextMode,
 )
 
@@ -31,28 +28,28 @@ class SandboxTextEntity(SandboxProxyEntity, TextEntity):
     @override
     def native_min(self) -> int:
         """Return the configured minimum length."""
-        value = self.description.capabilities.get(ATTR_MIN)
+        value = self.description.capabilities.get(TextEntityCapabilityAttribute.MIN)
         return int(value) if value is not None else 0
 
     @property
     @override
     def native_max(self) -> int:
         """Return the configured maximum length."""
-        value = self.description.capabilities.get(ATTR_MAX)
+        value = self.description.capabilities.get(TextEntityCapabilityAttribute.MAX)
         return int(value) if value is not None else super().native_max
 
     @property
     @override
     def pattern(self) -> str | None:
         """Return the configured pattern."""
-        value = self.description.capabilities.get(ATTR_PATTERN)
+        value = self.description.capabilities.get(TextEntityCapabilityAttribute.PATTERN)
         return str(value) if value is not None else None
 
     @property
     @override
     def mode(self) -> TextMode:
         """Return the configured display mode."""
-        value = self.description.capabilities.get(ATTR_MODE)
+        value = self.description.capabilities.get(TextEntityCapabilityAttribute.MODE)
         if value is None:
             return TextMode.TEXT
         try:

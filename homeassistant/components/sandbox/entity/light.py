@@ -3,22 +3,11 @@
 from typing import Any, override
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_EFFECT_LIST,
-    ATTR_HS_COLOR,
-    ATTR_MAX_COLOR_TEMP_KELVIN,
-    ATTR_MIN_COLOR_TEMP_KELVIN,
-    ATTR_RGB_COLOR,
-    ATTR_RGBW_COLOR,
-    ATTR_RGBWW_COLOR,
-    ATTR_SUPPORTED_COLOR_MODES,
-    ATTR_XY_COLOR,
     ColorMode,
     LightEntity,
+    LightEntityCapabilityAttribute,
     LightEntityFeature,
+    LightEntityStateAttribute,
 )
 from homeassistant.const import STATE_ON
 
@@ -44,14 +33,14 @@ class SandboxLightEntity(SandboxProxyEntity, LightEntity):
     @override
     def brightness(self) -> int | None:
         """Return the cached brightness."""
-        value = self._state_cache.get(ATTR_BRIGHTNESS)
+        value = self._state_cache.get(LightEntityStateAttribute.BRIGHTNESS)
         return None if value is None else int(value)
 
     @property
     @override
     def color_mode(self) -> ColorMode | None:
         """Return the cached color mode."""
-        value = self._state_cache.get(ATTR_COLOR_MODE)
+        value = self._state_cache.get(LightEntityStateAttribute.COLOR_MODE)
         if value is None:
             return None
         return ColorMode(value)
@@ -60,74 +49,86 @@ class SandboxLightEntity(SandboxProxyEntity, LightEntity):
     @override
     def hs_color(self) -> tuple[float, float] | None:
         """Return the cached hs color."""
-        val = self._state_cache.get(ATTR_HS_COLOR)
+        val = self._state_cache.get(LightEntityStateAttribute.HS_COLOR)
         return tuple(val) if val else None
 
     @property
     @override
     def rgb_color(self) -> tuple[int, int, int] | None:
         """Return the cached rgb color."""
-        val = self._state_cache.get(ATTR_RGB_COLOR)
+        val = self._state_cache.get(LightEntityStateAttribute.RGB_COLOR)
         return tuple(val) if val else None
 
     @property
     @override
     def rgbw_color(self) -> tuple[int, int, int, int] | None:
         """Return the cached rgbw color."""
-        val = self._state_cache.get(ATTR_RGBW_COLOR)
+        val = self._state_cache.get(LightEntityStateAttribute.RGBW_COLOR)
         return tuple(val) if val else None
 
     @property
     @override
     def rgbww_color(self) -> tuple[int, int, int, int, int] | None:
         """Return the cached rgbww color."""
-        val = self._state_cache.get(ATTR_RGBWW_COLOR)
+        val = self._state_cache.get(LightEntityStateAttribute.RGBWW_COLOR)
         return tuple(val) if val else None
 
     @property
     @override
     def xy_color(self) -> tuple[float, float] | None:
         """Return the cached xy color."""
-        val = self._state_cache.get(ATTR_XY_COLOR)
+        val = self._state_cache.get(LightEntityStateAttribute.XY_COLOR)
         return tuple(val) if val else None
 
     @property
     @override
     def color_temp_kelvin(self) -> int | None:
         """Return the cached color temperature in kelvin."""
-        value = self._state_cache.get(ATTR_COLOR_TEMP_KELVIN)
+        value = self._state_cache.get(LightEntityStateAttribute.COLOR_TEMP_KELVIN)
         return None if value is None else int(value)
 
     @property
     @override
     def min_color_temp_kelvin(self) -> int:
         """Return the cached or default min color temperature."""
-        return int(self.description.capabilities.get(ATTR_MIN_COLOR_TEMP_KELVIN, 2000))
+        return int(
+            self.description.capabilities.get(
+                LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN, 2000
+            )
+        )
 
     @property
     @override
     def max_color_temp_kelvin(self) -> int:
         """Return the cached or default max color temperature."""
-        return int(self.description.capabilities.get(ATTR_MAX_COLOR_TEMP_KELVIN, 6500))
+        return int(
+            self.description.capabilities.get(
+                LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN, 6500
+            )
+        )
 
     @property
     @override
     def effect(self) -> str | None:
         """Return the active effect."""
-        return self._state_cache.get(ATTR_EFFECT)
+        return self._state_cache.get(LightEntityStateAttribute.EFFECT)
 
     @property
     @override
     def effect_list(self) -> list[str] | None:
         """Return the list of supported effects."""
-        effects = self.description.capabilities.get(ATTR_EFFECT_LIST)
+        effects = self.description.capabilities.get(
+            LightEntityCapabilityAttribute.EFFECT_LIST
+        )
         return list(effects) if effects else None
 
     @property
     @override
     def supported_color_modes(self) -> set[ColorMode] | None:
         """Return the cached supported color modes set."""
-        modes = self.description.capabilities.get(ATTR_SUPPORTED_COLOR_MODES)
+        modes = self.description.capabilities.get(
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+        )
         if not modes:
             return None
         return {ColorMode(m) for m in modes}

@@ -3,8 +3,8 @@
 from typing import override
 
 from homeassistant.components.device_tracker import (
-    ATTR_SOURCE_TYPE,
     BaseTrackerEntity,
+    DeviceTrackerEntityStateAttribute,
     SourceType,
 )
 
@@ -26,8 +26,10 @@ class SandboxDeviceTrackerEntity(SandboxProxyEntity, BaseTrackerEntity):
     def source_type(self) -> SourceType:
         """Return the cached source_type (gps / router / bluetooth / …)."""
         value = self._state_cache.get(
-            ATTR_SOURCE_TYPE,
-            self.description.capabilities.get(ATTR_SOURCE_TYPE),
+            DeviceTrackerEntityStateAttribute.SOURCE_TYPE,
+            self.description.capabilities.get(
+                DeviceTrackerEntityStateAttribute.SOURCE_TYPE
+            ),
         )
         if value is None:
             return SourceType.ROUTER

@@ -183,7 +183,7 @@ class EntryUpdateResult(_message.Message):
     def __init__(self) -> None: ...
 
 class EntryCapabilities(_message.Message):
-    __slots__ = ("supports_options", "supports_reconfigure", "supports_unload", "supports_remove_device", "subentry_types", "entry_diagnostics", "device_diagnostics")
+    __slots__ = ("supports_options", "supports_reconfigure", "supports_unload", "supports_remove_device", "subentry_types", "entry_diagnostics", "device_diagnostics", "issue_keys_to_redact")
     SUPPORTS_OPTIONS_FIELD_NUMBER: _ClassVar[int]
     SUPPORTS_RECONFIGURE_FIELD_NUMBER: _ClassVar[int]
     SUPPORTS_UNLOAD_FIELD_NUMBER: _ClassVar[int]
@@ -191,6 +191,7 @@ class EntryCapabilities(_message.Message):
     SUBENTRY_TYPES_FIELD_NUMBER: _ClassVar[int]
     ENTRY_DIAGNOSTICS_FIELD_NUMBER: _ClassVar[int]
     DEVICE_DIAGNOSTICS_FIELD_NUMBER: _ClassVar[int]
+    ISSUE_KEYS_TO_REDACT_FIELD_NUMBER: _ClassVar[int]
     supports_options: bool
     supports_reconfigure: bool
     supports_unload: bool
@@ -198,7 +199,8 @@ class EntryCapabilities(_message.Message):
     subentry_types: bytes
     entry_diagnostics: bool
     device_diagnostics: bool
-    def __init__(self, supports_options: bool = ..., supports_reconfigure: bool = ..., supports_unload: bool = ..., supports_remove_device: bool = ..., subentry_types: _Optional[bytes] = ..., entry_diagnostics: bool = ..., device_diagnostics: bool = ...) -> None: ...
+    issue_keys_to_redact: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, supports_options: bool = ..., supports_reconfigure: bool = ..., supports_unload: bool = ..., supports_remove_device: bool = ..., subentry_types: _Optional[bytes] = ..., entry_diagnostics: bool = ..., device_diagnostics: bool = ..., issue_keys_to_redact: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class EntrySetupResult(_message.Message):
     __slots__ = ("ok", "reason", "retry", "retry_after", "translation_domain", "translation_key", "translation_placeholders", "capabilities")

@@ -3,8 +3,8 @@
 from typing import Any, override
 
 from homeassistant.components.siren import (
-    ATTR_AVAILABLE_TONES,
     SirenEntity,
+    SirenEntityCapabilityAttribute,
     SirenEntityFeature,
 )
 from homeassistant.const import STATE_ON
@@ -31,7 +31,9 @@ class SandboxSirenEntity(SandboxProxyEntity, SirenEntity):
     @override
     def available_tones(self) -> list[int | str] | dict[int, str] | None:
         """Return the configured available tones."""
-        return self.description.capabilities.get(ATTR_AVAILABLE_TONES)
+        return self.description.capabilities.get(
+            SirenEntityCapabilityAttribute.AVAILABLE_TONES
+        )
 
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:

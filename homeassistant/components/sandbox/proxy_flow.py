@@ -246,6 +246,9 @@ class SandboxProxyFlow:
             if result.HasField("description_placeholders")
             else None,
             progress_task=self._progress_task,
+            translation_domain=result.translation_domain
+            if result.HasField("translation_domain")
+            else None,
         )
 
     @property

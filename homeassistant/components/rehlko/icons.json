@@ -25,5 +25,10 @@
         "default": "mdi:server-network"
       }
     }
+  },
+  "services": {
+    "get_messages": {
+      "service": "mdi:message-text-clock"
+    }
   }
 }

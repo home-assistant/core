@@ -3,29 +3,10 @@
 from typing import Any, override
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_HUMIDITY,
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_FAN_MODE,
-    ATTR_FAN_MODES,
-    ATTR_HUMIDITY,
-    ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODES,
-    ATTR_MAX_HUMIDITY,
-    ATTR_MAX_TEMP,
-    ATTR_MIN_HUMIDITY,
-    ATTR_MIN_TEMP,
-    ATTR_PRESET_MODE,
-    ATTR_PRESET_MODES,
-    ATTR_SWING_HORIZONTAL_MODE,
-    ATTR_SWING_HORIZONTAL_MODES,
-    ATTR_SWING_MODE,
-    ATTR_SWING_MODES,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
-    ATTR_TARGET_TEMP_STEP,
-    ATTR_TEMPERATURE,
     ClimateEntity,
+    ClimateEntityCapabilityAttribute,
     ClimateEntityFeature,
+    ClimateEntityStateAttribute,
     HVACAction,
     HVACMode,
 )
@@ -66,14 +47,19 @@ class SandboxClimateEntity(SandboxProxyEntity, ClimateEntity):
     @override
     def hvac_modes(self) -> list[HVACMode]:
         """Return advertised HVAC modes."""
-        modes = self.description.capabilities.get(ATTR_HVAC_MODES) or []
+        modes = (
+            self.description.capabilities.get(
+                ClimateEntityCapabilityAttribute.HVAC_MODES
+            )
+            or []
+        )
         return [HVACMode(m) for m in modes if m in HVACMode._value2member_map_]
 
     @property
     @override
     def hvac_action(self) -> HVACAction | None:
         """Return the cached current HVAC action."""
-        value = self._state_cache.get(ATTR_HVAC_ACTION)
+        value = self._state_cache.get(ClimateEntityStateAttribute.HVAC_ACTION)
         if value is None:
             return None
         try:
@@ -85,125 +71,141 @@ class SandboxClimateEntity(SandboxProxyEntity, ClimateEntity):
     @override
     def native_current_temperature(self) -> float | None:
         """Return the cached current temperature."""
-        value = self._state_cache.get(ATTR_CURRENT_TEMPERATURE)
+        value = self._state_cache.get(ClimateEntityStateAttribute.CURRENT_TEMPERATURE)
         return None if value is None else float(value)
 
     @property
     @override
     def native_target_temperature(self) -> float | None:
         """Return the cached target temperature."""
-        value = self._state_cache.get(ATTR_TEMPERATURE)
+        value = self._state_cache.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE)
         return None if value is None else float(value)
 
     @property
     @override
     def native_target_temperature_high(self) -> float | None:
         """Return the cached high target temperature."""
-        value = self._state_cache.get(ATTR_TARGET_TEMP_HIGH)
+        value = self._state_cache.get(ClimateEntityStateAttribute.TARGET_TEMP_HIGH)
         return None if value is None else float(value)
 
     @property
     @override
     def native_target_temperature_low(self) -> float | None:
         """Return the cached low target temperature."""
-        value = self._state_cache.get(ATTR_TARGET_TEMP_LOW)
+        value = self._state_cache.get(ClimateEntityStateAttribute.TARGET_TEMP_LOW)
         return None if value is None else float(value)
 
     @property
     @override
     def target_temperature_step(self) -> float | None:
         """Return the cached target temperature step."""
-        value = self._state_cache.get(ATTR_TARGET_TEMP_STEP)
+        value = self._state_cache.get(ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP)
         return None if value is None else float(value)
 
     @property
     @override
     def current_humidity(self) -> float | None:
         """Return the cached current humidity."""
-        value = self._state_cache.get(ATTR_CURRENT_HUMIDITY)
+        value = self._state_cache.get(ClimateEntityStateAttribute.CURRENT_HUMIDITY)
         return None if value is None else float(value)
 
     @property
     @override
     def target_humidity(self) -> float | None:
         """Return the cached target humidity."""
-        value = self._state_cache.get(ATTR_HUMIDITY)
+        value = self._state_cache.get(ClimateEntityStateAttribute.TARGET_HUMIDITY)
         return None if value is None else float(value)
 
     @property
     @override
     def fan_mode(self) -> str | None:
         """Return the cached fan mode."""
-        return self._state_cache.get(ATTR_FAN_MODE)
+        return self._state_cache.get(ClimateEntityStateAttribute.FAN_MODE)
 
     @property
     @override
     def fan_modes(self) -> list[str] | None:
         """Return advertised fan modes."""
-        return self.description.capabilities.get(ATTR_FAN_MODES)
+        return self.description.capabilities.get(
+            ClimateEntityCapabilityAttribute.FAN_MODES
+        )
 
     @property
     @override
     def swing_mode(self) -> str | None:
         """Return the cached swing mode."""
-        return self._state_cache.get(ATTR_SWING_MODE)
+        return self._state_cache.get(ClimateEntityStateAttribute.SWING_MODE)
 
     @property
     @override
     def swing_modes(self) -> list[str] | None:
         """Return advertised swing modes."""
-        return self.description.capabilities.get(ATTR_SWING_MODES)
+        return self.description.capabilities.get(
+            ClimateEntityCapabilityAttribute.SWING_MODES
+        )
 
     @property
     @override
     def swing_horizontal_mode(self) -> str | None:
         """Return the cached horizontal swing mode."""
-        return self._state_cache.get(ATTR_SWING_HORIZONTAL_MODE)
+        return self._state_cache.get(ClimateEntityStateAttribute.SWING_HORIZONTAL_MODE)
 
     @property
     @override
     def swing_horizontal_modes(self) -> list[str] | None:
         """Return advertised horizontal swing modes."""
-        return self.description.capabilities.get(ATTR_SWING_HORIZONTAL_MODES)
+        return self.description.capabilities.get(
+            ClimateEntityCapabilityAttribute.SWING_HORIZONTAL_MODES
+        )
 
     @property
     @override
     def preset_mode(self) -> str | None:
         """Return the cached preset mode."""
-        return self._state_cache.get(ATTR_PRESET_MODE)
+        return self._state_cache.get(ClimateEntityStateAttribute.PRESET_MODE)
 
     @property
     @override
     def preset_modes(self) -> list[str] | None:
         """Return advertised preset modes."""
-        return self.description.capabilities.get(ATTR_PRESET_MODES)
+        return self.description.capabilities.get(
+            ClimateEntityCapabilityAttribute.PRESET_MODES
+        )
 
     @property
     @override
     def min_temp(self) -> float:
         """Return the cached minimum temperature."""
-        value = self.description.capabilities.get(ATTR_MIN_TEMP)
+        value = self.description.capabilities.get(
+            ClimateEntityCapabilityAttribute.MIN_TEMP
+        )
         return float(value) if value is not None else super().min_temp
 
     @property
     @override
     def max_temp(self) -> float:
         """Return the cached maximum temperature."""
-        value = self.description.capabilities.get(ATTR_MAX_TEMP)
+        value = self.description.capabilities.get(
+            ClimateEntityCapabilityAttribute.MAX_TEMP
+        )
         return float(value) if value is not None else super().max_temp
 
     @property
     @override
     def min_humidity(self) -> float:
         """Return the cached minimum humidity."""
-        value = self.description.capabilities.get(ATTR_MIN_HUMIDITY)
+        value = self.description.capabilities.get(
+            ClimateEntityCapabilityAttribute.MIN_HUMIDITY
+        )
         return float(value) if value is not None else super().min_humidity
 
     @property
     @override
     def max_humidity(self) -> float:
         """Return the cached maximum humidity."""
-        value = self.description.capabilities.get(ATTR_MAX_HUMIDITY)
+        value = self.description.capabilities.get(
+            ClimateEntityCapabilityAttribute.MAX_HUMIDITY
+        )
         return float(value) if value is not None else super().max_humidity
 
     @override

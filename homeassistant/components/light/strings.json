@@ -167,6 +167,12 @@
       }
     }
   },
+  "issues": {
+    "deprecated_white_brightness": {
+      "description": "An automation, script or other action sets `white` to a number in a `light.turn_on` action. A number for `white` is deprecated and will stop working in Home Assistant 2027.7.0.\n\nSet `white` to `true`, and set the level with `brightness` or `brightness_pct` instead. Then restart Home Assistant to remove this issue.",
+      "title": "Setting light white to a number is deprecated"
+    }
+  },
   "selector": {
     "color_name": {
       "options": {

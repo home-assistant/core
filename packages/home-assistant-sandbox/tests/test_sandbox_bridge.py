@@ -17,8 +17,10 @@ import pytest
 
 from homeassistant.const import EVENT_HOMEASSISTANT_FINAL_WRITE
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import restore_state, storage as _storage
 from homeassistant.helpers.sandbox_context import current_sandbox
+from homeassistant.util.file import WriteError
 
 
 class _FakeBridge:
@@ -293,6 +295,26 @@ async def test_channel_bridge_maps_store_rpcs() -> None:
         await bridge.async_store_remove("wire")
         assert removed == ["wire"]
     finally:
+        await main.close()
+        await sandbox.close()
+
+
+async def test_failed_save_raises(hass_runtime: HomeAssistant) -> None:
+    """An integration learns that main did not save its data, like for a local file."""
+    main, sandbox = _make_channel_pair()
+
+    async def _on_save(_msg: pb.StoreSave) -> pb.StoreSaveResult:
+        raise HomeAssistantError("over quota")
+
+    main.register("sandbox/store_save", _on_save)
+    main.start()
+    sandbox.start()
+    token = current_sandbox.set(ChannelSandboxBridge(sandbox))
+    try:
+        with pytest.raises(WriteError, match="over quota"):
+            await _storage.Store(hass_runtime, 1, "demo").async_save({})
+    finally:
+        current_sandbox.reset(token)
         await main.close()
         await sandbox.close()
 

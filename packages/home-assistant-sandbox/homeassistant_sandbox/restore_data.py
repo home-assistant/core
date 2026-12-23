@@ -77,10 +77,15 @@ def _stable_id(entry: er.RegistryEntry) -> str:
 
 
 async def async_load(hass: HomeAssistant) -> None:
-    """Load the states that the previous worker stored."""
+    """Load the states and coordinator data that the previous worker stored."""
     data = WorkerRestoreStateData(hass)
     hass.data[restore_state.DATA_RESTORE_STATE] = data
     try:
         await data.async_setup()
     except Exception:
         _LOGGER.exception("sandbox: failed to load core.restore_state")
+    coordinators = restore_state._async_get_restore_store_manager(hass)  # noqa: SLF001
+    try:
+        await coordinators.async_load()
+    except Exception:
+        _LOGGER.exception("sandbox: failed to load restored coordinator data")
