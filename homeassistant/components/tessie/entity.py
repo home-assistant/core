@@ -2,13 +2,15 @@
 
 from abc import abstractmethod
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 from inspect import isawaitable
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
-from homeassistant.core import callback
+from homeassistant.core import CALLBACK_TYPE, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
@@ -139,11 +141,15 @@ def stream_int(value: Any) -> int | None:
     return None if number is None else int(number)
 
 
+STREAM_DISCONNECT_GRACE_PERIOD = 60
+
+
 class TessieStreamEntity(Entity):
     """Parent class for Tessie Fleet Telemetry streaming vehicle entities."""
 
     _attr_has_entity_name = True
     _attr_should_poll = False
+    _disconnect_unsub: CALLBACK_TYPE | None = None
 
     def __init__(
         self,
@@ -152,7 +158,8 @@ class TessieStreamEntity(Entity):
         data_key: str | None = None,
     ) -> None:
         """Initialize common aspects of a Tessie streaming vehicle entity."""
-        assert vehicle.stream_vehicle is not None
+        if TYPE_CHECKING:
+            assert vehicle.stream_vehicle is not None
         self.vehicle = vehicle
         self.stream_vehicle = vehicle.stream_vehicle
         self.api = vehicle.api
@@ -165,6 +172,46 @@ class TessieStreamEntity(Entity):
         self._attr_translation_key = key
         self._attr_unique_id = f"{vehicle.vin}-{key}"
         self._attr_device_info = vehicle.device
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Subscribe to stream connection state changes."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.stream_vehicle.listen_connection(self._handle_connection)
+        )
+        self.async_on_remove(self._cancel_disconnect_timer)
+
+    @callback
+    def _cancel_disconnect_timer(self) -> None:
+        """Cancel any pending disconnect grace-period timer."""
+        if self._disconnect_unsub is not None:
+            self._disconnect_unsub()
+            self._disconnect_unsub = None
+
+    @callback
+    def _handle_connection(self, connected: bool) -> None:
+        """Update availability on stream connection changes with a grace period."""
+        if connected:
+            self._cancel_disconnect_timer()
+            if not self._attr_available:
+                self._attr_available = True
+                self.async_write_ha_state()
+            return
+
+        if self._disconnect_unsub is None:
+            self._disconnect_unsub = async_call_later(
+                self.hass,
+                STREAM_DISCONNECT_GRACE_PERIOD,
+                self._mark_unavailable,
+            )
+
+    @callback
+    def _mark_unavailable(self, _now: datetime) -> None:
+        """Mark the entity unavailable after the disconnect grace period expires."""
+        self._disconnect_unsub = None
+        self._attr_available = False
+        self.async_write_ha_state()
 
     def get_initial(self, key: str | None = None, default: Any = None) -> Any:
         """Return an initial value from the startup /state snapshot."""

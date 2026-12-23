@@ -1,16 +1,29 @@
 """Tests for Tessie Fleet Telemetry streaming setup and lock entities."""
 
 from datetime import timedelta
-from unittest.mock import AsyncMock, patch
+import logging
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
-from tesla_fleet_api.exceptions import InvalidToken, NotFound, TeslaFleetError
+from tesla_fleet_api.exceptions import (
+    Forbidden,
+    InvalidToken,
+    NotFound,
+    TeslaFleetError,
+)
 
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockService, LockState
 from homeassistant.components.tessie.coordinator import TESSIE_SYNC_INTERVAL
-from homeassistant.const import Platform, TargetKey
+from homeassistant.components.tessie.entity import STREAM_DISCONNECT_GRACE_PERIOD
+from homeassistant.config_entries import SOURCE_REAUTH
+from homeassistant.const import (
+    EVENT_HOMEASSISTANT_STOP,
+    STATE_UNAVAILABLE,
+    Platform,
+    TargetKey,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 
@@ -32,7 +45,7 @@ async def test_streaming_locks(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     mock_fleet_telemetry_config: AsyncMock,
-    mock_tessie_stream_start,
+    mock_tessie_stream_start: MagicMock,
 ) -> None:
     """Test lock entities hydrated from /state and updated via Fleet Telemetry."""
     mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
@@ -94,7 +107,7 @@ async def test_streaming_locks(
 async def test_streaming_fallback_on_config_error(
     hass: HomeAssistant,
     mock_fleet_telemetry_config: AsyncMock,
-    mock_tessie_stream_start,
+    mock_tessie_stream_start: MagicMock,
 ) -> None:
     """Test fallback to polling when fleet_telemetry_config fails."""
     mock_fleet_telemetry_config.side_effect = TeslaFleetError()
@@ -107,11 +120,13 @@ async def test_streaming_fallback_on_config_error(
     assert hass.states.get("lock.test_lock").state == LockState.LOCKED
 
 
+@pytest.mark.parametrize("error", [InvalidToken(), Forbidden()])
 async def test_streaming_error_reauth_handling(
     hass: HomeAssistant,
     mock_fleet_telemetry_config: AsyncMock,
+    error: TeslaFleetError,
 ) -> None:
-    """Test reauth triggers on InvalidToken but not on NotFound."""
+    """Test reauth triggers on InvalidToken and Forbidden stream errors."""
     mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
 
     entry = await setup_platform(hass, [Platform.LOCK])
@@ -119,9 +134,86 @@ async def test_streaming_error_reauth_handling(
     assert stream is not None
     assert stream.on_auth_error is not None
 
-    with patch.object(entry, "async_start_reauth") as mock_reauth:
-        stream.on_auth_error(NotFound())
-        mock_reauth.assert_not_called()
+    stream.on_auth_error(error)
+    await hass.async_block_till_done()
 
-        stream.on_auth_error(InvalidToken())
-        mock_reauth.assert_called_once_with(hass)
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+    assert flows[0]["context"]["entry_id"] == entry.entry_id
+
+
+async def test_streaming_non_auth_error_logged(
+    hass: HomeAssistant,
+    mock_fleet_telemetry_config: AsyncMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test non-auth stream errors are logged without starting reauth."""
+    mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
+
+    entry = await setup_platform(hass, [Platform.LOCK])
+    stream = entry.runtime_data.stream
+    assert stream is not None
+    assert stream.on_auth_error is not None
+
+    with caplog.at_level(logging.ERROR):
+        stream.on_auth_error(NotFound())
+        await hass.async_block_till_done()
+
+    assert hass.config_entries.flow.async_progress() == []
+    assert "Tessie telemetry stream stopped" in caplog.text
+
+
+async def test_streaming_closes_on_homeassistant_stop(
+    hass: HomeAssistant,
+    mock_fleet_telemetry_config: AsyncMock,
+) -> None:
+    """Test the stream closes when Home Assistant stops."""
+    mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
+
+    entry = await setup_platform(hass, [Platform.LOCK])
+    stream = entry.runtime_data.stream
+    assert stream is not None
+
+    with patch.object(stream, "async_close", new_callable=AsyncMock) as mock_close:
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+        await hass.async_block_till_done()
+        mock_close.assert_awaited_once()
+
+
+async def test_streaming_availability_grace_period(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_fleet_telemetry_config: AsyncMock,
+) -> None:
+    """Test streaming entities tolerate brief disconnects and go unavailable after grace period."""
+    mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
+
+    entry = await setup_platform(hass, [Platform.LOCK])
+    vehicle = entry.runtime_data.vehicles[0]
+    assert vehicle.stream_vehicle is not None
+
+    # Connect, then briefly disconnect and reconnect before grace period expires
+    vehicle.stream_vehicle._set_connected(True)
+    vehicle.stream_vehicle._set_connected(False)
+    freezer.tick(timedelta(seconds=STREAM_DISCONNECT_GRACE_PERIOD - 10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+
+    vehicle.stream_vehicle._set_connected(True)
+    freezer.tick(timedelta(seconds=STREAM_DISCONNECT_GRACE_PERIOD))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+
+    # Prolonged disconnect marks entities unavailable, and reconnect restores them
+    vehicle.stream_vehicle._set_connected(False)
+    freezer.tick(timedelta(seconds=STREAM_DISCONNECT_GRACE_PERIOD))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get("lock.test_lock").state == STATE_UNAVAILABLE
+
+    vehicle.stream_vehicle._set_connected(True)
+    await hass.async_block_till_done()
+    assert hass.states.get("lock.test_lock").state == LockState.LOCKED

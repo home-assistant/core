@@ -19,8 +19,8 @@ from tesla_fleet_api.exceptions import (
 from tesla_fleet_api.tessie import Tessie, TessieStream
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_ACCESS_TOKEN, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.const import CONF_ACCESS_TOKEN, EVENT_HOMEASSISTANT_STOP, Platform
+from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryError,
@@ -99,6 +99,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: TessieConfigEntry) -> No
     def _handle_stream_error(err: TeslaFleetError) -> None:
         if isinstance(err, (InvalidToken, Forbidden)):
             entry.async_start_reauth(hass)
+        else:
+            _LOGGER.error("Tessie telemetry stream stopped: %s", err)
 
     stream = TessieStream(
         session,
@@ -285,6 +287,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: TessieConfigEntry) -> No
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     if active_stream is not None:
+
+        async def _async_close_stream(_event: Event) -> None:
+            await active_stream.async_close()
+
+        entry.async_on_unload(
+            hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_close_stream)
+        )
         entry.async_on_unload(active_stream.async_close)
         active_stream.start()
 
