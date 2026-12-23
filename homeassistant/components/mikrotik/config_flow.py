@@ -77,6 +77,8 @@ class MikrotikFlowHandler(ConfigFlow, domain=DOMAIN):
         if not (ca_file := user_input.get(CONF_SSL_CA)):
             user_input.pop(CONF_SSL_CA, None)
             return {}
+        if not user_input.get(CONF_VERIFY_SSL):
+            return {CONF_SSL_CA: "ssl_ca_requires_ssl"}
         resolved = (
             ca_file if Path(ca_file).is_absolute() else self.hass.config.path(ca_file)
         )

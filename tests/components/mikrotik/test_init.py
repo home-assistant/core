@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from datetime import timedelta
+from pathlib import Path
 import ssl
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -19,6 +20,7 @@ from homeassistant.components.mikrotik.const import (
     ATTR_SERIAL_NUMBER,
     CONF_ARP_PING,
     CONF_FORCE_DHCP,
+    CONF_SSL_CA,
     DHCP,
     DOMAIN,
     IDENTITY,
@@ -28,12 +30,9 @@ from homeassistant.components.mikrotik.const import (
     RESOURCE,
     ROUTERBOARD,
 )
-from homeassistant.components.mikrotik.errors import InvalidCA
-from homeassistant.components.mikrotik.utils import mikrotik_config_entry_errors
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import CONF_VERIFY_SSL, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
@@ -44,6 +43,7 @@ from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from . import build_mock_command, setup_integration, setup_mikrotik_entry
+from .certs import create_certificate_authority
 from .conftest import MockConfigEntryFactory
 from .const import (
     ARP_DATA,
@@ -85,26 +85,63 @@ def _command_side_effect(
     return side_effect
 
 
-def test_invalid_ca_maps_to_not_ready() -> None:
-    """Test a CA bundle error during setup is retried with the CA message."""
-    with (
-        pytest.raises(ConfigEntryNotReady) as err,
-        mikrotik_config_entry_errors(during_setup=True),
-    ):
-        raise InvalidCA
+async def test_setup_with_missing_ca_retries(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntryFactory
+) -> None:
+    """Test a missing CA bundle retries setup with the CA error."""
+    entry = mock_config_entry(
+        data={**MOCK_DATA, CONF_VERIFY_SSL: True, CONF_SSL_CA: "missing.pem"}
+    )
+    entry.add_to_hass(hass)
 
-    assert err.value.translation_key == "invalid_ca"
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == "invalid_ca"
 
 
-def test_invalid_ca_maps_to_update_failed() -> None:
-    """Test a CA bundle error during a refresh is reported as UpdateFailed."""
-    with (
-        pytest.raises(UpdateFailed) as err,
-        mikrotik_config_entry_errors(),
-    ):
-        raise InvalidCA
+async def test_setup_with_relative_ca_loads(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntryFactory,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test a relative CA path resolves against the configuration directory."""
+    ca = create_certificate_authority(tmp_path, "ca")
+    (tmp_path / "ca.pem").write_bytes(ca.trust_store.read_bytes())
+    monkeypatch.setattr(hass.config, "config_dir", str(tmp_path))
 
-    assert err.value.translation_key == "invalid_ca"
+    entry = mock_config_entry(
+        data={**MOCK_DATA, CONF_VERIFY_SSL: True, CONF_SSL_CA: "ca.pem"}
+    )
+    await setup_integration(hass, entry, command_responses={})
+
+    assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_reconnect_with_missing_ca_is_update_failed(
+    hass: HomeAssistant,
+    mock_api: MagicMock,
+    mock_config_entry: MockConfigEntryFactory,
+    tmp_path: Path,
+) -> None:
+    """Test a CA bundle removed after setup is reported on reconnect."""
+    ca = create_certificate_authority(tmp_path, "ca")
+    entry = mock_config_entry(
+        data={**MOCK_DATA, CONF_VERIFY_SSL: True, CONF_SSL_CA: str(ca.trust_store)}
+    )
+    await setup_integration(hass, entry, command_responses={})
+    assert entry.state is ConfigEntryState.LOADED
+
+    ca.trust_store.unlink()
+    mock_api.side_effect = ConnectionClosed()
+
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert isinstance(entry.runtime_data.last_exception, UpdateFailed)
+    assert entry.runtime_data.last_exception.translation_key == "invalid_ca"
 
 
 async def test_successful_config_entry(
@@ -142,7 +179,7 @@ async def test_hub_connect_ssl_wrapper(
 async def test_hub_connect_invalid_certificate_fails_setup(
     hass: HomeAssistant, mock_config_entry: MockConfigEntryFactory
 ) -> None:
-    """Test setup fails with a certificate-specific error instead of retrying."""
+    """Test setup retries with a certificate-specific error."""
     entry = mock_config_entry(data={**MOCK_DATA, CONF_VERIFY_SSL: True})
     entry.add_to_hass(hass)
 
@@ -150,7 +187,8 @@ async def test_hub_connect_invalid_certificate_fails_setup(
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
-    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == "invalid_certificate"
 
 
 @pytest.mark.parametrize(

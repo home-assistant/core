@@ -174,7 +174,11 @@ async def test_connection_with_ca_certificate(
     )
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        user_input={**DEMO_USER_INPUT, CONF_SSL_CA: str(ca.trust_store)},
+        user_input={
+            **DEMO_USER_INPUT,
+            CONF_VERIFY_SSL: True,
+            CONF_SSL_CA: str(ca.trust_store),
+        },
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -190,15 +194,14 @@ async def test_connection_with_relative_ca_certificate(
     ca = create_certificate_authority(tmp_path, "ca")
     target = tmp_path / "ca.pem"
     target.write_bytes(ca.trust_store.read_bytes())
-    monkeypatch.setattr(
-        hass.config, "path", lambda *parts: str(tmp_path.joinpath(*parts))
-    )
+    monkeypatch.setattr(hass.config, "config_dir", str(tmp_path))
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], user_input={**DEMO_USER_INPUT, CONF_SSL_CA: "ca.pem"}
+        result["flow_id"],
+        user_input={**DEMO_USER_INPUT, CONF_VERIFY_SSL: True, CONF_SSL_CA: "ca.pem"},
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -221,7 +224,11 @@ async def test_connection_with_unloadable_ca_certificate(
     )
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        user_input={**DEMO_USER_INPUT, CONF_SSL_CA: str(ca.trust_store)},
+        user_input={
+            **DEMO_USER_INPUT,
+            CONF_VERIFY_SSL: True,
+            CONF_SSL_CA: str(ca.trust_store),
+        },
     )
 
     assert result["type"] is FlowResultType.FORM
@@ -230,7 +237,43 @@ async def test_connection_with_unloadable_ca_certificate(
     monkeypatch.undo()
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        user_input={**DEMO_USER_INPUT, CONF_SSL_CA: str(ca.trust_store)},
+        user_input={
+            **DEMO_USER_INPUT,
+            CONF_VERIFY_SSL: True,
+            CONF_SSL_CA: str(ca.trust_store),
+        },
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_ca_certificate_requires_ssl(hass: HomeAssistant, tmp_path: Path) -> None:
+    """Test a CA bundle without SSL is rejected and can be corrected."""
+    ca = create_certificate_authority(tmp_path, "ca")
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={
+            **DEMO_USER_INPUT,
+            CONF_SSL_CA: str(ca.trust_store),
+            CONF_VERIFY_SSL: False,
+        },
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_SSL_CA: "ssl_ca_requires_ssl"}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={
+            **DEMO_USER_INPUT,
+            CONF_SSL_CA: str(ca.trust_store),
+            CONF_VERIFY_SSL: True,
+        },
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -245,7 +288,11 @@ async def test_connection_with_invalid_ca_certificate(
     )
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        user_input={**DEMO_USER_INPUT, CONF_SSL_CA: str(tmp_path / "missing.pem")},
+        user_input={
+            **DEMO_USER_INPUT,
+            CONF_VERIFY_SSL: True,
+            CONF_SSL_CA: str(tmp_path / "missing.pem"),
+        },
     )
 
     assert result["type"] is FlowResultType.FORM
@@ -254,7 +301,11 @@ async def test_connection_with_invalid_ca_certificate(
     ca = create_certificate_authority(tmp_path, "ca")
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        user_input={**DEMO_USER_INPUT, CONF_SSL_CA: str(ca.trust_store)},
+        user_input={
+            **DEMO_USER_INPUT,
+            CONF_VERIFY_SSL: True,
+            CONF_SSL_CA: str(ca.trust_store),
+        },
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -357,22 +408,22 @@ async def test_reauth_failed(
     assert result3["reason"] == "reauth_successful"
 
 
-async def test_reauth_with_unloadable_ca_certificate(
+async def test_reauth_with_missing_ca_certificate(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntryFactory,
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Test a CA bundle that fails at connect time is reported during reauth."""
+    """Test reauth reports a missing CA file and recovers when it is restored."""
     ca = create_certificate_authority(tmp_path, "ca")
+    missing = tmp_path / "missing.pem"
     entry = mock_config_entry(
-        data={**DEMO_USER_INPUT, CONF_SSL_CA: str(ca.trust_store)}
+        data={
+            **DEMO_USER_INPUT,
+            CONF_VERIFY_SSL: True,
+            CONF_SSL_CA: str(missing),
+        }
     )
     entry.add_to_hass(hass)
-    monkeypatch.setattr(
-        "homeassistant.components.mikrotik.config_flow.get_api",
-        MagicMock(side_effect=InvalidCA),
-    )
 
     result = await entry.start_reauth_flow(hass)
     result = await hass.config_entries.flow.async_configure(
@@ -382,7 +433,7 @@ async def test_reauth_with_unloadable_ca_certificate(
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "invalid_ca"}
 
-    monkeypatch.undo()
+    missing.write_bytes(ca.trust_store.read_bytes())
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_PASSWORD: "test-password"}
     )

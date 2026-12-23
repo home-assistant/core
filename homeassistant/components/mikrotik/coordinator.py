@@ -16,6 +16,7 @@ from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME, CONF_VE
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
+from homeassistant.util.ssl import client_context, create_client_context
 
 from .const import (
     ARP,
@@ -477,8 +478,9 @@ def get_api(entry: dict[str, Any], config_dir: str | None = None) -> librouteros
     kwargs = {"port": entry["port"], "encoding": "utf8"}
 
     if entry[CONF_VERIFY_SSL]:
-        ssl_context = ssl.create_default_context()
+        ssl_context = client_context()
         if ca_file := entry.get(CONF_SSL_CA):
+            ssl_context = create_client_context()
             if config_dir is not None and not Path(ca_file).is_absolute():
                 ca_file = str(Path(config_dir, ca_file))
             try:
