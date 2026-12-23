@@ -71,6 +71,9 @@
     "download_http_error": {
       "message": "The download from {origin} failed with HTTP status {status}."
     },
+    "download_no_temp_dir": {
+      "message": "Can't download. No usable temporary folder was found."
+    },
     "download_request_invalid": {
       "message": "Can't download from {origin}. The URL, the credentials or the headers are not valid."
     },

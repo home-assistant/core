@@ -1373,7 +1373,8 @@ async def test_no_temp_dir(hass: HomeAssistant, server: TestServer) -> None:
         async with async_download_url_to_file(hass, _url(server, "/file")):
             pass
 
-    assert exc_info.value.translation_key is not None
+    assert exc_info.value.translation_key == "download_no_temp_dir"
+    assert exc_info.value.translation_placeholders is None
 
 
 async def test_temp_file_private(hass: HomeAssistant, server: TestServer) -> None:

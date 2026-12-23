@@ -654,12 +654,18 @@ def _create_staging_file(directory: Path | None) -> _StagingFile:
 
     Without a directory, it is created in the temporary directory.
     """
-    try:
-        if directory is None:
+    if directory is None:
+        try:
             directory = Path(tempfile.gettempdir())
+        except OSError as err:
+            raise HomeAssistantError(
+                translation_domain=HOMEASSISTANT_DOMAIN,
+                translation_key="download_no_temp_dir",
+            ) from err
+    try:
         return _create_staging_file_in(directory)
     except OSError as err:
-        raise os_write_error(err, str(directory or "temporary directory")) from err
+        raise os_write_error(err, str(directory)) from err
 
 
 def _create_staging_file_in(directory: Path) -> _StagingFile:
