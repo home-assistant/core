@@ -90,6 +90,7 @@ from homeassistant.helpers.event import (
 from homeassistant.loader import Integration, async_get_integration
 from homeassistant.setup import async_set_domains_to_be_loaded, async_setup_component
 from homeassistant.util.json import json_loads
+from homeassistant.util.thread import ThreadWithException
 from homeassistant.util.yaml.loader import JSON_TYPE, parse_yaml
 
 STATE_KEY_SHORT_NAMES = {
@@ -2179,7 +2180,6 @@ async def test_render_template_with_error(
         (
             "{{ my_unknown_func() + 1 }}",
             [
-                {"type": "event", "event": EVENT_UNDEFINED_FUNC_1},
                 {"type": "event", "event": EVENT_UNDEFINED_FUNC_2},
                 {"type": "result", "success": True, "result": None},
                 {"type": "event", "event": EVENT_UNDEFINED_FUNC_1},
@@ -2190,13 +2190,13 @@ async def test_render_template_with_error(
         (
             "{{ my_unknown_var }}",
             [
-                {"type": "event", "event": EVENT_UNDEFINED_VAR_WARN},
                 {"type": "result", "success": True, "result": None},
                 {"type": "event", "event": EVENT_UNDEFINED_VAR_WARN},
                 {
                     "type": "event",
                     "event": {"result": "", "listeners": EMPTY_LISTENERS},
                 },
+                {"type": "event", "event": EVENT_UNDEFINED_VAR_WARN},
             ],
         ),
         (
@@ -3343,6 +3343,39 @@ async def test_render_template_error_hides_unreadable_entities(
     assert msg["success"]
     msg = await websocket_client.receive_json()
     assert msg["event"] == error
+
+
+async def test_render_template_timeout_check_reports_no_outdated_permissions(
+    hass: HomeAssistant,
+    websocket_client: MockHAClientWebSocket,
+    hass_admin_user: MockUser,
+) -> None:
+    """Test errors don't show a state the user lost access to in the timeout check."""
+    hass.states.async_set(UNREADABLE_LIGHT, "secret_state")
+
+    def _restrict_user_and_create_thread(**kwargs: Any) -> ThreadWithException:
+        _restrict_to_readable_lights(hass_admin_user)
+        return ThreadWithException(**kwargs)
+
+    with patch(
+        "homeassistant.helpers.template.ThreadWithException",
+        _restrict_user_and_create_thread,
+    ):
+        await websocket_client.send_json_auto_id(
+            {
+                "type": "render_template",
+                "template": "{{ {}[states('light.unreadable')] }}",
+                "report_errors": True,
+                "timeout": 3,
+            }
+        )
+        msg = await websocket_client.receive_json()
+    assert msg["success"]
+    msg = await websocket_client.receive_json()
+    assert msg["event"] == {
+        "error": "'dict object' has no attribute 'unknown'",
+        "level": "WARNING",
+    }
 
 
 async def test_manifest_list(

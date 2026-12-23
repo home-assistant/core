@@ -855,6 +855,7 @@ async def handle_render_template(
     )
     variables = msg.get("variables")
     timeout = msg.get("timeout")
+    checking_timeout = bool(timeout)
 
     @callback
     def _error_listener(level: int, template_error: str) -> None:
@@ -867,7 +868,8 @@ async def handle_render_template(
 
     @callback
     def _thread_safe_error_listener(level: int, template_error: str) -> None:
-        hass.loop.call_soon_threadsafe(_error_listener, level, template_error)
+        if not checking_timeout:
+            hass.loop.call_soon_threadsafe(_error_listener, level, template_error)
 
     if timeout:
         try:
@@ -885,6 +887,8 @@ async def handle_render_template(
                 f"Exceeded maximum execution time of {timeout}s",
             )
             return
+
+        checking_timeout = False
 
     @callback
     def _template_listener(
