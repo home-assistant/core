@@ -2,16 +2,23 @@
 
 import asyncio
 from collections.abc import AsyncGenerator
+from datetime import timedelta
 import errno
 import hashlib
 import io
 import os
 from pathlib import Path
+import ssl
 import threading
+from typing import Any
 from unittest.mock import MagicMock, _Call, call, patch
 
 from aiohttp import DummyCookieJar, encode_basic_auth, hdrs, web
 from aiohttp.test_utils import TestServer
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from yarl import URL
@@ -24,6 +31,7 @@ from homeassistant.helpers import url_download
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.url_download import (
     DownloadAuth,
+    DownloadCertificateError,
     DownloadConnectionError,
     DownloadContentTypeError,
     DownloadError,
@@ -39,6 +47,7 @@ from homeassistant.helpers.url_download import (
     async_download_url,
     async_download_url_to_file,
 )
+from homeassistant.util import dt as dt_util
 
 BODY = b"hello world"
 USERNAME = "user"
@@ -174,6 +183,54 @@ async def other_server() -> AsyncGenerator[TestServer]:
     await test_server.close()
 
 
+@pytest.fixture
+async def tls_server(hass: HomeAssistant, tmp_path: Path) -> AsyncGenerator[TestServer]:
+    """Start a test server with a self-signed certificate and allow it."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
+    now = dt_util.utcnow()
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=1))
+        .sign(key, hashes.SHA256())
+    )
+    cert_file = tmp_path / "cert.pem"
+    cert_file.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_file = tmp_path / "key.pem"
+    key_file.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    context.load_cert_chain(cert_file, key_file)
+    loop = asyncio.get_running_loop()
+    exception_handler = loop.get_exception_handler()
+    assert exception_handler is not None
+
+    def ignore_handshake_errors(
+        loop: asyncio.AbstractEventLoop, context: dict[str, Any]
+    ) -> None:
+        # The server sees a failed handshake when the client rejects the certificate
+        if not isinstance(context.get("exception"), ConnectionResetError):
+            exception_handler(loop, context)
+
+    loop.set_exception_handler(ignore_handshake_errors)
+    test_server = TestServer(_make_app())
+    await test_server.start_server(ssl=context)
+    hass.config.allowlist_external_urls = {_url(test_server, "/")}
+    yield test_server
+    await test_server.close()
+    loop.set_exception_handler(exception_handler)
+
+
 def _url(server: TestServer, path: str) -> str:
     return str(server.make_url(path))
 
@@ -187,6 +244,28 @@ async def test_download(hass: HomeAssistant, server: TestServer) -> None:
     assert result.content_type == "text/plain"
     assert result.url == _url(server, "/file")
     assert result.filename == "file"
+
+
+async def test_untrusted_certificate(
+    hass: HomeAssistant, tls_server: TestServer
+) -> None:
+    """Test that a certificate that can't be verified gives its own error."""
+    with pytest.raises(DownloadCertificateError) as exc_info:
+        await async_download_url(hass, _url(tls_server, "/file"))
+
+    assert exc_info.value.translation_key == "download_certificate_error"
+    assert exc_info.value.__cause__ is None
+
+
+async def test_untrusted_certificate_no_verify(
+    hass: HomeAssistant, tls_server: TestServer
+) -> None:
+    """Test that a certificate isn't checked when verify_ssl is off."""
+    result = await async_download_url(
+        hass, _url(tls_server, "/file"), DownloadOptions(verify_ssl=False)
+    )
+
+    assert result.content == BODY
 
 
 async def test_url_not_allowed(hass: HomeAssistant, server: TestServer) -> None:

@@ -62,6 +62,9 @@
     "core_config_reload_failed": {
       "message": "Failed to reload the Home Assistant Core configuration - {error}"
     },
+    "download_certificate_error": {
+      "message": "Can't download from {origin} because its TLS certificate could not be verified."
+    },
     "download_connection_error": {
       "message": "Can't download from {origin} because of a connection error."
     },

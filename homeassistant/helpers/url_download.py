@@ -222,6 +222,14 @@ class DownloadConnectionError(DownloadError):
         super().__init__("download_connection_error", url)
 
 
+class DownloadCertificateError(DownloadError):
+    """The TLS certificate of the server could not be verified."""
+
+    def __init__(self, url: URL | str) -> None:
+        """Initialize the error."""
+        super().__init__("download_certificate_error", url)
+
+
 class DownloadContentTypeError(DownloadError):
     """The content type of the download is not allowed."""
 
@@ -403,6 +411,8 @@ async def _async_download(
             "Download from %s timed out: %s", _url_origin(hops[-1]), type(err).__name__
         )
         raise DownloadTimeoutError(hops[-1]) from None
+    except aiohttp.ClientConnectorCertificateError:
+        raise DownloadCertificateError(hops[-1]) from None
     except aiohttp.ClientError as err:
         _LOGGER.debug(
             "Download from %s failed: %s", _url_origin(hops[-1]), type(err).__name__
@@ -486,6 +496,9 @@ async def _async_request(
             request_kwargs["middlewares"] = middlewares
         try:
             response = await session.get(url, **request_kwargs)
+        except aiohttp.ClientSSLError:
+            # Certificate errors are also ValueErrors
+            raise
         except ValueError:
             # For example credentials in the URL and an Authorization header
             # from the caller.
