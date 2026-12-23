@@ -140,11 +140,13 @@ def serve_tls(certificate_file: Path) -> Iterator[Address]:
                 continue
             except OSError:
                 return
-            with contextlib.suppress(OSError):
-                with context.wrap_socket(connection, server_side=True) as tls_socket:
-                    tls_socket.settimeout(10)
-                    tls_socket.recv(1)
-                    tls_socket.sendall(b"ok")
+            with (
+                contextlib.suppress(OSError),
+                context.wrap_socket(connection, server_side=True) as tls_socket,
+            ):
+                tls_socket.settimeout(10)
+                tls_socket.recv(1)
+                tls_socket.sendall(b"ok")
             return
 
     thread = threading.Thread(target=_serve, daemon=True)
