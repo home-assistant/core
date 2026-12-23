@@ -1260,7 +1260,7 @@ govee-local-api==3.3.1
 gpiozero==1.6.2
 
 # homeassistant.components.gpsd
-gps3==0.33.3
+gpsd==3.27.5.0.480
 
 # homeassistant.components.grandstream_home
 grandstream-home-api==0.1.10
