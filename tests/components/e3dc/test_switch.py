@@ -29,14 +29,15 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
-from . import seed
+from . import WALLBOX_0_CONTROL, WallboxControl, seed
 
 ALLOW_CHARGING = "switch.wallbox_1_allow_charging"
 SOLAR_MODE = "switch.wallbox_1_solar_mode"
 ONE_PHASE = "switch.wallbox_1_single_phase_charging"
 
-WALLBOX_CONTROL = 40088  # Wallbox 0 control word
-CONNECTED = 0b101001  # Available, charging, Type 2 plug connected
+CONNECTED = (
+    WallboxControl.AVAILABLE | WallboxControl.CHARGING | WallboxControl.TYPE2_PLUGGED
+)
 
 
 @pytest.fixture
@@ -59,22 +60,52 @@ async def test_all_entities(
     ("entity_id", "service", "before", "after", "expected_state"),
     [
         pytest.param(
-            ALLOW_CHARGING, SERVICE_TURN_OFF, 0, 1 << 2, STATE_OFF, id="abort_charging"
+            ALLOW_CHARGING,
+            SERVICE_TURN_ON,
+            CONNECTED | WallboxControl.CHARGING_ABORTED,
+            CONNECTED,
+            STATE_ON,
+            id="allow_charging",
         ),
         pytest.param(
-            ALLOW_CHARGING, SERVICE_TURN_ON, 1 << 2, 0, STATE_ON, id="allow_charging"
+            ALLOW_CHARGING,
+            SERVICE_TURN_OFF,
+            CONNECTED,
+            CONNECTED | WallboxControl.CHARGING_ABORTED,
+            STATE_OFF,
+            id="abort_charging",
         ),
         pytest.param(
-            SOLAR_MODE, SERVICE_TURN_ON, 0, 1 << 1, STATE_ON, id="solar_mode_on"
+            SOLAR_MODE,
+            SERVICE_TURN_ON,
+            CONNECTED,
+            CONNECTED | WallboxControl.SOLAR_MODE,
+            STATE_ON,
+            id="solar_mode_on",
         ),
         pytest.param(
-            SOLAR_MODE, SERVICE_TURN_OFF, 1 << 1, 0, STATE_OFF, id="solar_mode_off"
+            SOLAR_MODE,
+            SERVICE_TURN_OFF,
+            CONNECTED | WallboxControl.SOLAR_MODE,
+            CONNECTED,
+            STATE_OFF,
+            id="solar_mode_off",
         ),
         pytest.param(
-            ONE_PHASE, SERVICE_TURN_ON, 0, 1 << 12, STATE_ON, id="one_phase_on"
+            ONE_PHASE,
+            SERVICE_TURN_ON,
+            CONNECTED,
+            CONNECTED | WallboxControl.ONE_PHASE,
+            STATE_ON,
+            id="one_phase_on",
         ),
         pytest.param(
-            ONE_PHASE, SERVICE_TURN_OFF, 1 << 12, 0, STATE_OFF, id="one_phase_off"
+            ONE_PHASE,
+            SERVICE_TURN_OFF,
+            CONNECTED | WallboxControl.ONE_PHASE,
+            CONNECTED,
+            STATE_OFF,
+            id="one_phase_off",
         ),
     ],
 )
@@ -84,18 +115,18 @@ async def test_turn_on_off(
     mock_unit: MockModbusUnit,
     entity_id: str,
     service: str,
-    before: int,
-    after: int,
+    before: WallboxControl,
+    after: WallboxControl,
     expected_state: str,
 ) -> None:
     """Test a switch changes only its own bit, and shows the state it reads back."""
-    seed(mock_unit, {WALLBOX_CONTROL: CONNECTED | before})
+    seed(mock_unit, {WALLBOX_0_CONTROL: before})
 
     await hass.services.async_call(
         SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: entity_id}, blocking=True
     )
 
-    assert mock_unit.holding[register(WALLBOX_CONTROL)] == CONNECTED | after
+    assert mock_unit.holding[register(WALLBOX_0_CONTROL)] == after
     assert hass.states.get(entity_id).state == expected_state
 
 
@@ -109,7 +140,7 @@ async def test_bit_cleared_by_power_station(
     )
     assert hass.states.get(ONE_PHASE).state == STATE_ON
 
-    seed(mock_unit, {WALLBOX_CONTROL: CONNECTED})
+    seed(mock_unit, {WALLBOX_0_CONTROL: CONNECTED})
     freezer.tick(timedelta(seconds=SCAN_INTERVAL))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
@@ -120,7 +151,7 @@ async def test_bit_cleared_by_power_station(
 @pytest.mark.usefixtures("init_integration")
 async def test_write_fails(hass: HomeAssistant, mock_unit: MockModbusUnit) -> None:
     """Test a failed write raises and leaves the state alone."""
-    mock_unit.fail_write(register(WALLBOX_CONTROL), ModbusTimeoutError())
+    mock_unit.fail_write(register(WALLBOX_0_CONTROL), ModbusTimeoutError())
 
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
@@ -136,7 +167,7 @@ async def test_wallbox_gone(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory, mock_unit: MockModbusUnit
 ) -> None:
     """Test the switches go unavailable when the power station no longer reaches the wallbox."""
-    seed(mock_unit, {WALLBOX_CONTROL: 0})
+    seed(mock_unit, {WALLBOX_0_CONTROL: 0})
     freezer.tick(timedelta(seconds=SCAN_INTERVAL))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()

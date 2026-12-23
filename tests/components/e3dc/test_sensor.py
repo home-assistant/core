@@ -20,7 +20,14 @@ from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from . import MOCK_SERIAL, int32_words, seed
+from . import (
+    MOCK_SERIAL,
+    WALLBOX_0_CONTROL,
+    WALLBOX_2_CONTROL,
+    WallboxControl,
+    int32_words,
+    seed,
+)
 
 PV_POWER = "sensor.e3_dc_s10_x_pv_power"
 GRID_POWER_L1 = "sensor.e3_dc_s10_x_grid_power_l1"
@@ -125,7 +132,7 @@ async def test_sensor_follows_poll(
     ("holding", "entity_ids"),
     [
         pytest.param(
-            {40088: 0},  # No wallbox available
+            {WALLBOX_0_CONTROL: 0},  # No wallbox available
             [
                 WALLBOX_POWER,
                 "sensor.e3_dc_s10_x_wallbox_solar_power",
@@ -274,7 +281,7 @@ def _part_devices(
             {
                 40113: 4,  # Power meter slot 2 measures external consumption
                 41052: 2302,  # Inverter slot 1 voltage L1, in 0.1 V
-                40090: 0b1,  # Wallbox 2 available
+                WALLBOX_2_CONTROL: WallboxControl.AVAILABLE,
             },
             {
                 "power_meter_2": ("Power meter 2", "via"),
@@ -339,8 +346,8 @@ async def test_part_devices(
             id="grid_meter",
         ),
         pytest.param(
-            {40088: 0},  # No wallbox available
-            {40088: 0b1},  # Wallbox 0 available
+            {WALLBOX_0_CONTROL: 0},  # No wallbox available
+            {WALLBOX_0_CONTROL: WallboxControl.AVAILABLE},
             timedelta(seconds=SCAN_INTERVAL),
             WALLBOX_POWER,
             id="wallbox",
@@ -397,7 +404,7 @@ async def test_added_when_reported(
         ),
         pytest.param(
             {},
-            {40088: 0},  # No wallbox available
+            {WALLBOX_0_CONTROL: 0},  # No wallbox available
             WALLBOX_POWER,
             id="wallbox",
         ),
