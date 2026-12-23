@@ -63,7 +63,7 @@ from homeassistant.const import (
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.data_entry_flow import AbortFlow
+from homeassistant.data_entry_flow import AbortFlow, SectionConfig, section
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.selector import (
@@ -88,6 +88,7 @@ from .ble_provisioning import (
 )
 from .const import (
     CONF_BLE_ALLOWED_ADDRESSES,
+    CONF_BLE_FILTER,
     CONF_BLE_MIN_RSSI,
     CONF_BLE_SCANNER_MODE,
     CONF_GEN,
@@ -1456,26 +1457,29 @@ class OptionsFlowHandler(OptionsFlowWithReload):
 
         errors: dict[str, str] = {}
         if user_input is not None:
+            ble_filter = user_input.get(CONF_BLE_FILTER, {}).copy()
             addresses: list[str] = []
-            for address in user_input.get(CONF_BLE_ALLOWED_ADDRESSES, []):
+            for address in ble_filter.pop(CONF_BLE_ALLOWED_ADDRESSES, []):
                 formatted = format_mac(address.strip()).upper()
                 if not BLE_ADDRESS_RE.match(formatted):
-                    errors[CONF_BLE_ALLOWED_ADDRESSES] = "invalid_ble_address"
+                    errors["base"] = "invalid_ble_address"
                     break
                 if formatted not in addresses:
                     addresses.append(formatted)
             if not errors and len(addresses) > BLE_MAX_ALLOWED_ADDRESSES:
-                errors[CONF_BLE_ALLOWED_ADDRESSES] = "too_many_ble_addresses"
+                errors["base"] = "too_many_ble_addresses"
             if not errors:
-                options = {**user_input}
+                options = {CONF_BLE_SCANNER_MODE: user_input[CONF_BLE_SCANNER_MODE]}
                 # Leave unset filter options out of the entry so the
                 # scanner keeps its default forward-everything behavior.
-                options.pop(CONF_BLE_ALLOWED_ADDRESSES, None)
                 if addresses:
-                    options[CONF_BLE_ALLOWED_ADDRESSES] = addresses
+                    ble_filter[CONF_BLE_ALLOWED_ADDRESSES] = addresses
+                if ble_filter:
+                    options[CONF_BLE_FILTER] = ble_filter
                 return self.async_create_entry(data=options)
 
         current = user_input or self.config_entry.options
+        current_filter = current.get(CONF_BLE_FILTER, {})
         data_schema = probatio.Schema(
             {
                 probatio.Required(
@@ -1490,24 +1494,37 @@ class OptionsFlowHandler(OptionsFlowWithReload):
                         mode=SelectSelectorMode.DROPDOWN,
                     ),
                 ),
-                probatio.Optional(CONF_BLE_ALLOWED_ADDRESSES): SelectSelector(
-                    SelectSelectorConfig(
-                        options=self._async_ble_address_options(
-                            current.get(CONF_BLE_ALLOWED_ADDRESSES, [])
-                        ),
-                        multiple=True,
-                        custom_value=True,
-                        mode=SelectSelectorMode.DROPDOWN,
+                probatio.Optional(CONF_BLE_FILTER): section(
+                    probatio.Schema(
+                        {
+                            probatio.Optional(
+                                CONF_BLE_ALLOWED_ADDRESSES
+                            ): SelectSelector(
+                                SelectSelectorConfig(
+                                    options=self._async_ble_address_options(
+                                        current_filter.get(
+                                            CONF_BLE_ALLOWED_ADDRESSES, []
+                                        )
+                                    ),
+                                    multiple=True,
+                                    custom_value=True,
+                                    mode=SelectSelectorMode.DROPDOWN,
+                                ),
+                            ),
+                            probatio.Optional(CONF_BLE_MIN_RSSI): NumberSelector(
+                                NumberSelectorConfig(
+                                    min=-100,
+                                    max=-30,
+                                    step=1,
+                                    mode=NumberSelectorMode.BOX,
+                                    unit_of_measurement=(
+                                        SIGNAL_STRENGTH_DECIBELS_MILLIWATT
+                                    ),
+                                ),
+                            ),
+                        }
                     ),
-                ),
-                probatio.Optional(CONF_BLE_MIN_RSSI): NumberSelector(
-                    NumberSelectorConfig(
-                        min=-100,
-                        max=-30,
-                        step=1,
-                        mode=NumberSelectorMode.BOX,
-                        unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
-                    ),
+                    SectionConfig(collapsed=True),
                 ),
             }
         )
@@ -1528,9 +1545,10 @@ class OptionsFlowHandler(OptionsFlowWithReload):
         names: dict[str, str] = dict.fromkeys(selected, "")
         # Use this scanner's own cache: the global discovery list keeps only
         # one source per address and would hide devices another adapter hears.
-        if (coordinator := self.config_entry.runtime_data.rpc) is not None and (
-            scanner := async_scanner_by_source(self.hass, coordinator.bluetooth_source)
-        ):
+        coordinator = self.config_entry.runtime_data.rpc
+        if TYPE_CHECKING:
+            assert coordinator is not None
+        if scanner := async_scanner_by_source(self.hass, coordinator.bluetooth_source):
             for address, (
                 device,
                 advertisement,

@@ -39,6 +39,7 @@ from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.components.shelly import MacAddressMismatchError, config_flow
 from homeassistant.components.shelly.const import (
     CONF_BLE_ALLOWED_ADDRESSES,
+    CONF_BLE_FILTER,
     CONF_BLE_MIN_RSSI,
     CONF_BLE_SCANNER_MODE,
     CONF_GEN,
@@ -5853,16 +5854,20 @@ async def test_options_flow_ble_filter(hass: HomeAssistant) -> None:
         result["flow_id"],
         user_input={
             CONF_BLE_SCANNER_MODE: BLEScannerMode.PASSIVE,
-            CONF_BLE_ALLOWED_ADDRESSES: ["aa:bb:cc:dd:ee:ff", "AA:BB:CC:DD:EE:FF"],
-            CONF_BLE_MIN_RSSI: -85,
+            CONF_BLE_FILTER: {
+                CONF_BLE_ALLOWED_ADDRESSES: ["aa:bb:cc:dd:ee:ff", "AA:BB:CC:DD:EE:FF"],
+                CONF_BLE_MIN_RSSI: -85,
+            },
         },
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == {
         CONF_BLE_SCANNER_MODE: BLEScannerMode.PASSIVE,
-        CONF_BLE_ALLOWED_ADDRESSES: ["AA:BB:CC:DD:EE:FF"],
-        CONF_BLE_MIN_RSSI: -85,
+        CONF_BLE_FILTER: {
+            CONF_BLE_ALLOWED_ADDRESSES: ["AA:BB:CC:DD:EE:FF"],
+            CONF_BLE_MIN_RSSI: -85,
+        },
     }
     await hass.async_block_till_done()
 
@@ -5870,7 +5875,10 @@ async def test_options_flow_ble_filter(hass: HomeAssistant) -> None:
     result = await hass.config_entries.options.async_init(entry.entry_id)
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
-        user_input={CONF_BLE_SCANNER_MODE: BLEScannerMode.PASSIVE},
+        user_input={
+            CONF_BLE_SCANNER_MODE: BLEScannerMode.PASSIVE,
+            CONF_BLE_FILTER: {CONF_BLE_ALLOWED_ADDRESSES: []},
+        },
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -5886,7 +5894,7 @@ async def test_options_flow_ble_filter_address_options(hass: HomeAssistant) -> N
         2,
         options={
             CONF_BLE_SCANNER_MODE: BLEScannerMode.PASSIVE,
-            CONF_BLE_ALLOWED_ADDRESSES: ["11:22:33:44:55:66"],
+            CONF_BLE_FILTER: {CONF_BLE_ALLOWED_ADDRESSES: ["11:22:33:44:55:66"]},
         },
     )
     scanner = SimpleNamespace(
@@ -5912,7 +5920,9 @@ async def test_options_flow_ble_filter_address_options(hass: HomeAssistant) -> N
         hass, entry.runtime_data.rpc.bluetooth_source
     )
     assert result["type"] is FlowResultType.FORM
-    options = result["data_schema"].schema[CONF_BLE_ALLOWED_ADDRESSES].config["options"]
+    ble_filter = result["data_schema"].schema[CONF_BLE_FILTER]
+    assert ble_filter.options == {"collapsed": True}
+    options = ble_filter.schema.schema[CONF_BLE_ALLOWED_ADDRESSES].config["options"]
     assert options == [
         {"value": "11:22:33:44:55:66", "label": "11:22:33:44:55:66"},
         {"value": "AA:BB:CC:DD:EE:FF", "label": "Victron (AA:BB:CC:DD:EE:FF)"},
@@ -5931,23 +5941,25 @@ async def test_options_flow_ble_filter_too_many_addresses(hass: HomeAssistant) -
         result["flow_id"],
         user_input={
             CONF_BLE_SCANNER_MODE: BLEScannerMode.PASSIVE,
-            CONF_BLE_ALLOWED_ADDRESSES: [*addresses, "AA:BB:CC:DD:EF:00"],
+            CONF_BLE_FILTER: {
+                CONF_BLE_ALLOWED_ADDRESSES: [*addresses, "AA:BB:CC:DD:EF:00"]
+            },
         },
     )
 
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {CONF_BLE_ALLOWED_ADDRESSES: "too_many_ble_addresses"}
+    assert result["errors"] == {"base": "too_many_ble_addresses"}
 
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         user_input={
             CONF_BLE_SCANNER_MODE: BLEScannerMode.PASSIVE,
-            CONF_BLE_ALLOWED_ADDRESSES: addresses,
+            CONF_BLE_FILTER: {CONF_BLE_ALLOWED_ADDRESSES: addresses},
         },
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"][CONF_BLE_ALLOWED_ADDRESSES] == addresses
+    assert result["data"][CONF_BLE_FILTER][CONF_BLE_ALLOWED_ADDRESSES] == addresses
     await hass.async_block_till_done()
 
 
@@ -5961,24 +5973,24 @@ async def test_options_flow_ble_filter_errors(hass: HomeAssistant) -> None:
         result["flow_id"],
         user_input={
             CONF_BLE_SCANNER_MODE: BLEScannerMode.PASSIVE,
-            CONF_BLE_ALLOWED_ADDRESSES: ["not-an-address"],
+            CONF_BLE_FILTER: {CONF_BLE_ALLOWED_ADDRESSES: ["not-an-address"]},
         },
     )
 
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {CONF_BLE_ALLOWED_ADDRESSES: "invalid_ble_address"}
+    assert result["errors"] == {"base": "invalid_ble_address"}
 
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         user_input={
             CONF_BLE_SCANNER_MODE: BLEScannerMode.PASSIVE,
-            CONF_BLE_ALLOWED_ADDRESSES: ["AA:BB:CC:DD:EE:FF"],
+            CONF_BLE_FILTER: {CONF_BLE_ALLOWED_ADDRESSES: ["AA:BB:CC:DD:EE:FF"]},
         },
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == {
         CONF_BLE_SCANNER_MODE: BLEScannerMode.PASSIVE,
-        CONF_BLE_ALLOWED_ADDRESSES: ["AA:BB:CC:DD:EE:FF"],
+        CONF_BLE_FILTER: {CONF_BLE_ALLOWED_ADDRESSES: ["AA:BB:CC:DD:EE:FF"]},
     }
     await hass.async_block_till_done()

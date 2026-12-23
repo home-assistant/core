@@ -11,6 +11,7 @@ from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth import BluetoothScanningMode
 from homeassistant.components.shelly.const import (
     CONF_BLE_ALLOWED_ADDRESSES,
+    CONF_BLE_FILTER,
     CONF_BLE_MIN_RSSI,
     CONF_BLE_SCANNER_MODE,
     BLEScannerMode,
@@ -225,8 +226,10 @@ async def test_scanner_auto_mode_starts_passive_and_binds_provider(
         ),
         pytest.param(
             {
-                CONF_BLE_ALLOWED_ADDRESSES: ["AA:BB:CC:DD:EE:FF"],
-                CONF_BLE_MIN_RSSI: -85.0,
+                CONF_BLE_FILTER: {
+                    CONF_BLE_ALLOWED_ADDRESSES: ["AA:BB:CC:DD:EE:FF"],
+                    CONF_BLE_MIN_RSSI: -85.0,
+                }
             },
             {
                 "allowed_addresses": ["AA:BB:CC:DD:EE:FF"],
