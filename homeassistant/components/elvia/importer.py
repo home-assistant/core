@@ -58,6 +58,36 @@ class ElviaImporter:
         )
         return all_data["meteringpoints"][0]["metervalue"]["timeSeries"]
 
+    async def _fetch_window(
+        self,
+        since: datetime,
+        until: datetime,
+        raise_on_latest: bool,
+    ) -> list[MeterValueTimeSeries]:
+        """Fetch a window, keeping the months after the contract started.
+
+        Elvia answers 401 for periods before the customer contract started,
+        so a window that starts before the contract is fetched again month by
+        month. A 401 for the most recent month is a real authentication
+        failure when raise_on_latest is set.
+        """
+        try:
+            return await self._fetch_hourly_data(since=since, until=until)
+        except ElviaError.AuthError:
+            pass
+        data: list[MeterValueTimeSeries] = []
+        start = since
+        while start < until:
+            end = min(start + timedelta(days=30), until)
+            try:
+                data.extend(await self._fetch_hourly_data(since=start, until=end))
+            except ElviaError.AuthError:
+                if raise_on_latest and end == until:
+                    raise
+                LOGGER.debug("No access to data from %s, skipping", start)
+            start = end
+        return data
+
     async def import_meter_values(self) -> None:
         """Import meter values."""
         statistics: list[StatisticData] = []
@@ -77,23 +107,19 @@ class ElviaImporter:
             until = dt_util.utcnow()
             for year in (3, 2, 1):
                 try:
-                    year_hours = await self._fetch_hourly_data(
-                        since=until - timedelta(days=365 * year),
-                        until=until - timedelta(days=365 * (year - 1)),
+                    hourly_data.extend(
+                        await self._fetch_window(
+                            since=until - timedelta(days=365 * year),
+                            until=until - timedelta(days=365 * (year - 1)),
+                            raise_on_latest=year == 1,
+                        )
                     )
                 except ElviaError.AuthError:
-                    # Elvia answers 401 for periods before the customer
-                    # contract started, so only the most recent year is a
-                    # real authentication failure
-                    if year == 1:
-                        raise
-                    LOGGER.debug("No access to data from %s years ago, skipping", year)
-                    continue
+                    raise
                 except ElviaError.ElviaException:
                     # This will raise if the contract have no data for the
                     # year, we can safely ignore this
                     continue
-                hourly_data.extend(year_hours)
 
             if hourly_data is None or len(hourly_data) == 0:
                 LOGGER.error("No data available for the metering point")

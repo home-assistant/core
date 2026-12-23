@@ -129,30 +129,69 @@ async def test_setup_skips_years_before_contract(hass: HomeAssistant) -> None:
     contract_error = ElviaError.AuthError(
         "Query time range is outside of customer contract", 401, {}, ""
     )
-    start = dt_util.utcnow().replace(minute=0, second=0, microsecond=0)
-    meter_values = {
-        "meteringpoints": [
-            {
-                "metervalue": {
-                    "timeSeries": [
-                        {
-                            "startTime": (start - timedelta(hours=2)).isoformat(),
-                            "value": 1.5,
-                            "verified": True,
-                        }
-                    ]
+    contract_start = dt_util.utcnow() - timedelta(days=400)
+    fetched: list[str] = []
+
+    async def get_meter_values(*, start_time, end_time, metering_point_ids):
+        if dt_util.parse_datetime(start_time) < contract_start:
+            raise contract_error
+        fetched.append(start_time)
+        hour = dt_util.parse_datetime(start_time).replace(
+            minute=0, second=0, microsecond=0
+        ) + timedelta(hours=1)
+        return {
+            "meteringpoints": [
+                {
+                    "metervalue": {
+                        "timeSeries": [
+                            {
+                                "startTime": hour.isoformat(),
+                                "value": 1.5,
+                                "verified": True,
+                            }
+                        ]
+                    }
                 }
-            }
-        ]
-    }
+            ]
+        }
 
     with patch(
         "elvia.meter_value.MeterValue.get_meter_values",
-        side_effect=[contract_error, contract_error, meter_values],
-    ) as mock_get:
+        side_effect=get_meter_values,
+    ):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.LOADED
-    assert mock_get.call_count == 3
     assert not hass.config_entries.flow.async_progress()
+    # The months of the second year after the contract started are kept,
+    # followed by the whole latest year
+    year_one_start = dt_util.utcnow() - timedelta(days=366)
+    assert any(dt_util.parse_datetime(t) < year_one_start for t in fetched)
+    assert all(
+        dt_util.parse_datetime(start_time) >= contract_start for start_time in fetched
+    )
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_setup_auth_failed_for_latest_month(hass: HomeAssistant) -> None:
+    """Test a 401 for the most recent month still starts reauthentication."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="1234",
+        data={CONF_API_TOKEN: "token", CONF_METERING_POINT_ID: "1234"},
+    )
+    entry.add_to_hass(hass)
+
+    with patch(
+        "elvia.meter_value.MeterValue.get_meter_values",
+        side_effect=ElviaError.AuthError("Boom", 401, {}, ""),
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert any(
+        flow["context"]["source"] == SOURCE_REAUTH
+        for flow in hass.config_entries.flow.async_progress()
+    )
