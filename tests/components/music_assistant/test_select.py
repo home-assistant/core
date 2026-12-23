@@ -166,7 +166,7 @@ PARTY = DSPConfigPreset(name="Party", config=DSPConfig(), preset_id="party")
 
 def _mock_dsp_state(
     client: MagicMock,
-    presets: list[DSPConfigPreset] | None,
+    presets: list[DSPConfigPreset],
     player_configs: dict[str, DSPConfig],
 ) -> None:
     client.config.dsp_presets = presets
@@ -296,7 +296,7 @@ async def test_dsp_preset_select_same_names(
     ("presets", "player_configs", "event", "object_id"),
     [
         pytest.param(
-            None,
+            [],
             {"00:00:00:00:00:01": DSPConfig(preset_id="night")},
             EventType.DSP_PRESETS_UPDATED,
             None,
@@ -315,7 +315,7 @@ async def test_dsp_preset_select_same_names(
 async def test_dsp_preset_select_unavailable(
     hass: HomeAssistant,
     music_assistant_client: MagicMock,
-    presets: list[DSPConfigPreset] | None,
+    presets: list[DSPConfigPreset],
     player_configs: dict[str, DSPConfig],
     event: EventType,
     object_id: str | None,
@@ -335,6 +335,19 @@ async def test_dsp_preset_select_unavailable(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "Night"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_dsp_preset_select_dsp_state_not_loaded(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+) -> None:
+    """Test the DSP preset select is unavailable while the client has no DSP state."""
+    music_assistant_client.server_info.schema_version = 101
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    state = hass.states.get("select.test_player_1_dsp_preset")
+    assert state
+    assert state.state == STATE_UNAVAILABLE
 
 
 async def test_dsp_preset_select_registry(
