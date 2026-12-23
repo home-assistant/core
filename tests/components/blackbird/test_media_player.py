@@ -107,6 +107,64 @@ def test_valid_socket_schema():
     }
     PLATFORM_SCHEMA(valid_schema)
 
+@pytest.mark.parametrize(
+    ("connection", "ir_control", "expected_kwargs"),
+    [
+        ("port", None, {"ir_control": True}),
+        ("port", False, {"ir_control": False}),
+        (
+            "host",
+            None,
+            {"use_serial": False, "ir_control": True},
+        ),
+        (
+            "host",
+            False,
+            {"use_serial": False, "ir_control": False},
+        ),
+    ],
+)
+
+async def test_ir_control_configuration(
+    hass, mock_blackbird, connection, ir_control, expected_kwargs
+):
+    """Test IR control configuration is passed to pyblackbird."""
+
+    address = (
+        "/dev/ttyUSB0"
+        if connection == "port"
+        else "192.168.1.50"
+    )
+
+    config = {
+        "platform": "blackbird",
+        connection: address,
+        "zones": {1: {"name": "Living Room"}},
+        "sources": {1: {"name": "BluRay"}},
+    }
+
+    if ir_control is not None:
+        config["ir_control"] = ir_control
+
+    config = PLATFORM_SCHEMA(config)
+
+    with mock.patch(
+        "homeassistant.components.blackbird.media_player.get_blackbird",
+        return_value=mock_blackbird,
+    ) as mock_get_blackbird:
+
+        await hass.async_add_executor_job(
+            setup_platform,
+            hass,
+            config,
+            lambda *args, **kwargs: None,
+            {},
+        )
+
+        mock_get_blackbird.assert_called_once_with(
+            address,
+            **expected_kwargs,
+        )
 
 def test_invalid_schemas():
     """Test invalid schemas."""
@@ -166,6 +224,24 @@ def test_invalid_schemas():
         with pytest.raises(vol.MultipleInvalid):
             PLATFORM_SCHEMA(value)
 
+@pytest.mark.parametrize(
+    "invalid_value",
+    ["invalid", 123, [], {}],
+)
+
+def test_invalid_ir_control_configuration(invalid_value):
+    """Test invalid IR control configuration."""
+
+    config = {
+        "platform": "blackbird",
+        "port": "/dev/ttyUSB0",
+        "ir_control": invalid_value,
+        "zones": {1: {"name": "Living Room"}},
+        "sources": {1: {"name": "BluRay"}},
+    }
+
+    with pytest.raises(vol.MultipleInvalid):
+        PLATFORM_SCHEMA(config)
 
 @pytest.fixture
 def mock_blackbird():
@@ -178,7 +254,7 @@ async def setup_blackbird(hass, mock_blackbird):
     """Set up blackbird."""
     with mock.patch(
         "homeassistant.components.blackbird.media_player.get_blackbird",
-        new=lambda *a: mock_blackbird,
+        return_value=mock_blackbird,
     ):
         await hass.async_add_executor_job(
             setup_platform,
