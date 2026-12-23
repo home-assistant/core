@@ -118,6 +118,9 @@
       "next_noon": { "name": "Next noon" },
       "next_rising": { "name": "Next rising" },
       "next_setting": { "name": "Next setting" },
+      "observer_elevation": { "name": "Observer elevation" },
+      "observer_latitude": { "name": "Observer latitude" },
+      "observer_longitude": { "name": "Observer longitude" },
       "solar_azimuth": { "name": "Solar azimuth" },
       "solar_elevation": { "name": "Solar elevation" }
     },

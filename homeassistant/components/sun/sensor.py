@@ -12,7 +12,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import DEGREE, EntityCategory
+from homeassistant.const import DEGREE, EntityCategory, UnitOfLength
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -93,6 +93,29 @@ SENSOR_TYPES: tuple[SunSensorEntityDescription, ...] = (
         entity_registry_enabled_default=False,
         native_unit_of_measurement=DEGREE,
         signal=SIGNAL_POSITION_CHANGED,
+    ),
+    SunSensorEntityDescription(
+        key="observer_latitude",
+        translation_key="observer_latitude",
+        value_fn=lambda data: data.observer.latitude,
+        entity_registry_enabled_default=False,
+        signal=SIGNAL_EVENTS_CHANGED,
+    ),
+    SunSensorEntityDescription(
+        key="observer_longitude",
+        translation_key="observer_longitude",
+        value_fn=lambda data: data.observer.longitude,
+        entity_registry_enabled_default=False,
+        signal=SIGNAL_EVENTS_CHANGED,
+    ),
+    SunSensorEntityDescription(
+        key="observer_elevation",
+        translation_key="observer_elevation",
+        device_class=SensorDeviceClass.DISTANCE,
+        value_fn=lambda data: data.observer.elevation,
+        entity_registry_enabled_default=False,
+        native_unit_of_measurement=UnitOfLength.METERS,
+        signal=SIGNAL_EVENTS_CHANGED,
     ),
 )
 
