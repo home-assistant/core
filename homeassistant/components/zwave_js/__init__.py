@@ -513,6 +513,14 @@ class DriverEvents:
         nodes = [
             node for node in controller.nodes.values() if node != controller.own_node
         ]
+        # Listen for stateless notifications before the loop yields. Skip nodes
+        # without a device because the handlers need it
+        node_events = self.controller_events.node_events
+        for node in nodes:
+            if node.ready and self.dev_reg.async_get_device_by_identifier(
+                get_device_id(driver, node), self.config_entry.entry_id
+            ):
+                node_events.async_listen_for_notifications(node)
         try:
             # Start one async_on_node_added call per event loop iteration
             # so other work can run in between
@@ -1068,6 +1076,21 @@ class NodeEvents:
         for node_id in list(self._node_listener_unsubs):
             self.async_remove_node_listeners(node_id)
 
+    @callback
+    def async_listen_for_notifications(self, node: ZwaveNode) -> None:
+        """Listen for the stateless notification events of a node."""
+        self._node_listener_unsubs[node.node_id].extend(
+            (
+                node.on(
+                    "value notification",
+                    lambda event: self.async_on_value_notification(
+                        event["value_notification"]
+                    ),
+                ),
+                node.on("notification", self.async_on_notification),
+            )
+        )
+
     async def async_on_node_ready(self, node: ZwaveNode) -> None:
         """Handle node ready event."""
         LOGGER.debug("Processing node %s", node)
@@ -1165,20 +1188,7 @@ class NodeEvents:
                 )
             )
 
-        # add listener for stateless node value notification events
-        self._node_listener_unsubs[node.node_id].append(
-            node.on(
-                "value notification",
-                lambda event: self.async_on_value_notification(
-                    event["value_notification"]
-                ),
-            )
-        )
-
-        # add listener for stateless node notification events
-        self._node_listener_unsubs[node.node_id].append(
-            node.on("notification", self.async_on_notification)
-        )
+        self.async_listen_for_notifications(node)
 
         # Create a firmware update entity for each device that
         # supports firmware updates
