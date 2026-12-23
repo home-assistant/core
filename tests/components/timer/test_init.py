@@ -1505,10 +1505,22 @@ async def test_restore_active_finished_outside_grace(
     assert len(events) == 1
 
 
-async def test_start_after_restoring_active_timer_uses_full_duration(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+@pytest.mark.parametrize(
+    ("saved_remaining", "restart_seconds"),
+    [
+        # Started normally: remaining is the full duration
+        ("0:01:00", 60),
+        # Changed with timer.change: remaining differs from the duration
+        ("0:00:40", 40),
+    ],
+)
+async def test_start_after_restoring_active_timer_uses_saved_remaining(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    saved_remaining: str,
+    restart_seconds: int,
 ) -> None:
-    """Starting a restored active timer again starts its full duration."""
+    """Starting a restored active timer again uses its remaining time from before."""
     freezer.move_to("2023-06-05 17:47:50+00:00")
     mock_restore_cache(
         hass,
@@ -1521,7 +1533,7 @@ async def test_start_after_restoring_active_timer_uses_full_duration(
                     TimerEntityStateAttribute.FINISHES_AT: (
                         utcnow() + timedelta(seconds=15)
                     ).isoformat(),
-                    TimerEntityStateAttribute.REMAINING: "0:01:00",
+                    TimerEntityStateAttribute.REMAINING: saved_remaining,
                 },
             ),
         ),
@@ -1539,7 +1551,7 @@ async def test_start_after_restoring_active_timer_uses_full_duration(
         state.attributes[TimerEntityStateAttribute.FINISHES_AT]
         == (utcnow() + timedelta(seconds=15)).isoformat()
     )
-    assert state.attributes[TimerEntityStateAttribute.REMAINING] == "0:01:00"
+    assert state.attributes[TimerEntityStateAttribute.REMAINING] == saved_remaining
 
     freezer.tick(5)
     await hass.services.async_call(
@@ -1551,9 +1563,9 @@ async def test_start_after_restoring_active_timer_uses_full_duration(
     assert state.state == STATUS_ACTIVE
     assert (
         state.attributes[TimerEntityStateAttribute.FINISHES_AT]
-        == (utcnow() + timedelta(seconds=60)).isoformat()
+        == (utcnow() + timedelta(seconds=restart_seconds)).isoformat()
     )
-    assert state.attributes[TimerEntityStateAttribute.REMAINING] == "0:01:00"
+    assert state.attributes[TimerEntityStateAttribute.REMAINING] == saved_remaining
 
     # The 15 seconds left at restore must not cut the new run short
     freezer.tick(30)
