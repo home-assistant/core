@@ -387,7 +387,7 @@ class _DefaultPipelineProcessor:
         if (
             is_vad_enabled
             and ((audio_run := self._audio_input.audio_run) is not None)
-            and not audio_run.interrupted
+            and (audio_run.listening or (audio_run.speech_ended_ms is not None))
         ):
             run = audio_run
 
@@ -464,7 +464,9 @@ class _DefaultPipelineProcessor:
         if not self._sent_stt_vad_end:
             if (run is not None) and (run.speech_ended_ms is not None):
                 self._async_stt_vad_end(run.speech_ended_ms)
-            elif provider_vad:
+            elif provider_vad or (
+                run is not None and not run.listening and self._stt_read_to_end
+            ):
                 self._async_stt_vad_end(self._stt_last_timestamp_ms or 0)
 
         if result.result != stt.SpeechResultState.SUCCESS:

@@ -713,10 +713,43 @@ async def test_a_provider_that_never_ends_the_command(
 
 
 @pytest.mark.usefixtures("init_components")
+async def test_run_closed_before_transcription_uses_local_vad(
+    hass: HomeAssistant, mock_stt_provider_entity: MockSTTProviderEntity
+) -> None:
+    """Test local VAD handles the recording despite a stale pause from the app."""
+    websocket = FakeWebsocket()
+
+    async def answer_after_audio_end() -> None:
+        while not websocket.audio_ended:
+            await asyncio.sleep(0)
+        websocket.queue_answer(accepted(MS_PER_CHUNK))
+        websocket.queue_answer(speech_waiting(20))
+        websocket.go_away()
+
+    hass.async_create_task(answer_after_audio_end())
+    with patch(
+        "homeassistant.components.assist_pipeline.default_pipeline.VoiceCommandSegmenter.process",
+        side_effect=[True, False],
+    ):
+        events = await _async_run_pipeline(
+            hass,
+            _audio_stream(WAKE, COMMAND, TAIL),
+            is_vad_enabled=True,
+            client=MockClient(websocket=websocket),
+            end_stage=assist_pipeline.PipelineStage.TTS,
+        )
+
+    assert b"".join(mock_stt_provider_entity.received) == COMMAND
+    assert [
+        event.data for event in events if event.type is PipelineEventType.STT_VAD_END
+    ] == [{"timestamp": 20}]
+
+
+@pytest.mark.usefixtures("init_components")
 @pytest.mark.parametrize(
     ("answers", "final_answers", "expected", "vad_ends"),
     [
-        pytest.param([], [None], WORD + COMMAND + TAIL, [], id="audio_end"),
+        pytest.param([], [None], WORD + COMMAND + TAIL, [20], id="audio_end"),
         pytest.param(
             [], [speech_ended(20), None], WORD + COMMAND, [20], id="speech_end"
         ),
