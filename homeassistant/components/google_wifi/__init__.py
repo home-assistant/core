@@ -49,15 +49,11 @@ async def async_setup_entry(
         if device is None:
             return
         current = coordinator.data
-        if (
-            device.model_id != current.system.model_id
-            or device.sw_version != current.software.software_version
-        ):
-            device_registry.async_update_device(
-                device.id,
-                model_id=current.system.model_id,
-                sw_version=current.software.software_version,
-            )
+        device_registry.async_update_device(
+            device.id,
+            model_id=current.system.model_id,
+            sw_version=current.software.software_version,
+        )
 
     entry.async_on_unload(coordinator.async_add_listener(_async_update_device))
 
