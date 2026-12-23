@@ -3,6 +3,7 @@
 import asyncio
 from datetime import timedelta
 from http import HTTPStatus
+import logging
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -20,6 +21,7 @@ from yarl import URL
 
 from homeassistant.components import otbr, thread
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.redact import REDACTED
 
 from . import (
     BASE_URL,
@@ -1605,6 +1607,36 @@ async def test_delete_ephemeral_key_retry_after_failure(
     assert retried["success"]
     # Both attempts reached the router
     assert not responses
+
+
+@pytest.mark.usefixtures("otbr_config_entry_multipan")
+async def test_delete_ephemeral_key_redacted_in_debug_log(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the passcode in a delete request does not reach the debug log."""
+    with (
+        caplog.at_level(logging.DEBUG, "homeassistant.components.websocket_api"),
+        patch(
+            "python_otbr_api.OTBR.get_extended_address",
+            return_value=TEST_BORDER_AGENT_EXTENDED_ADDRESS,
+        ),
+    ):
+        # A connection only logs messages if debug logging was on when it opened
+        websocket_client = await hass_ws_client(hass)
+        await websocket_client.send_json_auto_id(
+            {
+                "type": "otbr/delete_ephemeral_key",
+                "extended_address": TEST_BORDER_AGENT_EXTENDED_ADDRESS.hex(),
+                "ephemeral_key": "700855744",
+            }
+        )
+        msg = await websocket_client.receive_json()
+
+    assert msg["success"]
+    assert f"'ephemeral_key': '{REDACTED}'" in caplog.text
+    assert "700855744" not in caplog.text
 
 
 @pytest.mark.parametrize("error", [aiohttp.ClientError, TimeoutError])
