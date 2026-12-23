@@ -21,7 +21,7 @@ from tesla_fleet_api.tessie import Tessie, TessieStream
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ACCESS_TOKEN, EVENT_HOMEASSISTANT_STOP, Platform
-from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryError,
@@ -310,36 +310,67 @@ def _register_vehicle_rehydration(
     """Refresh /state once per vehicle whenever its telemetry stream connects."""
     if vehicle.stream_vehicle is None:
         return
+    connection_gen = 0
     rehydrate_task: asyncio.Task[None] | None = None
+    retry_unsub: CALLBACK_TYPE | None = None
 
-    async def _async_rehydrate(connected_at: float) -> None:
-        await vehicle.data_coordinator.async_refresh()
-        if not vehicle.data_coordinator.last_update_success:
-            return
+    def _clear_retry() -> None:
+        nonlocal retry_unsub
+        if retry_unsub is not None:
+            retry_unsub()
+            retry_unsub = None
+
+    def _notify(connected_at: float) -> None:
         data = vehicle.data_coordinator.data
         for listener in list(vehicle.rehydrate_listeners):
             listener(data, connected_at)
 
-    def _cancel_rehydrate() -> None:
-        nonlocal rehydrate_task
+    async def _async_rehydrate(gen: int, connected_at: float) -> None:
+        nonlocal retry_unsub
+        await vehicle.data_coordinator.async_refresh()
+        if gen != connection_gen:
+            return
+        if vehicle.data_coordinator.last_update_success:
+            _notify(connected_at)
+            return
+
+        @callback
+        def _on_coordinator_update() -> None:
+            if gen != connection_gen:
+                _clear_retry()
+                return
+            if vehicle.data_coordinator.last_update_success:
+                _clear_retry()
+                _notify(connected_at)
+
+        retry_unsub = vehicle.data_coordinator.async_add_listener(
+            _on_coordinator_update
+        )
+
+    def _cancel_on_unload() -> None:
+        nonlocal connection_gen, rehydrate_task
+        connection_gen += 1
+        _clear_retry()
         if rehydrate_task is not None and not rehydrate_task.done():
             rehydrate_task.cancel()
         rehydrate_task = None
 
     @callback
     def _on_connection(connected: bool) -> None:
-        nonlocal rehydrate_task
-        _cancel_rehydrate()
+        nonlocal connection_gen, rehydrate_task
+        connection_gen += 1
+        _clear_retry()
         if connected:
+            gen = connection_gen
             connected_at = time.monotonic()
             rehydrate_task = entry.async_create_background_task(
                 hass,
-                _async_rehydrate(connected_at),
+                _async_rehydrate(gen, connected_at),
                 f"tessie_rehydrate_{vehicle.vin}",
             )
 
     entry.async_on_unload(vehicle.stream_vehicle.listen_connection(_on_connection))
-    entry.async_on_unload(_cancel_rehydrate)
+    entry.async_on_unload(_cancel_on_unload)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: TessieConfigEntry) -> None:

@@ -4,6 +4,8 @@ import asyncio
 from copy import deepcopy
 from datetime import timedelta
 import logging
+import time
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -254,8 +256,9 @@ async def test_streaming_rehydrates_on_connect_and_respects_fresher_stream(
     gate = asyncio.Event()
     stale_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
     stale_state["vehicle_state"]["locked"] = False
+    stale_state["vehicle_state"]["timestamp"] = int(time.time() * 1000) + 60_000
 
-    async def _delayed_state() -> dict:
+    async def _delayed_state(*args: Any, **kwargs: Any) -> dict[str, Any]:
         await gate.wait()
         return stale_state
 
@@ -271,6 +274,112 @@ async def test_streaming_rehydrates_on_connect_and_respects_fresher_stream(
 
     gate.set()
     await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+
+
+async def test_streaming_rehydrate_rejects_stale_cached_snapshot(
+    hass: HomeAssistant,
+    mock_fleet_telemetry_config: AsyncMock,
+    mock_get_state: AsyncMock,
+) -> None:
+    """Test a cached /state snapshot older than a pre-disconnect live update is ignored."""
+    mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
+
+    entry = await setup_platform(hass, [Platform.LOCK])
+    vehicle = entry.runtime_data.vehicles[0]
+    assert vehicle.stream_vehicle is not None
+
+    # Live unlock arrives just before a brief disconnect
+    vehicle.stream_vehicle.handle_message(
+        {"data": [{"key": "Locked", "value": {"booleanValue": False}}]}
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+
+    # Reconnect receives a cached /state snapshot predating the live unlock
+    older_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
+    older_state["vehicle_state"]["locked"] = True
+    older_state["vehicle_state"]["timestamp"] = int(time.time() * 1000) - 5_000
+    mock_get_state.return_value = older_state
+
+    vehicle.stream_vehicle._set_connected(True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+
+    # A genuinely newer /state snapshot does apply on a subsequent reconnect
+    vehicle.stream_vehicle._set_connected(False)
+    newer_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
+    newer_state["vehicle_state"]["locked"] = True
+    newer_state["vehicle_state"]["timestamp"] = int(time.time() * 1000) + 5_000
+    mock_get_state.return_value = newer_state
+
+    vehicle.stream_vehicle._set_connected(True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+
+
+async def test_streaming_rehydrate_retries_after_transient_state_failure(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_fleet_telemetry_config: AsyncMock,
+    mock_get_state: AsyncMock,
+) -> None:
+    """Test failed connect rehydration completes on the next successful coordinator poll."""
+    mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
+
+    entry = await setup_platform(hass, [Platform.LOCK])
+    vehicle = entry.runtime_data.vehicles[0]
+    assert vehicle.stream_vehicle is not None
+
+    # Initial reconnect /state fails transiently
+    mock_get_state.side_effect = TeslaFleetError()
+    vehicle.stream_vehicle._set_connected(True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+
+    # Next coordinator poll succeeds and rehydrates the lock
+    unlocked_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
+    unlocked_state["vehicle_state"]["locked"] = False
+    mock_get_state.side_effect = None
+    mock_get_state.return_value = unlocked_state
+
+    freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+
+
+async def test_streaming_disconnect_does_not_cancel_shared_coordinator_refresh(
+    hass: HomeAssistant,
+    mock_fleet_telemetry_config: AsyncMock,
+    mock_get_state: AsyncMock,
+) -> None:
+    """Test disconnecting mid-rehydrate lets the shared refresh finish and discards stale result."""
+    mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
+
+    entry = await setup_platform(hass, [Platform.LOCK])
+    vehicle = entry.runtime_data.vehicles[0]
+    assert vehicle.stream_vehicle is not None
+
+    gate = asyncio.Event()
+    unlocked_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
+    unlocked_state["vehicle_state"]["locked"] = False
+
+    async def _delayed_state(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        await gate.wait()
+        return unlocked_state
+
+    mock_get_state.side_effect = _delayed_state
+    vehicle.stream_vehicle._set_connected(True)
+    await asyncio.sleep(0)
+
+    # Disconnect while /state is still in flight
+    vehicle.stream_vehicle._set_connected(False)
+    gate.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # Shared coordinator succeeded, but stale rehydration was discarded
+    assert vehicle.data_coordinator.last_update_success is True
     assert hass.states.get("lock.test_lock").state == LockState.LOCKED
 
 
