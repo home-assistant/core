@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
 import errno
 from http import HTTPStatus
 import logging
@@ -3960,24 +3960,35 @@ async def test_websocket_configure_without_trusted_proxies(
     assert response["success"]
 
 
-def _write_ssl_pem_files(test_dir: Path, common_name: str) -> tuple[Path, Path]:
-    """Write a self signed certificate and its key, over the ones before."""
-    key = ec.generate_private_key(ec.SECP256R1())
+def _ssl_certificate_pem(
+    key: ec.EllipticCurvePrivateKey, common_name: str, valid_from: datetime
+) -> bytes:
+    """Return a self signed certificate for key, valid for a day from valid_from."""
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
-    now = dt_util.utcnow()
     cert = (
         x509.CertificateBuilder()
         .subject_name(name)
         .issuer_name(name)
         .public_key(key.public_key())
         .serial_number(x509.random_serial_number())
-        .not_valid_before(now)
-        .not_valid_after(now + timedelta(days=1))
+        .not_valid_before(valid_from)
+        .not_valid_after(valid_from + timedelta(days=1))
         .sign(key, hashes.SHA256())
     )
+    # Padded to one size, so a renewal can keep the size of the file
+    return cert.public_bytes(serialization.Encoding.PEM).ljust(1024, b"\n")
+
+
+def _write_ssl_pem_files(
+    test_dir: Path, common_name: str, valid_from: datetime | None = None
+) -> tuple[Path, Path]:
+    """Write a self signed certificate and its key, over the ones before."""
+    key = ec.generate_private_key(ec.SECP256R1())
     test_dir.mkdir(exist_ok=True)
     cert_path = test_dir / "cert.pem"
-    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    cert_path.write_bytes(
+        _ssl_certificate_pem(key, common_name, valid_from or dt_util.utcnow())
+    )
     key_path = test_dir / "key.pem"
     key_path.write_bytes(
         key.private_bytes(
@@ -4005,15 +4016,19 @@ async def _served_common_name(hass: HomeAssistant) -> str:
 
 
 async def _setup_http_with_ssl(
-    hass: HomeAssistant, hass_storage: dict[str, Any], ssl_dir: Path
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    ssl_dir: Path,
+    peer_certificate: Path | None = None,
 ) -> None:
     """Start the server with a certificate for "first" in ssl_dir."""
     cert_path, key_path = await hass.async_add_executor_job(
         _write_ssl_pem_files, ssl_dir, "first"
     )
-    hass_storage[DOMAIN] = _stable_http_storage(
-        {"ssl_certificate": str(cert_path), "ssl_key": str(key_path)}
-    )
+    config = {"ssl_certificate": str(cert_path), "ssl_key": str(key_path)}
+    if peer_certificate is not None:
+        config["ssl_peer_certificate"] = str(peer_certificate)
+    hass_storage[DOMAIN] = _stable_http_storage(config)
     assert await async_setup_component(hass, DOMAIN, {}) is True
     await hass.async_start()
     await hass.async_block_till_done()
@@ -4077,7 +4092,132 @@ async def test_ssl_certificate_kept_when_renewal_is_unusable(
     assert "No such file or directory" in caplog.text
     assert await _served_common_name(hass) == "first"
 
+    await hass.async_add_executor_job(
+        _write_ssl_pem_files,
+        tmp_path / "ssl",
+        "expired",
+        dt_util.utcnow() - timedelta(days=2),
+    )
+    await _run_ssl_reload_checks(hass, freezer, 2)
+
+    assert f"SSL certificate from {cert_path} expired on" in caplog.text
+    assert await _served_common_name(hass) == "first"
+
     await hass.async_add_executor_job(_write_ssl_pem_files, tmp_path / "ssl", "second")
     await _run_ssl_reload_checks(hass, freezer, 2)
 
     assert await _served_common_name(hass) == "second"
+
+
+async def test_ssl_certificate_reloaded_once_valid(
+    hass: HomeAssistant,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    freezer: FrozenDateTimeFactory,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Test a renewed certificate that is not valid yet is served once it is."""
+    await _setup_http_with_ssl(hass, hass_storage, tmp_path / "ssl")
+
+    await hass.async_add_executor_job(
+        _write_ssl_pem_files,
+        tmp_path / "ssl",
+        "second",
+        dt_util.utcnow() + 3 * SSL_RELOAD_INTERVAL,
+    )
+    await _run_ssl_reload_checks(hass, freezer, 2)
+
+    assert "is not valid until" in caplog.text
+    assert await _served_common_name(hass) == "first"
+
+    # Tried again at the next check, without another change to the files
+    await _run_ssl_reload_checks(hass, freezer, 1)
+
+    assert "Reloaded SSL certificate" in caplog.text
+    assert await _served_common_name(hass) == "second"
+
+
+async def test_ssl_certificate_reloaded_when_renewed_in_place(
+    hass: HomeAssistant,
+    tmp_path: Path,
+    freezer: FrozenDateTimeFactory,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Test a renewal that keeps the key, the file and its size and time is seen."""
+    await _setup_http_with_ssl(hass, hass_storage, tmp_path / "ssl")
+    cert_path = tmp_path / "ssl" / "cert.pem"
+    key_path = tmp_path / "ssl" / "key.pem"
+
+    def renew_in_place() -> None:
+        key = serialization.load_pem_private_key(key_path.read_bytes(), None)
+        assert isinstance(key, ec.EllipticCurvePrivateKey)
+        before = cert_path.stat()
+        cert_path.write_bytes(_ssl_certificate_pem(key, "second", dt_util.utcnow()))
+        os.utime(cert_path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        after = cert_path.stat()
+        assert (after.st_ino, after.st_size, after.st_mtime_ns) == (
+            before.st_ino,
+            before.st_size,
+            before.st_mtime_ns,
+        )
+
+    await hass.async_add_executor_job(renew_in_place)
+    await _run_ssl_reload_checks(hass, freezer, 2)
+
+    assert await _served_common_name(hass) == "second"
+
+
+async def test_ssl_certificate_reloaded_when_peer_certificate_changes(
+    hass: HomeAssistant,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    freezer: FrozenDateTimeFactory,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Test a new authority for client certificates is loaded without a restart."""
+    peer_path, _ = await hass.async_add_executor_job(
+        _write_ssl_pem_files, tmp_path / "peer", "first authority"
+    )
+    await _setup_http_with_ssl(hass, hass_storage, tmp_path / "ssl", peer_path)
+
+    await _run_ssl_reload_checks(hass, freezer, 2)
+    assert "Reloaded SSL certificate" not in caplog.text
+
+    await hass.async_add_executor_job(
+        _write_ssl_pem_files, tmp_path / "peer", "second authority"
+    )
+    await _run_ssl_reload_checks(hass, freezer, 2)
+
+    assert "Reloaded SSL certificate" in caplog.text
+
+
+async def test_ssl_certificate_not_reloaded_when_renewed_while_loading(
+    hass: HomeAssistant,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    freezer: FrozenDateTimeFactory,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Test files that change while they are loaded are loaded at the next check."""
+    await _setup_http_with_ssl(hass, hass_storage, tmp_path / "ssl")
+    await hass.async_add_executor_job(_write_ssl_pem_files, tmp_path / "ssl", "second")
+    await _run_ssl_reload_checks(hass, freezer, 1)
+
+    create_ssl_context = hass.http._create_ssl_context
+
+    def create_while_renewed() -> ssl.SSLContext | None:
+        context = create_ssl_context()
+        _write_ssl_pem_files(tmp_path / "ssl", "third")
+        return context
+
+    with patch.object(
+        hass.http, "_create_ssl_context", side_effect=create_while_renewed
+    ):
+        await _run_ssl_reload_checks(hass, freezer, 1)
+
+    assert "Reloaded SSL certificate" not in caplog.text
+    assert await _served_common_name(hass) == "first"
+
+    await _run_ssl_reload_checks(hass, freezer, 1)
+
+    assert await _served_common_name(hass) == "third"

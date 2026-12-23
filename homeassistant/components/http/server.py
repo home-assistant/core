@@ -75,6 +75,9 @@ MAX_LINE_SIZE: Final = 24570
 # How often the certificate files are checked for a renewal
 SSL_RELOAD_INTERVAL: Final = dt.timedelta(hours=1)
 
+# The device, inode, size, change and modification time of each SSL file
+type _SSLFilesState = tuple[tuple[int, int, int, int, int], ...]
+
 _HAS_IPV6 = hasattr(socket, "AF_INET6")
 DEFAULT_BIND = ["0.0.0.0", "::"] if _HAS_IPV6 else ["0.0.0.0"]
 _WILDCARD_ADDRESSES: Final = frozenset({"0.0.0.0", "::"})
@@ -328,8 +331,8 @@ class HomeAssistantHTTP:
         # A certificate renewed on disk is loaded into a new context, which
         # new connections are switched to as they come in.
         self._reloaded_context: ssl.SSLContext | None = None
-        self._ssl_files_loaded: tuple[tuple[int, int, int], ...] | None = None
-        self._ssl_files_seen: tuple[tuple[int, int, int], ...] | None = None
+        self._ssl_files_loaded: _SSLFilesState | None = None
+        self._ssl_files_seen: _SSLFilesState | None = None
         self._ssl_reload_unsub: CALLBACK_TYPE | None = None
         self._server: asyncio.Server | None = None
         # Redirect the previous default port to the active one, bound to
@@ -578,10 +581,17 @@ class HomeAssistantHTTP:
 
         return context
 
-    def _ssl_files_state(self) -> tuple[tuple[int, int, int], ...]:
-        """Return what tells one version of the certificate files from another."""
-        stats = [os.stat(path) for path in (self.ssl_certificate, self.ssl_key) if path]
-        return tuple((stat.st_ino, stat.st_size, stat.st_mtime_ns) for stat in stats)
+    def _ssl_files_state(self) -> _SSLFilesState:
+        """Return what tells one version of the SSL files from another."""
+        # The change time moves on every write, and when the modification
+        # time is put back, so a renewal that keeps both size and modification
+        # time is still seen.
+        paths = (self.ssl_certificate, self.ssl_key, self.ssl_peer_certificate)
+        stats = [os.stat(path) for path in paths if path]
+        return tuple(
+            (stat.st_dev, stat.st_ino, stat.st_size, stat.st_ctime_ns, stat.st_mtime_ns)
+            for stat in stats
+        )
 
     def _load_ssl_context(self) -> ssl.SSLContext | None:
         """Create the SSL context and note which files it was made from."""
@@ -603,7 +613,32 @@ class HomeAssistantHTTP:
             # so a renewal that is still being written is not loaded half way.
             self._ssl_files_seen = state
             return None
+        assert self.ssl_certificate is not None
         context = self._create_ssl_context()
+        # The first certificate in the file is the one that is served
+        certificate = x509.load_pem_x509_certificate(
+            Path(self.ssl_certificate).read_bytes()
+        )
+        if (state_after := self._ssl_files_state()) != state:
+            # A renewal started while the files were being read, so what was
+            # read may be half of it. Load them once they are the same at the
+            # next check.
+            self._ssl_files_seen = state_after
+            return None
+        # Raised before the files count as loaded, so a certificate that is
+        # not valid yet is tried again at the next check without another
+        # change to them.
+        now = dt_util.utcnow()
+        if now < certificate.not_valid_before_utc:
+            raise HomeAssistantError(
+                f"SSL certificate from {self.ssl_certificate} is not valid until"
+                f" {certificate.not_valid_before_utc}"
+            )
+        if now > certificate.not_valid_after_utc:
+            raise HomeAssistantError(
+                f"SSL certificate from {self.ssl_certificate} expired on"
+                f" {certificate.not_valid_after_utc}"
+            )
         self._ssl_files_loaded = state
         return context
 
@@ -611,7 +646,7 @@ class HomeAssistantHTTP:
         """Pick up a renewed certificate without a restart."""
         try:
             context = await self.hass.async_add_executor_job(self._reload_ssl_context)
-        except (OSError, HomeAssistantError) as err:
+        except (OSError, ValueError, HomeAssistantError) as err:
             # Keep serving the certificate we have and try again at the next
             # check.
             _LOGGER.warning("Could not reload SSL certificate: %s", err)
