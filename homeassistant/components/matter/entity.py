@@ -204,7 +204,8 @@ class MatterEntity(Entity):
         )
 
         labeling_list = get_labeling_list(self._endpoint)
-        # A UserLabel is set by the user, so it wins over a vendor FixedLabel.
+        # Vendor UserLabel keys come before the generic "Label" key; any UserLabel
+        # wins over a vendor FixedLabel, as it is set by the user.
         return [
             value
             for label_names, label_list in (
