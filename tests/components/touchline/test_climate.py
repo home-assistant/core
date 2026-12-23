@@ -18,6 +18,7 @@ from homeassistant.components.climate import (
     ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
+    HVACAction,
     HVACMode,
 )
 from homeassistant.components.touchline.coordinator import UPDATE_INTERVAL
@@ -41,6 +42,38 @@ async def test_climate_entities(
 ) -> None:
     """Test the Touchline climate entities match the snapshot."""
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+
+@pytest.mark.parametrize(
+    ("temperature", "previous_heating", "hvac_action"),
+    [
+        pytest.param(21.5, None, HVACAction.HEATING, id="heating"),
+        pytest.param(22.5, None, HVACAction.IDLE, id="idle"),
+        pytest.param(22.0, True, HVACAction.HEATING, id="deadband-keeps-heating"),
+        pytest.param(22.0, False, HVACAction.IDLE, id="deadband-keeps-idle"),
+        pytest.param(22.0, None, None, id="deadband-unknown"),
+    ],
+)
+async def test_hvac_action(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_touchline_controller: MagicMock,
+    temperature: float,
+    previous_heating: bool | None,
+    hvac_action: HVACAction | None,
+) -> None:
+    """Test the HVAC action is the heating state the library reports."""
+    # The target temperature is 22.0 °C.
+    mock_touchline_controller.fetch_async.return_value = make_state(
+        replace(ROOM_STATUS, temperature=temperature, previous_heating=previous_heating)
+    )
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert state.attributes.get(ClimateEntityStateAttribute.HVAC_ACTION) == hvac_action
 
 
 @pytest.mark.usefixtures("init_integration")

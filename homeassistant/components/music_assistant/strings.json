@@ -307,6 +307,9 @@
       "clear_voice": {
         "name": "Clear voice"
       },
+      "dsp": {
+        "name": "DSP"
+      },
       "enhancer": {
         "name": "Enhancer"
       },
