@@ -10,7 +10,6 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
-from homeassistant.components.mikrotik import coordinator
 from homeassistant.components.mikrotik.const import (
     CONF_ARP_PING,
     CONF_DETECTION_TIME,
@@ -308,13 +307,11 @@ async def test_config_flow_default_trust_store_error(
 
 @pytest.mark.usefixtures("mock_setup_entry", "socket_enabled")
 async def test_config_flow_accepts_ip_certificate(
-    hass: HomeAssistant, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    hass: HomeAssistant, tmp_path: Path
 ) -> None:
     """Test IP-SAN acceptance through the config flow."""
     ca = create_certificate_authority(tmp_path, "ca")
     certificate_file = issue_ip_certificate(tmp_path, "router", ca, "127.0.0.1")
-    context = ssl.create_default_context(cafile=str(ca.trust_store))
-    monkeypatch.setattr(coordinator, "create_client_context", lambda: context)
 
     def connect(host: str, username: str, password: str, **kwargs: object) -> MagicMock:
         assert exchange(kwargs["ssl_wrapper"], address) == b"ok"

@@ -96,7 +96,7 @@ def mikrotik_config_entry_errors(
         yield
     except DefaultTrustStoreError as err:
         if during_setup:
-            raise ConfigEntryError(
+            raise ConfigEntryNotReady(
                 translation_domain=DOMAIN,
                 translation_key="default_trust_store_error",
             ) from err

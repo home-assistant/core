@@ -144,7 +144,7 @@ def _keep_configuration(
         ),
         pytest.param(
             {**MOCK_DATA, CONF_VERIFY_SSL: True},
-            ConfigEntryState.SETUP_ERROR,
+            ConfigEntryState.SETUP_RETRY,
             "default_trust_store_error",
             _missing_environment_ca,
             id="default_trust_store_error",
