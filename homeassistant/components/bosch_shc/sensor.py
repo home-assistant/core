@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, override
 
 from boschshcpy import (
@@ -9,6 +10,7 @@ from boschshcpy import (
     CommunicationQualityMixin,
     PowerMeterMixin,
     SHCBatteryDevice,
+    SHCClimateControl,
     SHCLightControl,
     SHCLightSwitchBSM,
     SHCMicromoduleShutterControl,
@@ -42,6 +44,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
+from homeassistant.util import dt as dt_util
 
 from . import BoschConfigEntry
 from .const import DOMAIN
@@ -57,7 +60,7 @@ class SHCSensorEntityDescription[_DeviceT: SHCDevice](SensorEntityDescription):
     Never share one instance across descriptions for different device types.
     """
 
-    value_fn: Callable[[_DeviceT], StateType]
+    value_fn: Callable[[_DeviceT], StateType | datetime]
     attributes_fn: Callable[[_DeviceT], dict[str, Any]] | None = None
 
 
@@ -213,6 +216,41 @@ _BATTERY_LEVEL_DESCRIPTION: SHCSensorEntityDescription[SHCBatteryDevice] = (
         ],
         value_fn=lambda device: _BATTERY_LEVEL_STATES.get(device.batterylevel),
     )
+)
+_NEXT_SETPOINT_DESCRIPTIONS: tuple[
+    SHCSensorEntityDescription[SHCClimateControl], ...
+] = (
+    SHCSensorEntityDescription(
+        key="next_setpoint_temperature",
+        translation_key="next_setpoint_temperature",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda device: device.next_setpoint_temperature,
+    ),
+    SHCSensorEntityDescription(
+        key="next_setpoint_change",
+        translation_key="next_setpoint_change",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda device: (
+            dt_util.parse_datetime(change)
+            if (change := device.next_setpoint_temperature_change) is not None
+            else None
+        ),
+    ),
+    SHCSensorEntityDescription(
+        key="next_operation_mode",
+        translation_key="next_operation_mode",
+        device_class=SensorDeviceClass.ENUM,
+        options=["automatic", "manual"],
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda device: (
+            mode.value.lower()
+            if (mode := device.next_operation_mode) is not None
+            else None
+        ),
+    ),
 )
 _TWINGUARD_TEMPERATURE_DESCRIPTION: SHCSensorEntityDescription[SHCTwinguard] = (
     SHCSensorEntityDescription(
@@ -444,6 +482,19 @@ async def async_setup_entry(
             description,
             shc_info.unique_id,
             config_entry.entry_id,
+            room_name=session.room(device.room_id).name,
+        )
+        for device in session.device_helper.climate_controls
+        for description in _NEXT_SETPOINT_DESCRIPTIONS
+    )
+
+    entities.extend(
+        SHCSensor(
+            hass,
+            device,
+            description,
+            shc_info.unique_id,
+            config_entry.entry_id,
         )
         for device in session.device_helper.twinguards
         for description in (
@@ -647,16 +698,21 @@ class SHCSensor[_DeviceT: SHCDevice](SHCEntity, SensorEntity):
         entity_description: SHCSensorEntityDescription[_DeviceT],
         parent_id: str,
         entry_id: str,
+        room_name: str | None = None,
     ) -> None:
         """Initialize sensor."""
         super().__init__(hass, device, parent_id, entry_id)
+        if room_name is not None:
+            if TYPE_CHECKING:
+                assert self._attr_device_info is not None
+            self._attr_device_info.name = room_name
         self._device: _DeviceT = device
         self.entity_description = entity_description
         self._attr_unique_id = f"{device.serial}_{entity_description.key}"
 
     @property
     @override
-    def native_value(self) -> StateType:
+    def native_value(self) -> StateType | datetime:
         """Return the state of the sensor."""
         return self.entity_description.value_fn(self._device)
 

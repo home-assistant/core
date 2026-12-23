@@ -461,9 +461,12 @@ class AsusWrtHttpBridge(AsusWrtBridge):
     async def async_get_connected_devices(self) -> dict[str, WrtDevice]:
         """Get list of connected devices."""
         data = await self._api.async_fetch_data(ARClientsSourceUniversal)
-        clients: dict[MacAddress, ARClient] = (data or {}).get(
+        clients: dict[MacAddress, ARClient] | None = (data or {}).get(
             ARClientsSourceUniversal
-        ) or {}
+        )
+        # None -> no data fetched in backend, empty dict -> no clients
+        if clients is None:
+            raise AsusRouterError("No client data received")
         return {
             format_mac(str(mac)): WrtDevice(
                 str(client.connection.ip),
