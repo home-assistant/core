@@ -29,7 +29,7 @@
       "already_configured": "[%key:common::config_flow::abort::already_configured_service%]"
     },
     "error": {
-      "invalid_address": "The broadcast address is not a valid IP address or hostname."
+      "invalid_address": "[%key:component::wake_on_lan::config::error::invalid_address%]"
     },
     "step": {
       "init": {
