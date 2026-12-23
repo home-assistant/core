@@ -53,7 +53,7 @@ class TessieVehicleData:
     vin: str
     stream_vehicle: TessieStreamVehicle | None = None
     streamed_fields: frozenset[str] = field(default_factory=frozenset)
-    rehydrate_listeners: list[Callable[[dict[str, Any], float], None]] = field(
+    rehydrate_listeners: list[Callable[[dict[str, Any], float], bool]] = field(
         default_factory=list
     )
 
@@ -64,7 +64,7 @@ class TessieVehicleData:
         )
 
     def add_rehydrate_listener(
-        self, listener: Callable[[dict[str, Any], float], None]
+        self, listener: Callable[[dict[str, Any], float], bool]
     ) -> CALLBACK_TYPE:
         """Register a callback invoked when /state refreshes after stream connect."""
         self.rehydrate_listeners.append(listener)

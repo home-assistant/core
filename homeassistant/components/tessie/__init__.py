@@ -320,18 +320,20 @@ def _register_vehicle_rehydration(
             retry_unsub()
             retry_unsub = None
 
-    def _notify(connected_at: float) -> None:
+    def _notify(connected_at: float) -> bool:
         data = vehicle.data_coordinator.data
-        for listener in list(vehicle.rehydrate_listeners):
+        results = [
             listener(data, connected_at)
+            for listener in list(vehicle.rehydrate_listeners)
+        ]
+        return all(results)
 
     async def _async_rehydrate(gen: int, connected_at: float) -> None:
         nonlocal retry_unsub
         await vehicle.data_coordinator.async_refresh()
         if gen != connection_gen:
             return
-        if vehicle.data_coordinator.last_update_success:
-            _notify(connected_at)
+        if vehicle.data_coordinator.last_update_success and _notify(connected_at):
             return
 
         @callback
@@ -339,9 +341,8 @@ def _register_vehicle_rehydration(
             if gen != connection_gen:
                 _clear_retry()
                 return
-            if vehicle.data_coordinator.last_update_success:
+            if vehicle.data_coordinator.last_update_success and _notify(connected_at):
                 _clear_retry()
-                _notify(connected_at)
 
         retry_unsub = vehicle.data_coordinator.async_add_listener(
             _on_coordinator_update

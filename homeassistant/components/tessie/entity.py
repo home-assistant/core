@@ -13,6 +13,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .coordinator import (
@@ -158,7 +159,8 @@ class TessieStreamEntity(Entity):
     _attr_should_poll = False
     _disconnect_unsub: CALLBACK_TYPE | None = None
     _last_update_at: float = 0.0
-    _last_update_ts_ms: float = 0.0
+    _last_stream_ts_ms: float = 0.0
+    _last_command_ts_ms: float = 0.0
 
     def __init__(
         self,
@@ -195,10 +197,21 @@ class TessieStreamEntity(Entity):
         self.async_on_remove(self._cancel_disconnect_timer)
         self._handle_connection(self.stream_vehicle.connected)
 
-    def _record_update(self) -> None:
-        """Record monotonic and wall-clock timestamps for a live update or command."""
+    def _frame_timestamp_ms(self) -> float | None:
+        """Return the vehicle event timestamp (epoch ms) from current frame metadata."""
+        metadata = self.stream_vehicle.last_metadata
+        if not metadata:
+            return None
+        created_at = metadata.get("createdAt")
+        if not isinstance(created_at, str):
+            return None
+        parsed = dt_util.parse_datetime(created_at)
+        return None if parsed is None else parsed.timestamp() * 1000
+
+    def _record_command_update(self) -> None:
+        """Record timestamps for an optimistic command completion."""
         self._last_update_at = time.monotonic()
-        self._last_update_ts_ms = time.time() * 1000
+        self._last_command_ts_ms = time.time() * 1000
 
     def _snapshot_timestamp_ms(self, data: dict[str, Any]) -> float | None:
         """Return the epoch-ms timestamp for this entity's section in a /state snapshot."""
@@ -214,11 +227,21 @@ class TessieStreamEntity(Entity):
         return max(timestamps) if timestamps else None
 
     def _listen_field(self, field_name: str, handler: Callable[[Any], None]) -> None:
-        """Subscribe to a telemetry field and record update timestamps."""
+        """Subscribe to a telemetry field and order updates by source timestamp."""
 
         @callback
         def _wrapped(value: Any) -> None:
-            self._record_update()
+            frame_ts = self._frame_timestamp_ms()
+            if (
+                frame_ts is not None
+                and self._last_stream_ts_ms > 0
+                and frame_ts < self._last_stream_ts_ms
+            ):
+                return
+            self._last_update_at = time.monotonic()
+            self._last_stream_ts_ms = (
+                frame_ts if frame_ts is not None else time.time() * 1000
+            )
             handler(value)
 
         self.async_on_remove(self.stream_vehicle.listen_field(field_name, _wrapped))
@@ -228,17 +251,19 @@ class TessieStreamEntity(Entity):
         """Hydrate entity state from a /state snapshot."""
 
     @callback
-    def _handle_rehydrate(self, data: dict[str, Any], connected_at: float) -> None:
-        """Rehydrate from /state unless a fresher stream or command update arrived."""
+    def _handle_rehydrate(self, data: dict[str, Any], connected_at: float) -> bool:
+        """Rehydrate from /state unless a fresher update arrived; return True when done."""
         if self._last_update_at >= connected_at:
-            return
-        if self._last_update_ts_ms > 0:
+            return True
+        last_ts = max(self._last_stream_ts_ms, self._last_command_ts_ms)
+        if last_ts > 0:
             snapshot_ts = self._snapshot_timestamp_ms(data)
-            if snapshot_ts is not None and snapshot_ts <= self._last_update_ts_ms:
-                return
+            if snapshot_ts is not None and snapshot_ts <= last_ts:
+                return False
         self._initial_data = data
         self._apply_snapshot(data)
         self.async_write_ha_state()
+        return True
 
     @callback
     def _cancel_disconnect_timer(self) -> None:
@@ -283,7 +308,7 @@ class TessieStreamEntity(Entity):
         """Run a legacy tessie_api command function or awaitable Vehicle command."""
         if isawaitable(command):
             await handle_command(command)
-            self._record_update()
+            self._record_command_update()
             return
 
         await handle_legacy_command(
@@ -295,7 +320,7 @@ class TessieStreamEntity(Entity):
             ),
             name=getattr(self, "name", self.entity_id),
         )
-        self._record_update()
+        self._record_command_update()
 
 
 class TessieEnergyEntity(TessieBaseEntity):

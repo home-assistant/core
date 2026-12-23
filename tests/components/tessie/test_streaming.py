@@ -305,10 +305,11 @@ async def test_streaming_rehydrates_on_connect_and_respects_fresher_stream(
 
 async def test_streaming_rehydrate_rejects_stale_cached_snapshot(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     mock_fleet_telemetry_config: AsyncMock,
     mock_get_state: AsyncMock,
 ) -> None:
-    """Test a cached /state snapshot older than a pre-disconnect live update is ignored."""
+    """Test stale cached /state is rejected and retried on the next fresh coordinator poll."""
     mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
 
     entry = await setup_platform(hass, [Platform.LOCK])
@@ -323,6 +324,7 @@ async def test_streaming_rehydrate_rejects_stale_cached_snapshot(
     assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
 
     # Reconnect receives a cached /state snapshot predating the live unlock
+    freezer.tick(timedelta(seconds=1))
     older_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
     older_state["vehicle_state"]["locked"] = True
     older_state["vehicle_state"]["timestamp"] = int(time.time() * 1000) - 5_000
@@ -332,11 +334,55 @@ async def test_streaming_rehydrate_rejects_stale_cached_snapshot(
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
 
-    # A genuinely newer /state snapshot does apply on a subsequent reconnect
-    vehicle.stream_vehicle._set_connected(False)
+    # Next coordinator poll delivers a fresher snapshot and completes rehydration
     newer_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
     newer_state["vehicle_state"]["locked"] = True
     newer_state["vehicle_state"]["timestamp"] = int(time.time() * 1000) + 5_000
+    mock_get_state.return_value = newer_state
+
+    freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+
+
+async def test_streaming_orders_frames_by_created_at_metadata(
+    hass: HomeAssistant,
+    mock_fleet_telemetry_config: AsyncMock,
+    mock_get_state: AsyncMock,
+) -> None:
+    """Test delayed/resent frames with older createdAt do not overwrite newer state."""
+    mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
+
+    entry = await setup_platform(hass, [Platform.LOCK])
+    vehicle = entry.runtime_data.vehicles[0]
+    assert vehicle.stream_vehicle is not None
+
+    # Newer frame unlocks the vehicle at T=10s
+    vehicle.stream_vehicle.handle_message(
+        {
+            "createdAt": "2026-12-23T01:00:10Z",
+            "data": [{"key": "Locked", "value": {"booleanValue": False}}],
+        }
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+
+    # Delayed/resent frame from T=05s must not overwrite the T=10s unlock
+    vehicle.stream_vehicle.handle_message(
+        {
+            "createdAt": "2026-12-23T01:00:05Z",
+            "isResend": True,
+            "data": [{"key": "Locked", "value": {"booleanValue": True}}],
+        }
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+
+    # A /state snapshot from T=15s (newer than T=10s) does rehydrate on connect
+    newer_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
+    newer_state["vehicle_state"]["locked"] = True
+    newer_state["vehicle_state"]["timestamp"] = 1798074015000  # 2026-12-23T01:00:15Z
     mock_get_state.return_value = newer_state
 
     vehicle.stream_vehicle._set_connected(True)
