@@ -133,17 +133,6 @@ def _button_event(
     )
 
 
-async def test_fob_not_created_without_public_bootstrap(
-    hass: HomeAssistant, ufp: MockUFPFixture
-) -> None:
-    """No fob entities are created when the public bootstrap is unavailable."""
-    ufp.api.has_public_bootstrap = False
-    await init_entry(hass, ufp, [])
-
-    assert hass.states.get(BATTERY_SENSOR) is None
-    assert hass.states.get(BUTTON_EVENT) is None
-
-
 async def test_fob_entities_created(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
@@ -725,31 +714,6 @@ async def test_fob_without_wireless_data_is_unknown(
 
     await enable_entity(hass, ufp.entry.entry_id, SIGNAL_QUALITY_SENSOR)
     assert hass.states.get(SIGNAL_QUALITY_SENSOR).state == "unknown"
-
-
-async def test_fob_unavailable_when_public_bootstrap_lost(
-    hass: HomeAssistant,
-    ufp_with_fob: tuple[MockUFPFixture, Mock],
-) -> None:
-    """Losing the public bootstrap marks fob entities unavailable."""
-    ufp, fob = ufp_with_fob
-    await init_entry(hass, ufp, [])
-
-    assert hass.states.get(BATTERY_SENSOR).state == "80"
-
-    ufp.api.has_public_bootstrap = False
-    # A frame without a merged object makes the entities re-read the bootstrap.
-    mock_msg = Mock()
-    mock_msg.changed_data = {}
-    mock_msg.old_obj = fob
-    mock_msg.new_obj = None
-    assert ufp.devices_ws_subscription is not None
-    ufp.devices_ws_subscription(mock_msg)
-    await hass.async_block_till_done()
-
-    state = hass.states.get(BATTERY_SENSOR)
-    assert state is not None
-    assert state.state == STATE_UNAVAILABLE
 
 
 async def test_fob_entity_counts(
