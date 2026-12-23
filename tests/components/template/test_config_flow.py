@@ -3022,6 +3022,15 @@ WATER_HEATER_REQUIRED = {
 CLIMATE_HVAC_MODE_INPUT = {
     "hvac_mode_options": {"hvac_modes": "{{ ['off', 'heat'] }}", "set_hvac_mode": []}
 }
+INVALID_ACTION = [{}]
+UNKNOWN_DEVICE_ACTION = [
+    {
+        "device_id": "unknown_device",
+        "domain": "light",
+        "entity_id": "light.one",
+        "type": "turn_off",
+    }
+]
 REQUIRED_OPTION_ERROR = (
     "Required option: '{0}' is missing for option '{1}'. "
     "Remove '{1}' from your config or add '{0}'."
@@ -3031,6 +3040,27 @@ REQUIRED_OPTION_ERROR = (
 @pytest.mark.parametrize(
     ("template_type", "state_template", "extra_user_input", "error"),
     [
+        pytest.param(
+            "cover",
+            "{{ 'open' }}",
+            {"open_cover": INVALID_ACTION, "close_cover": []},
+            {"open_cover": "Unable to determine action at '[0]'"},
+            id="cover_invalid_action",
+        ),
+        pytest.param(
+            "cover",
+            "{{ 'open' }}",
+            {"position_options": {"set_cover_position": INVALID_ACTION}},
+            {"set_cover_position": "Unable to determine action at '[0]'"},
+            id="cover_invalid_action_in_section",
+        ),
+        pytest.param(
+            "lock",
+            "{{ 'locked' }}",
+            {"lock": [], "unlock": UNKNOWN_DEVICE_ACTION},
+            {"unlock": "Unknown device 'unknown_device' at '[0]'"},
+            id="lock_unknown_device",
+        ),
         ("binary_sensor", "{{", {}, {"state": EARLY_END_ERROR}),
         ("sensor", "{{", {}, {"state": EARLY_END_ERROR}),
         (
@@ -4633,3 +4663,145 @@ async def test_preview_this_variable_options_flow(
 
     msg = await client.receive_json()
     assert msg["event"]["state"] == expected_state
+
+
+@pytest.mark.parametrize(
+    ("template_type", "invalid_input", "valid_input", "options"),
+    [
+        pytest.param(
+            "button",
+            {"press": INVALID_ACTION},
+            {"press": []},
+            {"press": []},
+            id="button",
+        ),
+        pytest.param(
+            "cover",
+            {"position_options": {"set_cover_position": INVALID_ACTION}},
+            {"position_options": {"set_cover_position": []}},
+            {"set_cover_position": []},
+            id="cover_action_in_section",
+        ),
+        pytest.param(
+            "lock",
+            {"lock": [], "unlock": UNKNOWN_DEVICE_ACTION},
+            {"lock": [], "unlock": []},
+            {"lock": [], "unlock": []},
+            id="lock_unknown_device",
+        ),
+    ],
+)
+async def test_config_flow_invalid_action(
+    hass: HomeAssistant,
+    template_type: str,
+    invalid_input: dict[str, Any],
+    valid_input: dict[str, Any],
+    options: dict[str, Any],
+) -> None:
+    """Test the config flow rejects an action the entity cannot set up."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": template_type}
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"name": "My template", **invalid_input}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "invalid_action"}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"name": "My template", **valid_input}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["options"] == {
+        "name": "My template",
+        "template_type": template_type,
+        **options,
+    }
+
+
+async def test_options_flow_invalid_action(hass: HomeAssistant) -> None:
+    """Test the options flow rejects an invalid action and stores a valid one as entered."""
+    options = {
+        "name": "My template",
+        "template_type": "switch",
+        "value_template": "{{ true }}",
+        "turn_on": [],
+        "turn_off": [],
+    }
+    config_entry = MockConfigEntry(
+        data={}, domain=DOMAIN, options=options, title="My template"
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "value_template": "{{ true }}",
+            "turn_on": INVALID_ACTION,
+            "turn_off": [],
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "invalid_action"}
+    assert config_entry.options == options
+
+    turn_on = [{"action": "light.turn_on", "target": {"entity_id": "light.one"}}]
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={"value_template": "{{ true }}", "turn_on": turn_on, "turn_off": []},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        **options,
+        "turn_on": [{"action": "light.turn_on", "target": {"entity_id": "light.one"}}],
+    }
+
+
+async def test_option_flow_preview_invalid_action(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test the option flow preview shows an invalid action on its field."""
+    client = await hass_ws_client(hass)
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "name": "My template",
+            "template_type": "switch",
+            "value_template": "{{ true }}",
+            "turn_on": [],
+            "turn_off": [],
+        },
+        title="My template",
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+
+    await client.send_json_auto_id(
+        {
+            "type": "template/start_preview",
+            "flow_id": result["flow_id"],
+            "flow_type": "options_flow",
+            "user_input": {
+                "value_template": "{{ true }}",
+                "turn_on": INVALID_ACTION,
+                "turn_off": [],
+            },
+        }
+    )
+    msg = await client.receive_json()
+    assert not msg["success"]
+    assert msg["error"] == {
+        "code": "invalid_user_input",
+        "message": {"turn_on": "Unable to determine action at '[0]'"},
+    }
