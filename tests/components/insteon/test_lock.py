@@ -1,7 +1,8 @@
 """Tests for the Insteon lock."""
 
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
+from pyinsteon.constants import ResponseStatus
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -14,6 +15,7 @@ from homeassistant.components.insteon import (
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockState
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from .const import MOCK_USER_INPUT_PLM
@@ -101,6 +103,16 @@ async def test_lock_unlock(
             LOCK_DOMAIN, "unlock", {"entity_id": lock.entity_id}, blocking=True
         )
         assert devices["55.55.55"].async_unlock.call_count == 1
+
+        devices["55.55.55"].async_lock = AsyncMock(
+            return_value=ResponseStatus.DEVICE_UNRESPONSIVE
+        )
+        with pytest.raises(HomeAssistantError) as err:
+            await hass.services.async_call(
+                LOCK_DOMAIN, "lock", {"entity_id": lock.entity_id}, blocking=True
+            )
+        assert err.value.translation_domain == DOMAIN
+        assert err.value.translation_key == "command_failed"
     finally:
         hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
         await hass.async_block_till_done()

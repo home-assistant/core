@@ -195,24 +195,32 @@ class InsteonClimateEntity(InsteonEntity, ClimateEntity):
         target_temp_high = kwargs.get(ClimateServiceArgument.TARGET_TEMP_HIGH)
         if target_temp is not None:
             if self._insteon_device.groups[SYSTEM_MODE].value == ThermostatMode.HEAT:
-                await self._insteon_device.async_set_heat_set_point(target_temp)
+                self._check_command_result(
+                    await self._insteon_device.async_set_heat_set_point(target_temp)
+                )
             elif self._insteon_device.groups[SYSTEM_MODE].value == ThermostatMode.COOL:
-                await self._insteon_device.async_set_cool_set_point(target_temp)
+                self._check_command_result(
+                    await self._insteon_device.async_set_cool_set_point(target_temp)
+                )
         else:
-            await self._insteon_device.async_set_heat_set_point(target_temp_low)
-            await self._insteon_device.async_set_cool_set_point(target_temp_high)
+            self._check_command_result(
+                await self._insteon_device.async_set_heat_set_point(target_temp_low)
+            )
+            self._check_command_result(
+                await self._insteon_device.async_set_cool_set_point(target_temp_high)
+            )
 
     @override
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         """Set new target fan mode."""
         mode = list(FAN_MODES)[list(FAN_MODES.values()).index(fan_mode)]
-        await self._insteon_device.async_set_mode(mode)
+        self._check_command_result(await self._insteon_device.async_set_mode(mode))
 
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new target hvac mode."""
         mode = list(HVAC_MODES)[list(HVAC_MODES.values()).index(hvac_mode)]
-        await self._insteon_device.async_set_mode(mode)
+        self._check_command_result(await self._insteon_device.async_set_mode(mode))
 
     @override
     async def async_set_humidity(self, humidity: int) -> None:
@@ -220,8 +228,12 @@ class InsteonClimateEntity(InsteonEntity, ClimateEntity):
         change = humidity - (self.target_humidity or 0)
         high = self._insteon_device.groups[HUMIDITY_HIGH].value + change
         low = self._insteon_device.groups[HUMIDITY_LOW].value + change
-        await self._insteon_device.async_set_humidity_low_set_point(low)
-        await self._insteon_device.async_set_humidity_high_set_point(high)
+        self._check_command_result(
+            await self._insteon_device.async_set_humidity_low_set_point(low)
+        )
+        self._check_command_result(
+            await self._insteon_device.async_set_humidity_high_set_point(high)
+        )
 
     @override
     async def async_added_to_hass(self) -> None:

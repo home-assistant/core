@@ -3,8 +3,9 @@
 from asyncio import Event
 from collections.abc import Generator
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
+from pyinsteon.constants import ResponseStatus
 from pyinsteon.managers import scene_manager, scene_state_manager
 from pyinsteon.managers.scene_state_manager import SceneStateManager
 import pytest
@@ -32,6 +33,7 @@ from homeassistant.const import (
     TargetKey,
 )
 from homeassistant.core import HomeAssistant, State
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .const import MOCK_USER_INPUT_PLM
@@ -290,3 +292,32 @@ async def test_scenes_added_and_removed(
     await hass.async_block_till_done()
     assert entity_registry.async_get(EVENING) is None
     assert hass.states.get(EVENING) is None
+
+
+async def test_switch_command_failure_raises_home_assistant_error(
+    hass: HomeAssistant, devices: MockDevices
+) -> None:
+    """Test failed Insteon switch commands raise HomeAssistantError."""
+    await _setup(hass)
+    io_linc = devices["44.44.44"]
+    io_linc.async_on = AsyncMock(return_value=ResponseStatus.SUCCESS)
+    io_linc.async_off = AsyncMock(return_value=ResponseStatus.DEVICE_UNRESPONSIVE)
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: "switch.device_44_44_44_44_44_44_relay"},
+        blocking=True,
+    )
+    io_linc.async_on.assert_awaited_once_with(group=1)
+
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            SwitchService.TURN_OFF,
+            {TargetKey.ENTITY_ID: "switch.device_44_44_44_44_44_44_relay"},
+            blocking=True,
+        )
+    assert err.value.translation_domain == DOMAIN
+    assert err.value.translation_key == "command_failed"
+    io_linc.async_off.assert_awaited_once_with(group=1)

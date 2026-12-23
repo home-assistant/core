@@ -77,12 +77,18 @@ class InsteonSwitchEntity(InsteonEntity, SwitchEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn switch on."""
-        await self._insteon_device.async_on(group=self._insteon_device_group.group)
+        result = await self._insteon_device.async_on(
+            group=self._insteon_device_group.group
+        )
+        self._check_command_result(result)
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn switch off."""
-        await self._insteon_device.async_off(group=self._insteon_device_group.group)
+        result = await self._insteon_device.async_off(
+            group=self._insteon_device_group.group
+        )
+        self._check_command_result(result)
 
 
 def _scene_unique_id(scene: InsteonScene) -> str:

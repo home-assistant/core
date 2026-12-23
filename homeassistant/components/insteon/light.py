@@ -81,13 +81,17 @@ class InsteonDimmerEntity(InsteonEntity, LightEntity):
         elif self._insteon_device_group.group == 1:
             brightness = self.get_device_property(ON_LEVEL)
         if brightness:
-            await self._insteon_device.async_on(
+            result = await self._insteon_device.async_on(
                 on_level=brightness, group=self._insteon_device_group.group
             )
         else:
-            await self._insteon_device.async_on(group=self._insteon_device_group.group)
+            result = await self._insteon_device.async_on(
+                group=self._insteon_device_group.group
+            )
+        self._check_command_result(result)
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn light off."""
-        await self._insteon_device.async_off(self._insteon_device_group.group)
+        result = await self._insteon_device.async_off(self._insteon_device_group.group)
+        self._check_command_result(result)
