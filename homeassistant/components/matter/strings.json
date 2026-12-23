@@ -1293,6 +1293,11 @@
         "name": "Visual alarm enabled"
       }
     },
+    "text": {
+      "user_label": {
+        "name": "Label"
+      }
+    },
     "update": {
       "release_notes_messages": {
         "non_main_net_update_source": "Update provided by {update_source}. Installing this update is at your own risk and you may run into unexpected problems such as the need to re-add and factory reset your device.",

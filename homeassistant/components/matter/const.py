@@ -156,3 +156,6 @@ CONCENTRATION_BECQUERELS_PER_CUBIC_METER: Final = "Bq/m³"
 
 # Seconds from Matter 2000 epoch to Unix epoch
 MATTER_2000_TO_UNIX_EPOCH_OFFSET: Final = 946684800
+
+# UserLabel entry that names the endpoint on any device, not only allowlisted ones.
+USER_LABEL_NAME = "label"

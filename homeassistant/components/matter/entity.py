@@ -24,7 +24,7 @@ from homeassistant.helpers.device_registry import ChildDeviceInfo, DeviceInfo
 from homeassistant.helpers.entity import Entity, EntityDescription
 from homeassistant.helpers.typing import Undefined
 
-from .const import DOMAIN, FEATUREMAP_ATTRIBUTE_ID, ID_TYPE_DEVICE_ID
+from .const import DOMAIN, FEATUREMAP_ATTRIBUTE_ID, ID_TYPE_DEVICE_ID, USER_LABEL_NAME
 from .helpers import (
     MatterConfigEntry,
     get_child_device_identifier,
@@ -44,9 +44,6 @@ if TYPE_CHECKING:
     from .models import MatterEntityInfo
 
 LOGGER = logging.getLogger(__name__)
-
-# UserLabel entry that names the endpoint on any device, not only allowlisted ones.
-USER_LABEL_NAME = "label"
 
 
 def catch_matter_error[_R, **P](
@@ -140,6 +137,7 @@ class MatterEntity(Entity):
             if not self._name_postfix:
                 self._attr_name = None
 
+        self._endpoint_name_postfix = self._name_postfix
         # Matter labels can be used to modify the entity name by appending the
         # text. Entities on a child device are named by the child.
         if self._child_device_endpoint is None and (
@@ -300,6 +298,20 @@ class MatterEntity(Entity):
                         attr_path_filter=parent_reachable_attr_path,
                     )
                 )
+        # The UserLabel can be changed by the user, so the name follows it.
+        if self._child_device_endpoint is None and self._endpoint.has_attribute(
+            None, clusters.UserLabel.Attributes.LabelList
+        ):
+            self.async_on_remove(
+                self.matter_client.subscribe_events(
+                    callback=self._on_user_label_update,
+                    event_filter=EventType.ATTRIBUTE_UPDATED,
+                    node_filter=self._endpoint.node.node_id,
+                    attr_path_filter=self.get_matter_attribute_path(
+                        clusters.UserLabel.Attributes.LabelList
+                    ),
+                )
+            )
         # subscribe to FeatureMap attribute (as that can dynamically change)
         self.async_on_remove(
             self.matter_client.subscribe_events(
@@ -375,6 +387,17 @@ class MatterEntity(Entity):
             self._write_state_debouncer.async_schedule_call()
         else:
             self.async_write_ha_state()
+
+    @callback
+    def _on_user_label_update(self, event: EventType, data: Any = None) -> None:
+        """Rename the entity when the UserLabel of its endpoint changes."""
+        name_postfix = self._get_name_modifier() or self._endpoint_name_postfix
+        if name_postfix == self._name_postfix:
+            return
+        self._name_postfix = name_postfix
+        # Invalidate the cached name; writing the state updates the registry.
+        self.__dict__.pop("name", None)
+        self.async_write_ha_state()
 
     @callback
     def _on_featuremap_update(self, event: EventType, data: int | None) -> None:
