@@ -43,7 +43,7 @@ class GreeIrConfigFlow(InfraredConsumerConfigFlow, domain=DOMAIN):
     @override
     @callback
     def _async_infrared_schema(self) -> probatio.Schema:
-        """Return the emitter/receiver/model/mode selection schema."""
+        """Return the emitter/receiver/mode selection schema."""
         return probatio.Schema(
             {
                 **self._async_infrared_entity_fields(),
@@ -73,7 +73,7 @@ class GreeIrConfigFlow(InfraredConsumerConfigFlow, domain=DOMAIN):
     @override
     @callback
     def _async_infrared_reconfigure_schema(self) -> probatio.Schema:
-        """Return the emitter/receiver/model/mode selection schema."""
+        """Return the emitter/receiver/mode selection schema."""
         return self._async_infrared_schema()
 
     @override

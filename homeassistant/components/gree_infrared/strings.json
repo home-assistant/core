@@ -43,52 +43,9 @@
     }
   },
   "entity": {
-    "select": {
-      "fahrenheit": {
-        "name": "Unit display scale",
-        "state": {
-          "celsius": "Celsius",
-          "fahrenheit": "Fahrenheit"
-        }
-      },
-      "fresh_air": {
-        "name": "Fresh air",
-        "state": {
-          "level_1": "Level 1",
-          "level_2": "Level 2",
-          "off": "Off"
-        }
-      },
-      "swing_h_position": {
-        "name": "Horizontal vane position",
-        "state": {
-          "auto": "Auto",
-          "left": "Left",
-          "max_left": "Maximum left",
-          "max_right": "Maximum right",
-          "middle": "Middle",
-          "off": "Off",
-          "right": "Right",
-          "wide_auto": "Wide sweep",
-          "wide_fixed": "Wide fixed"
-        }
-      },
-      "swing_v_position": {
-        "name": "Vertical vane position",
-        "state": {
-          "auto": "Auto"
-        }
-      }
-    },
     "switch": {
-      "health": {
-        "name": "Health ionizer"
-      },
       "light": {
         "name": "Panel light"
-      },
-      "sleep": {
-        "name": "Sleep"
       },
       "turbo": {
         "name": "Turbo"
@@ -96,14 +53,6 @@
       "xfan": {
         "name": "Xtra fan"
       }
-    }
-  },
-  "exceptions": {
-    "send_failed": {
-      "message": "Failed to send the infrared command."
-    },
-    "sleep_not_available": {
-      "message": "Sleep is not available in this HVAC mode."
     }
   },
   "selector": {

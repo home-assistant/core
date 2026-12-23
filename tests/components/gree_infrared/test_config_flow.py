@@ -107,9 +107,12 @@ async def test_reconfigure_flow_change_hvac_modes(
         HVACMode.COOL,
         HVACMode.DRY,
     ]
+    model_key = next(k for k in result["data_schema"].schema if k == CONF_MODEL)
+    assert model_key.default() == MODEL_GENERIC
 
     user_input = {
         CONF_INFRARED_EMITTER_ENTITY_ID: mock_infrared_emitter_entity_id,
+        CONF_MODEL: MODEL_GENERIC,
         CONF_HVAC_MODES: [HVACMode.FAN_ONLY],
     }
     result = await hass.config_entries.flow.async_configure(
@@ -119,7 +122,7 @@ async def test_reconfigure_flow_change_hvac_modes(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
-    assert init_integration.data == {**user_input, CONF_MODEL: MODEL_GENERIC}
+    assert init_integration.data == user_input
     assert init_integration.state is ConfigEntryState.LOADED
 
 
@@ -158,8 +161,8 @@ async def test_reconfigure_flow_requires_hvac_mode(
 
 
 @pytest.mark.usefixtures("mock_infrared_emitter_entity")
-async def test_user_flow_yap1f_model(hass: HomeAssistant) -> None:
-    """Test configuring YAP1F model in the user config flow."""
+async def test_user_flow_with_yap1f_model(hass: HomeAssistant) -> None:
+    """Test creating an entry with the YAP1F remote model."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
@@ -168,7 +171,7 @@ async def test_user_flow_yap1f_model(hass: HomeAssistant) -> None:
         user_input={
             CONF_INFRARED_EMITTER_ENTITY_ID: mock_infrared_emitter_entity_id,
             CONF_MODEL: MODEL_YAP1F,
-            CONF_HVAC_MODES: [HVACMode.COOL, HVACMode.HEAT],
+            CONF_HVAC_MODES: [HVACMode.COOL, HVACMode.DRY],
         },
     )
 
@@ -176,13 +179,17 @@ async def test_user_flow_yap1f_model(hass: HomeAssistant) -> None:
     assert result["data"][CONF_MODEL] == MODEL_YAP1F
 
 
-async def test_reconfigure_flow_switch_model(
-    hass: HomeAssistant,
-    init_integration: MockConfigEntry,
+async def test_reconfigure_flow_change_model_from_legacy_entry(
+    hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:
-    """Test reconfiguring between Generic and YAP1F profiles."""
+    """Test reconfiguring a legacy entry (no model) to YAP1F and back."""
+    assert CONF_MODEL not in init_integration.data
+    assert init_integration.runtime_data.model == MODEL_GENERIC
+
     result = await init_integration.start_reconfigure_flow(hass)
     assert get_schema_suggested_value(result["data_schema"].schema, CONF_MODEL) is None
+    model_key = next(k for k in result["data_schema"].schema if k == CONF_MODEL)
+    assert model_key.default() == MODEL_GENERIC
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
@@ -197,13 +204,13 @@ async def test_reconfigure_flow_switch_model(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert init_integration.data[CONF_MODEL] == MODEL_YAP1F
+    assert init_integration.runtime_data.model == MODEL_YAP1F
 
     result = await init_integration.start_reconfigure_flow(hass)
     assert (
         get_schema_suggested_value(result["data_schema"].schema, CONF_MODEL)
         == MODEL_YAP1F
     )
-
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
         user_input={
@@ -217,3 +224,4 @@ async def test_reconfigure_flow_switch_model(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert init_integration.data[CONF_MODEL] == MODEL_GENERIC
+    assert init_integration.runtime_data.model == MODEL_GENERIC

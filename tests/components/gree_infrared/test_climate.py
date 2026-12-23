@@ -191,9 +191,7 @@ async def test_failed_send_does_not_become_the_last_active_mode(
         patch.object(
             mock_infrared_emitter_entity,
             "async_send_command",
-            side_effect=HomeAssistantError(
-                translation_domain="gree_infrared", translation_key="send_failed"
-            ),
+            side_effect=HomeAssistantError,
         ),
         pytest.raises(HomeAssistantError),
     ):
@@ -1173,8 +1171,6 @@ async def test_supported_features_always_include_target_temperature(
     assert state.attributes["supported_features"] == (
         ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.FAN_MODE
-        | ClimateEntityFeature.SWING_MODE
-        | ClimateEntityFeature.SWING_HORIZONTAL_MODE
         | ClimateEntityFeature.TURN_ON
         | ClimateEntityFeature.TURN_OFF
     )
@@ -1344,13 +1340,6 @@ async def test_restore_data_saved(
     assert stored[_CLIMATE_ENTITY_ID] == {
         **_STORED_CLIMATE_DATA,
         "last_active_hvac_mode": HVACMode.DRY.value,
-        "sleep": False,
-        "anion": False,
-        "fresh_air": 0,
-        "is_fahrenheit": False,
-        "received_fahrenheit_temperature": None,
-        "swing_v_position": None,
-        "swing_h_position": 0,
     }
 
 
