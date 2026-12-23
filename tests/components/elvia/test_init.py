@@ -114,3 +114,45 @@ async def test_unload_entry(hass: HomeAssistant) -> None:
         await hass.async_block_till_done()
 
     assert mock_import.call_count == 1
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_setup_skips_years_before_contract(hass: HomeAssistant) -> None:
+    """Test setup skips older years that Elvia rejects as outside the contract."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="1234",
+        data={CONF_API_TOKEN: "token", CONF_METERING_POINT_ID: "1234"},
+    )
+    entry.add_to_hass(hass)
+
+    contract_error = ElviaError.AuthError(
+        "Query time range is outside of customer contract", 401, {}, ""
+    )
+    start = dt_util.utcnow().replace(minute=0, second=0, microsecond=0)
+    meter_values = {
+        "meteringpoints": [
+            {
+                "metervalue": {
+                    "timeSeries": [
+                        {
+                            "startTime": (start - timedelta(hours=2)).isoformat(),
+                            "value": 1.5,
+                            "verified": True,
+                        }
+                    ]
+                }
+            }
+        ]
+    }
+
+    with patch(
+        "elvia.meter_value.MeterValue.get_meter_values",
+        side_effect=[contract_error, contract_error, meter_values],
+    ) as mock_get:
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert mock_get.call_count == 3
+    assert not hass.config_entries.flow.async_progress()

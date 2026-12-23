@@ -82,7 +82,13 @@ class ElviaImporter:
                         until=until - timedelta(days=365 * (year - 1)),
                     )
                 except ElviaError.AuthError:
-                    raise
+                    # Elvia answers 401 for periods before the customer
+                    # contract started, so only the most recent year is a
+                    # real authentication failure
+                    if year == 1:
+                        raise
+                    LOGGER.debug("No access to data from %s years ago, skipping", year)
+                    continue
                 except ElviaError.ElviaException:
                     # This will raise if the contract have no data for the
                     # year, we can safely ignore this
