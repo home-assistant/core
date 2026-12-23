@@ -4,7 +4,11 @@ from base64 import b64decode
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, override
 
-from chip.clusters.Objects import CameraAvStreamManagement, WebRtcTransportProvider
+from chip.clusters.Objects import (
+    CameraAvStreamManagement,
+    Globals,
+    WebRtcTransportProvider,
+)
 from matter_server.client.exceptions import MatterClientException
 from matter_server.client.models import device_types
 from matter_server.common.errors import MatterError
@@ -12,6 +16,7 @@ from matter_server.common.models import (
     CameraIceServer,
     CameraResolutionTarget,
     CameraSessionEndedData,
+    CameraStartStreamResult,
     EventType,
     WebRTCIceCandidate,
 )
@@ -24,8 +29,8 @@ from homeassistant.components.camera import (
     CameraEntityFeature,
     WebRTCAnswer,
     WebRTCCandidate,
-    WebRTCError,
     WebRTCSendMessage,
+    WebRTCSessionEnded,
 )
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
@@ -66,6 +71,15 @@ class MatterCameraEntityDescription(CameraEntityDescription, MatterEntityDescrip
     """Describe Matter camera entities."""
 
 
+@dataclass(slots=True)
+class _Session:
+    """An open WebRTC session."""
+
+    send_message: WebRTCSendMessage
+    stream: CameraStartStreamResult | None = None
+    """What the Matter server started, or None while it is starting."""
+
+
 class MatterCamera(MatterEntity, Camera):
     """Representation of a Matter camera."""
 
@@ -82,7 +96,7 @@ class MatterCamera(MatterEntity, Camera):
         """Initialize the Matter camera."""
         # Keyed by the Home Assistant session id, which is also the session's
         # client key on the Matter server.
-        self._sessions: dict[str, WebRTCSendMessage] = {}
+        self._sessions: dict[str, _Session] = {}
 
         super().__init__(matter_client, endpoint, entity_info)
         Camera.__init__(self)
@@ -140,15 +154,12 @@ class MatterCamera(MatterEntity, Camera):
         self._attr_camera_entity_capabilities = CameraEntityCapabilities(
             two_way_audio=bool(feature_map & CameraFeature.kSpeaker)
             and two_way_talk
-            in (TwoWayTalkSupportType.kHalfDuplex, TwoWayTalkSupportType.kFullDuplex)
+            in (TwoWayTalkSupportType.kHalfDuplex, TwoWayTalkSupportType.kFullDuplex),
+            webrtc_reoffer=True,
         )
 
-    @override
-    async def async_handle_async_webrtc_offer(
-        self, offer_sdp: str, session_id: str, send_message: WebRTCSendMessage
-    ) -> None:
-        """Handle a WebRTC offer from the frontend."""
-        self._sessions[session_id] = send_message
+    def _get_ice_servers(self) -> list[CameraIceServer]:
+        """Return the ICE servers in the form the camera accepts."""
         config = self.async_get_webrtc_client_configuration()
         ice_servers: list[CameraIceServer] = []
         for server in config.configuration.ice_servers[:MAX_ICE_SERVERS]:
@@ -159,14 +170,21 @@ class MatterCamera(MatterEntity, Camera):
             if server.credential:
                 ice_server["credential"] = server.credential
             ice_servers.append(ice_server)
+        return ice_servers
 
+    @override
+    async def async_handle_async_webrtc_offer(
+        self, offer_sdp: str, session_id: str, send_message: WebRTCSendMessage
+    ) -> None:
+        """Handle a WebRTC offer from the frontend."""
+        self._sessions[session_id] = session = _Session(send_message)
         try:
             result = await self.matter_client.camera_start_stream(
                 node_id=self._endpoint.node.node_id,
                 endpoint_id=self._endpoint.endpoint_id,
                 stream_usage=STREAM_USAGE_LIVE_VIEW,
                 sdp=offer_sdp,
-                ice_servers=ice_servers or None,
+                ice_servers=self._get_ice_servers() or None,
                 client_session_key=session_id,
                 # The frontend only offers to send audio when the microphone is
                 # on, so the offer is forwarded unchanged instead of letting the
@@ -178,12 +196,44 @@ class MatterCamera(MatterEntity, Camera):
             if self._sessions.pop(session_id, None) is None:
                 return
             raise HomeAssistantError(str(err) or type(err).__name__) from err
+        session.stream = result
         LOGGER.debug(
             "WebRTC session %s started for %s (talkback: %s)",
             result.webrtc_session_id,
             self.entity_id,
             result.talkback,
         )
+
+    @override
+    async def async_handle_webrtc_reoffer(
+        self, session_id: str, offer_sdp: str
+    ) -> None:
+        """Handle a WebRTC re-offer for an existing session."""
+        if (session := self._sessions.get(session_id)) is None or (
+            stream := session.stream
+        ) is None:
+            raise HomeAssistantError(f"WebRTC session not started: {session_id}")
+        # The camera refuses a re-offer that names no stream.
+        payload: dict[str, Any] = {
+            "webRtcSessionId": stream.webrtc_session_id,
+            "sdp": offer_sdp,
+            "streamUsage": Globals.Enums.StreamUsageEnum.kLiveView.value,
+        }
+        if stream.video:
+            payload["videoStreams"] = [stream.video.stream_id]
+        if stream.audio:
+            payload["audioStreams"] = [stream.audio.stream_id]
+        if ice_servers := self._get_ice_servers():
+            payload["iceServers"] = ice_servers
+        try:
+            await self.matter_client.send_webrtc_provider_command(
+                node_id=self._endpoint.node.node_id,
+                endpoint_id=self._endpoint.endpoint_id,
+                command_name="ProvideOffer",
+                payload=payload,
+            )
+        except (MatterError, MatterClientException) as err:
+            raise HomeAssistantError(str(err) or type(err).__name__) from err
 
     @override
     async def async_on_webrtc_candidate(
@@ -214,16 +264,16 @@ class MatterCamera(MatterEntity, Camera):
     def _on_webrtc_callback(self, event: EventType, data: dict[str, Any]) -> None:
         """Relay the camera's signalling to the frontend."""
         if (key := data.get("client_session_key")) is None or (
-            send_message := self._sessions.get(key)
+            session := self._sessions.get(key)
         ) is None:
             return
 
         event_type = data["event_type"]
         if event_type == "answer":
-            send_message(WebRTCAnswer(data["data"]["sdp"]))
+            session.send_message(WebRTCAnswer(data["data"]["sdp"]))
         elif event_type == "ice_candidates":
             for candidate in data["data"]["ice_candidates"]:
-                send_message(
+                session.send_message(
                     WebRTCCandidate(
                         RTCIceCandidateInit(
                             candidate["candidate"],
@@ -238,13 +288,14 @@ class MatterCamera(MatterEntity, Camera):
         """Handle a session that ended without Home Assistant stopping it."""
         if (
             data.client_session_key is None
-            or (send_message := self._sessions.pop(data.client_session_key, None))
-            is None
+            or (session := self._sessions.pop(data.client_session_key, None)) is None
         ):
             return
         LOGGER.debug("WebRTC session %s ended: %s", data.webrtc_session_id, data.cause)
-        send_message(
-            WebRTCError("webrtc_session_ended", "The camera ended the WebRTC session")
+        session.send_message(
+            WebRTCSessionEnded(
+                "webrtc_session_ended", "The camera ended the WebRTC session"
+            )
         )
 
     @callback

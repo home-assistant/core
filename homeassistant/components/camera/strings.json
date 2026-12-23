@@ -55,6 +55,18 @@
     },
     "stream_not_supported": {
       "message": "Camera {entity_id} does not support streaming."
+    },
+    "webrtc_offer_pending": {
+      "message": "A previous WebRTC offer for this session is still waiting for its answer."
+    },
+    "webrtc_reoffer_refused": {
+      "message": "The WebRTC re-offer was refused."
+    },
+    "webrtc_reoffer_timeout": {
+      "message": "The WebRTC re-offer was not answered in time."
+    },
+    "webrtc_session_closed": {
+      "message": "The WebRTC session does not exist or was closed."
     }
   },
   "preview_features": {

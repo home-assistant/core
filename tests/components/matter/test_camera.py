@@ -3,6 +3,7 @@
 import asyncio
 from base64 import b64encode
 from collections.abc import Generator
+from dataclasses import replace
 from typing import Any
 from unittest.mock import MagicMock, call, patch
 
@@ -13,7 +14,9 @@ from matter_server.common.models import (
     CameraResolution,
     CameraSessionEndedData,
     CameraSnapshotResult,
+    CameraStartStreamAudioResult,
     CameraStartStreamResult,
+    CameraStartStreamVideoResult,
     EventType,
     WebRTCIceCandidate,
 )
@@ -62,6 +65,26 @@ CURRENT_SESSION = {
     "6": False,
     "254": 1,
 }
+VIDEO_RESULT = CameraStartStreamVideoResult(
+    stream_id=1,
+    codec="H264",
+    resolution={},
+    frame_rate={},
+    bit_rate={},
+    provenance="allocated",
+    degraded=False,
+    watermark_enabled=False,
+    osd_enabled=False,
+)
+AUDIO_RESULT = CameraStartStreamAudioResult(
+    stream_id=2,
+    codec="Opus",
+    channel_count=1,
+    sample_rate=48000,
+    bit_rate=64000,
+    bit_depth=16,
+    provenance="allocated",
+)
 START_STREAM_RESULT = CameraStartStreamResult(
     webrtc_session_id=MATTER_SESSION_ID,
     mode="provide_offer",
@@ -250,6 +273,7 @@ async def test_camera_capabilities(
     camera = get_camera_from_entity_id(hass, ENTITY_ID)
     assert camera.camera_capabilities.frontend_stream_types == {StreamType.WEB_RTC}
     assert camera.camera_capabilities.two_way_audio is two_way_audio
+    assert camera.camera_capabilities.webrtc_reoffer is True
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_camera"])
@@ -399,6 +423,180 @@ async def test_camera_webrtc(
         endpoint_id=1,
         client_session_key=session_id,
     )
+
+
+async def _answer(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    session_id: str,
+    sdp: str,
+) -> None:
+    """Send an answer from the camera."""
+    await trigger_subscription_callback(
+        hass,
+        matter_client,
+        event=EventType.WEBRTC_CALLBACK,
+        data=_webrtc_callback_data(matter_node, "answer", {"sdp": sdp}, session_id),
+    )
+
+
+async def _send_reoffer(client: MockHAClientWebSocket, session_id: str) -> None:
+    """Send a re-offer without waiting for its result."""
+    await client.send_json_auto_id(
+        {
+            "type": "camera/webrtc/reoffer",
+            "entity_id": ENTITY_ID,
+            "session_id": session_id,
+            "offer": "v=0\r\nreoffer",
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("video", "audio", "streams"),
+    [
+        pytest.param(
+            VIDEO_RESULT,
+            AUDIO_RESULT,
+            {"videoStreams": [1], "audioStreams": [2]},
+            id="video_and_audio",
+        ),
+        pytest.param(VIDEO_RESULT, None, {"videoStreams": [1]}, id="video"),
+        pytest.param(None, AUDIO_RESULT, {"audioStreams": [2]}, id="audio"),
+    ],
+)
+@pytest.mark.parametrize("node_fixture", ["mock_camera"])
+async def test_camera_webrtc_reoffer(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    hass_ws_client: WebSocketGenerator,
+    video: CameraStartStreamVideoResult | None,
+    audio: CameraStartStreamAudioResult | None,
+    streams: dict[str, list[int]],
+) -> None:
+    """Test a re-offer names the session's streams and returns the new answer."""
+    client = await hass_ws_client(hass)
+    matter_client.camera_start_stream.return_value = replace(
+        START_STREAM_RESULT, video=video, audio=audio
+    )
+    subscription_id, session_id = await _send_offer(client)
+    await _answer(hass, matter_client, matter_node, session_id, "v=0\r\nanswer")
+    response = await client.receive_json()
+    assert response["event"] == ANSWER_MESSAGE
+
+    async def provide_offer(**kwargs: Any) -> dict[str, Any]:
+        """Answer before the response, as the camera can."""
+        await _answer(hass, matter_client, matter_node, session_id, "new_answer")
+        return {"webRtcSessionId": MATTER_SESSION_ID}
+
+    matter_client.send_webrtc_provider_command.side_effect = provide_offer
+    await _send_reoffer(client, session_id)
+
+    # The answer is only the command's result, not also an event of the session.
+    response = await client.receive_json()
+    assert response["id"] != subscription_id
+    assert response["result"] == {"answer": "new_answer"}
+    matter_client.send_webrtc_provider_command.assert_called_once_with(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command_name="ProvideOffer",
+        payload={
+            "webRtcSessionId": MATTER_SESSION_ID,
+            "sdp": "v=0\r\nreoffer",
+            "streamUsage": 3,
+            **streams,
+            "iceServers": [
+                {
+                    "urls": [
+                        "stun:stun.home-assistant.io:3478",
+                        "stun:stun.home-assistant.io:80",
+                    ]
+                }
+            ],
+        },
+    )
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_camera"])
+async def test_camera_webrtc_reoffer_refused(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test the session continues after the camera refused a re-offer."""
+    client = await hass_ws_client(hass)
+    _, session_id = await _start_session(client, matter_client)
+    await _answer(hass, matter_client, matter_node, session_id, "v=0\r\nanswer")
+    await client.receive_json()
+
+    matter_client.send_webrtc_provider_command.side_effect = MatterError("refused")
+    await _send_reoffer(client, session_id)
+    response = await client.receive_json()
+    assert response["error"]["message"] == "refused"
+
+    # Neither the frontend's session nor the camera's is ended.
+    assert await _send_candidate(client, session_id) is True
+    matter_client.camera_stop_stream.assert_not_called()
+
+    # A refused re-offer does not block the next one.
+    await _send_reoffer(client, session_id)
+    response = await client.receive_json()
+    assert response["error"]["message"] == "refused"
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_camera"])
+async def test_camera_webrtc_reoffer_session_ended(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test a re-offer fails at once when the camera ends the session."""
+    client = await hass_ws_client(hass)
+    subscription_id, session_id = await _start_session(client, matter_client)
+    await _answer(hass, matter_client, matter_node, session_id, "v=0\r\nanswer")
+    await client.receive_json()
+
+    async def end_session(**kwargs: Any) -> None:
+        await trigger_subscription_callback(
+            hass,
+            matter_client,
+            event=EventType.CAMERA_SESSION_ENDED,
+            data=_session_ended_data(matter_node, session_id),
+        )
+
+    matter_client.send_webrtc_provider_command.side_effect = end_session
+    await _send_reoffer(client, session_id)
+
+    response = await client.receive_json()
+    assert response["id"] == subscription_id
+    assert response["event"] == ENDED_MESSAGE
+    response = await client.receive_json()
+    assert response["error"]["translation_key"] == "webrtc_session_closed"
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_camera"])
+async def test_camera_webrtc_reoffer_too_early(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test a re-offer is refused before the Matter server named the streams."""
+    client = await hass_ws_client(hass)
+    _block_offer(matter_client, START_STREAM_RESULT)
+    _, session_id = await _send_offer(client)
+    await _answer(hass, matter_client, matter_node, session_id, "v=0\r\nanswer")
+    await client.receive_json()
+
+    await _send_reoffer(client, session_id)
+
+    response = await client.receive_json()
+    assert response["error"]["message"] == f"WebRTC session not started: {session_id}"
+    matter_client.send_webrtc_provider_command.assert_not_called()
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_camera"])

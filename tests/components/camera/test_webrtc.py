@@ -1,16 +1,18 @@
 """Test camera WebRTC."""
 
+import asyncio
 from collections.abc import AsyncGenerator
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
-from pytest_homeassistant.typing import WebSocketGenerator
+from pytest_homeassistant.typing import MockHAClientWebSocket, WebSocketGenerator
 from webrtc_models import RTCIceCandidate, RTCIceCandidateInit, RTCIceServer
 
 from homeassistant.components.camera import (
     DOMAIN,
     Camera,
+    CameraEntityFeature,
     CameraWebRTCProvider,
     StreamType,
     WebRTCAnswer,
@@ -18,6 +20,7 @@ from homeassistant.components.camera import (
     WebRTCError,
     WebRTCMessage,
     WebRTCSendMessage,
+    WebRTCSessionEnded,
     async_register_webrtc_provider,
     get_camera_from_entity_id,
 )
@@ -25,6 +28,7 @@ from homeassistant.components.web_rtc import async_register_ice_servers
 from homeassistant.components.websocket_api import TYPE_RESULT
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.core_config import async_process_ha_core_config
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.setup import async_setup_component
 
 from .common import STREAM_SOURCE, WEBRTC_ANSWER, SomeTestProvider
@@ -761,3 +765,575 @@ async def test_camera_unregisters_from_webrtc_provider_on_removal(
         await camera.async_remove()
         mock_unregister.assert_called_once_with(camera)
         assert camera.webrtc_provider is None
+
+
+class ReofferProvider(SomeTestProvider):
+    """Provider supporting WebRTC re-offer."""
+
+    def __init__(self) -> None:
+        """Initialize the provider."""
+        super().__init__()
+        self.send_message: WebRTCSendMessage
+        self.reoffer_mock = AsyncMock()
+
+    @property
+    def supports_webrtc_reoffer(self) -> bool:
+        """Return if the provider can renegotiate an existing session."""
+        return True
+
+    async def async_handle_async_webrtc_offer(
+        self,
+        camera: Camera,
+        offer_sdp: str,
+        session_id: str,
+        send_message: WebRTCSendMessage,
+    ) -> None:
+        """Handle the WebRTC offer without answering it."""
+        self.send_message = send_message
+
+    async def async_handle_webrtc_reoffer(
+        self, session_id: str, offer_sdp: str
+    ) -> None:
+        """Handle a WebRTC re-offer."""
+        await self.reoffer_mock(session_id, offer_sdp)
+
+
+@pytest.fixture(name="reoffer_provider")
+async def reoffer_provider_fixture(
+    hass: HomeAssistant, mock_camera: None, mock_stream_source: Mock
+) -> ReofferProvider:
+    """Register a provider supporting re-offer."""
+    await async_setup_component(hass, DOMAIN, {})
+    provider = ReofferProvider()
+    async_register_webrtc_provider(hass, provider)
+    await hass.async_block_till_done()
+    return provider
+
+
+async def _open_session(client: MockHAClientWebSocket, entity_id: str) -> str:
+    """Open a session and return its id."""
+    await client.send_json_auto_id(
+        {
+            "type": "camera/webrtc/offer",
+            "entity_id": entity_id,
+            "offer": WEBRTC_OFFER,
+        }
+    )
+    assert (await client.receive_json())["success"]
+    return (await client.receive_json())["event"]["session_id"]
+
+
+async def _open_answered_session(
+    client: MockHAClientWebSocket, provider: ReofferProvider
+) -> str:
+    """Open a session whose offer the provider answers and return its id."""
+    session_id = await _open_session(client, "camera.demo_camera")
+    provider.send_message(WebRTCAnswer(WEBRTC_ANSWER))
+    response = await client.receive_json()
+    assert response["event"] == {"type": "answer", "answer": WEBRTC_ANSWER}
+    return session_id
+
+
+async def _send_reoffer(
+    client: MockHAClientWebSocket,
+    session_id: str = "session_id",
+    entity_id: str = "camera.demo_camera",
+) -> None:
+    """Send a re-offer without waiting for its result."""
+    await client.send_json_auto_id(
+        {
+            "type": "camera/webrtc/reoffer",
+            "entity_id": entity_id,
+            "session_id": session_id,
+            "offer": "reoffer",
+        }
+    )
+
+
+async def _async_send_reoffer(
+    hass_ws_client: WebSocketGenerator, hass: HomeAssistant, entity_id: str
+) -> dict[str, Any]:
+    client = await hass_ws_client(hass)
+    await _send_reoffer(client, entity_id=entity_id)
+    return await client.receive_json()
+
+
+async def test_ws_webrtc_reoffer(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    reoffer_provider: ReofferProvider,
+) -> None:
+    """Test the answer to a re-offer is only the result of its command."""
+    client = await hass_ws_client(hass)
+    session_id = await _open_answered_session(client, reoffer_provider)
+
+    async def answer(*_: str) -> None:
+        reoffer_provider.send_message(WebRTCCandidate(RTCIceCandidateInit("candidate")))
+        reoffer_provider.send_message(WebRTCAnswer("new_answer"))
+
+    reoffer_provider.reoffer_mock.side_effect = answer
+    await _send_reoffer(client, session_id)
+
+    # Candidates are still relayed to the session
+    response = await client.receive_json()
+    assert response["event"]["type"] == "candidate"
+    response = await client.receive_json()
+    assert response["type"] == TYPE_RESULT
+    assert response["result"] == {"answer": "new_answer"}
+    reoffer_provider.reoffer_mock.assert_awaited_once_with(session_id, "reoffer")
+
+    await _send_reoffer(client, session_id)
+    assert (await client.receive_json())["event"]["type"] == "candidate"
+    assert (await client.receive_json())["result"] == {"answer": "new_answer"}
+
+
+@pytest.mark.parametrize(
+    ("error", "code", "message", "logged"),
+    [
+        pytest.param(
+            HomeAssistantError("Refused by camera"),
+            "home_assistant_error",
+            "Refused by camera",
+            False,
+            id="refused",
+        ),
+        pytest.param(
+            ValueError("bug"),
+            "home_assistant_error",
+            "The WebRTC re-offer was refused",
+            True,
+            id="unexpected",
+        ),
+    ],
+)
+async def test_ws_webrtc_reoffer_raises(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    caplog: pytest.LogCaptureFixture,
+    reoffer_provider: ReofferProvider,
+    error: Exception,
+    code: str,
+    message: str,
+    logged: bool,
+) -> None:
+    """Test an error of the camera fails the re-offer, but not the session."""
+    client = await hass_ws_client(hass)
+    session_id = await _open_answered_session(client, reoffer_provider)
+    reoffer_provider.reoffer_mock.side_effect = error
+
+    # The first failure does not block the next re-offer
+    for _ in range(2):
+        await _send_reoffer(client, session_id)
+        response = await client.receive_json()
+        assert response["type"] == TYPE_RESULT
+        assert response["error"]["code"] == code
+        assert response["error"]["message"] == message
+    assert reoffer_provider.reoffer_mock.await_count == 2
+    assert ("Unexpected error handling WebRTC re-offer" in caplog.text) is logged
+
+
+async def test_ws_webrtc_reoffer_error_message(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    reoffer_provider: ReofferProvider,
+) -> None:
+    """Test an error sent as message fails the re-offer, but not the session."""
+    client = await hass_ws_client(hass)
+    session_id = await _open_answered_session(client, reoffer_provider)
+
+    async def refuse(*_: str) -> None:
+        reoffer_provider.send_message(WebRTCError("code", "refused"))
+
+    async def answer(*_: str) -> None:
+        reoffer_provider.send_message(WebRTCAnswer("new_answer"))
+
+    reoffer_provider.reoffer_mock.side_effect = refuse
+    await _send_reoffer(client, session_id)
+    response = await client.receive_json()
+    assert response["type"] == TYPE_RESULT
+    assert response["error"]["translation_key"] == "webrtc_reoffer_refused"
+
+    reoffer_provider.reoffer_mock.side_effect = answer
+    await _send_reoffer(client, session_id)
+    assert (await client.receive_json())["result"] == {"answer": "new_answer"}
+
+
+async def test_ws_webrtc_first_offer_refused(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    reoffer_provider: ReofferProvider,
+) -> None:
+    """Test a refused first offer ends the session."""
+    client = await hass_ws_client(hass)
+    session_id = await _open_session(client, "camera.demo_camera")
+
+    reoffer_provider.send_message(WebRTCError("code", "refused"))
+    response = await client.receive_json()
+    assert response["event"] == {"type": "error", "code": "code", "message": "refused"}
+
+    # Without a re-offer every message is relayed
+    reoffer_provider.send_message(WebRTCAnswer(WEBRTC_ANSWER))
+    response = await client.receive_json()
+    assert response["event"] == {"type": "answer", "answer": WEBRTC_ANSWER}
+
+    await _send_reoffer(client, session_id)
+    response = await client.receive_json()
+    assert response["error"]["translation_key"] == "webrtc_session_closed"
+    reoffer_provider.reoffer_mock.assert_not_awaited()
+
+
+async def test_ws_webrtc_offer_raises(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    reoffer_provider: ReofferProvider,
+) -> None:
+    """Test an error of the camera for the first offer ends the session."""
+    client = await hass_ws_client(hass)
+    with patch.object(
+        reoffer_provider,
+        "async_handle_async_webrtc_offer",
+        side_effect=HomeAssistantError("failed"),
+    ):
+        session_id = await _open_session(client, "camera.demo_camera")
+        response = await client.receive_json()
+    assert response["event"] == {
+        "type": "error",
+        "code": "webrtc_offer_failed",
+        "message": "failed",
+    }
+
+    await _send_reoffer(client, session_id)
+    response = await client.receive_json()
+    assert response["error"]["translation_key"] == "webrtc_session_closed"
+
+
+async def test_ws_webrtc_reoffer_session_ended(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    reoffer_provider: ReofferProvider,
+) -> None:
+    """Test the end of the session is relayed and fails a waiting re-offer."""
+    client = await hass_ws_client(hass)
+    session_id = await _open_answered_session(client, reoffer_provider)
+
+    async def end_session(*_: str) -> None:
+        reoffer_provider.send_message(WebRTCSessionEnded("ended", "Session ended"))
+
+    reoffer_provider.reoffer_mock.side_effect = end_session
+    await _send_reoffer(client, session_id)
+
+    response = await client.receive_json()
+    assert response["event"] == {
+        "type": "error",
+        "code": "ended",
+        "message": "Session ended",
+    }
+    response = await client.receive_json()
+    assert response["error"]["translation_key"] == "webrtc_session_closed"
+
+
+async def test_ws_webrtc_reoffer_unsubscribed(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    reoffer_provider: ReofferProvider,
+) -> None:
+    """Test closing the session fails a waiting re-offer and forgets the session."""
+    client = await hass_ws_client(hass)
+    session_id = await _open_answered_session(client, reoffer_provider)
+    await _send_reoffer(client, session_id)
+
+    await client.send_json_auto_id({"type": "unsubscribe_events", "subscription": 1})
+    responses = [await client.receive_json(), await client.receive_json()]
+    assert {response["id"]: response["success"] for response in responses} == {
+        2: False,
+        3: True,
+    }
+
+    await _send_reoffer(client, session_id)
+    response = await client.receive_json()
+    assert response["error"]["translation_key"] == "webrtc_session_closed"
+    reoffer_provider.reoffer_mock.assert_awaited_once()
+
+
+async def test_ws_webrtc_reoffer_pending(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    reoffer_provider: ReofferProvider,
+) -> None:
+    """Test a re-offer is refused while an earlier offer is unanswered."""
+    client = await hass_ws_client(hass)
+    session_id = await _open_session(client, "camera.demo_camera")
+
+    await _send_reoffer(client, session_id)
+    response = await client.receive_json()
+    assert response["error"]["translation_key"] == "webrtc_offer_pending"
+    reoffer_provider.reoffer_mock.assert_not_awaited()
+
+    # The answer still belongs to the first offer
+    reoffer_provider.send_message(WebRTCAnswer(WEBRTC_ANSWER))
+    response = await client.receive_json()
+    assert response["event"] == {"type": "answer", "answer": WEBRTC_ANSWER}
+
+    await _send_reoffer(client, session_id)
+    await _send_reoffer(client, session_id)
+    response = await client.receive_json()
+    assert response["id"] == 4
+    assert response["error"]["translation_key"] == "webrtc_offer_pending"
+
+    reoffer_provider.send_message(WebRTCAnswer("new_answer"))
+    response = await client.receive_json()
+    assert response["id"] == 3
+    assert response["result"] == {"answer": "new_answer"}
+
+
+async def test_ws_webrtc_reoffer_timeout(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    reoffer_provider: ReofferProvider,
+) -> None:
+    """Test a timed out re-offer blocks the next one until its late answer."""
+    client = await hass_ws_client(hass)
+    session_id = await _open_answered_session(client, reoffer_provider)
+
+    with patch("homeassistant.components.camera.webrtc._REOFFER_TIMEOUT", 0):
+        await _send_reoffer(client, session_id)
+        response = await client.receive_json()
+    assert response["error"]["translation_key"] == "webrtc_reoffer_timeout"
+
+    await _send_reoffer(client, session_id)
+    response = await client.receive_json()
+    assert response["error"]["translation_key"] == "webrtc_offer_pending"
+
+    # The late answer is neither relayed nor taken for the next re-offer
+    reoffer_provider.send_message(WebRTCAnswer("late_answer"))
+    await _send_reoffer(client, session_id)
+    # The pong shows that the re-offer is waiting
+    await client.send_json_auto_id({"type": "ping"})
+    assert (await client.receive_json())["type"] == "pong"
+    reoffer_provider.send_message(WebRTCAnswer("new_answer"))
+    assert (await client.receive_json())["result"] == {"answer": "new_answer"}
+
+
+async def test_ws_webrtc_reoffer_fails_after_timeout(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    reoffer_provider: ReofferProvider,
+) -> None:
+    """Test a camera call continues after the timeout and its error unblocks."""
+    client = await hass_ws_client(hass)
+    session_id = await _open_answered_session(client, reoffer_provider)
+    release = asyncio.Event()
+    failed = asyncio.Event()
+
+    async def fail_late(*_: str) -> None:
+        await release.wait()
+        failed.set()
+        raise HomeAssistantError("late")
+
+    reoffer_provider.reoffer_mock.side_effect = fail_late
+    with patch("homeassistant.components.camera.webrtc._REOFFER_TIMEOUT", 0):
+        await _send_reoffer(client, session_id)
+        response = await client.receive_json()
+    assert response["error"]["translation_key"] == "webrtc_reoffer_timeout"
+
+    release.set()
+    await failed.wait()
+    await _send_reoffer(client, session_id)
+    assert (await client.receive_json())["error"]["message"] == "late"
+
+
+async def test_ws_webrtc_reoffer_fails_after_answer(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    reoffer_provider: ReofferProvider,
+) -> None:
+    """Test an error after the answer does not fail a newer re-offer."""
+    client = await hass_ws_client(hass)
+    session_id = await _open_answered_session(client, reoffer_provider)
+    release = asyncio.Event()
+    failed = asyncio.Event()
+
+    async def answer_and_fail_late(*_: str) -> None:
+        reoffer_provider.send_message(WebRTCAnswer("first_answer"))
+        await release.wait()
+        failed.set()
+        raise HomeAssistantError("late")
+
+    reoffer_provider.reoffer_mock.side_effect = answer_and_fail_late
+    await _send_reoffer(client, session_id)
+    assert (await client.receive_json())["result"] == {"answer": "first_answer"}
+
+    started = asyncio.Event()
+
+    async def start(*_: str) -> None:
+        started.set()
+
+    reoffer_provider.reoffer_mock.side_effect = start
+    await _send_reoffer(client, session_id)
+    await started.wait()
+    release.set()
+    await failed.wait()
+    await hass.async_block_till_done()
+
+    reoffer_provider.send_message(WebRTCAnswer("second_answer"))
+    assert (await client.receive_json())["result"] == {"answer": "second_answer"}
+
+
+@pytest.mark.usefixtures("reoffer_provider")
+async def test_ws_webrtc_reoffer_unknown_session(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test a re-offer for an unknown session fails."""
+    response = await _async_send_reoffer(hass_ws_client, hass, "camera.demo_camera")
+
+    assert response["error"]["translation_key"] == "webrtc_session_closed"
+
+
+async def test_ws_webrtc_reoffer_other_camera(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    reoffer_provider: ReofferProvider,
+) -> None:
+    """Test a re-offer for the session of another camera fails."""
+    client = await hass_ws_client(hass)
+    session_id = await _open_answered_session(client, reoffer_provider)
+
+    other_entity_id = "camera.demo_camera_without_stream"
+    other_camera = get_camera_from_entity_id(hass, other_entity_id)
+    other_camera._attr_supported_features = CameraEntityFeature.STREAM
+    await other_camera.async_refresh_providers()
+
+    await _send_reoffer(client, session_id, other_entity_id)
+    response = await client.receive_json()
+    assert response["error"]["translation_key"] == "webrtc_session_closed"
+    reoffer_provider.reoffer_mock.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("mock_camera", "mock_stream_source", "register_test_provider")
+async def test_ws_webrtc_reoffer_provider_not_supported(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test re-offer fails when the provider does not support it."""
+    response = await _async_send_reoffer(hass_ws_client, hass, "camera.demo_camera")
+
+    assert not response["success"]
+    assert response["error"] == {
+        "code": "webrtc_reoffer_not_supported",
+        "message": "Camera does not support WebRTC re-offer",
+    }
+
+
+@pytest.mark.usefixtures("mock_camera")
+async def test_ws_webrtc_reoffer_no_webrtc_support(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test re-offer fails for a camera without WebRTC support."""
+    response = await _async_send_reoffer(hass_ws_client, hass, "camera.demo_camera")
+
+    assert not response["success"]
+    assert response["error"] == {
+        "code": "webrtc_reoffer_failed",
+        "message": (
+            "Camera does not support WebRTC,"
+            " frontend_stream_types={<StreamType.HLS: 'hls'>}"
+        ),
+    }
+
+
+@pytest.mark.usefixtures("mock_test_webrtc_cameras")
+async def test_ws_webrtc_reoffer_native(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test re-offer for a native WebRTC camera overriding the handler."""
+    client = await hass_ws_client(hass)
+    session_id = await _open_session(client, "camera.async_reoffer")
+    response = await client.receive_json()
+    assert response["event"] == {"type": "answer", "answer": WEBRTC_ANSWER}
+
+    await _send_reoffer(client, session_id, "camera.async_reoffer")
+
+    assert (await client.receive_json())["result"] == {"answer": "native_answer"}
+
+
+@pytest.mark.usefixtures("mock_test_webrtc_cameras")
+async def test_ws_webrtc_reoffer_native_not_declared(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test re-offer fails for a native WebRTC camera not declaring support."""
+    response = await _async_send_reoffer(hass_ws_client, hass, "camera.async")
+
+    assert not response["success"]
+    assert response["error"]["code"] == "webrtc_reoffer_not_supported"
+
+
+async def test_default_provider_reoffer() -> None:
+    """Test the default provider does not support re-offer."""
+    provider = SomeTestProvider()
+
+    assert not provider.supports_webrtc_reoffer
+    with pytest.raises(HomeAssistantError, match="re-offer is not supported"):
+        await provider.async_handle_webrtc_reoffer("session_id", WEBRTC_OFFER)
+
+
+@pytest.mark.usefixtures("mock_camera", "mock_stream_source")
+async def test_camera_reoffer_without_provider(hass: HomeAssistant) -> None:
+    """Test the camera rejects a re-offer without a provider."""
+    await async_setup_component(hass, DOMAIN, {})
+    cam = get_camera_from_entity_id(hass, "camera.demo_camera")
+
+    with pytest.raises(HomeAssistantError, match="does not support WebRTC re-offer"):
+        await cam.async_handle_webrtc_reoffer("session_id", WEBRTC_OFFER)
+
+
+@pytest.mark.parametrize(
+    ("provider_class", "expected"),
+    [
+        pytest.param(ReofferProvider, True, id="supported"),
+        pytest.param(SomeTestProvider, False, id="not_supported"),
+    ],
+)
+@pytest.mark.usefixtures("mock_camera", "mock_stream_source")
+async def test_capabilities_webrtc_reoffer_provider(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    provider_class: type[CameraWebRTCProvider],
+    expected: bool,
+) -> None:
+    """Test the webrtc_reoffer capability follows the provider."""
+    await async_setup_component(hass, DOMAIN, {})
+    async_register_webrtc_provider(hass, provider_class())
+    await hass.async_block_till_done()
+
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {"type": "camera/capabilities", "entity_id": "camera.demo_camera"}
+    )
+    msg = await client.receive_json()
+    assert msg["result"]["webrtc_reoffer"] is expected
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "expected"),
+    [
+        pytest.param("camera.async_reoffer", True, id="declared"),
+        pytest.param("camera.async", False, id="not_declared"),
+    ],
+)
+@pytest.mark.usefixtures("mock_test_webrtc_cameras")
+async def test_capabilities_webrtc_reoffer_native(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    entity_id: str,
+    expected: bool,
+) -> None:
+    """Test the webrtc_reoffer capability of a native WebRTC camera."""
+    # A native WebRTC camera must ignore the provider's support
+    async_register_webrtc_provider(hass, ReofferProvider())
+    await hass.async_block_till_done()
+
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {"type": "camera/capabilities", "entity_id": entity_id}
+    )
+    msg = await client.receive_json()
+    assert msg["result"]["webrtc_reoffer"] is expected

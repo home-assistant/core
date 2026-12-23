@@ -1073,6 +1073,7 @@ async def _test_capabilities(
         assert msg["result"] == {
             "frontend_stream_types": ANY,
             "two_way_audio": two_way_audio,
+            "webrtc_reoffer": False,
         }
         assert sorted(msg["result"]["frontend_stream_types"]) == sorted(expected_types)
 
