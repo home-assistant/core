@@ -23,6 +23,7 @@ from homeassistant.components.miele.const import CONF_DEVICE_SPECIFIC, DOMAIN
 from homeassistant.config_entries import SOURCE_USER, SOURCE_ZEROCONF
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import ImplementationUnavailableError
 from homeassistant.helpers import config_entry_oauth2_flow
 
 from .const import CLIENT_ID
@@ -190,6 +191,32 @@ async def test_flow_reauth_abort(
     )
 
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(ImplementationUnavailableError(), id="unavailable"),
+        pytest.param(None, id="missing"),
+    ],
+)
+@pytest.mark.usefixtures("current_request_with_host")
+async def test_reauth_without_saved_implementation(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    error: ImplementationUnavailableError | None,
+) -> None:
+    """Do not switch a Link entry to personal credentials during reauth."""
+    original = {**mock_config_entry.data, "auth_implementation": CLOUD_DOMAIN}
+    hass.config_entries.async_update_entry(mock_config_entry, data=original)
+    config_entry_oauth2_flow.async_add_implementation_provider(
+        hass, CLOUD_DOMAIN, AsyncMock(return_value=[], side_effect=error)
+    )
+    result = await mock_config_entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_provider_unavailable"
+    assert mock_config_entry.data == original
 
 
 @pytest.mark.parametrize(
@@ -361,26 +388,31 @@ async def test_zeroconf_flow(
 
 
 @pytest.mark.parametrize(
-    ("callback", "token", "reason"),
+    ("callback", "status", "token", "reason"),
     [
         pytest.param(
-            "error=access_denied", None, "user_rejected_authorize", id="denied"
+            "error=access_denied", 200, None, "user_rejected_authorize", id="denied"
         ),
-        pytest.param("code=abcd", None, "oauth_failed", id="token-service-unavailable"),
+        pytest.param(
+            "code=abcd", 503, None, "oauth_failed", id="token-service-unavailable"
+        ),
         pytest.param(
             "code=abcd",
+            200,
             {"expires_in": 3600, "refresh_token": "refresh"},
             "oauth_error",
             id="missing-access-token",
         ),
         pytest.param(
             "code=abcd",
+            200,
             {"expires_in": 3600, "access_token": "access"},
             "oauth_error",
             id="missing-refresh-token",
         ),
         pytest.param(
             "code=abcd",
+            200,
             {"expires_in": 3600, "access_token": "access", "refresh_token": ""},
             "oauth_error",
             id="empty-refresh-token",
@@ -394,13 +426,12 @@ async def test_reconfigure_failed(
     mock_config_entry: MockConfigEntry,
     aioclient_mock: AiohttpClientMocker,
     callback: str,
+    status: int,
     token: dict[str, str | int] | None,
     reason: str,
 ) -> None:
     """Keep the original grant if switching providers fails."""
-    aioclient_mock.post(
-        OAUTH2_TOKEN_NEW, status=503 if token is None else 200, json=token
-    )
+    aioclient_mock.post(OAUTH2_TOKEN_NEW, status=status, json=token)
     original = dict(mock_config_entry.data)
     result = await mock_config_entry.start_reconfigure_flow(hass)
     result = await hass.config_entries.flow.async_configure(

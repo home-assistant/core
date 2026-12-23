@@ -49,7 +49,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: MieleConfigEntry) -> Non
     """Set up Miele from a config entry."""
     implementation = await async_get_config_entry_implementation(hass, entry)
 
-    # Entries created before provider selection have legacy refresh tokens.
     if entry.data.get(CONF_DEVICE_SPECIFIC) and isinstance(
         implementation, AuthImplementation
     ):

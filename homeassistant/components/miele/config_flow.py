@@ -12,15 +12,20 @@ from homeassistant.config_entries import (
     SOURCE_RECONFIGURE,
     ConfigFlowResult,
 )
-from homeassistant.helpers import config_entry_oauth2_flow
+from homeassistant.exceptions import (
+    ImplementationUnavailableError,
+    UnknownImplementationError,
+)
+from homeassistant.helpers.config_entry_oauth2_flow import (
+    AbstractOAuth2FlowHandler,
+    async_get_config_entry_implementation,
+)
 
 from .api import DeviceSpecificAuth
 from .const import CONF_DEVICE_SPECIFIC, DOMAIN
 
 
-class OAuth2FlowHandler(
-    config_entry_oauth2_flow.AbstractOAuth2FlowHandler, domain=DOMAIN
-):
+class OAuth2FlowHandler(AbstractOAuth2FlowHandler, domain=DOMAIN):
     """Config flow to handle Miele OAuth2 authentication."""
 
     DOMAIN = DOMAIN
@@ -83,10 +88,15 @@ class OAuth2FlowHandler(
             )
 
         entry = self._get_reauth_entry()
+        try:
+            implementation = await async_get_config_entry_implementation(
+                self.hass, entry
+            )
+        except ImplementationUnavailableError, UnknownImplementationError:
+            return self.async_abort(reason="reauth_provider_unavailable")
+
         self._device_specific = entry.data.get(CONF_DEVICE_SPECIFIC, False)
-        return await self.async_step_pick_implementation(
-            {"implementation": entry.data["auth_implementation"]}
-        )
+        return await self._async_step_auth_with(implementation)
 
     async def async_step_reconfigure(
         self, user_input: Mapping[str, Any] | None = None
@@ -98,11 +108,8 @@ class OAuth2FlowHandler(
     async def async_oauth_create_entry(self, data: dict) -> ConfigFlowResult:
         """Create or update the config entry."""
         if isinstance(self.flow_impl, AuthImplementation):
-            token = data["token"]
-            if any(
-                not isinstance(value, str) or not value.strip()
-                for value in (token.get("access_token"), token.get("refresh_token"))
-            ):
+            refresh_token = data["token"].get("refresh_token")
+            if not isinstance(refresh_token, str) or not refresh_token.strip():
                 return self.async_abort(reason="oauth_error")
 
         if isinstance(self.flow_impl, DeviceSpecificAuth):

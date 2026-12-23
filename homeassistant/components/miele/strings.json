@@ -6,7 +6,8 @@
     "abort": {
       "account_mismatch": "The used account does not match the original account",
       "already_configured": "[%key:common::config_flow::abort::already_configured_account%]",
-      "missing_configuration": "[%key:common::config_flow::abort::oauth2_missing_configuration%]"
+      "missing_configuration": "[%key:common::config_flow::abort::oauth2_missing_configuration%]",
+      "reauth_provider_unavailable": "The saved Miele sign-in method is unavailable. Try again later or select Reconfigure to choose another sign-in method."
     },
     "create_entry": {
       "default": "[%key:common::config_flow::create_entry::authenticated%]"
