@@ -182,6 +182,9 @@
       "power_production": {
         "name": "Power production"
       },
+      "production_electricity_price": {
+        "name": "Production electricity price"
+      },
       "range_remaining": {
         "name": "Estimated remaining driving range"
       },
@@ -199,6 +202,9 @@
       },
       "storage_target_state_of_charge": {
         "name": "Target state of charge"
+      },
+      "subsidized_electricity_price": {
+        "name": "Subsidized electricity price"
       },
       "temp_comfort": {
         "name": "Comfort temperature"
@@ -221,6 +227,9 @@
     }
   },
   "exceptions": {
+    "data_api_reauth_required": {
+      "message": "Reconnect Tibber so Home Assistant can enable the new Tibber Data API features."
+    },
     "get_prices_communication_failed": {
       "message": "Could not fetch energy prices from Tibber ({detail})"
     },
@@ -235,9 +244,6 @@
     },
     "no_config_entry": {
       "message": "No Tibber integration configured"
-    },
-    "send_message_timeout": {
-      "message": "Timeout sending message with Tibber"
     }
   },
   "services": {
