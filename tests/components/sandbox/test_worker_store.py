@@ -14,7 +14,8 @@ from homeassistant.core import HomeAssistant
 
 from .conftest import WORKER_DOMAIN, StartWorker
 
-KEY = "worker_test.data"
+# The slash puts the file in a subfolder, as KNX does.
+KEY = "worker_test/data.json"
 
 FILES = {
     "__init__.py": """
@@ -26,7 +27,7 @@ FILES = {
                 return {**data, "migrated": True}
 
         def data_store(hass):
-            return MigratingStore(hass, 2, "worker_test.data")
+            return MigratingStore(hass, 2, "worker_test/data.json")
 
         async def async_setup_entry(hass, entry):
             data = await data_store(hass).async_load() or {"count": 0}
@@ -53,7 +54,7 @@ FILES = {
 def original(hass: HomeAssistant) -> Path:
     """Return the path where the integration stored its data on the host."""
     path = Path(hass.config.path(".storage", KEY))
-    path.parent.mkdir(exist_ok=True)
+    path.parent.mkdir(parents=True)
     return path
 
 

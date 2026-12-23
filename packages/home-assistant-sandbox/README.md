@@ -138,7 +138,6 @@ The generator uses a temporary environment with pinned compiler dependencies. Do
 - Integrations that use OAuth, webhooks, or their own HTTP or WebSocket endpoints stay on the host, because outside requests cannot reach a worker.
 - Integrations that provide device automations, triggers, or conditions stay on the host.
 - Files that an integration writes to its configuration folder without `Store` are lost when its worker restarts.
-- A `Store` key that contains a slash does not work in a worker. Loading one fails.
 - State or registry access across groups is incomplete. Integrations that depend on other integrations need individual verification.
 - Streaming, voice, camera, and subscription APIs need additional protocol support. A typed proxy entity does not establish full platform compatibility.
 - Repair issues from a worker have no Fix button. An issue whose text is part of its fix flow shows only its title.

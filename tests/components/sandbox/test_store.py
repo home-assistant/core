@@ -12,6 +12,7 @@ from homeassistant.components.sandbox.channel import Channel, ChannelRemoteError
 from homeassistant.components.sandbox.messages import decode_json_dict, encode_json
 from homeassistant.components.sandbox.store import (
     STORE_MAX_KEY_LENGTH,
+    STORE_MAX_KEYS,
     STORE_MAX_VALUE_BYTES,
 )
 from homeassistant.core import HomeAssistant
@@ -143,7 +144,11 @@ async def test_store_remove_missing_key_is_noop(hass: HomeAssistant) -> None:
     "bad_key",
     [
         "../escape",
-        "foo/bar",
+        "foo/../../escape",
+        "foo/..",
+        "/etc/passwd",
+        "foo//bar",
+        "./auth",
         "foo\\bar",
         "..",
         ".",
@@ -276,14 +281,16 @@ async def test_store_survives_bridge_restart(hass: HomeAssistant) -> None:
         "application_credentials",
         "core.config_entries",
         "http.auth",
+        "http/nested.json",
         "person",
+        "sandbox/custom/other_group",
     ],
 )
 async def test_store_leaves_host_files_alone(hass: HomeAssistant, key: str) -> None:
     """A worker neither reads nor deletes files of Core and main-only integrations."""
     _bridge, main_channel, sandbox_channel = await _wire(hass)
     original = Path(hass.config.path(STORAGE_DIR, key))
-    original.parent.mkdir(exist_ok=True)
+    original.parent.mkdir(parents=True, exist_ok=True)
     original.write_text('{"version": 1, "data": {"owner": "host"}}', "utf-8")
     try:
         loaded = await sandbox_channel.call("sandbox/store_load", pb.StoreLoad(key=key))
@@ -294,3 +301,21 @@ async def test_store_leaves_host_files_alone(hass: HomeAssistant, key: str) -> N
 
     assert not loaded.HasField("data")
     assert original.exists()
+
+
+async def test_store_quota_counts_subfolders(hass: HomeAssistant) -> None:
+    """Keys with a slash count towards the limits of the group."""
+    _bridge, main_channel, sandbox_channel = await _wire(hass)
+    folder = _store_path(hass, "built-in", "nested")
+    folder.mkdir(parents=True)
+    for index in range(STORE_MAX_KEYS):
+        (folder / str(index)).touch()
+    try:
+        with pytest.raises(ChannelRemoteError, match="too many keys"):
+            await sandbox_channel.call(
+                "sandbox/store_save",
+                pb.StoreSave(key="other/key", data=encode_json({"data": {}})),
+            )
+    finally:
+        await main_channel.close()
+        await sandbox_channel.close()

@@ -17,7 +17,7 @@ from .classifier import classify
 
 _LOGGER = logging.getLogger(__name__)
 
-_STORE_KEY_FORBIDDEN = ("/", "\\", "\x00")
+_STORE_KEY_FORBIDDEN = ("\\", "\x00")
 
 # Files of Core itself, which no integration manifest describes.
 _CORE_KEY_PREFIXES = frozenset({"auth", "auth_module", "auth_provider", "core"})
@@ -39,7 +39,8 @@ def validate_key(key: str) -> str:
         )
     if any(ch in key for ch in _STORE_KEY_FORBIDDEN):
         raise HomeAssistantError(f"store request: invalid key {key!r}")
-    if key in {".", ".."} or key.startswith(".."):
+    # A slash puts the file in a subfolder, which must stay inside the group's folder.
+    if any(part in {"", "."} or part.startswith("..") for part in key.split("/")):
         raise HomeAssistantError(f"store request: invalid key {key!r}")
     return key
 
@@ -54,7 +55,7 @@ class SandboxStoreServer:
         self._dir = Path(hass.config.path(STORAGE_DIR, "sandbox", group))
 
     def _path_for(self, key: str) -> Path:
-        # ``validate_key`` has already rejected slashes / ``..`` / NUL.
+        # ``validate_key`` has already rejected ``..`` / absolute paths / NUL.
         return self._dir / key
 
     async def async_load(self, key: str) -> dict[str, Any] | None:
@@ -85,7 +86,7 @@ class SandboxStoreServer:
 
     async def _async_is_host_key(self, key: str) -> bool:
         """Return if the key belongs to Core or an integration that stays on main."""
-        prefix = key.partition(".")[0]
+        prefix = key.partition("/")[0].partition(".")[0]
         if prefix in _CORE_KEY_PREFIXES:
             return True
         integration = (await async_get_integrations(self.hass, [prefix]))[prefix]
@@ -127,12 +128,11 @@ class SandboxStoreServer:
         """Reject a write that would exceed the per-group disk quota."""
         total = value_bytes
         keys = 1
-        with os.scandir(path.parent) as entries:
-            for entry in entries:
-                if not entry.is_file() or entry.name == path.name:
-                    continue
-                keys += 1
-                total += entry.stat().st_size
+        for file in self._dir.rglob("*"):
+            if file == path or not file.is_file():
+                continue
+            keys += 1
+            total += file.stat().st_size
         if keys > STORE_MAX_KEYS:
             raise HomeAssistantError(
                 f"store: too many keys ({keys} > {STORE_MAX_KEYS}) for "
