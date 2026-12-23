@@ -28,6 +28,7 @@ from homeassistant.setup import async_setup_component
 from .common import (
     EVE_ENERGY_LIGHT_PART_ATTRIBUTES,
     MOCK_COMPOSED_BRIDGE_MEASURED_OUTLETS,
+    MOCK_COMPOSED_BRIDGE_OUTLETS,
     MOCK_COMPOSED_BRIDGE_PHASE_SENSORS,
     TAPO_STRIP_NUMBER_TAG_ATTRIBUTES,
     create_node_from_fixture,
@@ -1111,27 +1112,30 @@ async def test_device_automation_follows_entity_to_child_device(
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test a device automation set up on the node device keeps working.
+    """Test a device automation set up on the bridged device keeps working.
 
-    The entity it uses moves to a child device, but device triggers and
+    The outlet switch moves to a child device, but device triggers and
     actions run on the entity's registry ID.
     """
-    node = create_node_from_fixture("eve_energy_20ecn4101")
+    node = create_node_from_fixture(
+        "mock_composed_bridge", MOCK_COMPOSED_BRIDGE_OUTLETS
+    )
     config_entry = MockConfigEntry(
         domain=DOMAIN, data={"url": "http://mock-matter-server-url"}
     )
     config_entry.add_to_hass(hass)
-    parent = device_registry.async_get_or_create(
+    bridged_device = device_registry.async_get_or_create(
         config_entry_id=config_entry.entry_id,
-        identifiers={identifier_for(matter_client, node, 0)},
+        identifiers={identifier_for(matter_client, node, 2)},
     )
     switch_entry = entity_registry.async_get_or_create(
         "switch",
         DOMAIN,
-        "00000000000004D2-00000000000000C7-MatterNodeDevice-1-MatterPlug-6-0",
+        f"{get_device_id(matter_client.server_info, node.endpoints[3])}"
+        "-3-MatterPlug-6-0",
         config_entry=config_entry,
-        device_id=parent.id,
-        suggested_object_id="eve_energy_20ecn4101_switch_1",
+        device_id=bridged_device.id,
+        suggested_object_id="kitchen_plug_switch_1",
     )
     matter_client.get_nodes.return_value = [node]
     matter_client.get_node.return_value = node
@@ -1139,7 +1143,9 @@ async def test_device_automation_follows_entity_to_child_device(
     await hass.async_block_till_done()
     switch_entry = entity_registry.async_get(switch_entry.entity_id)
     assert switch_entry is not None
-    assert switch_entry.device_id != parent.id
+    outlet_child = device_registry.async_get(switch_entry.device_id)
+    assert outlet_child is not None
+    assert outlet_child.parent_device_id == bridged_device.id
 
     calls: list[ServiceCall] = async_mock_service(hass, "test", "automation")
     assert await async_setup_component(
@@ -1150,7 +1156,7 @@ async def test_device_automation_follows_entity_to_child_device(
                 "triggers": {
                     "platform": "device",
                     "domain": "switch",
-                    "device_id": parent.id,
+                    "device_id": bridged_device.id,
                     "entity_id": switch_entry.id,
                     "type": "turned_on",
                 },
@@ -1158,7 +1164,7 @@ async def test_device_automation_follows_entity_to_child_device(
                     {"action": "test.automation"},
                     {
                         "domain": "switch",
-                        "device_id": parent.id,
+                        "device_id": bridged_device.id,
                         "entity_id": switch_entry.id,
                         "type": "turn_off",
                     },
@@ -1169,13 +1175,13 @@ async def test_device_automation_follows_entity_to_child_device(
     await hass.async_block_till_done()
 
     await set_node_attribute_and_notify(
-        hass, matter_client, node, endpoint=1, cluster_id=6, attribute_id=0, value=True
+        hass, matter_client, node, endpoint=3, cluster_id=6, attribute_id=0, value=True
     )
     await hass.async_block_till_done()
 
     assert len(calls) == 1
     assert matter_client.send_device_command.call_count == 1
-    assert matter_client.send_device_command.call_args.kwargs["endpoint_id"] == 1
+    assert matter_client.send_device_command.call_args.kwargs["endpoint_id"] == 3
 
 
 TAPO_STRIP_SWITCH_1 = "switch.smart_wi_fi_power_strip_channel_1"
