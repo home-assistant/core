@@ -1,12 +1,18 @@
 """Support for Tibber sensors."""
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import timedelta
 import logging
 from typing import Any, override
 
-import aiohttp
-from tibber import FatalHttpExceptionError, RetryableHttpExceptionError, TibberHome
+from tibber import (
+    InsufficientScopeError,
+    InvalidLoginError,
+    LiveMeasurement,
+    RealTimeConsumptionDisabledError,
+    TibberHome,
+)
 from tibber.data_api import TibberDevice
 
 from homeassistant.components.sensor import (
@@ -16,6 +22,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import (
+    CONF_TOKEN,
     EVENT_HOMEASSISTANT_STOP,
     PERCENTAGE,
     SIGNAL_STRENGTH_DECIBELS,
@@ -28,7 +35,6 @@ from homeassistant.const import (
     UnitOfTemperature,
 )
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
-from homeassistant.exceptions import PlatformNotReady
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -39,10 +45,11 @@ from homeassistant.helpers.update_coordinator import (
 )
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, MANUFACTURER, TibberConfigEntry
+from .const import DATA_API_METERS_SCOPE, DOMAIN, MANUFACTURER, TibberConfigEntry
 from .coordinator import (
     TibberDataAPICoordinator,
     TibberDataCoordinator,
+    TibberHomeData,
     TibberPriceCoordinator,
 )
 
@@ -51,6 +58,39 @@ _LOGGER = logging.getLogger(__name__)
 ICON = "mdi:currency-usd"
 SCAN_INTERVAL = timedelta(minutes=1)
 PARALLEL_UPDATES = 0
+
+
+@dataclass(frozen=True, kw_only=True)
+class TibberPriceSensorEntityDescription(SensorEntityDescription):
+    """Describes a Tibber price sensor."""
+
+    exists_fn: Callable[[TibberHome], bool]
+    value_fn: Callable[[TibberHomeData], float | None]
+
+
+PRICE_SENSORS: tuple[TibberPriceSensorEntityDescription, ...] = (
+    TibberPriceSensorEntityDescription(
+        key="subsidized_price",
+        translation_key="subsidized_electricity_price",
+        state_class=SensorStateClass.MEASUREMENT,
+        exists_fn=lambda home: any(
+            interval.consumption is not None
+            and interval.consumption.subsidized_price is not None
+            for interval in home.prices
+        ),
+        value_fn=lambda data: data["current_subsidized_price"],
+    ),
+    TibberPriceSensorEntityDescription(
+        key="production_price",
+        translation_key="production_electricity_price",
+        state_class=SensorStateClass.MEASUREMENT,
+        exists_fn=lambda home: any(
+            interval.production is not None and interval.production.price is not None
+            for interval in home.prices
+        ),
+        value_fn=lambda data: data["current_production_price"],
+    ),
+)
 
 RT_SENSORS_UNIQUE_ID_MIGRATION = {
     "accumulated_consumption_last_hour": "accumulated consumption current hour",
@@ -610,29 +650,24 @@ async def _async_setup_graphql_sensors(
     coordinator = entry.runtime_data.data_coordinator
     price_coordinator = entry.runtime_data.price_coordinator
     entities: list[TibberSensor] = []
-    for home in tibber_connection.get_homes(only_active=False):
-        try:
-            await home.update_info()
-        except TimeoutError as err:
-            _LOGGER.error("Timeout connecting to Tibber home: %s ", err)
-            raise PlatformNotReady from err
-        except (
-            RetryableHttpExceptionError,
-            FatalHttpExceptionError,
-            aiohttp.ClientError,
-        ) as err:
-            _LOGGER.error("Error connecting to Tibber home: %s ", err)
-            raise PlatformNotReady from err
+    scope = entry.data[CONF_TOKEN].get("scope")
+    stream_live_data = scope is None or DATA_API_METERS_SCOPE in scope.split()
 
+    for home in tibber_connection.get_homes(only_active=False):
         if price_coordinator is not None and home.has_active_subscription:
             entities.append(TibberSensorElPrice(price_coordinator, home))
+            entities.extend(
+                TibberSensorPrice(price_coordinator, home, description)
+                for description in PRICE_SENSORS
+                if description.exists_fn(home)
+            )
         if coordinator is not None and home.has_active_subscription:
             entities.extend(
                 TibberDataSensor(home, coordinator, entity_description)
                 for entity_description in SENSORS
             )
 
-        if home.has_real_time_consumption:
+        if stream_live_data:
             entity_creator = TibberRtEntityCreator(
                 async_add_entities, home, entity_registry
             )
@@ -642,9 +677,11 @@ async def _async_setup_graphql_sensors(
                 entity_creator.add_sensors,
                 home,
             )
-            await home.rt_subscribe(
-                rt_coordinator.async_set_updated_data,
-                on_error=rt_coordinator.async_set_update_error,
+            await home.subscribe_live_measurements(
+                rt_coordinator.async_set_measurement,
+                on_error=rt_coordinator.async_stream_error,
+                # The home's sensors show one meter.
+                max_devices=1,
             )
 
     async_add_entities(entities)
@@ -818,6 +855,44 @@ class TibberSensorElPrice(TibberSensor, CoordinatorEntity[TibberPriceCoordinator
         self._price_data_available = True
 
 
+class TibberSensorPrice(TibberSensor, CoordinatorEntity[TibberPriceCoordinator]):
+    """Representation of a Tibber price sensor, such as the price after subsidy."""
+
+    entity_description: TibberPriceSensorEntityDescription
+
+    def __init__(
+        self,
+        coordinator: TibberPriceCoordinator,
+        tibber_home: TibberHome,
+        entity_description: TibberPriceSensorEntityDescription,
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator=coordinator, tibber_home=tibber_home)
+        self.entity_description = entity_description
+        self._attr_unique_id = f"{tibber_home.home_id}_{entity_description.key}"
+        self._attr_native_unit_of_measurement = tibber_home.price_unit
+        self._model = "Price Sensor"
+        self._device_name = self._home_name
+
+    @property
+    def _home_data(self) -> TibberHomeData | None:
+        return (self.coordinator.data or {}).get(self._tibber_home.home_id)
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the sensor is available."""
+        return super().available and self.native_value is not None
+
+    @property
+    @override
+    def native_value(self) -> float | None:
+        """Return the price for the current 15-minute interval."""
+        if (home_data := self._home_data) is None:
+            return None
+        return self.entity_description.value_fn(home_data)
+
+
 class TibberDataSensor(TibberSensor, CoordinatorEntity[TibberDataCoordinator]):
     """Representation of a Tibber sensor."""
 
@@ -863,6 +938,8 @@ class TibberSensorRT(TibberSensor, CoordinatorEntity["TibberRtDataCoordinator"])
         self._device_name = f"{self._model} {self._home_name}"
 
         self._attr_native_value = initial_state
+        self._meter_id = coordinator.meter_id
+        self._meter_replaced = False
         self._attr_unique_id = f"{self._tibber_home.home_id}_rt_{description.key}"
 
         if description.key in ("accumulatedCost", "accumulatedReward"):
@@ -884,31 +961,48 @@ class TibberSensorRT(TibberSensor, CoordinatorEntity["TibberRtDataCoordinator"])
         if not (live_measurement := self.coordinator.get_live_measurement()):
             self.async_write_ha_state()
             return
+        if self._meter_id != self.coordinator.meter_id:
+            # The value of a meter that was replaced is not kept.
+            self._meter_id = self.coordinator.meter_id
+            self._meter_replaced = True
+            self._attr_native_value = None
         state = live_measurement.get(self.entity_description.key)
+        timestamp = live_measurement.get("timestamp")
         if state is None:
             self.async_write_ha_state()
             return
-        if self.entity_description.key in (
-            "accumulatedConsumption",
-            "accumulatedProduction",
+        if self._meter_replaced:
+            if self.entity_description.state_class is SensorStateClass.TOTAL:
+                if timestamp is None:
+                    self.async_write_ha_state()
+                    return
+                # The total of another meter is a new cycle for the statistics.
+                self._attr_last_reset = dt_util.as_utc(timestamp)
+            self._meter_replaced = False
+        elif (
+            self.entity_description.key
+            in (
+                "accumulatedConsumption",
+                "accumulatedProduction",
+            )
+            and timestamp is not None
         ):
             # Value is reset to 0 at midnight, but not always strictly increasing
             # due to hourly corrections.
             # If device is offline, last_reset should be updated when it comes
             # back online if the value has decreased
-            ts_local = dt_util.parse_datetime(live_measurement["timestamp"])
-            if ts_local is not None:
-                if self.last_reset is None or (
-                    # native_value is float
-                    state < 0.5 * self.native_value  # type: ignore[operator]
-                    and (
-                        ts_local.hour == 0
-                        or (ts_local - self.last_reset) > timedelta(hours=24)
-                    )
-                ):
-                    self._attr_last_reset = dt_util.as_utc(
-                        ts_local.replace(hour=0, minute=0, second=0, microsecond=0)
-                    )
+            ts_local = dt_util.as_local(timestamp)
+            if self.last_reset is None or (
+                # native_value is float
+                state < 0.5 * self.native_value  # type: ignore[operator]
+                and (
+                    ts_local.hour == 0
+                    or (ts_local - self.last_reset) > timedelta(hours=24)
+                )
+            ):
+                self._attr_last_reset = dt_util.as_utc(
+                    ts_local.replace(hour=0, minute=0, second=0, microsecond=0)
+                )
         if self.entity_description.key == "powerFactor":
             state *= 100.0
         self._attr_native_value = state
@@ -1002,6 +1096,8 @@ class TibberRtEntityCreator:
 class TibberRtDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):  # pylint: disable=home-assistant-enforce-class-module
     """Handle Tibber realtime data."""
 
+    config_entry: TibberConfigEntry
+
     def __init__(
         self,
         hass: HomeAssistant,
@@ -1011,6 +1107,7 @@ class TibberRtDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):  # pylint:
     ) -> None:
         """Initialize the data handler."""
         self._add_sensor_callback = add_sensor_callback
+        self.meter_id: str | None = None
         super().__init__(
             hass,
             _LOGGER,
@@ -1045,22 +1142,63 @@ class TibberRtDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):  # pylint:
         self._remove_listeners()
 
     @callback
-    def _data_updated(self) -> None:
-        """Triggered when data is updated."""
-        if (
-            self.last_update_success
-            and self.data is not None
-            and (errors := self.data.get("errors"))
-        ):
-            _LOGGER.error(errors[0])
+    def async_set_measurement(self, measurement: LiveMeasurement) -> None:
+        """Update the home's sensors from a measurement of its meter."""
+        values = {
+            "averagePower": measurement.average_power,
+            "power": measurement.power,
+            "powerProduction": measurement.power_production,
+            "minPower": measurement.min_power,
+            "maxPower": measurement.max_power,
+            "accumulatedConsumption": measurement.accumulated_consumption,
+            "accumulatedConsumptionLastHour": measurement.accumulated_consumption_last_hour,
+            "estimatedHourConsumption": measurement.estimated_hour_consumption,
+            "accumulatedProduction": measurement.accumulated_production,
+            "accumulatedProductionLastHour": measurement.accumulated_production_last_hour,
+            "lastMeterConsumption": measurement.last_meter_consumption,
+            "lastMeterProduction": measurement.last_meter_production,
+            "voltagePhase1": measurement.voltage_l1,
+            "voltagePhase2": measurement.voltage_l2,
+            "voltagePhase3": measurement.voltage_l3,
+            "currentL1": measurement.current_l1,
+            "currentL2": measurement.current_l2,
+            "currentL3": measurement.current_l3,
+            "signalStrength": measurement.signal_strength,
+            "accumulatedReward": measurement.accumulated_reward,
+            "accumulatedCost": measurement.accumulated_cost,
+            "powerFactor": measurement.power_factor,
+        }
+        data: dict[str, Any] = {
+            key: value for key, value in values.items() if value is not None
+        }
+        if data and measurement.timestamp is not None:
+            data["timestamp"] = measurement.timestamp
+        self.meter_id = measurement.device_id
+        self.async_set_updated_data(data)
+
+    @callback
+    def async_stream_error(self, error: Exception) -> None:
+        """Handle live errors while the library reconnects."""
+        if self._async_remove_device_updates_handler is None:
+            # Unloaded or stopping, and the library may still report an error.
             return
+        if not self.data and isinstance(error, RealTimeConsumptionDisabledError):
+            return
+        # The library retries a first 401 at once with a fresh token.
+        if isinstance(error, InsufficientScopeError) or (
+            isinstance(error, InvalidLoginError)
+            and isinstance(self.last_exception, InvalidLoginError)
+            and not self.last_update_success
+        ):
+            self.config_entry.async_start_reauth(self.hass)
+        self.async_set_update_error(error)
+
+    @callback
+    def _data_updated(self) -> None:
+        """Add entities for measurements newly reported by this meter."""
         if live_measurement := self.get_live_measurement():
             self._add_sensor_callback(self, live_measurement)
 
-    def get_live_measurement(self) -> Any:
-        """Get live measurement data."""
-        if not self.last_update_success or self.data is None:
-            return None
-        if self.data.get("errors"):
-            return None
-        return self.data.get("data", {}).get("liveMeasurement")
+    def get_live_measurement(self) -> dict[str, Any] | None:
+        """Get the latest successful live measurement."""
+        return self.data if self.last_update_success else None
