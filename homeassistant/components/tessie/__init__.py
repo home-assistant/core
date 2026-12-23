@@ -339,7 +339,7 @@ def _register_vehicle_rehydration(
         nonlocal disconnect_timer_unsub, unavailable_logged
         disconnect_timer_unsub = None
         unavailable_logged = True
-        _LOGGER.warning(
+        _LOGGER.info(
             "Tessie telemetry stream for %s is unavailable",
             vehicle_name,
         )
