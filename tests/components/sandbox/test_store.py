@@ -266,3 +266,31 @@ async def test_store_survives_bridge_restart(hass: HomeAssistant) -> None:
         await sandbox_b.close()
 
     assert decode_json_dict(loaded.data) == wrapped
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "auth",
+        "auth_provider.homeassistant",
+        "application_credentials",
+        "core.config_entries",
+        "http.auth",
+        "person",
+    ],
+)
+async def test_store_leaves_host_files_alone(hass: HomeAssistant, key: str) -> None:
+    """A worker neither reads nor deletes files of Core and main-only integrations."""
+    _bridge, main_channel, sandbox_channel = await _wire(hass)
+    original = Path(hass.config.path(STORAGE_DIR, key))
+    original.parent.mkdir(exist_ok=True)
+    original.write_text('{"version": 1, "data": {"owner": "host"}}', "utf-8")
+    try:
+        loaded = await sandbox_channel.call("sandbox/store_load", pb.StoreLoad(key=key))
+        await sandbox_channel.call("sandbox/store_remove", pb.StoreRemove(key=key))
+    finally:
+        await main_channel.close()
+        await sandbox_channel.close()
+
+    assert not loaded.HasField("data")
+    assert original.exists()

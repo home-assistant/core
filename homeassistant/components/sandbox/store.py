@@ -9,12 +9,18 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import json as json_helper
 from homeassistant.helpers.storage import STORAGE_DIR
+from homeassistant.loader import async_get_integrations
 from homeassistant.util import json as json_util
 from homeassistant.util.file import write_utf8_file_atomic
+
+from .classifier import classify
 
 _LOGGER = logging.getLogger(__name__)
 
 _STORE_KEY_FORBIDDEN = ("/", "\\", "\x00")
+
+# Files of Core itself, which no integration manifest describes.
+_CORE_KEY_PREFIXES = frozenset({"auth", "auth_module", "auth_provider", "core"})
 
 # Bound storage use per group; frame-size limits alone do not bound disk use.
 STORE_MAX_KEY_LENGTH = 128
@@ -54,6 +60,8 @@ class SandboxStoreServer:
     async def async_load(self, key: str) -> dict[str, Any] | None:
         """Return the wrapped Store payload or ``None`` if missing."""
         path = self._path_for(key)
+        if not await self._async_is_host_key(key):
+            await self.hass.async_add_executor_job(self._copy_from_host_sync, key, path)
         try:
             data = await self.hass.async_add_executor_job(
                 json_util.load_json, str(path), None
@@ -75,6 +83,26 @@ class SandboxStoreServer:
             return None
         return data
 
+    async def _async_is_host_key(self, key: str) -> bool:
+        """Return if the key belongs to Core or an integration that stays on main."""
+        prefix = key.partition(".")[0]
+        if prefix in _CORE_KEY_PREFIXES:
+            return True
+        integration = (await async_get_integrations(self.hass, [prefix]))[prefix]
+        return not isinstance(integration, Exception) and classify(integration).is_main
+
+    def _copy_from_host_sync(self, key: str, path: Path) -> None:
+        """Bring in the data from before the integration moved to the sandbox.
+
+        Raises if that fails, so the integration does not start without its data.
+        """
+        if path.exists():
+            return
+        if data := json_util.load_json_object(
+            self.hass.config.path(STORAGE_DIR, key), {}
+        ):
+            self._write_sync(path, data)
+
     async def async_save(self, key: str, data: dict[str, Any]) -> None:
         """Write the wrapped Store payload atomically, within quota."""
         path = self._path_for(key)
@@ -87,12 +115,13 @@ class SandboxStoreServer:
         )
         if value_bytes > STORE_MAX_VALUE_BYTES:
             raise HomeAssistantError(
-                f"store_save: value too large ({value_bytes} > "
+                f"store: value too large ({value_bytes} > "
                 f"{STORE_MAX_VALUE_BYTES} bytes) for group {self.group!r}"
             )
         os.makedirs(path.parent, exist_ok=True)
         self._enforce_group_quota(path, value_bytes)
-        write_utf8_file_atomic(str(path), json_data, False, mode=mode)
+        # The worker does not say which stores are private, so treat all as private.
+        write_utf8_file_atomic(str(path), json_data, True, mode=mode)
 
     def _enforce_group_quota(self, path: Path, value_bytes: int) -> None:
         """Reject a write that would exceed the per-group disk quota."""
@@ -106,25 +135,26 @@ class SandboxStoreServer:
                 total += entry.stat().st_size
         if keys > STORE_MAX_KEYS:
             raise HomeAssistantError(
-                f"store_save: too many keys ({keys} > {STORE_MAX_KEYS}) for "
+                f"store: too many keys ({keys} > {STORE_MAX_KEYS}) for "
                 f"group {self.group!r}"
             )
         if total > STORE_MAX_TOTAL_BYTES:
             raise HomeAssistantError(
-                f"store_save: group {self.group!r} over quota ({total} > "
+                f"store: group {self.group!r} over quota ({total} > "
                 f"{STORE_MAX_TOTAL_BYTES} bytes)"
             )
 
     async def async_remove(self, key: str) -> None:
         """Unlink the file backing ``key`` if it exists."""
-        path = self._path_for(key)
-        await self.hass.async_add_executor_job(self._remove_sync, path)
+        paths = [self._path_for(key)]
+        if not await self._async_is_host_key(key):
+            # Remove the original first, or the next load could copy it back in.
+            paths.insert(0, Path(self.hass.config.path(STORAGE_DIR, key)))
+        await self.hass.async_add_executor_job(self._remove_sync, paths)
 
-    def _remove_sync(self, path: Path) -> None:
-        try:
-            os.unlink(path)
-        except FileNotFoundError:
-            return
+    def _remove_sync(self, paths: list[Path]) -> None:
+        for path in paths:
+            path.unlink(missing_ok=True)
 
 
 __all__ = [

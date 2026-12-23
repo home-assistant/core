@@ -3,6 +3,7 @@
 import logging
 from typing import Any
 
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import json as json_helper
 from homeassistant.util.json import SerializationError
 
@@ -28,8 +29,8 @@ class ChannelSandboxBridge:
             _LOGGER.warning("sandbox store[%s]: channel closed mid-load", key)
             return None
         except ChannelRemoteError as err:
-            _LOGGER.warning("sandbox store[%s] load failed: %s", key, err)
-            return None
+            # Without an error the integration would start empty and save over its data.
+            raise HomeAssistantError(f"Loading store {key} failed: {err}") from err
         if not result.HasField("data"):
             return None
         return decode_json_dict(result.data)

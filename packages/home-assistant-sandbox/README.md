@@ -38,7 +38,7 @@ Each worker runs its own Home Assistant instance.
 3. When a user adds a sandboxed integration, its config flow runs inside the worker. The host displays the forms and forwards user input to the worker. When the flow completes, the host creates and persists the config entry. The worker reports by itself when a progress step moves on. Subentry and options flows work the same way. The host saves the options and reloads the entry if the integration asks for that. When an integration starts a flow itself, such as reauthentication or discovery, the worker asks the host to start it, so the user sees it and answers it the same way.
 4. The host sends a config-entry snapshot with canonical entry and subentry IDs. The worker sets it up after startup. It reports what the integration supports, such as options or device removal, so the frontend offers the right buttons. The host owns the state of the entry, so a reload that the integration asks for also runs through the host. If the integration is not ready, the host retries the setup later.
 5. The worker sends devices, entity descriptions, and state updates. The host registers proxy entities. Each proxy entity represents an entity in a worker. On the host, the sandbox integration provides the proxy entities, but Home Assistant presents them as belonging to the integration and config entry running in the worker. Actions called on the proxy entity are forwarded to and executed by the worker entity. The host retains canonical entity and device identities. Deleting an entity, device, or config entry on the host also reaches the worker, where the integration decides whether a device may be removed and cleans up after a deleted entry. Diagnostics downloads come from the worker, and its repair issues appear on the host. When a worker stops, the host hides its issues until the integration raises them again, except for persistent ones.
-6. Inside the worker, operations on a `Store` from `helpers/storage.py` and updates to config entry data are routed to the host for persistence. The worker sends the states of entities that restore them every 15 minutes and when it stops. The next worker matches them by unique ID, because each worker starts with an empty entity registry.
+6. Inside the worker, operations on a `Store` from `helpers/storage.py` and updates to config entry data are routed to the host for persistence. The host keeps these files in `.storage/sandbox/<group>/`. When a worker first loads a key, the host copies in its own file with that key, so an integration that enters the sandbox keeps its data. It does not copy files of Core or of integrations that always stay on the host. If the copy fails, for example because the file is larger than 4 MB, the load fails too. Deleting a key also deletes the host's original. The worker sends the states of entities that restore them every 15 minutes and when it stops. The next worker matches them by unique ID, because each worker starts with an empty entity registry.
 
 On a worker crash, its proxy entities become unavailable. The host starts a new worker and reloads its entries. One crash affects every integration in that worker.
 
@@ -66,7 +66,7 @@ Core hooks live in `config_entries.py`, `bootstrap.py`, and `setup.py` for routi
 
 ## Run locally
 
-Use a separate development configuration. **Entering the sandbox is one-way.** Home Assistant does not record which integration owns a stored file, so an entry's data cannot move back to the host. To run the integration on the host again, delete the entry and add it again.
+Use a separate development configuration. **Entering the sandbox is one-way.** The host's original files are not updated after the copy, and Home Assistant does not record which integration owns a stored file, so an entry's data cannot move back to the host. To run the integration on the host again, delete the entry and add it again.
 
 From the Core repository root:
 
@@ -138,6 +138,7 @@ The generator uses a temporary environment with pinned compiler dependencies. Do
 - Integrations that use OAuth, webhooks, or their own HTTP or WebSocket endpoints stay on the host, because outside requests cannot reach a worker.
 - Integrations that provide device automations, triggers, or conditions stay on the host.
 - Files that an integration writes to its configuration folder without `Store` are lost when its worker restarts.
+- A `Store` key that contains a slash does not work in a worker. Loading one fails.
 - State or registry access across groups is incomplete. Integrations that depend on other integrations need individual verification.
 - Streaming, voice, camera, and subscription APIs need additional protocol support. A typed proxy entity does not establish full platform compatibility.
 - Repair issues from a worker have no Fix button. An issue whose text is part of its fix flow shows only its title.
