@@ -1467,6 +1467,7 @@ async def test_delete_ephemeral_key_by_key(
     aioclient_mock: AiohttpClientMocker,
     websocket_client: MockHAClientWebSocket,
     freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
     ephemeral_key: str,
     elapsed: timedelta,
     deleted: bool,
@@ -1501,6 +1502,7 @@ async def test_delete_ephemeral_key_by_key(
 
     assert msg["success"]
     assert any(call[0] == "DELETE" for call in aioclient_mock.mock_calls) is deleted
+    assert (f"Ephemeral key for {BASE_URL} deleted by" in caplog.text) is deleted
 
 
 @pytest.mark.usefixtures("otbr_config_entry_multipan")
