@@ -35,7 +35,6 @@ from homeassistant.core_config import (
     _CUSTOMIZE_DICT_SCHEMA,
     CORE_CONFIG_SCHEMA,
     CORE_STORAGE_KEY,
-    DATA_CUSTOMIZE,
     Config,
     ConfigSource,
     async_process_ha_core_config,
@@ -43,6 +42,7 @@ from homeassistant.core_config import (
 )
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.entity import Entity, EntityPlatformState
+from homeassistant.helpers.entity_values import DATA_CUSTOMIZE
 from homeassistant.util.unit_system import (
     METRIC_SYSTEM,
     US_CUSTOMARY_SYSTEM,

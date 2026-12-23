@@ -78,7 +78,8 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import HomeAssistant, State
-from homeassistant.helpers import issue_registry as ir
+from homeassistant.core_config import async_process_ha_core_config
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_system import METRIC_SYSTEM, US_CUSTOMARY_SYSTEM
@@ -3162,6 +3163,52 @@ async def test_compile_hourly_statistics_unavailable_angle(
         ]
     }
     assert "Error while processing event StatisticsTask" not in caplog.text
+
+
+async def test_compile_statistics_restored_state_applies_customize(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test a sensor customized to have no state class gets no statistics.
+
+    sensor.test1 is customized, sensor.test2 is the control
+    """
+    await async_process_ha_core_config(
+        hass, {"customize": {"sensor.test1": {"state_class": None}}}
+    )
+    zero = get_start_time(dt_util.utcnow())
+    await async_setup_component(hass, DOMAIN, {})
+    # Wait for the sensor recorder platform to be added
+    await async_recorder_block_till_done(hass)
+    entries = [
+        entity_registry.async_get_or_create(
+            "sensor",
+            "test",
+            object_id,
+            suggested_object_id=object_id,
+            capabilities={"state_class": "measurement"},
+            unit_of_measurement="%",
+        )
+        for object_id in ("test1", "test2")
+    ]
+
+    with freeze_time(zero) as freezer:
+        hass.states.async_set(
+            "sensor.test1", "10", {"state_class": None, "unit_of_measurement": "%"}
+        )
+        hass.states.async_set(
+            "sensor.test2",
+            "10",
+            {"state_class": "measurement", "unit_of_measurement": "%"},
+        )
+        freezer.tick(timedelta(minutes=1))
+        for entry in entries:
+            entry.write_unavailable_state(hass)
+    await async_wait_recording_done(hass)
+
+    do_adhoc_statistics(hass, start=zero)
+    await async_wait_recording_done(hass)
+    stats = statistics_during_period(hass, zero, period="5minute")
+    assert stats.keys() == {"sensor.test2"}
 
 
 async def test_compile_hourly_statistics_fails(
