@@ -5,6 +5,7 @@ from pyimouapi.const import (
     PARAM_BATTERY,
     PARAM_COLLECTION_POINT,
     PARAM_COLLECTION_POINT_PROMPT,
+    PARAM_COUNT_DOWN_SWITCH,
     PARAM_CURRENT_OPTION,
     PARAM_DEVICE_VOLUME,
     PARAM_MOTION_DETECT,
@@ -38,7 +39,6 @@ from homeassistant.components.imou.const import (
     PARAM_SMART_TRACK,
     PARAM_WIDE_DYNAMIC,
 )
-from homeassistant.components.imou.number import PARAM_COUNT_DOWN_SWITCH
 
 UNKNOWN_TEXT_KEY = "unknown_text_key"
 

@@ -3,7 +3,7 @@
 from unittest.mock import MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
-from pyimouapi.const import PARAM_STATE, PARAM_STATUS
+from pyimouapi.const import PARAM_COUNT_DOWN_SWITCH, PARAM_STATE, PARAM_STATUS
 from pyimouapi.exceptions import ImouException, InvalidAppIdOrSecretException
 from pyimouapi.ha_device import DeviceStatus, ImouHaDevice
 import pytest
@@ -15,7 +15,6 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.imou.coordinator import SCAN_INTERVAL
-from homeassistant.components.imou.number import PARAM_COUNT_DOWN_SWITCH
 from homeassistant.components.number import (
     DOMAIN as NUMBER_DOMAIN,
     NumberService,

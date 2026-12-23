@@ -2,7 +2,7 @@
 
 from typing import override
 
-from pyimouapi.const import PARAM_STATE
+from pyimouapi.const import PARAM_COUNT_DOWN_SWITCH, PARAM_STATE
 from pyimouapi.ha_device import ImouHaDevice
 
 from homeassistant.components.number import (
@@ -22,8 +22,6 @@ from .entity import ImouEntity
 from .helpers import async_wrap_imou_command
 
 PARALLEL_UPDATES = 0
-
-PARAM_COUNT_DOWN_SWITCH = "count_down_switch"
 
 NUMBER_TYPES: tuple[NumberEntityDescription, ...] = (
     NumberEntityDescription(
