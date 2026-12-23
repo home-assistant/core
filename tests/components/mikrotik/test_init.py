@@ -28,9 +28,12 @@ from homeassistant.components.mikrotik.const import (
     RESOURCE,
     ROUTERBOARD,
 )
+from homeassistant.components.mikrotik.errors import InvalidCA
+from homeassistant.components.mikrotik.utils import mikrotik_config_entry_errors
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import CONF_VERIFY_SSL, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
@@ -80,6 +83,28 @@ def _command_side_effect(
         return _BASE_COMMAND_RESPONSES.get(cmd, [])
 
     return side_effect
+
+
+def test_invalid_ca_maps_to_not_ready() -> None:
+    """Test a CA bundle error during setup is retried with the CA message."""
+    with (
+        pytest.raises(ConfigEntryNotReady) as err,
+        mikrotik_config_entry_errors(during_setup=True),
+    ):
+        raise InvalidCA
+
+    assert err.value.translation_key == "invalid_ca"
+
+
+def test_invalid_ca_maps_to_update_failed() -> None:
+    """Test a CA bundle error during a refresh is reported as UpdateFailed."""
+    with (
+        pytest.raises(UpdateFailed) as err,
+        mikrotik_config_entry_errors(),
+    ):
+        raise InvalidCA
+
+    assert err.value.translation_key == "invalid_ca"
 
 
 async def test_successful_config_entry(

@@ -2,7 +2,7 @@
 
 from pathlib import Path
 import ssl
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from librouteros.exceptions import ConnectionClosed, TrapError
 import pytest
@@ -15,6 +15,7 @@ from homeassistant.components.mikrotik.const import (
     CONF_SSL_CA,
     DOMAIN,
 )
+from homeassistant.components.mikrotik.errors import InvalidCA
 from homeassistant.const import (
     CONF_HOST,
     CONF_NAME,
@@ -201,7 +202,38 @@ async def test_connection_with_relative_ca_certificate(
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"][CONF_SSL_CA] == str(target)
+    assert result["data"][CONF_SSL_CA] == "ca.pem"
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_connection_with_unloadable_ca_certificate(
+    hass: HomeAssistant, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test a CA bundle that fails at connect time is reported on the field."""
+    ca = create_certificate_authority(tmp_path, "ca")
+    monkeypatch.setattr(
+        "homeassistant.components.mikrotik.config_flow.get_api",
+        MagicMock(side_effect=InvalidCA),
+    )
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={**DEMO_USER_INPUT, CONF_SSL_CA: str(ca.trust_store)},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_SSL_CA: "invalid_ca"}
+
+    monkeypatch.undo()
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={**DEMO_USER_INPUT, CONF_SSL_CA: str(ca.trust_store)},
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
 async def test_connection_with_invalid_ca_certificate(
@@ -325,6 +357,40 @@ async def test_reauth_failed(
     assert result3["reason"] == "reauth_successful"
 
 
+async def test_reauth_with_unloadable_ca_certificate(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntryFactory,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test a CA bundle that fails at connect time is reported during reauth."""
+    ca = create_certificate_authority(tmp_path, "ca")
+    entry = mock_config_entry(
+        data={**DEMO_USER_INPUT, CONF_SSL_CA: str(ca.trust_store)}
+    )
+    entry.add_to_hass(hass)
+    monkeypatch.setattr(
+        "homeassistant.components.mikrotik.config_flow.get_api",
+        MagicMock(side_effect=InvalidCA),
+    )
+
+    result = await entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PASSWORD: "test-password"}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "invalid_ca"}
+
+    monkeypatch.undo()
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PASSWORD: "test-password"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+
+
 @pytest.mark.parametrize(
     ("mock_api_error", "expected_errors"),
     [
@@ -408,6 +474,89 @@ async def test_reconfigure_success(
 
     await hass.async_block_till_done()
     assert len(mock_setup_entry.mock_calls) == 1
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reconfigure_updates_ca_certificate(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntryFactory,
+    tmp_path: Path,
+) -> None:
+    """Test reconfiguring stores the newly selected CA bundle."""
+    first_ca = create_certificate_authority(tmp_path, "first")
+    second_ca = create_certificate_authority(tmp_path, "second")
+    entry = mock_config_entry(
+        data={**DEMO_CONFIG_ENTRY, CONF_SSL_CA: str(first_ca.trust_store)}
+    )
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={**RECONFIGURE_INPUT, CONF_SSL_CA: str(second_ca.trust_store)},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert entry.data[CONF_SSL_CA] == str(second_ca.trust_store)
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reconfigure_clears_ca_certificate(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntryFactory,
+    tmp_path: Path,
+) -> None:
+    """Test clearing the CA field removes the stored bundle."""
+    ca = create_certificate_authority(tmp_path, "ca")
+    entry = mock_config_entry(
+        data={**DEMO_CONFIG_ENTRY, CONF_SSL_CA: str(ca.trust_store)}
+    )
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=RECONFIGURE_INPUT
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert CONF_SSL_CA not in entry.data
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reconfigure_with_unloadable_ca_certificate(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntryFactory,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test a CA bundle that fails at connect time is reported on reconfigure."""
+    ca = create_certificate_authority(tmp_path, "ca")
+    entry = mock_config_entry(
+        data={**DEMO_CONFIG_ENTRY, CONF_SSL_CA: str(ca.trust_store)}
+    )
+    entry.add_to_hass(hass)
+    monkeypatch.setattr(
+        "homeassistant.components.mikrotik.config_flow.get_api",
+        MagicMock(side_effect=InvalidCA),
+    )
+
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={**RECONFIGURE_INPUT, CONF_SSL_CA: str(ca.trust_store)},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_SSL_CA: "invalid_ca"}
+
+    monkeypatch.undo()
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={**RECONFIGURE_INPUT, CONF_SSL_CA: str(ca.trust_store)},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
 
 
 async def test_reconfigure_host_already_configured(

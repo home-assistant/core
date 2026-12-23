@@ -34,10 +34,10 @@ PLATFORMS = [
 ]
 
 
-def _call_api(data: dict[str, Any]) -> Api:
+def _call_api(hass: HomeAssistant, data: dict[str, Any]) -> Api:
     """Call the Mikrotik API."""
     with mikrotik_config_entry_errors(during_setup=True):
-        api: Api = get_api(data)
+        api: Api = get_api(data, hass.config.config_dir)
         return api
 
 
@@ -45,7 +45,7 @@ def _setup_mikrotik_data(
     hass: HomeAssistant, config_entry: MikrotikConfigEntry, data: dict[str, Any]
 ) -> MikrotikData:
     """Connect to the Mikrotik API and fetch the hub details."""
-    mk_data = MikrotikData(hass, config_entry, _call_api(data))
+    mk_data = MikrotikData(hass, config_entry, _call_api(hass, data))
     mk_data.get_hub_details()
     return mk_data
 

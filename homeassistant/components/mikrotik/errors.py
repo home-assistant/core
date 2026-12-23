@@ -13,3 +13,7 @@ class LoginError(HomeAssistantError):
 
 class InvalidCertificate(HomeAssistantError):
     """The router TLS certificate could not be verified."""
+
+
+class InvalidCA(HomeAssistantError):
+    """The configured CA bundle could not be loaded."""

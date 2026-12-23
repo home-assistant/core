@@ -3,6 +3,7 @@
 from contextlib import suppress
 from datetime import timedelta
 from functools import partial
+from pathlib import Path
 import ssl
 from typing import Any, override
 
@@ -48,7 +49,7 @@ from .const import (
     WIRELESS,
 )
 from .device import Device
-from .errors import CannotConnect, InvalidCertificate, LoginError
+from .errors import CannotConnect, InvalidCA, InvalidCertificate, LoginError
 from .utils import calculate_uptime, mikrotik_config_entry_errors, percentage
 
 type MikrotikConfigEntry = ConfigEntry[MikrotikDataUpdateCoordinator]
@@ -354,7 +355,9 @@ class MikrotikData:
                         err,
                     )
                     self.disconnect()
-            self.api = get_api(dict(self.config_entry.data))
+            self.api = get_api(
+                dict(self.config_entry.data), self.hass.config.config_dir
+            )
             try:
                 return list(self.api(cmd, **(params or {})))
             except CONNECTION_ERRORS:
@@ -467,7 +470,7 @@ class MikrotikDataUpdateCoordinator(DataUpdateCoordinator[None]):
         await self.hass.async_add_executor_job(self._mk_data.update_devices)
 
 
-def get_api(entry: dict[str, Any]) -> librouteros.Api:
+def get_api(entry: dict[str, Any], config_dir: str | None = None) -> librouteros.Api:
     """Connect to Mikrotik hub."""
     LOGGER.debug("Connecting to Mikrotik hub [%s]", entry[CONF_HOST])
 
@@ -476,7 +479,12 @@ def get_api(entry: dict[str, Any]) -> librouteros.Api:
     if entry[CONF_VERIFY_SSL]:
         ssl_context = ssl.create_default_context()
         if ca_file := entry.get(CONF_SSL_CA):
-            ssl_context.load_verify_locations(cafile=ca_file)
+            if config_dir is not None and not Path(ca_file).is_absolute():
+                ca_file = str(Path(config_dir, ca_file))
+            try:
+                ssl_context.load_verify_locations(cafile=ca_file)
+            except OSError as err:
+                raise InvalidCA from err
         kwargs["ssl_wrapper"] = partial(
             ssl_context.wrap_socket, server_hostname=entry[CONF_HOST]
         )

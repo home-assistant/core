@@ -17,7 +17,7 @@ from homeassistant.util import slugify
 from homeassistant.util.dt import utcnow
 
 from .const import DOMAIN, LOGGER
-from .errors import CannotConnect, InvalidCertificate, LoginError
+from .errors import CannotConnect, InvalidCA, InvalidCertificate, LoginError
 
 
 def interface_identifier(scope: str, name: str) -> str:
@@ -87,6 +87,16 @@ def mikrotik_config_entry_errors(
     """
     try:
         yield
+    except InvalidCA as err:
+        if during_setup:
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="invalid_ca",
+            ) from err
+        raise UpdateFailed(
+            translation_domain=DOMAIN,
+            translation_key="invalid_ca",
+        ) from err
     except InvalidCertificate as err:
         if during_setup:
             raise ConfigEntryError(

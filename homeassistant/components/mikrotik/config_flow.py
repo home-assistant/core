@@ -33,7 +33,7 @@ from .const import (
     DOMAIN,
 )
 from .coordinator import MikrotikConfigEntry, get_api
-from .errors import CannotConnect, InvalidCertificate, LoginError
+from .errors import CannotConnect, InvalidCA, InvalidCertificate, LoginError
 
 DATA_SCHEMA = probatio.Schema(
     {
@@ -73,15 +73,15 @@ class MikrotikFlowHandler(ConfigFlow, domain=DOMAIN):
         return MikrotikOptionsFlowHandler()
 
     async def _async_validate_ca(self, user_input: dict[str, Any]) -> dict[str, str]:
-        """Validate the optional CA bundle and resolve a relative path."""
+        """Validate the optional CA bundle and drop an empty value."""
         if not (ca_file := user_input.get(CONF_SSL_CA)):
             user_input.pop(CONF_SSL_CA, None)
             return {}
-        if not Path(ca_file).is_absolute():
-            ca_file = self.hass.config.path(ca_file)
-            user_input[CONF_SSL_CA] = ca_file
+        resolved = (
+            ca_file if Path(ca_file).is_absolute() else self.hass.config.path(ca_file)
+        )
         try:
-            await self.hass.async_add_executor_job(_load_ca_bundle, ca_file)
+            await self.hass.async_add_executor_job(_load_ca_bundle, resolved)
         except OSError:
             return {CONF_SSL_CA: "invalid_ca"}
         return {}
@@ -99,7 +99,11 @@ class MikrotikFlowHandler(ConfigFlow, domain=DOMAIN):
 
             if not errors:
                 try:
-                    await self.hass.async_add_executor_job(get_api, user_input)
+                    await self.hass.async_add_executor_job(
+                        get_api, user_input, self.hass.config.config_dir
+                    )
+                except InvalidCA:
+                    errors[CONF_SSL_CA] = "invalid_ca"
                 except InvalidCertificate:
                     errors["base"] = "invalid_certificate"
                 except CannotConnect:
@@ -131,7 +135,11 @@ class MikrotikFlowHandler(ConfigFlow, domain=DOMAIN):
 
             if not errors:
                 try:
-                    await self.hass.async_add_executor_job(get_api, user_input)
+                    await self.hass.async_add_executor_job(
+                        get_api, user_input, self.hass.config.config_dir
+                    )
+                except InvalidCA:
+                    errors[CONF_SSL_CA] = "invalid_ca"
                 except InvalidCertificate:
                     errors["base"] = "invalid_certificate"
                 except CannotConnect:
@@ -141,9 +149,12 @@ class MikrotikFlowHandler(ConfigFlow, domain=DOMAIN):
                     errors[CONF_PASSWORD] = "invalid_auth"
 
             if not errors:
-                return self.async_update_reload_and_abort(
-                    reconfigure_entry, data_updates=user_input
-                )
+                data = {**reconfigure_entry.data, **user_input}
+                if ca_file := user_input.get(CONF_SSL_CA):
+                    data[CONF_SSL_CA] = ca_file
+                else:
+                    data.pop(CONF_SSL_CA, None)
+                return self.async_update_reload_and_abort(reconfigure_entry, data=data)
 
         return self.async_show_form(
             step_id="reconfigure",
@@ -169,7 +180,11 @@ class MikrotikFlowHandler(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             user_input = {**reauth_entry.data, **user_input}
             try:
-                await self.hass.async_add_executor_job(get_api, user_input)
+                await self.hass.async_add_executor_job(
+                    get_api, user_input, self.hass.config.config_dir
+                )
+            except InvalidCA:
+                errors["base"] = "invalid_ca"
             except InvalidCertificate:
                 errors["base"] = "invalid_certificate"
             except CannotConnect:

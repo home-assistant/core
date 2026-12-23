@@ -12,6 +12,7 @@ import pytest
 
 from homeassistant.components.mikrotik.const import CONF_SSL_CA
 from homeassistant.components.mikrotik.coordinator import get_api
+from homeassistant.components.mikrotik.errors import InvalidCA
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_VERIFY_SSL
 
 from . import create_mock_config_entry
@@ -52,7 +53,7 @@ def _tls_server(certificate_file: Path) -> Iterator[Address]:
 
 
 def _wrapper_for_host(
-    host: str, ca_file: Path | None = None
+    host: str, ca_file: Path | None = None, config_dir: Path | None = None
 ) -> Callable[[socket.socket], ssl.SSLSocket]:
     """Return the SSL wrapper get_api builds for an entry for host."""
     data = {
@@ -62,10 +63,10 @@ def _wrapper_for_host(
         CONF_VERIFY_SSL: True,
     }
     if ca_file is not None:
-        data[CONF_SSL_CA] = str(ca_file)
+        data[CONF_SSL_CA] = ca_file.name if config_dir else str(ca_file)
     entry = create_mock_config_entry(data=data)
     with patch("librouteros.connect") as mock_connect:
-        get_api(dict(entry.data))
+        get_api(dict(entry.data), str(config_dir) if config_dir is not None else None)
     return mock_connect.call_args.kwargs["ssl_wrapper"]
 
 
@@ -86,10 +87,16 @@ def test_verify_ssl_accepts_certificate_for_configured_host(tmp_path: Path) -> N
     """A certificate from a trusted CA for the configured host is accepted."""
     ca = create_certificate_authority(tmp_path, "trusted")
     certificate_file = issue_certificate(tmp_path, "router", ca, TEST_HOST)
-    wrapper = _wrapper_for_host(TEST_HOST, ca.trust_store)
+    wrapper = _wrapper_for_host(TEST_HOST, ca.trust_store, tmp_path)
 
     with _tls_server(certificate_file) as address:
         assert _exchange(wrapper, address) == b"ok"
+
+
+def test_missing_ca_file_raises(tmp_path: Path) -> None:
+    """Test an unreadable CA bundle is reported as a CA error."""
+    with pytest.raises(InvalidCA):
+        _wrapper_for_host(TEST_HOST, tmp_path / "missing.pem", tmp_path)
 
 
 @pytest.mark.usefixtures("socket_enabled")
@@ -117,7 +124,7 @@ def test_verify_ssl_rejects_certificate(
         "trusted": trusted_ca.trust_store,
         "router-ca": router_ca.trust_store,
     }
-    wrapper = _wrapper_for_host(entry_host, trust_stores[trust_store])
+    wrapper = _wrapper_for_host(entry_host, trust_stores[trust_store], tmp_path)
 
     with (
         _tls_server(certificate_file) as address,
