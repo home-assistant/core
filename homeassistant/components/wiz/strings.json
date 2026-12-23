@@ -7,9 +7,9 @@
       "unique_id_mismatch": "Please ensure you reconfigure against the same device."
     },
     "error": {
-      "bulb_time_out": "Cannot connect to the bulb. Maybe the bulb is offline or a wrong IP was entered. Please turn on the light and try again!",
+      "bulb_time_out": "Cannot connect to the bulb. Check that the light is on and the hostname or IP address is correct.",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-      "no_ip": "Not a valid IP address.",
+      "invalid_host": "[%key:common::config_flow::error::invalid_host%]",
       "no_wiz_light": "The bulb cannot be connected via WiZ integration.",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
@@ -25,14 +25,14 @@
       },
       "reconfigure": {
         "data": {
-          "host": "[%key:common::config_flow::data::ip%]"
+          "host": "[%key:common::config_flow::data::host%]"
         }
       },
       "user": {
         "data": {
-          "host": "[%key:common::config_flow::data::ip%]"
+          "host": "[%key:common::config_flow::data::host%]"
         },
-        "description": "If you leave the IP address empty, discovery will be used to find devices."
+        "description": "If you leave the host empty, discovery will be used to find devices."
       }
     }
   },

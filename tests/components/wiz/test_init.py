@@ -26,6 +26,57 @@ from . import (
 )
 
 
+async def test_hostname_without_ipv4(hass: HomeAssistant) -> None:
+    """Retry setup when the name has only an IPv6 address."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, unique_id=FAKE_MAC, data={CONF_HOST: "bulb.local"}
+    )
+    entry.add_to_hass(hass)
+    with (
+        _patch_discovery(),
+        patch(
+            "homeassistant.helpers.aiohttp_client.HomeAssistantTCPConnector.async_resolve_host",
+            return_value=[{"host": "2001:db8::1"}],
+        ),
+        patch("homeassistant.components.wiz.wizlight") as create,
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        create.assert_not_called()
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_hostname_address_change(hass: HomeAssistant) -> None:
+    """Reload a hostname entry after a failed poll reveals a new address."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, unique_id=FAKE_MAC, data={CONF_HOST: "bulb.local"}
+    )
+    entry.add_to_hass(hass)
+    bulb = _mocked_wizlight(None, None, FAKE_SOCKET)
+    bulb.ip = FAKE_IP
+    replacement = _mocked_wizlight(None, None, FAKE_SOCKET)
+    with (
+        _patch_discovery(),
+        patch(
+            "homeassistant.helpers.aiohttp_client.HomeAssistantTCPConnector.async_resolve_host",
+            return_value=[{"host": FAKE_IP}],
+        ) as resolve,
+        patch(
+            "homeassistant.components.wiz.wizlight", side_effect=[bulb, replacement]
+        ) as create,
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        create.assert_called_once_with(FAKE_IP)
+        bulb.updateState.side_effect = OSError
+        resolve.return_value = [{"host": "192.0.2.42"}]
+        await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done(wait_background_tasks=True)
+        create.assert_called_with("192.0.2.42")
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.data[CONF_HOST] == "bulb.local"
+
+
 async def test_setup_retry(hass: HomeAssistant) -> None:
     """Test setup is retried on error."""
     bulb = _mocked_wizlight(None, None, FAKE_SOCKET)

@@ -81,8 +81,9 @@ async def test_form(hass: HomeAssistant) -> None:
     bulb.async_close.assert_awaited_once()
 
 
-async def test_user_flow_enters_dns_name(hass: HomeAssistant) -> None:
-    """Test we reject dns names and want ips."""
+@pytest.mark.parametrize("host", ["bulb.local", "bulb.example.org"])
+async def test_user_flow_enters_dns_name(hass: HomeAssistant, host: str) -> None:
+    """Test that a valid hostname is accepted after an invalid one."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
@@ -91,14 +92,18 @@ async def test_user_flow_enters_dns_name(hass: HomeAssistant) -> None:
 
     result2 = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        {CONF_HOST: "ip.only"},
+        {CONF_HOST: "bad..host"},
     )
     await hass.async_block_till_done()
 
     assert result2["type"] is FlowResultType.FORM
-    assert result2["errors"] == {"base": "no_ip"}
+    assert result2["errors"] == {"base": "invalid_host"}
 
     with (
+        patch(
+            "homeassistant.helpers.aiohttp_client.HomeAssistantTCPConnector.async_resolve_host",
+            return_value=[{"host": "2001:db8::1"}, {"host": FAKE_IP}],
+        ) as resolve,
         _patch_wizlight(),
         patch(
             "homeassistant.components.wiz.async_setup_entry",
@@ -110,15 +115,16 @@ async def test_user_flow_enters_dns_name(hass: HomeAssistant) -> None:
     ):
         result3 = await hass.config_entries.flow.async_configure(
             result2["flow_id"],
-            TEST_CONNECTION,
+            {CONF_HOST: host},
         )
         await hass.async_block_till_done()
 
     assert result3["type"] is FlowResultType.CREATE_ENTRY
     assert result3["title"] == "WiZ Dimmable White ABCABC"
     assert result3["data"] == {
-        CONF_HOST: "1.1.1.1",
+        CONF_HOST: host,
     }
+    resolve.assert_awaited_once_with(host)
     assert len(mock_setup.mock_calls) == 1
     assert len(mock_setup_entry.mock_calls) == 1
 
@@ -329,14 +335,17 @@ async def test_discovered_by_dhcp_or_integration_discovery(
         (config_entries.SOURCE_INTEGRATION_DISCOVERY, INTEGRATION_DISCOVERY),
     ],
 )
+@pytest.mark.parametrize(
+    ("host", "expected"), [("192.0.2.1", FAKE_IP), ("bulb.local", "bulb.local")]
+)
 async def test_discovered_by_dhcp_or_integration_discovery_updates_host(
-    hass: HomeAssistant, source, data
+    hass: HomeAssistant, source, data, host, expected
 ) -> None:
     """Test dhcp or discovery updates existing host."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=TEST_SYSTEM_INFO["id"],
-        data={CONF_HOST: "dummy"},
+        data={CONF_HOST: host},
     )
     entry.add_to_hass(hass)
 
@@ -348,7 +357,7 @@ async def test_discovered_by_dhcp_or_integration_discovery_updates_host(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
-    assert entry.data[CONF_HOST] == FAKE_IP
+    assert entry.data[CONF_HOST] == expected
 
 
 @pytest.mark.parametrize(
@@ -701,7 +710,8 @@ async def test_reconfigure_flow_loaded_entry(hass: HomeAssistant) -> None:
 @pytest.mark.parametrize(
     ("host", "side_effect", "error_base"),
     [
-        pytest.param("ip.only", None, "no_ip", id="no_ip"),
+        pytest.param("bad..host", None, "invalid_host", id="invalid_host"),
+        pytest.param("2001:db8::1", None, "cannot_connect", id="ipv6"),
         pytest.param("1.1.1.2", WizLightTimeOutError, "bulb_time_out", id="timeout"),
         pytest.param(
             "1.1.1.2", WizLightConnectionError, "no_wiz_light", id="no_wiz_light"

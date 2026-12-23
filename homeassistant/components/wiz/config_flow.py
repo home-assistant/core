@@ -13,11 +13,11 @@ from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_DEVICE, CONF_HOST
 from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
-from homeassistant.util.network import is_ip_address
+from homeassistant.util.network import is_host_valid, is_ip_address
 
 from .const import DEFAULT_NAME, DISCOVER_SCAN_TIMEOUT, DOMAIN, WIZ_CONNECT_EXCEPTIONS
 from .discovery import async_discover_devices
-from .utils import _short_mac, name_from_bulb_type_and_mac
+from .utils import _short_mac, async_resolve_host, name_from_bulb_type_and_mac
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -60,7 +60,9 @@ class WizConfigFlow(ConfigFlow, domain=DOMAIN):
         _LOGGER.debug("Discovered device: %s", device)
         ip_address = device.ip_address
         mac = device.mac_address
-        await self.async_set_unique_id(mac)
+        entry = await self.async_set_unique_id(mac)
+        if entry and (host := entry.data.get(CONF_HOST)) and not is_ip_address(host):
+            self._abort_if_unique_id_configured()
         self._abort_if_unique_id_configured(updates={CONF_HOST: ip_address})
         await self._async_connect_discovered_or_abort()
         return await self.async_step_discovery_confirm()
@@ -214,9 +216,13 @@ class WizConfigFlow(ConfigFlow, domain=DOMAIN):
         self, host: str
     ) -> tuple[tuple[BulbType, str] | None, dict[str, str]]:
         """Connect to the bulb and return its type and MAC, or the errors."""
-        if not is_ip_address(host):
-            return None, {"base": "no_ip"}
-        bulb = wizlight(host)
+        if not is_host_valid(host):
+            return None, {"base": "invalid_host"}
+        try:
+            ip_address = await async_resolve_host(self.hass, host)
+        except OSError:
+            return None, {"base": "cannot_connect"}
+        bulb = wizlight(ip_address)
         try:
             bulbtype = await bulb.get_bulbtype()
             mac = await bulb.getMac()

@@ -23,6 +23,7 @@ from .const import (
 )
 from .coordinator import WizConfigEntry, WizCoordinator, WizData
 from .discovery import async_discover_devices, async_trigger_discovery
+from .utils import async_resolve_host
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -60,7 +61,15 @@ async def _async_update_listener(hass: HomeAssistant, entry: WizConfigEntry) -> 
 
 async def async_setup_entry(hass: HomeAssistant, entry: WizConfigEntry) -> None:
     """Set up the wiz integration from a config entry."""
-    ip_address = entry.data[CONF_HOST]
+    host = entry.data[CONF_HOST]
+    try:
+        ip_address = await async_resolve_host(hass, host)
+    except OSError as err:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="cannot_connect",
+            translation_placeholders={"ip_address": host},
+        ) from err
     _LOGGER.debug("Get bulb with IP: %s", ip_address)
     bulb = wizlight(ip_address)
     try:
