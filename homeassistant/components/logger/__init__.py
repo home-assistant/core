@@ -1,5 +1,6 @@
 """Support for setting the level of logging for components."""
 
+from functools import partial
 import logging
 import re
 from typing import override
@@ -8,16 +9,20 @@ import probatio
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, issue_registry as ir
+from homeassistant.helpers.deprecation import (
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.typing import ConfigType
 
 from . import websocket_api
 from .const import (
+    _DEPRECATED_SERVICE_SET_LEVEL as _DEPRECATED_SERVICE_SET_LEVEL,
     DOMAIN,
     LOGGER_DEFAULT,
     LOGGER_FILTERS,
     LOGGER_LOGS,
     LOGSEVERITY,
-    SERVICE_SET_LEVEL,
     LoggerService,
 )
 from .helpers import (
@@ -161,3 +166,9 @@ def _get_logger_class(hass_overrides: dict[str, int]) -> type[logging.Logger]:
             super().setLevel(level)
 
     return HassLogger
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

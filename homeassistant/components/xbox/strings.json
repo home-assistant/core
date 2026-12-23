@@ -79,6 +79,36 @@
         }
       }
     },
+    "event": {
+      "achievement_unlocked": {
+        "name": "Achievement unlocked",
+        "state_attributes": {
+          "description": { "name": "Description" },
+          "event_type": {
+            "state": {
+              "achievement_unlocked": "[%key:component::xbox::entity::event::achievement_unlocked::name%]"
+            }
+          },
+          "game": { "name": "Game" },
+          "gamerscore": {
+            "name": "[%key:component::xbox::entity::sensor::gamer_score::name%]"
+          },
+          "image": { "name": "Image" },
+          "name": { "name": "Name" },
+          "rarity": {
+            "name": "Rarity",
+            "state": {
+              "common": "Common",
+              "rare": "Rare",
+              "unset": "Unset"
+            }
+          },
+          "rarity_percentage": { "name": "Rarity percentage" },
+          "time_unlocked": { "name": "Time unlocked" },
+          "title_id": { "name": "Title ID" }
+        }
+      }
+    },
     "image": {
       "avatar": {
         "name": "Avatar"
@@ -145,11 +175,11 @@
       "now_playing": {
         "name": "Now playing",
         "state_attributes": {
-          "achievements": { "name": "Achievements" },
+          "achievements_total": { "name": "Total achievements" },
+          "achievements_unlocked": { "name": "Achievements unlocked" },
           "developer": { "name": "Developer" },
-          "gamerscore": {
-            "name": "[%key:component::xbox::entity::sensor::gamer_score::name%]"
-          },
+          "gamerscore_current": { "name": "Current Gamerscore" },
+          "gamerscore_total": { "name": "Total Gamerscore" },
           "genres": { "name": "Genres" },
           "min_age": { "name": "Minimum age" },
           "platform": { "name": "Platform" },

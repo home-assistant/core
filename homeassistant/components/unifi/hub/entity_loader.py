@@ -16,7 +16,7 @@ from aiounifi.interfaces.api_handlers import APIHandler, ItemEvent
 from aiounifi.models.client import Client
 
 from homeassistant.const import Platform
-from homeassistant.core import Event, async_noop, callback
+from homeassistant.core import Event, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -25,6 +25,7 @@ from homeassistant.util import dt as dt_util
 
 from ..const import CLIENT_RESTORE_MAX_AGE, LOGGER, UNIFI_WIRELESS_CLIENTS
 from ..coordinator import (
+    FIREWALL_POLICY_POLL_INTERVAL,
     UPDATE_TIMEOUT,
     UnifiDataUpdateCoordinator,
     UnifiDeviceDataUpdateCoordinator,
@@ -60,6 +61,7 @@ class UnifiEntityLoader:
                 hub,
                 hub.api.firewall_policies,
                 disable_polling_on_endpoint_not_found=True,
+                poll_interval=FIREWALL_POLICY_POLL_INTERVAL,
             ),
             id(hub.api.object_oriented_network_configs): UnifiDataUpdateCoordinator(
                 hub,
@@ -86,9 +88,7 @@ class UnifiEntityLoader:
             id(hub.api.ports): id(hub.api.devices),
         }
         for coordinator in self._data_coordinators.values():
-            self.hub.config.entry.async_on_unload(
-                coordinator.async_add_listener(async_noop)
-            )
+            self.hub.config.entry.async_on_unload(coordinator.async_start_discovery())
 
         self.platforms: list[
             tuple[

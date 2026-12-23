@@ -1691,6 +1691,26 @@ ART_FRAME_INFO = BluetoothServiceInfoBleak(
     tx_power=-127,
 )
 
+KEYPAD_SERVICE_INFO = BluetoothServiceInfoBleak(
+    name="Keypad",
+    manufacturer_data={2409: b"\xaa\xbb\xcc\xdd\xee\xff\x12d\x00\x00\x00\x00"},
+    service_data={"0000fd3d-0000-1000-8000-00805f9b34fb": b"y\x00d"},
+    service_uuids=[],
+    address="AA:BB:CC:DD:EE:FF",
+    rssi=-60,
+    source="local",
+    advertisement=generate_advertisement_data(
+        local_name="Keypad",
+        manufacturer_data={2409: b"\xaa\xbb\xcc\xdd\xee\xff\x12d\x00\x00\x00\x00"},
+        service_data={"0000fd3d-0000-1000-8000-00805f9b34fb": b"y\x00d"},
+        service_uuids=[],
+    ),
+    device=generate_ble_device("AA:BB:CC:DD:EE:FF", "Keypad"),
+    time=0,
+    connectable=True,
+    tx_power=-127,
+)
+
 KEYPAD_VISION_INFO = BluetoothServiceInfoBleak(
     name="Keypad Vision",
     manufacturer_data={

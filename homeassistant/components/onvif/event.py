@@ -70,6 +70,7 @@ class ONVIFEvent(ONVIFBaseEntity, EventEntity):
 
     _attr_should_poll = False
     _attr_event_types = [EVENT_TYPE_TRIGGERED]
+    _attr_translation_key = "onvif_event"
     _attr_unique_id: str
 
     def __init__(

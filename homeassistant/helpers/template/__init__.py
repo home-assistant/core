@@ -1054,12 +1054,10 @@ class TemplateEnvironment(ImmutableSandboxedEnvironment):
                 TemplateStateBase,
                 LoopContext,
                 AsyncLoopContext,
+                Namespace,
             ),
         ):
-            return attr[0] != "_"
-
-        if isinstance(obj, Namespace):
-            return True
+            return not attr.startswith("_")
 
         # The event that started a context carries the full states it changed
         if (

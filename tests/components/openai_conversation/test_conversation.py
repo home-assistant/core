@@ -90,29 +90,39 @@ async def test_entity(
     [
         (
             RateLimitError(
-                response=httpx2.Response(status_code=429, request=""),
+                response=httpx2.Response(
+                    429,
+                    request=httpx2.Request(
+                        "POST", "https://api.openai.com/v1/responses"
+                    ),
+                ),
                 body=None,
-                message=None,
+                message="Rate limit exceeded",
             ),
             "Rate limited or insufficient funds",
         ),
         (
             AuthenticationError(
-                response=httpx2.Response(status_code=401, request=""),
+                response=httpx2.Response(
+                    401,
+                    request=httpx2.Request(
+                        "POST", "https://api.openai.com/v1/responses"
+                    ),
+                ),
                 body=None,
-                message=None,
+                message="Invalid API key",
             ),
             "Error talking to OpenAI",
         ),
     ],
 )
+@pytest.mark.usefixtures("mock_init_component")
 async def test_error_handling(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    mock_init_component,
     mock_create_stream: AsyncMock,
-    exception,
-    message,
+    exception: RateLimitError | AuthenticationError,
+    message: str,
 ) -> None:
     """Test that we handle errors when calling completion API."""
     mock_create_stream.return_value = [exception]
@@ -253,10 +263,9 @@ async def test_conversation_agent(
 
 
 @freeze_time("2025-10-31 12:00:00")
+@pytest.mark.usefixtures("mock_config_entry_with_assist", "mock_init_component")
 async def test_function_call(
     hass: HomeAssistant,
-    mock_config_entry_with_reasoning_model: MockConfigEntry,
-    mock_init_component,
     mock_create_stream: AsyncMock,
     mock_chat_log: MockChatLog,  # noqa: F811
     snapshot: SnapshotAssertion,
@@ -472,10 +481,10 @@ async def test_missing_or_incomplete_empty_response(
 
 
 @freeze_time("2025-10-31 18:00:00")
+@pytest.mark.usefixtures("mock_init_component")
 async def test_reasoning_summary_off_omits_summary_key(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    mock_init_component: None,
     mock_create_stream: AsyncMock,
     mock_chat_log: MockChatLog,  # noqa: F811
 ) -> None:
@@ -489,7 +498,7 @@ async def test_reasoning_summary_off_omits_summary_key(
         mock_config_entry,
         conversation_subentry,
         data={
-            CONF_CHAT_MODEL: "o4-mini",
+            CONF_CHAT_MODEL: "gpt-6-luna",
             CONF_REASONING_SUMMARY: "off",
         },
     )
@@ -744,11 +753,11 @@ async def test_web_search(
     assert mock_create_stream.mock_calls[1][2]["input"][1:] == snapshot
 
 
+@pytest.mark.usefixtures("mock_init_component")
 async def test_web_search_remove_citations_gpt5(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    mock_init_component,
-    mock_create_stream,
+    mock_create_stream: AsyncMock,
     mock_chat_log: MockChatLog,  # noqa: F811
 ) -> None:
     """Test that citations are stripped for GPT-5 models with inline_citations disabled."""
@@ -758,7 +767,7 @@ async def test_web_search_remove_citations_gpt5(
         subentry,
         data={
             **subentry.data,
-            CONF_CHAT_MODEL: "gpt-5-mini",
+            CONF_CHAT_MODEL: "gpt-5.4-mini",
             CONF_WEB_SEARCH: True,
             CONF_WEB_SEARCH_INLINE_CITATIONS: False,
         },
@@ -880,32 +889,43 @@ async def test_code_interpreter(
     assert mock_create_stream.mock_calls[1][2]["input"][2]["status"] == status
 
 
-async def test_flex_tier_retry(
+@pytest.mark.parametrize(
+    ("mock_conversation_subentry_data", "message", "body", "fallback_tier"),
+    [
+        pytest.param(
+            {CONF_SERVICE_TIER: "flex"},
+            "Resource Unavailable",
+            None,
+            "default",
+            id="flex",
+        ),
+        pytest.param(
+            {CONF_CHAT_MODEL: "gpt-6-astra", CONF_SERVICE_TIER: "ultrafast"},
+            "Rate limit reached for tokens per minute",
+            {"type": "tokens", "code": "rate_limit_exceeded"},
+            "priority",
+            id="ultrafast",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_init_component")
+async def test_service_tier_retry(
     hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_init_component,
-    mock_create_stream,
+    mock_create_stream: AsyncMock,
+    mock_conversation_subentry_data: dict[str, str],
+    message: str,
+    body: dict[str, str] | None,
+    fallback_tier: str,
 ) -> None:
-    """Test retry with default tier if flex tier unavailable."""
-    subentry = next(iter(mock_config_entry.subentries.values()))
-    hass.config_entries.async_update_subentry(
-        mock_config_entry,
-        subentry,
-        data={
-            **subentry.data,
-            CONF_SERVICE_TIER: "flex",
-        },
-    )
-    await hass.config_entries.async_reload(mock_config_entry.entry_id)
-
+    """Test retrying on the fallback tier when the configured tier is rate limited."""
     mock_create_stream.return_value = [
         RateLimitError(
             response=httpx2.Response(
                 status_code=429,
                 request=httpx2.Request("POST", "https://api.openai.com/v1/responses"),
             ),
-            body=None,
-            message="Resource Unavailable",
+            body=body,
+            message=message,
         ),
         create_message_item(id="msg_A", text="How can I assist?", output_index=0),
     ]
@@ -918,13 +938,16 @@ async def test_flex_tier_retry(
         agent_id="conversation.openai_conversation",
     )
 
-    assert mock_create_stream.call_count == 2
     assert result.response.response_type is intent.IntentResponseType.ACTION_DONE
     assert result.response.speech["plain"]["speech"] == "How can I assist?", (
         result.response.speech
     )
-    assert mock_create_stream.mock_calls[0][2]["service_tier"] == "flex"
-    assert mock_create_stream.mock_calls[1][2]["service_tier"] == "default"
+    assert [
+        call.kwargs["service_tier"] for call in mock_create_stream.await_args_list
+    ] == [
+        mock_conversation_subentry_data[CONF_SERVICE_TIER],
+        fallback_tier,
+    ]
 
 
 @pytest.mark.parametrize(
@@ -953,6 +976,7 @@ async def test_flex_tier_retry(
             CONF_CHAT_MODEL: "gpt-6-astra",
             CONF_REASONING_EFFORT: "high",
             CONF_REASONING_SUMMARY: "off",
+            CONF_SERVICE_TIER: "ultrafast",
             CONF_VERBOSITY: "high",
         },
         {CONF_CHAT_MODEL: "gpt-6-luna"},
@@ -970,6 +994,14 @@ async def test_flex_tier_retry(
                 CONF_TOP_P: 0.9,
             },
             id="terra_none",
+        ),
+        pytest.param(
+            {
+                CONF_CHAT_MODEL: "gpt-6.3-astra",
+                CONF_REASONING_EFFORT: "max",
+                CONF_SERVICE_TIER: "priority",
+            },
+            id="astra_6_3_fast",
         ),
     ],
 )

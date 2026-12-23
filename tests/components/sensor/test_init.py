@@ -3,7 +3,9 @@
 from collections.abc import Generator
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from enum import StrEnum
 import math
+from types import ModuleType
 from typing import Any
 from unittest.mock import patch
 
@@ -14,6 +16,7 @@ from pytest_homeassistant.common import (
     MockModule,
     MockPlatform,
     async_mock_restore_state_shutdown_restart,
+    import_and_test_deprecated_constant_enum,
     mock_config_flow,
     mock_integration,
     mock_platform,
@@ -35,7 +38,9 @@ from homeassistant.components.sensor import (
     NON_NUMERIC_DEVICE_CLASSES,
     SensorDeviceClass,
     SensorEntity,
+    SensorEntityCapabilityAttribute,
     SensorEntityDescription,
+    SensorEntityStateAttribute,
     SensorStateClass,
     async_rounded_state,
     async_update_suggested_units,
@@ -84,7 +89,11 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import STORAGE_KEY as RESTORE_STATE_KEY
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
-from homeassistant.util.unit_system import METRIC_SYSTEM, US_CUSTOMARY_SYSTEM
+from homeassistant.util.unit_system import (
+    METRIC_SYSTEM,
+    US_CUSTOMARY_SYSTEM,
+    UnitSystem,
+)
 
 from .common import MockRestoreSensor, MockSensor
 
@@ -638,6 +647,7 @@ async def test_restore_sensor_restore_state(
 
 async def test_translated_unit(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
 ) -> None:
     """Test translated unit."""
 
@@ -667,6 +677,8 @@ async def test_translated_unit(
         entity_id = entity0.entity_id
         state = hass.states.get(entity_id)
         assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "Tests"
+        entry = entity_registry.async_get(entity_id)
+        assert entry.original_unit_of_measurement == "Tests"
 
 
 async def test_translated_unit_with_native_unit_raises(
@@ -699,6 +711,116 @@ async def test_translated_unit_with_native_unit_raises(
         await hass.async_block_till_done()
         # Setup fails so entity_id is None
         assert entity0.entity_id is None
+
+
+@pytest.mark.parametrize(
+    (
+        "unit_system",
+        "device_class",
+        "native_unit",
+        "sensor_options",
+        "state_unit",
+        "original_unit",
+    ),
+    [
+        pytest.param(
+            US_CUSTOMARY_SYSTEM,
+            SensorDeviceClass.TEMPERATURE,
+            UnitOfTemperature.CELSIUS,
+            None,
+            UnitOfTemperature.FAHRENHEIT,
+            UnitOfTemperature.CELSIUS,
+            id="temperature_conversion",
+        ),
+        pytest.param(
+            METRIC_SYSTEM,
+            SensorDeviceClass.POWER,
+            UnitOfPower.WATT,
+            {"unit_of_measurement": UnitOfPower.KILO_WATT},
+            UnitOfPower.KILO_WATT,
+            UnitOfPower.WATT,
+            id="user_unit",
+        ),
+        pytest.param(
+            METRIC_SYSTEM,
+            SensorDeviceClass.POWER_FACTOR,
+            None,
+            {"unit_of_measurement": UnitOfRatio.PERCENTAGE},
+            UnitOfRatio.PERCENTAGE,
+            None,
+            id="no_native_unit",
+        ),
+        pytest.param(
+            METRIC_SYSTEM,
+            SensorDeviceClass.VOLTAGE,
+            "\u00b5V",
+            None,
+            UnitOfElectricPotential.MICROVOLT,
+            UnitOfElectricPotential.MICROVOLT,
+            id="ambiguous_unit",
+        ),
+    ],
+)
+async def test_original_unit_of_measurement(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    unit_system: UnitSystem,
+    device_class: SensorDeviceClass,
+    native_unit: str | None,
+    sensor_options: dict[str, str] | None,
+    state_unit: str,
+    original_unit: str | None,
+) -> None:
+    """Test the unit before conversion is stored in the entity registry."""
+    hass.config.units = unit_system
+    entry = entity_registry.async_get_or_create("sensor", "test", "very_unique")
+    entity_registry.async_update_entity_options(
+        entry.entity_id, "sensor", sensor_options
+    )
+
+    entity0 = MockSensor(
+        name="Test",
+        device_class=device_class,
+        native_unit_of_measurement=native_unit,
+        native_value="1",
+        unique_id="very_unique",
+    )
+    setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
+
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity0.entity_id)
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == state_unit
+    entry = entity_registry.async_get(entity0.entity_id)
+    assert entry.unit_of_measurement == state_unit
+    assert entry.original_unit_of_measurement == original_unit
+
+
+async def test_original_unit_of_measurement_updated(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test the original unit in the entity registry follows the native unit."""
+
+    class LateUnitSensor(MockSensor):
+        async def async_added_to_hass(self) -> None:
+            await super().async_added_to_hass()
+            self._values["native_unit_of_measurement"] = UnitOfEnergy.KILO_WATT_HOUR
+
+    entity0 = LateUnitSensor(name="Test", native_value="1", unique_id="very_unique")
+    setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
+
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
+    await hass.async_block_till_done()
+
+    entry = entity_registry.async_get(entity0.entity_id)
+    assert entry.original_unit_of_measurement == UnitOfEnergy.KILO_WATT_HOUR
+
+    entity0._values["native_unit_of_measurement"] = UnitOfEnergy.WATT_HOUR
+    entity0.async_write_ha_state()
+
+    entry = entity_registry.async_get(entity0.entity_id)
+    assert entry.original_unit_of_measurement == UnitOfEnergy.WATT_HOUR
 
 
 async def test_unit_translation_key_without_platform_raises(
@@ -1460,6 +1582,7 @@ async def test_unit_conversion_priority(
     # Assert the automatic unit conversion is stored in the registry
     entry = entity_registry.async_get(entity0.entity_id)
     assert entry.unit_of_measurement == automatic_unit
+    assert entry.original_unit_of_measurement == native_unit
     assert (
         entry.options["sensor.private"]["suggested_unit_of_measurement"]
         == automatic_unit
@@ -1477,6 +1600,7 @@ async def test_unit_conversion_priority(
     # Assert the suggested unit is stored in the registry
     entry = entity_registry.async_get(entity2.entity_id)
     assert entry.unit_of_measurement == suggested_unit
+    assert entry.original_unit_of_measurement == native_unit
     assert (
         entry.options["sensor.private"]["suggested_unit_of_measurement"]
         == suggested_unit
@@ -3289,3 +3413,31 @@ def test_device_class_converters_are_complete() -> None:
         device_class.value for device_class in SensorDeviceClass
     } - no_converter_device_classes
     assert set(UNIT_CONVERTERS.keys()) == converter_device_classes
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(sensor, id="sensor"),
+        pytest.param(sensor.const, id="sensor.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param(SensorEntityStateAttribute.LAST_RESET, id="ATTR_LAST_RESET"),
+        pytest.param(SensorEntityCapabilityAttribute.OPTIONS, id="ATTR_OPTIONS"),
+        pytest.param(
+            SensorEntityCapabilityAttribute.STATE_CLASS, id="ATTR_STATE_CLASS"
+        ),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: StrEnum,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, "ATTR_", "2028.2.0"
+    )

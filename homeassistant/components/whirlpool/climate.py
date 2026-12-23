@@ -14,9 +14,10 @@ from homeassistant.components.climate import (
     SWING_OFF,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -96,7 +97,7 @@ class AirConEntity(WhirlpoolEntity, ClimateEntity):
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
         AirConEntity._check_service_request(
-            await self._appliance.set_temp(kwargs[ATTR_TEMPERATURE])
+            await self._appliance.set_temp(kwargs[ClimateServiceArgument.TEMPERATURE])
         )
 
     @property
