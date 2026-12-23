@@ -261,8 +261,8 @@ wrap calls in an executor.` (Same verdict for both modes.)
 
 - New package: grep public modules for `async def`, inspect each
   async body and transitive helpers.
-- Bump: fetch the compare diff
-  (`https://github.com/{owner}/{repo}/compare/{old}...{new}.diff` on GitHub,
+- Bump: fetch the compare diff between `{old}` and `{new}`
+  (the compare page's `.diff` on GitHub,
   `/api/v4/projects/{id}/repository/compare?from={old}&to={new}` on
   GitLab, `/api/v1/repos/{owner}/{repo}/compare/{old}...{new}` on
   Codeberg, equivalent on other hosts). Only flag patterns on **added**
