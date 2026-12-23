@@ -316,6 +316,32 @@ class Ready(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
 
+class EntryReload(_message.Message):
+    __slots__ = ("entry_id",)
+    ENTRY_ID_FIELD_NUMBER: _ClassVar[int]
+    entry_id: str
+    def __init__(self, entry_id: _Optional[str] = ...) -> None: ...
+
+class EntryReloadResult(_message.Message):
+    __slots__ = ("ok",)
+    OK_FIELD_NUMBER: _ClassVar[int]
+    ok: bool
+    def __init__(self, ok: bool = ...) -> None: ...
+
+class StartFlow(_message.Message):
+    __slots__ = ("domain", "context", "data")
+    DOMAIN_FIELD_NUMBER: _ClassVar[int]
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    DATA_FIELD_NUMBER: _ClassVar[int]
+    domain: str
+    context: bytes
+    data: bytes
+    def __init__(self, domain: _Optional[str] = ..., context: _Optional[bytes] = ..., data: _Optional[bytes] = ...) -> None: ...
+
+class StartFlowResult(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
 class FlowInit(_message.Message):
     __slots__ = ("handler", "context", "data", "entry", "subentry_type")
     HANDLER_FIELD_NUMBER: _ClassVar[int]
@@ -331,12 +357,14 @@ class FlowInit(_message.Message):
     def __init__(self, handler: _Optional[str] = ..., context: _Optional[bytes] = ..., data: _Optional[bytes] = ..., entry: _Optional[_Union[EntrySetup, _Mapping]] = ..., subentry_type: _Optional[str] = ...) -> None: ...
 
 class FlowStep(_message.Message):
-    __slots__ = ("flow_id", "user_input")
+    __slots__ = ("flow_id", "user_input", "entry")
     FLOW_ID_FIELD_NUMBER: _ClassVar[int]
     USER_INPUT_FIELD_NUMBER: _ClassVar[int]
+    ENTRY_FIELD_NUMBER: _ClassVar[int]
     flow_id: str
     user_input: bytes
-    def __init__(self, flow_id: _Optional[str] = ..., user_input: _Optional[bytes] = ...) -> None: ...
+    entry: EntrySetup
+    def __init__(self, flow_id: _Optional[str] = ..., user_input: _Optional[bytes] = ..., entry: _Optional[_Union[EntrySetup, _Mapping]] = ...) -> None: ...
 
 class FlowAbort(_message.Message):
     __slots__ = ("flow_id",)

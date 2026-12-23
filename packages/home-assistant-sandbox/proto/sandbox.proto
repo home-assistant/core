@@ -261,6 +261,27 @@ message PingResult {
 
 message Ready {}
 
+// --- entry reload / flow start (sandbox -> main) --------------------------
+
+// Main owns the entry state, so an integration's reload has to run there.
+message EntryReload {
+  string entry_id = 1;
+}
+
+message EntryReloadResult {
+  bool ok = 1;
+}
+
+// An integration started a flow, such as reauth. Main runs it, so that the
+// user sees it, and drives it back into this worker with FlowInit.
+message StartFlow {
+  string domain = 1;
+  bytes context = 2;        // JSON object
+  optional bytes data = 3;  // JSON, unset = no initial data
+}
+
+message StartFlowResult {}
+
 // --- config flow (main -> sandbox) ----------------------------------------
 
 message FlowInit {
@@ -278,6 +299,9 @@ message FlowInit {
 message FlowStep {
   string flow_id = 1;
   optional bytes user_input = 2;  // dynamic, JSON object (unset = no input)
+  // Same entry as in FlowInit. A failed setup attempt drops the worker's copy
+  // while the flow is still open.
+  optional EntrySetup entry = 3;
 }
 
 message FlowAbort {

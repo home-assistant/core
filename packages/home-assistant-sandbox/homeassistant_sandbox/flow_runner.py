@@ -5,15 +5,16 @@ from collections.abc import Callable, Mapping
 import contextlib
 import ipaddress
 import logging
-from typing import Any, cast
+from typing import Any, cast, override
 
 from homeassistant import config_entries as ha_config_entries, loader
 from homeassistant.config_entries import (
     ConfigEntriesFlowManager,
     ConfigFlow,
+    ConfigFlowContext,
     ConfigFlowResult,
 )
-from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.data_entry_flow import BaseServiceInfo, FlowResultType, UnknownFlow
 from homeassistant.helpers import (
     area_registry as ar,
@@ -36,15 +37,19 @@ from homeassistant.helpers.service_info.usb import UsbServiceInfo
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from ._proto import sandbox_pb2 as pb
-from .channel import Channel
+from .channel import Channel, ChannelClosedError, ChannelRemoteError
 from .entry_runner import _entry_from_proto
 from .entry_sync import EntrySync
 from .messages import (
+    MSG_ENTRY_RELOAD,
     MSG_FLOW_ABORT,
     MSG_FLOW_INIT,
     MSG_FLOW_STEP,
+    MSG_START_FLOW,
+    decode_json,
     decode_json_dict,
     encode_json,
+    to_jsonable,
 )
 from .schema_bridge import serialize_schema
 
@@ -72,7 +77,42 @@ _DYNAMIC_DICT_FIELDS = (
 
 
 class _SandboxFlowManager(ConfigEntriesFlowManager):
-    """ConfigEntriesFlowManager that doesn't add CREATE_ENTRY results."""
+    """ConfigEntriesFlowManager that leaves entries and new flows to main."""
+
+    channel: Channel | None = None
+
+    @override
+    async def async_init(
+        self,
+        handler: str,
+        *,
+        context: ConfigFlowContext | None = None,
+        data: Any = None,
+    ) -> ConfigFlowResult:
+        """Ask main to start a flow that an integration in this worker wants."""
+        assert self.channel is not None
+        request = pb.StartFlow(
+            domain=handler, context=encode_json(to_jsonable(context or {}))
+        )
+        if data is not None:
+            request.data = encode_json(to_jsonable(data))
+        try:
+            await self.channel.call(MSG_START_FLOW, request)
+        except (ChannelClosedError, ChannelRemoteError) as err:
+            _LOGGER.warning("Main did not start a flow for %s: %s", handler, err)
+        # Main runs the flow and tells the user, so it is over for the caller.
+        return ConfigFlowResult(
+            type=FlowResultType.ABORT,
+            flow_id="",
+            handler=handler,
+            reason="sandbox_started_on_main",
+        )
+
+    async def async_init_from_main(
+        self, handler: str, *, context: ConfigFlowContext, data: Any
+    ) -> ConfigFlowResult:
+        """Run a flow that main started."""
+        return await super().async_init(handler, context=context, data=data)
 
     async def async_finish_flow(
         self, flow: Any, result: ConfigFlowResult
@@ -94,6 +134,39 @@ class _SandboxSubentryFlowManager(ha_config_entries.ConfigSubentryFlowManager):
         return result
 
 
+class _SandboxConfigEntries(ha_config_entries.ConfigEntries):
+    """Config entries whose reloads run on main, which owns the entry state."""
+
+    channel: Channel | None = None
+    entry_sync: EntrySync | None = None
+
+    @override
+    async def async_reload(self, entry_id: str) -> bool:
+        """Reload an entry through main."""
+        self.async_get_known_entry(entry_id)
+        assert self.channel is not None
+        if self.entry_sync is not None:
+            # Main sets the entry up again from its own copy.
+            await self.entry_sync.flush(entry_id)
+        try:
+            result = await self.channel.call(
+                MSG_ENTRY_RELOAD, pb.EntryReload(entry_id=entry_id)
+            )
+        except (ChannelClosedError, ChannelRemoteError) as err:
+            _LOGGER.warning("Main did not reload entry %s: %s", entry_id, err)
+            return False
+        return bool(result.ok)
+
+    @override
+    @callback
+    def async_schedule_reload(self, entry_id: str) -> None:
+        """Schedule a reload through main."""
+        entry = self.async_get_known_entry(entry_id)
+        self.hass.async_create_task(
+            self.async_reload(entry_id), f"config entry reload {entry.title}"
+        )
+
+
 class FlowRunner:
     """Run config flows inside the sandbox process."""
 
@@ -109,7 +182,7 @@ class FlowRunner:
         hass = HomeAssistant(config_dir)
         hass.config.skip_pip = True
         hass.config.skip_pip_packages = []
-        hass.config_entries = ha_config_entries.ConfigEntries(hass, {})
+        hass.config_entries = _SandboxConfigEntries(hass, {})
         # Swap in the sandbox-aware flow manager *after* ConfigEntries
         # has built its default one, so we inherit all the wiring.
         hass.config_entries.flow = _SandboxFlowManager(hass, hass.config_entries, {})
@@ -134,9 +207,17 @@ class FlowRunner:
 
     def register(self, channel: Channel) -> None:
         """Register the ``sandbox/flow_*`` handlers on ``channel``."""
+        config_entries = cast(_SandboxConfigEntries, self.hass.config_entries)
+        config_entries.channel = channel
+        config_entries.entry_sync = self.entry_sync
+        self._flow_manager.channel = channel
         channel.register(MSG_FLOW_INIT, self._handle_flow_init)
         channel.register(MSG_FLOW_STEP, self._handle_flow_step)
         channel.register(MSG_FLOW_ABORT, self._handle_flow_abort)
+
+    @property
+    def _flow_manager(self) -> _SandboxFlowManager:
+        return cast(_SandboxFlowManager, self.hass.config_entries.flow)
 
     async def async_stop(self) -> None:
         """Tear down in-progress flows and stop the private hass."""
@@ -155,7 +236,7 @@ class FlowRunner:
 
     async def _handle_flow_init(self, msg: pb.FlowInit) -> pb.FlowResult:
         context = decode_json_dict(msg.context)
-        data = decode_json_dict(msg.data) if msg.HasField("data") else None
+        data = decode_json(msg.data) if msg.HasField("data") else None
         # Discovery-sourced flows carry their context/payload as JSON-safe
         # dicts (the proxy flattened the *ServiceInfo / DiscoveryKey objects);
         # rebuild the real types so async_step_<source> sees what it expects.
@@ -174,8 +255,10 @@ class FlowRunner:
             ):
                 self._subentry_flows.add(result["flow_id"])
         else:
-            manager = self.hass.config_entries.flow
-            result = await manager.async_init(msg.handler, context=context, data=data)
+            manager = self._flow_manager
+            result = await manager.async_init_from_main(
+                msg.handler, context=context, data=data
+            )
         if self.entry_sync is not None:
             await self.entry_sync.flush()
         return _marshal_result(result, manager)
@@ -191,6 +274,8 @@ class FlowRunner:
             self.entry_sync.track(entry)
 
     async def _handle_flow_step(self, msg: pb.FlowStep) -> pb.FlowResult:
+        if msg.HasField("entry"):
+            self._ensure_flow_entry(msg.entry)
         user_input = (
             decode_json_dict(msg.user_input) if msg.HasField("user_input") else None
         )

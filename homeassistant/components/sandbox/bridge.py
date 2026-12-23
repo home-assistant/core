@@ -1,14 +1,17 @@
 """Main-side bridge — owns the per-sandbox entity registry + outbound dispatch."""
 
+import asyncio
 from collections import OrderedDict
 from datetime import datetime, timedelta
 import logging
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, cast
 
 from homeassistant.config_entries import (
     SIGNAL_CONFIG_ENTRY_CHANGED,
+    SOURCE_REAUTH,
     ConfigEntry,
     ConfigEntryChange,
+    ConfigFlowContext,
 )
 from homeassistant.const import (
     EVENT_CALL_SERVICE,
@@ -26,7 +29,11 @@ from homeassistant.const import (
 )
 from homeassistant.core import CALLBACK_TYPE, Context, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    device_registry as dr,
+    discovery_flow,
+    entity_registry as er,
+)
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_component import DATA_INSTANCES, EntityComponent
 from homeassistant.helpers.entity_platform import EntityPlatform
@@ -42,9 +49,11 @@ from .messages import (
     MSG_CALL_SERVICE,
     MSG_CORE_CONFIG,
     MSG_ENTITY_QUERY,
+    MSG_ENTRY_RELOAD,
     MSG_FIRE_EVENT,
     MSG_REGISTER_ENTITY,
     MSG_REGISTER_SERVICE,
+    MSG_START_FLOW,
     MSG_STATE_CHANGED,
     MSG_STORE_LOAD,
     MSG_STORE_REMOVE,
@@ -154,6 +163,8 @@ class SandboxBridge:
         channel.register(MSG_REGISTER_SERVICE, self._handle_register_service)
         channel.register(MSG_UNREGISTER_SERVICE, self._handle_unregister_service)
         channel.register_push_inline(MSG_FIRE_EVENT, self._handle_fire_event)
+        channel.register(MSG_ENTRY_RELOAD, self._handle_entry_reload)
+        channel.register(MSG_START_FLOW, self._handle_start_flow)
         channel.register(MSG_STORE_LOAD, self._handle_store_load)
         channel.register(MSG_STORE_SAVE, self._handle_store_save)
         channel.register(MSG_STORE_REMOVE, self._handle_store_remove)
@@ -487,6 +498,62 @@ class SandboxBridge:
         if self.hass.services.has_service(domain, service):
             self.hass.services.async_remove(domain, service)
         return pb.UnregisterServiceResult(ok=True, removed=True)
+
+    def _owned_entry(self, entry_id: str) -> ConfigEntry:
+        """Return an entry that belongs to this group or raise."""
+        entry = self.hass.config_entries.async_get_entry(entry_id)
+        if entry is None or entry.sandbox != self.group:
+            raise HomeAssistantError(
+                f"entry {entry_id!r} not owned by group {self.group!r}"
+            )
+        return entry
+
+    async def _handle_entry_reload(self, msg: pb.EntryReload) -> pb.EntryReloadResult:
+        """Reload an entry on behalf of its integration."""
+        entry = self._owned_entry(msg.entry_id)
+        # The channel cancels its handlers when the worker dies, which must not
+        # leave the entry half reloaded.
+        reload_task = self.hass.async_create_task(
+            self.hass.config_entries.async_reload(entry.entry_id)
+        )
+        return pb.EntryReloadResult(ok=await asyncio.shield(reload_task))
+
+    async def _handle_start_flow(self, msg: pb.StartFlow) -> pb.StartFlowResult:
+        """Start a flow that an integration asked for."""
+        raw_context = decode_json_dict(msg.context)
+        discovery_key = raw_context.pop("discovery_key", None)
+        context = cast(ConfigFlowContext, raw_context)
+        data = decode_json(msg.data) if msg.HasField("data") else None
+        if context.get("source") == SOURCE_REAUTH:
+            entry = self._owned_entry(context["entry_id"])
+            self.hass.async_create_task(self._async_start_reauth(entry, context, data))
+            return pb.StartFlowResult()
+        if msg.domain not in self._owned_domains():
+            raise HomeAssistantError(
+                f"start_flow: domain {msg.domain!r} not owned by group {self.group!r}"
+            )
+        discovery_flow.async_create_flow(
+            self.hass,
+            msg.domain,
+            context,
+            data,
+            discovery_key=discovery_flow.DiscoveryKey.from_json_dict(discovery_key)
+            if discovery_key
+            else None,
+        )
+        return pb.StartFlowResult()
+
+    async def _async_start_reauth(
+        self,
+        entry: ConfigEntry,
+        context: ConfigFlowContext,
+        data: dict[str, Any] | None,
+    ) -> None:
+        """Start reauth once a running setup attempt has finished."""
+        async with entry.setup_lock:
+            pass
+        if self.hass.config_entries.async_get_entry(entry.entry_id) is entry:
+            entry.async_start_reauth(self.hass, context, data)
 
     async def _handle_store_load(self, msg: pb.StoreLoad) -> pb.StoreLoadResult:
         """Serve a sandbox-side ``Store.async_load``."""

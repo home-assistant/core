@@ -1,5 +1,8 @@
 """Wire-protocol constants, typed proto registry + dynamic-payload JSON codec."""
 
+from collections.abc import Mapping
+import dataclasses
+from ipaddress import IPv4Address, IPv6Address
 from typing import Any, Final
 
 from google.protobuf.message import Message
@@ -32,6 +35,8 @@ MSG_STATE_CHANGED: Final = "sandbox/state_changed"
 MSG_REGISTER_SERVICE: Final = "sandbox/register_service"
 MSG_UNREGISTER_SERVICE: Final = "sandbox/unregister_service"
 MSG_FIRE_EVENT: Final = "sandbox/fire_event"
+MSG_ENTRY_RELOAD: Final = "sandbox/entry_reload"
+MSG_START_FLOW: Final = "sandbox/start_flow"
 # main -> sandbox one-way push: live core-config update (entry_setup carries
 # the initial snapshot; this keeps a running sandbox in step when the user
 # changes the home location / units / language on main).
@@ -68,6 +73,8 @@ REGISTRY: dict[str, tuple[type[Message], type[Message] | None]] = {
         pb.UnregisterServiceResult,
     ),
     MSG_FIRE_EVENT: (pb.FireEvent, None),
+    MSG_ENTRY_RELOAD: (pb.EntryReload, pb.EntryReloadResult),
+    MSG_START_FLOW: (pb.StartFlow, pb.StartFlowResult),
     MSG_CORE_CONFIG: (pb.CoreConfig, None),
     MSG_STORE_LOAD: (pb.StoreLoad, pb.StoreLoadResult),
     MSG_STORE_SAVE: (pb.StoreSave, pb.StoreSaveResult),
@@ -104,6 +111,34 @@ def decode_json_dict(data: bytes) -> dict[str, Any]:
         return {}
     decoded: dict[str, Any] = orjson.loads(data)
     return decoded
+
+
+def to_jsonable(value: Any) -> Any:
+    """Coerce a flow ``context`` / first-step payload into plain JSON data."""
+    if isinstance(value, Mapping):
+        return {str(key): to_jsonable(val) for key, val in value.items()}
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return {
+            field.name: to_jsonable(getattr(value, field.name))
+            for field in dataclasses.fields(value)
+        }
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [to_jsonable(item) for item in value]
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, (str, int, float)):
+        return value
+    if isinstance(value, (IPv4Address, IPv6Address)):
+        return str(value)
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "replace")
+    # Last-resort backstop for an exotic type: fall through to ``.value`` if it
+    # looks enum-ish, else ``str()`` — never let an unmappable object crash the
+    # marshal (the caller's ``except`` is the next net).
+    enum_value = getattr(value, "value", None)
+    if isinstance(enum_value, (str, int, float, bool)):
+        return enum_value
+    return str(value)
 
 
 # --- DeviceInfo bridging --------------------------------------------------
@@ -246,6 +281,7 @@ def core_config_to_proto(config: Any) -> pb.CoreConfig:
 __all__ = [
     "MSG_CALL_SERVICE",
     "MSG_ENTITY_QUERY",
+    "MSG_ENTRY_RELOAD",
     "MSG_ENTRY_SETUP",
     "MSG_ENTRY_UNLOAD",
     "MSG_ENTRY_UPDATE",
@@ -259,6 +295,7 @@ __all__ = [
     "MSG_REGISTER_ENTITY",
     "MSG_REGISTER_SERVICE",
     "MSG_SHUTDOWN",
+    "MSG_START_FLOW",
     "MSG_STATE_CHANGED",
     "MSG_STORE_LOAD",
     "MSG_STORE_REMOVE",
@@ -272,4 +309,5 @@ __all__ = [
     "device_info_to_proto",
     "encode_json",
     "make_entity_description",
+    "to_jsonable",
 ]

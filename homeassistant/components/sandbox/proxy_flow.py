@@ -1,12 +1,10 @@
 """Proxy :class:`ConfigFlow` that forwards every step to a sandbox runtime."""
 
-from collections.abc import Mapping
-import dataclasses
-from ipaddress import IPv4Address, IPv6Address
 import logging
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 from homeassistant.config_entries import (
+    ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
     ConfigSubentryFlow,
@@ -25,42 +23,18 @@ from .messages import (
     decode_json_dict,
     encode_json,
     entry_to_setup_proto,
+    to_jsonable,
 )
 from .schema_bridge import reconstruct_schema
+
+if TYPE_CHECKING:
+    from .bridge import SandboxBridge
 
 _LOGGER = logging.getLogger(__name__)
 
 # Holds fire-and-forget abort tasks alive long enough to complete; the
 # framework's ``async_remove`` is synchronous so we can't await them inline.
 _BACKGROUND_ABORTS: set = set()
-
-
-def _to_jsonable(value: Any) -> Any:
-    """Coerce a flow ``context`` / first-step payload into plain JSON data."""
-    if isinstance(value, Mapping):
-        return {str(key): _to_jsonable(val) for key, val in value.items()}
-    if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        return {
-            field.name: _to_jsonable(getattr(value, field.name))
-            for field in dataclasses.fields(value)
-        }
-    if isinstance(value, (list, tuple, set, frozenset)):
-        return [_to_jsonable(item) for item in value]
-    if isinstance(value, bool) or value is None:
-        return value
-    if isinstance(value, (str, int, float)):
-        return value
-    if isinstance(value, (IPv4Address, IPv6Address)):
-        return str(value)
-    if isinstance(value, bytes):
-        return value.decode("utf-8", "replace")
-    # Last-resort backstop for an exotic type: fall through to ``.value`` if it
-    # looks enum-ish, else ``str()`` — never let an unmappable object crash the
-    # marshal (the broadened ``except`` in ``_forward_step`` is the next net).
-    enum_value = getattr(value, "value", None)
-    if isinstance(enum_value, (str, int, float, bool)):
-        return enum_value
-    return str(value)
 
 
 class _SandboxFlowProxyMixin:
@@ -131,46 +105,31 @@ class _SandboxFlowProxyMixin:
                 # Discovery and reauth flows need their initial payload on the first step.
                 request = pb.FlowInit(
                     handler=self._handler_key,
-                    context=encode_json(_to_jsonable(dict(self.context))),
+                    context=encode_json(to_jsonable(dict(self.context))),
                 )
                 if self._remote_subentry_type is not None:
                     request.subentry_type = self._remote_subentry_type
                 if user_input is not None:
-                    request.data = encode_json(_to_jsonable(user_input))
-                # Seed the main-owned entry so worker flows can resolve it.
-                if (
-                    entry_id := (
-                        self.handler[0]
-                        if self._remote_subentry_type is not None
-                        else self.context.get("entry_id")
-                    )
-                ) is not None and (
-                    entry := self.hass.config_entries.async_get_entry(entry_id)
-                ) is not None:
-                    request.entry.CopyFrom(entry_to_setup_proto(entry))
-                    sandbox_data = self.hass.data.get(DATA_SANDBOX)
-                    if (
-                        sandbox_data is not None
-                        and (bridge := sandbox_data.bridges.get(self._sandbox_group))
-                        is not None
-                    ):
-                        await bridge.entry_sync.flush(entry.entry_id)
-                        bridge.entry_sync.async_prepare_setup(entry, request.entry)
-                        if (subentry_id := self.context.get("subentry_id")) is not None:
-                            request.context = encode_json(
-                                _to_jsonable(dict(self.context))
-                                | {
-                                    "subentry_id": bridge.entry_sync.remote_subentry_id(
-                                        entry.entry_id, subentry_id
-                                    )
-                                }
+                    request.data = encode_json(to_jsonable(user_input))
+                if (entry := await self._async_prepare_entry(request)) is not None and (
+                    (subentry_id := self.context.get("subentry_id")) is not None
+                    and (bridge := self._bridge) is not None
+                ):
+                    request.context = encode_json(
+                        to_jsonable(dict(self.context))
+                        | {
+                            "subentry_id": bridge.entry_sync.remote_subentry_id(
+                                entry.entry_id, subentry_id
                             )
+                        }
+                    )
                 result = await channel.call(MSG_FLOW_INIT, request)
                 self._sandbox_flow_id = (
                     result.flow_id if result.HasField("flow_id") else None
                 )
             else:
                 step = pb.FlowStep(flow_id=self._sandbox_flow_id)
+                await self._async_prepare_entry(step)
                 if self._awaiting_menu_selection:
                     # Menu choices continue the current step instead of starting a new one.
                     self._awaiting_menu_selection = False
@@ -197,7 +156,7 @@ class _SandboxFlowProxyMixin:
             )
             return self.async_abort(reason="sandbox_flow_error")
         except (TypeError, ValueError) as err:
-            # Backstop: an unmapped payload type slipped past ``_to_jsonable``
+            # Backstop: an unmapped payload type slipped past ``to_jsonable``
             # and ``encode_json`` rejected it (orjson raises a TypeError
             # subclass). Abort cleanly rather than let the marshalling
             # exception crash the flow unhandled.
@@ -212,6 +171,35 @@ class _SandboxFlowProxyMixin:
 
         await self._apply_remote_context(result)
         return self._adapt_result(result, step_id)
+
+    @property
+    def _bridge(self) -> SandboxBridge | None:
+        """The live bridge to this flow's worker."""
+        sandbox_data = self.hass.data.get(DATA_SANDBOX)
+        if sandbox_data is None:
+            return None
+        return sandbox_data.bridges.get(self._sandbox_group)
+
+    @property
+    def _target_entry_id(self) -> str | None:
+        """The ID of the entry this flow works on, if any."""
+        if self._remote_subentry_type is not None:
+            return self.handler[0]
+        return self.context.get("entry_id")
+
+    async def _async_prepare_entry(
+        self, request: pb.FlowInit | pb.FlowStep
+    ) -> ConfigEntry | None:
+        """Attach the main-owned entry so worker flows can resolve it."""
+        if (entry_id := self._target_entry_id) is None or (
+            entry := self.hass.config_entries.async_get_entry(entry_id)
+        ) is None:
+            return None
+        request.entry.CopyFrom(entry_to_setup_proto(entry))
+        if (bridge := self._bridge) is not None:
+            await bridge.entry_sync.flush(entry.entry_id)
+            bridge.entry_sync.async_prepare_setup(entry, request.entry)
+        return entry
 
     async def _apply_remote_context(self, result: pb.FlowResult) -> None:
         """Mirror ``unique_id`` (and other context bits) onto our own flow."""
