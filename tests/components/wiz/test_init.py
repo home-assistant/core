@@ -27,6 +27,26 @@ from . import (
 )
 
 
+async def test_setup_empty_dns_result(hass: HomeAssistant) -> None:
+    """Retry setup when the configured hostname has no addresses."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, unique_id=FAKE_MAC, data={CONF_HOST: "bulb.local"}
+    )
+    entry.add_to_hass(hass)
+    with (
+        patch("homeassistant.components.wiz.discovery.find_wizlights", return_value=[]),
+        patch(
+            "homeassistant.helpers.aiohttp_client.HomeAssistantTCPConnector.async_resolve_host",
+            return_value=[],
+        ),
+        patch("homeassistant.components.wiz.wizlight") as create,
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    create.assert_not_called()
+
+
 @pytest.mark.parametrize("new_address", ["192.0.2.42", "2001:db8::1"])
 async def test_hostname_address_change(hass: HomeAssistant, new_address: str) -> None:
     """Prefer IPv4 initially and reload with the only address left after a failure."""
@@ -51,8 +71,14 @@ async def test_hostname_address_change(hass: HomeAssistant, new_address: str) ->
         await hass.async_block_till_done(wait_background_tasks=True)
         create.assert_called_once_with(FAKE_IP)
         bulb.updateState.side_effect = OSError
+        resolve.side_effect = OSError
+        async_fire_time_changed(hass, utcnow() + dt.timedelta(seconds=16))
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert resolve.await_count == 2
+        create.assert_called_once_with(FAKE_IP)
+        resolve.side_effect = None
         resolve.return_value = [{"host": new_address}]
-        await entry.runtime_data.coordinator.async_refresh()
+        async_fire_time_changed(hass, utcnow() + dt.timedelta(seconds=32))
         await hass.async_block_till_done(wait_background_tasks=True)
         create.assert_called_with(new_address)
     assert entry.state is ConfigEntryState.LOADED

@@ -9,7 +9,7 @@ from pywizlight.discovery import DiscoveredBulb
 from pywizlight.exceptions import WizLightConnectionError, WizLightTimeOutError
 
 from homeassistant.components import onboarding
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import ConfigEntryState, ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_DEVICE, CONF_HOST
 from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
@@ -19,6 +19,7 @@ from .const import DEFAULT_NAME, DISCOVER_SCAN_TIMEOUT, DOMAIN, WIZ_CONNECT_EXCE
 from .discovery import async_discover_devices
 from .utils import (
     _short_mac,
+    async_get_connector,
     async_resolve_host,
     handle_ipv6_connection_error,
     name_from_bulb_type_and_mac,
@@ -67,6 +68,13 @@ class WizConfigFlow(ConfigFlow, domain=DOMAIN):
         mac = device.mac_address
         entry = await self.async_set_unique_id(mac)
         if entry and (host := entry.data.get(CONF_HOST)) and not is_ip_address(host):
+            if (
+                entry.state is ConfigEntryState.LOADED
+                and entry.runtime_data.bulb.ip != ip_address
+            ):
+                # async_resolve_host caches lookups under port 0.
+                async_get_connector(self.hass).clear_dns_cache(host, 0)
+                self.hass.config_entries.async_schedule_reload(entry.entry_id)
             self._abort_if_unique_id_configured()
         self._abort_if_unique_id_configured(updates={CONF_HOST: ip_address})
         await self._async_connect_discovered_or_abort()
