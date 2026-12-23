@@ -688,9 +688,8 @@ async def test_stream_starts_with_cached_image_on_failure(
     client = await hass_client()
     snapshot = await client.get("/api/camera_proxy/camera.config_test")
     assert await snapshot.read() == b"cached"
-    # Expire the frame-rate cache so the first stream poll hits the route.
-    camera = get_camera_from_entity_id(hass, "camera.config_test")
-    camera._last_update = 0.0
+    # Wait past the 50 ms frame-rate cache window before opening the stream.
+    await asyncio.sleep(0.06)
 
     route.side_effect = [
         httpx2.TimeoutException,
@@ -731,42 +730,39 @@ async def test_stream_forwards_newer_cached_image(
             httpx2.Response(200, content=b""),
         ]
     )
-    snapshot_task: asyncio.Task[bytes] | None = None
     in_snapshot = False
-    poll_count = 0
-
-    async def _snapshot() -> bytes:
-        nonlocal in_snapshot
-        in_snapshot = True
-        try:
-            snapshot = await client.get("/api/camera_proxy/camera.config_test")
-            return await snapshot.read()
-        finally:
-            in_snapshot = False
 
     def _response(_request: Any) -> httpx2.Response:
-        nonlocal snapshot_task, poll_count
         if in_snapshot:
             return httpx2.Response(200, content=b"newer")
         outcome = next(outcomes)
-        poll_count += 1
-        if poll_count == 3:
-            # Refresh the shared cache from another request between polls.
-            snapshot_task = asyncio.create_task(_snapshot())
         if isinstance(outcome, Exception):
             raise outcome
         return outcome
 
     respx.get("http://example.com/still.jpg").mock(side_effect=_response)
 
-    response = await client.get(
+    async with client.get(
         "/api/camera_proxy_stream/camera.config_test?interval=0.5"
-    )
-    body = await response.read()
+    ) as response:
+        assert response.status == HTTPStatus.OK
+        chunks: list[bytes] = []
+        while b"".join(chunks).count(b"--frameboundary\r\n") < 4:
+            chunk = await response.content.read(1024)
+            assert chunk
+            chunks.append(chunk)
 
-    assert response.status == HTTPStatus.OK
-    assert snapshot_task is not None
-    assert await snapshot_task == b"newer"
+        in_snapshot = True
+        try:
+            snapshot = await client.get("/api/camera_proxy/camera.config_test")
+            assert await snapshot.read() == b"newer"
+        finally:
+            in_snapshot = False
+        # Expire the 50 ms frame-rate cache before the next stream poll.
+        await asyncio.sleep(0.06)
+
+        body = b"".join(chunks) + await response.content.read()
+
     assert _mjpeg_parts(body) == [
         b"first",
         b"first",
