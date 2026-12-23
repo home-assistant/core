@@ -28,7 +28,9 @@ rules:
   has-entity-name: done
   runtime-data: done
   test-before-configure: done
-  test-before-setup: done
+  test-before-setup:
+    status: todo
+    comment: An invalid API key raises ConfigEntryError instead of ConfigEntryAuthFailed.
   unique-config-entry: done
 
   # Silver
@@ -43,7 +45,7 @@ rules:
   log-when-unavailable: todo
   parallel-updates: todo
   reauthentication-flow: todo
-  test-coverage: done
+  test-coverage: todo
 
   # Gold
   devices: done
@@ -53,7 +55,9 @@ rules:
   docs-data-update: done
   docs-examples: done
   docs-known-limitations: done
-  docs-supported-devices: todo
+  docs-supported-devices:
+    status: exempt
+    comment: This integration does not have any physical devices.
   docs-supported-functions: done
   docs-troubleshooting: todo
   docs-use-cases: todo
