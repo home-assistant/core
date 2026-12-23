@@ -139,6 +139,32 @@ async def test_name(
 
 
 @pytest.mark.usefixtures("setup_emby")
+async def test_device_updated_with_session(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_devices: dict[str, MagicMock],
+    mock_emby_server: MagicMock,
+) -> None:
+    """Test a client rename and app update are applied to the device."""
+    update_callback = mock_emby_server.add_update_callback.call_args_list[0].args[0]
+
+    mock_devices[TV_DEVICE_ID].name = "Bedroom TV"
+    mock_devices[TV_DEVICE_ID].app_version = "3.0.21"
+    update_callback(TV_DEVICE_ID)
+    await hass.async_block_till_done()
+
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{SERVER_ID}_{TV_DEVICE_ID}"), ENTRY_ID
+    )
+    assert device is not None
+    assert device.name == "Bedroom TV"
+    assert device.sw_version == "3.0.21"
+    state = hass.states.get(TV_ENTITY_ID)
+    assert state is not None
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "Bedroom TV"
+
+
+@pytest.mark.usefixtures("setup_emby")
 async def test_availability_follows_session(
     hass: HomeAssistant,
     mock_devices: dict[str, MagicMock],
