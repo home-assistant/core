@@ -1,5 +1,6 @@
 """Support for recorder services."""
 
+import asyncio
 from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import cast
@@ -150,6 +151,8 @@ SERVICE_GET_HISTORY_SCHEMA = probatio.Schema(
 MAX_GET_HISTORY_ENTITIES = 100
 MAX_GET_HISTORY_RECORDS_PER_ENTITY = 1000
 
+PURGE_ENTITIES_SYNC_TIMEOUT = 10
+
 
 async def _async_handle_purge_service(service: ServiceCall) -> None:
     """Handle calls to the purge service."""
@@ -178,14 +181,21 @@ async def _async_handle_purge_entities_service(service: ServiceCall) -> None:
         # Commit pending writes first, so states of a new entity are seen
         future = service.hass.loop.create_future()
         instance.queue_task(SynchronizeTask(future))
-        await future
-        if await instance.async_add_executor_job(
-            is_statistics_only, instance, entity_filter
-        ):
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="purge_entities_statistics_only",
-            )
+        try:
+            async with asyncio.timeout(PURGE_ENTITIES_SYNC_TIMEOUT):
+                await future
+        except TimeoutError:
+            # The recorder is busy, or a database error dropped the task and its
+            # future never resolves: queue the purge without the check
+            pass
+        else:
+            if await instance.async_add_executor_job(
+                is_statistics_only, instance, entity_filter
+            ):
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="purge_entities_statistics_only",
+                )
     instance.queue_task(PurgeEntitiesTask(entity_filter, purge_before))
 
 

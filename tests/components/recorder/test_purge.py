@@ -48,7 +48,11 @@ from homeassistant.components.recorder.services import (
     RecorderService,
     RecorderServiceArgument,
 )
-from homeassistant.components.recorder.tasks import PurgeEntitiesTask, PurgeTask
+from homeassistant.components.recorder.tasks import (
+    PurgeEntitiesTask,
+    PurgeTask,
+    SynchronizeTask,
+)
 from homeassistant.components.recorder.util import session_scope
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -1887,6 +1891,30 @@ async def test_purge_entities_before_recorder_ready(
             )
     assert [type(call.args[0]) for call in queue_task.call_args_list] == [
         PurgeEntitiesTask
+    ]
+
+
+async def test_purge_entities_recorder_does_not_sync(
+    hass: HomeAssistant, recorder_mock: Recorder
+) -> None:
+    """Test purge_entities still queues the purge if pending writes are not committed."""
+    with (
+        patch(
+            "homeassistant.components.recorder.services.PURGE_ENTITIES_SYNC_TIMEOUT", 0
+        ),
+        # A database error drops the task without resolving its future
+        patch.object(recorder_mock, "queue_task") as queue_task,
+    ):
+        async with asyncio.timeout(5):
+            await hass.services.async_call(
+                DOMAIN,
+                RecorderService.PURGE_ENTITIES,
+                {"entity_id": "sensor.orphan"},
+                blocking=True,
+            )
+    assert [type(call.args[0]) for call in queue_task.call_args_list] == [
+        SynchronizeTask,
+        PurgeEntitiesTask,
     ]
 
 
