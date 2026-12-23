@@ -24,6 +24,9 @@ _UPLOAD_MARGIN = timedelta(seconds=20)
 _MIN_INTERVAL = timedelta(seconds=30)
 # The coordinator timer can fire up to a second early, see update_coordinator
 _CLOCK_TOLERANCE = timedelta(seconds=1)
+# Dexcom Share sometimes rejects a valid password for a while, so only ask
+# for reauthentication when the rejection persists
+_MAX_ACCOUNT_ERRORS = 3
 
 type DexcomConfigEntry = ConfigEntry[DexcomCoordinator]
 
@@ -47,6 +50,7 @@ class DexcomCoordinator(DataUpdateCoordinator[GlucoseReading | None]):
         )
         self.dexcom = dexcom
         self._unchanged_polls = 0
+        self._account_errors = 0
 
     @override
     async def _async_update_data(self) -> GlucoseReading | None:
@@ -58,15 +62,22 @@ class DexcomCoordinator(DataUpdateCoordinator[GlucoseReading | None]):
                 self.dexcom.get_current_glucose_reading
             )
         except AccountError as error:
-            raise ConfigEntryAuthFailed(
+            self._account_errors += 1
+            if self._account_errors >= _MAX_ACCOUNT_ERRORS:
+                raise ConfigEntryAuthFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="account_error",
+                ) from error
+            raise UpdateFailed(
                 translation_domain=DOMAIN,
-                translation_key="account_error",
+                translation_key="account_rejected",
             ) from error
         except SessionError as error:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="session_error",
             ) from error
+        self._account_errors = 0
         self.update_interval = self._next_interval(reading)
         return reading
 

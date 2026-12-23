@@ -80,13 +80,21 @@ async def test_unload_entry(hass: HomeAssistant) -> None:
 async def test_update_account_error_starts_reauth(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
-    """Test an account error during a data update starts reauth."""
+    """Test a persistent account error during data updates starts reauth."""
     entry = await init_integration(hass)
 
     with patch(
         "homeassistant.components.dexcom.Dexcom.get_current_glucose_reading",
         side_effect=AccountError,
     ):
+        for _ in range(2):
+            freezer.tick(timedelta(seconds=180))
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done()
+            # A single rejection can be transient, keep polling
+            assert not hass.config_entries.flow.async_progress()
+            assert not entry.runtime_data.last_update_success
+
         freezer.tick(timedelta(seconds=180))
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
@@ -95,3 +103,23 @@ async def test_update_account_error_starts_reauth(
     assert len(flows) == 1
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
     assert flows[0]["context"]["entry_id"] == entry.entry_id
+
+
+async def test_update_transient_account_error_recovers(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a successful update resets the account error count."""
+    entry = await init_integration(hass)
+
+    for side_effect in (AccountError, AccountError, None, AccountError, AccountError):
+        with patch(
+            "homeassistant.components.dexcom.Dexcom.get_current_glucose_reading",
+            side_effect=side_effect,
+            return_value=None,
+        ):
+            freezer.tick(timedelta(seconds=180))
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done()
+
+    assert not hass.config_entries.flow.async_progress()
+    assert entry.state is ConfigEntryState.LOADED
