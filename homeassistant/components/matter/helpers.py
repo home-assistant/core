@@ -40,6 +40,13 @@ CHILD_DEVICE_TYPES: set[type[DeviceType]] = {
 # change.
 NODE_DEVICE_CLUSTER_IDS: set[int] = {EveCluster.id}
 
+# Electrical measurement clusters whose entities stay on the node device when
+# the endpoint's Power Topology reports Node Topology, see `_has_node_topology`.
+ELECTRICAL_MEASUREMENT_CLUSTER_IDS: set[int] = {
+    clusters.ElectricalPowerMeasurement.id,
+    clusters.ElectricalEnergyMeasurement.id,
+}
+
 
 class MissingNode(HomeAssistantError):
     """Exception raised when we can't find a node."""
@@ -253,8 +260,8 @@ def endpoint_requires_child_device(endpoint: MatterEndpoint) -> bool:
 
     True for an endpoint of a sibling group that splits into named child devices,
     see `get_child_device_names`. Its entities are then placed on its own child
-    device, apart from those of a vendor cluster covering the node, see
-    `get_entity_child_device_owner`.
+    device, apart from those of a vendor cluster or a Node Topology electrical
+    measurement covering the node, see `get_entity_child_device_owner`.
     """
     # Skip naming the whole node for endpoints that can never split.
     if not _endpoint_maps_to_node_device(endpoint) or not (
@@ -262,6 +269,23 @@ def endpoint_requires_child_device(endpoint: MatterEndpoint) -> bool:
     ):
         return False
     return endpoint.endpoint_id in get_child_device_names(endpoint.node)
+
+
+def _has_node_topology(endpoint: MatterEndpoint) -> bool:
+    """Return if the endpoint's Power Topology cluster covers the whole node.
+
+    The Node Topology feature means the endpoint's electrical measurements are
+    for the whole node, not just itself, e.g. a multi-relay module whose only
+    Electrical Sensor endpoint, measuring the whole module, also hosts one of
+    its relays.
+    """
+    feature_map = endpoint.get_attribute_value(
+        None, clusters.PowerTopology.Attributes.FeatureMap
+    )
+    return bool(
+        feature_map
+        and feature_map & clusters.PowerTopology.Bitmaps.Feature.kNodeTopology
+    )
 
 
 def get_power_topology_endpoint_id(endpoint: MatterEndpoint) -> int | None:
@@ -313,9 +337,15 @@ def get_entity_child_device_owner(
     """Return the endpoint whose child device holds an entity of the endpoint.
 
     Like `get_child_device_owner`, except that the entities of a vendor cluster
-    covering the whole node stay on the node device.
+    covering the whole node, or of an electrical measurement cluster the
+    endpoint's Power Topology reports as covering the whole node (see
+    `_has_node_topology`), stay on the node device.
     """
     if primary_attribute.cluster_id in NODE_DEVICE_CLUSTER_IDS:
+        return None
+    if primary_attribute.cluster_id in ELECTRICAL_MEASUREMENT_CLUSTER_IDS and (
+        _has_node_topology(endpoint)
+    ):
         return None
     return get_child_device_owner(endpoint)
 

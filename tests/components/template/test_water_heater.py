@@ -1011,10 +1011,22 @@ async def test_flow_preview(
             "name": "My template",
             "operation_mode": "{{ 'eco' }}",
             **MINIMUM_REQUIREMENTS,
+            "on_off_actions": {"turn_on": [], "turn_off": []},
+            "temperature_options": {
+                "target_temperature": "{{ 50 }}",
+                "set_temperature": [],
+            },
+            "away_mode_options": {
+                "away_mode": "{{ 'on' }}",
+                "turn_away_mode_on": [],
+                "turn_away_mode_off": [],
+            },
         },
     )
 
     assert state["state"] == "eco"
+    assert state["attributes"]["temperature"] == 50
+    assert state["attributes"]["away_mode"] == "on"
 
 
 @pytest.mark.parametrize(

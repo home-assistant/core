@@ -1,21 +1,34 @@
 """Tests for the sensor module."""
 
 from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import MagicMock, Mock
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_load_json_object_fixture,
+)
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
-from pyvesync.const import AirQualityLevel
+from pyvesync.const import AirQualityLevel, ProductTypes
+from pyvesync.devices.vesyncpurifier import VeSyncAirBypass, VeSyncAirEleva
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.fan import DOMAIN as FAN_DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
-from homeassistant.components.vesync.const import UPDATE_INTERVAL
-from homeassistant.const import STATE_UNKNOWN
+from homeassistant.components.vesync.const import DOMAIN, UPDATE_INTERVAL
+from homeassistant.const import STATE_UNKNOWN, EntityCategory
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from .common import ALL_DEVICE_NAMES, ENTITY_HUMIDIFIER_HUMIDITY, mock_devices_response
+from .common import (
+    ALL_DEVICE_NAMES,
+    ENTITY_HUMIDIFIER_HUMIDITY,
+    mock_devices_response,
+    mock_firmware,
+)
 
 
 @pytest.mark.freeze_time("2026-11-16 12:00:00+00:00")
@@ -229,6 +242,211 @@ async def test_humidity(
     """Test the state of humidity sensor entity."""
 
     assert hass.states.get(ENTITY_HUMIDIFIER_HUMIDITY).state == "35"
+
+
+@pytest.mark.freeze_time("2026-11-16 12:00:00+00:00")
+@pytest.mark.parametrize(
+    ("device_fixture", "details_fixture", "expected_sensors"),
+    [
+        pytest.param(
+            "eleva-300x-device.json",
+            "eleva-300x-detail.json",
+            {
+                "aqi": ("20", None, "aqi", "measurement", None),
+                "carbon-filter-life": (
+                    "86",
+                    "%",
+                    None,
+                    "measurement",
+                    EntityCategory.DIAGNOSTIC,
+                ),
+                "pre-filter-life": (
+                    "0",
+                    "%",
+                    None,
+                    "measurement",
+                    EntityCategory.DIAGNOSTIC,
+                ),
+                "filter-remaining-days": (
+                    "686",
+                    "d",
+                    "duration",
+                    "measurement",
+                    EntityCategory.DIAGNOSTIC,
+                ),
+            },
+            id="eleva_300x",
+        ),
+        pytest.param(
+            "eleva-500x-device.json",
+            "eleva-500x-detail.json",
+            # pyvesync 3.6.0's derived 500X fixture reports AQI 150.
+            {"aqi": ("150", None, "aqi", "measurement", None)},
+            id="eleva_500x",
+        ),
+    ],
+)
+async def test_eleva_sensor_state(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    entity_registry: er.EntityRegistry,
+    device_fixture: str,
+    details_fixture: str,
+    expected_sensors: dict[
+        str,
+        tuple[str, str | None, str | None, str | None, EntityCategory | None],
+    ],
+) -> None:
+    """Test Eleva sensors from API responses through Home Assistant setup."""
+    device = await async_load_json_object_fixture(hass, device_fixture, DOMAIN)
+    details = await async_load_json_object_fixture(hass, details_fixture, DOMAIN)
+    aioclient_mock.post(
+        "https://smartapi.vesync.com/cloud/v1/deviceManaged/devices",
+        json={
+            "traceId": "1234",
+            "code": 0,
+            "msg": None,
+            "module": None,
+            "stacktrace": None,
+            "result": {"total": 1, "pageSize": 1, "pageNo": 1, "list": [device]},
+        },
+    )
+    aioclient_mock.post(
+        "https://smartapi.vesync.com/cloud/v2/deviceManaged/bypassV2", json=details
+    )
+    mock_firmware(aioclient_mock)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    for key, (
+        value,
+        unit,
+        device_class,
+        state_class,
+        category,
+    ) in expected_sensors.items():
+        entity_id = entity_registry.async_get_entity_id(
+            SENSOR_DOMAIN, "vesync", f"{device['cid']}-{key}"
+        )
+        assert entity_id is not None
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == value
+        assert state.attributes.get("unit_of_measurement") == unit
+        assert state.attributes.get("device_class") == device_class
+        assert state.attributes.get("state_class") == state_class
+        assert state.attributes["friendly_name"].endswith(
+            {
+                "aqi": "Air quality index",
+                "carbon-filter-life": "Carbon filter lifetime",
+                "pre-filter-life": "Pre-filter lifetime",
+                "filter-remaining-days": "Filter remaining time",
+            }[key]
+        )
+        registry_entry = entity_registry.async_get(entity_id)
+        assert registry_entry is not None
+        assert registry_entry.entity_category == category
+
+
+async def test_aqi_not_registered_for_other_purifiers(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    manager: MagicMock,
+    fan: Mock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test non-Eleva purifiers do not get an AQI sensor."""
+    fan.cid = "otherpurifier"
+    fan.sub_device_no = 0
+    fan.device_name = "Other Levoit Purifier"
+    fan.device_type = "LAP-V102S-AAS"
+    fan.product_type = ProductTypes.PURIFIER
+    fan.__class__ = VeSyncAirBypass
+    fan.fan_levels = [1, 2, 3]
+    fan.state = SimpleNamespace(
+        connection_status="online",
+        device_status="on",
+        fan_level=1,
+        mode="manual",
+        aq_percent=20,
+        co2=None,
+        voc=None,
+        carbon_filter_life=95,
+        pre_filter_life=90,
+        filter_remain_day=720,
+        filter_life=None,
+        air_quality_string=None,
+        pm1=None,
+        pm10=None,
+        pm25=None,
+    )
+
+    manager._dev_list["air_purifiers"].append(fan)
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (
+        entity_registry.async_get_entity_id(FAN_DOMAIN, "vesync", "otherpurifier0")
+        is not None
+    )
+
+    assert (
+        entity_registry.async_get_entity_id(
+            SENSOR_DOMAIN, "vesync", "otherpurifier0-aqi"
+        )
+        is None
+    )
+
+
+async def test_optional_air_quality_sensors_absent_when_values_missing(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    manager: MagicMock,
+    fan: Mock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test optional sensors are not created when device values are missing."""
+    fan.__class__ = VeSyncAirEleva
+    fan.cid = "missingvalues"
+    fan.sub_device_no = 0
+    fan.device_name = "Purifier Without Optional Values"
+    fan.device_type = "LAP-C341S-WEU"
+    fan.fan_levels = [1, 2, 3]
+    fan.state = SimpleNamespace(
+        connection_status="online",
+        device_status="on",
+        fan_level=1,
+        mode="manual",
+        aq_percent=None,
+        carbon_filter_life=None,
+        pre_filter_life=None,
+        filter_remain_day=None,
+        filter_life=None,
+        air_quality_string=None,
+        pm1=None,
+        pm10=None,
+        pm25=None,
+    )
+
+    manager._dev_list["fans"].append(fan)
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    for key in (
+        "aqi",
+        "carbon-filter-life",
+        "pre-filter-life",
+        "filter-remaining-days",
+    ):
+        assert (
+            entity_registry.async_get_entity_id(
+                SENSOR_DOMAIN, "vesync", f"missingvalues0-{key}"
+            )
+            is None
+        ), f"Sensor unexpectedly registered without a value: {key}"
 
 
 DRYING_END_ENTITY = "sensor.humidifier_6000s_drying_end_time"
