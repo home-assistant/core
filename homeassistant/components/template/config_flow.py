@@ -385,7 +385,7 @@ def generate_schema(
         }
 
     if (platform_options := _PLATFORM_OPTIONS.get(domain)) is not None:
-        platform_schema = platform_options.flow_schema(flow_type)
+        platform_schema = platform_options.flow_schema(flow_type, options or {})
         # Platform options in the shared section are added after availability
         if (
             additional := platform_schema.pop(

@@ -5,6 +5,7 @@ from typing import Any
 import probatio
 import pytest
 
+from homeassistant.components.template import validators as tcv
 from homeassistant.components.template.options import (
     Rule,
     TemplateOption,
@@ -31,6 +32,9 @@ _OPTIONS = TemplatePlatformOptions(
         "also_required_in_section": TemplateOption(
             selector=selector.TemplateSelector(), section="required"
         ),
+        "deprecated": TemplateOption(
+            selector=selector.TemplateSelector(), section="optional", deprecated=True
+        ),
         "yaml_only": TemplateOption(validator=cv.string),
     },
     rules=(
@@ -43,6 +47,12 @@ _OPTIONS = TemplatePlatformOptions(
             validator=probatio.AtLeastOne("first", "yaml_only"),
             error="first_or_yaml_only_required",
             field="first",
+        ),
+        Rule(
+            validator=tcv.requires_option("optional_in_section", "first"),
+            error="first_required",
+            field="optional_in_section",
+            flow_only=True,
         ),
     ),
 )
@@ -96,6 +106,12 @@ def test_validate_flow_input(
     [
         pytest.param({"middle": True}, {}, "first_or_yaml_only_required", id="missing"),
         pytest.param(
+            {"middle": True, "optional_in_section": "{{ 1 }}"},
+            {"yaml_only": "value"},
+            "first_required",
+            id="flow_only_rule",
+        ),
+        pytest.param(
             {},
             {"first": "{{ 1 }}", "yaml_only": "value"},
             "first_or_middle_required",
@@ -145,7 +161,7 @@ def test_preview_errors(
 )
 def test_flow_schema(flow_type: str, expected_fields: list[str]) -> None:
     """Test sections keep the position of their first option."""
-    schema = _OPTIONS.flow_schema(flow_type)
+    schema = _OPTIONS.flow_schema(flow_type, {})
 
     assert [key.schema for key in schema] == expected_fields
     required_section = schema[probatio.Required("required")]
@@ -159,14 +175,50 @@ def test_flow_schema(flow_type: str, expected_fields: list[str]) -> None:
     assert optional_section.options["collapsed"]
 
 
+@pytest.mark.parametrize(
+    ("stored_options", "expected_fields"),
+    [
+        pytest.param({}, ["optional_in_section"], id="not_stored"),
+        pytest.param(
+            {"deprecated": "{{ 1 }}"},
+            ["optional_in_section", "deprecated"],
+            id="stored",
+        ),
+    ],
+)
+def test_flow_schema_deprecated_option(
+    stored_options: dict[str, str], expected_fields: list[str]
+) -> None:
+    """Test a deprecated option is only shown when it is stored."""
+    schema = _OPTIONS.flow_schema("options", stored_options)
+
+    optional_section = schema[probatio.Optional("optional")]
+    assert [key.schema for key in optional_section.schema.schema] == expected_fields
+
+
+def test_flow_schema_deprecated_option_read_only() -> None:
+    """Test a stored deprecated option is read only in the form."""
+    schema = _OPTIONS.flow_schema("options", {"deprecated": "{{ 1 }}"})
+
+    optional_section = schema[probatio.Optional("optional")]
+    assert optional_section.schema.schema[
+        probatio.Optional("deprecated")
+    ] == selector.TemplateSelector({"read_only": True})
+    assert _OPTIONS.options["deprecated"].selector == selector.TemplateSelector()
+
+
 @pytest.mark.usefixtures("hass")
 async def test_config_entry_schema_validates_all_options() -> None:
-    """Test the config entry schema includes options that are not in the UI."""
+    """Test the config entry schema includes options that are not in the UI.
+
+    Flow only rules are not applied.
+    """
     config = _OPTIONS.config_entry_schema()(
         {
             "name": "Test",
             "required_in_section": [],
             "middle": "on",
+            "optional_in_section": "{{ 1 }}",
             "yaml_only": 1,
         }
     )

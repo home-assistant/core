@@ -1848,6 +1848,32 @@ async def test_setup_config_entry_with_yaml_options(hass: HomeAssistant) -> None
     assert state.attributes["supported_speeds"] == TEST_SPEEDS
 
 
+async def test_setup_config_entry_tilt_without_tilt_action(
+    hass: HomeAssistant,
+) -> None:
+    """Test a config entry with tilt and no tilt action still has an entity."""
+    template_config_entry = MockConfigEntry(
+        data={},
+        domain=template.DOMAIN,
+        options={
+            "name": "My template",
+            "open_cover": [],
+            "close_cover": [],
+            "tilt": "{{ 30 }}",
+            "template_type": COVER_DOMAIN,
+        },
+        title="My template",
+    )
+    template_config_entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(template_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("cover.my_template")
+    assert state is not None
+    assert state.attributes["current_tilt_position"] == 30
+
+
 @pytest.mark.parametrize(
     "tilt_options",
     [

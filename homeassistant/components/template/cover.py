@@ -173,6 +173,13 @@ COVER_OPTIONS = TemplatePlatformOptions(
             error="open_or_position_action_required",
             field=OPEN_ACTION,
         ),
+        # Deprecated in YAML until 2027.6, and existing helpers may not have it
+        Rule(
+            validator=tcv.requires_option(CONF_TILT, TILT_ACTION),
+            error="tilt_action_required",
+            field=CONF_TILT,
+            flow_only=True,
+        ),
         *(
             Rule(
                 validator=tcv.requires_option(option, TILT_ACTION),

@@ -25,7 +25,7 @@
       "set_temperature_required": "Actions on set temperature are required when a target temperature is set.",
       "source_list_required": "A source list is required when a source or the select source actions are set.",
       "temperature_action_required": "Actions on set color temperature are required when a color temperature is set.",
-      "tilt_action_required": "Actions on set tilt position are required when an open tilt position, closed tilt positions or tilt angles are set.",
+      "tilt_action_required": "Actions on set tilt position are required when a tilt position, an open tilt position, closed tilt positions or tilt angles are set.",
       "tilt_angles_required": "The tilt start angle and the tilt end angle must be set together.",
       "volume_up_and_down_required": "Volume up and volume down actions must be set together."
     },

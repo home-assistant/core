@@ -37,7 +37,8 @@ _SELECTOR_VALIDATORS: dict[type[Selector], Callable[[Any], Any]] = {
 class TemplateOption:
     """An option of a template entity.
 
-    An option without a selector is not shown in the UI.
+    An option without a selector is not shown in the UI. A deprecated option is
+    only shown, read only, when it is stored.
     """
 
     selector: Selector | None = None
@@ -46,6 +47,7 @@ class TemplateOption:
     inclusive: str | None = None
     section: str | None = None
     reconfigurable: bool = True
+    deprecated: bool = False
 
     def __post_init__(self) -> None:
         """Make sure the option can be validated and has one marker."""
@@ -76,12 +78,15 @@ class TemplateOption:
 class Rule:
     """A rule between options.
 
-    The flow raises the error and the preview shows it on the field.
+    The flow raises the error and the preview shows it on the field. A flow only
+    rule is not applied to YAML and config entries, for example while breaking it
+    is only deprecated there.
     """
 
     validator: Callable[[dict[str, Any]], dict[str, Any]]
     error: str
     field: str
+    flow_only: bool = False
 
 
 def collapsible_section(fields: dict[probatio.Marker, Any]) -> section:
@@ -100,7 +105,7 @@ class TemplatePlatformOptions:
 
     @property
     def _validators(self) -> tuple[Callable[[dict[str, Any]], dict[str, Any]], ...]:
-        return tuple(rule.validator for rule in self.rules)
+        return tuple(rule.validator for rule in self.rules if not rule.flow_only)
 
     def with_hidden_options(
         self, user_input: Mapping[str, Any], stored_options: Mapping[str, Any]
@@ -168,7 +173,9 @@ class TemplatePlatformOptions:
                 errors.setdefault(rule.field, str(err.msg))
         return errors
 
-    def flow_schema(self, flow_type: str) -> dict[probatio.Marker, Any]:
+    def flow_schema(
+        self, flow_type: str, stored_options: Mapping[str, Any]
+    ) -> dict[probatio.Marker, Any]:
         """Return the fields of the config or options flow form.
 
         A section is placed where its first option is.
@@ -181,13 +188,20 @@ class TemplatePlatformOptions:
                 flow_type == "options" and not option.reconfigurable
             ):
                 continue
+            option_selector = option.selector
+            if option.deprecated:
+                if key not in stored_options:
+                    continue
+                option_selector = type(option_selector)(
+                    {**option_selector.config, "read_only": True}
+                )
             if option.section is None:
-                fields.append((option.marker(key), option.selector))
+                fields.append((option.marker(key), option_selector))
                 continue
             if option.section not in sections:
                 sections[option.section] = {}
                 fields.append((option.section, None))
-            sections[option.section][option.marker(key)] = option.selector
+            sections[option.section][option.marker(key)] = option_selector
 
         schema: dict[probatio.Marker, Any] = {}
         for field_key, value in fields:

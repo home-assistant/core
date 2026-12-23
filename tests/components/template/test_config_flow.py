@@ -3184,6 +3184,12 @@ REQUIRED_OPTION_ERROR = (
         (
             "cover",
             "{{ 'open' }}",
+            {**COVER_OPEN_CLOSE_INPUT, "tilt_options": {"tilt": "{{ 50 }}"}},
+            {"tilt": REQUIRED_OPTION_ERROR.format("set_cover_tilt_position", "tilt")},
+        ),
+        (
+            "cover",
+            "{{ 'open' }}",
             {
                 **COVER_OPEN_CLOSE_INPUT,
                 "tilt_options": {
@@ -3664,6 +3670,21 @@ async def test_config_flow_media_player_required_options(
                 "set_cover_tilt_position": [],
             },
             id="cover_tilt_option_without_tilt_action",
+        ),
+        pytest.param(
+            "cover",
+            {**COVER_OPEN_CLOSE_INPUT, "tilt_options": {"tilt": "{{ 50 }}"}},
+            "tilt_action_required",
+            {
+                **COVER_OPEN_CLOSE_INPUT,
+                "tilt_options": {"tilt": "{{ 50 }}", "set_cover_tilt_position": []},
+            },
+            {
+                **COVER_OPEN_CLOSE_INPUT,
+                "tilt": "{{ 50 }}",
+                "set_cover_tilt_position": [],
+            },
+            id="cover_tilt_without_tilt_action",
         ),
         pytest.param(
             "cover",
