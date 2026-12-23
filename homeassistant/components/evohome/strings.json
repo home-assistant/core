@@ -98,7 +98,7 @@
       "message": "The mode `{mode}` is not a valid system mode"
     },
     "no_systems": {
-      "message": "The account has no location with a heating system"
+      "message": "[%key:component::evohome::config::error::no_systems%]"
     },
     "override_not_in_future": {
       "message": "The override must end in the future (if the duration is 0, the next scheduled setpoint may have already passed)"
@@ -124,15 +124,15 @@
     },
     "deprecated_yaml_import_issue_invalid_auth": {
       "description": "The YAML configuration of Honeywell Total Connect Comfort (Europe) could not be imported, as the vendor's API refused the username or password. Set up the integration in the UI with the correct credentials, then remove the `evohome:` key from your `configuration.yaml` file and restart Home Assistant.",
-      "title": "The evohome YAML configuration import failed"
+      "title": "[%key:component::evohome::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
     },
     "deprecated_yaml_import_issue_no_systems": {
       "description": "The YAML configuration of Honeywell Total Connect Comfort (Europe) could not be imported, as the account has no location with a heating system. Add one to the account in the vendor's app, then restart Home Assistant to try again, or set up the integration in the UI. Once it is set up, remove the `evohome:` key from your `configuration.yaml` file and restart Home Assistant.",
-      "title": "The evohome YAML configuration import failed"
+      "title": "[%key:component::evohome::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
     },
     "deprecated_yaml_import_issue_unknown": {
       "description": "The YAML configuration of Honeywell Total Connect Comfort (Europe) could not be imported, because of an unexpected error. Set up the integration in the UI, then remove the `evohome:` key from your `configuration.yaml` file and restart Home Assistant.",
-      "title": "The evohome YAML configuration import failed"
+      "title": "[%key:component::evohome::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
     }
   },
   "services": {

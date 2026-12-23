@@ -165,15 +165,9 @@ async def test_service_off(
                 MPEF.NEXT_TRACK,
             ),
         ),
-        pytest.param(
-            TYPE_RECORDER,
-            (MPEF.PLAY,),
-            marks=pytest.mark.xfail(
-                reason="The feature is wrongly set to PLAY_MEDIA, but should be PLAY."
-            ),
-        ),
+        (TYPE_RECORDER, (MPEF.PLAY,)),
         (TYPE_UNKNOWN, (MPEF.TURN_ON, MPEF.TURN_OFF)),
-        pytest.param(
+        (
             TYPE_TUNER,
             (
                 MPEF.TURN_ON,
@@ -181,21 +175,9 @@ async def test_service_off(
                 MPEF.PAUSE,
                 MPEF.STOP,
             ),
-            marks=pytest.mark.xfail(
-                reason=(
-                    "Checking for the wrong attribute, should be"
-                    " checking `type_id`, is checking `type`."
-                )
-            ),
         ),
-        pytest.param(
-            TYPE_TUNER,
-            (MPEF.PLAY,),
-            marks=pytest.mark.xfail(
-                reason="The feature is wrongly set to PLAY_MEDIA, but should be PLAY."
-            ),
-        ),
-        pytest.param(
+        (TYPE_TUNER, (MPEF.PLAY,)),
+        (
             TYPE_PLAYBACK,
             (
                 MPEF.TURN_ON,
@@ -205,20 +187,8 @@ async def test_service_off(
                 MPEF.PREVIOUS_TRACK,
                 MPEF.NEXT_TRACK,
             ),
-            marks=pytest.mark.xfail(
-                reason=(
-                    "Checking for the wrong attribute, should be"
-                    " checking `type_id`, is checking `type`."
-                )
-            ),
         ),
-        pytest.param(
-            TYPE_PLAYBACK,
-            (MPEF.PLAY,),
-            marks=pytest.mark.xfail(
-                reason="The feature is wrongly set to PLAY_MEDIA, but should be PLAY."
-            ),
-        ),
+        (TYPE_PLAYBACK, (MPEF.PLAY,)),
         (
             TYPE_AUDIO,
             (
@@ -320,14 +290,7 @@ async def test_track_change_services(
 @pytest.mark.parametrize(
     ("service", "key", "expected_state"),
     [
-        pytest.param(
-            MediaPlayerService.MEDIA_PLAY,
-            KEY_PLAY,
-            STATE_PLAYING,
-            marks=pytest.mark.xfail(
-                reason="The wrong feature is defined, should be PLAY, not PLAY_MEDIA"
-            ),
-        ),
+        (MediaPlayerService.MEDIA_PLAY, KEY_PLAY, STATE_PLAYING),
         (MediaPlayerService.MEDIA_PAUSE, KEY_PAUSE, STATE_PAUSED),
         (MediaPlayerService.MEDIA_STOP, KEY_STOP, STATE_IDLE),
     ],
@@ -359,7 +322,6 @@ async def test_playback_services(
     assert state.state == expected_state
 
 
-@pytest.mark.xfail(reason="PLAY feature isn't enabled")
 async def test_play_pause_service(
     hass: HomeAssistant,
     create_hdmi_network: HDMINetworkCreator,

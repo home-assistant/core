@@ -76,6 +76,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeConnectConfigEntry) 
         if not device.identifiers.intersection(appliances_identifiers):
             device_registry.async_remove_device(device.id)
 
+    # Start the event stream before the platforms, so that the config entry setup
+    # fails and retries with back-off if the event stream can't connect
+    try:
+        await entry.runtime_data.async_start_event_listener()
+    except BaseException:
+        # The coordinators are only shut down on unload, which a failed
+        # or cancelled setup skips
+        for appliance_coordinator in runtime_data.appliance_coordinators.values():
+            await appliance_coordinator.async_shutdown()
+        raise
+
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     for listener, context in runtime_data.global_listeners.values():
@@ -84,8 +95,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeConnectConfigEntry) 
         assert isinstance(context, tuple)
         if EventKey.BSH_COMMON_APPLIANCE_PAIRED in context:
             listener()
-
-    entry.runtime_data.start_event_listener()
 
     for (
         appliance_id,

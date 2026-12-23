@@ -10,6 +10,7 @@ from music_assistant_client.player_queues import PlayerQueues
 from music_assistant_client.players import Players
 from music_assistant_models.api import ServerInfoMessage
 from music_assistant_models.config_entries import PlayerConfig
+from music_assistant_models.dsp import DSPConfig
 import pytest
 from pytest_homeassistant.common import AsyncMock, MockConfigEntry, load_fixture
 
@@ -97,6 +98,8 @@ async def music_assistant_client_fixture() -> AsyncGenerator[MagicMock]:
             ]
 
         client.config.get_player_configs = get_player_configs
+        client.config.get_dsp_preset = AsyncMock(return_value=[])
+        client.config.get_player_dsp_config = AsyncMock(return_value=DSPConfig())
 
         yield client
 
