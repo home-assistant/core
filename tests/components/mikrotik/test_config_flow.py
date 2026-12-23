@@ -1,5 +1,6 @@
 """Test Mikrotik setup process."""
 
+from pathlib import Path
 import ssl
 from unittest.mock import AsyncMock, patch
 
@@ -11,6 +12,7 @@ from homeassistant.components.mikrotik.const import (
     CONF_ARP_PING,
     CONF_DETECTION_TIME,
     CONF_FORCE_DHCP,
+    CONF_SSL_CA,
     DOMAIN,
 )
 from homeassistant.const import (
@@ -24,6 +26,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
+from .certs import create_certificate_authority
 from .conftest import MockConfigEntryFactory
 
 DEMO_USER_INPUT = {
@@ -155,6 +158,73 @@ async def test_connection_error(
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], user_input=DEMO_USER_INPUT
         )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_connection_with_ca_certificate(
+    hass: HomeAssistant, tmp_path: Path
+) -> None:
+    """Test a CA certificate bundle is validated and stored."""
+    ca = create_certificate_authority(tmp_path, "ca")
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={**DEMO_USER_INPUT, CONF_SSL_CA: str(ca.trust_store)},
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_SSL_CA] == str(ca.trust_store)
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_connection_with_relative_ca_certificate(
+    hass: HomeAssistant, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test a CA path relative to the configuration directory is resolved."""
+    ca = create_certificate_authority(tmp_path, "ca")
+    target = tmp_path / "ca.pem"
+    target.write_bytes(ca.trust_store.read_bytes())
+    monkeypatch.setattr(
+        hass.config, "path", lambda *parts: str(tmp_path.joinpath(*parts))
+    )
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={**DEMO_USER_INPUT, CONF_SSL_CA: "ca.pem"}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_SSL_CA] == str(target)
+
+
+async def test_connection_with_invalid_ca_certificate(
+    hass: HomeAssistant, tmp_path: Path
+) -> None:
+    """Test an unreadable CA certificate is reported and can be corrected."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={**DEMO_USER_INPUT, CONF_SSL_CA: str(tmp_path / "missing.pem")},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_SSL_CA: "invalid_ca"}
+
+    ca = create_certificate_authority(tmp_path, "ca")
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={**DEMO_USER_INPUT, CONF_SSL_CA: str(ca.trust_store)},
+    )
+
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 

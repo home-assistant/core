@@ -1,6 +1,8 @@
 """Config flow for Mikrotik."""
 
 from collections.abc import Mapping
+from pathlib import Path
+import ssl
 from typing import Any, override
 
 import probatio
@@ -24,6 +26,7 @@ from .const import (
     CONF_ARP_PING,
     CONF_DETECTION_TIME,
     CONF_FORCE_DHCP,
+    CONF_SSL_CA,
     DEFAULT_API_PORT,
     DEFAULT_DETECTION_TIME,
     DEFAULT_NAME,
@@ -45,8 +48,14 @@ DATA_SCHEMA = probatio.Schema(
         ),
         probatio.Optional(CONF_PORT, default=DEFAULT_API_PORT): int,
         probatio.Optional(CONF_VERIFY_SSL, default=False): bool,
+        probatio.Optional(CONF_SSL_CA, default=""): TextSelector(),
     }
 )
+
+
+def _load_ca_bundle(ca_file: str) -> None:
+    """Load a CA bundle, raising if it is missing or invalid."""
+    ssl.create_default_context(cafile=ca_file)
 
 
 class MikrotikFlowHandler(ConfigFlow, domain=DOMAIN):
@@ -63,6 +72,20 @@ class MikrotikFlowHandler(ConfigFlow, domain=DOMAIN):
         """Get the options flow for this handler."""
         return MikrotikOptionsFlowHandler()
 
+    async def _async_validate_ca(self, user_input: dict[str, Any]) -> dict[str, str]:
+        """Validate the optional CA bundle and resolve a relative path."""
+        if not (ca_file := user_input.get(CONF_SSL_CA)):
+            user_input.pop(CONF_SSL_CA, None)
+            return {}
+        if not Path(ca_file).is_absolute():
+            ca_file = self.hass.config.path(ca_file)
+            user_input[CONF_SSL_CA] = ca_file
+        try:
+            await self.hass.async_add_executor_job(_load_ca_bundle, ca_file)
+        except OSError:
+            return {CONF_SSL_CA: "invalid_ca"}
+        return {}
+
     @override
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -72,15 +95,18 @@ class MikrotikFlowHandler(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             self._async_abort_entries_match({CONF_HOST: user_input[CONF_HOST]})
 
-            try:
-                await self.hass.async_add_executor_job(get_api, user_input)
-            except InvalidCertificate:
-                errors["base"] = "invalid_certificate"
-            except CannotConnect:
-                errors["base"] = "cannot_connect"
-            except LoginError:
-                errors[CONF_USERNAME] = "invalid_auth"
-                errors[CONF_PASSWORD] = "invalid_auth"
+            errors.update(await self._async_validate_ca(user_input))
+
+            if not errors:
+                try:
+                    await self.hass.async_add_executor_job(get_api, user_input)
+                except InvalidCertificate:
+                    errors["base"] = "invalid_certificate"
+                except CannotConnect:
+                    errors["base"] = "cannot_connect"
+                except LoginError:
+                    errors[CONF_USERNAME] = "invalid_auth"
+                    errors[CONF_PASSWORD] = "invalid_auth"
 
             if not errors:
                 return self.async_create_entry(
@@ -101,15 +127,18 @@ class MikrotikFlowHandler(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             self._async_abort_entries_match({CONF_HOST: user_input[CONF_HOST]})
 
-            try:
-                await self.hass.async_add_executor_job(get_api, user_input)
-            except InvalidCertificate:
-                errors["base"] = "invalid_certificate"
-            except CannotConnect:
-                errors["base"] = "cannot_connect"
-            except LoginError:
-                errors[CONF_USERNAME] = "invalid_auth"
-                errors[CONF_PASSWORD] = "invalid_auth"
+            errors.update(await self._async_validate_ca(user_input))
+
+            if not errors:
+                try:
+                    await self.hass.async_add_executor_job(get_api, user_input)
+                except InvalidCertificate:
+                    errors["base"] = "invalid_certificate"
+                except CannotConnect:
+                    errors["base"] = "cannot_connect"
+                except LoginError:
+                    errors[CONF_USERNAME] = "invalid_auth"
+                    errors[CONF_PASSWORD] = "invalid_auth"
 
             if not errors:
                 return self.async_update_reload_and_abort(

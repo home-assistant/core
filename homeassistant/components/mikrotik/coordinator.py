@@ -24,6 +24,7 @@ from .const import (
     CONF_ARP_PING,
     CONF_DETECTION_TIME,
     CONF_FORCE_DHCP,
+    CONF_SSL_CA,
     DEFAULT_DETECTION_TIME,
     DHCP,
     DOMAIN,
@@ -474,6 +475,8 @@ def get_api(entry: dict[str, Any]) -> librouteros.Api:
 
     if entry[CONF_VERIFY_SSL]:
         ssl_context = ssl.create_default_context()
+        if ca_file := entry.get(CONF_SSL_CA):
+            ssl_context.load_verify_locations(cafile=ca_file)
         kwargs["ssl_wrapper"] = partial(
             ssl_context.wrap_socket, server_hostname=entry[CONF_HOST]
         )

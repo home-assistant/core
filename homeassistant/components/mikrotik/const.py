@@ -18,6 +18,7 @@ ATTR_SYSTEM_FIRMWARE: Final = "installed-version"
 CONF_ARP_PING: Final = "arp_ping"
 CONF_FORCE_DHCP: Final = "force_dhcp"
 CONF_DETECTION_TIME: Final = "detection_time"
+CONF_SSL_CA: Final = "ssl_ca"
 
 NAME: Final = "name"
 
