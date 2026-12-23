@@ -536,6 +536,7 @@ async def test_discovery_unknown_uid_on_known_speaker_ip(
     assert soco.zoneGroupTopology.subscribe.await_count == expected_subscribes
 
 
+@pytest.mark.usefixtures("freezer")
 @pytest.mark.parametrize(
     ("speaker_changes", "boot_seqnum", "expected_subscribes", "expected_unavailable"),
     [
