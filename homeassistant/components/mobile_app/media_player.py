@@ -191,6 +191,8 @@ class MobileAppMediaPlayer(MediaPlayerEntity):
             classes = classes.intersection(query.media_filter_classes)
             if not classes:
                 return SearchMedia(result=[])
+        else:
+            classes = {*classes, MediaClass.DIRECTORY}
         result = await media_source.async_search_media(
             self.hass,
             query.media_content_id,

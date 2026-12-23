@@ -707,7 +707,7 @@ async def test_play_media_rejects_unsupported_inputs(
 @pytest.mark.parametrize(
     ("requested_classes", "expected_classes"),
     [
-        (None, {MediaClass.MUSIC, MediaClass.TRACK}),
+        (None, {MediaClass.MUSIC, MediaClass.TRACK, MediaClass.DIRECTORY}),
         ([MediaClass.MUSIC, MediaClass.IMAGE], {MediaClass.MUSIC}),
     ],
 )
@@ -755,19 +755,21 @@ async def test_search_audio_after_local_media_limit(
 ) -> None:
     """Non-audio results cannot exhaust Local Media's result limit."""
     images = [tmp_path / f"track_{index}.jpg" for index in range(101)]
+    album = tmp_path / "track_album"
+    album.mkdir()
     audio = tmp_path / "track_audio.mp3"
     for path in (*images, audio):
         path.touch()
     await async_process_ha_core_config(hass, {"media_dirs": {"local": str(tmp_path)}})
     assert await async_setup_component(hass, "media_source", {})
     player, _ = native_player
-    with patch.object(Path, "rglob", return_value=iter([*images, audio])):
+    with patch.object(Path, "rglob", return_value=iter([*images, album, audio])):
         result = await player.async_search_media(
             SearchMediaQuery(
                 search_query="track", media_content_id="media-source://media_source"
             )
         )
-    assert [item.title for item in result.result] == ["track_audio.mp3"]
+    assert [item.title for item in result.result] == ["track_album", "track_audio.mp3"]
 
 
 async def test_channel_replacement_removes_old_subscription(

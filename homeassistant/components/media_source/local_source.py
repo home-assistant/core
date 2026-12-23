@@ -233,7 +233,7 @@ class LocalSource(MediaSource):
                     continue
                 if path.is_dir():
                     # A media class filter asks for media, which a folder is not
-                    if not filter_classes:
+                    if not filter_classes or MediaClass.DIRECTORY in filter_classes:
                         results.append(
                             BrowseMediaSource(
                                 domain=self.domain,
