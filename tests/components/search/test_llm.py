@@ -571,6 +571,31 @@ async def test_get_related_group(
     ) == {"entity": {"total": 1, "results": {"light.enabled": "Mock Title"}}}
 
 
+async def test_get_related_disabled_group(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    entity_registry: er.EntityRegistry,
+    setup_related: dict[str, str],
+) -> None:
+    """Include disabled groups when checking references before a rename."""
+    entry = MockConfigEntry(domain="group", options={"entities": ["light.enabled"]})
+    entry.add_to_hass(hass)
+    entity_registry.async_get_or_create(
+        "light",
+        "group",
+        "bedroom",
+        config_entry=entry,
+        suggested_object_id="bedroom",
+        original_name="Bedroom",
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    args = {"item_type": "entity", "item_id": "light.enabled", "type": "group"}
+    assert await _get_related(hass, llm_context, setup_related, args) == {}
+    assert await _get_related(
+        hass, llm_context, setup_related, {**args, "include_disabled": True}
+    ) == {"group": {"total": 1, "results": {"light.bedroom": "Bedroom"}}}
+
+
 async def test_get_related_yaml_integration(
     hass: HomeAssistant,
     llm_context: llm.LLMContext,
@@ -695,6 +720,11 @@ async def test_get_related_pages(
             {"item_type": "automation", "item_id": "light.enabled"},
             "The automation 'light.enabled' does not exist.",
             id="entity_of_other_type",
+        ),
+        pytest.param(
+            {"item_type": "group", "item_id": "scene.evening"},
+            "The group 'scene.evening' does not exist.",
+            id="scene_is_not_a_group",
         ),
         pytest.param(
             {"item_type": "script", "item_id": "script.unknown"},

@@ -9,6 +9,7 @@ from typing import override
 import probatio
 
 from homeassistant.components.automation import DOMAIN as AUTOMATION_DOMAIN
+from homeassistant.components.group import DOMAIN as GROUP_DOMAIN
 from homeassistant.components.llm import LLMTools
 from homeassistant.components.scene import DOMAIN as SCENE_DOMAIN
 from homeassistant.components.script import DOMAIN as SCRIPT_DOMAIN
@@ -22,6 +23,7 @@ from homeassistant.helpers import (
     label_registry as lr,
 )
 from homeassistant.helpers.entity import entity_sources
+from homeassistant.helpers.group import get_group_entities
 from homeassistant.helpers.llm import (
     LLM_API_HOME_ASSISTANT,
     LLMContext,
@@ -298,14 +300,17 @@ def _name(hass: HomeAssistant, item_type: ItemType, item_id: str) -> str | None:
             # A blueprint is a file, it is only known when something uses it
             return None
         case _:
-            if item_type not in (
-                ItemType.ENTITY,
-                ItemType.GROUP,
-            ) and not item_id.startswith(f"{item_type}."):
-                raise KeyError(item_id)
+            entity = er.async_get(hass).async_get(item_id)
+            if item_type != ItemType.ENTITY and not item_id.startswith(f"{item_type}."):
+                # Modern groups use the domain of their members.
+                if item_type != ItemType.GROUP or (
+                    item_id not in get_group_entities(hass)
+                    and (entity is None or entity.platform != GROUP_DOMAIN)
+                ):
+                    raise KeyError(item_id)
             if state := hass.states.get(item_id):
                 return state.name
-            if entity := er.async_get(hass).async_get(item_id):
+            if entity:
                 return er.async_get_full_entity_name(hass, entity) or None
     raise KeyError(item_id)
 
@@ -320,8 +325,9 @@ class GetRelatedTool(Tool):
         "floor or label: the automations, scripts, scenes and groups that use it. "
         "For an automation, script or scene: the entities, devices and areas that "
         "it uses. For a config entry or an integration: its devices and entities. "
-        "Before renaming or deleting an entity, use item_type='entity' to find "
-        "what references it, even for an automation, script or scene. "
+        "Before renaming or deleting an entity, use item_type='entity' and "
+        "include_disabled=true to find references, even for an automation, "
+        "script or scene. "
         "Dashboards are not searched. Returns the ID and name of each related "
         "item, grouped by type."
     )
