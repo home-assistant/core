@@ -152,14 +152,26 @@ async def test_setup_cancelled(
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test the connection is closed when setup is cancelled after connecting."""
+    lookup_started = asyncio.Event()
+
+    async def wait_for_gateway_info() -> None:
+        lookup_started.set()
+        await asyncio.Event().wait()
+
     mock_controller["gateway_id"].return_value = None
-    mock_controller["fetch_gateway_info"].side_effect = asyncio.CancelledError
+    mock_controller["fetch_gateway_info"].side_effect = wait_for_gateway_info
     mock_config_entry.add_to_hass(hass)
 
-    await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    setup = hass.async_create_task(
+        hass.config_entries.async_setup(mock_config_entry.entry_id)
+    )
+    async with asyncio.timeout(5):
+        await lookup_started.wait()
+    mock_controller["disconnect"].assert_not_awaited()
 
-    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    setup.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await setup
     mock_controller["disconnect"].assert_awaited_once()
 
 
