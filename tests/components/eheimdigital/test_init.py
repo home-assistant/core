@@ -4,6 +4,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from eheimdigital.types import EheimDeviceType, EheimDigitalClientError
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import WebSocketGenerator
 
@@ -63,6 +64,34 @@ async def test_dynamic_entities(
             "00:00:00:00:00:02"
         ].night_temperature_offset
     )
+
+
+async def test_device_is_set_up_once(
+    hass: HomeAssistant,
+    eheimdigital_hub_mock: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    heater_mock: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a device is set up once, after the rest of its data arrived."""
+    heater_data = heater_mock.heater_data
+    heater_mock.heater_data = None
+
+    await init_integration(hass, mock_config_entry)
+
+    assert hass.states.get("climate.mock_aquarium_mock_heater") is None
+    assert "Error" not in caplog.text
+
+    heater_mock.heater_data = heater_data
+    await eheimdigital_hub_mock.call_args.kwargs["receive_callback"]()
+    await eheimdigital_hub_mock.call_args.kwargs["device_found_callback"](
+        "00:00:00:00:00:02", EheimDeviceType.VERSION_EHEIM_EXT_HEATER
+    )
+    await eheimdigital_hub_mock.call_args.kwargs["receive_callback"]()
+    await hass.async_block_till_done()
+
+    assert hass.states.get("climate.mock_aquarium_mock_heater") is not None
+    assert "does not generate unique IDs" not in caplog.text
 
 
 async def test_remove_device(
