@@ -7,6 +7,8 @@ from infrared_protocols.commands.gree_ac import (
     GreeAcFanSpeed,
     GreeAcMode,
     GreeYap1fCommand,
+    GreeYap1fHorizontalSwing,
+    GreeYap1fVerticalSwing,
 )
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -175,6 +177,8 @@ async def test_yap1f_receiver_decodes_and_preserves_swing(
         fan=GreeAcFanSpeed.LOW,
         swing_v=True,
         swing_h=True,
+        swing_v_position=GreeYap1fVerticalSwing.LOW_SWING,
+        swing_h_position=GreeYap1fHorizontalSwing.SWING_13,
         turbo=True,
         display=False,
         blow=True,
@@ -220,24 +224,74 @@ async def test_yap1f_receiver_decodes_and_preserves_swing(
     assert isinstance(resent, GreeYap1fCommand)
     assert resent.swing_v is True
     assert resent.swing_h is True
+    assert resent.swing_v_position is GreeYap1fVerticalSwing.LOW_SWING
+    assert resent.swing_h_position is GreeYap1fHorizontalSwing.SWING_13
     assert resent.turbo is True
     assert resent.display is False
     assert resent.blow is True
+
+    await hass.services.async_call(
+        "switch",
+        "turn_off",
+        {ATTR_ENTITY_ID: _switch_entity_id(hass, "turbo")},
+        blocking=True,
+    )
+    switch_resent = mock_infrared_emitter_entity.send_command_calls[-1]
+    assert isinstance(switch_resent, GreeYap1fCommand)
+    assert switch_resent.swing_v is True
+    assert switch_resent.swing_h is True
+    assert switch_resent.swing_v_position is GreeYap1fVerticalSwing.LOW_SWING
+    assert switch_resent.swing_h_position is GreeYap1fHorizontalSwing.SWING_13
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_yap1f_receiver_preserves_fixed_vane_positions(
+    hass: HomeAssistant,
+    mock_infrared_emitter_entity: MockInfraredEmitterEntity,
+    mock_infrared_receiver_entity: MockInfraredReceiverEntity,
+) -> None:
+    """Switch toggles preserve received fixed vane positions without enabling swing."""
+    incoming = GreeYap1fCommand(
+        power=True,
+        mode=GreeAcMode.COOL,
+        temperature=24,
+        swing_v=False,
+        swing_h=False,
+        swing_v_position=GreeYap1fVerticalSwing.POSITION_3,
+        swing_h_position=GreeYap1fHorizontalSwing.MAX_LEFT,
+    )
+    mock_infrared_receiver_entity._handle_received_signal(
+        InfraredReceivedSignal(timings=incoming.get_raw_timings())
+    )
+    await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        "switch",
+        "turn_on",
+        {ATTR_ENTITY_ID: _switch_entity_id(hass, "turbo")},
+        blocking=True,
+    )
+    resent = mock_infrared_emitter_entity.send_command_calls[-1]
+    assert isinstance(resent, GreeYap1fCommand)
+    assert resent.swing_v is False
+    assert resent.swing_h is False
+    assert resent.swing_v_position is GreeYap1fVerticalSwing.POSITION_3
+    assert resent.swing_h_position is GreeYap1fHorizontalSwing.MAX_LEFT
 
 
 @pytest.mark.usefixtures("init_integration")
 @pytest.mark.parametrize(
     ("fahrenheit", "expected_celsius"),
-    [(60, 16), (75, 24), (86, 30)],
+    [(60, 16), (74, 23), (75, 24), (86, 30)],
 )
-async def test_yap1f_receiver_converts_fahrenheit_to_celsius(
+async def test_yap1f_receiver_preserves_fahrenheit_until_set_temperature(
     hass: HomeAssistant,
     mock_infrared_emitter_entity: MockInfraredEmitterEntity,
     mock_infrared_receiver_entity: MockInfraredReceiverEntity,
     fahrenheit: int,
     expected_celsius: int,
 ) -> None:
-    """Received Fahrenheit YAP1F frames convert and clamp to Celsius."""
+    """Received Fahrenheit frames stay exact until set_temperature changes the target."""
     incoming = GreeYap1fCommand(
         power=True,
         mode=GreeAcMode.COOL,
@@ -261,8 +315,55 @@ async def test_yap1f_receiver_converts_fahrenheit_to_celsius(
     )
     resent = mock_infrared_emitter_entity.send_command_calls[-1]
     assert isinstance(resent, GreeYap1fCommand)
-    assert resent.is_fahrenheit is False
-    assert resent.temperature == expected_celsius
+    assert resent.is_fahrenheit is True
+    assert resent.temperature == fahrenheit
+
+    await hass.services.async_call(
+        "climate",
+        "set_temperature",
+        {ATTR_ENTITY_ID: _CLIMATE, ATTR_TEMPERATURE: 25},
+        blocking=True,
+    )
+    updated = mock_infrared_emitter_entity.send_command_calls[-1]
+    assert isinstance(updated, GreeYap1fCommand)
+    assert updated.is_fahrenheit is False
+    assert updated.temperature == 25
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_yap1f_off_state_set_temperature_clears_received_fahrenheit(
+    hass: HomeAssistant,
+    mock_infrared_emitter_entity: MockInfraredEmitterEntity,
+    mock_infrared_receiver_entity: MockInfraredReceiverEntity,
+) -> None:
+    """Setting target temperature while off clears cached Fahrenheit before turn_on."""
+    incoming = GreeYap1fCommand(
+        power=False,
+        mode=GreeAcMode.COOL,
+        temperature=74,
+        is_fahrenheit=True,
+    )
+    mock_infrared_receiver_entity._handle_received_signal(
+        InfraredReceivedSignal(timings=incoming.get_raw_timings())
+    )
+    await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        "climate",
+        "set_temperature",
+        {ATTR_ENTITY_ID: _CLIMATE, ATTR_TEMPERATURE: 22},
+        blocking=True,
+    )
+    await hass.services.async_call(
+        "climate",
+        "turn_on",
+        {ATTR_ENTITY_ID: _CLIMATE},
+        blocking=True,
+    )
+    command = mock_infrared_emitter_entity.send_command_calls[-1]
+    assert isinstance(command, GreeYap1fCommand)
+    assert command.is_fahrenheit is False
+    assert command.temperature == 22
 
 
 @pytest.mark.parametrize(

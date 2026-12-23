@@ -244,7 +244,10 @@ class GreeAcClimateEntity(GreeIrEntity, InfraredEmitterConsumerEntity, RestoreCl
         if hvac_mode is not None:
             self._valid_mode_or_raise("hvac", hvac_mode, self.hvac_modes)
 
-        changes: dict[str, Any] = {"temperature": temp}
+        changes: dict[str, Any] = {
+            "temperature": temp,
+            "received_fahrenheit_temperature": None,
+        }
         if hvac_mode is not None:
             changes |= _hvac_mode_changes(hvac_mode)
 

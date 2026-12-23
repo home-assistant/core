@@ -11,6 +11,8 @@ from infrared_protocols.commands.gree_ac import (
     GreeAcFanSpeed,
     GreeAcMode,
     GreeYap1fCommand,
+    GreeYap1fHorizontalSwing,
+    GreeYap1fVerticalSwing,
 )
 
 from homeassistant.components.climate import HVACMode
@@ -49,25 +51,35 @@ class GreeAcState:
     blow: bool = False
     swing_v: bool = False
     swing_h: bool = False
+    swing_v_position: GreeYap1fVerticalSwing | None = None
+    swing_h_position: GreeYap1fHorizontalSwing | None = None
+    received_fahrenheit_temperature: int | None = None
 
     @classmethod
     def from_command(cls, command: GreeCommand) -> Self:
         """Build the state a received frame describes."""
         temperature = command.temperature
-        if isinstance(command, GreeYap1fCommand) and command.is_fahrenheit:
-            temperature = max(
-                MIN_TEMP,
-                min(
-                    MAX_TEMP,
-                    round(
-                        TemperatureConverter.convert(
-                            temperature,
-                            UnitOfTemperature.FAHRENHEIT,
-                            UnitOfTemperature.CELSIUS,
-                        )
+        swing_v_position: GreeYap1fVerticalSwing | None = None
+        swing_h_position: GreeYap1fHorizontalSwing | None = None
+        received_fahrenheit_temperature: int | None = None
+        if isinstance(command, GreeYap1fCommand):
+            swing_v_position = command.swing_v_position
+            swing_h_position = command.swing_h_position
+            if command.is_fahrenheit:
+                received_fahrenheit_temperature = temperature
+                temperature = max(
+                    MIN_TEMP,
+                    min(
+                        MAX_TEMP,
+                        round(
+                            TemperatureConverter.convert(
+                                temperature,
+                                UnitOfTemperature.FAHRENHEIT,
+                                UnitOfTemperature.CELSIUS,
+                            )
+                        ),
                     ),
-                ),
-            )
+                )
         return cls(
             power=command.power,
             mode=command.mode,
@@ -78,12 +90,35 @@ class GreeAcState:
             blow=command.blow,
             swing_v=command.swing_v,
             swing_h=command.swing_h,
+            swing_v_position=swing_v_position,
+            swing_h_position=swing_h_position,
+            received_fahrenheit_temperature=received_fahrenheit_temperature,
         )
 
     def to_command(self, model: str = MODEL_GENERIC) -> GreeCommand:
         """Build the frame carrying this state."""
-        command_cls = GreeYap1fCommand if model == MODEL_YAP1F else GreeAcCommand
-        return command_cls(
+        if model == MODEL_YAP1F:
+            is_fahrenheit = self.received_fahrenheit_temperature is not None
+            temperature = (
+                self.received_fahrenheit_temperature
+                if self.received_fahrenheit_temperature is not None
+                else self.temperature
+            )
+            return GreeYap1fCommand(
+                power=self.power,
+                mode=self.mode,
+                temperature=temperature,
+                is_fahrenheit=is_fahrenheit,
+                fan=self.fan,
+                swing_v=self.swing_v,
+                swing_h=self.swing_h,
+                swing_v_position=self.swing_v_position,
+                swing_h_position=self.swing_h_position,
+                turbo=self.turbo,
+                display=self.display,
+                blow=self.blow,
+            )
+        return GreeAcCommand(
             power=self.power,
             mode=self.mode,
             temperature=self.temperature,
