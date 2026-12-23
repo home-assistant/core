@@ -33,7 +33,8 @@ from homeassistant.components.assist_pipeline.agent_pipeline import (
 )
 from homeassistant.components.assist_pipeline.const import (
     ACKNOWLEDGE_PATH,
-    CONF_DEBUG_RECORDING_DIR,
+    CONF_DEBUG_RECORDING,
+    CONF_DIR,
     DATA_CONFIG,
     DOMAIN,
 )
@@ -65,7 +66,7 @@ from homeassistant.components.assist_pipeline.run import PipelineInput, Pipeline
 from homeassistant.components.assist_pipeline.runtime import PipelineData
 from homeassistant.components.llm import LLMTools
 from homeassistant.components.tts import TextToSpeechCommonOption
-from homeassistant.const import MATCH_ALL, EntityStateAttribute
+from homeassistant.const import CONF_ENABLED, MATCH_ALL, EntityStateAttribute
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
@@ -891,7 +892,10 @@ async def test_text_only_run_does_not_start_debug_recording_thread(
     tmp_path: Path,
 ) -> None:
     """Test that text-only runs do not start debug recording."""
-    hass.data[DATA_CONFIG][CONF_DEBUG_RECORDING_DIR] = str(tmp_path)
+    hass.data[DATA_CONFIG][CONF_DEBUG_RECORDING] = {
+        CONF_ENABLED: True,
+        CONF_DIR: str(tmp_path),
+    }
 
     events: list[assist_pipeline.PipelineEvent] = []
     pipeline = assist_pipeline.pipeline.async_get_pipeline(hass)
@@ -3254,7 +3258,10 @@ async def test_pipeline_audio_agent_debug_recording(
     hass: HomeAssistant, pipeline_data: PipelineData, tmp_path: Path
 ) -> None:
     """Test the audio sent to an audio agent is saved to a debug recording."""
-    hass.data[DATA_CONFIG][CONF_DEBUG_RECORDING_DIR] = str(tmp_path)
+    hass.data[DATA_CONFIG][CONF_DEBUG_RECORDING] = {
+        CONF_ENABLED: True,
+        CONF_DIR: str(tmp_path),
+    }
 
     await assist_pipeline.async_pipeline_from_audio_stream(
         hass,

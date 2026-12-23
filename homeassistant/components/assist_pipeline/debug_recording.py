@@ -4,16 +4,19 @@ from datetime import datetime, timedelta
 from pathlib import Path
 import shutil
 import tempfile
+from typing import Any
 
+from homeassistant.const import CONF_ENABLED
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
 from .const import (
-    CONF_DEBUG_RECORDING_DIR,
-    CONF_DEBUG_RECORDING_MAX_AGE,
-    CONF_DEBUG_RECORDING_MAX_SIZE,
+    CONF_DEBUG_RECORDING,
+    CONF_DIR,
+    CONF_MAX_AGE,
+    CONF_MAX_SIZE_MB,
     DATA_CONFIG,
     DOMAIN,
 )
@@ -72,10 +75,11 @@ def prune_recordings(
 class DebugRecording:
     """Decide where the audio of pipeline runs is recorded for debugging.
 
-    A `debug_recording_dir` in the YAML configuration records every run of every
-    pipeline. Without it, recording is switched on per pipeline for a limited
-    time and is off after a restart. Those recordings are kept in the temporary
-    directory, which is emptied on startup and limited in size.
+    With `debug_recording: enabled: true` in the YAML configuration, every run of
+    every pipeline is recorded. Otherwise recording is switched on per pipeline
+    for a limited time and is off after a restart. Recordings go to the `dir` of
+    the YAML configuration, or else to the temporary directory, which is emptied
+    on startup.
     """
 
     def __init__(self, hass: HomeAssistant, default_directory: str) -> None:
@@ -88,14 +92,23 @@ class DebugRecording:
         self._yaml_session = object()
 
     @property
-    def yaml_directory(self) -> str | None:
-        """Return the recording directory set in the YAML configuration."""
-        return self._hass.data[DATA_CONFIG].get(CONF_DEBUG_RECORDING_DIR) or None
+    def _options(self) -> dict[str, Any]:
+        """Return the debug_recording options of the YAML configuration."""
+        options: dict[str, Any] = self._hass.data[DATA_CONFIG].get(
+            CONF_DEBUG_RECORDING, {}
+        )
+        return options
+
+    @property
+    def always_on(self) -> bool:
+        """Return if the YAML configuration records every run."""
+        always_on: bool = self._options.get(CONF_ENABLED, False)
+        return always_on
 
     @property
     def directory(self) -> str:
         """Return the directory that recordings are written to."""
-        return self.yaml_directory or self._default_directory
+        return self._options.get(CONF_DIR) or self._default_directory
 
     @property
     def expires_at(self) -> dict[str, datetime]:
@@ -111,21 +124,21 @@ class DebugRecording:
         and extending the time of a running one keeps it.
         """
         self._prune_expired()
-        if self.yaml_directory:
+        if self.always_on:
             return self._yaml_session
         return self._sessions.get(pipeline_id)
 
     async def async_prune(self, _now: datetime | None = None) -> None:
         """Delete the recordings that are too old or no longer fit.
 
-        The temporary directory is always limited. A directory set in the YAML
+        The temporary directory is always limited. A `dir` set in the YAML
         configuration is only limited by the options set there.
         """
-        config = self._hass.data[DATA_CONFIG]
-        max_size = config.get(CONF_DEBUG_RECORDING_MAX_SIZE)
+        options = self._options
+        max_size = options.get(CONF_MAX_SIZE_MB)
         max_bytes = None if max_size is None else max_size * 1024 * 1024
-        max_age = config.get(CONF_DEBUG_RECORDING_MAX_AGE)
-        if not self.yaml_directory:
+        max_age = options.get(CONF_MAX_AGE)
+        if not options.get(CONF_DIR):
             max_bytes = DEFAULT_MAX_BYTES if max_bytes is None else max_bytes
             max_age = DEFAULT_MAX_AGE if max_age is None else max_age
         elif max_bytes is None and max_age is None:

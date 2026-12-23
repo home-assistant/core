@@ -7,14 +7,16 @@ import time
 from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
+import probatio
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 from pytest_homeassistant.typing import MockHAClientWebSocket, WebSocketGenerator
 
 from homeassistant.components.assist_pipeline import CONFIG_SCHEMA, async_get_pipeline
 from homeassistant.components.assist_pipeline.const import (
-    CONF_DEBUG_RECORDING_DIR,
-    CONF_DEBUG_RECORDING_MAX_AGE,
+    CONF_DEBUG_RECORDING,
+    CONF_DIR,
+    CONF_MAX_AGE,
     DATA_CONFIG,
     DOMAIN,
 )
@@ -24,7 +26,7 @@ from homeassistant.components.assist_pipeline.debug_recording import (
     prepare_default_directory,
     prune_recordings,
 )
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.const import CONF_ENABLED, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 
 pytestmark = pytest.mark.usefixtures("init_components")
@@ -192,7 +194,10 @@ async def test_debug_recording_yaml_is_read_only(
     tmp_path: Path,
 ) -> None:
     """Test a recording directory from YAML records always and cannot be changed."""
-    hass.data[DATA_CONFIG][CONF_DEBUG_RECORDING_DIR] = str(tmp_path)
+    hass.data[DATA_CONFIG][CONF_DEBUG_RECORDING] = {
+        CONF_ENABLED: True,
+        CONF_DIR: str(tmp_path),
+    }
     client = await hass_ws_client(hass)
 
     assert await _async_get_state(client) == {
@@ -329,7 +334,7 @@ async def test_prune_applies_defaults_to_temporary_directory(
     ("options", "old_deleted"),
     [
         pytest.param({}, False, id="no_options"),
-        pytest.param({CONF_DEBUG_RECORDING_MAX_AGE: {"hours": 1}}, True, id="max_age"),
+        pytest.param({CONF_MAX_AGE: {"hours": 1}}, True, id="max_age"),
     ],
 )
 async def test_prune_only_limits_yaml_directory_when_configured(
@@ -341,10 +346,70 @@ async def test_prune_only_limits_yaml_directory_when_configured(
     """Test a directory in the YAML configuration is only limited by its options."""
     yaml_directory = tmp_path / "yaml"
     hass.data[DATA_CONFIG] = CONFIG_SCHEMA(
-        {DOMAIN: {CONF_DEBUG_RECORDING_DIR: str(yaml_directory), **options}}
+        {DOMAIN: {CONF_DEBUG_RECORDING: {CONF_DIR: str(yaml_directory), **options}}}
     )[DOMAIN]
     old = _write_run(yaml_directory, "old", 100, time.time() - 7200)
 
     await hass.data[KEY_DEBUG_RECORDING].async_prune()
 
     assert old.exists() is not old_deleted
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        pytest.param(
+            {"debug_recording_dir": "/share/assist"},
+            {"debug_recording": {"enabled": True, "dir": "/share/assist"}},
+            id="deprecated_dir",
+        ),
+        pytest.param(
+            {
+                "debug_recording_dir": "/share/assist",
+                "debug_recording": {"enabled": False, "max_size_mb": "20"},
+            },
+            {
+                "debug_recording": {
+                    "enabled": False,
+                    "dir": "/share/assist",
+                    "max_size_mb": 20,
+                }
+            },
+            id="deprecated_dir_does_not_override",
+        ),
+        pytest.param(
+            {"debug_recording": {"max_age": {"days": 2}}},
+            {"debug_recording": {"max_age": timedelta(days=2)}},
+            id="nested",
+        ),
+    ],
+)
+def test_config_schema(config: dict[str, Any], expected: dict[str, Any]) -> None:
+    """Test the options of the YAML configuration."""
+    assert CONFIG_SCHEMA({DOMAIN: config})[DOMAIN] == expected
+
+
+@pytest.mark.parametrize(
+    "debug_recording",
+    [{"max_size_mb": 0}, {"enabled": "maybe"}, {"unknown": 1}],
+)
+def test_config_schema_invalid(debug_recording: dict[str, Any]) -> None:
+    """Test invalid options of the YAML configuration are rejected."""
+    with pytest.raises(probatio.Invalid):
+        CONFIG_SCHEMA({DOMAIN: {"debug_recording": debug_recording}})
+
+
+async def test_debug_recording_enabled_in_yaml_uses_temporary_directory(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, tmp_path: Path
+) -> None:
+    """Test enabling recording without a directory records to the temporary one."""
+    hass.data[DATA_CONFIG] = CONFIG_SCHEMA(
+        {DOMAIN: {CONF_DEBUG_RECORDING: {CONF_ENABLED: True}}}
+    )[DOMAIN]
+    client = await hass_ws_client(hass)
+
+    assert await _async_get_state(client) == {
+        "configured_in_yaml": True,
+        "directory": str(tmp_path / DEFAULT_RECORDING_DIR),
+        "pipelines": {},
+    }

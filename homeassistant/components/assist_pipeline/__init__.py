@@ -7,16 +7,18 @@ from typing import Any
 import probatio
 
 from homeassistant.components import stt
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.const import CONF_ENABLED, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Context, Event, HomeAssistant, callback
 from homeassistant.helpers import chat_session, config_validation as cv
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
+    CONF_DEBUG_RECORDING,
     CONF_DEBUG_RECORDING_DIR,
-    CONF_DEBUG_RECORDING_MAX_AGE,
-    CONF_DEBUG_RECORDING_MAX_SIZE,
+    CONF_DIR,
+    CONF_MAX_AGE,
+    CONF_MAX_SIZE_MB,
     DATA_CONFIG,
     DATA_LAST_WAKE_UP,
     DOMAIN,
@@ -89,18 +91,37 @@ __all__ = (
     "indexed_select_key",
 )
 
+
+def _migrate_debug_recording_dir(config: dict[str, Any]) -> dict[str, Any]:
+    """Move the deprecated debug_recording_dir to debug_recording."""
+    if (directory := config.pop(CONF_DEBUG_RECORDING_DIR, None)) is not None:
+        debug_recording = config.setdefault(CONF_DEBUG_RECORDING, {})
+        debug_recording.setdefault(CONF_ENABLED, True)
+        debug_recording.setdefault(CONF_DIR, directory)
+    return config
+
+
 CONFIG_SCHEMA = probatio.Schema(
     {
-        DOMAIN: probatio.Schema(
-            {
-                probatio.Optional(CONF_DEBUG_RECORDING_DIR): str,
-                probatio.Optional(CONF_DEBUG_RECORDING_MAX_SIZE): probatio.All(
-                    probatio.Coerce(int), probatio.Range(min=1)
-                ),
-                probatio.Optional(
-                    CONF_DEBUG_RECORDING_MAX_AGE
-                ): cv.positive_time_period_dict,
-            },
+        DOMAIN: probatio.All(
+            cv.deprecated(CONF_DEBUG_RECORDING_DIR),
+            _migrate_debug_recording_dir,
+            probatio.Schema(
+                {
+                    probatio.Optional(CONF_DEBUG_RECORDING): probatio.Schema(
+                        {
+                            probatio.Optional(CONF_ENABLED): bool,
+                            probatio.Optional(CONF_DIR): str,
+                            probatio.Optional(CONF_MAX_SIZE_MB): probatio.All(
+                                probatio.Coerce(int), probatio.Range(min=1)
+                            ),
+                            probatio.Optional(
+                                CONF_MAX_AGE
+                            ): cv.positive_time_period_dict,
+                        }
+                    ),
+                }
+            ),
         )
     },
     extra=probatio.ALLOW_EXTRA,

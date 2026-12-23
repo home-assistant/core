@@ -93,7 +93,7 @@ class PipelineRun:
 
     id: str = field(default_factory=ulid_util.ulid_now)
     debug_recording_thread: Thread | None = None
-    """Thread that records audio to debug_recording_dir."""
+    """Thread that records audio for debugging."""
     debug_recording_queue: Queue[str | bytes | None] | None = None
     """Queue to communicate with the debug recording thread."""
     _debug_recordings: dict[str, PipelineStage] = field(

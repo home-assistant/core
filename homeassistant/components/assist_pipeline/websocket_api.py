@@ -487,11 +487,11 @@ def websocket_set_debug_recording(
 ) -> None:
     """Switch debug recording of a pipeline on for a limited time, or off."""
     debug_recording = hass.data[KEY_DEBUG_RECORDING]
-    if debug_recording.yaml_directory:
+    if debug_recording.always_on:
         connection.send_error(
             msg["id"],
             websocket_api.ERR_NOT_ALLOWED,
-            "debug_recording_dir is set in configuration.yaml",
+            "debug_recording is enabled in configuration.yaml",
         )
         return
 
@@ -516,7 +516,7 @@ def _debug_recording_state(hass: HomeAssistant) -> dict[str, Any]:
     """Return the debug recording state for the websocket API."""
     debug_recording = hass.data[KEY_DEBUG_RECORDING]
     return {
-        "configured_in_yaml": debug_recording.yaml_directory is not None,
+        "configured_in_yaml": debug_recording.always_on,
         "directory": debug_recording.directory,
         "pipelines": {
             pipeline_id: expires_at.isoformat()
