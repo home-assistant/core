@@ -1,18 +1,22 @@
 """The Assist pipeline integration."""
 
 from collections.abc import AsyncIterable
+from datetime import timedelta
 from typing import Any
 
 import probatio
 
 from homeassistant.components import stt
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
-from homeassistant.core import Context, HomeAssistant, callback
-from homeassistant.helpers import chat_session
+from homeassistant.core import Context, Event, HomeAssistant, callback
+from homeassistant.helpers import chat_session, config_validation as cv
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
     CONF_DEBUG_RECORDING_DIR,
+    CONF_DEBUG_RECORDING_MAX_AGE,
+    CONF_DEBUG_RECORDING_MAX_SIZE,
     DATA_CONFIG,
     DATA_LAST_WAKE_UP,
     DOMAIN,
@@ -90,6 +94,12 @@ CONFIG_SCHEMA = probatio.Schema(
         DOMAIN: probatio.Schema(
             {
                 probatio.Optional(CONF_DEBUG_RECORDING_DIR): str,
+                probatio.Optional(CONF_DEBUG_RECORDING_MAX_SIZE): probatio.All(
+                    probatio.Coerce(int), probatio.Range(min=1)
+                ),
+                probatio.Optional(
+                    CONF_DEBUG_RECORDING_MAX_AGE
+                ): cv.positive_time_period_dict,
             },
         )
     },
@@ -104,9 +114,16 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     debug_recording = hass.data[KEY_DEBUG_RECORDING] = DebugRecording(
         hass, default_directory
     )
-    hass.bus.async_listen_once(
-        EVENT_HOMEASSISTANT_STOP, callback(lambda _: debug_recording.disable_all())
+    cancel_prune = async_track_time_interval(
+        hass, debug_recording.async_prune, timedelta(hours=1)
     )
+
+    @callback
+    def _async_stop(_: Event) -> None:
+        cancel_prune()
+        debug_recording.disable_all()
+
+    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_stop)
 
     # wake_word_id -> timestamp of last detection (monotonic_ns)
     hass.data[DATA_LAST_WAKE_UP] = {}

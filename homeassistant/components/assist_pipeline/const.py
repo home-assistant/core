@@ -11,6 +11,8 @@ DEFAULT_PIPELINE_TIMEOUT = 60 * 5  # seconds
 DEFAULT_WAKE_WORD_TIMEOUT = 3  # seconds
 
 CONF_DEBUG_RECORDING_DIR = "debug_recording_dir"
+CONF_DEBUG_RECORDING_MAX_SIZE = "debug_recording_max_size"
+CONF_DEBUG_RECORDING_MAX_AGE = "debug_recording_max_age"
 
 DATA_LAST_WAKE_UP = f"{DOMAIN}.last_wake_up"
 WAKE_WORD_COOLDOWN = 2  # seconds

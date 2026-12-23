@@ -10,11 +10,18 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
-from .const import CONF_DEBUG_RECORDING_DIR, DATA_CONFIG, DOMAIN
+from .const import (
+    CONF_DEBUG_RECORDING_DIR,
+    CONF_DEBUG_RECORDING_MAX_AGE,
+    CONF_DEBUG_RECORDING_MAX_SIZE,
+    DATA_CONFIG,
+    DOMAIN,
+)
 
 DEFAULT_RECORDING_DIR = "assist_pipeline_debug"
 DEFAULT_RECORDING_MINUTES = 30
-MAX_RECORDING_BYTES = 256 * 1024 * 1024
+DEFAULT_MAX_BYTES = 50 * 1024 * 1024
+DEFAULT_MAX_AGE = timedelta(days=1)
 
 KEY_DEBUG_RECORDING: HassKey[DebugRecording] = HassKey(f"{DOMAIN}.debug_recording")
 
@@ -26,8 +33,10 @@ def prepare_default_directory() -> str:
     return str(directory)
 
 
-def prune_recordings(directory: Path, max_bytes: int) -> None:
-    """Delete the oldest runs until the recordings fit in max_bytes."""
+def prune_recordings(
+    directory: Path, max_bytes: int | None, max_age: timedelta | None
+) -> None:
+    """Delete runs older than max_age, then the oldest runs until max_bytes fit."""
     runs: dict[Path, tuple[float, int]] = {}
     for path in directory.rglob("*.wav"):
         try:
@@ -37,9 +46,17 @@ def prune_recordings(directory: Path, max_bytes: int) -> None:
         newest, size = runs.get(path.parent, (0.0, 0))
         runs[path.parent] = (max(newest, stat.st_mtime), size + stat.st_size)
 
+    oldest_first = sorted(runs.items(), key=lambda run: run[1][0])
     total = sum(size for _, size in runs.values())
-    for run_dir, (_, size) in sorted(runs.items(), key=lambda run: run[1][0]):
-        if total <= max_bytes:
+    cutoff = (
+        None
+        if max_age is None
+        else dt_util.utcnow().timestamp() - max_age.total_seconds()
+    )
+    for run_dir, (newest, size) in oldest_first:
+        too_old = cutoff is not None and newest < cutoff
+        too_big = max_bytes is not None and total > max_bytes
+        if not too_old and not too_big:
             break
         shutil.rmtree(run_dir, ignore_errors=True)
         total -= size
@@ -98,12 +115,23 @@ class DebugRecording:
             return self._yaml_session
         return self._sessions.get(pipeline_id)
 
-    async def async_prune(self) -> None:
-        """Delete the oldest recordings of the temporary directory when it is full."""
-        if self.yaml_directory:
+    async def async_prune(self, _now: datetime | None = None) -> None:
+        """Delete the recordings that are too old or no longer fit.
+
+        The temporary directory is always limited. A directory set in the YAML
+        configuration is only limited by the options set there.
+        """
+        config = self._hass.data[DATA_CONFIG]
+        max_size = config.get(CONF_DEBUG_RECORDING_MAX_SIZE)
+        max_bytes = None if max_size is None else max_size * 1024 * 1024
+        max_age = config.get(CONF_DEBUG_RECORDING_MAX_AGE)
+        if not self.yaml_directory:
+            max_bytes = DEFAULT_MAX_BYTES if max_bytes is None else max_bytes
+            max_age = DEFAULT_MAX_AGE if max_age is None else max_age
+        elif max_bytes is None and max_age is None:
             return
         await self._hass.async_add_executor_job(
-            prune_recordings, Path(self._default_directory), MAX_RECORDING_BYTES
+            prune_recordings, Path(self.directory), max_bytes, max_age
         )
 
     @callback

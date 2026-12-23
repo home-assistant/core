@@ -3,6 +3,7 @@
 from datetime import timedelta
 import os
 from pathlib import Path
+import time
 from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
@@ -10,10 +11,12 @@ import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 from pytest_homeassistant.typing import MockHAClientWebSocket, WebSocketGenerator
 
-from homeassistant.components.assist_pipeline import async_get_pipeline
+from homeassistant.components.assist_pipeline import CONFIG_SCHEMA, async_get_pipeline
 from homeassistant.components.assist_pipeline.const import (
     CONF_DEBUG_RECORDING_DIR,
+    CONF_DEBUG_RECORDING_MAX_AGE,
     DATA_CONFIG,
+    DOMAIN,
 )
 from homeassistant.components.assist_pipeline.debug_recording import (
     DEFAULT_RECORDING_DIR,
@@ -258,7 +261,7 @@ def test_prune_recordings_deletes_oldest_runs_first(tmp_path: Path) -> None:
     middle = _write_run(tmp_path, "middle", 100, 2000)
     newest = _write_run(tmp_path, "newest", 100, 3000)
 
-    prune_recordings(tmp_path, 200)
+    prune_recordings(tmp_path, 200, None)
 
     assert not oldest.exists()
     assert middle.exists()
@@ -270,7 +273,7 @@ def test_prune_recordings_removes_empty_parent_directories(tmp_path: Path) -> No
     old = _write_run(tmp_path / "device", "old", 100, 1000, name="old pipeline")
     new = _write_run(tmp_path, "new", 100, 2000)
 
-    prune_recordings(tmp_path, 100)
+    prune_recordings(tmp_path, 100, None)
 
     assert not old.exists()
     assert not (tmp_path / "device").exists()
@@ -282,7 +285,7 @@ def test_prune_recordings_keeps_recordings_that_fit(tmp_path: Path) -> None:
     """Test nothing is deleted while the recordings fit."""
     run = _write_run(tmp_path, "run", 100, 1000)
 
-    prune_recordings(tmp_path, 100)
+    prune_recordings(tmp_path, 100, None)
 
     assert run.exists()
 
@@ -294,3 +297,54 @@ def test_prepare_default_directory_deletes_earlier_recordings(tmp_path: Path) ->
     assert prepare_default_directory() == str(tmp_path / DEFAULT_RECORDING_DIR)
 
     assert not stale.exists()
+
+
+def test_prune_recordings_deletes_runs_older_than_max_age(tmp_path: Path) -> None:
+    """Test runs past the maximum age are deleted even when they fit."""
+    now = time.time()
+    old = _write_run(tmp_path, "old", 100, now - 7200)
+    recent = _write_run(tmp_path, "recent", 100, now - 600)
+
+    prune_recordings(tmp_path, None, timedelta(hours=1))
+
+    assert not old.exists()
+    assert recent.exists()
+
+
+async def test_prune_applies_defaults_to_temporary_directory(
+    hass: HomeAssistant, tmp_path: Path
+) -> None:
+    """Test the temporary directory is limited without any options."""
+    directory = tmp_path / DEFAULT_RECORDING_DIR
+    old = _write_run(directory, "old", 100, time.time() - 2 * 86400)
+    recent = _write_run(directory, "recent", 100, time.time() - 600)
+
+    await hass.data[KEY_DEBUG_RECORDING].async_prune()
+
+    assert not old.exists()
+    assert recent.exists()
+
+
+@pytest.mark.parametrize(
+    ("options", "old_deleted"),
+    [
+        pytest.param({}, False, id="no_options"),
+        pytest.param({CONF_DEBUG_RECORDING_MAX_AGE: {"hours": 1}}, True, id="max_age"),
+    ],
+)
+async def test_prune_only_limits_yaml_directory_when_configured(
+    hass: HomeAssistant,
+    tmp_path: Path,
+    options: dict[str, Any],
+    old_deleted: bool,
+) -> None:
+    """Test a directory in the YAML configuration is only limited by its options."""
+    yaml_directory = tmp_path / "yaml"
+    hass.data[DATA_CONFIG] = CONFIG_SCHEMA(
+        {DOMAIN: {CONF_DEBUG_RECORDING_DIR: str(yaml_directory), **options}}
+    )[DOMAIN]
+    old = _write_run(yaml_directory, "old", 100, time.time() - 7200)
+
+    await hass.data[KEY_DEBUG_RECORDING].async_prune()
+
+    assert old.exists() is not old_deleted

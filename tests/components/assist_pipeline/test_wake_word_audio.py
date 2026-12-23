@@ -498,7 +498,7 @@ async def test_debug_recording_deletes_oldest_runs_when_full(
     await _async_set_debug_recording(client, recorded.id, True)
 
     with patch(
-        "homeassistant.components.assist_pipeline.debug_recording.MAX_RECORDING_BYTES",
+        "homeassistant.components.assist_pipeline.debug_recording.DEFAULT_MAX_BYTES",
         2000,
     ):
         await _async_run_pipeline(
