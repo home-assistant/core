@@ -156,6 +156,9 @@ class ProtectData:
         self._known_public_macs: set[str] = set()
         # Adopted devices of the private API, as of setup or the last refresh.
         self._refreshed_ids: set[str] = set()
+        # Devices removed since the last refresh was requested. Its answer can
+        # still contain them.
+        self._removed_ids: set[str] = set()
         self._public_baseline_taken = False
         self._unsubs: list[CALLBACK_TYPE] = []
         self._auth_failures = 0
@@ -399,7 +402,7 @@ class ProtectData:
             # Entities that depend on the public device could not be added before.
             private = self.api.bootstrap.get_device_from_id(device.id)
             if private is not None and private.is_adopted_by_us:
-                self._async_add_device(private)
+                self._async_offer_device(private)
             return
         if device.mac in self._known_public_macs:
             return
@@ -437,7 +440,11 @@ class ProtectData:
         if isinstance(new_obj, PublicDeviceModel):
             if new_obj.model is ModelType.CAMERA:
                 self._async_reenumerate_camera_on_public_change(new_obj, message)
-            if message.action is WSAction.ADD:
+            # The capabilities of a sensor can follow its announcement.
+            if message.action is WSAction.ADD or (
+                new_obj.model is ModelType.SENSOR
+                and "featureFlags" in message.changed_data
+            ):
                 self._async_dispatch_new_public_device(new_obj)
             self._async_signal_public_update(new_obj.mac, new_obj)
             if (
@@ -545,13 +552,15 @@ class ProtectData:
         """Re-signal public entities once the library's reconnect resync has finished.
 
         Added and removed devices arrive as frames, field changes apply silently.
-        Re-offer cameras, relays and chimes because their entity sets derive from
-        fields.
+        Re-offer cameras, sensors, relays and chimes because their entity sets
+        derive from fields.
         """
         self._async_process_public_updates()
         public_bootstrap = self.api.public_bootstrap
         for public in list(public_bootstrap.cameras.values()):
             async_dispatcher_send(self._hass, self.channels_signal, public)
+        for sensor in list(public_bootstrap.sensors.values()):
+            self._async_dispatch_new_public_device(sensor)
         for relay in list(public_bootstrap.relays.values()):
             async_dispatcher_send(self._hass, self.relay_signal, relay)
         self._async_offer_chimes()
@@ -668,6 +677,7 @@ class ProtectData:
             # The refresh replaces cached objects without device frames.
             self._async_offer_chimes()
             return
+        confirmed_ids = set(self._removed_ids)
         try:
             await self.api.update()
         except NotAuthorized as ex:
@@ -688,11 +698,12 @@ class ProtectData:
             self._async_update_change(True, force_update=True)
             # No websocket message announces a device that was adopted while the
             # websocket was down.
+            self._removed_ids -= confirmed_ids
             previous_ids = self._refreshed_ids
             self._refreshed_ids = self._async_adopted_ids()
             for device in self.get_by_types(DEVICES_THAT_ADOPT):
                 if device.id not in previous_ids:
-                    self._async_add_device(device)
+                    self._async_offer_device(device)
 
     @callback
     def _async_adopted_ids(self) -> set[str]:
@@ -711,25 +722,27 @@ class ProtectData:
 
     @callback
     def _async_add_device(self, device: ProtectAdoptableDeviceModel) -> None:
+        """Handle a device that the private websocket announces."""
+        self._removed_ids.discard(device.id)
         if device.is_adopted_by_us:
-            if device.model is ModelType.SENSOR and (
-                not self.api.has_public_bootstrap
-                or self.async_get_public_device(device) is None
-            ):
-                # Only the public API knows its capabilities. The sensor is
-                # offered again when the public API announces it.
-                return
-            _LOGGER.debug("Device adopted: %s", device.id)
-            if isinstance(device, Camera) and device.feature_flags.is_ptz:
-                self._hass.async_create_task(
-                    self._async_adopt_ptz_camera(device),
-                    name="unifiprotect_adopt_ptz_camera",
-                )
-            else:
-                async_dispatcher_send(self._hass, self.adopt_signal, device)
+            self._async_offer_device(device)
         else:
             _LOGGER.debug("New device detected: %s", device.id)
             async_dispatcher_send(self._hass, self.add_signal, device)
+
+    @callback
+    def _async_offer_device(self, device: ProtectAdoptableDeviceModel) -> None:
+        """Offer an adopted device to the platforms, which add what is missing."""
+        if device.id in self._removed_ids:
+            return
+        _LOGGER.debug("Device adopted: %s", device.id)
+        if isinstance(device, Camera) and device.feature_flags.is_ptz:
+            self._hass.async_create_task(
+                self._async_adopt_ptz_camera(device),
+                name="unifiprotect_adopt_ptz_camera",
+            )
+        else:
+            async_dispatcher_send(self._hass, self.adopt_signal, device)
 
     async def _async_adopt_ptz_camera(self, camera: Camera) -> None:
         """Load PTZ patrol data and dispatch adopt signal for a PTZ camera."""
@@ -741,8 +754,8 @@ class ProtectData:
 
     @callback
     def _async_remove_device(self, device: ProtectAdoptableDeviceModel) -> None:
-        # The answer to a refresh that is running can still contain the device.
-        self._refreshed_ids.add(device.id)
+        self._removed_ids.add(device.id)
+        self._refreshed_ids.discard(device.id)
         registry = dr.async_get(self._hass)
         device_entry = registry.async_get_device_by_connection(
             (dr.CONNECTION_NETWORK_MAC, device.mac), self._entry.entry_id

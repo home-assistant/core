@@ -171,7 +171,16 @@ def _async_device_entities(
 
     pairs: Iterable[tuple[PublicDeviceModel | None, ProtectAdoptableDeviceModel | None]]
     if ufp_device is not None:
-        pairs = [(data.async_get_public_device(ufp_device), ufp_device)]
+        public_mirror = data.async_get_public_device(ufp_device)
+        if public_mirror is None:
+            # The capabilities of a new sensor are not known yet. The device is
+            # offered again when the public API announces it.
+            descs = [
+                description
+                for description in descs
+                if not isinstance(description.ufp_capability, SensorFeatureCapability)
+            ]
+        pairs = [(public_mirror, ufp_device)]
     elif public_device is not None:
         pairs = [(public_device, None)]
     else:

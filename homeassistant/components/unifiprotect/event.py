@@ -1145,12 +1145,10 @@ async def async_setup_entry(
         # AiPort inherits from Camera but should not create camera-specific entities
         if device.is_adopted and device.model is ModelType.CAMERA:
             add_missing(_async_event_entities(data, ufp_device=device))
-        elif device.model is ModelType.SENSOR:
-            add_missing(
-                _async_sensor_event_entities(
-                    data, device, data.async_get_public_device(device)
-                )
-            )
+        elif device.model is ModelType.SENSOR and (
+            public := data.async_get_public_device(device)
+        ):
+            add_missing(_async_sensor_event_entities(data, device, public))
 
     data.async_subscribe_adopt(_add_new_device)
     entities.extend(_async_event_entities(data))

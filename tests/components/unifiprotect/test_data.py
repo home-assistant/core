@@ -97,28 +97,61 @@ async def test_device_announced_again(
     assert "does not generate unique IDs" not in caplog.text
 
 
+@pytest.mark.parametrize("announced_by", ["add", "update", "resync"])
 async def test_sensor_capabilities_arrive_later(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     ufp: MockUFPFixture,
     sensor_all: Sensor,
+    announced_by: str,
 ) -> None:
-    """The announcement of the public API adds the entities that were missing."""
+    """The entities of a capability are added once the public API reports it."""
     await init_entry(hass, ufp, [])
     sensor_all._api = ufp.api
     sensors = ufp.api.public_bootstrap.sensors
     sensors[sensor_all.id] = make_public_sensor(sensor_all, capabilities=set())
     await adopt_devices(hass, ufp, [sensor_all])
     unique_ids = _unique_ids(entity_registry, sensor_all)
+    assert unique_ids
     assert f"{sensor_all.mac}_motion" not in unique_ids
 
-    sensors[sensor_all.id] = make_public_sensor(sensor_all)
-    ufp.devices_ws_subscription(
-        public_device_ws_message(sensors[sensor_all.id], action=WSAction.ADD)
-    )
+    sensors[sensor_all.id] = public = make_public_sensor(sensor_all)
+    if announced_by == "add":
+        ufp.devices_ws_subscription(
+            public_device_ws_message(public, action=WSAction.ADD)
+        )
+    elif announced_by == "update":
+        ufp.devices_ws_subscription(
+            public_device_ws_message(public, changed_data={"featureFlags": {}})
+        )
+    else:
+        ufp.public_resync(success=True)
     await hass.async_block_till_done()
     assert _unique_ids(entity_registry, sensor_all) > unique_ids
     assert f"{sensor_all.mac}_motion" in _unique_ids(entity_registry, sensor_all)
+
+
+async def test_sensor_adopted_before_public_api_has_it(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    ufp: MockUFPFixture,
+    sensor_all: Sensor,
+) -> None:
+    """Only the entities that depend on a capability wait for the public API."""
+    await init_entry(hass, ufp, [])
+    sensor_all._api = ufp.api
+    sensor_all.is_adopted = False
+    sensor_all.can_adopt = True
+    ufp.ws_msg(Mock(changed_data={}, old_obj=None, new_obj=sensor_all))
+    await hass.async_block_till_done()
+    assert _unique_ids(entity_registry, sensor_all) == {f"{sensor_all.mac}_adopt"}
+
+    await adopt_devices(hass, ufp, [sensor_all], fully_adopt=True)
+    unique_ids = _unique_ids(entity_registry, sensor_all)
+    assert f"{sensor_all.mac}_adopt" not in unique_ids
+    assert f"{sensor_all.mac}_reboot" in unique_ids
+    assert f"{sensor_all.mac}_motion" not in unique_ids
+    assert f"{sensor_all.mac}_alarm" not in unique_ids
 
 
 async def test_public_device_waits_for_adoption(
@@ -192,6 +225,49 @@ async def test_device_removed_during_refresh(
     ufp.api.update = AsyncMock(side_effect=update)
     await _refresh(hass, freezer)
     assert not _unique_ids(entity_registry, light)
+
+    # Neither does a late message of the public API.
+    ufp.devices_ws_subscription(
+        public_device_ws_message(make_public_light(light), action=WSAction.ADD)
+    )
+    await hass.async_block_till_done()
+    assert not _unique_ids(entity_registry, light)
+
+    await adopt_devices(hass, ufp, [light])
+    assert _unique_ids(entity_registry, light)
+
+
+async def test_removed_device_adopted_again_during_outage(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    ufp: MockUFPFixture,
+    light: Light,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A device that was removed before the refresh is added again by it."""
+    await init_entry(hass, ufp, [light], regenerate_ids=False)
+    del ufp.api.bootstrap.lights[light.id]
+    ufp.ws_msg(Mock(changed_data={}, old_obj=light, new_obj=None))
+    await hass.async_block_till_done()
+    assert not _unique_ids(entity_registry, light)
+
+    add_device(ufp.api.bootstrap, light, False)
+    await _refresh(hass, freezer)
+    assert _unique_ids(entity_registry, light)
+
+
+async def test_refresh_does_not_offer_known_devices(
+    hass: HomeAssistant,
+    ufp: MockUFPFixture,
+    ptz_camera: Camera,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The refresh does not request the patrols of a known PTZ camera again."""
+    await init_entry(hass, ufp, [ptz_camera], regenerate_ids=False)
+    ptz_camera.get_ptz_patrols.reset_mock()
+
+    await _refresh(hass, freezer)
+    ptz_camera.get_ptz_patrols.assert_not_awaited()
 
 
 async def test_ptz_camera_removed_while_patrols_load(
