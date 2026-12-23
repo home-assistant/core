@@ -412,12 +412,17 @@ async def test_streaming_orders_frames_by_created_at_metadata(
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get("lock.test_lock").state == LockState.LOCKED
 
-    # Reconnecting with the same unchanged T=15s snapshot completes without leaving a retry listener
+    # Reconnecting with the same unchanged T=15s snapshot completes without scheduling retries
     vehicle.stream_vehicle._set_connected(False)
     vehicle.stream_vehicle._set_connected(True)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert len(vehicle.data_coordinator._listeners) == 0
     assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+
+    mock_get_state.reset_mock()
+    freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_get_state.assert_not_awaited()
 
     # A subsequent reconnect with an older T=12s snapshot does not roll back T=15s
     vehicle.stream_vehicle._set_connected(False)
@@ -438,9 +443,8 @@ async def test_streaming_orders_frames_by_created_at_metadata(
     vehicle.stream_vehicle._set_connected(True)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get("lock.test_lock").state == LockState.LOCKED
-    assert len(vehicle.data_coordinator._listeners) == 1
 
-    # Once a later poll includes the lock field, rehydration applies it and clears retry
+    # Once a later poll includes the lock field, rehydration applies it and stops retrying
     complete_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
     complete_state["vehicle_state"]["locked"] = False
     complete_state["vehicle_state"]["timestamp"] = 1798074020000  # 2026-12-23T01:00:20Z
@@ -449,7 +453,12 @@ async def test_streaming_orders_frames_by_created_at_metadata(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
-    assert len(vehicle.data_coordinator._listeners) == 0
+
+    mock_get_state.reset_mock()
+    freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_get_state.assert_not_awaited()
 
 
 async def test_streaming_fallback_on_null_config(
