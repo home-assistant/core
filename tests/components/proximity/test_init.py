@@ -553,8 +553,9 @@ async def test_movement_after_long_silence(hass: HomeAssistant) -> None:
 
         state = hass.states.get("sensor.home_test1_direction_of_travel")
         assert state.state == "towards"
+        # 2 km in the 21 minutes since the last known position.
         state = hass.states.get("sensor.home_test1_speed")
-        assert float(state.state) == pytest.approx(3.3, abs=0.2)
+        assert float(state.state) == pytest.approx(1.6, abs=0.1)
 
         # It goes silent again: the speed is back to 0 within 10 minutes.
         for _ in range(5):
@@ -838,7 +839,9 @@ async def test_exit_takes_priority_over_the_approach(hass: HomeAssistant) -> Non
     assert last_direction == "away_from"
 
 
-async def test_exit_after_arrival_without_gps(hass: HomeAssistant) -> None:
+async def test_exit_after_arrival_without_gps(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
     """Test the first position outside the zone of a tracker that arrived without GPS."""
     await async_setup_single_entry(hass, "zone.home", ["device_tracker.test1"], [])
     _use_zone_radius(hass, 100)
@@ -851,6 +854,19 @@ async def test_exit_after_arrival_without_gps(hass: HomeAssistant) -> None:
     _set_position(hass, "device_tracker.test1", 300, 0, state="not_home")
     await hass.async_block_till_done()
     assert _direction(hass) == "away_from"
+
+    # Its speed is still unknown, and the tracker goes silent: the departure
+    # does not outlast the 10 minutes of history.
+    for seconds in range(120, 481, 120):
+        freezer.tick(timedelta(seconds=120))
+        async_fire_time_changed(hass, dt_util.utcnow())
+        await hass.async_block_till_done()
+        assert _direction(hass) == "away_from", seconds
+
+    freezer.tick(timedelta(seconds=120))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert _direction(hass) == STATE_UNKNOWN
 
 
 async def test_stop_is_not_reverted_by_another_tracker(hass: HomeAssistant) -> None:
@@ -1112,6 +1128,329 @@ async def test_no_decay_timer_after_unload(
         await hass.async_block_till_done()
 
         call_later.assert_not_called()
+
+
+async def test_no_speed_without_coordinates(hass: HomeAssistant) -> None:
+    """Test the speed is unknown while the tracker has no coordinates."""
+    await async_setup_single_entry(hass, "zone.home", ["device_tracker.test1"], [])
+
+    with freeze_time(dt_util.utcnow().replace(second=0, microsecond=0)) as freeze_now:
+        for x in (3000, 2000):
+            _set_position(hass, "device_tracker.test1", x, 0)
+            await hass.async_block_till_done()
+            freeze_now.tick(timedelta(minutes=1))
+        assert float(hass.states.get("sensor.home_test1_speed").state) > 0
+
+        # A report without latitude and longitude.
+        hass.states.async_set(
+            "device_tracker.test1", "not_home", {"friendly_name": "test1"}
+        )
+        await hass.async_block_till_done()
+        assert hass.states.get("sensor.home_test1_speed").state == STATE_UNKNOWN
+        assert _direction(hass) == STATE_UNKNOWN
+
+        freeze_now.tick(timedelta(minutes=1))
+        _set_position(hass, "device_tracker.test1", 1500, 0)
+        await hass.async_block_till_done()
+
+    assert float(hass.states.get("sensor.home_test1_speed").state) > 0
+
+
+async def test_report_at_the_same_time_is_ignored(hass: HomeAssistant) -> None:
+    """Test a position reported twice counts once."""
+    await async_setup_single_entry(hass, "zone.home", ["device_tracker.test1"], [])
+
+    with freeze_time(dt_util.utcnow().replace(second=0, microsecond=0)):
+        _set_position(hass, "device_tracker.test1", 3000, 0)
+        await hass.async_block_till_done()
+        state = hass.states.get("device_tracker.test1")
+        hass.states.async_set(
+            "device_tracker.test1",
+            state.state,
+            dict(state.attributes),
+            force_update=True,
+        )
+        await hass.async_block_till_done()
+
+    # Still a single position: nothing to compute a speed from.
+    assert hass.states.get("sensor.home_test1_speed").state == STATE_UNKNOWN
+
+
+async def test_direction_far_from_the_zone(hass: HomeAssistant) -> None:
+    """Test the direction is right for a zone on the other side of the world."""
+    await async_setup_single_entry(hass, "zone.home", ["device_tracker.test1"], [])
+    _set_zone(hass, 60, 0)
+
+    with freeze_time(dt_util.utcnow().replace(second=0, microsecond=0)) as freeze_now:
+        for latitude in (59.999, 60):
+            hass.states.async_set(
+                "device_tracker.test1",
+                "not_home",
+                {"friendly_name": "test1", "latitude": latitude, "longitude": 180},
+            )
+            await hass.async_block_till_done()
+            freeze_now.tick(timedelta(minutes=1))
+
+    # 111 m closer to the zone, over the pole.
+    assert _direction(hass) == "towards"
+
+
+async def test_direction_when_the_distance_is_unknown(hass: HomeAssistant) -> None:
+    """Test no direction is made up when a distance to the zone is unknown."""
+    await async_setup_single_entry(hass, "zone.home", ["device_tracker.test1"], [])
+    _set_zone(hass, 0, 0)
+
+    with freeze_time(dt_util.utcnow().replace(second=0, microsecond=0)) as freeze_now:
+        hass.states.async_set(
+            "device_tracker.test1",
+            "not_home",
+            {"friendly_name": "test1", "latitude": 0, "longitude": 0.5},
+        )
+        await hass.async_block_till_done()
+
+        # The zone moves to the other side of the world: the first position is
+        # now nearly antipodal to it, and its distance cannot be computed.
+        _set_zone(hass, 0, 180)
+        freeze_now.tick(timedelta(minutes=1))
+        hass.states.async_set(
+            "device_tracker.test1",
+            "not_home",
+            {"friendly_name": "test1", "latitude": 0.5, "longitude": 150},
+        )
+        await hass.async_block_till_done()
+
+    assert float(hass.states.get("sensor.home_test1_speed").state) > 0
+    assert _direction(hass) == STATE_UNKNOWN
+
+
+@pytest.mark.parametrize(
+    ("approach", "arrival"),
+    [
+        pytest.param(((3000, 0), (2000, 0), (1000, 0)), (0, 1000), id="east_to_north"),
+        pytest.param(((0, 3000), (0, 2000), (0, 1000)), (1000, 0), id="north_to_east"),
+    ],
+)
+async def test_going_around_the_zone_with_sparse_reports(
+    hass: HomeAssistant,
+    approach: tuple[tuple[float, float], ...],
+    arrival: tuple[float, float],
+) -> None:
+    """Test a move between two points at the same distance keeps the direction."""
+    await async_setup_single_entry(hass, "zone.home", ["device_tracker.test1"], [])
+    _use_zone_radius(hass, 100)
+
+    with freeze_time(dt_util.utcnow().replace(second=0, microsecond=0)) as freeze_now:
+        # Approaching along a road, a position every 5 minutes.
+        for x, y in approach:
+            _set_position(hass, "device_tracker.test1", x, y)
+            await hass.async_block_till_done()
+            freeze_now.tick(timedelta(minutes=5))
+        assert _direction(hass) == "towards"
+
+        # Around the zone, 1 km from it before and after.  The distances are
+        # not exactly equal (the Earth is not a sphere): the sign of their
+        # difference does not matter.
+        _set_position(hass, "device_tracker.test1", *arrival)
+        await hass.async_block_till_done()
+
+    assert _direction(hass) == "towards"
+
+
+async def test_speed_is_the_average_over_the_silence(hass: HomeAssistant) -> None:
+    """Test the speed is the real average, which decays with the silence."""
+    await async_setup_single_entry(hass, "zone.home", ["device_tracker.test1"], [])
+
+    with freeze_time(dt_util.utcnow().replace(second=0, microsecond=0)) as freeze_now:
+        _set_position(hass, "device_tracker.test1", 12000, 0)
+        await hass.async_block_till_done()
+        freeze_now.tick(timedelta(minutes=30))
+        _set_position(hass, "device_tracker.test1", 3000, 0)
+        await hass.async_block_till_done()
+
+        # 9 km in 30 minutes, which is clearly a movement.
+        assert float(hass.states.get("sensor.home_test1_speed").state) == (
+            pytest.approx(5.0, abs=0.05)
+        )
+        assert _direction(hass) == "towards"
+
+        freeze_now.tick(timedelta(seconds=120))
+        async_fire_time_changed(hass, dt_util.utcnow())
+        await hass.async_block_till_done()
+        assert float(hass.states.get("sensor.home_test1_speed").state) == (
+            pytest.approx(4.7, abs=0.05)
+        )
+
+        for _ in range(4):
+            freeze_now.tick(timedelta(seconds=120))
+            async_fire_time_changed(hass, dt_util.utcnow())
+            await hass.async_block_till_done()
+
+    assert float(hass.states.get("sensor.home_test1_speed").state) == 0.0
+    assert _direction(hass) == "stationary"
+
+
+@pytest.mark.parametrize(
+    ("metres", "expected_direction", "expected_speed"),
+    [
+        # A real movement, diluted by hours of silence in the average speed.
+        pytest.param(5000, "towards", 0.23, id="movement"),
+        # GPS drift: no movement, whatever the time elapsed.
+        pytest.param(60, "stationary", 0.0, id="drift"),
+    ],
+)
+async def test_first_position_after_hours_of_silence(
+    hass: HomeAssistant,
+    metres: float,
+    expected_direction: str,
+    expected_speed: float,
+) -> None:
+    """Test a movement is told from GPS drift after a very long silence."""
+    await async_setup_single_entry(hass, "zone.home", ["device_tracker.test1"], [])
+
+    with freeze_time(dt_util.utcnow().replace(second=0, microsecond=0)) as freeze_now:
+        _set_position(hass, "device_tracker.test1", 8000, 0)
+        await hass.async_block_till_done()
+        freeze_now.tick(timedelta(hours=6))
+        _set_position(hass, "device_tracker.test1", 8000 - metres, 0)
+        await hass.async_block_till_done()
+
+    assert _direction(hass) == expected_direction
+    assert float(hass.states.get("sensor.home_test1_speed").state) == pytest.approx(
+        expected_speed, abs=0.01
+    )
+
+
+async def test_parked_across_the_antimeridian(hass: HomeAssistant) -> None:
+    """Test a tracker parked on both sides of the 180th meridian is stationary."""
+    await async_setup_single_entry(hass, "zone.home", ["device_tracker.test1"], [])
+
+    def place(longitude: float) -> None:
+        hass.states.async_set(
+            "device_tracker.test1",
+            "not_home",
+            {"friendly_name": "test1", "latitude": 0, "longitude": longitude},
+        )
+
+    with freeze_time(dt_util.utcnow().replace(second=0, microsecond=0)) as freeze_now:
+        # Driving east towards the meridian, a position every 40 seconds.
+        for i in range(12):
+            place(179.88 + i * 0.01)
+            await hass.async_block_till_done()
+            freeze_now.tick(timedelta(seconds=40))
+
+        # Parked on the meridian: the positions are 11 m apart, but with
+        # longitudes that are 360 degrees apart.
+        for i in range(6):
+            place(179.99995 if i % 2 else -179.99995)
+            await hass.async_block_till_done()
+            freeze_now.tick(timedelta(seconds=40))
+
+    assert _direction(hass) == "stationary"
+    assert float(hass.states.get("sensor.home_test1_speed").state) == 0.0
+
+
+async def test_person_changes_source_tracker(hass: HomeAssistant) -> None:
+    """Test the unchanged reports of the new source tracker of a person are used."""
+    assert await async_setup_component(
+        hass,
+        "person",
+        {
+            "person": [
+                {
+                    "id": "jane",
+                    "name": "Jane",
+                    "device_trackers": ["device_tracker.test1", "device_tracker.test2"],
+                }
+            ]
+        },
+    )
+
+    with freeze_time(dt_util.utcnow().replace(second=0, microsecond=0)) as freeze_now:
+        _set_position(hass, "device_tracker.test1", 3000, 0)
+        await hass.async_block_till_done()
+        await async_setup_single_entry(hass, "zone.home", ["person.jane"], [])
+        assert hass.states.get("person.jane").attributes["source"] == (
+            "device_tracker.test1"
+        )
+
+        # The most recent tracker becomes the source of the person, 600 m away.
+        freeze_now.tick(timedelta(minutes=1))
+        _set_position(hass, "device_tracker.test2", 3600, 0)
+        await hass.async_block_till_done()
+        assert hass.states.get("person.jane").attributes["source"] == (
+            "device_tracker.test2"
+        )
+        assert float(hass.states.get("sensor.home_jane_speed").state) > 0
+
+        # It now repeats its position, which the person does not notice.  Only
+        # these reports can confirm that the person stopped: the stationary
+        # rule needs 150 seconds of positions.
+        for _ in range(3):
+            freeze_now.tick(timedelta(minutes=1))
+            _set_position(hass, "device_tracker.test2", 3600, 0)
+            await hass.async_block_till_done()
+
+    assert float(hass.states.get("sensor.home_jane_speed").state) == 0.0
+    assert hass.states.get("sensor.home_jane_direction_of_travel").state == (
+        "stationary"
+    )
+
+
+async def test_unchanged_data_does_not_notify_the_sensors(hass: HomeAssistant) -> None:
+    """Test an unchanged report does not update the sensors."""
+    entry = await async_setup_single_entry(
+        hass, "zone.home", ["device_tracker.test1"], []
+    )
+
+    with freeze_time(dt_util.utcnow().replace(second=0, microsecond=0)) as freeze_now:
+        for _ in range(4):
+            _set_position(hass, "device_tracker.test1", 3000, 0)
+            await hass.async_block_till_done()
+            freeze_now.tick(timedelta(minutes=1))
+        assert _direction(hass) == "stationary"
+
+        with patch.object(entry.runtime_data, "async_update_listeners") as update:
+            _set_position(hass, "device_tracker.test1", 3000, 0)
+            await hass.async_block_till_done()
+
+    update.assert_not_called()
+
+
+async def test_person_unchanged_source_reports(hass: HomeAssistant) -> None:
+    """Test a person is followed when its tracker repeats the same position."""
+    assert await async_setup_component(
+        hass,
+        "person",
+        {
+            "person": [
+                {
+                    "id": "jane",
+                    "name": "Jane",
+                    "device_trackers": ["device_tracker.test1"],
+                }
+            ]
+        },
+    )
+
+    with freeze_time(dt_util.utcnow().replace(second=0, microsecond=0)) as freeze_now:
+        _set_position(hass, "device_tracker.test1", 3000, 0)
+        await hass.async_block_till_done()
+        assert hass.states.get("person.jane").attributes["source"] == (
+            "device_tracker.test1"
+        )
+        await async_setup_single_entry(hass, "zone.home", ["person.jane"], [])
+
+        for _ in range(3):
+            freeze_now.tick(timedelta(minutes=1))
+            # The same position: the tracker only reports it, and the person,
+            # which follows the changes of its trackers, does not notice.
+            _set_position(hass, "device_tracker.test1", 3000, 0)
+            await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.home_jane_direction_of_travel").state == (
+        "stationary"
+    )
+    assert float(hass.states.get("sensor.home_jane_speed").state) == 0.0
 
 
 async def test_debug_logging_with_unknown_speed(

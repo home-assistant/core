@@ -40,7 +40,7 @@ from homeassistant.core import (
     callback,
 )
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
-from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.event import async_call_later, async_track_state_report_event
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 from homeassistant.util.location import distance as haversine_distance
@@ -113,10 +113,12 @@ from the current position (about the GPS noise level)."""
 DIRECTION_MIN_AGE_S: float = 30.0
 """The direction reference sample must be at least this old."""
 
-DOT_THRESHOLD_COS: float = 0.5
-"""cos(60 deg) - minimum absolute cosine between v_move and v_zone for the
-direction to be resolved as 'towards' or 'away_from'.  Below this threshold
-(roughly perpendicular movement, e.g. orbiting) the last valid direction is
+RADIAL_RATIO_THRESHOLD: float = 0.5
+"""A movement is "towards" or "away_from" the zone when it brings the entity
+closer to it, or further from it, by more than this fraction of the distance
+travelled.  A movement along a circle around the zone changes the distance by
+nothing, and one pointing at the zone or away from it by all of it.  In between
+(for example when going around the zone) the last valid direction is
 preserved instead."""
 
 STATIONARY_WINDOW_S: float = 180.0
@@ -258,13 +260,14 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
         history to clear.
 
     Direction
-        Dot product of v_move (from the most recent sample at least
-        DIRECTION_MIN_DISTANCE_M away to the current position, in a local
-        equirectangular frame) and v_zone (current position -> zone centre).
-        The reference follows the speed of the entity: a few seconds back in a
-        car, tens of seconds on foot.  Perpendicular movement (|cos a| <=
-        DOT_THRESHOLD_COS) preserves the last valid direction, which handles
-        the "orbiting" case without introducing a new state.
+        How much closer to the zone, or further from it, the entity got since
+        the most recent sample at least DIRECTION_MIN_DISTANCE_M away, relative
+        to the distance it travelled in between.  The reference follows the
+        speed of the entity: a few seconds back in a car, tens of seconds on
+        foot.  A movement that barely changes the distance to the zone (|ratio|
+        <= RADIAL_RATIO_THRESHOLD), for example going around it, preserves the
+        last valid direction, which handles the "orbiting" case without
+        introducing a new state.
 
     Decay
         When a position arrives and the speed is > 0, a one-shot timer
@@ -298,6 +301,7 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
             name=config_entry.title,
             # Event-driven only; decay is handled by async_call_later timers.
             update_interval=None,
+            always_update=False,
         )
 
         self.data = ProximityData(dict(DEFAULT_PROXIMITY_DATA), {})
@@ -306,6 +310,10 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
         self._movement: dict[str, EntityMovementState] = {}
         # One pending decay timer per entity; value is the cancel callback.
         self._decay_timers: dict[str, CALLBACK_TYPE] = {}
+        # Tracked persons by the tracker they currently come from, and the
+        # listener of the unchanged reports of these trackers.
+        self._person_sources: dict[str, list[str]] = {}
+        self._unsub_person_sources: CALLBACK_TYPE | None = None
 
     # Public helpers
 
@@ -346,6 +354,45 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
             event.data["new_state"],
             event.data["last_reported"],
         )
+
+    async def async_check_source_reported(
+        self,
+        event: Event[EventStateReportedData],
+    ) -> None:
+        """Handle an unchanged report of the tracker a tracked person comes from."""
+        for person_id in list(self._person_sources.get(event.data["entity_id"], [])):
+            await self._async_handle_position(
+                person_id, event.data["new_state"], event.data["last_reported"]
+            )
+
+    @callback
+    def _async_update_person_sources(self) -> None:
+        """Listen to the unchanged reports of the trackers of the tracked persons.
+
+        A person only follows the changes of its trackers, so an identical
+        report of the tracker it comes from never reaches it.
+        """
+        sources: dict[str, list[str]] = {}
+        for entity_id in self.tracked_entities:
+            state = self.hass.states.get(entity_id)
+            if (
+                state is not None
+                and state.domain == PERSON_DOMAIN
+                and (source := state.attributes.get(PersonEntityStateAttribute.SOURCE))
+            ):
+                sources.setdefault(source, []).append(entity_id)
+
+        changed = sources.keys() != self._person_sources.keys()
+        self._person_sources = sources
+        if not changed:
+            return
+        if self._unsub_person_sources is not None:
+            self._unsub_person_sources()
+            self._unsub_person_sources = None
+        if sources:
+            self._unsub_person_sources = async_track_state_report_event(
+                self.hass, list(sources), self.async_check_source_reported
+            )
 
     async def _async_handle_position(
         self, entity_id: str, state: State | None, timestamp: datetime | None
@@ -400,9 +447,11 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
     # Decay timer management
 
     def _has_speed_to_decay(self, entity_id: str) -> bool:
-        """Return whether *entity_id* still has a non-zero speed to decay."""
+        """Return whether *entity_id* still has a speed or a departure to expire."""
         mov = self._movement.get(entity_id)
-        return mov is not None and mov.speed is not None and mov.speed > 0
+        return mov is not None and (
+            (mov.speed is not None and mov.speed > 0) or mov.departing
+        )
 
     def _schedule_decay(self, entity_id: str) -> None:
         """Schedule a decay refresh for *entity_id* after DECAY_INTERVAL_S seconds.
@@ -520,6 +569,11 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
         newest history sample replaces it, so the history always ends with the
         latest known position.
         """
+        # A position that is not newer than the latest known one is a duplicate
+        # (reported again after it was used to seed the history) or a stale one.
+        if mov.samples and sample.timestamp <= mov.samples[-1].timestamp:
+            return
+
         mov.samples_seen += 1
 
         # The newest position always replaces the last one until it is at least
@@ -637,19 +691,26 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
     @staticmethod
     def _calc_speed(
         samples: list[PositionSample], now: datetime, samples_seen: int
-    ) -> float | None:
-        """Return the average speed (m/s) over the history at time *now*.
+    ) -> tuple[float | None, float | None]:
+        """Return the speed (m/s) over the history at time *now*, twice.
 
-        The speed is the length of the path through the history samples divided
-        by the time elapsed since the oldest of them, at most HISTORY_S.  Time
-        without a new sample counts as time without movement, so the speed
-        keeps falling while the tracker is silent and is 0 once every sample
-        but the last known position has expired.
+        The first value is the average speed: the length of the path through the
+        history samples divided by the time elapsed since the oldest of them.
+        Time without a new sample counts as time without movement, so it keeps
+        falling while the tracker is silent and is 0 once every sample but the
+        last known position has expired.
 
-        Returns None while fewer than two positions have ever been recorded.
+        The second value, used to tell whether the entity is moving, divides by
+        at most HISTORY_S.  It only differs when the oldest sample is the last
+        known position kept by _prune_history across a long silence: the
+        movement is then assumed to have happened within the history window, so
+        that a displacement larger than the GPS noise is not diluted by hours
+        of silence.
+
+        Both are None while fewer than two positions have ever been recorded.
         """
         if len(samples) < 2:
-            return 0.0 if samples_seen >= 2 else None
+            return (0.0, 0.0) if samples_seen >= 2 else (None, None)
 
         path = sum(
             haversine_distance(
@@ -661,11 +722,12 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
             or 0.0
             for previous, current in pairwise(samples)
         )
-        # The oldest sample is older than HISTORY_S when it is the position kept
-        # by _prune_history after a gap: the movement is then assumed to have
-        # happened within the history window.
-        elapsed = min((now - samples[0].timestamp).total_seconds(), HISTORY_S)
-        return path / elapsed if elapsed > 0 else 0.0
+        elapsed = (now - samples[0].timestamp).total_seconds()
+        return (
+            (path / elapsed, path / min(elapsed, HISTORY_S))
+            if elapsed > 0
+            else (0.0, 0.0)
+        )
 
     @staticmethod
     def _is_stationary(
@@ -743,82 +805,60 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
         zone_lon: float,
         last_valid: str | None,
     ) -> str | None:
-        """Resolve direction using the dot product of v_move and v_zone.
+        """Resolve direction from the change of the distance to the zone.
 
-        Both vectors are expressed in a local equirectangular frame centred on
-        the newest sample so that longitude distortion is minimised.
+        The movement is measured from a reference: the most recent earlier
+        sample that is at least DIRECTION_MIN_AGE_S old and
+        DIRECTION_MIN_DISTANCE_M away from the current position, so the
+        displacement always stands out from the GPS noise.  It is close in time
+        for a fast entity and further back for a slow one.
 
-        v_move = pos[-1] - reference
-            The reference is the most recent earlier sample that is at least
-            DIRECTION_MIN_AGE_S old and DIRECTION_MIN_DISTANCE_M away from the
-            current position, so the displacement always stands out from the
-            GPS noise.  It is close in time for a fast entity and further back
-            for a slow one.
+        ratio = (distance of the reference to the zone
+                 - distance of the current position to the zone)
+                / distance travelled from the reference
 
-        v_zone = zone_centre - pos[-1]
-            Points from the current position toward the zone centre.
+        It is between -1 (straight away from the zone) and 1 (straight at it),
+        by the triangle inequality, and is 0 along a circle around the zone.
+        Being made of distances only, it is exact at any distance from the
+        zone, which a projection on a local plane is not.
 
-        Decision
+          ratio > +RADIAL_RATIO_THRESHOLD  ->  "towards"
+          ratio < -RADIAL_RATIO_THRESHOLD  ->  "away_from"
+          otherwise                        ->  *last_valid*, unchanged.
 
-        cos a = (v_move . v_zone) / (|v_move| * |v_zone|)
-
-          cos a > +DOT_THRESHOLD_COS  ->  "towards"
-          cos a < -DOT_THRESHOLD_COS  ->  "away_from"
-          |cos a| <= DOT_THRESHOLD_COS  ->  perpendicular (e.g. orbiting);
-                                            return *last_valid* unchanged.
-
-        *samples* is not empty.  *last_valid* is also returned when there is no
-        reference sample yet.
+        *last_valid* is also returned when there is no reference sample yet, or
+        when a distance cannot be computed (nearly antipodal points).
         """
         last = samples[-1]
-        reference = next(
-            (
-                sample
-                for sample in reversed(samples[:-1])
-                if (now - sample.timestamp).total_seconds() >= DIRECTION_MIN_AGE_S
-                and (
-                    haversine_distance(
-                        sample.latitude,
-                        sample.longitude,
-                        last.latitude,
-                        last.longitude,
-                    )
-                    or 0.0
-                )
-                >= DIRECTION_MIN_DISTANCE_M
-            ),
-            None,
-        )
-        if reference is None:
+        for reference in reversed(samples[:-1]):
+            if (now - reference.timestamp).total_seconds() < DIRECTION_MIN_AGE_S:
+                continue
+            travelled = haversine_distance(
+                reference.latitude, reference.longitude, last.latitude, last.longitude
+            )
+            if travelled is not None and travelled >= DIRECTION_MIN_DISTANCE_M:
+                break
+        else:
             return last_valid
 
-        # In the local frame the newest sample is the origin.
-        x_ref, y_ref = self._to_cartesian(
-            last.latitude, last.longitude, reference.latitude, reference.longitude
+        reference_distance = haversine_distance(
+            zone_lat, zone_lon, reference.latitude, reference.longitude
         )
-        vx_move, vy_move = -x_ref, -y_ref
-        vx_zone, vy_zone = self._to_cartesian(
-            last.latitude, last.longitude, zone_lat, zone_lon
-        )
+        distance = haversine_distance(zone_lat, zone_lon, last.latitude, last.longitude)
+        if reference_distance is None or distance is None:
+            return last_valid
 
-        # Both magnitudes are positive: the reference is at least
-        # DIRECTION_MIN_DISTANCE_M away, and the direction is only resolved for
-        # an entity outside the zone, hence away from its centre.
-        mag_move = math.hypot(vx_move, vy_move)
-        mag_zone = math.hypot(vx_zone, vy_zone)
-
-        cos_a = (vx_move * vx_zone + vy_move * vy_zone) / (mag_move * mag_zone)
-
-        if abs(cos_a) <= DOT_THRESHOLD_COS:
+        ratio = (reference_distance - distance) / travelled
+        if abs(ratio) <= RADIAL_RATIO_THRESHOLD:
             _LOGGER.debug(
-                "%s: movement perpendicular to zone (cos a=%.2f) -> keeping '%s'",
+                "%s: distance to the zone barely changed (ratio=%.2f) -> keeping '%s'",
                 name,
-                cos_a,
+                ratio,
                 last_valid,
             )
             return last_valid
 
-        return "towards" if cos_a > 0 else "away_from"
+        return "towards" if ratio > 0 else "away_from"
 
     # Core update
 
@@ -839,6 +879,8 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
           snapshot of two consecutive states, so they are stable against
           GPS noise and independent of the tracker's reporting rate.
         """
+        self._async_update_person_sources()
+
         if (zone_state := self.hass.states.get(self.proximity_zone_id)) is None:
             _LOGGER.debug(
                 "%s: zone %s does not exist -> reset",
@@ -897,12 +939,14 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
 
             # Speed
             self._prune_history(mov, now)
-            mov.speed = self._calc_speed(mov.samples, now, mov.samples_seen)
+            mov.speed, moving_speed = self._calc_speed(
+                mov.samples, now, mov.samples_seen
+            )
             in_small_area = mov.speed is not None and self._is_stationary(
                 mov.recent, now, self.speed_threshold * STATIONARY_WINDOW_S / 2
             )
             if in_small_area:
-                mov.speed = 0.0
+                mov.speed = moving_speed = 0.0
                 # The movement before the stop must not come back when its
                 # recent positions expire: keep the last one as the reference.
                 mov.samples = mov.samples[-1:]
@@ -925,9 +969,12 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
                     mov.departing = True
                     mov.was_in_zone = False
                     mov.departed_at = mov.samples[-1].timestamp if mov.samples else now
-                # The speed is 0 when the entity stopped (see above) or when the
-                # history is empty: the departure is over.
-                if mov.departing and mov.speed == 0.0:
+                # The departure is over when the entity stopped (its speed is 0, see
+                # above) or when its last position is as old as the history.
+                if mov.departing and (
+                    mov.speed == 0.0
+                    or (now - mov.samples[-1].timestamp).total_seconds() >= HISTORY_S
+                ):
                     mov.departing = False
 
                 if mov.departing:
@@ -948,9 +995,9 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
                     if movement is not None:
                         mov.departing = False
                         mov.last_valid_direction = direction = movement
-                elif mov.speed is None:
+                elif moving_speed is None:
                     direction = None
-                elif mov.speed < self.speed_threshold:
+                elif moving_speed < self.speed_threshold:
                     direction = "stationary"
                 else:
                     direction = self._calc_direction(
@@ -977,7 +1024,11 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
                 ATTR_NAME: mov.name,
                 ATTR_DIST_TO: mov.distance_to_zone,
                 ATTR_DIR_OF_TRAVEL: mov.direction,
-                ATTR_SPEED: round(mov.speed, 2) if mov.speed is not None else None,
+                ATTR_SPEED: (
+                    round(mov.speed, 2)
+                    if mov.speed is not None and lat is not None and lon is not None
+                    else None
+                ),
                 ATTR_IN_IGNORED_ZONE: mov.in_ignored_zone,
             }
 
@@ -1037,6 +1088,9 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
         """Cancel all pending decay timers before shutting down."""
         for entity_id in list(self._decay_timers):
             self._cancel_decay(entity_id)
+        if self._unsub_person_sources is not None:
+            self._unsub_person_sources()
+            self._unsub_person_sources = None
         await super().async_shutdown()
 
     # Issue reporting
