@@ -318,6 +318,12 @@ class TeslemetryEnergySiteLiveCoordinator(DataUpdateCoordinator[dict[str, Any]])
         """Poll a paired site's LAN gateway and merge it over the cloud stream."""
         self._local = local
         self._on_gateway_not_found = on_gateway_not_found
+
+        @callback
+        def _async_clear_gateway_not_found() -> None:
+            self._on_gateway_not_found = None
+
+        self.config_entry.async_on_unload(_async_clear_gateway_not_found)
         # Its own timer, not update_interval, so stream pushes cannot postpone it.
         self.config_entry.async_on_unload(
             async_track_time_interval(

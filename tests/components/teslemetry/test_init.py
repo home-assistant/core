@@ -2783,14 +2783,14 @@ async def test_gateway_repair_deleted_with_subentry(
     assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is None
 
 
-async def test_gateway_repair_not_linked_to_subentry_removed_during_setup(
+async def test_gateway_repair_not_created_when_subentry_removed_during_setup(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     issue_registry: ir.IssueRegistry,
     mock_powerwall_connect: AsyncMock,
     mock_powerwall_live_status: AsyncMock,
 ) -> None:
-    """A subentry removed during the gateway lookup isn't linked to the repair."""
+    """A subentry removed during the gateway lookup raises no gateway repair."""
     entry = _entry_with_powerwall()
     entry.add_to_hass(hass)
     subentry = entry.get_subentries_of_type(SUBENTRY_TYPE_ENERGY_SITE)[0]
@@ -2807,10 +2807,46 @@ async def test_gateway_repair_not_linked_to_subentry_removed_during_setup(
         await _fail_local_polls(hass, freezer)
 
     assert entry.state is ConfigEntryState.LOADED
-    issue = issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID)
-    assert issue is not None
-    assert issue.config_entry_id == entry.entry_id
-    assert issue.config_subentry_id is None
+    assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is None
+
+
+async def test_gateway_repair_not_created_when_unloaded_during_poll(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    issue_registry: ir.IssueRegistry,
+    mock_powerwall_connect: AsyncMock,
+    mock_powerwall_live_status: AsyncMock,
+) -> None:
+    """An in-flight threshold poll failing after unload raises no gateway repair."""
+    entry = _entry_with_powerwall()
+    entry.add_to_hass(hass)
+    mock_powerwall_connect.side_effect = PowerwallConnectionError("unreachable")
+    mock_powerwall_live_status.side_effect = PowerwallConnectionError("unreachable")
+
+    await _setup_entry_with_powerwall(hass, entry, AsyncMock(return_value=None))
+    await _fail_local_polls(hass, freezer, ENERGY_LIVE_LOCAL_FAILURE_THRESHOLD - 1)
+    assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is None
+
+    poll_started = asyncio.Event()
+    release_poll = asyncio.Event()
+
+    async def _slow_failing_live_status() -> dict[str, Any]:
+        poll_started.set()
+        await release_poll.wait()
+        raise PowerwallConnectionError("unreachable")
+
+    mock_powerwall_live_status.side_effect = _slow_failing_live_status
+
+    for _ in range(2 ** (ENERGY_LIVE_LOCAL_FAILURE_THRESHOLD - 1)):
+        freezer.tick(ENERGY_LIVE_INTERVAL)
+        async_fire_time_changed(hass)
+    await poll_started.wait()
+
+    await hass.config_entries.async_unload(entry.entry_id)
+    release_poll.set()
+    await hass.async_block_till_done()
+
+    assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is None
 
 
 async def test_gateway_repairs_per_entry_for_shared_site(

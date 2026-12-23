@@ -725,13 +725,14 @@ def _async_create_gateway_not_found_issue(
     gateway_din: str | None,
 ) -> None:
     """Create the gateway_not_found repair issue for an energy site."""
+    if subentry_id not in entry.subentries:
+        return
     ir.async_create_issue(
         hass,
         DOMAIN,
         gateway_issue_id(entry.entry_id, site_id),
         config_entry_id=entry.entry_id,
-        # The subentry can be removed while the gateway lookup or poll is awaited.
-        config_subentry_id=(subentry_id if subentry_id in entry.subentries else None),
+        config_subentry_id=subentry_id,
         is_fixable=True,
         severity=ir.IssueSeverity.WARNING,
         translation_key=ISSUE_GATEWAY_NOT_FOUND,
