@@ -3,10 +3,11 @@
 import asyncio
 import contextlib
 import logging
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, Any, cast, override
 
+from bleak.exc import BleakError
 import switchbot
-from switchbot import SwitchbotModel
+from switchbot import SwitchbotModel, SwitchbotOperationError
 
 from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth.active_update_coordinator import (
@@ -60,6 +61,66 @@ class SwitchbotDataUpdateCoordinator(ActiveBluetoothDataUpdateCoordinator[None])
         self.config_entry = config_entry
         self._ready_event = asyncio.Event()
         self._was_unavailable = True
+        self.quick_key_settings: dict[str, Any] | None = None
+        self.quick_key_available = True
+        self._quick_key_read_lock = asyncio.Lock()
+
+    async def async_read_quick_key(self) -> None:
+        """Read the Quick Key settings once for all Quick Key entities.
+
+        A caller that arrives while a read is in flight waits for it and uses
+        its result instead of opening another connection to the lock.
+        """
+        if self._quick_key_read_lock.locked():
+            async with self._quick_key_read_lock:
+                return
+        async with self._quick_key_read_lock:
+            await self._async_read_quick_key()
+
+    async def _async_read_quick_key(self) -> None:
+        """Read the Quick Key settings from the lock and share the result."""
+        if not bluetooth.async_ble_device_from_address(
+            self.hass, self.ble_device.address, connectable=True
+        ):
+            _LOGGER.debug(
+                "No connectable path to %s, skipping Quick Key read",
+                self.ble_device.address,
+            )
+            self.async_set_quick_key_unavailable()
+            return
+        device = cast(switchbot.SwitchbotLockUltra, self.device)
+        try:
+            settings = await device.get_quick_key()
+        except SwitchbotOperationError, BleakError, TimeoutError:
+            _LOGGER.debug(
+                "Failed to read the Quick Key settings from %s",
+                self.ble_device.address,
+                exc_info=True,
+            )
+            self.async_set_quick_key_unavailable()
+            return
+        if settings is None:
+            self.async_set_quick_key_unavailable()
+            return
+        self.async_set_quick_key_settings(settings)
+
+    @callback
+    def async_set_quick_key_settings(self, settings: dict[str, Any]) -> None:
+        """Store the latest Quick Key settings and notify listeners."""
+        self.quick_key_settings = settings
+        if not self.quick_key_available:
+            self.quick_key_available = True
+            _LOGGER.info("Quick Key settings of %s can be read again", self.device_name)
+        self.async_update_listeners()
+
+    @callback
+    def async_set_quick_key_unavailable(self) -> None:
+        """Mark the Quick Key settings unreadable and notify listeners once."""
+        if not self.quick_key_available:
+            return
+        self.quick_key_available = False
+        _LOGGER.info("Quick Key settings of %s cannot be read", self.device_name)
+        self.async_update_listeners()
 
     @callback
     def _needs_poll(

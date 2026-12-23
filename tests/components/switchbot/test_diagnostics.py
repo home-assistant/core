@@ -1,7 +1,9 @@
 """Tests for the diagnostics data provided by the Switchbot integration."""
 
-from unittest.mock import patch
+from collections.abc import Callable
+from unittest.mock import AsyncMock, patch
 
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.components.bluetooth import inject_bluetooth_service_info
 from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
@@ -20,7 +22,11 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_ADDRESS, CONF_NAME, CONF_SENSOR_TYPE
 from homeassistant.core import HomeAssistant
 
-from . import WORELAY_SWITCH_1PM_SERVICE_INFO
+from . import (
+    LOCK_ULTRA_QUICK_KEY_SETTINGS,
+    LOCK_ULTRA_SERVICE_INFO,
+    WORELAY_SWITCH_1PM_SERVICE_INFO,
+)
 
 
 async def test_diagnostics(
@@ -60,3 +66,29 @@ async def test_diagnostics(
     assert result == snapshot(
         exclude=props("created_at", "modified_at", "entry_id", "time")
     )
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_diagnostics_lock_ultra_quick_key(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_entry_encrypted_factory: Callable[[str], MockConfigEntry],
+) -> None:
+    """Test diagnostics include the Quick Key settings of a Lock Ultra."""
+    inject_bluetooth_service_info(hass, LOCK_ULTRA_SERVICE_INFO)
+    entry = mock_entry_encrypted_factory("lock_ultra")
+    entry.add_to_hass(hass)
+
+    with patch.multiple(
+        "switchbot.SwitchbotLockUltra",
+        update=AsyncMock(return_value=None),
+        get_quick_key=AsyncMock(return_value=dict(LOCK_ULTRA_QUICK_KEY_SETTINGS)),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    result = await get_diagnostics_for_config_entry(hass, hass_client, entry)
+    assert result["quick_key_settings"] == {
+        **LOCK_ULTRA_QUICK_KEY_SETTINGS,
+        "function": "lock_and_unlock",
+    }
