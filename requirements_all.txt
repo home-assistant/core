@@ -2104,7 +2104,7 @@ pyAtome==0.1.2
 pyCEC==0.5.2
 
 # homeassistant.components.control4
-pyControl4==2.0.2
+pyControl4==2.2.0
 
 # homeassistant.components.duotecno
 pyDuotecno==2026.12.4
