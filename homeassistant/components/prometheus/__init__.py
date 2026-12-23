@@ -735,30 +735,12 @@ class PrometheusMetrics:
         if current_value is None or values is None:
             return
 
-        labelsets = [self._labels(state, {enum_label_name: value}) for value in values]
-
-        # Remove series for values that are no longer offered, such as an
-        # option removed from a select, so that only one value reads 1.
-        current = {
-            MetricNameWithLabelValues(metric_name, tuple(labels.values()))
-            for labels in labelsets
-        }
-        metric_set = self._metrics_by_entity_id[state.entity_id]
-        stale = {
-            metric
-            for metric in metric_set
-            if metric.metric_name == metric_name and metric not in current
-        }
-        for metric in stale:
-            self._metrics[metric_name].remove(*metric.label_values)
-        metric_set -= stale
-
-        for value, labels in zip(values, labelsets, strict=True):
+        for value in values:
             self._metric(
                 metric_name,
                 prometheus_client.Gauge,
                 metric_description,
-                labels,
+                self._labels(state, {enum_label_name: value}),
             ).set(float(value == current_value))
 
     def _numeric_metric(self, state: State, domain: str, title: str) -> None:

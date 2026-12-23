@@ -1274,38 +1274,6 @@ async def test_select_state(
 
 @pytest.mark.parametrize("namespace", [""])
 @pytest.mark.parametrize("domain", ["input_select", "select"])
-async def test_select_removed_option_series_removed(
-    hass: HomeAssistant,
-    client: ClientSessionGenerator,
-    select_entities: dict[str, er.RegistryEntry],
-    domain: str,
-) -> None:
-    """Test that removing the selected option removes its series."""
-    set_state_with_entry(
-        hass, select_entities[domain], "Day", {"options": ["Away", "Day"]}
-    )
-    await hass.async_block_till_done()
-    body = await generate_latest_metrics(client)
-
-    EntityMetric(
-        metric_name=f"{domain}_state",
-        domain=domain,
-        friendly_name="House State",
-        entity=f"{domain}.house_state",
-        state="Night",
-    ).assert_not_in_metrics(body)
-
-    EntityMetric(
-        metric_name=f"{domain}_state",
-        domain=domain,
-        friendly_name="House State",
-        entity=f"{domain}.house_state",
-        state="Day",
-    ).withValue(1).assert_in_metrics(body)
-
-
-@pytest.mark.parametrize("namespace", [""])
-@pytest.mark.parametrize("domain", ["input_select", "select"])
 async def test_select_empty_option_selected(
     hass: HomeAssistant,
     client: ClientSessionGenerator,
