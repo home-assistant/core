@@ -70,6 +70,14 @@ async def help_setup_mock_config_entry(
     return entry
 
 
+def _mjpeg_parts(body: bytes) -> list[bytes]:
+    """Return the image payloads from an MJPEG stream body."""
+    return [
+        segment.split(b"\r\n\r\n", 1)[1].removesuffix(b"\r\n")
+        for segment in body.split(b"--frameboundary\r\n")[1:]
+    ]
+
+
 @respx.mock
 async def test_fetching_url(
     hass: HomeAssistant,
@@ -638,6 +646,8 @@ async def test_stream_resends_cached_image_on_failure(
         httpx2.Response(200, content=b"third"),
         httpx2.TimeoutException,
         httpx2.TimeoutException,
+        httpx2.Response(200, content=b"third"),
+        httpx2.TimeoutException,
         httpx2.Response(200, content=b"recovered"),
         httpx2.Response(200, content=b""),
     ]
@@ -649,18 +659,103 @@ async def test_stream_resends_cached_image_on_failure(
     body = await response.read()
 
     assert response.status == HTTPStatus.OK
-    parts = [
-        segment.split(b"\r\n\r\n", 1)[1].removesuffix(b"\r\n")
-        for segment in body.split(b"--frameboundary\r\n")[1:]
-    ]
-    assert parts == [
+    assert _mjpeg_parts(body) == [
         b"first",
         b"first",
         b"second",
         b"third",
         b"third",
+        b"third",
         b"recovered",
         b"recovered",
+    ]
+
+
+@respx.mock
+async def test_stream_starts_with_cached_image_on_failure(
+    hass: HomeAssistant, hass_client: ClientSessionGenerator
+) -> None:
+    """Test a first fetch failure shows the cached image twice."""
+    route = respx.get("http://example.com/still.jpg")
+    route.respond(content=b"cached")
+    options = {
+        CONF_NAME: "config_test",
+        CONF_STILL_IMAGE_URL: "http://example.com/still.jpg",
+        CONF_FRAMERATE: 1000,
+    }
+    await help_setup_mock_config_entry(hass, options)
+
+    client = await hass_client()
+    snapshot = await client.get("/api/camera_proxy/camera.config_test")
+    assert await snapshot.read() == b"cached"
+
+    route.side_effect = [
+        httpx2.TimeoutException,
+        httpx2.TimeoutException,
+        httpx2.Response(200, content=b"live"),
+        httpx2.Response(200, content=b""),
+    ]
+
+    response = await client.get(
+        "/api/camera_proxy_stream/camera.config_test?interval=0.5"
+    )
+    body = await response.read()
+
+    assert response.status == HTTPStatus.OK
+    assert _mjpeg_parts(body) == [b"cached", b"cached", b"live", b"live"]
+
+
+@respx.mock
+async def test_stream_forwards_newer_cached_image(
+    hass: HomeAssistant, hass_client: ClientSessionGenerator
+) -> None:
+    """Test a newer cached image during an outage is forwarded and duplicated."""
+    options = {
+        CONF_NAME: "config_test",
+        CONF_STILL_IMAGE_URL: "http://example.com/still.jpg",
+        CONF_FRAMERATE: 20,
+    }
+    await help_setup_mock_config_entry(hass, options)
+    camera = get_camera_from_entity_id(hass, "camera.config_test")
+
+    outcomes = iter(
+        [
+            httpx2.Response(200, content=b"first"),
+            httpx2.Response(200, content=b"second"),
+            httpx2.TimeoutException(""),
+            httpx2.TimeoutException(""),
+            "refresh",
+            httpx2.TimeoutException(""),
+            httpx2.Response(200, content=b""),
+        ]
+    )
+
+    def _response(_request: Any) -> httpx2.Response:
+        outcome = next(outcomes)
+        if outcome == "refresh":
+            # Simulate another request refreshing the cached image.
+            camera._last_image = b"newer"
+            raise httpx2.TimeoutException("")
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    respx.get("http://example.com/still.jpg").mock(side_effect=_response)
+
+    client = await hass_client()
+    response = await client.get(
+        "/api/camera_proxy_stream/camera.config_test?interval=0.5"
+    )
+    body = await response.read()
+
+    assert response.status == HTTPStatus.OK
+    assert _mjpeg_parts(body) == [
+        b"first",
+        b"first",
+        b"second",
+        b"second",
+        b"newer",
+        b"newer",
     ]
 
 
