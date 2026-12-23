@@ -709,6 +709,11 @@ async def test_play_media_rejects_unsupported_inputs(
     [
         (None, {MediaClass.MUSIC, MediaClass.TRACK, MediaClass.DIRECTORY}),
         ([MediaClass.MUSIC, MediaClass.IMAGE], {MediaClass.MUSIC}),
+        ([MediaClass.DIRECTORY], {MediaClass.DIRECTORY}),
+        (
+            [MediaClass.MUSIC, MediaClass.DIRECTORY],
+            {MediaClass.MUSIC, MediaClass.DIRECTORY},
+        ),
     ],
 )
 async def test_search_filters_audio_before_querying_source(
@@ -729,6 +734,42 @@ async def test_search_filters_audio_before_querying_source(
     forwarded = search.await_args.args[2]
     assert expected_classes <= set(forwarded.media_filter_classes)
     assert MediaClass.IMAGE not in forwarded.media_filter_classes
+
+
+@pytest.mark.parametrize(
+    ("filter_classes", "expected_titles"),
+    [
+        ([MediaClass.DIRECTORY], ["track_album"]),
+        (
+            [MediaClass.MUSIC, MediaClass.DIRECTORY],
+            ["track_album", "track_audio.mp3"],
+        ),
+    ],
+)
+async def test_search_supports_directory_class_filter(
+    hass: HomeAssistant,
+    native_player: tuple[MediaPlayerEntity, NativeAudioChannel],
+    tmp_path: Path,
+    filter_classes: list[MediaClass],
+    expected_titles: list[str],
+) -> None:
+    """Explicit directory filters keep matching Local Media folders searchable."""
+    album = tmp_path / "track_album"
+    album.mkdir()
+    (tmp_path / "track_audio.mp3").touch()
+    await async_process_ha_core_config(hass, {"media_dirs": {"local": str(tmp_path)}})
+    assert await async_setup_component(hass, "media_source", {})
+    player, _ = native_player
+
+    result = await player.async_search_media(
+        SearchMediaQuery(
+            search_query="track",
+            media_content_id="media-source://media_source",
+            media_filter_classes=filter_classes,
+        )
+    )
+
+    assert [item.title for item in result.result] == expected_titles
 
 
 async def test_search_non_audio_filter_does_not_query_source(

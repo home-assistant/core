@@ -186,13 +186,11 @@ class MobileAppMediaPlayer(MediaPlayerEntity):
     @override
     async def async_search_media(self, query: SearchMediaQuery) -> SearchMedia:
         """Search Home Assistant media sources for audio."""
-        classes = _AUDIO_MEDIA_CLASSES
+        classes = {*_AUDIO_MEDIA_CLASSES, MediaClass.DIRECTORY}
         if query.media_filter_classes:
             classes = classes.intersection(query.media_filter_classes)
             if not classes:
                 return SearchMedia(result=[])
-        else:
-            classes = {*classes, MediaClass.DIRECTORY}
         result = await media_source.async_search_media(
             self.hass,
             query.media_content_id,
