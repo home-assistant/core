@@ -38,6 +38,20 @@
         }
       },
       "title": "{integration_name} in progress binary sensors are deprecated"
+    },
+    "debug_recording_directory": {
+      "fix_flow": {
+        "abort": {
+          "delete_failed": "Home Assistant couldn't delete and create the folder again. Check the permissions of the folder and try again."
+        },
+        "step": {
+          "confirm": {
+            "description": "Home Assistant can't use `{directory}` to record voice audio, because it contains something that Home Assistant didn't create or it isn't writable.\n\nSelect **Submit** to delete it and create the folder again. Until then, voice debug recording is off.",
+            "title": "Voice debug recording folder can't be used"
+          }
+        }
+      },
+      "title": "Voice debug recording folder can't be used"
     }
   }
 }

@@ -2,7 +2,6 @@
 
 from datetime import datetime, timedelta
 import logging
-import os
 from pathlib import Path
 import shutil
 from stat import S_ISREG
@@ -11,6 +10,7 @@ from typing import Any
 
 from homeassistant.const import CONF_ENABLED
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
@@ -24,7 +24,8 @@ from .const import (
     DOMAIN,
 )
 
-DEFAULT_RECORDING_PREFIX = "voice_debug_"
+DEFAULT_RECORDING_DIR = "assist_pipeline_debug"
+ISSUE_DIRECTORY = "debug_recording_directory"
 RECENT_RECORDING = timedelta(minutes=1)
 DEFAULT_RECORDING_MINUTES = 30
 DEFAULT_MAX_BYTES = 50 * 1024 * 1024
@@ -35,20 +36,28 @@ _LOGGER = logging.getLogger(__name__)
 KEY_DEBUG_RECORDING: HassKey[DebugRecording] = HassKey(f"{DOMAIN}.debug_recording")
 
 
-def prepare_default_directory(instance_id: str) -> str:
-    """Create a private temporary recording directory for this instance.
+def prepare_default_directory(directory: Path) -> bool:
+    """Create an empty recording directory, or empty the existing one.
 
-    The directory is only accessible to Home Assistant. Directories of earlier
-    starts of this instance are deleted, unless someone else owns them or they
-    are symbolic links. Other instances sharing the temporary directory are not
-    touched.
+    Return False when something else is in the way, such as a link or a file, or
+    when the directory can't be emptied or created.
     """
-    prefix = f"{DEFAULT_RECORDING_PREFIX}{instance_id[:8]}_"
-    uid = os.getuid()
-    for earlier in Path(tempfile.gettempdir()).glob(f"{prefix}*"):
-        if not earlier.is_symlink() and earlier.stat().st_uid == uid:
-            shutil.rmtree(earlier, ignore_errors=True)
-    return tempfile.mkdtemp(prefix=prefix)
+    try:
+        if directory.exists() or directory.is_symlink():
+            shutil.rmtree(directory)
+        directory.mkdir(mode=0o700)
+    except OSError:
+        return False
+    return True
+
+
+def reset_default_directory(directory: Path) -> None:
+    """Delete whatever is at the recording directory and create it again."""
+    if directory.is_symlink() or not directory.is_dir():
+        directory.unlink(missing_ok=True)
+    else:
+        shutil.rmtree(directory)
+    directory.mkdir(mode=0o700)
 
 
 def prune_recordings(
@@ -111,10 +120,11 @@ class DebugRecording:
     on startup.
     """
 
-    def __init__(self, hass: HomeAssistant, default_directory: str) -> None:
+    def __init__(self, hass: HomeAssistant) -> None:
         """Initialize."""
         self._hass = hass
-        self._default_directory = default_directory
+        self._default_directory = Path(tempfile.gettempdir()) / DEFAULT_RECORDING_DIR
+        self._default_directory_ready = False
         self._cancel_timers: dict[str, CALLBACK_TYPE] = {}
         self._expires_at: dict[str, datetime] = {}
         self._sessions: dict[str, object] = {}
@@ -129,6 +139,29 @@ class DebugRecording:
         )
         return options
 
+    async def async_prepare_default_directory(self) -> None:
+        """Empty the temporary directory, or raise an issue if it can't be used."""
+        self._default_directory_ready = await self._hass.async_add_executor_job(
+            prepare_default_directory, self._default_directory
+        )
+        if not self._default_directory_ready:
+            ir.async_create_issue(
+                self._hass,
+                DOMAIN,
+                ISSUE_DIRECTORY,
+                is_fixable=True,
+                severity=ir.IssueSeverity.ERROR,
+                translation_key=ISSUE_DIRECTORY,
+                translation_placeholders={"directory": str(self._default_directory)},
+            )
+
+    async def async_reset_default_directory(self) -> None:
+        """Delete whatever is in the way of the temporary directory."""
+        await self._hass.async_add_executor_job(
+            reset_default_directory, self._default_directory
+        )
+        self._default_directory_ready = True
+
     @property
     def always_on(self) -> bool:
         """Return if the YAML configuration records every run."""
@@ -138,7 +171,7 @@ class DebugRecording:
     @property
     def directory(self) -> str:
         """Return the directory that recordings are written to."""
-        return self._options.get(CONF_DIR) or self._default_directory
+        return self._options.get(CONF_DIR) or str(self._default_directory)
 
     @property
     def expires_at(self) -> dict[str, datetime]:
@@ -154,6 +187,8 @@ class DebugRecording:
         and extending the time of a running one keeps it.
         """
         self._prune_expired()
+        if not (self._options.get(CONF_DIR) or self._default_directory_ready):
+            return None
         if self.always_on:
             return self._yaml_session
         return self._sessions.get(pipeline_id)
@@ -171,19 +206,26 @@ class DebugRecording:
     async def async_prune(self, _now: datetime | None = None) -> None:
         """Delete the recordings that are too old or no longer fit.
 
-        Only the temporary directory is limited. A `dir` set in the YAML
-        configuration is never cleaned up.
+        The temporary directory is always limited. A `dir` set in the YAML
+        configuration is only limited by the options set there.
         """
         options = self._options
-        if options.get(CONF_DIR):
-            return
         max_size = options.get(CONF_MAX_SIZE_MB)
-        max_bytes = DEFAULT_MAX_BYTES if max_size is None else max_size * 1024 * 1024
-        max_age = options.get(CONF_MAX_AGE, DEFAULT_MAX_AGE)
+        max_bytes = None if max_size is None else max_size * 1024 * 1024
+        max_age = options.get(CONF_MAX_AGE)
+        if directory := options.get(CONF_DIR):
+            if max_bytes is None and max_age is None:
+                return
+        elif self._default_directory_ready:
+            directory = self._default_directory
+            max_bytes = DEFAULT_MAX_BYTES if max_bytes is None else max_bytes
+            max_age = DEFAULT_MAX_AGE if max_age is None else max_age
+        else:
+            return
         try:
             await self._hass.async_add_executor_job(
                 prune_recordings,
-                Path(self._default_directory),
+                Path(directory),
                 max_bytes,
                 max_age,
                 frozenset(self._active_runs),

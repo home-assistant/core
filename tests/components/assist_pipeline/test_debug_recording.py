@@ -3,6 +3,7 @@
 from datetime import timedelta
 import os
 from pathlib import Path
+import shutil
 import time
 from typing import Any
 from unittest.mock import patch
@@ -11,23 +12,36 @@ from freezegun.api import FrozenDateTimeFactory
 import probatio
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
-from pytest_homeassistant.typing import MockHAClientWebSocket, WebSocketGenerator
+from pytest_homeassistant.components.repairs import (
+    process_repair_fix_flow,
+    start_repair_fix_flow,
+)
+from pytest_homeassistant.typing import (
+    ClientSessionGenerator,
+    MockHAClientWebSocket,
+    WebSocketGenerator,
+)
 
 from homeassistant.components.assist_pipeline import CONFIG_SCHEMA, async_get_pipeline
 from homeassistant.components.assist_pipeline.const import (
     CONF_DEBUG_RECORDING,
     CONF_DIR,
+    CONF_MAX_AGE,
     DATA_CONFIG,
     DOMAIN,
 )
 from homeassistant.components.assist_pipeline.debug_recording import (
-    DEFAULT_RECORDING_PREFIX,
+    DEFAULT_RECORDING_DIR,
+    ISSUE_DIRECTORY,
     KEY_DEBUG_RECORDING,
+    DebugRecording,
     prepare_default_directory,
     prune_recordings,
 )
 from homeassistant.const import CONF_ENABLED, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.setup import async_setup_component
 
 pytestmark = pytest.mark.usefixtures("init_components")
 
@@ -295,48 +309,105 @@ def test_prune_recordings_keeps_recordings_that_fit(tmp_path: Path) -> None:
     assert run.exists()
 
 
-INSTANCE_ID = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d"
+def test_prepare_default_directory_creates_private_directory(tmp_path: Path) -> None:
+    """Test the directory is created for the owner only."""
+    directory = tmp_path / "recording"
 
+    assert prepare_default_directory(directory)
 
-def test_prepare_default_directory_deletes_earlier_recordings(tmp_path: Path) -> None:
-    """Test recordings left behind by an earlier start are deleted."""
-    stale = _write_run(
-        tmp_path / f"{DEFAULT_RECORDING_PREFIX}1a2b3c4d_earlier", "stale", 100, 1000
-    )
-
-    directory = Path(prepare_default_directory(INSTANCE_ID))
-
-    assert not stale.exists()
-    assert directory.parent == tmp_path
-    assert directory.name.startswith(f"{DEFAULT_RECORDING_PREFIX}1a2b3c4d_")
     assert directory.stat().st_mode & 0o777 == 0o700
 
 
-def test_prepare_default_directory_leaves_other_instances_alone(
-    tmp_path: Path,
-) -> None:
-    """Test starting an instance keeps the recordings of another instance."""
-    other = _write_run(
-        tmp_path / f"{DEFAULT_RECORDING_PREFIX}ffffffff_earlier", "run", 100, 1000
-    )
+def test_prepare_default_directory_empties_existing_directory(tmp_path: Path) -> None:
+    """Test recordings left behind by an earlier start are deleted."""
+    directory = tmp_path / "recording"
+    stale = _write_run(directory, "stale", 100, 1000)
 
-    prepare_default_directory(INSTANCE_ID)
+    assert prepare_default_directory(directory)
 
-    assert other.exists()
+    assert directory.is_dir()
+    assert not stale.exists()
 
 
-def test_prepare_default_directory_ignores_symbolic_links(tmp_path: Path) -> None:
-    """Test a symbolic link left in the temporary directory is not followed."""
+def test_prepare_default_directory_rejects_symbolic_link(tmp_path: Path) -> None:
+    """Test a symbolic link in the way is neither followed nor deleted."""
     target = _write_run(tmp_path / "elsewhere", "run", 100, 1000)
-    (tmp_path / f"{DEFAULT_RECORDING_PREFIX}1a2b3c4d_link").symlink_to(
-        tmp_path / "elsewhere"
-    )
+    directory = tmp_path / "recording"
+    directory.symlink_to(tmp_path / "elsewhere")
 
-    directory = Path(prepare_default_directory(INSTANCE_ID))
+    assert not prepare_default_directory(directory)
 
     assert target.exists()
+    assert directory.is_symlink()
+
+
+def test_prepare_default_directory_rejects_file(tmp_path: Path) -> None:
+    """Test a file in the way is not deleted."""
+    directory = tmp_path / "recording"
+    directory.write_text("keep")
+
+    assert not prepare_default_directory(directory)
+
+    assert directory.read_text() == "keep"
+
+
+async def test_unusable_directory_raises_repair_that_deletes_it(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+    tmp_path: Path,
+) -> None:
+    """Test recording stays off until the user lets us delete what is in the way."""
+    assert await async_setup_component(hass, "repairs", {})
+    directory = tmp_path / DEFAULT_RECORDING_DIR
+    shutil.rmtree(directory)
+    directory.symlink_to(tmp_path)
+    debug_recording = hass.data[KEY_DEBUG_RECORDING] = DebugRecording(hass)
+    await debug_recording.async_prepare_default_directory()
+    debug_recording.enable("pipeline", timedelta(minutes=5))
+
+    issue = issue_registry.async_get_issue(DOMAIN, ISSUE_DIRECTORY)
+    assert issue is not None
+    assert issue.translation_placeholders == {"directory": str(directory)}
+    assert debug_recording.session("pipeline") is None
+
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, ISSUE_DIRECTORY)
+    assert data["step_id"] == "confirm"
+    data = await process_repair_fix_flow(client, data["flow_id"])
+
+    assert data["type"] == "create_entry"
     assert directory.is_dir()
     assert not directory.is_symlink()
+    assert tmp_path.exists()
+    assert issue_registry.async_get_issue(DOMAIN, ISSUE_DIRECTORY) is None
+    assert debug_recording.session("pipeline") is not None
+
+
+async def test_repair_aborts_when_directory_cannot_be_deleted(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+    tmp_path: Path,
+) -> None:
+    """Test the issue stays when the directory can't be deleted."""
+    assert await async_setup_component(hass, "repairs", {})
+    shutil.rmtree(tmp_path / DEFAULT_RECORDING_DIR)
+    (tmp_path / DEFAULT_RECORDING_DIR).write_text("in the way")
+    debug_recording = hass.data[KEY_DEBUG_RECORDING] = DebugRecording(hass)
+    await debug_recording.async_prepare_default_directory()
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, ISSUE_DIRECTORY)
+
+    with patch(
+        "homeassistant.components.assist_pipeline.debug_recording.reset_default_directory",
+        side_effect=PermissionError,
+    ):
+        data = await process_repair_fix_flow(client, data["flow_id"])
+
+    assert data["type"] == "abort"
+    assert data["reason"] == "delete_failed"
+    assert issue_registry.async_get_issue(DOMAIN, ISSUE_DIRECTORY) is not None
 
 
 def test_prune_recordings_only_deletes_recordings_of_runs(tmp_path: Path) -> None:
@@ -414,19 +485,29 @@ async def test_prune_applies_defaults_to_temporary_directory(
     assert recent.exists()
 
 
-async def test_prune_leaves_yaml_directory_alone(
-    hass: HomeAssistant, tmp_path: Path
+@pytest.mark.parametrize(
+    ("options", "old_deleted"),
+    [
+        pytest.param({}, False, id="no_options"),
+        pytest.param({CONF_MAX_AGE: {"hours": 1}}, True, id="max_age"),
+    ],
+)
+async def test_prune_only_limits_yaml_directory_when_configured(
+    hass: HomeAssistant,
+    tmp_path: Path,
+    options: dict[str, Any],
+    old_deleted: bool,
 ) -> None:
-    """Test a directory in the YAML configuration is never cleaned up."""
+    """Test a directory in the YAML configuration is only limited by its options."""
     yaml_directory = tmp_path / "yaml"
     hass.data[DATA_CONFIG] = CONFIG_SCHEMA(
-        {DOMAIN: {CONF_DEBUG_RECORDING: {CONF_DIR: str(yaml_directory)}}}
+        {DOMAIN: {CONF_DEBUG_RECORDING: {CONF_DIR: str(yaml_directory), **options}}}
     )[DOMAIN]
-    old = _write_run(yaml_directory, "old", 100, time.time() - 30 * 86400)
+    old = _write_run(yaml_directory, "old", 100, time.time() - 7200)
 
     await hass.data[KEY_DEBUG_RECORDING].async_prune()
 
-    assert old.exists()
+    assert old.exists() is not old_deleted
 
 
 async def test_prune_failure_is_logged(
@@ -476,8 +557,6 @@ def test_config_schema(config: dict[str, Any], expected: dict[str, Any]) -> None
         {"max_size_mb": 0},
         {"enabled": "maybe"},
         {"unknown": 1},
-        {"dir": "/share/assist", "max_size_mb": 20},
-        {"dir": "/share/assist", "max_age": {"hours": 1}},
     ],
 )
 def test_config_schema_invalid(debug_recording: dict[str, Any]) -> None:
