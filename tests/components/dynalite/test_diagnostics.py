@@ -44,7 +44,7 @@ async def test_diagnostics(
         await hass.async_block_till_done()
 
     assert await get_diagnostics_for_config_entry(hass, hass_client, entry) == snapshot(
-        exclude=props("context", "last_changed", "last_reported", "last_updated")
+        exclude=props("last_changed", "last_reported", "last_updated")
     )
 
 

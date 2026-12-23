@@ -25,12 +25,17 @@ async def async_get_config_entry_diagnostics(
         key=lambda entity_entry: entity_entry.entity_id,
     ):
         state = hass.states.get(entity_entry.entity_id)
+        state_dict = None
+        if state:
+            state_dict = dict(state.as_dict())
+            # The context can identify the user who last changed the entity
+            state_dict.pop("context")
         entities.append(
             {
                 "entity_id": entity_entry.entity_id,
                 "unique_id": entity_entry.unique_id,
                 "disabled_by": entity_entry.disabled_by,
-                "state": state.as_dict() if state else None,
+                "state": state_dict,
             }
         )
     return {
