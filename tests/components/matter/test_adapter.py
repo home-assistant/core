@@ -2401,3 +2401,97 @@ async def test_device_registry_bridged_device_with_bridge_unique_id(
     assert bridged_entry.identifiers == {
         (DOMAIN, "deviceid_00000000000004D2-000000000000003E-29")
     }
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["in_order", "reversed"])
+async def test_device_registry_merged_nodes_with_same_unique_id(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    reverse: bool,
+) -> None:
+    """Test merged nodes with the same UniqueID stay together in any setup order."""
+    nodes = [
+        create_node_from_fixture("mock_onoff_light", {"0/40/65533": 4}),
+        create_node_from_fixture(
+            "mock_dimmable_light",
+            {"0/40/18": "mock-onoff-light", "0/40/65533": 4},
+        ),
+    ]
+    matter_client.get_nodes.return_value = nodes[::-1] if reverse else nodes
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data={"url": "ws://localhost:5580/ws"}
+    )
+    config_entry.add_to_hass(hass)
+
+    merged_entry = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        identifiers={
+            (DOMAIN, "deviceid_00000000000004D2-000000000000001E-MatterNodeDevice"),
+            (DOMAIN, "deviceid_00000000000004D2-000000000000000D-MatterNodeDevice"),
+            (DOMAIN, "serial_12345678"),
+        },
+    )
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    device_entry = device_registry.async_get(merged_entry.id)
+    assert device_entry is not None
+    assert device_entry.identifiers == {
+        (DOMAIN, "deviceid_00000000000004D2-000000000000001E-MatterNodeDevice"),
+        (DOMAIN, "deviceid_00000000000004D2-000000000000000D-MatterNodeDevice"),
+        (DOMAIN, "uniqueid_65521_mock-onoff-light"),
+    }
+
+
+async def test_device_registry_bridged_devices_merged_by_serial_number(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test bridged devices of one bridge merged through their serial number are split.
+
+    The bridged device with the lowest endpoint ID keeps the device entry.
+    """
+    matter_client.get_nodes.return_value = [
+        create_node_from_fixture("mock_bridge_rooms")
+    ]
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data={"url": "ws://localhost:5580/ws"}
+    )
+    config_entry.add_to_hass(hass)
+
+    merged_entry = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        identifiers={
+            (DOMAIN, "deviceid_00000000000004D2-0000000000000046-2"),
+            (DOMAIN, "deviceid_00000000000004D2-0000000000000046-3"),
+            (DOMAIN, "serial_HUE-PLUG-0002"),
+        },
+    )
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    bridge_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "deviceid_00000000000004D2-0000000000000046-MatterNodeDevice"),
+        config_entry.entry_id,
+    )
+    assert bridge_entry is not None
+    first_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "deviceid_00000000000004D2-0000000000000046-2"),
+        config_entry.entry_id,
+    )
+    assert first_entry is not None
+    assert first_entry.id == merged_entry.id
+    assert first_entry.identifiers == {
+        (DOMAIN, "deviceid_00000000000004D2-0000000000000046-2")
+    }
+    second_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "deviceid_00000000000004D2-0000000000000046-3"),
+        config_entry.entry_id,
+    )
+    assert second_entry is not None
+    assert second_entry.id != merged_entry.id
+    assert second_entry.via_device_id == bridge_entry.id
