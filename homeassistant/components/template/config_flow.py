@@ -825,6 +825,17 @@ options_schema = partial(generate_schema, flow_type="options")
 config_schema = partial(generate_schema, flow_type="config")
 
 
+def _stored_options_schema(
+    domain: str,
+) -> Callable[[SchemaCommonFlowHandler], Coroutine[Any, Any, probatio.Schema]]:
+    """Return the options schema for the options of the config entry."""
+
+    async def _schema(handler: SchemaCommonFlowHandler) -> probatio.Schema:
+        return options_schema(domain, options=handler.options)
+
+    return _schema
+
+
 async def _light_options_schema(handler: SchemaCommonFlowHandler) -> probatio.Schema:
     """Return the light options schema for the options of the config entry."""
     return options_schema(Platform.LIGHT, options=handler.options)
@@ -1155,7 +1166,7 @@ OPTIONS_FLOW = {
         suggested_values=_options_suggested_values,
     ),
     Platform.COVER: SchemaFlowFormStep(
-        options_schema(Platform.COVER),
+        _stored_options_schema(Platform.COVER),
         preview="template",
         validate_user_input=validate_user_input(Platform.COVER),
         suggested_values=_options_suggested_values,

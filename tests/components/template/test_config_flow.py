@@ -22,6 +22,8 @@ from homeassistant.components.template.config_flow import (
     config_schema,
     options_schema,
 )
+from homeassistant.components.template.cover import COVER_OPTIONS
+from homeassistant.components.template.options import TemplateOption
 from homeassistant.components.template.vacuum import (
     DEPRECATED_HELPER_INCOMPLETE_FAN_SPEED_ISSUE_ID,
 )
@@ -5134,6 +5136,54 @@ async def test_config_flow_invalid_action(
         "template_type": template_type,
         **options,
     }
+
+
+@pytest.mark.parametrize(
+    ("stored_options", "expected_selector"),
+    [
+        pytest.param({}, None, id="not_stored"),
+        pytest.param(
+            {"legacy": "{{ 1 }}"},
+            selector.TemplateSelector({"read_only": True}),
+            id="stored",
+        ),
+    ],
+)
+async def test_options_flow_deprecated_option(
+    hass: HomeAssistant,
+    stored_options: dict[str, str],
+    expected_selector: selector.TemplateSelector | None,
+) -> None:
+    """Test the options form shows a deprecated option read only when it is stored."""
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "name": "My template",
+            "template_type": "cover",
+            **COVER_OPEN_CLOSE_INPUT,
+            **stored_options,
+        },
+        title="My template",
+        version=3,
+    )
+    config_entry.add_to_hass(hass)
+
+    with patch.dict(
+        COVER_OPTIONS.options,
+        {
+            "legacy": TemplateOption(
+                selector=selector.TemplateSelector(), deprecated=True
+            )
+        },
+    ):
+        result = await hass.config_entries.options.async_init(config_entry.entry_id)
+
+    assert result["type"] is FlowResultType.FORM
+    assert (
+        result["data_schema"].schema.get(probatio.Optional("legacy"))
+        == expected_selector
+    )
 
 
 async def test_options_flow_invalid_action(hass: HomeAssistant) -> None:
