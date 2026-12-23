@@ -3,7 +3,7 @@
 from homeassistant import exceptions
 
 
-def parse_id(hardware_id):
+def parse_id(hardware_id: int) -> str:
     """Parse Nuki ID."""
     return hex(hardware_id).split("x")[-1].upper()
 

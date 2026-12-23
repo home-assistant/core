@@ -7,10 +7,11 @@ from boschshcpy.services_impl import DetectionTestService, WalkTestService
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
+from homeassistant.components.bosch_shc.const import DOMAIN
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
-from homeassistant.const import Platform, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .conftest import (
     micromodule_dimmer_device,
@@ -20,6 +21,7 @@ from .conftest import (
     smart_plug_compact_device,
     smart_plug_device,
     smoke_detector_device,
+    water_alarm_system_device,
 )
 
 ENTITY_ID = "button.smoke_detector_start_self_test"
@@ -377,3 +379,140 @@ async def test_function_test_unique_ids_independent_of_service(
         entry = entity_registry.async_get(entity_id)
         assert entry is not None
         assert entry.unique_id.endswith(suffix)
+
+
+@pytest.mark.usefixtures("mock_session")
+async def test_intrusion_alarm_mute_button(
+    hass: HomeAssistant,
+    mock_session: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """The mute button sits on the alarm system's device and mutes the alarm."""
+    with patch(
+        "homeassistant.components.bosch_shc.PLATFORMS",
+        [Platform.ALARM_CONTROL_PANEL, Platform.BUTTON],
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    entry = entity_registry.async_get("button.alarm_system_mute_alarm")
+    assert entry is not None
+    assert entry.unique_id == "test-mac_com.bosch.tt.intrusion.system_mute"
+    device = device_registry.async_get(entry.device_id)
+    assert device is not None
+    assert device.identifiers == {(DOMAIN, "test-mac_com.bosch.tt.intrusion.system")}
+    panel = entity_registry.async_get("alarm_control_panel.alarm_system")
+    assert panel is not None
+    assert panel.device_id == entry.device_id
+
+    await hass.services.async_call(
+        BUTTON_DOMAIN,
+        ButtonService.PRESS,
+        {TargetKey.ENTITY_ID: "button.alarm_system_mute_alarm"},
+        blocking=True,
+    )
+
+    mock_session.intrusion_system.mute.assert_called_once_with()
+
+
+@pytest.mark.usefixtures("mock_session")
+async def test_intrusion_alarm_mute_button_follows_availability(
+    hass: HomeAssistant,
+    mock_session: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """The mute button is unavailable while the alarm system is unavailable."""
+    await setup_integration(hass, mock_config_entry)
+    system = mock_session.intrusion_system
+    entity_id = "button.alarm_system_mute_alarm"
+    assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
+
+    callback = next(
+        call.args[1]
+        for call in system.subscribe_callback.call_args_list
+        if call.args[0].endswith("_mute")
+    )
+    system.system_availability = False
+    callback()
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+    system.system_availability = True
+    callback()
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("mock_session")
+async def test_no_water_alarm_mute_without_system(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Without a water alarm system there is no water alarm mute button."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert entity_registry.async_get("button.water_alarm_system_mute_alarm") is None
+
+
+async def test_water_alarm_mute_button(
+    hass: HomeAssistant,
+    mock_session: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """The mute button sits on the water alarm system's device and mutes it."""
+    api = MagicMock()
+    mock_session.water_alarm_system = water_alarm_system_device(api)
+    await setup_integration(hass, mock_config_entry)
+
+    entry = entity_registry.async_get("button.water_alarm_system_mute_alarm")
+    assert entry is not None
+    assert entry.unique_id == "test-mac_/wateralarm_mute"
+    device = device_registry.async_get(entry.device_id)
+    assert isinstance(device, dr.DeviceEntry)
+    assert device.identifiers == {(DOMAIN, "test-mac_/wateralarm")}
+    hub = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "test-mac"), mock_config_entry.entry_id
+    )
+    assert hub is not None
+    assert device.via_device_id == hub.id
+
+    await hass.services.async_call(
+        BUTTON_DOMAIN,
+        ButtonService.PRESS,
+        {TargetKey.ENTITY_ID: "button.water_alarm_system_mute_alarm"},
+        blocking=True,
+    )
+
+    api.post_domain_action.assert_called_once_with("wateralarm/actions/mute")
+
+
+async def test_water_alarm_mute_button_availability(
+    hass: HomeAssistant,
+    mock_session: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """The mute button is unavailable while the water alarm system is unavailable."""
+    system = water_alarm_system_device()
+    mock_session.water_alarm_system = system
+    await setup_integration(hass, mock_config_entry)
+
+    entity_id = "button.water_alarm_system_mute_alarm"
+    assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
+
+    for available in (False, True):
+        system.process_long_polling_poll_result(
+            {"@type": "waterAlarmSystemState", "available": available}
+        )
+        await hass.async_block_till_done()
+        state = hass.states.get(entity_id).state
+        assert (state != STATE_UNAVAILABLE) is available
+
+    with patch.object(
+        system, "unsubscribe_callback", wraps=system.unsubscribe_callback
+    ) as unsubscribe:
+        assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    unsubscribe.assert_called_once()

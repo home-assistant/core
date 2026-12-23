@@ -95,16 +95,17 @@ def _engine_versions(cycles: list[dict], today: date) -> dict:
 
 def _fetch(url: str) -> list[dict]:
     """Fetch and parse an endoflife.date API response, retrying transient errors."""
-    for attempt in range(FETCH_RETRIES):
+    attempt = 1
+    while True:
         try:
             with urllib.request.urlopen(url, timeout=FETCH_TIMEOUT) as response:
                 cycles: list[dict] = json.load(response)
                 return cycles
         except FETCH_ERRORS:
-            if attempt == FETCH_RETRIES - 1:
+            if attempt == FETCH_RETRIES:
                 raise
+            attempt += 1
             time.sleep(FETCH_RETRY_WAIT)
-    raise RuntimeError  # pragma: no cover
 
 
 def fetch_versions() -> dict:

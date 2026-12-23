@@ -156,6 +156,7 @@ class TeslemetryEnergyLiveEntity(TeslemetryPollingEntity):
     """Parent class for Teslemetry Energy Site Live entities."""
 
     api: EnergySite | EnergySiteRouter
+    coordinator: TeslemetryEnergySiteLiveCoordinator
 
     def __init__(
         self,
