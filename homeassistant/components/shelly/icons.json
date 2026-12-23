@@ -1,5 +1,13 @@
 {
   "entity": {
+    "binary_sensor": {
+      "relay_status": {
+        "default": "mdi:electric-switch",
+        "state": {
+          "on": "mdi:electric-switch-closed"
+        }
+      }
+    },
     "button": {
       "mute_alarm": {
         "default": "mdi:volume-mute"

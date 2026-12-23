@@ -357,7 +357,6 @@ RPC_SENSORS: Final = (
         components=("boolean",),
         sub_key="value",
         translation_key="relay_status",
-        device_class=BinarySensorDeviceClass.POWER,
         entity_category=EntityCategory.DIAGNOSTIC,
         role="c1c2_relay_status",
         models={MODEL_LINKEDGO_ST1820_THERMOSTAT},
