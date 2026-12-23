@@ -1,43 +1,69 @@
 """Tests for the Mikrotik coordinator."""
 
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 import socket
 import ssl
 from unittest.mock import patch
 
+import librouteros
+from librouteros.exceptions import ConnectionClosed
 import pytest
 
 from homeassistant.components.mikrotik.const import CONF_SSL_CA
 from homeassistant.components.mikrotik.coordinator import get_api
-from homeassistant.components.mikrotik.errors import InvalidCA
+from homeassistant.components.mikrotik.errors import InvalidCA, SSLCARequiresSSL
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_VERIFY_SSL
 from homeassistant.util.ssl import create_client_context
 
 from . import create_mock_config_entry
-from .certs import create_certificate_authority, exchange, issue_certificate, serve_tls
+from .certs import (
+    create_certificate_authority,
+    exchange,
+    issue_certificate,
+    issue_ip_certificate,
+    serve_tls,
+)
 from .const import MOCK_DATA
+from .routeros import serve_routeros
 
 TEST_HOST = "router.example.com"
 OTHER_HOST = "other.example.com"
 ROUTER_IP = "192.0.2.1"
+REAL_CONNECT = librouteros.connect
 
 
 def _wrapper_for_host(
-    host: str, ca_file: Path | None = None, config_dir: Path | None = None
+    host: str, ca_file: Path, config_dir: Path
 ) -> Callable[[socket.socket], ssl.SSLSocket]:
-    """Return the SSL wrapper get_api builds for an entry for host."""
-    data = {
-        **MOCK_DATA,
-        CONF_HOST: host,
-        CONF_PORT: 8729,
-        CONF_VERIFY_SSL: True,
-    }
-    if ca_file is not None:
-        data[CONF_SSL_CA] = ca_file.name if config_dir else str(ca_file)
-    entry = create_mock_config_entry(data=data)
+    """Return the SSL wrapper for an entry with a relative CA path."""
+    entry = create_mock_config_entry(
+        data={
+            **MOCK_DATA,
+            CONF_HOST: host,
+            CONF_PORT: 8729,
+            CONF_VERIFY_SSL: True,
+            CONF_SSL_CA: ca_file.name,
+        }
+    )
     with patch("librouteros.connect") as mock_connect:
-        get_api(dict(entry.data), str(config_dir) if config_dir is not None else None)
+        get_api(dict(entry.data), str(config_dir))
+    return mock_connect.call_args.kwargs["ssl_wrapper"]
+
+
+def _wrapper_without_ca(host: str) -> Callable[[socket.socket], ssl.SSLSocket]:
+    """Return the SSL wrapper for an entry without a custom CA."""
+    entry = create_mock_config_entry(
+        data={
+            **MOCK_DATA,
+            CONF_HOST: host,
+            CONF_PORT: 8729,
+            CONF_VERIFY_SSL: True,
+        }
+    )
+    with patch("librouteros.connect") as mock_connect:
+        get_api(dict(entry.data), "")
     return mock_connect.call_args.kwargs["ssl_wrapper"]
 
 
@@ -52,20 +78,57 @@ def test_entry_ca_is_not_shared_with_other_entries(tmp_path: Path) -> None:
         assert exchange(wrapper, address) == b"ok"
 
     with serve_tls(certificate_file) as address:
-        wrapper = _wrapper_for_host(TEST_HOST)
+        wrapper = _wrapper_without_ca(TEST_HOST)
         with pytest.raises(ssl.SSLCertVerificationError):
             exchange(wrapper, address)
 
 
-def test_custom_ca_keeps_default_trust(tmp_path: Path) -> None:
-    """Adding a custom CA must extend, not replace, the default roots."""
+def test_custom_ca_keeps_default_trust(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test MikroTik extends, rather than replaces, the default trust roots."""
+    monkeypatch.delenv("REQUESTS_CA_BUNDLE", raising=False)
     ca = create_certificate_authority(tmp_path, "trusted")
-    context = create_client_context()
-    default_roots = len(context.get_ca_certs())
-    context.load_verify_locations(cafile=ca.trust_store)
+    default_roots = len(create_client_context().get_ca_certs())
+    entry = create_mock_config_entry(
+        data={
+            **MOCK_DATA,
+            CONF_VERIFY_SSL: True,
+            CONF_SSL_CA: str(ca.trust_store),
+        }
+    )
 
+    with patch("librouteros.connect") as mock_connect:
+        get_api(dict(entry.data), str(tmp_path))
+
+    ssl_wrapper = mock_connect.call_args.kwargs["ssl_wrapper"]
+    context = ssl_wrapper.func.__self__
     assert default_roots > 0
     assert len(context.get_ca_certs()) == default_roots + 1
+
+
+@pytest.mark.usefixtures("socket_enabled")
+def test_get_api_performs_real_routeros_login(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test a real librouteros login with an IP-SAN certificate."""
+    monkeypatch.delenv("REQUESTS_CA_BUNDLE", raising=False)
+    ca = create_certificate_authority(tmp_path, "ca")
+    certificate_file = issue_ip_certificate(tmp_path, "router", ca, "127.0.0.1")
+
+    with serve_routeros(certificate_file) as port:
+        data = {
+            **MOCK_DATA,
+            CONF_HOST: "127.0.0.1",
+            CONF_PORT: port,
+            CONF_VERIFY_SSL: True,
+            CONF_SSL_CA: str(ca.trust_store),
+        }
+        with patch("librouteros.connect", new=REAL_CONNECT):
+            api = get_api(data, str(tmp_path))
+            assert api is not None
+            with suppress(ConnectionClosed, OSError):
+                api.close()
 
 
 @pytest.mark.usefixtures("socket_enabled")
@@ -79,10 +142,50 @@ def test_verify_ssl_accepts_certificate_for_configured_host(tmp_path: Path) -> N
         assert exchange(wrapper, address) == b"ok"
 
 
-def test_missing_ca_file_raises(tmp_path: Path) -> None:
+def test_relative_ca_requires_config_dir() -> None:
+    """Test a relative CA path cannot be resolved without a config directory."""
+    with pytest.raises(InvalidCA):
+        get_api(
+            {
+                **MOCK_DATA,
+                CONF_HOST: TEST_HOST,
+                CONF_PORT: 8729,
+                CONF_VERIFY_SSL: True,
+                CONF_SSL_CA: "ca.pem",
+            },
+            None,
+        )
+
+
+def test_invalid_environment_ca_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test an unreadable environment CA bundle is a CA error."""
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(tmp_path / "missing.pem"))
+    with pytest.raises(InvalidCA):
+        _wrapper_without_ca(TEST_HOST)
+
+
+def test_ca_requires_ssl() -> None:
+    """Test a CA bundle without SSL is rejected before connecting."""
+    with pytest.raises(SSLCARequiresSSL):
+        get_api(
+            {
+                **MOCK_DATA,
+                CONF_VERIFY_SSL: False,
+                CONF_SSL_CA: "ca.pem",
+            },
+            "",
+        )
+
+
+@pytest.mark.parametrize(
+    "ca_name", ["missing.pem", "bad\0path"], ids=["missing", "nul"]
+)
+def test_missing_ca_file_raises(tmp_path: Path, ca_name: str) -> None:
     """Test an unreadable CA bundle is reported as a CA error."""
     with pytest.raises(InvalidCA):
-        _wrapper_for_host(TEST_HOST, tmp_path / "missing.pem", tmp_path)
+        _wrapper_for_host(TEST_HOST, tmp_path / ca_name, tmp_path)
 
 
 @pytest.mark.usefixtures("socket_enabled")

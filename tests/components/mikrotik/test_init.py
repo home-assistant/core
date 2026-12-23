@@ -43,7 +43,7 @@ from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from . import build_mock_command, setup_integration, setup_mikrotik_entry
-from .certs import create_certificate_authority
+from .certs import CertificateAuthority, create_certificate_authority
 from .conftest import MockConfigEntryFactory
 from .const import (
     ARP_DATA,
@@ -61,6 +61,8 @@ from .const import (
 )
 
 CPU_USAGE_ENTITY_ID = "sensor.mikrotik_cpu_usage"
+API_COMMAND = "homeassistant.components.mikrotik.coordinator.MikrotikData.command"
+ROUTEROS_CONNECT = "librouteros.connect"
 
 _BASE_COMMAND_RESPONSES: dict[str, list[dict[str, Any]]] = {
     MIKROTIK_SERVICES[IDENTITY]: [{"name": "Mikrotik"}]
@@ -85,20 +87,55 @@ def _command_side_effect(
     return side_effect
 
 
-async def test_setup_with_missing_ca_retries(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntryFactory
+def _remove_ca_file(
+    _hass: HomeAssistant, _entry: MockConfigEntry, ca: CertificateAuthority
 ) -> None:
-    """Test a missing CA bundle retries setup with the CA error."""
-    entry = mock_config_entry(
-        data={**MOCK_DATA, CONF_VERIFY_SSL: True, CONF_SSL_CA: "missing.pem"}
+    """Remove the configured CA bundle."""
+    ca.trust_store.unlink()
+
+
+def _disable_ssl(
+    hass: HomeAssistant, entry: MockConfigEntry, _ca: CertificateAuthority
+) -> None:
+    """Disable SSL while retaining the CA bundle."""
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_VERIFY_SSL: False}
     )
+
+
+@pytest.mark.parametrize(
+    ("data", "expected_state", "expected_key"),
+    [
+        pytest.param(
+            {**MOCK_DATA, CONF_VERIFY_SSL: True, CONF_SSL_CA: "missing.pem"},
+            ConfigEntryState.SETUP_RETRY,
+            "invalid_ca",
+            id="missing_ca",
+        ),
+        pytest.param(
+            {**MOCK_DATA, CONF_VERIFY_SSL: False, CONF_SSL_CA: "ca.pem"},
+            ConfigEntryState.SETUP_ERROR,
+            "ssl_ca_requires_ssl",
+            id="ssl_disabled",
+        ),
+    ],
+)
+async def test_setup_with_invalid_ca_configuration(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntryFactory,
+    data: dict[str, Any],
+    expected_state: ConfigEntryState,
+    expected_key: str,
+) -> None:
+    """Test invalid CA configurations fail with the matching error."""
+    entry = mock_config_entry(data=data)
     entry.add_to_hass(hass)
 
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
-    assert entry.state is ConfigEntryState.SETUP_RETRY
-    assert entry.error_reason_translation_key == "invalid_ca"
+    assert entry.state is expected_state
+    assert entry.error_reason_translation_key == expected_key
 
 
 async def test_setup_with_relative_ca_loads(
@@ -120,13 +157,22 @@ async def test_setup_with_relative_ca_loads(
     assert entry.state is ConfigEntryState.LOADED
 
 
-async def test_reconnect_with_missing_ca_is_update_failed(
+@pytest.mark.parametrize(
+    ("mutation", "expected_key"),
+    [
+        pytest.param(_remove_ca_file, "invalid_ca", id="missing_ca"),
+        pytest.param(_disable_ssl, "ssl_ca_requires_ssl", id="ssl_disabled"),
+    ],
+)
+async def test_reconnect_with_invalid_ca_configuration(
     hass: HomeAssistant,
     mock_api: MagicMock,
     mock_config_entry: MockConfigEntryFactory,
     tmp_path: Path,
+    mutation: Callable[[HomeAssistant, MockConfigEntry, CertificateAuthority], None],
+    expected_key: str,
 ) -> None:
-    """Test a CA bundle removed after setup is reported on reconnect."""
+    """Test reconnect reports the matching CA configuration error."""
     ca = create_certificate_authority(tmp_path, "ca")
     entry = mock_config_entry(
         data={**MOCK_DATA, CONF_VERIFY_SSL: True, CONF_SSL_CA: str(ca.trust_store)}
@@ -134,14 +180,15 @@ async def test_reconnect_with_missing_ca_is_update_failed(
     await setup_integration(hass, entry, command_responses={})
     assert entry.state is ConfigEntryState.LOADED
 
-    ca.trust_store.unlink()
+    mutation(hass, entry, ca)
     mock_api.side_effect = ConnectionClosed()
 
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert isinstance(entry.runtime_data.last_exception, UpdateFailed)
-    assert entry.runtime_data.last_exception.translation_key == "invalid_ca"
+    coordinator = entry.runtime_data
+    assert isinstance(coordinator.last_exception, UpdateFailed)
+    assert coordinator.last_exception.translation_key == expected_key
 
 
 async def test_successful_config_entry(
@@ -336,83 +383,60 @@ async def test_required_command_error_fails_setup(
 
 
 @pytest.mark.parametrize(
-    "error",
-    [OSError(), TimeoutError(), ConnectionClosed()],
-    ids=["os_error", "timeout_error", "connection_closed"],
+    ("patch_target", "error", "translation_key"),
+    [
+        pytest.param(API_COMMAND, OSError(), "cannot_connect", id="api_os_error"),
+        pytest.param(API_COMMAND, TimeoutError(), "cannot_connect", id="api_timeout"),
+        pytest.param(
+            API_COMMAND,
+            ConnectionClosed(),
+            "cannot_connect",
+            id="api_connection_closed",
+        ),
+        pytest.param(
+            ROUTEROS_CONNECT, OSError(), "cannot_connect", id="reconnect_os_error"
+        ),
+        pytest.param(
+            ROUTEROS_CONNECT, TimeoutError(), "cannot_connect", id="reconnect_timeout"
+        ),
+        pytest.param(
+            ROUTEROS_CONNECT,
+            ConnectionClosed(),
+            "cannot_connect",
+            id="reconnect_connection_closed",
+        ),
+        pytest.param(
+            ROUTEROS_CONNECT,
+            ssl.SSLCertVerificationError(),
+            "invalid_certificate",
+            id="reconnect_certificate",
+        ),
+    ],
 )
-async def test_connection_lost_during_refresh_raises_update_failed(
+async def test_refresh_connection_errors_raise_update_failed(
     hass: HomeAssistant,
+    mock_api: MagicMock,
     mock_config_entry: MockConfigEntryFactory,
+    patch_target: str,
     error: Exception,
+    translation_key: str,
 ) -> None:
-    """Test a lost connection during a scheduled refresh is treated as UpdateFailed.
-
-    ConfigEntryNotReady is only special-cased on the first refresh; raising
-    it from later scheduled refreshes falls through to the coordinator's
-    generic exception handler instead of the dedicated UpdateFailed one.
-    """
-    entry = mock_config_entry()
-    await setup_integration(hass, entry, command_responses={})
-    assert entry.state is ConfigEntryState.LOADED
-
-    coordinator = entry.runtime_data
-
-    with patch.object(
-        entry.runtime_data.api,
-        "command",
-        side_effect=error,
-    ):
-        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
-        await hass.async_block_till_done(wait_background_tasks=True)
-
-    assert entry.state is ConfigEntryState.LOADED
-    assert coordinator.last_update_success is False
-    assert isinstance(coordinator.last_exception, UpdateFailed)
-
-
-async def test_hub_reconnect_error_during_refresh_raises_update_failed(
-    hass: HomeAssistant,
-    mock_api: MagicMock,
-    mock_config_entry: MockConfigEntryFactory,
-) -> None:
-    """Test a dropped connection with a failed reconnect is treated as UpdateFailed."""
-    entry = mock_config_entry()
-    await setup_integration(hass, entry, command_responses={})
-    assert entry.state is ConfigEntryState.LOADED
-
-    coordinator = entry.runtime_data
-
-    mock_api.side_effect = ConnectionClosed()
-
-    with patch("librouteros.connect", side_effect=OSError()):
-        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
-        await hass.async_block_till_done(wait_background_tasks=True)
-
-    assert entry.state is ConfigEntryState.LOADED
-    assert coordinator.last_update_success is False
-    assert isinstance(coordinator.last_exception, UpdateFailed)
-
-
-async def test_reconnect_with_invalid_certificate_is_update_failed(
-    hass: HomeAssistant,
-    mock_api: MagicMock,
-    mock_config_entry: MockConfigEntryFactory,
-) -> None:
-    """Test a certificate error on reconnect is reported as UpdateFailed."""
-    entry = mock_config_entry()
+    """Test refresh connection errors retain their specific error mapping."""
+    entry = mock_config_entry(data={**MOCK_DATA, CONF_VERIFY_SSL: True})
     await setup_integration(hass, entry, command_responses={})
     assert entry.state is ConfigEntryState.LOADED
 
     coordinator = entry.runtime_data
     mock_api.side_effect = ConnectionClosed()
 
-    with patch("librouteros.connect", side_effect=ssl.SSLCertVerificationError()):
+    with patch(patch_target, side_effect=error):
         async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
         await hass.async_block_till_done(wait_background_tasks=True)
 
     assert entry.state is ConfigEntryState.LOADED
     assert coordinator.last_update_success is False
     assert isinstance(coordinator.last_exception, UpdateFailed)
+    assert coordinator.last_exception.translation_key == translation_key
 
 
 @pytest.mark.parametrize(

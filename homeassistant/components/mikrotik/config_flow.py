@@ -33,7 +33,13 @@ from .const import (
     DOMAIN,
 )
 from .coordinator import MikrotikConfigEntry, get_api
-from .errors import CannotConnect, InvalidCA, InvalidCertificate, LoginError
+from .errors import (
+    CannotConnect,
+    InvalidCA,
+    InvalidCertificate,
+    LoginError,
+    SSLCARequiresSSL,
+)
 
 DATA_SCHEMA = probatio.Schema(
     {
@@ -84,8 +90,24 @@ class MikrotikFlowHandler(ConfigFlow, domain=DOMAIN):
         )
         try:
             await self.hass.async_add_executor_job(_load_ca_bundle, resolved)
-        except OSError:
+        except OSError, ValueError:
             return {CONF_SSL_CA: "invalid_ca"}
+        return {}
+
+    async def _async_connect(self, user_input: dict[str, Any]) -> dict[str, str]:
+        """Return config flow errors for a connection attempt."""
+        try:
+            await self.hass.async_add_executor_job(
+                get_api, user_input, self.hass.config.config_dir
+            )
+        except InvalidCA:
+            return {CONF_SSL_CA: "invalid_ca"}
+        except InvalidCertificate:
+            return {"base": "invalid_certificate"}
+        except CannotConnect:
+            return {"base": "cannot_connect"}
+        except LoginError:
+            return {CONF_USERNAME: "invalid_auth", CONF_PASSWORD: "invalid_auth"}
         return {}
 
     @override
@@ -100,19 +122,7 @@ class MikrotikFlowHandler(ConfigFlow, domain=DOMAIN):
             errors.update(await self._async_validate_ca(user_input))
 
             if not errors:
-                try:
-                    await self.hass.async_add_executor_job(
-                        get_api, user_input, self.hass.config.config_dir
-                    )
-                except InvalidCA:
-                    errors[CONF_SSL_CA] = "invalid_ca"
-                except InvalidCertificate:
-                    errors["base"] = "invalid_certificate"
-                except CannotConnect:
-                    errors["base"] = "cannot_connect"
-                except LoginError:
-                    errors[CONF_USERNAME] = "invalid_auth"
-                    errors[CONF_PASSWORD] = "invalid_auth"
+                errors.update(await self._async_connect(user_input))
 
             if not errors:
                 return self.async_create_entry(
@@ -136,19 +146,7 @@ class MikrotikFlowHandler(ConfigFlow, domain=DOMAIN):
             errors.update(await self._async_validate_ca(user_input))
 
             if not errors:
-                try:
-                    await self.hass.async_add_executor_job(
-                        get_api, user_input, self.hass.config.config_dir
-                    )
-                except InvalidCA:
-                    errors[CONF_SSL_CA] = "invalid_ca"
-                except InvalidCertificate:
-                    errors["base"] = "invalid_certificate"
-                except CannotConnect:
-                    errors["base"] = "cannot_connect"
-                except LoginError:
-                    errors[CONF_USERNAME] = "invalid_auth"
-                    errors[CONF_PASSWORD] = "invalid_auth"
+                errors.update(await self._async_connect(user_input))
 
             if not errors:
                 data = {**reconfigure_entry.data, **user_input}
@@ -185,6 +183,8 @@ class MikrotikFlowHandler(ConfigFlow, domain=DOMAIN):
                 await self.hass.async_add_executor_job(
                     get_api, user_input, self.hass.config.config_dir
                 )
+            except SSLCARequiresSSL:
+                errors["base"] = "ssl_ca_requires_ssl"
             except InvalidCA:
                 errors["base"] = "invalid_ca"
             except InvalidCertificate:

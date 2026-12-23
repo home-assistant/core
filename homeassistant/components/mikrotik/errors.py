@@ -17,3 +17,7 @@ class InvalidCertificate(HomeAssistantError):
 
 class InvalidCA(HomeAssistantError):
     """The configured CA bundle could not be loaded."""
+
+
+class SSLCARequiresSSL(HomeAssistantError):
+    """A CA bundle was configured without enabling SSL."""

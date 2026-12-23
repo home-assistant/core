@@ -16,7 +16,7 @@ from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME, CONF_VE
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
-from homeassistant.util.ssl import client_context, create_client_context
+from homeassistant.util.ssl import create_client_context
 
 from .const import (
     ARP,
@@ -50,7 +50,13 @@ from .const import (
     WIRELESS,
 )
 from .device import Device
-from .errors import CannotConnect, InvalidCA, InvalidCertificate, LoginError
+from .errors import (
+    CannotConnect,
+    InvalidCA,
+    InvalidCertificate,
+    LoginError,
+    SSLCARequiresSSL,
+)
 from .utils import calculate_uptime, mikrotik_config_entry_errors, percentage
 
 type MikrotikConfigEntry = ConfigEntry[MikrotikDataUpdateCoordinator]
@@ -477,15 +483,23 @@ def get_api(entry: dict[str, Any], config_dir: str | None = None) -> librouteros
 
     kwargs = {"port": entry["port"], "encoding": "utf8"}
 
+    if entry.get(CONF_SSL_CA) and not entry[CONF_VERIFY_SSL]:
+        raise SSLCARequiresSSL
+
     if entry[CONF_VERIFY_SSL]:
-        ssl_context = client_context()
-        if ca_file := entry.get(CONF_SSL_CA):
+        ca_file = entry.get(CONF_SSL_CA)
+        if ca_file and not Path(ca_file).is_absolute():
+            if config_dir is None:
+                raise InvalidCA
+            ca_file = str(Path(config_dir, ca_file))
+        try:
             ssl_context = create_client_context()
-            if config_dir is not None and not Path(ca_file).is_absolute():
-                ca_file = str(Path(config_dir, ca_file))
+        except (OSError, ValueError) as err:
+            raise InvalidCA from err
+        if ca_file:
             try:
                 ssl_context.load_verify_locations(cafile=ca_file)
-            except OSError as err:
+            except (OSError, ValueError) as err:
                 raise InvalidCA from err
         kwargs["ssl_wrapper"] = partial(
             ssl_context.wrap_socket, server_hostname=entry[CONF_HOST]

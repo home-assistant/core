@@ -147,6 +147,9 @@
     },
     "mikrotik_api_error": {
       "message": "Mikrotik API error: {error}"
+    },
+    "ssl_ca_requires_ssl": {
+      "message": "[%key:component::mikrotik::config::error::ssl_ca_requires_ssl%]"
     }
   },
   "options": {

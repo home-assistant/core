@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterator
 import contextlib
 from dataclasses import dataclass
 from datetime import timedelta
+import ipaddress
 from pathlib import Path
 import socket
 import ssl
@@ -65,10 +66,14 @@ def create_certificate_authority(tmp_path: Path, prefix: str) -> CertificateAuth
     return CertificateAuthority(trust_store, key, certificate)
 
 
-def issue_certificate(
-    tmp_path: Path, prefix: str, ca: CertificateAuthority, hostname: str
+def _issue_certificate(
+    tmp_path: Path,
+    prefix: str,
+    ca: CertificateAuthority,
+    hostname: str,
+    san: x509.GeneralName,
 ) -> Path:
-    """Issue a certificate for hostname and return a file with its key."""
+    """Issue a certificate with the requested subject alternative name."""
     key = ec.generate_private_key(ec.SECP256R1())
     now = dt_util.utcnow()
     certificate = (
@@ -79,9 +84,7 @@ def issue_certificate(
         .serial_number(x509.random_serial_number())
         .not_valid_before(now - timedelta(minutes=5))
         .not_valid_after(now + timedelta(days=1))
-        .add_extension(
-            x509.SubjectAlternativeName([x509.DNSName(hostname)]), critical=False
-        )
+        .add_extension(x509.SubjectAlternativeName([san]), critical=False)
         .add_extension(
             x509.AuthorityKeyIdentifier.from_issuer_public_key(ca.key.public_key()),
             critical=False,
@@ -116,6 +119,22 @@ def issue_certificate(
         + certificate.public_bytes(serialization.Encoding.PEM)
     )
     return certificate_file
+
+
+def issue_certificate(
+    tmp_path: Path, prefix: str, ca: CertificateAuthority, hostname: str
+) -> Path:
+    """Issue a certificate with a DNS subject alternative name."""
+    return _issue_certificate(tmp_path, prefix, ca, hostname, x509.DNSName(hostname))
+
+
+def issue_ip_certificate(
+    tmp_path: Path, prefix: str, ca: CertificateAuthority, address: str
+) -> Path:
+    """Issue a certificate with an IP subject alternative name."""
+    return _issue_certificate(
+        tmp_path, prefix, ca, address, x509.IPAddress(ipaddress.ip_address(address))
+    )
 
 
 type Address = tuple[str, int]

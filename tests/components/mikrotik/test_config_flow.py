@@ -1,11 +1,13 @@
 """Test Mikrotik setup process."""
 
+from collections.abc import Callable
 from pathlib import Path
 import ssl
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from librouteros.exceptions import ConnectionClosed, TrapError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
 from homeassistant.components.mikrotik.const import (
@@ -27,10 +29,17 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
-from .certs import create_certificate_authority, exchange, issue_certificate, serve_tls
+from .certs import (
+    CertificateAuthority,
+    create_certificate_authority,
+    exchange,
+    issue_certificate,
+    serve_tls,
+)
 from .conftest import MockConfigEntryFactory
 
 TEST_HOST = "router.example.com"
+OTHER_TEST_HOST = "other-router.example.com"
 
 DEMO_USER_INPUT = {
     CONF_HOST: "0.0.0.0",
@@ -165,6 +174,94 @@ async def test_config_flow_trusts_ca_after_failure(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
+@pytest.mark.usefixtures("mock_setup_entry", "socket_enabled")
+@pytest.mark.parametrize(
+    ("host", "certificate_ca"),
+    [
+        pytest.param(TEST_HOST, "environment", id="environment_ca"),
+        pytest.param(OTHER_TEST_HOST, "entry", id="entry_ca"),
+    ],
+)
+async def test_config_flow_combines_environment_and_entry_ca(
+    hass: HomeAssistant,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    host: str,
+    certificate_ca: str,
+) -> None:
+    """Test environment and entry CA bundles both work through MikroTik."""
+    environment_ca = create_certificate_authority(tmp_path, "environment")
+    entry_ca = create_certificate_authority(tmp_path, "entry")
+    certificate_authorities = {
+        "environment": environment_ca,
+        "entry": entry_ca,
+    }
+    certificate_file = issue_certificate(
+        tmp_path, certificate_ca, certificate_authorities[certificate_ca], host
+    )
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(environment_ca.trust_store))
+
+    def connect(host: str, username: str, password: str, **kwargs: object) -> MagicMock:
+        assert exchange(kwargs["ssl_wrapper"], address) == b"ok"
+        return MagicMock()
+
+    with (
+        serve_tls(certificate_file) as address,
+        patch("librouteros.connect", side_effect=connect),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={
+                **DEMO_USER_INPUT,
+                CONF_HOST: host,
+                CONF_PORT: address[1],
+                CONF_VERIFY_SSL: True,
+                CONF_SSL_CA: str(entry_ca.trust_store),
+            },
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.usefixtures("mock_setup_entry", "socket_enabled")
+async def test_config_flow_uses_environment_ca_without_entry_ca(
+    hass: HomeAssistant,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test REQUESTS_CA_BUNDLE works when no entry CA is configured."""
+    ca = create_certificate_authority(tmp_path, "environment")
+    certificate_file = issue_certificate(tmp_path, "router", ca, TEST_HOST)
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(ca.trust_store))
+
+    def connect(host: str, username: str, password: str, **kwargs: object) -> MagicMock:
+        assert exchange(kwargs["ssl_wrapper"], address) == b"ok"
+        return MagicMock()
+
+    with (
+        serve_tls(certificate_file) as address,
+        patch("librouteros.connect", side_effect=connect),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={
+                **DEMO_USER_INPUT,
+                CONF_HOST: TEST_HOST,
+                CONF_PORT: address[1],
+                CONF_VERIFY_SSL: True,
+            },
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert CONF_SSL_CA not in result["data"]
+
+
 @pytest.mark.parametrize("mock_api_error", [AUTH_ERROR], indirect=True)
 @pytest.mark.usefixtures("mock_api_error")
 async def test_host_already_configured(
@@ -243,7 +340,6 @@ async def test_connection_with_ca_certificate(
     assert result["data"][CONF_SSL_CA] == str(ca.trust_store)
 
 
-@pytest.mark.usefixtures("mock_setup_entry")
 @pytest.mark.usefixtures("mock_setup_entry")
 async def test_connection_with_relative_ca_certificate(
     hass: HomeAssistant, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -337,8 +433,12 @@ async def test_ca_certificate_requires_ssl(hass: HomeAssistant, tmp_path: Path) 
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
+@pytest.mark.usefixtures("mock_setup_entry")
+@pytest.mark.parametrize(
+    "ca_name", ["missing.pem", "bad\0path"], ids=["missing", "nul"]
+)
 async def test_connection_with_invalid_ca_certificate(
-    hass: HomeAssistant, tmp_path: Path
+    hass: HomeAssistant, tmp_path: Path, ca_name: str
 ) -> None:
     """Test an unreadable CA certificate is reported and can be corrected."""
     result = await hass.config_entries.flow.async_init(
@@ -349,7 +449,7 @@ async def test_connection_with_invalid_ca_certificate(
         user_input={
             **DEMO_USER_INPUT,
             CONF_VERIFY_SSL: True,
-            CONF_SSL_CA: str(tmp_path / "missing.pem"),
+            CONF_SSL_CA: str(tmp_path / ca_name),
         },
     )
 
@@ -466,19 +566,58 @@ async def test_reauth_failed(
     assert result3["reason"] == "reauth_successful"
 
 
-async def test_reauth_with_missing_ca_certificate(
+def _restore_ca_file(
+    _hass: HomeAssistant,
+    _entry: MockConfigEntry,
+    ca: CertificateAuthority,
+    ca_path: Path,
+) -> None:
+    """Restore a missing CA file."""
+    ca_path.write_bytes(ca.trust_store.read_bytes())
+
+
+def _enable_ssl(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    _ca: CertificateAuthority,
+    _ca_path: Path,
+) -> None:
+    """Enable SSL while retaining the CA bundle."""
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_VERIFY_SSL: True}
+    )
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+@pytest.mark.parametrize(
+    ("verify_ssl", "ca_path_kind", "expected_error", "recovery"),
+    [
+        pytest.param(True, "missing", "invalid_ca", _restore_ca_file, id="missing_ca"),
+        pytest.param(
+            False, "present", "ssl_ca_requires_ssl", _enable_ssl, id="ssl_disabled"
+        ),
+    ],
+)
+async def test_reauth_with_invalid_ca_configuration(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntryFactory,
     tmp_path: Path,
+    verify_ssl: bool,
+    ca_path_kind: str,
+    expected_error: str,
+    recovery: Callable[
+        [HomeAssistant, MockConfigEntry, CertificateAuthority, Path], None
+    ],
 ) -> None:
-    """Test reauth reports a missing CA file and recovers when it is restored."""
+    """Test reauth reports the CA configuration error and recovers."""
     ca = create_certificate_authority(tmp_path, "ca")
-    missing = tmp_path / "missing.pem"
+    ca_paths = {"missing": tmp_path / "missing.pem", "present": ca.trust_store}
+    ca_path = ca_paths[ca_path_kind]
     entry = mock_config_entry(
         data={
             **DEMO_USER_INPUT,
-            CONF_VERIFY_SSL: True,
-            CONF_SSL_CA: str(missing),
+            CONF_VERIFY_SSL: verify_ssl,
+            CONF_SSL_CA: str(ca_path),
         }
     )
     entry.add_to_hass(hass)
@@ -489,9 +628,9 @@ async def test_reauth_with_missing_ca_certificate(
     )
 
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "invalid_ca"}
+    assert result["errors"] == {"base": expected_error}
 
-    missing.write_bytes(ca.trust_store.read_bytes())
+    recovery(hass, entry, ca, ca_path)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_PASSWORD: "test-password"}
     )

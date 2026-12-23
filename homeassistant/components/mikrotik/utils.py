@@ -8,6 +8,7 @@ from librouteros.exceptions import ConnectionClosed, LibRouterosError
 
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
+    ConfigEntryError,
     ConfigEntryNotReady,
     HomeAssistantError,
 )
@@ -16,7 +17,13 @@ from homeassistant.util import slugify
 from homeassistant.util.dt import utcnow
 
 from .const import DOMAIN, LOGGER
-from .errors import CannotConnect, InvalidCA, InvalidCertificate, LoginError
+from .errors import (
+    CannotConnect,
+    InvalidCA,
+    InvalidCertificate,
+    LoginError,
+    SSLCARequiresSSL,
+)
 
 
 def interface_identifier(scope: str, name: str) -> str:
@@ -86,6 +93,16 @@ def mikrotik_config_entry_errors(
     """
     try:
         yield
+    except SSLCARequiresSSL as err:
+        if during_setup:
+            raise ConfigEntryError(
+                translation_domain=DOMAIN,
+                translation_key="ssl_ca_requires_ssl",
+            ) from err
+        raise UpdateFailed(
+            translation_domain=DOMAIN,
+            translation_key="ssl_ca_requires_ssl",
+        ) from err
     except InvalidCA as err:
         if during_setup:
             raise ConfigEntryNotReady(
