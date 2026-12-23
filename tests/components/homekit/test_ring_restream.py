@@ -2,32 +2,22 @@
 
 import asyncio
 from unittest.mock import Mock, patch
-from urllib.parse import urlsplit, urlunsplit
 
-from aiohttp import encode_basic_auth
-from awesomeversion import AwesomeVersion
 import pytest
 from ring_doorbell.webrtcstream import RingWebRtcMessage
 
-from homeassistant.components import go2rtc
 from homeassistant.components.homekit.accessories import HomeDriver
 from homeassistant.components.homekit.type_cameras import Camera
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
-from .test_type_cameras import (
-    _async_setup_endpoints,
-    _async_start_streaming,
-    _get_working_mock_ffmpeg,
-    mock_audio_proxy,  # noqa: F401
-    setup_homeassistant,  # noqa: F401
+from .camera_helpers import (
+    async_setup_endpoints,
+    async_start_streaming,
+    get_working_mock_ffmpeg,
 )
 
-from tests.components.go2rtc.test_native_restream import (
-    OFFER,
-    RestreamHarness,
-    restream,  # noqa: F401
-)
+from tests.components.go2rtc.common import OFFER, RestreamHarness, signaling_connection
 from tests.components.ring.common import setup_platform
 from tests.components.ring.conftest import (
     mock_ring_auth,  # noqa: F401
@@ -38,11 +28,17 @@ from tests.components.ring.conftest import (
 from tests.components.ring.device_mocks import FRONT_DOOR_DEVICE_ID
 
 
-@pytest.mark.usefixtures("mock_ring_client", "socket_enabled")
+@pytest.mark.usefixtures(
+    "mock_ring_client",
+    "socket_enabled",
+    "setup_homeassistant",
+    "mock_audio_proxy",
+    "mock_managed_go2rtc",
+)
 async def test_homekit_ring_signaling(
     hass: HomeAssistant,
     run_driver: HomeDriver,
-    restream: RestreamHarness,  # noqa: F811
+    restream: RestreamHarness,
     mock_ring_devices: Mock,  # noqa: F811
 ) -> None:
     """Start HomeKit live view and relay signaling to the actual Ring entity."""
@@ -50,13 +46,9 @@ async def test_homekit_ring_signaling(
     device = mock_ring_devices.get_device(FRONT_DOOR_DEVICE_ID)
     entity_id = "camera.front_door_live_view"
     assert hass.states.get(entity_id) is not None
-    hass.data[go2rtc._DATA_GO2RTC] = go2rtc.Go2RtcConfig(
-        restream.api_url, restream.client
-    )
-    hass.config.components.add("go2rtc")
     accessory = Camera(hass, run_driver, "Ring", entity_id, 2, {})
     accessory.run()
-    ffmpeg_mock = _get_working_mock_ffmpeg()
+    ffmpeg_mock = get_working_mock_ffmpeg()
     offer_received = asyncio.Event()
     ffmpeg_opened = asyncio.Event()
     candidate_received = asyncio.Event()
@@ -77,11 +69,6 @@ async def test_homekit_ring_signaling(
 
     try:
         with (
-            patch("homeassistant.components.go2rtc.HA_MANAGED_URL", restream.api_url),
-            patch(
-                "homeassistant.components.go2rtc.Go2RtcRestClient.validate_server_version",
-                return_value=AwesomeVersion("1.11.0"),
-            ),
             patch(
                 "homeassistant.components.homekit.type_cameras.HAFFmpeg",
                 return_value=ffmpeg_mock,
@@ -91,28 +78,14 @@ async def test_homekit_ring_signaling(
                 return_value=True,
             ),
         ):
-            await _async_setup_endpoints(hass, accessory)
-            await _async_start_streaming(hass, accessory)
+            await async_setup_endpoints(hass, accessory)
+            await async_start_streaming(hass, accessory)
             await asyncio.wait_for(ffmpeg_opened.wait(), timeout=5)
             name, producer = next(iter(restream.registered.items()))
             assert ffmpeg_mock.open.call_args.kwargs["input_source"] == (
                 f"-rtsp_transport tcp -i rtsp://127.0.0.1:18554/{name}"
             )
-            parsed = urlsplit(producer.removeprefix("webrtc:"))
-            assert parsed.username is not None
-            assert parsed.password is not None
-            uri = urlunsplit(
-                (
-                    parsed.scheme,
-                    f"{parsed.hostname}:{parsed.port}",
-                    parsed.path,
-                    "",
-                    "",
-                )
-            )
-            headers = {
-                "Authorization": encode_basic_auth(parsed.username, parsed.password)
-            }
+            uri, headers = signaling_connection(producer)
             async with restream.client.ws_connect(uri, headers=headers) as ws:
                 await ws.send_json({"type": "webrtc/offer", "value": OFFER})
                 # The actual Ring camera entity forwards the offer to ring-doorbell.
@@ -148,5 +121,3 @@ async def test_homekit_ring_signaling(
     finally:
         await accessory.stop()
         await hass.async_block_till_done()
-        hass.config.components.remove("go2rtc")
-        hass.data.pop(go2rtc._DATA_GO2RTC)

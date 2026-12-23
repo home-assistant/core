@@ -296,10 +296,14 @@ class NativeWebRTCRestream:
     async def _handle_ws(self, request: web.Request) -> web.WebSocketResponse:
         """Translate go2rtc signaling into the native camera API."""
         # Reject cross-origin browser connections, even from localhost.
-        if request.headers.get("Origin") or not compare_digest(
+        if request.headers.get("Origin"):
+            raise web.HTTPForbidden
+        if not compare_digest(
             request.headers.get("Authorization", "").encode(), self._auth.encode()
         ):
-            raise web.HTTPUnauthorized
+            raise web.HTTPUnauthorized(
+                headers={"WWW-Authenticate": 'Basic realm="go2rtc restream"'}
+            )
         if self._closed or self._ws is not None:
             raise web.HTTPConflict
         ws = self._ws = web.WebSocketResponse(timeout=2, max_msg_size=1024 * 1024)

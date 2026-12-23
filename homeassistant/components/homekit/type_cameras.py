@@ -549,11 +549,14 @@ class Camera(HomeDoorbellAccessory, PyhapCamera):  # type: ignore[misc]
         async with session_info.setdefault("stream_lock", asyncio.Lock()):
             if not self._async_stream_can_start(session_info):
                 return False
-            if "stream" in session_info:
-                return True
             started = False
             try:
-                started = await self._async_start_stream(session_info, stream_config)
+                if "stream" in session_info:
+                    started = await self._async_ffmpeg_watch(session_info["id"])
+                else:
+                    started = await self._async_start_stream(
+                        session_info, stream_config
+                    )
                 return started
             finally:
                 if not started:

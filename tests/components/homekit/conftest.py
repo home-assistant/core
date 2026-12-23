@@ -19,6 +19,18 @@ from homeassistant.components.homekit.const import (
 from homeassistant.components.homekit.iidmanager import AccessoryIIDStorage
 from homeassistant.components.homekit.type_cameras import Camera
 from homeassistant.core import Event, HomeAssistant
+from homeassistant.setup import async_setup_component
+
+from .camera_helpers import MOCK_AUDIO_PROXY_PORT
+
+from tests.components.go2rtc.conftest import (
+    go2rtc_binary_fixture,  # noqa: F401
+    is_docker_env_fixture,  # noqa: F401
+    mock_get_binary,  # noqa: F401
+    mock_is_docker_env,  # noqa: F401
+    mock_managed_go2rtc,  # noqa: F401
+    restream,  # noqa: F401
+)
 
 
 @pytest.fixture
@@ -150,3 +162,24 @@ def recording_transport() -> Generator[tuple[AsyncMock, AsyncMock]]:
         patch.object(Camera, "stop_recording_transport") as stop,
     ):
         yield start, stop
+
+
+@pytest.fixture
+async def setup_homeassistant(hass: HomeAssistant) -> None:
+    """Set up the homeassistant integration."""
+    await async_setup_component(hass, "homeassistant", {})
+
+
+@pytest.fixture
+def mock_audio_proxy() -> Generator[MagicMock]:
+    """Mock AudioProxy to avoid spawning real subprocesses."""
+    mock_proxy = MagicMock()
+    mock_proxy.local_port = MOCK_AUDIO_PROXY_PORT
+    mock_proxy.async_start = AsyncMock()
+    mock_proxy.async_stop = AsyncMock()
+
+    with patch(
+        "homeassistant.components.homekit.type_cameras.AudioProxy",
+        return_value=mock_proxy,
+    ):
+        yield mock_proxy

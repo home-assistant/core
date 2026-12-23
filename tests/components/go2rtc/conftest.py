@@ -1,10 +1,13 @@
 """Go2rtc test configuration."""
 
-from collections.abc import Generator
+from collections.abc import AsyncGenerator, Generator
 from pathlib import Path
+import socket
 from typing import Any
 from unittest.mock import AsyncMock, Mock, create_autospec, patch
 
+from aiohttp import ClientSession, TCPConnector, web
+from aiohttp.abc import AbstractResolver
 from awesomeversion import AwesomeVersion
 from go2rtc_client.exceptions import Go2RtcClientError
 from go2rtc_client.rest import (
@@ -23,16 +26,19 @@ from pytest_homeassistant.common import (
     mock_platform,
     setup_test_component_platform,
 )
+from yarl import URL
 
 from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
 from homeassistant.components.go2rtc.const import DOMAIN, RECOMMENDED_VERSION
+from homeassistant.components.go2rtc.native_restream import Signal
 from homeassistant.components.go2rtc.server import Server
-from homeassistant.config_entries import ConfigEntry, ConfigFlow
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigFlow
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
 from . import MockCamera
+from .common import RestreamHarness
 
 GO2RTC_PATH = "homeassistant.components.go2rtc"
 
@@ -304,3 +310,71 @@ def server_dir(tmp_path: Path) -> Generator[Path]:
         return_value=str(server_dir),
     ):
         yield server_dir
+
+
+@pytest.fixture
+async def restream() -> AsyncGenerator[RestreamHarness]:
+    """Set up a mock go2rtc HTTP API and native camera callbacks."""
+    async with ClientSession() as client:
+        harness = RestreamHarness(client)
+
+        async def answer(_sdp: str, _session_id: str, emit: Signal) -> None:
+            """Emit a candidate before the answer to exercise ordering."""
+            emit("candidate", "candidate:remote")
+            emit("answer", "fake-answer")
+
+        harness.offer.side_effect = answer
+        app = web.Application()
+        app.router.add_get("/api", harness.application_info)
+        app.router.add_get("/api/schemes", harness.schemes)
+        app.router.add_get("/api/preload", harness.preloads)
+        app.router.add_put("/api/streams", harness.put)
+        app.router.add_delete("/api/streams", harness.delete)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        harness.api_url = f"http://127.0.0.1:{runner.addresses[0][1]}"
+        try:
+            yield harness
+        finally:
+            for lease in harness.leases:
+                await lease.close()
+            await runner.cleanup()
+
+
+@pytest.fixture
+async def mock_managed_go2rtc(
+    hass: HomeAssistant,
+    restream: RestreamHarness,
+    mock_is_docker_env: Mock,
+    mock_get_binary: Mock,
+) -> AsyncGenerator[None]:
+    """Set up managed go2rtc with its external process and transport mocked."""
+    resolver = create_autospec(AbstractResolver, instance=True)
+    port = URL(restream.api_url).port
+    assert port is not None
+    resolver.resolve.return_value = [
+        {
+            "hostname": "localhost",
+            "host": "127.0.0.1",
+            "port": port,
+            "family": socket.AF_INET,
+            "proto": socket.IPPROTO_TCP,
+            "flags": socket.AI_NUMERICHOST,
+        }
+    ]
+    # Substitute a TCP transport for the external process's Unix socket.
+    with (
+        patch(f"{GO2RTC_PATH}.Server", autospec=True),
+        patch(
+            f"{GO2RTC_PATH}.UnixConnector",
+            return_value=TCPConnector(resolver=resolver),
+        ),
+    ):
+        assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+        await hass.async_block_till_done()
+        (entry,) = hass.config_entries.async_entries(DOMAIN)
+        assert entry.state is ConfigEntryState.LOADED
+        yield
+        await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
