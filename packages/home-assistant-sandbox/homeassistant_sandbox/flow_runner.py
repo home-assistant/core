@@ -14,8 +14,10 @@ from homeassistant.config_entries import (
     ConfigFlowContext,
     ConfigFlowResult,
 )
-from homeassistant.core import CoreState, HomeAssistant, callback
+from homeassistant.core import CoreState, Event, HomeAssistant, callback
 from homeassistant.data_entry_flow import (
+    EVENT_DATA_ENTRY_FLOW_PROGRESS_UPDATE,
+    EVENT_DATA_ENTRY_FLOW_PROGRESSED,
     BaseServiceInfo,
     FlowManager,
     FlowResultType,
@@ -50,6 +52,7 @@ from .messages import (
     MSG_FLOW_ABORT,
     MSG_FLOW_INIT,
     MSG_FLOW_STEP,
+    MSG_FLOW_UPDATE,
     MSG_START_FLOW,
     decode_json,
     decode_json_dict,
@@ -70,6 +73,7 @@ _SCALAR_STRING_FIELDS = (
     "translation_domain",
     "title",
     "description",
+    "progress_action",
 )
 
 # Dynamic dict fields → JSON-bytes fields of the same name on the proto.
@@ -79,6 +83,9 @@ _DYNAMIC_DICT_FIELDS = (
     "errors",
     "description_placeholders",
 )
+
+
+_FINAL_RESULTS = (FlowResultType.CREATE_ENTRY, FlowResultType.ABORT)
 
 
 class _SandboxFlowManager(ConfigEntriesFlowManager):
@@ -202,6 +209,9 @@ class FlowRunner:
         """Initialise with a configured HomeAssistant instance."""
         self.hass = hass
         self.entry_sync: EntrySync | None = None
+        self._channel: Channel | None = None
+        self._main_flow_ids: dict[str, str] = {}
+        self._revision = 0
 
     @classmethod
     async def create(cls, *, config_dir: str) -> FlowRunner:
@@ -239,6 +249,13 @@ class FlowRunner:
         config_entries.channel = channel
         config_entries.entry_sync = self.entry_sync
         self._flow_manager.channel = channel
+        self._channel = channel
+        self.hass.bus.async_listen(
+            EVENT_DATA_ENTRY_FLOW_PROGRESSED, self._on_flow_progressed
+        )
+        self.hass.bus.async_listen(
+            EVENT_DATA_ENTRY_FLOW_PROGRESS_UPDATE, self._on_progress_update
+        )
         channel.register(MSG_FLOW_INIT, self._handle_flow_init)
         channel.register(MSG_FLOW_STEP, self._handle_flow_step)
         channel.register(MSG_FLOW_ABORT, self._handle_flow_abort)
@@ -271,6 +288,45 @@ class FlowRunner:
         if self.hass.state is not CoreState.stopped:
             await self.hass.async_stop(force=True)
 
+    @callback
+    def _on_flow_progressed(self, event: Event) -> None:
+        """Tell main which step a flow moved to by itself."""
+        flow_id = event.data["flow_id"]
+        try:
+            manager = self._manager_for_flow(flow_id)
+        except UnknownFlow:
+            return
+        step = manager._progress[flow_id].cur_step  # noqa: SLF001
+        if step is not None:
+            self._send_update(flow_id, result=self._marshal(step, manager))
+
+    @callback
+    def _on_progress_update(self, event: Event) -> None:
+        """Tell main how far a progress step is."""
+        self._send_update(event.data["flow_id"], progress=event.data["progress"])
+
+    @callback
+    def _send_update(self, flow_id: str, **fields: Any) -> None:
+        if (main_flow_id := self._main_flow_ids.get(flow_id)) is None:
+            return
+        self.hass.async_create_task(
+            self._async_push_update(pb.FlowUpdate(main_flow_id=main_flow_id, **fields))
+        )
+
+    async def _async_push_update(self, update: pb.FlowUpdate) -> None:
+        assert self._channel is not None
+        with contextlib.suppress(ChannelClosedError):
+            await self._channel.push(MSG_FLOW_UPDATE, update)
+
+    def _marshal(
+        self, result: Mapping[str, Any], manager: FlowManager[Any, Any, Any]
+    ) -> pb.FlowResult:
+        """Marshal a result before anything else can change the flow."""
+        msg = _marshal_result(result, manager)
+        self._revision += 1
+        msg.revision = self._revision
+        return msg
+
     async def _handle_flow_init(self, msg: pb.FlowInit) -> pb.FlowResult:
         context = decode_json_dict(msg.context)
         data = decode_json(msg.data) if msg.HasField("data") else None
@@ -296,9 +352,12 @@ class FlowRunner:
             result = await manager.async_init_from_main(
                 msg.handler, context=context, data=data
             )
+        reply = self._marshal(result, manager)
+        if result["type"] not in _FINAL_RESULTS:
+            self._main_flow_ids[result["flow_id"]] = msg.main_flow_id
         if self.entry_sync is not None:
             await self.entry_sync.flush()
-        return _marshal_result(result, manager)
+        return reply
 
     def _ensure_flow_entry(self, entry_msg: pb.EntrySetup) -> None:
         """Seed the private config_entries with the flow's target entry."""
@@ -318,11 +377,15 @@ class FlowRunner:
         )
         manager = self._manager_for_flow(msg.flow_id)
         result = await manager.async_configure(msg.flow_id, user_input)
+        reply = self._marshal(result, manager)
+        if result["type"] in _FINAL_RESULTS:
+            self._main_flow_ids.pop(msg.flow_id, None)
         if self.entry_sync is not None:
             await self.entry_sync.flush()
-        return _marshal_result(result, manager)
+        return reply
 
     async def _handle_flow_abort(self, msg: pb.FlowAbort) -> pb.FlowAbortResult:
+        self._main_flow_ids.pop(msg.flow_id, None)
         with contextlib.suppress(UnknownFlow):
             # Idempotent — main may have already given up on the flow.
             self._manager_for_flow(msg.flow_id).async_abort(msg.flow_id)

@@ -51,6 +51,7 @@ from .messages import (
     MSG_ENTITY_QUERY,
     MSG_ENTRY_RELOAD,
     MSG_FIRE_EVENT,
+    MSG_FLOW_UPDATE,
     MSG_REGISTER_ENTITY,
     MSG_REGISTER_SERVICE,
     MSG_START_FLOW,
@@ -65,6 +66,7 @@ from .messages import (
     decode_json_dict,
     encode_json,
 )
+from .proxy_flow import SandboxProxyFlow
 from .schema_bridge import reconstruct_schema
 from .service_forwarder import (
     build_service_forwarder,
@@ -163,6 +165,7 @@ class SandboxBridge:
         channel.register(MSG_REGISTER_SERVICE, self._handle_register_service)
         channel.register(MSG_UNREGISTER_SERVICE, self._handle_unregister_service)
         channel.register_push_inline(MSG_FIRE_EVENT, self._handle_fire_event)
+        channel.register_push_inline(MSG_FLOW_UPDATE, self._handle_flow_update)
         channel.register(MSG_ENTRY_RELOAD, self._handle_entry_reload)
         channel.register(MSG_START_FLOW, self._handle_start_flow)
         channel.register(MSG_STORE_LOAD, self._handle_store_load)
@@ -543,6 +546,28 @@ class SandboxBridge:
         )
         return pb.StartFlowResult()
 
+    @callback
+    def _proxy_flows(self) -> list[SandboxProxyFlow]:
+        """Return the open flows that run in this group."""
+        config_entries = self.hass.config_entries
+        return [
+            flow
+            for manager in (
+                config_entries.flow,
+                config_entries.subentries,
+                config_entries.options,
+            )
+            for flow in manager._progress.values()  # noqa: SLF001
+            if isinstance(flow, SandboxProxyFlow) and flow.sandbox_group == self.group
+        ]
+
+    @callback
+    def _handle_flow_update(self, msg: pb.FlowUpdate) -> None:
+        """Show how a flow moved on by itself."""
+        for flow in self._proxy_flows():
+            if flow.flow_id == msg.main_flow_id:
+                flow.async_remote_update(msg)
+
     async def _async_start_reauth(
         self,
         entry: ConfigEntry,
@@ -680,9 +705,11 @@ class SandboxBridge:
 
     @callback
     def async_mark_all_unavailable(self) -> None:
-        """Flip every proxy this bridge owns to unavailable."""
+        """Flip every proxy this bridge owns to unavailable and end its flows."""
         for proxy in self._entities.values():
             proxy.sandbox_set_available(False)
+        for flow in self._proxy_flows():
+            flow.async_worker_lost()
 
     async def async_unload_entry(self, entry: ConfigEntry) -> None:
         """Drop every platform and proxy this bridge added for ``entry``."""

@@ -4,17 +4,22 @@ import asyncio
 from collections.abc import Callable
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_capture_events
 
 from homeassistant.config_entries import (
     SOURCE_INTEGRATION_DISCOVERY,
     SOURCE_REAUTH,
+    SOURCE_USER,
     ConfigEntryState,
     ConfigFlowResult,
 )
 from homeassistant.const import CONF_TOKEN
-from homeassistant.core import HomeAssistant, ServiceResponse
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.core import Event, HomeAssistant, ServiceResponse
+from homeassistant.data_entry_flow import (
+    EVENT_DATA_ENTRY_FLOW_PROGRESS_UPDATE,
+    EVENT_DATA_ENTRY_FLOW_PROGRESSED,
+    FlowResultType,
+)
 from homeassistant.helpers import issue_registry as ir
 
 from .conftest import WORKER_DOMAIN, StartWorker
@@ -318,3 +323,164 @@ async def test_options_flow_rejects_reload_with_listener(
     result = await _finish_options_flow(hass, entry, 30)
     assert result["type"] is FlowResultType.ABORT
     assert entry.options == {"interval": 5}
+
+
+PROGRESS_FILES = {
+    "__init__.py": "",
+    "config_flow.py": """
+        import asyncio
+        import os
+
+        import probatio
+
+        from homeassistant.config_entries import ConfigFlow
+
+        class Flow(ConfigFlow, domain="worker_test"):
+            task = None
+            stage = "pairing"
+
+            async def async_step_user(self, user_input=None):
+                if user_input is None:
+                    return self.async_show_form(
+                        step_id="user",
+                        data_schema=probatio.Schema({probatio.Required("mode"): str}),
+                    )
+                self.mode = user_input["mode"]
+                return await self.async_step_work()
+
+            async def async_step_work(self, user_input=None):
+                if self.task is None:
+                    self.task = self.hass.async_create_task(getattr(self, self.mode)())
+                if self.task.done() and self.stage == "pairing":
+                    self.stage = "updating"
+                    self.task = self.hass.async_create_task(getattr(self, self.mode)())
+                elif self.task.done():
+                    return self.async_show_progress_done(next_step_id="finish")
+                return self.async_show_progress(
+                    step_id="work",
+                    progress_action=self.stage,
+                    description_placeholders={"stage": self.stage},
+                    progress_task=self.task,
+                )
+
+            async def async_step_finish(self, user_input=None):
+                if user_input is None:
+                    return self.async_show_form(step_id="finish")
+                return self.async_create_entry(title="Paired", data={"mode": self.mode})
+
+            async def instant(self):
+                await asyncio.sleep(0)
+
+            async def slow(self):
+                await asyncio.sleep(0.1)
+                self.async_update_progress(0.5)
+                await asyncio.sleep(0.1)
+
+            async def crash(self):
+                await asyncio.sleep(0.1)
+                os._exit(1)
+
+            async def async_step_integration_discovery(self, discovery_info):
+                self.context["title_placeholders"] = {"name": "Lamp"}
+                self.hass.loop.call_later(
+                    0.2, self.async_update_title_placeholders, {"name": "Desk lamp"}
+                )
+                return self.async_show_form(step_id="finish")
+    """,
+}
+
+
+async def _start_progress(hass: HomeAssistant, mode: str) -> ConfigFlowResult:
+    result = await hass.config_entries.flow.async_init(
+        WORKER_DOMAIN, context={"source": SOURCE_USER}
+    )
+    return await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"mode": mode}
+    )
+
+
+async def _follow_progress(
+    hass: HomeAssistant, result: ConfigFlowResult, changes: list[Event]
+) -> list[ConfigFlowResult]:
+    """Fetch the flow after each change, like the frontend does."""
+    results = [result]
+    while results[-1]["type"] is FlowResultType.SHOW_PROGRESS:
+        await _wait_for(lambda: changes)
+        changes.clear()
+        results.append(
+            await hass.config_entries.flow.async_configure(result["flow_id"])
+        )
+    return results
+
+
+@pytest.mark.parametrize("mode", ["instant", "slow"])
+async def test_progress_flow(
+    hass: HomeAssistant, start_worker: StartWorker, mode: str
+) -> None:
+    """Progress steps move on when the task in the worker finishes."""
+    await start_worker(PROGRESS_FILES)
+    changes = async_capture_events(hass, EVENT_DATA_ENTRY_FLOW_PROGRESSED)
+
+    result = await _start_progress(hass, mode)
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+    assert result["step_id"] == "work"
+    assert result["progress_action"] == "pairing"
+    assert result["description_placeholders"] == {"stage": "pairing"}
+
+    results = await _follow_progress(hass, result, changes)
+    assert results[-1]["type"] is FlowResultType.FORM
+    assert results[-1]["step_id"] == "finish"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Paired"
+    assert result["data"] == {"mode": mode}
+
+
+async def test_progress_updates(hass: HomeAssistant, start_worker: StartWorker) -> None:
+    """The host shows each stage and how far it is, also when asked early."""
+    await start_worker(PROGRESS_FILES)
+    changes = async_capture_events(hass, EVENT_DATA_ENTRY_FLOW_PROGRESSED)
+    updates = async_capture_events(hass, EVENT_DATA_ENTRY_FLOW_PROGRESS_UPDATE)
+    result = await _start_progress(hass, "slow")
+    early = await hass.config_entries.flow.async_configure(result["flow_id"])
+    assert early["type"] is FlowResultType.SHOW_PROGRESS
+    assert early["progress_action"] == "pairing"
+
+    results = await _follow_progress(hass, result, changes)
+    assert [item.get("progress_action") for item in results] == [
+        "pairing",
+        "updating",
+        None,
+    ]
+    assert [event.data for event in updates] == [
+        {"handler": WORKER_DOMAIN, "flow_id": result["flow_id"], "progress": 0.5}
+    ] * 2
+
+
+async def test_worker_crash_ends_progress(
+    hass: HomeAssistant, start_worker: StartWorker
+) -> None:
+    """A progress step does not wait forever for a worker that is gone."""
+    await start_worker(PROGRESS_FILES)
+    changes = async_capture_events(hass, EVENT_DATA_ENTRY_FLOW_PROGRESSED)
+    result = await _start_progress(hass, "crash")
+    results = await _follow_progress(hass, result, changes)
+    assert results[-1]["type"] is FlowResultType.ABORT
+    assert results[-1]["reason"] == "sandbox_unavailable"
+    assert not hass.config_entries.flow.async_progress()
+
+
+async def test_discovery_card_names_the_device(
+    hass: HomeAssistant, start_worker: StartWorker
+) -> None:
+    """The host shows the device name that the integration found, and its changes."""
+    await start_worker(PROGRESS_FILES)
+    changes = async_capture_events(hass, EVENT_DATA_ENTRY_FLOW_PROGRESSED)
+    await hass.config_entries.flow.async_init(
+        WORKER_DOMAIN, context={"source": SOURCE_INTEGRATION_DISCOVERY}, data={}
+    )
+    flow = await _wait_for_flow(hass)
+    assert flow["context"]["title_placeholders"] == {"name": "Lamp"}
+    await _wait_for(lambda: changes)
+    flow = await _wait_for_flow(hass)
+    assert flow["context"]["title_placeholders"] == {"name": "Desk lamp"}

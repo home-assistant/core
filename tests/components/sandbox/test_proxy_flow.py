@@ -372,7 +372,7 @@ async def test_unsupported_result_type_aborts_and_reaps_sandbox_flow(
     mock_integration(hass, MockModule("test_proxy_progress"))
     responses = [
         pb.FlowResult(
-            type=FlowResultType.SHOW_PROGRESS.value,
+            type=FlowResultType.EXTERNAL_STEP.value,
             flow_id="sandbox-flow-progress",
             handler="test_proxy_progress",
             step_id="user",

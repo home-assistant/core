@@ -35,7 +35,7 @@ Each worker runs its own Home Assistant instance.
 
 1. Home Assistant includes a router that decides during integration setup whether an integration runs on the host or in a specific worker.
 2. The worker manager starts the worker with `python -m homeassistant_sandbox`. The worker starts its Home Assistant instance, then signals readiness.
-3. When a user adds a sandboxed integration, its config flow runs inside the worker. The host displays the forms and forwards user input to the worker. When the flow completes, the host creates and persists the config entry. Subentry and options flows work the same way. The host saves the options and reloads the entry if the integration asks for that. When an integration starts a flow itself, such as reauthentication or discovery, the worker asks the host to start it, so the user sees it and answers it the same way.
+3. When a user adds a sandboxed integration, its config flow runs inside the worker. The host displays the forms and forwards user input to the worker. When the flow completes, the host creates and persists the config entry. The worker reports by itself when a progress step moves on. Subentry and options flows work the same way. The host saves the options and reloads the entry if the integration asks for that. When an integration starts a flow itself, such as reauthentication or discovery, the worker asks the host to start it, so the user sees it and answers it the same way.
 4. The host sends a config-entry snapshot with canonical entry and subentry IDs. The worker sets it up after startup. It reports what the integration supports, such as options or device removal, so the frontend offers the right buttons. The host owns the state of the entry, so a reload that the integration asks for also runs through the host. If the integration is not ready, the host retries the setup later.
 5. The worker sends entity descriptions and state updates. The host registers proxy entities. Each proxy entity represents an entity in a worker. On the host, the sandbox integration provides the proxy entities, but Home Assistant presents them as belonging to the integration and config entry running in the worker. Actions called on the proxy entity are forwarded to and executed by the worker entity. The host retains canonical entity and device identities.
 6. Inside the worker, operations on a `Store` from `helpers/storage.py` and updates to config entry data are routed to the host for persistence.
@@ -141,7 +141,8 @@ The generator uses a temporary environment with pinned compiler dependencies. Do
 - State or registry access across groups is incomplete. Integrations that depend on other integrations need individual verification.
 - Streaming, voice, camera, and subscription APIs need additional protocol support. A typed proxy entity does not establish full platform compatibility.
 - Forms in sandboxed flows do not show a live preview.
-- Progress/external flow steps and registry rename/disable parity remain incomplete. If a worker crashes while it sets up an entry, that entry needs a manual reload.
+- Flows with an external step, such as an OAuth sign-in, abort at that step.
+- Registry rename/disable parity remains incomplete. If a worker crashes while it sets up an entry, that entry needs a manual reload.
 - Stdio and Unix sockets are implemented. Remote WebSocket transport and importing entities from an independent Home Assistant are proposals, not implemented features.
 - Container deployment is outside v1.
 

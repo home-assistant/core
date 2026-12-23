@@ -295,6 +295,15 @@ message FlowInit {
   optional EntrySetup entry = 4;
   optional string subentry_type = 5;
   bool options_flow = 6;  // run the options flow of ``entry``
+  string main_flow_id = 7;  // addresses FlowUpdate, before main knows our flow ID
+}
+
+// A flow moved on by itself (sandbox -> main), such as when the task behind a
+// progress step finished.
+message FlowUpdate {
+  string main_flow_id = 1;
+  FlowResult result = 2;         // current step, unset if only progress changed
+  optional double progress = 3;  // between 0 and 1
 }
 
 message FlowStep {
@@ -347,6 +356,10 @@ message FlowResult {
   optional string unique_id = 22;
   optional string translation_domain = 23;
   bool automatic_reload = 24;  // options flow: main reloads after a change
+  optional string progress_action = 25;
+  // Increases with every result, because a FlowUpdate can overtake the reply
+  // to the step that caused it.
+  uint64 revision = 26;
 }
 
 // --- register_entity (sandbox -> main) ------------------------------------

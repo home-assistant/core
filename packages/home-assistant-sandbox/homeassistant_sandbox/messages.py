@@ -37,6 +37,7 @@ MSG_UNREGISTER_SERVICE: Final = "sandbox/unregister_service"
 MSG_FIRE_EVENT: Final = "sandbox/fire_event"
 MSG_ENTRY_RELOAD: Final = "sandbox/entry_reload"
 MSG_START_FLOW: Final = "sandbox/start_flow"
+MSG_FLOW_UPDATE: Final = "sandbox/flow_update"
 # main -> sandbox one-way push: live core-config update (entry_setup carries
 # the initial snapshot; this keeps a running sandbox in step when the user
 # changes the home location / units / language on main).
@@ -75,6 +76,7 @@ REGISTRY: dict[str, tuple[type[Message], type[Message] | None]] = {
     MSG_FIRE_EVENT: (pb.FireEvent, None),
     MSG_ENTRY_RELOAD: (pb.EntryReload, pb.EntryReloadResult),
     MSG_START_FLOW: (pb.StartFlow, pb.StartFlowResult),
+    MSG_FLOW_UPDATE: (pb.FlowUpdate, None),
     MSG_CORE_CONFIG: (pb.CoreConfig, None),
     MSG_STORE_LOAD: (pb.StoreLoad, pb.StoreLoadResult),
     MSG_STORE_SAVE: (pb.StoreSave, pb.StoreSaveResult),
@@ -289,6 +291,7 @@ __all__ = [
     "MSG_FLOW_ABORT",
     "MSG_FLOW_INIT",
     "MSG_FLOW_STEP",
+    "MSG_FLOW_UPDATE",
     "MSG_GET_TRANSLATIONS",
     "MSG_PING",
     "MSG_READY",

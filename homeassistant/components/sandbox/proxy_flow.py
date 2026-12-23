@@ -1,7 +1,8 @@
 """Proxy :class:`ConfigFlow` that forwards every step to a sandbox runtime."""
 
+import asyncio
 import logging
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, Any, cast, override
 
 from homeassistant.config_entries import (
     ConfigEntry,
@@ -10,6 +11,7 @@ from homeassistant.config_entries import (
     ConfigSubentryFlow,
     OptionsFlowWithReload,
 )
+from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResultType
 
 from ._proto import sandbox_pb2 as pb
@@ -38,12 +40,16 @@ _LOGGER = logging.getLogger(__name__)
 _BACKGROUND_ABORTS: set = set()
 
 
-class _SandboxFlowProxyMixin:
+class SandboxProxyFlow:
     """A flow handler that forwards each step to a sandbox runtime."""
 
     # Marker so other code (e.g. tests) can spot a proxy without isinstance
     # importing the sandbox package eagerly.
     _is_sandbox_proxy = True
+
+    # Replaced by the versions of the integration when it creates an entry
+    VERSION = 1
+    MINOR_VERSION = 1
 
     def __init__(
         self,
@@ -61,6 +67,13 @@ class _SandboxFlowProxyMixin:
         self._remote_subentry_type = subentry_type
         self._sandbox_flow_id: str | None = None
         self._terminated: bool = False
+        self._worker_lost = False
+        # The worker reports a running progress step by itself. Main answers from
+        # the newest report, so it never runs the integration's step twice.
+        self._progress_result: pb.FlowResult | None = None
+        self._progress_task: asyncio.Task[Any] | None = None
+        self._progress_changed = asyncio.Event()
+        self._remote_result: pb.FlowResult | None = None
         # Translate menu dispatch into navigation on the existing worker flow.
         self._awaiting_menu_selection: bool = False
 
@@ -88,6 +101,10 @@ class _SandboxFlowProxyMixin:
     async def _forward_step(
         self, step_id: str, user_input: dict[str, Any] | None
     ) -> ConfigFlowResult:
+        if self.cur_step and self.cur_step["type"] is FlowResultType.SHOW_PROGRESS:
+            return self._continue_progress(step_id)
+        if self._worker_lost:
+            return self.async_abort(reason="sandbox_unavailable")
         if self._terminated:
             return self.async_abort(reason="sandbox_flow_terminated")
 
@@ -107,6 +124,7 @@ class _SandboxFlowProxyMixin:
                 request = pb.FlowInit(
                     handler=self._handler_key,
                     context=encode_json(to_jsonable(dict(self.context))),
+                    main_flow_id=self.flow_id,
                 )
                 if self._remote_subentry_type is not None:
                     request.subentry_type = self._remote_subentry_type
@@ -174,6 +192,62 @@ class _SandboxFlowProxyMixin:
         await self._apply_remote_context(result)
         return self._adapt_result(result, step_id)
 
+    @callback
+    def async_remote_update(self, msg: pb.FlowUpdate) -> None:
+        """Handle a change that the worker reports outside of a step."""
+        if msg.HasField("progress"):
+            self.async_update_progress(msg.progress)
+        if not msg.HasField("result"):
+            return
+        self._remote_result = msg.result
+        self._progress_changed.set()
+        if self._apply_card_context(msg.result) and self.cur_step:
+            self.async_notify_flow_changed()
+
+    @callback
+    def async_worker_lost(self) -> None:
+        """End the flow the next time it is used, because its worker is gone."""
+        self._worker_lost = True
+        self._terminated = True
+        self._progress_changed.set()
+
+    def _continue_progress(self, step_id: str) -> ConfigFlowResult:
+        """Return the state of a progress step that runs in the worker."""
+        if self._worker_lost:
+            # A progress step cannot abort the flow directly.
+            return self.async_show_progress_done(next_step_id="worker_lost")
+        result = self._progress_result
+        if TYPE_CHECKING:
+            assert result is not None
+        if (
+            self._remote_result is not None
+            and self._remote_result.revision > result.revision
+        ):
+            result = self._remote_result
+        return self._adapt_result(result, step_id)
+
+    def _show_progress(self, result: pb.FlowResult, step_id: str) -> ConfigFlowResult:
+        """Show a progress step until the worker reports a change."""
+        self._progress_result = result
+        if self._progress_task is None or self._progress_task.done():
+            self._progress_changed = asyncio.Event()
+            if self._worker_lost or (
+                self._remote_result is not None
+                and self._remote_result.revision > result.revision
+            ):
+                self._progress_changed.set()
+            self._progress_task = self.hass.async_create_background_task(
+                self._progress_changed.wait(), f"sandbox flow progress {self.flow_id}"
+            )
+        return self.async_show_progress(
+            step_id=result.step_id if result.HasField("step_id") else step_id,
+            progress_action=result.progress_action,
+            description_placeholders=decode_json_dict(result.description_placeholders)
+            if result.HasField("description_placeholders")
+            else None,
+            progress_task=self._progress_task,
+        )
+
     @property
     def _bridge(self) -> SandboxBridge | None:
         """The live bridge to this flow's worker."""
@@ -202,9 +276,10 @@ class _SandboxFlowProxyMixin:
         return entry
 
     async def _apply_remote_context(self, result: pb.FlowResult) -> None:
-        """Mirror ``unique_id`` (and other context bits) onto our own flow."""
+        """Mirror the context that core and the frontend use onto our own flow."""
         if not isinstance(self, ConfigFlow) or not result.HasField("context"):
             return
+        self._apply_card_context(result)
         remote = decode_json_dict(result.context)
         if "unique_id" not in remote:
             return
@@ -215,6 +290,21 @@ class _SandboxFlowProxyMixin:
         # if another flow for the same handler already has this unique
         # id; that's exactly the duplicate-rejection signal we want.
         await self.async_set_unique_id(unique_id)
+
+    @callback
+    def _apply_card_context(self, result: pb.FlowResult) -> bool:
+        """Mirror what the discovery card shows and return whether it changed."""
+        if not isinstance(self, ConfigFlow) or not result.HasField("context"):
+            return False
+        remote = decode_json_dict(result.context)
+        context = cast(dict[str, Any], self.context)
+        changes: dict[str, Any] = {
+            key: remote[key]
+            for key in ("title_placeholders", "configuration_url")
+            if key in remote and remote[key] != context.get(key)
+        }
+        context.update(changes)
+        return bool(changes)
 
     def _adapt_result(self, result: pb.FlowResult, step_id: str) -> ConfigFlowResult:
         """Translate a sandbox-side ``FlowResult`` message into a main-side one."""
@@ -317,10 +407,15 @@ class _SandboxFlowProxyMixin:
                 description_placeholders=placeholders,
             )
 
+        if result_type is FlowResultType.SHOW_PROGRESS:
+            return self._show_progress(result, step_id)
+
+        if result_type is FlowResultType.SHOW_PROGRESS_DONE:
+            return self.async_show_progress_done(next_step_id=result.step_id)
+
         # Leave the flow abortable so unsupported results cannot strand its unique ID.
         _LOGGER.warning(
-            "Sandbox %r returned unsupported flow result type %s for %s;"
-            " aborting (only FORM/CREATE_ENTRY/ABORT/MENU are supported)",
+            "Sandbox %r returned unsupported flow result type %s for %s; aborting",
             self._sandbox_group,
             result_type,
             self._handler_key,
@@ -337,8 +432,6 @@ class _SandboxFlowProxyMixin:
             return
         # async_remove is a sync framework callback, but we're inside a
         # running HA loop — schedule the abort and move on.
-        import asyncio  # noqa: PLC0415
-
         flow_id = self._sandbox_flow_id
         self._terminated = True
         try:
@@ -354,11 +447,11 @@ class _SandboxFlowProxyMixin:
         task.add_done_callback(_BACKGROUND_ABORTS.discard)
 
 
-class SandboxFlowProxy(_SandboxFlowProxyMixin, ConfigFlow):
+class SandboxFlowProxy(SandboxProxyFlow, ConfigFlow):
     """Forward a config-entry flow to its worker."""
 
 
-class SandboxSubentryFlowProxy(_SandboxFlowProxyMixin, ConfigSubentryFlow):
+class SandboxSubentryFlowProxy(SandboxProxyFlow, ConfigSubentryFlow):
     """Forward a subentry flow while main owns the resulting subentry."""
 
     @property
@@ -367,7 +460,7 @@ class SandboxSubentryFlowProxy(_SandboxFlowProxyMixin, ConfigSubentryFlow):
         return self.handler[0]
 
 
-class SandboxOptionsFlowProxy(_SandboxFlowProxyMixin, OptionsFlowWithReload):
+class SandboxOptionsFlowProxy(SandboxProxyFlow, OptionsFlowWithReload):
     """Forward an options flow while main saves the options and reloads."""
 
     @property
@@ -394,5 +487,6 @@ async def _safe_abort(channel: Any, flow_id: str, group: str, handler: str) -> N
 __all__ = [
     "SandboxFlowProxy",
     "SandboxOptionsFlowProxy",
+    "SandboxProxyFlow",
     "SandboxSubentryFlowProxy",
 ]

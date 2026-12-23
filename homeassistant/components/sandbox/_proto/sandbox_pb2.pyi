@@ -343,20 +343,32 @@ class StartFlowResult(_message.Message):
     def __init__(self) -> None: ...
 
 class FlowInit(_message.Message):
-    __slots__ = ("handler", "context", "data", "entry", "subentry_type", "options_flow")
+    __slots__ = ("handler", "context", "data", "entry", "subentry_type", "options_flow", "main_flow_id")
     HANDLER_FIELD_NUMBER: _ClassVar[int]
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
     DATA_FIELD_NUMBER: _ClassVar[int]
     ENTRY_FIELD_NUMBER: _ClassVar[int]
     SUBENTRY_TYPE_FIELD_NUMBER: _ClassVar[int]
     OPTIONS_FLOW_FIELD_NUMBER: _ClassVar[int]
+    MAIN_FLOW_ID_FIELD_NUMBER: _ClassVar[int]
     handler: str
     context: bytes
     data: bytes
     entry: EntrySetup
     subentry_type: str
     options_flow: bool
-    def __init__(self, handler: _Optional[str] = ..., context: _Optional[bytes] = ..., data: _Optional[bytes] = ..., entry: _Optional[_Union[EntrySetup, _Mapping]] = ..., subentry_type: _Optional[str] = ..., options_flow: bool = ...) -> None: ...
+    main_flow_id: str
+    def __init__(self, handler: _Optional[str] = ..., context: _Optional[bytes] = ..., data: _Optional[bytes] = ..., entry: _Optional[_Union[EntrySetup, _Mapping]] = ..., subentry_type: _Optional[str] = ..., options_flow: bool = ..., main_flow_id: _Optional[str] = ...) -> None: ...
+
+class FlowUpdate(_message.Message):
+    __slots__ = ("main_flow_id", "result", "progress")
+    MAIN_FLOW_ID_FIELD_NUMBER: _ClassVar[int]
+    RESULT_FIELD_NUMBER: _ClassVar[int]
+    PROGRESS_FIELD_NUMBER: _ClassVar[int]
+    main_flow_id: str
+    result: FlowResult
+    progress: float
+    def __init__(self, main_flow_id: _Optional[str] = ..., result: _Optional[_Union[FlowResult, _Mapping]] = ..., progress: _Optional[float] = ...) -> None: ...
 
 class FlowStep(_message.Message):
     __slots__ = ("flow_id", "user_input", "entry")
@@ -379,7 +391,7 @@ class FlowAbortResult(_message.Message):
     def __init__(self) -> None: ...
 
 class FlowResult(_message.Message):
-    __slots__ = ("type", "flow_id", "handler", "step_id", "reason", "title", "description", "last_step", "version", "minor_version", "data", "options", "errors", "description_placeholders", "context", "data_schema", "has_data_schema", "menu_options", "sort", "subentries", "unique_id", "translation_domain", "automatic_reload")
+    __slots__ = ("type", "flow_id", "handler", "step_id", "reason", "title", "description", "last_step", "version", "minor_version", "data", "options", "errors", "description_placeholders", "context", "data_schema", "has_data_schema", "menu_options", "sort", "subentries", "unique_id", "translation_domain", "automatic_reload", "progress_action", "revision")
     TYPE_FIELD_NUMBER: _ClassVar[int]
     FLOW_ID_FIELD_NUMBER: _ClassVar[int]
     HANDLER_FIELD_NUMBER: _ClassVar[int]
@@ -403,6 +415,8 @@ class FlowResult(_message.Message):
     UNIQUE_ID_FIELD_NUMBER: _ClassVar[int]
     TRANSLATION_DOMAIN_FIELD_NUMBER: _ClassVar[int]
     AUTOMATIC_RELOAD_FIELD_NUMBER: _ClassVar[int]
+    PROGRESS_ACTION_FIELD_NUMBER: _ClassVar[int]
+    REVISION_FIELD_NUMBER: _ClassVar[int]
     type: str
     flow_id: str
     handler: str
@@ -426,7 +440,9 @@ class FlowResult(_message.Message):
     unique_id: str
     translation_domain: str
     automatic_reload: bool
-    def __init__(self, type: _Optional[str] = ..., flow_id: _Optional[str] = ..., handler: _Optional[str] = ..., step_id: _Optional[str] = ..., reason: _Optional[str] = ..., title: _Optional[str] = ..., description: _Optional[str] = ..., last_step: bool = ..., version: _Optional[int] = ..., minor_version: _Optional[int] = ..., data: _Optional[bytes] = ..., options: _Optional[bytes] = ..., errors: _Optional[bytes] = ..., description_placeholders: _Optional[bytes] = ..., context: _Optional[bytes] = ..., data_schema: _Optional[bytes] = ..., has_data_schema: bool = ..., menu_options: _Optional[bytes] = ..., sort: bool = ..., subentries: _Optional[bytes] = ..., unique_id: _Optional[str] = ..., translation_domain: _Optional[str] = ..., automatic_reload: bool = ...) -> None: ...
+    progress_action: str
+    revision: int
+    def __init__(self, type: _Optional[str] = ..., flow_id: _Optional[str] = ..., handler: _Optional[str] = ..., step_id: _Optional[str] = ..., reason: _Optional[str] = ..., title: _Optional[str] = ..., description: _Optional[str] = ..., last_step: bool = ..., version: _Optional[int] = ..., minor_version: _Optional[int] = ..., data: _Optional[bytes] = ..., options: _Optional[bytes] = ..., errors: _Optional[bytes] = ..., description_placeholders: _Optional[bytes] = ..., context: _Optional[bytes] = ..., data_schema: _Optional[bytes] = ..., has_data_schema: bool = ..., menu_options: _Optional[bytes] = ..., sort: bool = ..., subentries: _Optional[bytes] = ..., unique_id: _Optional[str] = ..., translation_domain: _Optional[str] = ..., automatic_reload: bool = ..., progress_action: _Optional[str] = ..., revision: _Optional[int] = ...) -> None: ...
 
 class EntityInfo(_message.Message):
     __slots__ = ("description", "device_info")
