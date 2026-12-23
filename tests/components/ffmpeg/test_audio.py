@@ -2,7 +2,9 @@
 
 from collections.abc import AsyncGenerator
 import io
+import math
 from pathlib import Path
+import struct
 from unittest.mock import AsyncMock, MagicMock, patch
 import wave
 
@@ -292,6 +294,108 @@ async def test_async_convert_audio_streaming_wav_needs_ffmpeg(
             pass
 
     mock_create_subprocess_exec.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("to_extension", "to_sample_rate", "expected_filters"),
+    [
+        pytest.param(
+            "flac",
+            48000,
+            "aresample=48000,volume=6dB,alimiter=level=false:latency=true",
+            id="output_rate",
+        ),
+        # WAV in the format of the source is not passed through with a gain
+        pytest.param(
+            "wav",
+            None,
+            "volume=6dB,alimiter=level=false:latency=true",
+            id="source_rate",
+        ),
+    ],
+)
+async def test_async_convert_audio_gain(
+    hass: HomeAssistant,
+    to_extension: str,
+    to_sample_rate: int | None,
+    expected_filters: str,
+) -> None:
+    """Test that a gain adds the gain and limiter filters to the command."""
+    assert await async_setup_component(hass, ffmpeg.DOMAIN, {})
+
+    mock_process = MagicMock()
+    mock_process.stdin.drain = AsyncMock()
+    mock_process.stdout.read = AsyncMock(return_value=b"")
+    mock_process.wait = AsyncMock(return_value=0)
+
+    with patch(
+        "asyncio.create_subprocess_exec", return_value=mock_process
+    ) as mock_create_subprocess_exec:
+        async for _chunk in ffmpeg.async_convert_audio(
+            hass,
+            "wav",
+            _async_chunks(_streaming_wav_header(), b"chunk1"),
+            to_extension,
+            to_sample_rate=to_sample_rate,
+            to_sample_bytes=2,
+            gain_db=6,
+        ):
+            pass
+
+    command = list(mock_create_subprocess_exec.call_args.args)
+    assert command[command.index("-af") + 1] == expected_filters
+    # The filters are an output option
+    assert command.index("-af") > command.index("-i")
+
+
+@pytest.mark.parametrize(
+    ("amplitude", "expected_peak"),
+    [
+        # Quiet audio gets the full gain of 6 dB
+        pytest.param(1000, pytest.approx(1995, abs=10), id="quiet"),
+        # Loud audio is held at full scale
+        pytest.param(30000, pytest.approx(32767, abs=1), id="loud"),
+    ],
+)
+async def test_async_convert_audio_gain_roundtrip(
+    hass: HomeAssistant, amplitude: int, expected_peak: int
+) -> None:
+    """Test that ffmpeg applies the gain, limits loud audio and keeps the length."""
+    assert await async_setup_component(hass, ffmpeg.DOMAIN, {})
+
+    # 0.5 seconds of a 441 Hz sine wave at 22050 Hz, without silence around it
+    samples = [
+        round(amplitude * math.sin(2 * math.pi * 441 * index / 22050))
+        for index in range(11025)
+    ]
+    audio = struct.pack(f"<{len(samples)}h", *samples)
+
+    converted = b"".join(
+        [
+            chunk
+            async for chunk in ffmpeg.async_convert_audio(
+                hass,
+                "wav",
+                _async_chunks(_streaming_wav_header(), audio),
+                "wav",
+                to_sample_rate=22050,
+                to_sample_channels=1,
+                to_sample_bytes=2,
+                gain_db=6,
+            )
+        ]
+    )
+
+    # ffmpeg cannot rewind a pipe to fill in the size, so read the audio that
+    # follows the header
+    data = converted[converted.index(b"data") + 8 :]
+    output = struct.unpack(f"<{len(data) // 2}h", data)
+
+    # The limiter does not delay the audio or drop its end
+    assert len(output) == len(samples)
+    assert max(abs(sample) for sample in output[:50]) > amplitude / 2
+    assert max(abs(sample) for sample in output[-50:]) > amplitude / 2
+    assert max(abs(sample) for sample in output) == expected_peak
 
 
 async def _audio_data_gen() -> AsyncGenerator[bytes]:
