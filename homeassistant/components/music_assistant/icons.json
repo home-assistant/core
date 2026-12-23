@@ -10,6 +10,11 @@
         "default": "mdi:play-speed"
       }
     },
+    "select": {
+      "dsp_preset": {
+        "default": "mdi:tune-vertical"
+      }
+    },
     "sensor": {
       "sleep_timer": {
         "default": "mdi:sleep"

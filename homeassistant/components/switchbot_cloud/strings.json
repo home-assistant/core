@@ -99,6 +99,41 @@
       }
     },
     "light": {
+      "color_light": {
+        "name": "Color light",
+        "state_attributes": {
+          "effect": {
+            "state": {
+              "alarm": "[%key:component::switchbot_cloud::entity::light::light::state_attributes::effect::state::alarm%]",
+              "cherry_blossom": "[%key:component::switchbot_cloud::entity::light::light::state_attributes::effect::state::cherry_blossom%]",
+              "christmas": "[%key:component::switchbot_cloud::entity::light::light::state_attributes::effect::state::christmas%]",
+              "dream": "[%key:component::switchbot_cloud::entity::light::light::state_attributes::effect::state::dream%]",
+              "dynamic": "[%key:component::switchbot_cloud::entity::light::light::state_attributes::effect::state::dynamic%]",
+              "film": "[%key:component::switchbot_cloud::entity::light::light::state_attributes::effect::state::film%]",
+              "fireworks": "[%key:component::switchbot_cloud::entity::light::light::state_attributes::effect::state::fireworks%]",
+              "game": "[%key:component::switchbot_cloud::entity::light::light::state_attributes::effect::state::game%]",
+              "halloween": "[%key:component::switchbot_cloud::entity::light::light::state_attributes::effect::state::halloween%]",
+              "heartthrob": "[%key:component::switchbot_cloud::entity::light::light::state_attributes::effect::state::heartthrob%]",
+              "lightning": "[%key:component::switchbot_cloud::entity::light::light::state_attributes::effect::state::lightning%]",
+              "meditation": "[%key:component::switchbot_cloud::entity::light::light::state_attributes::effect::state::meditation%]",
+              "mystery": "[%key:component::switchbot_cloud::entity::light::light::state_attributes::effect::state::mystery%]",
+              "new_year": "[%key:component::switchbot_cloud::entity::light::light::state_attributes::effect::state::new_year%]",
+              "party": "[%key:component::switchbot_cloud::entity::light::light::state_attributes::effect::state::party%]",
+              "rainbow": "[%key:component::switchbot_cloud::entity::light::light::state_attributes::effect::state::rainbow%]",
+              "rock": "[%key:component::switchbot_cloud::entity::light::light::state_attributes::effect::state::rock%]",
+              "romance": "[%key:component::switchbot_cloud::entity::light::light::state_attributes::effect::state::romance%]",
+              "sleep": "[%key:component::switchbot_cloud::entity::light::light::state_attributes::effect::state::sleep%]",
+              "starlight": "[%key:component::switchbot_cloud::entity::light::light::state_attributes::effect::state::starlight%]",
+              "starlit_sky": "[%key:component::switchbot_cloud::entity::light::light::state_attributes::effect::state::starlit_sky%]",
+              "sunrise": "[%key:component::switchbot_cloud::entity::light::light::state_attributes::effect::state::sunrise%]",
+              "sunset": "[%key:component::switchbot_cloud::entity::light::light::state_attributes::effect::state::sunset%]",
+              "valentine_day": "[%key:component::switchbot_cloud::entity::light::light::state_attributes::effect::state::valentine_day%]",
+              "vitality": "[%key:component::switchbot_cloud::entity::light::light::state_attributes::effect::state::vitality%]",
+              "waves": "[%key:component::switchbot_cloud::entity::light::light::state_attributes::effect::state::waves%]"
+            }
+          }
+        }
+      },
       "light": {
         "state_attributes": {
           "effect": {
@@ -132,6 +167,9 @@
             }
           }
         }
+      },
+      "main_light": {
+        "name": "Main light"
       }
     },
     "select": {
@@ -212,6 +250,9 @@
     },
     "invalid_fan_speed": {
       "message": "Fan speed {fan_speed} is not supported."
+    },
+    "missing_static_color": {
+      "message": "A static RGB color is required to cancel the current light effect."
     },
     "no_valid_mac_address": {
       "message": "No valid MAC address obtained."

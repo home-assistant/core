@@ -66,6 +66,8 @@ from .enums import (
 from .exceptions import (
     AppRepositoryError,
     CoreRepositoryError,
+    DownloadFailedError,
+    DownloadTooLargeError,
     ExecutionInProgressError,
     ExpectedError,
     GitHubAnonymousRateLimitError,
@@ -987,36 +989,61 @@ class MarketplaceManager:
         handle_rate_limit: bool = False,
         limit: int | None = None,
     ) -> bytes | None:
+        """Download a file, None when it could not be downloaded."""
+        if remote_file is None:
+            return None
+
+        try:
+            return await self.async_download_file_or_raise(
+                remote_file,
+                nolog=nolog,
+                handle_rate_limit=handle_rate_limit,
+                limit=limit,
+            )
+        except DownloadFailedError:
+            return None
+
+    async def async_download_file_or_raise(
+        self,
+        remote_file: RemoteFile,
+        *,
+        nolog: bool = False,
+        handle_rate_limit: bool = False,
+        limit: int | None = None,
+    ) -> bytes:
         """Download a file, from the first endpoint of the profile that has it.
 
         A relay can be down or lag behind, any failure tries the next
         endpoint. Only the last one retries, and reports what went wrong.
         """
-        if remote_file is None:
-            return None
-
-        bases = self.endpoints.bases(remote_file.endpoint)
-        last_base = bases[-1]
+        *bases, last_base = self.endpoints.bases(remote_file.endpoint)
         failed: list[str] = []
 
         for base in bases:
-            # Trying the next endpoint is quicker than retrying this one
-            final = base == last_base
-            filecontent = await self._async_download_url(
-                f"{base}/{remote_file.path}",
-                final=final,
-                nolog=nolog or not final,
-                handle_rate_limit=handle_rate_limit,
-                limit=limit,
-            )
+            try:
+                filecontent = await self._async_download_url(
+                    f"{base}/{remote_file.path}",
+                    final=False,
+                    nolog=True,
+                    handle_rate_limit=handle_rate_limit,
+                    limit=limit,
+                )
+            except DownloadFailedError:
+                failed.append(base)
+                continue
 
-            if filecontent is not None:
-                self.endpoints.worked(remote_file.endpoint, base, failed)
-                return filecontent
+            self.endpoints.worked(remote_file.endpoint, base, failed)
+            return filecontent
 
-            failed.append(base)
-
-        return None
+        filecontent = await self._async_download_url(
+            f"{last_base}/{remote_file.path}",
+            final=True,
+            nolog=nolog,
+            handle_rate_limit=handle_rate_limit,
+            limit=limit,
+        )
+        self.endpoints.worked(remote_file.endpoint, last_base, failed)
+        return filecontent
 
     async def _async_download_url(
         self,
@@ -1026,13 +1053,14 @@ class MarketplaceManager:
         nolog: bool,
         handle_rate_limit: bool,
         limit: int | None,
-    ) -> bytes | None:
+    ) -> bytes:
         """Download a file from a URL, retrying on timeouts and rate limits.
 
         Not when another endpoint is left to try, that one is quicker.
         """
         LOGGER.debug("Trying to download %s", url)
         attempt_count = 0
+        failure = DownloadFailedError(url, timed_out=True)
 
         while attempt_count < 5:
             try:
@@ -1045,9 +1073,10 @@ class MarketplaceManager:
                     status = response.status
                     retry_after_header = response.headers.get("retry-after")
             except TimeoutError:
+                failure = DownloadFailedError(url, timed_out=True)
                 if not final:
                     LOGGER.debug("Downloading %s timed out", url)
-                    return None
+                    raise failure from None
 
                 LOGGER.warning(
                     "Downloading %s timed out, %s tries left",
@@ -1057,11 +1086,19 @@ class MarketplaceManager:
                 attempt_count += 1
                 await asyncio.sleep(1)
                 continue
-            except Exception:  # noqa: BLE001
-                if not nolog:
+            except Exception as exception:
+                if nolog:
+                    LOGGER.debug("Download of %s failed: %r", url, exception)
+                else:
                     LOGGER.exception("Download of %s failed", url)
-                return None
+                raise DownloadFailedError(
+                    url,
+                    size_limit=exception.limit
+                    if isinstance(exception, DownloadTooLargeError)
+                    else None,
+                ) from exception
 
+            failure = DownloadFailedError(url, status=status)
             if final and handle_rate_limit and status == 429:
                 try:
                     header = int(retry_after_header or 10)
@@ -1083,8 +1120,8 @@ class MarketplaceManager:
                 LOGGER.error(
                     "Got status code %s when trying to download %s", status, url
                 )
-            return None
-        return None
+            raise failure
+        raise failure
 
     async def async_wait_for_installs(self) -> None:
         """Wait for the installs that are running to finish."""
