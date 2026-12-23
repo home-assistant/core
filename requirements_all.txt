@@ -3590,7 +3590,7 @@ wsdot==0.0.1
 wyoming==1.11.0
 
 # homeassistant.components.xiaomi_ble
-xiaomi-ble==1.21.2
+xiaomi-ble==1.25.1
 
 # homeassistant.components.xiaomi_weather
 xiaomi-weather==0.3.0
