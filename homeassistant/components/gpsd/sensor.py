@@ -7,8 +7,6 @@ import logging
 import math
 from typing import cast, override
 
-from gps.aiogps import aiogps
-
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
@@ -23,7 +21,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 from homeassistant.util import dt as dt_util
 
-from . import GPSDConfigEntry
+from . import GPSDConfigEntry, GPSDData
 from .const import DOMAIN, SIGNAL_UPDATE
 
 _LOGGER = logging.getLogger(__name__)
@@ -33,54 +31,54 @@ DEFAULT_NAME = "GPS"
 _MODE_VALUES = {2: "2d_fix", 3: "3d_fix"}
 
 
-def count_total_satellites_fn(client: aiogps) -> int | None:
+def count_total_satellites_fn(data: GPSDData) -> int | None:
     """Count the number of total satellites."""
-    if not client.satellites:
+    if not data.satellites_received:
         return None
-    return len(client.satellites)
+    return len(data.client.satellites)
 
 
-def count_used_satellites_fn(client: aiogps) -> int | None:
+def count_used_satellites_fn(data: GPSDData) -> int | None:
     """Count the number of used satellites."""
-    if not client.satellites:
+    if not data.satellites_received:
         return None
-    return sum(1 for satellite in client.satellites if satellite.used)
+    return sum(1 for satellite in data.client.satellites if satellite.used)
 
 
-def latitude_fn(client: aiogps) -> float | None:
+def latitude_fn(data: GPSDData) -> float | None:
     """Return the latitude of the fix."""
-    if client.fix.mode not in _MODE_VALUES:
+    if data.client.fix.mode not in _MODE_VALUES:
         return None
-    return cast(float, client.fix.latitude)
+    return cast(float, data.client.fix.latitude)
 
 
-def longitude_fn(client: aiogps) -> float | None:
+def longitude_fn(data: GPSDData) -> float | None:
     """Return the longitude of the fix."""
-    if client.fix.mode not in _MODE_VALUES:
+    if data.client.fix.mode not in _MODE_VALUES:
         return None
-    return cast(float, client.fix.longitude)
+    return cast(float, data.client.fix.longitude)
 
 
-def elevation_fn(client: aiogps) -> float:
+def elevation_fn(data: GPSDData) -> float:
     """Return the elevation of the fix."""
-    alt_hae = cast(float, client.fix.altHAE)
+    alt_hae = cast(float, data.client.fix.altHAE)
     if not math.isnan(alt_hae):
         return alt_hae
-    return cast(float, client.fix.altitude)
+    return cast(float, data.client.fix.altitude)
 
 
-def time_fn(client: aiogps) -> datetime | None:
+def time_fn(data: GPSDData) -> datetime | None:
     """Return the time of the fix."""
-    if not isinstance(client.fix.time, str):
+    if not isinstance(data.client.fix.time, str):
         return None
-    return dt_util.parse_datetime(client.fix.time)
+    return dt_util.parse_datetime(data.client.fix.time)
 
 
 @dataclass(frozen=True, kw_only=True)
 class GpsdSensorDescription(SensorEntityDescription):
     """Class describing GPSD sensor entities."""
 
-    value_fn: Callable[[aiogps], StateType | datetime]
+    value_fn: Callable[[GPSDData], StateType | datetime]
 
 
 SENSOR_TYPES: tuple[GpsdSensorDescription, ...] = (
@@ -91,7 +89,7 @@ SENSOR_TYPES: tuple[GpsdSensorDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         device_class=SensorDeviceClass.ENUM,
         options=list(_MODE_VALUES.values()),
-        value_fn=lambda client: _MODE_VALUES.get(client.fix.mode),
+        value_fn=lambda data: _MODE_VALUES.get(data.client.fix.mode),
     ),
     GpsdSensorDescription(
         key="latitude",
@@ -131,7 +129,7 @@ SENSOR_TYPES: tuple[GpsdSensorDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         device_class=SensorDeviceClass.SPEED,
         native_unit_of_measurement=UnitOfSpeed.METERS_PER_SECOND,
-        value_fn=lambda client: client.fix.speed,
+        value_fn=lambda data: data.client.fix.speed,
         suggested_display_precision=2,
         entity_registry_enabled_default=False,
     ),
@@ -141,7 +139,7 @@ SENSOR_TYPES: tuple[GpsdSensorDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         device_class=SensorDeviceClass.SPEED,
         native_unit_of_measurement=UnitOfSpeed.METERS_PER_SECOND,
-        value_fn=lambda client: client.fix.climb,
+        value_fn=lambda data: data.client.fix.climb,
         suggested_display_precision=2,
         entity_registry_enabled_default=False,
     ),
@@ -192,26 +190,29 @@ class GpsdSensor(SensorEntity):
 
     def __init__(
         self,
-        client: aiogps,
-        unique_id: str,
+        data: GPSDData,
+        entry_id: str,
         description: GpsdSensorDescription,
     ) -> None:
         """Initialize the GPSD sensor."""
         self.entity_description = description
         self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, unique_id)},
+            identifiers={(DOMAIN, entry_id)},
             entry_type=DeviceEntryType.SERVICE,
         )
-        self._attr_unique_id = f"{unique_id}-{self.entity_description.key}"
+        self._attr_unique_id = f"{entry_id}-{self.entity_description.key}"
 
-        self._client = client
+        self._data = data
+        self._entry_id = entry_id
 
     @override
     async def async_added_to_hass(self) -> None:
         """Subscribe to GPSD updates."""
         await super().async_added_to_hass()
         self.async_on_remove(
-            async_dispatcher_connect(self.hass, SIGNAL_UPDATE, self._handle_update)
+            async_dispatcher_connect(
+                self.hass, f"{SIGNAL_UPDATE}-{self._entry_id}", self._handle_update
+            )
         )
 
     @callback
@@ -223,7 +224,7 @@ class GpsdSensor(SensorEntity):
     @override
     def native_value(self) -> StateType | datetime:
         """Return the state of GPSD."""
-        value = self.entity_description.value_fn(self._client)
+        value = self.entity_description.value_fn(self._data)
         if isinstance(value, float) and math.isnan(value):
             return None
         return value
