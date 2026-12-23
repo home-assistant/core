@@ -3,14 +3,14 @@
 import logging
 from typing import Any, override
 
+from homematicip.base.enums import FunctionalChannelType
 from homematicip.base.functionalChannels import NotificationMp3SoundChannel
-from homematicip.device import CombinationSignallingDevice
+from homematicip.device import Device
 
 from homeassistant.components.siren import (
-    ATTR_TONE,
-    ATTR_VOLUME_LEVEL,
     SirenEntity,
     SirenEntityFeature,
+    SirenServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -37,9 +37,11 @@ async def async_setup_entry(
     """Set up the HomematicIP Cloud sirens from a config entry."""
     hap = config_entry.runtime_data
     async_add_entities(
-        HomematicipMP3Siren(hap, device)
+        HomematicipMP3Siren(hap, device, channel.index)
         for device in hap.home.devices
-        if isinstance(device, CombinationSignallingDevice)
+        for channel in device.functionalChannels
+        if channel.functionalChannelType
+        == FunctionalChannelType.NOTIFICATION_MP3_SOUND_CHANNEL
     )
 
 
@@ -54,22 +56,21 @@ class HomematicipMP3Siren(HomematicipGenericEntity, SirenEntity):
         | SirenEntityFeature.VOLUME_SET
     )
 
-    def __init__(
-        self, hap: HomematicipHAP, device: CombinationSignallingDevice
-    ) -> None:
+    def __init__(self, hap: HomematicipHAP, device: Device, channel: int) -> None:
         """Initialize the siren entity."""
         super().__init__(
             hap,
             device,
             post="Siren",
-            channel=1,
+            channel=channel,
             is_multi_channel=False,
+            channel_real_index=channel,
             feature_id="siren",
         )
 
     @property
     def _func_channel(self) -> NotificationMp3SoundChannel:
-        return self._device.functionalChannels[self._channel]
+        return self.get_channel_or_raise()
 
     @property
     @override
@@ -80,8 +81,8 @@ class HomematicipMP3Siren(HomematicipGenericEntity, SirenEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the siren on."""
-        tone = kwargs.get(ATTR_TONE, 0)
-        volume_level = kwargs.get(ATTR_VOLUME_LEVEL, 1.0)
+        tone = kwargs.get(SirenServiceArgument.TONE, 0)
+        volume_level = kwargs.get(SirenServiceArgument.VOLUME_LEVEL, 1.0)
 
         sound_file = _TONE_TO_SOUNDFILE.get(tone, "INTERNAL_SOUNDFILE")
         await self._func_channel.set_sound_file_volume_level_async(

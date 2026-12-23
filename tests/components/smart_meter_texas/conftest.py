@@ -24,10 +24,10 @@ from smart_meter_texas.const import (
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.smart_meter_texas.const import DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import CommonServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -69,8 +69,8 @@ async def refresh_data(
     await async_setup_component(hass, HA_DOMAIN, {})
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: TEST_ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: TEST_ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()

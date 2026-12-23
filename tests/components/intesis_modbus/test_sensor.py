@@ -121,20 +121,23 @@ async def test_initialising_gateway_reports_no_setpoint_reference_or_lock(
     hass: HomeAssistant,
 ) -> None:
     """While the gateway starts up none of the three has a value."""
-    assert hass.states.get(SETPOINT).state == STATE_UNKNOWN
-    assert hass.states.get(REFERENCE).state == STATE_UNKNOWN
-    assert hass.states.get(LOCK).state == STATE_UNKNOWN
+    assert hass.states.get(SETPOINT).state == STATE_UNAVAILABLE
+    assert hass.states.get(REFERENCE).state == STATE_UNAVAILABLE
+    assert hass.states.get(LOCK).state == STATE_UNAVAILABLE
 
 
 @pytest.mark.parametrize("registers", [INITIALISING_REGISTERS])
 @pytest.mark.usefixtures("init_integration")
 async def test_initialising_gateway_reports_no_values(hass: HomeAssistant) -> None:
-    """A gateway that just powered up says so and has no temperatures yet."""
+    """A gateway that just powered up says so and reports no air conditioner yet."""
     assert hass.states.get(PREFIX + "error").state == "initialising"
-    assert hass.states.get(UNIT_PREFIX + "error_code").state == STATE_UNKNOWN
-    for key in ("outdoor_intake_temperature", "return_path_temperature"):
-        assert hass.states.get(UNIT_PREFIX + key).state == STATE_UNKNOWN
-    assert hass.states.get(UNIT_PREFIX + "operation_time").state == "1234"
+    for key in (
+        "error_code",
+        "operation_time",
+        "outdoor_intake_temperature",
+        "return_path_temperature",
+    ):
+        assert hass.states.get(UNIT_PREFIX + key).state == STATE_UNAVAILABLE
 
 
 @pytest.mark.parametrize("registers", [{11: 7}])

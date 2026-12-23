@@ -99,12 +99,10 @@ from .const import (
     RECOMMENDED_WEB_SEARCH_CONTEXT_SIZE,
     RECOMMENDED_WEB_SEARCH_INLINE_CITATIONS,
     RECOMMENDED_WEB_SEARCH_USER_LOCATION,
-    UNSUPPORTED_CODE_INTERPRETER_MODELS,
-    UNSUPPORTED_FLEX_SERVICE_TIERS_MODELS,
+    SUPPORTED_FLEX_SERVICE_TIERS_MODELS,
+    ULTRAFAST_SERVICE_TIERS_MODELS,
     UNSUPPORTED_IMAGE_MODELS,
     UNSUPPORTED_MODELS,
-    UNSUPPORTED_PRIORITY_SERVICE_TIERS_MODELS,
-    UNSUPPORTED_WEB_SEARCH_MODELS,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -132,7 +130,7 @@ class OpenAIConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for OpenAI Conversation."""
 
     VERSION = 2
-    MINOR_VERSION = 8
+    MINOR_VERSION = 9
 
     @override
     async def async_step_user(
@@ -393,7 +391,7 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                     data=user_input,
                 )
 
-            if user_input.get(CONF_CHAT_MODEL) in UNSUPPORTED_MODELS:
+            if user_input[CONF_CHAT_MODEL] in UNSUPPORTED_MODELS:
                 errors[CONF_CHAT_MODEL] = "model_not_supported"
 
             options.update(user_input)
@@ -415,13 +413,12 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
     ) -> SubentryFlowResult:
         """Manage model-specific options."""
         options = self.options
-        errors: dict[str, str] = {}
 
         step_schema: VolDictType = {}
 
         model = options[CONF_CHAT_MODEL]
 
-        if not model.startswith(tuple(UNSUPPORTED_CODE_INTERPRETER_MODELS)):
+        if not model.startswith(("gpt-5.2-pro", "gpt-5.3-codex", "gpt-5.4-pro")):
             step_schema.update(
                 {
                     probatio.Optional(
@@ -433,12 +430,17 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
         elif CONF_CODE_INTERPRETER in options:
             options.pop(CONF_CODE_INTERPRETER)
 
-        if reasoning_options := self._get_reasoning_options(model):
+        reasoning_options = self._get_reasoning_options(model)
+        if reasoning_options:
             step_schema.update(
                 {
                     probatio.Optional(
                         CONF_REASONING_EFFORT,
-                        default=RECOMMENDED_REASONING_EFFORT,
+                        default=(
+                            RECOMMENDED_REASONING_EFFORT
+                            if RECOMMENDED_REASONING_EFFORT in reasoning_options
+                            else reasoning_options[0]
+                        ),
                     ): SelectSelector(
                         SelectSelectorConfig(
                             options=reasoning_options,
@@ -448,10 +450,12 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                     ),
                 }
             )
-        elif CONF_REASONING_EFFORT in options:
-            options.pop(CONF_REASONING_EFFORT)
+        if options.get(CONF_REASONING_EFFORT) not in reasoning_options:
+            options.pop(CONF_REASONING_EFFORT, None)
 
-        if model.startswith(("gpt-5.6", "gpt-6")):
+        if model.startswith(("gpt-5.6", "gpt-6")) and not model.startswith(
+            "gpt-6.3-astra"
+        ):
             step_schema.update(
                 {
                     probatio.Optional(
@@ -476,40 +480,26 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                             mode=SelectSelectorMode.DROPDOWN,
                         )
                     ),
-                }
-            )
-        elif CONF_VERBOSITY in options:
-            options.pop(CONF_VERBOSITY)
-
-        if model.startswith(("o", "gpt-5", "gpt-6")):
-            reasoning_summary_options = ["off", "auto", "concise", "detailed"]
-            if model.startswith("o"):
-                reasoning_summary_options.remove("concise")
-            stored_summary = options.get(
-                CONF_REASONING_SUMMARY, RECOMMENDED_REASONING_SUMMARY
-            )
-            if stored_summary not in reasoning_summary_options:
-                stored_summary = RECOMMENDED_REASONING_SUMMARY
-                options[CONF_REASONING_SUMMARY] = stored_summary
-            step_schema.update(
-                {
                     probatio.Optional(
                         CONF_REASONING_SUMMARY,
-                        default=stored_summary,
+                        default=options.get(
+                            CONF_REASONING_SUMMARY, RECOMMENDED_REASONING_SUMMARY
+                        ),
                     ): SelectSelector(
                         SelectSelectorConfig(
-                            options=reasoning_summary_options,
+                            options=["off", "auto", "concise", "detailed"],
                             translation_key=CONF_REASONING_SUMMARY,
                             mode=SelectSelectorMode.DROPDOWN,
                         )
                     ),
                 }
             )
-        elif CONF_REASONING_SUMMARY in options:
-            options.pop(CONF_REASONING_SUMMARY)
+        else:
+            options.pop(CONF_VERBOSITY, None)
+            options.pop(CONF_REASONING_SUMMARY, None)
 
         service_tiers = self._get_service_tiers(model)
-        if "flex" in service_tiers or "priority" in service_tiers:
+        if service_tiers != ["auto", "default"]:
             step_schema[
                 probatio.Optional(
                     CONF_SERVICE_TIER,
@@ -527,49 +517,32 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
         if options.get(CONF_SERVICE_TIER) not in service_tiers:
             options.pop(CONF_SERVICE_TIER, None)
 
-        if not model.startswith(tuple(UNSUPPORTED_WEB_SEARCH_MODELS)):
-            step_schema.update(
-                {
-                    probatio.Optional(
-                        CONF_WEB_SEARCH,
-                        default=RECOMMENDED_WEB_SEARCH,
-                    ): bool,
-                    probatio.Optional(
-                        CONF_WEB_SEARCH_CONTEXT_SIZE,
-                        default=RECOMMENDED_WEB_SEARCH_CONTEXT_SIZE,
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=["low", "medium", "high"],
-                            translation_key=CONF_WEB_SEARCH_CONTEXT_SIZE,
-                            mode=SelectSelectorMode.DROPDOWN,
-                        )
-                    ),
-                    probatio.Optional(
-                        CONF_WEB_SEARCH_USER_LOCATION,
-                        default=RECOMMENDED_WEB_SEARCH_USER_LOCATION,
-                    ): bool,
-                    probatio.Optional(
-                        CONF_WEB_SEARCH_INLINE_CITATIONS,
-                        default=RECOMMENDED_WEB_SEARCH_INLINE_CITATIONS,
-                    ): bool,
-                }
-            )
-        elif CONF_WEB_SEARCH in options:
-            options = {
-                k: v
-                for k, v in options.items()
-                if k
-                not in (
+        step_schema.update(
+            {
+                probatio.Optional(
                     CONF_WEB_SEARCH,
+                    default=RECOMMENDED_WEB_SEARCH,
+                ): bool,
+                probatio.Optional(
                     CONF_WEB_SEARCH_CONTEXT_SIZE,
+                    default=RECOMMENDED_WEB_SEARCH_CONTEXT_SIZE,
+                ): SelectSelector(
+                    SelectSelectorConfig(
+                        options=["low", "medium", "high"],
+                        translation_key=CONF_WEB_SEARCH_CONTEXT_SIZE,
+                        mode=SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                probatio.Optional(
                     CONF_WEB_SEARCH_USER_LOCATION,
-                    CONF_WEB_SEARCH_CITY,
-                    CONF_WEB_SEARCH_REGION,
-                    CONF_WEB_SEARCH_COUNTRY,
-                    CONF_WEB_SEARCH_TIMEZONE,
+                    default=RECOMMENDED_WEB_SEARCH_USER_LOCATION,
+                ): bool,
+                probatio.Optional(
                     CONF_WEB_SEARCH_INLINE_CITATIONS,
-                )
+                    default=RECOMMENDED_WEB_SEARCH_INLINE_CITATIONS,
+                ): bool,
             }
+        )
 
         if self._subentry_type == "ai_task_data" and not model.startswith(
             tuple(UNSUPPORTED_IMAGE_MODELS)
@@ -584,58 +557,42 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                         "gpt-image-2.5-sunburst",
                         "gpt-image-2.5-flare",
                         "gpt-image-2",
-                        "gpt-image-1.5",
-                        "gpt-image-1-mini",
                     ],
                     mode=SelectSelectorMode.DROPDOWN,
                 )
             )
 
         if user_input is not None:
-            if user_input.get(CONF_WEB_SEARCH):
-                if user_input.get(CONF_REASONING_EFFORT) == "minimal":
-                    errors[CONF_WEB_SEARCH] = "web_search_minimal_reasoning"
-                if user_input.get(CONF_WEB_SEARCH_USER_LOCATION) and not errors:
+            if user_input[CONF_WEB_SEARCH]:
+                if user_input[CONF_WEB_SEARCH_USER_LOCATION]:
                     user_input.update(await self._get_location_data())
                 else:
                     options.pop(CONF_WEB_SEARCH_CITY, None)
                     options.pop(CONF_WEB_SEARCH_REGION, None)
                     options.pop(CONF_WEB_SEARCH_COUNTRY, None)
                     options.pop(CONF_WEB_SEARCH_TIMEZONE, None)
-            if (
-                user_input.get(CONF_CODE_INTERPRETER)
-                and user_input.get(CONF_REASONING_EFFORT) == "minimal"
-            ):
-                errors[CONF_CODE_INTERPRETER] = "code_interpreter_minimal_reasoning"
 
             options.update(user_input)
-            if not errors:
-                if self._is_new:
-                    return self.async_create_entry(
-                        title=options.pop(CONF_NAME),
-                        data=options,
-                    )
-                return self.async_update_and_abort(
-                    self._get_entry(),
-                    self._get_reconfigure_subentry(),
+            if self._is_new:
+                return self.async_create_entry(
+                    title=options.pop(CONF_NAME),
                     data=options,
                 )
+            return self.async_update_and_abort(
+                self._get_entry(),
+                self._get_reconfigure_subentry(),
+                data=options,
+            )
 
         return self.async_show_form(
             step_id="model",
             data_schema=self.add_suggested_values_to_schema(
                 probatio.Schema(step_schema), options
             ),
-            errors=errors,
         )
 
     def _get_reasoning_options(self, model: str) -> list[str]:
         """Get reasoning effort options based on model."""
-        if not model.startswith(("o", "gpt-5", "gpt-6")) or model.startswith(
-            "gpt-5-pro"
-        ):
-            return []
-
         models_reasoning_map: dict[str | tuple[str, ...], list[str]] = {
             ("gpt-6-luna", "gpt-6.1-terra"): [
                 "none",
@@ -656,26 +613,27 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                 "xhigh",
             ],
             "gpt-5.1": ["none", "low", "medium", "high"],
-            "gpt-5": ["minimal", "low", "medium", "high"],
-            "": ["low", "medium", "high"],  # The default case
         }
 
         for prefix, options in models_reasoning_map.items():
             if model.startswith(prefix):
                 return options
-        return []  # pragma: no cover
+        return []
 
     def _get_service_tiers(self, model: str) -> list[str]:
         """Get service tier options based on model."""
         service_tiers = ["auto"]
 
-        if not model.startswith(tuple(UNSUPPORTED_FLEX_SERVICE_TIERS_MODELS)):
+        if model in SUPPORTED_FLEX_SERVICE_TIERS_MODELS:
             service_tiers.append("flex")
 
         service_tiers.append("default")
 
-        if not model.startswith(tuple(UNSUPPORTED_PRIORITY_SERVICE_TIERS_MODELS)):
+        if not model.startswith("gpt-5.2-pro"):
             service_tiers.append("priority")
+
+        if model.startswith(tuple(ULTRAFAST_SERVICE_TIERS_MODELS)):
+            service_tiers.append("ultrafast")
 
         return service_tiers
 

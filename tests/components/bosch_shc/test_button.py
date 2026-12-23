@@ -3,13 +3,15 @@
 from collections.abc import Generator
 from unittest.mock import MagicMock, patch
 
+from boschshcpy.services_impl import DetectionTestService, WalkTestService
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
+from homeassistant.components.bosch_shc.const import DOMAIN
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
-from homeassistant.const import Platform, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .conftest import (
     micromodule_dimmer_device,
@@ -253,3 +255,189 @@ async def test_dimmer_preview_buttons_disabled_by_default(
         entry = entity_registry.async_get(entity_id)
         assert entry is not None
         assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "request_value"),
+    [
+        (
+            "button.motion_detector_start_function_test",
+            WalkTestService.WalkStateRequest.WALK_STATE_START,
+        ),
+        (
+            "button.motion_detector_stop_function_test",
+            WalkTestService.WalkStateRequest.WALK_STATE_STOP,
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "device_buckets",
+    [{"motion_detectors2": [motion_detector2_device(supports_walk_test=True)]}],
+    indirect=True,
+)
+@pytest.mark.usefixtures("mock_session")
+async def test_walk_test_buttons(
+    hass: HomeAssistant,
+    mock_session: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_id: str,
+    request_value: WalkTestService.WalkStateRequest,
+) -> None:
+    """The walk test buttons send a start or stop request."""
+    await setup_integration(hass, mock_config_entry)
+    device = mock_session.device_helper.motion_detectors2[0]
+
+    await hass.services.async_call(
+        BUTTON_DOMAIN,
+        ButtonService.PRESS,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+
+    device.set_walk_state_request.assert_called_with(request_value)
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "request_value"),
+    [
+        (
+            "button.motion_detector_start_function_test",
+            DetectionTestService.DetectionStateRequest.DETECTION_STATE_START,
+        ),
+        (
+            "button.motion_detector_stop_function_test",
+            DetectionTestService.DetectionStateRequest.DETECTION_STATE_STOP,
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "device_buckets",
+    [{"motion_detectors2": [motion_detector2_device(supports_detection_test=True)]}],
+    indirect=True,
+)
+@pytest.mark.usefixtures("mock_session")
+async def test_detection_test_buttons(
+    hass: HomeAssistant,
+    mock_session: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_id: str,
+    request_value: DetectionTestService.DetectionStateRequest,
+) -> None:
+    """Without a walk test service, the detection test buttons are created."""
+    await setup_integration(hass, mock_config_entry)
+    device = mock_session.device_helper.motion_detectors2[0]
+
+    await hass.services.async_call(
+        BUTTON_DOMAIN,
+        ButtonService.PRESS,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+
+    device.set_detection_state_request.assert_called_with(request_value)
+
+
+@pytest.mark.parametrize(
+    "device_buckets",
+    [{"motion_detectors2": [motion_detector2_device()]}],
+    indirect=True,
+)
+@pytest.mark.usefixtures("mock_session")
+async def test_no_function_test_without_service(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A Motion Detector II without a test service gets no function test buttons."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get("button.motion_detector_start_function_test") is None
+
+
+@pytest.mark.parametrize(
+    "device_buckets",
+    [
+        {"motion_detectors2": [motion_detector2_device(supports_walk_test=True)]},
+        {"motion_detectors2": [motion_detector2_device(supports_detection_test=True)]},
+    ],
+    ids=["walk", "detection"],
+    indirect=True,
+)
+@pytest.mark.usefixtures("mock_session")
+async def test_function_test_unique_ids_independent_of_service(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Unique IDs do not depend on which test service the device exposes."""
+    await setup_integration(hass, mock_config_entry)
+
+    for entity_id, suffix in (
+        ("button.motion_detector_start_function_test", "function_test_start"),
+        ("button.motion_detector_stop_function_test", "function_test_stop"),
+    ):
+        entry = entity_registry.async_get(entity_id)
+        assert entry is not None
+        assert entry.unique_id.endswith(suffix)
+
+
+@pytest.mark.usefixtures("mock_session")
+async def test_intrusion_alarm_mute_button(
+    hass: HomeAssistant,
+    mock_session: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """The mute button sits on the alarm system's device and mutes the alarm."""
+    with patch(
+        "homeassistant.components.bosch_shc.PLATFORMS",
+        [Platform.ALARM_CONTROL_PANEL, Platform.BUTTON],
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    entry = entity_registry.async_get("button.alarm_system_mute_alarm")
+    assert entry is not None
+    assert entry.unique_id == "test-mac_com.bosch.tt.intrusion.system_mute"
+    device = device_registry.async_get(entry.device_id)
+    assert device is not None
+    assert device.identifiers == {(DOMAIN, "test-mac_com.bosch.tt.intrusion.system")}
+    panel = entity_registry.async_get("alarm_control_panel.alarm_system")
+    assert panel is not None
+    assert panel.device_id == entry.device_id
+
+    await hass.services.async_call(
+        BUTTON_DOMAIN,
+        ButtonService.PRESS,
+        {TargetKey.ENTITY_ID: "button.alarm_system_mute_alarm"},
+        blocking=True,
+    )
+
+    mock_session.intrusion_system.mute.assert_called_once_with()
+
+
+@pytest.mark.usefixtures("mock_session")
+async def test_intrusion_alarm_mute_button_follows_availability(
+    hass: HomeAssistant,
+    mock_session: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """The mute button is unavailable while the alarm system is unavailable."""
+    await setup_integration(hass, mock_config_entry)
+    system = mock_session.intrusion_system
+    entity_id = "button.alarm_system_mute_alarm"
+    assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
+
+    callback = next(
+        call.args[1]
+        for call in system.subscribe_callback.call_args_list
+        if call.args[0].endswith("_mute")
+    )
+    system.system_availability = False
+    callback()
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+    system.system_availability = True
+    callback()
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state != STATE_UNAVAILABLE

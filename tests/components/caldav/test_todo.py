@@ -21,14 +21,9 @@ from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.todo import (
-    ATTR_DESCRIPTION,
-    ATTR_DUE_DATE,
-    ATTR_DUE_DATETIME,
-    ATTR_ITEM,
-    ATTR_RENAME,
-    ATTR_STATUS,
     DOMAIN as TODO_DOMAIN,
-    TodoServices,
+    TodoService,
+    TodoServiceArgument,
     intent as todo_intent,
 )
 from homeassistant.const import Platform, TargetKey
@@ -292,7 +287,7 @@ async def test_completed(
 
     result = await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.GET_ITEMS,
+        TodoService.GET_ITEMS,
         {},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
@@ -325,11 +320,11 @@ async def test_supported_components(
             {"status": "NEEDS-ACTION", "summary": "Cheese"},
         ),
         (
-            {ATTR_DUE_DATE: "2023-11-18"},
+            {TodoServiceArgument.DUE_DATE: "2023-11-18"},
             {"status": "NEEDS-ACTION", "summary": "Cheese", "due": date(2023, 11, 18)},
         ),
         (
-            {ATTR_DUE_DATETIME: "2023-11-18T08:30:00-06:00"},
+            {TodoServiceArgument.DUE_DATETIME: "2023-11-18T08:30:00-06:00"},
             {
                 "status": "NEEDS-ACTION",
                 "summary": "Cheese",
@@ -337,7 +332,7 @@ async def test_supported_components(
             },
         ),
         (
-            {ATTR_DESCRIPTION: "Make sure to get Swiss"},
+            {TodoServiceArgument.DESCRIPTION: "Make sure to get Swiss"},
             {
                 "status": "NEEDS-ACTION",
                 "summary": "Cheese",
@@ -345,19 +340,19 @@ async def test_supported_components(
             },
         ),
         (
-            {ATTR_ITEM: "Line\rtwo\x00"},
+            {TodoServiceArgument.ITEM: "Line\rtwo\x00"},
             {"status": "NEEDS-ACTION", "summary": "Line\ntwo"},
         ),
         (
-            {ATTR_DESCRIPTION: "Line\r\ntwo\x7f"},
+            {TodoServiceArgument.DESCRIPTION: "Line\r\ntwo\x7f"},
             {"status": "NEEDS-ACTION", "summary": "Cheese", "description": "Line\ntwo"},
         ),
         (
-            {ATTR_ITEM: "\x00"},
+            {TodoServiceArgument.ITEM: "\x00"},
             {"status": "NEEDS-ACTION", "summary": ""},
         ),
         (
-            {ATTR_DESCRIPTION: "\x00"},
+            {TodoServiceArgument.DESCRIPTION: "\x00"},
             {"status": "NEEDS-ACTION", "summary": "Cheese"},
         ),
     ],
@@ -393,8 +388,8 @@ async def test_add_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "Cheese", **item_data},
+        TodoService.ADD_ITEM,
+        {TodoServiceArgument.ITEM: "Cheese", **item_data},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
@@ -427,8 +422,8 @@ async def test_add_item_failure(
     with pytest.raises(HomeAssistantError, match="CalDAV save error"):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.ADD_ITEM,
-            {ATTR_ITEM: "Cheese"},
+            TodoService.ADD_ITEM,
+            {TodoServiceArgument.ITEM: "Cheese"},
             target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
         )
@@ -439,7 +434,7 @@ async def test_add_item_failure(
     ("update_data", "expected_ics", "expected_state", "expected_item"),
     [
         (
-            {ATTR_RENAME: "Swiss Cheese"},
+            {TodoServiceArgument.RENAME: "Swiss Cheese"},
             [
                 "DESCRIPTION:Any kind will do",
                 "DUE;VALUE=DATE:20171126",
@@ -456,7 +451,7 @@ async def test_add_item_failure(
             },
         ),
         (
-            {ATTR_STATUS: "needs_action"},
+            {TodoServiceArgument.STATUS: "needs_action"},
             [
                 "DESCRIPTION:Any kind will do",
                 "DUE;VALUE=DATE:20171126",
@@ -473,7 +468,7 @@ async def test_add_item_failure(
             },
         ),
         (
-            {ATTR_STATUS: "completed"},
+            {TodoServiceArgument.STATUS: "completed"},
             [
                 "COMPLETED:20231125T120000Z",
                 "DESCRIPTION:Any kind will do",
@@ -492,7 +487,10 @@ async def test_add_item_failure(
             },
         ),
         (
-            {ATTR_RENAME: "Swiss Cheese", ATTR_STATUS: "needs_action"},
+            {
+                TodoServiceArgument.RENAME: "Swiss Cheese",
+                TodoServiceArgument.STATUS: "needs_action",
+            },
             [
                 "DESCRIPTION:Any kind will do",
                 "DUE;VALUE=DATE:20171126",
@@ -509,7 +507,7 @@ async def test_add_item_failure(
             },
         ),
         (
-            {ATTR_DUE_DATE: "2023-11-18"},
+            {TodoServiceArgument.DUE_DATE: "2023-11-18"},
             [
                 "DESCRIPTION:Any kind will do",
                 "DUE;VALUE=DATE:20231118",
@@ -526,7 +524,7 @@ async def test_add_item_failure(
             },
         ),
         (
-            {ATTR_DUE_DATETIME: "2023-11-18T08:30:00-06:00"},
+            {TodoServiceArgument.DUE_DATETIME: "2023-11-18T08:30:00-06:00"},
             [
                 "DESCRIPTION:Any kind will do",
                 "DUE;TZID=America/Regina:20231118T083000",
@@ -543,7 +541,7 @@ async def test_add_item_failure(
             },
         ),
         (
-            {ATTR_DUE_DATETIME: None},
+            {TodoServiceArgument.DUE_DATETIME: None},
             [
                 "DESCRIPTION:Any kind will do",
                 "STATUS:NEEDS-ACTION",
@@ -558,7 +556,7 @@ async def test_add_item_failure(
             },
         ),
         (
-            {ATTR_DESCRIPTION: "Make sure to get Swiss"},
+            {TodoServiceArgument.DESCRIPTION: "Make sure to get Swiss"},
             [
                 "DESCRIPTION:Make sure to get Swiss",
                 "DUE;VALUE=DATE:20171126",
@@ -575,7 +573,7 @@ async def test_add_item_failure(
             },
         ),
         (
-            {ATTR_DESCRIPTION: None},
+            {TodoServiceArgument.DESCRIPTION: None},
             ["DUE;VALUE=DATE:20171126", "STATUS:NEEDS-ACTION", "SUMMARY:Cheese"],
             "1",
             {
@@ -625,9 +623,9 @@ async def test_update_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
-            ATTR_ITEM: "Cheese",
+            TodoServiceArgument.ITEM: "Cheese",
             **update_data,
         },
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
@@ -646,7 +644,7 @@ async def test_update_item(
 
     result = await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.GET_ITEMS,
+        TodoService.GET_ITEMS,
         {},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
@@ -661,27 +659,27 @@ async def test_update_item(
     [
         (
             TODO_COMPLETED_AT,
-            {ATTR_RENAME: "Red Wine"},
+            {TodoServiceArgument.RENAME: "Red Wine"},
             ["COMPLETED:20231125T120000Z", "STATUS:COMPLETED", "SUMMARY:Red Wine"],
         ),
         (
             TODO_COMPLETED_AT,
-            {ATTR_STATUS: "needs_action"},
+            {TodoServiceArgument.STATUS: "needs_action"},
             ["STATUS:NEEDS-ACTION", "SUMMARY:Wine"],
         ),
         (
             TODO_COMPLETED_AT.replace("STATUS:COMPLETED", "STATUS:NEEDS-ACTION"),
-            {ATTR_RENAME: "Red Wine"},
+            {TodoServiceArgument.RENAME: "Red Wine"},
             ["STATUS:NEEDS-ACTION", "SUMMARY:Red Wine"],
         ),
         (
             TODO_COMPLETED_AT.replace("STATUS:COMPLETED", "STATUS:NEEDS-ACTION"),
-            {ATTR_STATUS: "completed"},
+            {TodoServiceArgument.STATUS: "completed"},
             ["COMPLETED:20240102T030405Z", "STATUS:COMPLETED", "SUMMARY:Wine"],
         ),
         (
             TODO_COMPLETED.replace("STATUS:COMPLETED", "STATUS:CANCELLED"),
-            {ATTR_RENAME: "Red Wine"},
+            {TodoServiceArgument.RENAME: "Red Wine"},
             ["STATUS:COMPLETED", "SUMMARY:Red Wine"],
         ),
     ],
@@ -713,8 +711,8 @@ async def test_update_item_completed_time(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: "Wine", **update_data},
+        TodoService.UPDATE_ITEM,
+        {TodoServiceArgument.ITEM: "Wine", **update_data},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
@@ -743,10 +741,10 @@ async def test_update_item_failure(
     with pytest.raises(HomeAssistantError, match="CalDAV save error"):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.UPDATE_ITEM,
+            TodoService.UPDATE_ITEM,
             {
-                ATTR_ITEM: "Cheese",
-                ATTR_STATUS: "completed",
+                TodoServiceArgument.ITEM: "Cheese",
+                TodoServiceArgument.STATUS: "completed",
             },
             target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
@@ -781,10 +779,10 @@ async def test_update_item_lookup_failure(
     with pytest.raises(HomeAssistantError, match=match):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.UPDATE_ITEM,
+            TodoService.UPDATE_ITEM,
             {
-                ATTR_ITEM: "Cheese",
-                ATTR_STATUS: "completed",
+                TodoServiceArgument.ITEM: "Cheese",
+                TodoServiceArgument.STATUS: "completed",
             },
             target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
@@ -834,8 +832,8 @@ async def test_remove_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.REMOVE_ITEM,
-        {ATTR_ITEM: uids_to_delete},
+        TodoService.REMOVE_ITEM,
+        {TodoServiceArgument.ITEM: uids_to_delete},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
@@ -868,8 +866,8 @@ async def test_remove_item_lookup_failure(
     with pytest.raises(HomeAssistantError, match=match):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.REMOVE_ITEM,
-            {ATTR_ITEM: "Cheese"},
+            TodoService.REMOVE_ITEM,
+            {TodoServiceArgument.ITEM: "Cheese"},
             target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
         )
@@ -897,8 +895,8 @@ async def test_remove_item_failure(
     with pytest.raises(HomeAssistantError, match="CalDAV delete error"):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.REMOVE_ITEM,
-            {ATTR_ITEM: "Cheese"},
+            TodoService.REMOVE_ITEM,
+            {TodoServiceArgument.ITEM: "Cheese"},
             target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
         )
@@ -925,8 +923,8 @@ async def test_remove_item_not_found(
     with pytest.raises(HomeAssistantError, match="changed or deleted on the server"):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.REMOVE_ITEM,
-            {ATTR_ITEM: "Cheese"},
+            TodoService.REMOVE_ITEM,
+            {TodoServiceArgument.ITEM: "Cheese"},
             target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
         )
@@ -979,10 +977,10 @@ async def test_subscribe(
     ]
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
-            ATTR_ITEM: "Cheese",
-            ATTR_RENAME: "Milk",
+            TodoServiceArgument.ITEM: "Cheese",
+            TodoServiceArgument.RENAME: "Milk",
         },
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
@@ -1155,21 +1153,28 @@ async def test_update_after_failed_read(
     ("service", "data", "todos_after", "expected_state"),
     [
         pytest.param(
-            TodoServices.ADD_ITEM,
-            {ATTR_ITEM: "Milk"},
+            TodoService.ADD_ITEM,
+            {TodoServiceArgument.ITEM: "Milk"},
             [TODO_NEEDS_ACTION, TODO_NO_STATUS],
             "2",
             id="add",
         ),
         pytest.param(
-            TodoServices.UPDATE_ITEM,
-            {ATTR_ITEM: "Cheese", ATTR_STATUS: "completed"},
+            TodoService.UPDATE_ITEM,
+            {
+                TodoServiceArgument.ITEM: "Cheese",
+                TodoServiceArgument.STATUS: "completed",
+            },
             [TODO_COMPLETED],
             "0",
             id="update",
         ),
         pytest.param(
-            TodoServices.REMOVE_ITEM, {ATTR_ITEM: ["Cheese"]}, [], "0", id="remove"
+            TodoService.REMOVE_ITEM,
+            {TodoServiceArgument.ITEM: ["Cheese"]},
+            [],
+            "0",
+            id="remove",
         ),
     ],
 )
@@ -1178,7 +1183,7 @@ async def test_update_after_write(
     config_entry: MockConfigEntry,
     dav_client: Mock,
     calendar: Mock,
-    service: TodoServices,
+    service: TodoService,
     data: dict[str, Any],
     todos_after: list[str],
     expected_state: str,
@@ -1221,8 +1226,8 @@ def add_item_from_executor(hass: HomeAssistant) -> None:
     asyncio.run_coroutine_threadsafe(
         hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.ADD_ITEM,
-            {ATTR_ITEM: "Cheese"},
+            TodoService.ADD_ITEM,
+            {TodoServiceArgument.ITEM: "Cheese"},
             target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
         ),
@@ -1347,8 +1352,8 @@ async def test_reads_after_write_not_repeated_while_they_fail(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "Cheese"},
+        TodoService.ADD_ITEM,
+        {TodoServiceArgument.ITEM: "Cheese"},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
@@ -1377,8 +1382,8 @@ async def test_update_after_partial_delete(
     with pytest.raises(HomeAssistantError, match="CalDAV delete error"):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.REMOVE_ITEM,
-            {ATTR_ITEM: ["Cheese", "Milk"]},
+            TodoService.REMOVE_ITEM,
+            {TodoServiceArgument.ITEM: ["Cheese", "Milk"]},
             target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
         )
@@ -1478,7 +1483,7 @@ async def test_todo_list_order(
 
     result = await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.GET_ITEMS,
+        TodoService.GET_ITEMS,
         {},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
@@ -1729,7 +1734,7 @@ async def test_move_item(
     assert saved_positions(dav_client) == expected_saved
     result = await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.GET_ITEMS,
+        TodoService.GET_ITEMS,
         {"status": ["needs_action"]},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
@@ -1923,8 +1928,11 @@ async def test_move_item_in_place_refreshes(
 @pytest.mark.parametrize(
     ("service", "data"),
     [
-        (TodoServices.UPDATE_ITEM, {ATTR_ITEM: "b", ATTR_STATUS: "completed"}),
-        (TodoServices.REMOVE_ITEM, {ATTR_ITEM: ["b"]}),
+        (
+            TodoService.UPDATE_ITEM,
+            {TodoServiceArgument.ITEM: "b", TodoServiceArgument.STATUS: "completed"},
+        ),
+        (TodoService.REMOVE_ITEM, {TodoServiceArgument.ITEM: ["b"]}),
     ],
     ids=["update", "remove"],
 )
@@ -1933,7 +1941,7 @@ async def test_write_waits_for_move(
     config_entry: MockConfigEntry,
     dav_client: Mock,
     calendar: Mock,
-    service: TodoServices,
+    service: TodoService,
     data: dict[str, Any],
     hass_ws_client: WebSocketGenerator,
 ) -> None:
@@ -2010,7 +2018,7 @@ async def test_update_after_move(
 
     result = await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.GET_ITEMS,
+        TodoService.GET_ITEMS,
         {},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
@@ -2377,7 +2385,7 @@ async def get_items(hass: HomeAssistant) -> list[dict[str, Any]]:
     """Return the items the list shows."""
     result = await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.GET_ITEMS,
+        TodoService.GET_ITEMS,
         {},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
@@ -2390,8 +2398,8 @@ async def update_item(hass: HomeAssistant, item: str, **data: Any) -> None:
     """Update an item of the list."""
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: item, **data},
+        TodoService.UPDATE_ITEM,
+        {TodoServiceArgument.ITEM: item, **data},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
@@ -2494,12 +2502,14 @@ READ_BY_ICALENDAR = sorted_todo("a", "DTSTAMP:20010101T000000Z")
     ("service", "data"),
     [
         pytest.param(
-            TodoServices.UPDATE_ITEM,
-            {ATTR_ITEM: "a", ATTR_DUE_DATE: "2001-02-01"},
+            TodoService.UPDATE_ITEM,
+            {TodoServiceArgument.ITEM: "a", TodoServiceArgument.DUE_DATE: "2001-02-01"},
             id="update",
         ),
         pytest.param(
-            TodoServices.REMOVE_ITEM, {ATTR_ITEM: ["b", "a", "c"]}, id="remove"
+            TodoService.REMOVE_ITEM,
+            {TodoServiceArgument.ITEM: ["b", "a", "c"]},
+            id="remove",
         ),
     ],
 )
@@ -2509,7 +2519,7 @@ async def test_write_item_changed_elsewhere(
     server: FakeServer,
     listed: str,
     changed: str,
-    service: TodoServices,
+    service: TodoService,
     data: dict[str, Any],
 ) -> None:
     """Test a write is refused if what it writes was changed since the list was read."""
@@ -2581,7 +2591,7 @@ async def test_update_item_goes_through(
     await hass.config_entries.async_setup(config_entry.entry_id)
     server.store_ics("a", changed)
 
-    await update_item(hass, "a", **{ATTR_STATUS: "completed"})
+    await update_item(hass, "a", **{TodoServiceArgument.STATUS: "completed"})
 
     lines = server.todos["a"].splitlines()
     assert "STATUS:COMPLETED" in lines
@@ -2630,8 +2640,8 @@ async def test_remove_item_goes_through(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.REMOVE_ITEM,
-        {ATTR_ITEM: items},
+        TodoService.REMOVE_ITEM,
+        {TodoServiceArgument.ITEM: items},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
@@ -2649,7 +2659,7 @@ async def test_update_item_icalendar_cant_read_gives_unreadable_error(
     await hass.config_entries.async_setup(config_entry.entry_id)
 
     with pytest.raises(HomeAssistantError) as err:
-        await update_item(hass, "a", **{ATTR_STATUS: "completed"})
+        await update_item(hass, "a", **{TodoServiceArgument.STATUS: "completed"})
 
     assert err.value.translation_key == "item_unreadable"
     assert server.todos["a"] == ONLY_VOBJECT_READS
@@ -2659,11 +2669,13 @@ async def test_update_item_icalendar_cant_read_gives_unreadable_error(
     ("service", "data"),
     [
         pytest.param(
-            TodoServices.UPDATE_ITEM,
-            {ATTR_ITEM: "a", ATTR_STATUS: "completed"},
+            TodoService.UPDATE_ITEM,
+            {TodoServiceArgument.ITEM: "a", TodoServiceArgument.STATUS: "completed"},
             id="update",
         ),
-        pytest.param(TodoServices.REMOVE_ITEM, {ATTR_ITEM: ["a"]}, id="remove"),
+        pytest.param(
+            TodoService.REMOVE_ITEM, {TodoServiceArgument.ITEM: ["a"]}, id="remove"
+        ),
     ],
 )
 async def test_write_item_made_unreadable_elsewhere_reads_list_again(
@@ -2671,7 +2683,7 @@ async def test_write_item_made_unreadable_elsewhere_reads_list_again(
     config_entry: MockConfigEntry,
     calendar: Mock,
     server: FakeServer,
-    service: TodoServices,
+    service: TodoService,
     data: dict[str, Any],
 ) -> None:
     """Test a write of an item made unreadable elsewhere fails and reads the list again."""
@@ -2744,10 +2756,10 @@ async def test_update_item_repaired_elsewhere_goes_through_once_read(
     await hass.config_entries.async_setup(config_entry.entry_id)
     server.store_ics("a", READ_BY_ICALENDAR)
     with pytest.raises(HomeAssistantError):
-        await update_item(hass, "a", **{ATTR_STATUS: "completed"})
+        await update_item(hass, "a", **{TodoServiceArgument.STATUS: "completed"})
     await hass.async_block_till_done()
 
-    await update_item(hass, "a", **{ATTR_STATUS: "completed"})
+    await update_item(hass, "a", **{TodoServiceArgument.STATUS: "completed"})
 
     assert "STATUS:COMPLETED" in server.todos["a"].splitlines()
 
@@ -2768,7 +2780,7 @@ async def test_update_item_found_without_strong_etag(
     calendar.get_todo_by_uid.side_effect = lambda uid: server.lookup(uid, etag_kind)
     await hass.config_entries.async_setup(config_entry.entry_id)
 
-    await update_item(hass, "a", **{ATTR_STATUS: "completed"})
+    await update_item(hass, "a", **{TodoServiceArgument.STATUS: "completed"})
 
     assert "STATUS:COMPLETED" in server.todos["a"].splitlines()
 
@@ -2800,7 +2812,7 @@ async def test_update_item_found_with_occurrences_in_another_order(
         return todo
 
     calendar.get_todo_by_uid.side_effect = reordered
-    await update_item(hass, "b", **{ATTR_STATUS: "completed"})
+    await update_item(hass, "b", **{TodoServiceArgument.STATUS: "completed"})
 
     stored = icalendar.Calendar.from_ical(server.todos["b"]).subcomponents
     assert [
@@ -2817,11 +2829,13 @@ async def test_update_item_found_with_occurrences_in_another_order(
     ("service", "data"),
     [
         pytest.param(
-            TodoServices.UPDATE_ITEM,
-            {ATTR_ITEM: "a", ATTR_STATUS: "completed"},
+            TodoService.UPDATE_ITEM,
+            {TodoServiceArgument.ITEM: "a", TodoServiceArgument.STATUS: "completed"},
             id="update",
         ),
-        pytest.param(TodoServices.REMOVE_ITEM, {ATTR_ITEM: ["a"]}, id="remove"),
+        pytest.param(
+            TodoService.REMOVE_ITEM, {TodoServiceArgument.ITEM: ["a"]}, id="remove"
+        ),
     ],
 )
 async def test_poll_skips_unchanged_list_again_after_item_changed_elsewhere(
@@ -2829,7 +2843,7 @@ async def test_poll_skips_unchanged_list_again_after_item_changed_elsewhere(
     config_entry: MockConfigEntry,
     calendar: Mock,
     server: FakeServer,
-    service: TodoServices,
+    service: TodoService,
     data: dict[str, Any],
 ) -> None:
     """Test a refused write is followed by full reads until a new sync token."""
@@ -2871,8 +2885,8 @@ async def test_remove_item_expects_only_a_strong_etag(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.REMOVE_ITEM,
-        {ATTR_ITEM: ["a", "b"]},
+        TodoService.REMOVE_ITEM,
+        {TodoServiceArgument.ITEM: ["a", "b"]},
         target={TargetKey.ENTITY_ID: TEST_ENTITY},
         blocking=True,
     )
@@ -2911,8 +2925,8 @@ async def test_remove_item_removed_elsewhere_during_delete(
     with pytest.raises(HomeAssistantError) as err:
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.REMOVE_ITEM,
-            {ATTR_ITEM: ["a"]},
+            TodoService.REMOVE_ITEM,
+            {TodoServiceArgument.ITEM: ["a"]},
             target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
         )
@@ -3032,7 +3046,7 @@ async def update_before_refresh(
 ) -> None:
     """Rename the item b, and fail the read of the list after it."""
     calendar.search.side_effect = DAVError
-    await update_item(hass, "b", **{ATTR_RENAME: "renamed"})
+    await update_item(hass, "b", **{TodoServiceArgument.RENAME: "renamed"})
 
 
 async def update_timed_out(
@@ -3044,7 +3058,7 @@ async def update_timed_out(
     """Rename the item b with a save that is stored but times out."""
     server.time_out_next_put()
     with pytest.raises(HomeAssistantError, match="CalDAV save error"):
-        await update_item(hass, "b", **{ATTR_RENAME: "renamed"})
+        await update_item(hass, "b", **{TodoServiceArgument.RENAME: "renamed"})
 
 
 async def update_during_read(
@@ -3059,7 +3073,7 @@ async def update_during_read(
         todos = server.search()
         calendar.search.side_effect = DAVError
         asyncio.run_coroutine_threadsafe(
-            update_item(hass, "b", **{ATTR_RENAME: "renamed"}), hass.loop
+            update_item(hass, "b", **{TodoServiceArgument.RENAME: "renamed"}), hass.loop
         ).result()
         return todos
 
@@ -3131,7 +3145,7 @@ async def test_update_item_after_own_update(
 
     await own_write(hass, hass_ws_client, calendar, server)
     await hass.async_block_till_done()
-    await update_item(hass, "b", **{ATTR_STATUS: "completed"})
+    await update_item(hass, "b", **{TodoServiceArgument.STATUS: "completed"})
 
     lines = server.todos["b"].splitlines()
     assert "SUMMARY:renamed" in lines
@@ -3142,18 +3156,27 @@ async def test_update_item_after_own_update(
     "first",
     [
         pytest.param(
-            {ATTR_DESCRIPTION: "Two liters "}, id="description_trailing_space"
+            {TodoServiceArgument.DESCRIPTION: "Two liters "},
+            id="description_trailing_space",
         ),
         pytest.param(
-            {ATTR_DESCRIPTION: 'Say \\"hi\\"'}, id="description_backslash_quote"
+            {TodoServiceArgument.DESCRIPTION: 'Say \\"hi\\"'},
+            id="description_backslash_quote",
         ),
-        pytest.param({ATTR_RENAME: 'Say \\"hi\\"'}, id="summary_backslash_quote"),
         pytest.param(
-            {ATTR_DESCRIPTION: "Ring\x00\x08\x0b\x0c\x0e\x1f"},
+            {TodoServiceArgument.RENAME: 'Say \\"hi\\"'}, id="summary_backslash_quote"
+        ),
+        pytest.param(
+            {TodoServiceArgument.DESCRIPTION: "Ring\x00\x08\x0b\x0c\x0e\x1f"},
             id="description_control_characters",
         ),
-        pytest.param({ATTR_RENAME: "Line\rtwo"}, id="summary_carriage_return"),
-        pytest.param({ATTR_DESCRIPTION: "Line\rtwo"}, id="description_carriage_return"),
+        pytest.param(
+            {TodoServiceArgument.RENAME: "Line\rtwo"}, id="summary_carriage_return"
+        ),
+        pytest.param(
+            {TodoServiceArgument.DESCRIPTION: "Line\rtwo"},
+            id="description_carriage_return",
+        ),
     ],
 )
 async def test_update_item_after_own_update_read_back_cleaned_up(
@@ -3169,7 +3192,7 @@ async def test_update_item_after_own_update_read_back_cleaned_up(
     calendar.search.side_effect = DAVError
 
     await update_item(hass, "a", **first)
-    await update_item(hass, "a", **{ATTR_STATUS: "completed"})
+    await update_item(hass, "a", **{TodoServiceArgument.STATUS: "completed"})
 
     assert "STATUS:COMPLETED" in server.todos["a"].splitlines()
 
@@ -3178,22 +3201,22 @@ async def test_update_item_after_own_update_read_back_cleaned_up(
     ("data", "line"),
     [
         pytest.param(
-            {ATTR_RENAME: "Line\rtwo"},
+            {TodoServiceArgument.RENAME: "Line\rtwo"},
             "SUMMARY:Line\\ntwo",
             id="summary_carriage_return",
         ),
         pytest.param(
-            {ATTR_DESCRIPTION: "Line\r\ntwo"},
+            {TodoServiceArgument.DESCRIPTION: "Line\r\ntwo"},
             "DESCRIPTION:Line\\ntwo",
             id="description_crlf",
         ),
         pytest.param(
-            {ATTR_DESCRIPTION: "Line\rtwo"},
+            {TodoServiceArgument.DESCRIPTION: "Line\rtwo"},
             "DESCRIPTION:Line\\ntwo",
             id="description_carriage_return",
         ),
         pytest.param(
-            {ATTR_DESCRIPTION: "Tab\there\x00\x08\x0b\x0c\x0e\x1f\x7f"},
+            {TodoServiceArgument.DESCRIPTION: "Tab\there\x00\x08\x0b\x0c\x0e\x1f\x7f"},
             "DESCRIPTION:Tab\there",
             id="description_control_characters",
         ),
@@ -3239,13 +3262,13 @@ async def test_update_item_changed_elsewhere_after_own_writes(
     await hass.async_block_till_done()
     calendar.search.side_effect = server.search
 
-    await update_item(hass, "b", **{ATTR_DESCRIPTION: "Second"})
+    await update_item(hass, "b", **{TodoServiceArgument.DESCRIPTION: "Second"})
     await hass.async_block_till_done()
     assert "DESCRIPTION:Second" in server.todos["b"].splitlines()
 
     server.store("b", "DESCRIPTION:Added elsewhere")
     with pytest.raises(HomeAssistantError) as err:
-        await update_item(hass, "b", **{ATTR_DESCRIPTION: "Third"})
+        await update_item(hass, "b", **{TodoServiceArgument.DESCRIPTION: "Third"})
     assert err.value.translation_key == "item_changed"
     assert "DESCRIPTION:Added elsewhere" in server.todos["b"]
 
@@ -3273,7 +3296,7 @@ async def test_update_item_changed_elsewhere_and_read_during_lookup(
     # A plain function, as the test harness runs a Mock in the event loop
     calendar.get_todo_by_uid = refresh_during_lookup
     with pytest.raises(HomeAssistantError) as err:
-        await update_item(hass, "a", **{ATTR_STATUS: "completed"})
+        await update_item(hass, "a", **{TodoServiceArgument.STATUS: "completed"})
 
     assert err.value.translation_key == "item_changed"
     assert "DESCRIPTION:Added elsewhere" in server.todos["a"]
@@ -3298,7 +3321,7 @@ async def test_update_item_changed_elsewhere_after_lookup_with_occurrence_first(
 
     calendar.get_todo_by_uid.side_effect = change_after_lookup
     with pytest.raises(HomeAssistantError) as err:
-        await update_item(hass, "b", **{ATTR_STATUS: "completed"})
+        await update_item(hass, "b", **{TodoServiceArgument.STATUS: "completed"})
 
     assert err.value.translation_key == "item_changed"
     assert server.todos["b"] == changed
@@ -3329,7 +3352,7 @@ async def test_update_item_changed_elsewhere_after_own_write_before_refresh(
     server.store(uid, "DESCRIPTION:Added elsewhere")
 
     with pytest.raises(HomeAssistantError) as err:
-        await update_item(hass, uid, **{ATTR_STATUS: "completed"})
+        await update_item(hass, uid, **{TodoServiceArgument.STATUS: "completed"})
     assert err.value.translation_key == "item_changed"
     assert "DESCRIPTION:Added elsewhere" in server.todos[uid]
 
@@ -3352,7 +3375,7 @@ async def test_update_item_moved_after_it_changed_elsewhere(
     calendar.search.side_effect = DAVError
 
     with pytest.raises(HomeAssistantError) as err:
-        await update_item(hass, "b", **{ATTR_STATUS: "completed"})
+        await update_item(hass, "b", **{TodoServiceArgument.STATUS: "completed"})
     assert err.value.translation_key == "item_changed"
     assert "DESCRIPTION:Added elsewhere" in server.todos["b"]
 
@@ -3385,7 +3408,7 @@ async def test_update_item_spread_out_by_move(
     assert "X-APPLE-SORT-ORDER:101" not in server.todos["b"]
     calendar.search.side_effect = DAVError
 
-    await update_item(hass, "b", **{ATTR_STATUS: "completed"})
+    await update_item(hass, "b", **{TodoServiceArgument.STATUS: "completed"})
     assert "STATUS:COMPLETED" in server.todos["b"].splitlines()
 
 
@@ -3419,11 +3442,11 @@ async def test_update_item_changed_elsewhere_after_lookup_with_schedule_tag(
 
     calendar.get_todo_by_uid.side_effect = change_after_lookup
     with pytest.raises(HomeAssistantError) as err:
-        await update_item(hass, "a", **{ATTR_STATUS: "completed"})
+        await update_item(hass, "a", **{TodoServiceArgument.STATUS: "completed"})
     await hass.async_block_till_done()
     assert err.value.translation_key == "item_changed"
 
-    await update_item(hass, "a", **{ATTR_RENAME: "renamed"})
+    await update_item(hass, "a", **{TodoServiceArgument.RENAME: "renamed"})
     lines = server.todos["a"].splitlines()
     assert "SUMMARY:renamed" in lines
     assert "DESCRIPTION:Added elsewhere" in lines
@@ -3450,12 +3473,12 @@ async def test_update_item_changed_elsewhere_after_own_save_failed(
 
     fail_next_put(server)
     with pytest.raises(HomeAssistantError, match="CalDAV save error"):
-        await update_item(hass, "a", **{ATTR_RENAME: "renamed"})
+        await update_item(hass, "a", **{TodoServiceArgument.RENAME: "renamed"})
     await hass.async_block_till_done()
     server.store("a", "DESCRIPTION:Added elsewhere")
 
     with pytest.raises(HomeAssistantError) as err:
-        await update_item(hass, "a", **{ATTR_STATUS: "completed"})
+        await update_item(hass, "a", **{TodoServiceArgument.STATUS: "completed"})
     assert err.value.translation_key == "item_changed"
     assert "DESCRIPTION:Added elsewhere" in server.todos["a"]
 
@@ -3464,11 +3487,13 @@ async def test_update_item_changed_elsewhere_after_own_save_failed(
     ("service", "data"),
     [
         pytest.param(
-            TodoServices.UPDATE_ITEM,
-            {ATTR_ITEM: "a", ATTR_RENAME: "renamed"},
+            TodoService.UPDATE_ITEM,
+            {TodoServiceArgument.ITEM: "a", TodoServiceArgument.RENAME: "renamed"},
             id="update",
         ),
-        pytest.param(TodoServices.REMOVE_ITEM, {ATTR_ITEM: ["a"]}, id="remove"),
+        pytest.param(
+            TodoService.REMOVE_ITEM, {TodoServiceArgument.ITEM: ["a"]}, id="remove"
+        ),
     ],
 )
 async def test_write_item_removed_elsewhere(
@@ -3476,7 +3501,7 @@ async def test_write_item_removed_elsewhere(
     config_entry: MockConfigEntry,
     calendar: Mock,
     server: FakeServer,
-    service: TodoServices,
+    service: TodoService,
     data: dict[str, Any],
 ) -> None:
     """Test a write of an item removed since the list was read shows the list without it."""
@@ -3535,7 +3560,7 @@ async def test_update_item_changed_elsewhere_after_lookup(
 
     calendar.get_todo_by_uid.side_effect = change_after_lookup
     with pytest.raises(HomeAssistantError) as err:
-        await update_item(hass, "a", **{ATTR_RENAME: "renamed"})
+        await update_item(hass, "a", **{TodoServiceArgument.RENAME: "renamed"})
     await hass.async_block_till_done()
 
     assert err.value.translation_key == "item_changed"
@@ -3552,10 +3577,12 @@ async def test_update_item_again_while_it_is_saved(
     server.store("a")
     await hass.config_entries.async_setup(config_entry.entry_id)
     saving, release = server.hold_next_put()
-    rename = hass.async_create_task(update_item(hass, "a", **{ATTR_RENAME: "renamed"}))
+    rename = hass.async_create_task(
+        update_item(hass, "a", **{TodoServiceArgument.RENAME: "renamed"})
+    )
     await hass.async_add_executor_job(saving.wait, 5)
     complete = hass.async_create_task(
-        update_item(hass, "a", **{ATTR_STATUS: "completed"})
+        update_item(hass, "a", **{TodoServiceArgument.STATUS: "completed"})
     )
     release.set()
     await rename
@@ -3570,18 +3597,20 @@ async def test_update_item_again_while_it_is_saved(
     ("service", "data"),
     [
         pytest.param(
-            TodoServices.UPDATE_ITEM,
-            {ATTR_ITEM: "a", ATTR_STATUS: "completed"},
+            TodoService.UPDATE_ITEM,
+            {TodoServiceArgument.ITEM: "a", TodoServiceArgument.STATUS: "completed"},
             id="update",
         ),
-        pytest.param(TodoServices.REMOVE_ITEM, {ATTR_ITEM: ["a"]}, id="remove"),
+        pytest.param(
+            TodoService.REMOVE_ITEM, {TodoServiceArgument.ITEM: ["a"]}, id="remove"
+        ),
     ],
 )
 async def test_write_item_changed_elsewhere_and_read_while_waiting(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     server: FakeServer,
-    service: TodoServices,
+    service: TodoService,
     data: dict[str, Any],
 ) -> None:
     """Test a refresh while a write waits for another doesn't let the outdated item through."""
@@ -3589,7 +3618,9 @@ async def test_write_item_changed_elsewhere_and_read_while_waiting(
     server.store("b")
     await hass.config_entries.async_setup(config_entry.entry_id)
     saving, release = server.hold_next_put()
-    rename = hass.async_create_task(update_item(hass, "b", **{ATTR_RENAME: "renamed"}))
+    rename = hass.async_create_task(
+        update_item(hass, "b", **{TodoServiceArgument.RENAME: "renamed"})
+    )
     await hass.async_add_executor_job(saving.wait, 5)
     waiting = hass.async_create_task(
         hass.services.async_call(
@@ -3622,7 +3653,9 @@ async def test_move_item_removed_elsewhere_and_read_while_waiting(
     server.store("b", "X-APPLE-SORT-ORDER:200")
     await hass.config_entries.async_setup(config_entry.entry_id)
     saving, release = server.hold_next_put()
-    rename = hass.async_create_task(update_item(hass, "a", **{ATTR_RENAME: "renamed"}))
+    rename = hass.async_create_task(
+        update_item(hass, "a", **{TodoServiceArgument.RENAME: "renamed"})
+    )
     await hass.async_add_executor_job(saving.wait, 5)
     client = await hass_ws_client(hass)
     await client.send_json_auto_id(
@@ -3657,8 +3690,8 @@ async def test_remove_item_changed_elsewhere_after_lookup(
     with pytest.raises(HomeAssistantError) as err:
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.REMOVE_ITEM,
-            {ATTR_ITEM: ["a"]},
+            TodoService.REMOVE_ITEM,
+            {TodoServiceArgument.ITEM: ["a"]},
             target={TargetKey.ENTITY_ID: TEST_ENTITY},
             blocking=True,
         )
@@ -3671,8 +3704,8 @@ async def test_remove_item_changed_elsewhere_after_lookup(
     ("service", "data", "expected_items"),
     [
         pytest.param(
-            TodoServices.UPDATE_ITEM,
-            {ATTR_ITEM: "b", ATTR_RENAME: "renamed"},
+            TodoService.UPDATE_ITEM,
+            {TodoServiceArgument.ITEM: "b", TodoServiceArgument.RENAME: "renamed"},
             [
                 {"uid": "b", "summary": "renamed", "status": "needs_action"},
                 {"uid": "a", "summary": "a", "status": "needs_action"},
@@ -3680,8 +3713,8 @@ async def test_remove_item_changed_elsewhere_after_lookup(
             id="update",
         ),
         pytest.param(
-            TodoServices.REMOVE_ITEM,
-            {ATTR_ITEM: ["b"]},
+            TodoService.REMOVE_ITEM,
+            {TodoServiceArgument.ITEM: ["b"]},
             [{"uid": "a", "summary": "a", "status": "needs_action"}],
             id="remove",
         ),
@@ -3692,7 +3725,7 @@ async def test_write_item_waiting_for_own_move(
     config_entry: MockConfigEntry,
     server: FakeServer,
     hass_ws_client: WebSocketGenerator,
-    service: TodoServices,
+    service: TodoService,
     data: dict[str, Any],
     expected_items: list[dict[str, Any]],
 ) -> None:
@@ -3742,7 +3775,7 @@ async def test_update_item_shown_as_saved_when_read_fails(
     calendar.get_objects_by_sync_token.side_effect = DAVError
     calendar.search.side_effect = DAVError
 
-    await update_item(hass, "a", **{ATTR_RENAME: "renamed"})
+    await update_item(hass, "a", **{TodoServiceArgument.RENAME: "renamed"})
     await hass.async_block_till_done()
 
     assert (await client.receive_json())["event"]["items"][0]["summary"] == "renamed"

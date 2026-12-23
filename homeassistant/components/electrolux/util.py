@@ -7,6 +7,9 @@ from homeassistant.helpers.entity import EntityDescription
 
 def round_to_multiple_of_step(value: float, step: float) -> float:
     """Utility function for rounding a value to the closest multiple of a step."""
+    if step == 0:
+        # A step of 0 means the value is fixed and cannot be adjusted
+        return value
     return round(value / step) * step
 
 

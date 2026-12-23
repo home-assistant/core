@@ -8,10 +8,10 @@ from homeassistant.components.mold_indicator.const import (
     MoldIndicatorEntityStateAttribute,
 )
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
     PERCENTAGE,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant
@@ -23,13 +23,19 @@ from homeassistant.setup import async_setup_component
 def init_sensors_fixture(hass: HomeAssistant) -> None:
     """Set up things to be run when tests are started."""
     hass.states.async_set(
-        "test.indoortemp", "20", {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS}
+        "test.indoortemp",
+        "20",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     hass.states.async_set(
-        "test.outdoortemp", "10", {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS}
+        "test.outdoortemp",
+        "10",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     hass.states.async_set(
-        "test.indoorhumidity", "50", {ATTR_UNIT_OF_MEASUREMENT: PERCENTAGE}
+        "test.indoorhumidity",
+        "50",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: PERCENTAGE},
     )
 
 
@@ -112,13 +118,19 @@ async def test_setup_from_config_entry(
 async def test_invalidcalib(hass: HomeAssistant) -> None:
     """Test invalid sensor values."""
     hass.states.async_set(
-        "test.indoortemp", "10", {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS}
+        "test.indoortemp",
+        "10",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     hass.states.async_set(
-        "test.outdoortemp", "10", {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS}
+        "test.outdoortemp",
+        "10",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     hass.states.async_set(
-        "test.indoorhumidity", "0", {ATTR_UNIT_OF_MEASUREMENT: PERCENTAGE}
+        "test.indoorhumidity",
+        "0",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: PERCENTAGE},
     )
 
     assert await async_setup_component(
@@ -149,13 +161,19 @@ async def test_invalidcalib(hass: HomeAssistant) -> None:
 async def test_invalidhum(hass: HomeAssistant) -> None:
     """Test invalid sensor values."""
     hass.states.async_set(
-        "test.indoortemp", "10", {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS}
+        "test.indoortemp",
+        "10",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     hass.states.async_set(
-        "test.outdoortemp", "10", {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS}
+        "test.outdoortemp",
+        "10",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     hass.states.async_set(
-        "test.indoorhumidity", "-1", {ATTR_UNIT_OF_MEASUREMENT: PERCENTAGE}
+        "test.indoorhumidity",
+        "-1",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: PERCENTAGE},
     )
 
     assert await async_setup_component(
@@ -184,7 +202,9 @@ async def test_invalidhum(hass: HomeAssistant) -> None:
     )
 
     hass.states.async_set(
-        "test.indoorhumidity", "A", {ATTR_UNIT_OF_MEASUREMENT: PERCENTAGE}
+        "test.indoorhumidity",
+        "A",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: PERCENTAGE},
     )
     await hass.async_block_till_done()
     moldind = hass.states.get("sensor.mold_indicator")
@@ -198,7 +218,7 @@ async def test_invalidhum(hass: HomeAssistant) -> None:
     hass.states.async_set(
         "test.indoorhumidity",
         "10",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     await hass.async_block_till_done()
     moldind = hass.states.get("sensor.mold_indicator")
@@ -271,7 +291,7 @@ async def test_unknown_sensor(hass: HomeAssistant) -> None:
     hass.states.async_set(
         "test.indoortemp",
         STATE_UNKNOWN,
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     await hass.async_block_till_done()
     moldind = hass.states.get("sensor.mold_indicator")
@@ -283,12 +303,14 @@ async def test_unknown_sensor(hass: HomeAssistant) -> None:
     )
 
     hass.states.async_set(
-        "test.indoortemp", "30", {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS}
+        "test.indoortemp",
+        "30",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     hass.states.async_set(
         "test.outdoortemp",
         STATE_UNKNOWN,
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     await hass.async_block_till_done()
     moldind = hass.states.get("sensor.mold_indicator")
@@ -300,12 +322,14 @@ async def test_unknown_sensor(hass: HomeAssistant) -> None:
     )
 
     hass.states.async_set(
-        "test.outdoortemp", "25", {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS}
+        "test.outdoortemp",
+        "25",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     hass.states.async_set(
         "test.indoorhumidity",
         STATE_UNKNOWN,
-        {ATTR_UNIT_OF_MEASUREMENT: PERCENTAGE},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: PERCENTAGE},
     )
     await hass.async_block_till_done()
     moldind = hass.states.get("sensor.mold_indicator")
@@ -317,7 +341,9 @@ async def test_unknown_sensor(hass: HomeAssistant) -> None:
     )
 
     hass.states.async_set(
-        "test.indoorhumidity", "20", {ATTR_UNIT_OF_MEASUREMENT: PERCENTAGE}
+        "test.indoorhumidity",
+        "20",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: PERCENTAGE},
     )
     await hass.async_block_till_done()
     moldind = hass.states.get("sensor.mold_indicator")
@@ -354,19 +380,25 @@ async def test_sensor_changed(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     hass.states.async_set(
-        "test.indoortemp", "30", {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS}
+        "test.indoortemp",
+        "30",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     await hass.async_block_till_done()
     assert hass.states.get("sensor.mold_indicator").state == "90"
 
     hass.states.async_set(
-        "test.outdoortemp", "25", {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS}
+        "test.outdoortemp",
+        "25",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     await hass.async_block_till_done()
     assert hass.states.get("sensor.mold_indicator").state == "57"
 
     hass.states.async_set(
-        "test.indoorhumidity", "20", {ATTR_UNIT_OF_MEASUREMENT: PERCENTAGE}
+        "test.indoorhumidity",
+        "20",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: PERCENTAGE},
     )
     await hass.async_block_till_done()
     assert hass.states.get("sensor.mold_indicator").state == "23"
@@ -401,7 +433,7 @@ async def test_unavailable_sensor_recovery(hass: HomeAssistant, new_state: str) 
     hass.states.async_set(
         "test.indoortemp",
         new_state,
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     await hass.async_block_till_done()
     moldind = hass.states.get("sensor.mold_indicator")
@@ -414,7 +446,9 @@ async def test_unavailable_sensor_recovery(hass: HomeAssistant, new_state: str) 
 
     # Recover by setting a valid value - should immediately work
     hass.states.async_set(
-        "test.indoortemp", "20", {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS}
+        "test.indoortemp",
+        "20",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     await hass.async_block_till_done()
     moldind = hass.states.get("sensor.mold_indicator")
@@ -457,17 +491,17 @@ async def test_all_sensors_unavailable_recovery(hass: HomeAssistant) -> None:
     hass.states.async_set(
         "test.indoortemp",
         STATE_UNAVAILABLE,
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     hass.states.async_set(
         "test.outdoortemp",
         STATE_UNAVAILABLE,
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     hass.states.async_set(
         "test.indoorhumidity",
         STATE_UNAVAILABLE,
-        {ATTR_UNIT_OF_MEASUREMENT: PERCENTAGE},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: PERCENTAGE},
     )
     await hass.async_block_till_done()
     moldind = hass.states.get("sensor.mold_indicator")
@@ -476,7 +510,9 @@ async def test_all_sensors_unavailable_recovery(hass: HomeAssistant) -> None:
 
     # Recover all sensors one by one
     hass.states.async_set(
-        "test.indoortemp", "20", {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS}
+        "test.indoortemp",
+        "20",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     await hass.async_block_till_done()
     moldind = hass.states.get("sensor.mold_indicator")
@@ -484,7 +520,9 @@ async def test_all_sensors_unavailable_recovery(hass: HomeAssistant) -> None:
     assert moldind.state == STATE_UNAVAILABLE  # Still unavailable, needs all sensors
 
     hass.states.async_set(
-        "test.outdoortemp", "10", {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS}
+        "test.outdoortemp",
+        "10",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     await hass.async_block_till_done()
     moldind = hass.states.get("sensor.mold_indicator")
@@ -492,7 +530,9 @@ async def test_all_sensors_unavailable_recovery(hass: HomeAssistant) -> None:
     assert moldind.state == STATE_UNAVAILABLE  # Still unavailable, needs humidity
 
     hass.states.async_set(
-        "test.indoorhumidity", "50", {ATTR_UNIT_OF_MEASUREMENT: PERCENTAGE}
+        "test.indoorhumidity",
+        "50",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: PERCENTAGE},
     )
     await hass.async_block_till_done()
     moldind = hass.states.get("sensor.mold_indicator")

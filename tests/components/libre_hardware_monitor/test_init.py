@@ -6,6 +6,10 @@ from types import MappingProxyType
 from unittest.mock import AsyncMock
 
 from freezegun.api import FrozenDateTimeFactory
+from librehardwaremonitor_api import (
+    LibreHardwareMonitorConnectionError,
+    LibreHardwareMonitorNoDevicesError,
+)
 from librehardwaremonitor_api.model import LibreHardwareMonitorSensorData
 from librehardwaremonitor_api.sensor_type import SensorType
 import pytest
@@ -21,7 +25,8 @@ from homeassistant.components.libre_hardware_monitor.recorder import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
+    STATE_UNAVAILABLE,
+    EntityStateAttribute,
     UnitOfDataRate,
     UnitOfInformation,
 )
@@ -160,7 +165,7 @@ async def test_migration_to_sensor_device_classes(
 
     # the entity keeps reporting the migrated unit once it is set up
     state = hass.states.get(f"sensor.{object_id}")
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == (
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == (
         UnitOfDataRate.KIBIBYTES_PER_SECOND
     )
 
@@ -279,7 +284,7 @@ async def test_migration_to_binary_data_size_units(
 
     # LHM always calculated binary sizes, so the value is relabelled, not converted
     state = hass.states.get(f"sensor.{object_id}")
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == expected_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == expected_unit
     assert float(state.state) == expected_value
 
 
@@ -316,4 +321,106 @@ async def test_downgrade_to_deprecated_version_fails_entry(
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
     assert mock_config_entry.error_reason_translation_domain == DOMAIN
+    assert mock_config_entry.error_reason_translation_key == "deprecated_version"
+
+
+async def test_restart_while_computer_is_offline(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_lhm_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test registered sensors survive a restart while the computer is offline."""
+    await init_integration(hass, mock_config_entry)
+    registry_entries = {
+        entry.id: entry.entity_id
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, mock_config_entry.entry_id
+        )
+    }
+    entity_ids = set(registry_entries.values())
+    assert entity_ids
+
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    mock_lhm_client.get_data.side_effect = LibreHardwareMonitorConnectionError
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    for entity_id in entity_ids:
+        state = hass.states.get(entity_id)
+        assert state
+        assert state.state == STATE_UNAVAILABLE
+
+    mock_lhm_client.get_data.side_effect = None
+    freezer.tick(timedelta(seconds=DEFAULT_SCAN_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    # Same registry entry ids prove the entries were kept, not removed and recreated
+    assert {
+        entry.id: entry.entity_id
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, mock_config_entry.entry_id
+        )
+    } == registry_entries
+    assert {state.entity_id for state in hass.states.async_all()} == entity_ids
+    assert all(state.state != STATE_UNAVAILABLE for state in hass.states.async_all())
+
+
+async def test_reachable_computer_without_devices_retries_setup(
+    hass: HomeAssistant,
+    mock_lhm_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test that a reachable computer without sensor data retries setup."""
+    mock_lhm_client.get_data.side_effect = LibreHardwareMonitorNoDevicesError
+
+    await init_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_config_entry.error_reason_translation_key == "no_devices"
+
+
+async def test_offline_computer_retries_setup_without_polling(
+    hass: HomeAssistant, mock_lhm_client: AsyncMock
+) -> None:
+    """Test that an offline computer retries setup when polling is disabled."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=VALID_CONFIG,
+        version=2,
+        minor_version=2,
+        pref_disable_polling=True,
+    )
+    mock_lhm_client.get_data.side_effect = LibreHardwareMonitorConnectionError
+
+    await init_integration(hass, config_entry)
+
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert config_entry.error_reason_translation_key == "connection_failed"
+
+
+async def test_deprecated_version_after_offline_startup_fails_entry(
+    hass: HomeAssistant,
+    mock_lhm_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test that a deprecated LHM version coming online fails the entry."""
+    mock_lhm_client.get_data.side_effect = LibreHardwareMonitorConnectionError
+
+    await init_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+
+    mock_lhm_client.get_data.side_effect = None
+    mock_lhm_client.get_data.return_value = replace(
+        mock_lhm_client.get_data.return_value, is_deprecated_version=True
+    )
+    freezer.tick(timedelta(seconds=DEFAULT_SCAN_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
     assert mock_config_entry.error_reason_translation_key == "deprecated_version"

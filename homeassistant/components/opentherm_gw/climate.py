@@ -13,11 +13,12 @@ from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityDescription,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_TEMPERATURE, CONF_ID, UnitOfTemperature
+from homeassistant.const import CONF_ID, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -204,8 +205,8 @@ class OpenThermClimate(OpenThermStatusEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        if ATTR_TEMPERATURE in kwargs:
-            temp = float(kwargs[ATTR_TEMPERATURE])
+        if ClimateServiceArgument.TEMPERATURE in kwargs:
+            temp = float(kwargs[ClimateServiceArgument.TEMPERATURE])
             if temp == self.native_target_temperature:
                 return
             self._new_target_temperature = await self._gateway.set_room_setpoint(temp)

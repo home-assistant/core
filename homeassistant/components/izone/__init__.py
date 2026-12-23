@@ -16,14 +16,16 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util.network import is_ip_address
 
-from .const import DOMAIN
+from .const import DOMAIN, VERIFY_FAILURE_KEYS
 from .coordinator import IZoneConfigEntry, IZoneCoordinator
 from .discovery import (
     async_discover_endpoint,
     async_ensure_discovery,
-    async_stop_discovery,
+    async_maybe_stop_discovery,
 )
+from .entity import controller_device_info
 from .services import async_setup_services
 
 _LOGGER = logging.getLogger(__name__)
@@ -64,16 +66,17 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             await _async_resolve_legacy_entry(hass, entry)
 
     if conf := config.get(DOMAIN):
-        if conf[CONF_EXCLUDE]:
-            ir.async_create_issue(
-                hass,
-                DOMAIN,
-                "yaml_exclude_unused",
-                is_fixable=False,
-                severity=ir.IssueSeverity.WARNING,
-                translation_key="yaml_exclude_unused",
-            )
-
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            "deprecated_yaml",
+            breaks_in_ha_version="2027.7.0",
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=(
+                "deprecated_yaml_exclude" if conf[CONF_EXCLUDE] else "deprecated_yaml"
+            ),
+        )
         hass.async_create_task(
             hass.config_entries.flow.async_init(
                 DOMAIN, context={"source": config_entries.SOURCE_IMPORT}
@@ -81,6 +84,18 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         )
 
     return True
+
+
+def _verify_failure_not_ready(err: pizone.EndpointVerifyError) -> ConfigEntryNotReady:
+    """Return a setup retry that says why the controller failed the HTTP check."""
+    placeholders = {"host": err.host}
+    if err.answered_uid is not None:
+        placeholders["answered_uid"] = err.answered_uid
+    return ConfigEntryNotReady(
+        translation_domain=DOMAIN,
+        translation_key=VERIFY_FAILURE_KEYS[err.failure],
+        translation_placeholders=placeholders,
+    )
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: IZoneConfigEntry) -> None:
@@ -104,11 +119,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: IZoneConfigEntry) -> Non
         try:
             endpoint = await async_discover_endpoint(hass, uid)
         except pizone.EndpointVerifyError as err:
-            raise ConfigEntryNotReady(
-                translation_domain=DOMAIN,
-                translation_key="cannot_connect",
-                translation_placeholders={"host": err.host},
-            ) from err
+            raise _verify_failure_not_ready(err) from err
         except (OSError, RuntimeError) as err:
             raise ConfigEntryNotReady(
                 translation_domain=DOMAIN,
@@ -127,7 +138,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: IZoneConfigEntry) -> Non
 
     @callback
     def _async_on_address_changed(endpoint: pizone.ControllerEndpoint) -> None:
-        if endpoint.host == entry.data[CONF_HOST]:
+        host = entry.data[CONF_HOST]
+        # A hostname is the user's way to follow the bridge where discovery can't.
+        if endpoint.host == host or not is_ip_address(host):
             return
         hass.config_entries.async_update_entry(
             entry,
@@ -145,6 +158,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: IZoneConfigEntry) -> Non
             translation_domain=DOMAIN,
             translation_key="bridge_unpaired",
         ) from err
+    except pizone.EndpointVerifyError as err:
+        raise _verify_failure_not_ready(err) from err
     except ConnectionError as err:
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN,
@@ -168,12 +183,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: IZoneConfigEntry) -> Non
     # Register the controller device before forwarding platforms so zone
     # entities can resolve their via_device_id parent at construction time.
     device_registry = dr.async_get(hass)
-    device_registry.async_get_or_create(
-        config_entry_id=entry.entry_id,
-        identifiers={(DOMAIN, controller.device_uid)},
-        manufacturer="IZone",
-        model=controller.sys_type,
-        name=f"iZone Controller {controller.device_uid}",
+    device_registry.async_get_or_create_from_info(
+        config_entry_id=entry.entry_id, device_info=controller_device_info(controller)
     )
     own_identifiers = {
         (DOMAIN, controller.device_uid),
@@ -269,5 +280,4 @@ async def async_unload_entry(hass: HomeAssistant, entry: IZoneConfigEntry) -> No
     coordinator = entry.runtime_data
     await coordinator.async_shutdown()
     await coordinator.controller.close()
-    if not hass.config_entries.async_loaded_entries(DOMAIN):
-        await async_stop_discovery(hass)
+    await async_maybe_stop_discovery(hass)

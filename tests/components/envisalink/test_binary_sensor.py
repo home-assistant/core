@@ -6,12 +6,7 @@ from unittest.mock import MagicMock
 from freezegun.api import FrozenDateTimeFactory
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_LAST_TRIP_TIME,
-    STATE_OFF,
-    STATE_ON,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
@@ -45,10 +40,10 @@ async def test_zone_attributes(
     assert await setup_envisalink(hass)
 
     attrs = hass.states.get(ZONE_ENTITY).attributes
-    assert attrs[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.DOOR
+    assert attrs[EntityStateAttribute.DEVICE_CLASS] == BinarySensorDeviceClass.DOOR
     assert attrs["zone"] == 1
     expected = dt_util.now().replace(microsecond=0) - timedelta(seconds=300)
-    assert attrs[ATTR_LAST_TRIP_TIME] == expected.isoformat()
+    assert attrs["last_tripped_time"] == expected.isoformat()
 
 
 async def test_zone_last_trip_time_unknown_at_max(
@@ -58,7 +53,7 @@ async def test_zone_last_trip_time_unknown_at_max(
     mock_controller.alarm_state["zone"][1]["last_fault"] = LAST_FAULT_MAX_SECONDS
     assert await setup_envisalink(hass)
 
-    assert hass.states.get(ZONE_ENTITY).attributes[ATTR_LAST_TRIP_TIME] is None
+    assert hass.states.get(ZONE_ENTITY).attributes["last_tripped_time"] is None
 
 
 async def test_zone_update_filtering(

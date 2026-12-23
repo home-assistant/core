@@ -3,16 +3,17 @@
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from aioairzone.const import AZD_MQTT, AZD_ONLINE
+from aioairzone.const import AZD_MQTT_ONLINE, AZD_WEBSERVER
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.airzone.const import CONF_MQTT_TOPIC, DOMAIN
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
-from .util import CONFIG
+from .util import CONFIG, async_init_integration
 
 MQTT_TOPIC = "test/airzone"
 
@@ -34,12 +35,7 @@ async def _async_setup_airzone(
     )
     entry.add_to_hass(hass)
 
-    with patch(
-        "homeassistant.components.airzone.AirzoneLocalApi.update",
-        return_value=None,
-    ):
-        await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
+    await async_init_integration(hass, entry)
 
     assert entry.state is expected_state
 
@@ -99,7 +95,10 @@ async def test_mqtt_messages_and_unload(
 
         assert coordinator.airzone.mqtt.event_online.is_set()
         assert coordinator.airzone.mqtt.event_status.is_set()
-        assert coordinator.data[AZD_MQTT][AZD_ONLINE] is True
+        assert coordinator.data[AZD_WEBSERVER][AZD_MQTT_ONLINE] is True
+
+        state = hass.states.get("binary_sensor.airzone_webserver_mqtt_online")
+        assert state.state == STATE_ON
 
         listener = Mock()
         remove_listener = coordinator.async_add_listener(listener)
@@ -108,7 +107,7 @@ async def test_mqtt_messages_and_unload(
                 topic=f"{MQTT_TOPIC}/v1/online", payload='{"online": false}'
             )
         )
-        assert coordinator.data[AZD_MQTT][AZD_ONLINE] is False
+        assert coordinator.data[AZD_WEBSERVER][AZD_MQTT_ONLINE] is False
         listener.assert_called_once_with()
         remove_listener()
 
