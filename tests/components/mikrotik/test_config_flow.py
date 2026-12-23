@@ -4,7 +4,7 @@ from pathlib import Path
 import ssl
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from librouteros.exceptions import ConnectionClosed, TrapError
+from librouteros.exceptions import ConnectionClosed, LibRouterosError, TrapError
 import pytest
 
 from homeassistant import config_entries
@@ -255,6 +255,11 @@ async def test_config_flow_shows_certificate_error(
     [
         pytest.param(CONN_ERROR, {"base": "cannot_connect"}, id="cannot_connect"),
         pytest.param(
+            LibRouterosError("API error: connection refused"),
+            {"base": "cannot_connect"},
+            id="api_error_with_transport_marker",
+        ),
+        pytest.param(
             ssl.SSLCertVerificationError(),
             {"base": "invalid_certificate"},
             id="invalid_certificate",
@@ -386,6 +391,11 @@ async def test_reauth_failed(
     [
         pytest.param(CONN_ERROR, {"base": "cannot_connect"}, id="cannot_connect"),
         pytest.param(
+            LibRouterosError("API error: connection refused"),
+            {"base": "cannot_connect"},
+            id="api_error_with_transport_marker",
+        ),
+        pytest.param(
             ssl.SSLCertVerificationError(),
             {"base": "invalid_certificate"},
             id="invalid_certificate",
@@ -490,6 +500,11 @@ async def test_reconfigure_host_already_configured(
     ("side_effect", "expected_errors"),
     [
         pytest.param(CONN_ERROR, {"base": "cannot_connect"}, id="cannot_connect"),
+        pytest.param(
+            LibRouterosError("API error: connection refused"),
+            {"base": "cannot_connect"},
+            id="api_error_with_transport_marker",
+        ),
         pytest.param(
             ssl.SSLCertVerificationError(),
             {"base": "invalid_certificate"},
