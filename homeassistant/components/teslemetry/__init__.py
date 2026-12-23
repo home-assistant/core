@@ -813,11 +813,12 @@ async def _async_rediscover_gateway(
         site_id,
         error,
     )
-    # Keep an already-raised (or ignored) issue alive across reloads without recreating it;
-    # a new outage waits for local polls to confirm it before raising the repair.
-    if ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is not None:
+    # Keep an existing issue (including an ignored or inactive restored one) alive
+    # across reloads; only skip deferred recreation when it is already active.
+    if (issue := ir.async_get(hass).async_get_issue(DOMAIN, issue_id)) is not None:
         ir.async_keep_issue(hass, DOMAIN, issue_id)
-        return stale_client, None
+        if issue.active:
+            return stale_client, None
     return (
         stale_client,
         partial(

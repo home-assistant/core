@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Generator
 from contextlib import asynccontextmanager
 from copy import deepcopy
+from dataclasses import replace
 from datetime import timedelta
 from http import HTTPStatus
 from ipaddress import IPv4Network
@@ -3124,6 +3125,41 @@ async def test_ignored_gateway_repair_kept_on_setup(
     assert issue is not None
     assert issue.dismissed_version == dismissed_version
     assert not [event for event in events if event.data["action"] == "remove"]
+
+
+async def test_inactive_restored_gateway_repair_reactivated_after_failed_polls(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    issue_registry: ir.IssueRegistry,
+    mock_powerwall_connect: AsyncMock,
+    mock_powerwall_live_status: AsyncMock,
+) -> None:
+    """An inactive issue restored after restart is reactivated after failed polls."""
+    entry = _entry_with_powerwall()
+    entry.add_to_hass(hass)
+    _create_gateway_issue(hass, SITE_ID, entry.entry_id, entry.entry_id)
+    ir.async_ignore_issue(hass, DOMAIN, GATEWAY_ISSUE_ID, True)
+    restored = issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID)
+    assert restored is not None
+    dismissed_version = restored.dismissed_version
+    assert dismissed_version is not None
+    # Simulate a nonpersistent issue loaded from storage on HA restart.
+    issue_registry.issues[(DOMAIN, GATEWAY_ISSUE_ID)] = replace(restored, active=False)
+
+    mock_powerwall_connect.side_effect = PowerwallConnectionError("unreachable")
+    mock_powerwall_live_status.side_effect = PowerwallConnectionError("unreachable")
+    await _setup_entry_with_powerwall(hass, entry, AsyncMock(return_value=None))
+
+    issue = issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID)
+    assert issue is not None
+    assert not issue.active
+    assert issue.dismissed_version == dismissed_version
+
+    await _fail_local_polls(hass, freezer)
+    issue = issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID)
+    assert issue is not None
+    assert issue.active
+    assert issue.dismissed_version == dismissed_version
 
 
 async def test_stale_gateway_repairs_deleted_on_setup(
