@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncGenerator, AsyncIterable, Generator
 from pathlib import Path
+import tempfile
 from typing import Any, Literal
 from unittest.mock import AsyncMock, patch
 
@@ -42,6 +43,12 @@ _AGENT_RESPONSE = "agent response"
 AUDIO_AGENT_ID = "conversation.audio_agent"
 
 BYTES_ONE_SECOND = SAMPLE_RATE * SAMPLE_WIDTH * SAMPLE_CHANNELS
+
+
+@pytest.fixture(autouse=True)
+def mock_temp_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Keep the debug recordings out of the real temporary directory."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
 
 
 @pytest.fixture(autouse=True)

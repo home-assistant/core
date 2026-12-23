@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import AsyncIterable
 from dataclasses import dataclass, field
 import logging
+import os
 from pathlib import Path
 from queue import Empty, Queue
 from threading import Thread
@@ -19,14 +20,13 @@ from homeassistant.util.limited_size_dict import LimitedSizeDict
 
 from .agent_pipeline import _AgentPipelineProcessor
 from .const import (
-    CONF_DEBUG_RECORDING_DIR,
-    DATA_CONFIG,
     DATA_LAST_WAKE_UP,
     SAMPLE_CHANNELS,
     SAMPLE_RATE,
     SAMPLE_WIDTH,
     WAKE_WORD_COOLDOWN,
 )
+from .debug_recording import KEY_DEBUG_RECORDING
 from .default_pipeline import _DefaultPipelineProcessor
 from .error import (
     DuplicateWakeUpDetectedError,
@@ -104,6 +104,9 @@ class PipelineRun:
     _satellite_id: str | None = None
     _processor: _PipelineProcessor = field(init=False, repr=False)
     _registered: bool = field(init=False, default=False, repr=False)
+    _debug_recording_session: object | None = field(
+        init=False, default=None, repr=False
+    )
     _started: bool = field(init=False, default=False, repr=False)
     _ended: bool = field(init=False, default=False, repr=False)
 
@@ -302,6 +305,7 @@ class PipelineRun:
     @callback
     def capture_audio(self, audio_bytes: bytes | None) -> None:
         """Forward an audio chunk to Home Assistant capture mechanisms."""
+        self._stop_debug_recording_if_switched_off()
         if self.debug_recording_queue is not None:
             self.debug_recording_queue.put_nowait(audio_bytes)
 
@@ -325,37 +329,54 @@ class PipelineRun:
             self.debug_recording_queue.put_nowait(name)
             self._debug_recordings[name] = stage
 
+    def _stop_debug_recording_if_switched_off(self) -> None:
+        """Finish the debug recording of a run once its pipeline stops recording."""
+        if (
+            self.debug_recording_queue is not None
+            and self.hass.data[KEY_DEBUG_RECORDING].session(self.pipeline.id)
+            is not self._debug_recording_session
+        ):
+            self.debug_recording_queue.put_nowait(None)
+            self.debug_recording_queue = None
+
     def _start_debug_recording_thread(self) -> None:
         """Start the debug recording thread if configured."""
         assert self.debug_recording_thread is None
-        if debug_recording_dir := self.hass.data[DATA_CONFIG].get(
-            CONF_DEBUG_RECORDING_DIR
-        ):
-            if self._device_id is None:
-                run_recording_dir = (
-                    Path(debug_recording_dir) / self.pipeline.name / self.id
-                )
-            else:
-                run_recording_dir = (
-                    Path(debug_recording_dir)
-                    / self._device_id
-                    / self.pipeline.name
-                    / self.id
-                )
-            pipeline_data = self.hass.data[KEY_ASSIST_PIPELINE]
-            if run_debug := pipeline_data.pipeline_debug[self.pipeline.id].get(self.id):
-                run_debug.recording_dir = run_recording_dir
-            self.debug_recording_queue = Queue()
-            self.debug_recording_thread = Thread(
-                target=_pipeline_debug_recording_thread_proc,
-                args=(run_recording_dir, self.debug_recording_queue),
-                daemon=True,
+        debug_recording = self.hass.data[KEY_DEBUG_RECORDING]
+        if (session := debug_recording.session(self.pipeline.id)) is None:
+            return
+
+        recording_root = Path(os.path.normpath(debug_recording.directory))
+        run_recording_dir = recording_root
+        if self._device_id is not None:
+            run_recording_dir /= self._device_id
+        run_recording_dir = Path(
+            os.path.normpath(run_recording_dir / self.pipeline.name / self.id)
+        )
+        if not run_recording_dir.is_relative_to(recording_root):
+            _LOGGER.warning(
+                "Not recording audio of pipeline %s to %s, outside of %s",
+                self.pipeline.name,
+                run_recording_dir,
+                recording_root,
             )
-            self.debug_recording_thread.start()
+            return
+
+        pipeline_data = self.hass.data[KEY_ASSIST_PIPELINE]
+        if run_debug := pipeline_data.pipeline_debug[self.pipeline.id].get(self.id):
+            run_debug.recording_dir = run_recording_dir
+        self._debug_recording_session = session
+        self.debug_recording_queue = Queue()
+        self.debug_recording_thread = Thread(
+            target=_pipeline_debug_recording_thread_proc,
+            args=(run_recording_dir, self.debug_recording_queue),
+            daemon=True,
+        )
+        self.debug_recording_thread.start()
 
     async def _stop_debug_recording_thread(self) -> None:
         """Stop the debug recording thread."""
-        if self.debug_recording_thread is None or self.debug_recording_queue is None:
+        if self.debug_recording_thread is None:
             return
         await self.hass.async_add_executor_job(self.debug_recording_thread.join)
         self.debug_recording_queue = None
@@ -363,6 +384,7 @@ class PipelineRun:
         pipeline_data = self.hass.data[KEY_ASSIST_PIPELINE]
         if run_debug := pipeline_data.pipeline_debug[self.pipeline.id].get(self.id):
             run_debug.recordings.update(self._debug_recordings)
+        await self.hass.data[KEY_DEBUG_RECORDING].async_prune()
 
 
 @dataclass(kw_only=True)
