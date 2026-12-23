@@ -80,13 +80,14 @@ from .common import (
             6,
             False,
         ),
-        # Real Shelly Pro 3EM behind a Matterbridge bridge: its Total, Phase A,
-        # Phase B and Phase C Electrical Sensor endpoints are composed parts of
-        # the bridged device, named from their Common Number semantic tags.
+        # Real Shelly Pro 3EM behind a Matterbridge bridge: its Total Electrical
+        # Sensor is a composed part of the bridged device, and Phase A, B and C
+        # are composed parts of the Total, all named from their Electrical
+        # Measurement semantic tags.
         ("shelly_pro_3em", None, 464, True),
-        ("shelly_pro_3em", None, 465, True),
-        ("shelly_pro_3em", None, 466, True),
-        ("shelly_pro_3em", None, 467, True),
+        ("shelly_pro_3em", None, 484, True),
+        ("shelly_pro_3em", None, 485, True),
+        ("shelly_pro_3em", None, 486, True),
         # Its internal temperature sensor is a composed part of a different
         # device type, so it isn't split off.
         ("shelly_pro_3em", None, 468, False),
@@ -219,7 +220,7 @@ EVE_ENERGY_COMPOSED_PART_ATTRIBUTES = {
             "shelly_pro_3em", None, 464, 464, id="shelly_pro_3em_total_owns_itself"
         ),
         pytest.param(
-            "shelly_pro_3em", None, 467, 467, id="shelly_pro_3em_phase_owns_itself"
+            "shelly_pro_3em", None, 486, 486, id="shelly_pro_3em_phase_owns_itself"
         ),
         pytest.param(
             "shelly_pro_3em",

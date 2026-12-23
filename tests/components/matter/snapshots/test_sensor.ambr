@@ -42321,7 +42321,7 @@
     'state': '2024-09-16T14:46:00+00:00',
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_0_active_current-entry]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_1_active_current-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -42333,11 +42333,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-464')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-484')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_0_active_current',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_1_active_current',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -42362,393 +42362,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'active_current',
-    'unique_id': '00000000000004D2-0000000000000052-463-464-ElectricalPowerMeasurementActiveCurrent-144-5',
+    'unique_id': '00000000000004D2-0000000000000052-463-484-ElectricalPowerMeasurementActiveCurrent-144-5',
     'unit_of_measurement': <UnitOfElectricCurrent.AMPERE: 'A'>,
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_0_active_current-state]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_1_active_current-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'current',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Channel 0 Active current',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Phase 1 Active current',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfElectricCurrent.AMPERE: 'A'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_0_active_current',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': '3.952',
-  })
-# ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_0_energy-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': dict({
-      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL_INCREASING: 'total_increasing'>,
-    }),
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-464')]>,
-    'disabled_by': None,
-    'domain': 'sensor',
-    'entity_category': None,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_0_energy',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Energy',
-    'options': dict({
-      'sensor': dict({
-        'suggested_display_precision': 3,
-      }),
-      'sensor.private': dict({
-        'suggested_unit_of_measurement': <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
-      }),
-    }),
-    'original_device_class': <SensorDeviceClass.ENERGY: 'energy'>,
-    'original_icon': None,
-    'original_name': 'Energy',
-    'platform': 'matter',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': None,
-    'unique_id': '00000000000004D2-0000000000000052-463-464-ElectricalEnergyMeasurementCumulativeEnergyImported-145-1',
-    'unit_of_measurement': <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
-  })
-# ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_0_energy-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'energy',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Channel 0 Energy',
-      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL_INCREASING: 'total_increasing'>,
-      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_0_energy',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': '6799.40752',
-  })
-# ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_0_energy_exported-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': dict({
-      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL_INCREASING: 'total_increasing'>,
-    }),
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-464')]>,
-    'disabled_by': None,
-    'domain': 'sensor',
-    'entity_category': None,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_0_energy_exported',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Energy exported',
-    'options': dict({
-      'sensor': dict({
-        'suggested_display_precision': 3,
-      }),
-      'sensor.private': dict({
-        'suggested_unit_of_measurement': <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
-      }),
-    }),
-    'original_device_class': <SensorDeviceClass.ENERGY: 'energy'>,
-    'original_icon': None,
-    'original_name': 'Energy exported',
-    'platform': 'matter',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'energy_exported',
-    'unique_id': '00000000000004D2-0000000000000052-463-464-ElectricalEnergyMeasurementCumulativeEnergyExported-145-2',
-    'unit_of_measurement': <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
-  })
-# ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_0_energy_exported-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'energy',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Channel 0 Energy exported',
-      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL_INCREASING: 'total_increasing'>,
-      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_0_energy_exported',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': '153.60561',
-  })
-# ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_0_frequency-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': dict({
-      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
-    }),
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-464')]>,
-    'disabled_by': None,
-    'domain': 'sensor',
-    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_0_frequency',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Frequency',
-    'options': dict({
-      'sensor': dict({
-        'suggested_display_precision': 1,
-      }),
-      'sensor.private': dict({
-        'suggested_unit_of_measurement': <UnitOfFrequency.HERTZ: 'Hz'>,
-      }),
-    }),
-    'original_device_class': <SensorDeviceClass.FREQUENCY: 'frequency'>,
-    'original_icon': None,
-    'original_name': 'Frequency',
-    'platform': 'matter',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'frequency',
-    'unique_id': '00000000000004D2-0000000000000052-463-464-ElectricalPowerMeasurementFrequency-144-14',
-    'unit_of_measurement': <UnitOfFrequency.HERTZ: 'Hz'>,
-  })
-# ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_0_frequency-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'frequency',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Channel 0 Frequency',
-      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
-      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfFrequency.HERTZ: 'Hz'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_0_frequency',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'unknown',
-  })
-# ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_0_power-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': dict({
-      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
-    }),
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-464')]>,
-    'disabled_by': None,
-    'domain': 'sensor',
-    'entity_category': None,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_0_power',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Power',
-    'options': dict({
-      'sensor': dict({
-        'suggested_display_precision': 2,
-      }),
-      'sensor.private': dict({
-        'suggested_unit_of_measurement': <UnitOfPower.WATT: 'W'>,
-      }),
-    }),
-    'original_device_class': <SensorDeviceClass.POWER: 'power'>,
-    'original_icon': None,
-    'original_name': 'Power',
-    'platform': 'matter',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': None,
-    'unique_id': '00000000000004D2-0000000000000052-463-464-ElectricalPowerMeasurementWatt-144-8',
-    'unit_of_measurement': <UnitOfPower.WATT: 'W'>,
-  })
-# ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_0_power-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'power',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Channel 0 Power',
-      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
-      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfPower.WATT: 'W'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_0_power',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': '578.832',
-  })
-# ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_0_voltage-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': dict({
-      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
-    }),
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-464')]>,
-    'disabled_by': None,
-    'domain': 'sensor',
-    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_0_voltage',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Voltage',
-    'options': dict({
-      'sensor': dict({
-        'suggested_display_precision': 0,
-      }),
-      'sensor.private': dict({
-        'suggested_unit_of_measurement': <UnitOfElectricPotential.VOLT: 'V'>,
-      }),
-    }),
-    'original_device_class': <SensorDeviceClass.VOLTAGE: 'voltage'>,
-    'original_icon': None,
-    'original_name': 'Voltage',
-    'platform': 'matter',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'voltage',
-    'unique_id': '00000000000004D2-0000000000000052-463-464-ElectricalPowerMeasurementVoltage-144-4',
-    'unit_of_measurement': <UnitOfElectricPotential.VOLT: 'V'>,
-  })
-# ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_0_voltage-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'voltage',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Channel 0 Voltage',
-      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
-      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfElectricPotential.VOLT: 'V'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_0_voltage',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'unknown',
-  })
-# ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_1_active_current-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': dict({
-      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
-    }),
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-465')]>,
-    'disabled_by': None,
-    'domain': 'sensor',
-    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_1_active_current',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Active current',
-    'options': dict({
-      'sensor': dict({
-        'suggested_display_precision': 2,
-      }),
-      'sensor.private': dict({
-        'suggested_unit_of_measurement': <UnitOfElectricCurrent.AMPERE: 'A'>,
-      }),
-    }),
-    'original_device_class': <SensorDeviceClass.CURRENT: 'current'>,
-    'original_icon': None,
-    'original_name': 'Active current',
-    'platform': 'matter',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'active_current',
-    'unique_id': '00000000000004D2-0000000000000052-463-465-ElectricalPowerMeasurementActiveCurrent-144-5',
-    'unit_of_measurement': <UnitOfElectricCurrent.AMPERE: 'A'>,
-  })
-# ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_1_active_current-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'current',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Channel 1 Active current',
-      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
-      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfElectricCurrent.AMPERE: 'A'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_1_active_current',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_1_active_current',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.029',
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_1_energy-entry]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_1_energy-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -42760,11 +42394,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-465')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-484')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_1_energy',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_1_energy',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -42789,27 +42423,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': None,
-    'unique_id': '00000000000004D2-0000000000000052-463-465-ElectricalEnergyMeasurementCumulativeEnergyImported-145-1',
+    'unique_id': '00000000000004D2-0000000000000052-463-484-ElectricalEnergyMeasurementCumulativeEnergyImported-145-1',
     'unit_of_measurement': <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_1_energy-state]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_1_energy-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'energy',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Channel 1 Energy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Phase 1 Energy',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL_INCREASING: 'total_increasing'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_1_energy',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_1_energy',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '6e-05',
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_1_energy_exported-entry]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_1_energy_exported-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -42821,11 +42455,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-465')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-484')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_1_energy_exported',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_1_energy_exported',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -42850,27 +42484,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'energy_exported',
-    'unique_id': '00000000000004D2-0000000000000052-463-465-ElectricalEnergyMeasurementCumulativeEnergyExported-145-2',
+    'unique_id': '00000000000004D2-0000000000000052-463-484-ElectricalEnergyMeasurementCumulativeEnergyExported-145-2',
     'unit_of_measurement': <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_1_energy_exported-state]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_1_energy_exported-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'energy',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Channel 1 Energy exported',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Phase 1 Energy exported',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL_INCREASING: 'total_increasing'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_1_energy_exported',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_1_energy_exported',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.0',
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_1_frequency-entry]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_1_frequency-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -42882,11 +42516,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-465')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-484')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_1_frequency',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_1_frequency',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -42911,27 +42545,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'frequency',
-    'unique_id': '00000000000004D2-0000000000000052-463-465-ElectricalPowerMeasurementFrequency-144-14',
+    'unique_id': '00000000000004D2-0000000000000052-463-484-ElectricalPowerMeasurementFrequency-144-14',
     'unit_of_measurement': <UnitOfFrequency.HERTZ: 'Hz'>,
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_1_frequency-state]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_1_frequency-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'frequency',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Channel 1 Frequency',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Phase 1 Frequency',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfFrequency.HERTZ: 'Hz'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_1_frequency',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_1_frequency',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.0',
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_1_power-entry]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_1_power-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -42943,11 +42577,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-465')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-484')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_1_power',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_1_power',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -42972,27 +42606,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': None,
-    'unique_id': '00000000000004D2-0000000000000052-463-465-ElectricalPowerMeasurementWatt-144-8',
+    'unique_id': '00000000000004D2-0000000000000052-463-484-ElectricalPowerMeasurementWatt-144-8',
     'unit_of_measurement': <UnitOfPower.WATT: 'W'>,
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_1_power-state]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_1_power-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'power',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Channel 1 Power',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Phase 1 Power',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfPower.WATT: 'W'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_1_power',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_1_power',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.0',
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_1_voltage-entry]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_1_voltage-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -43004,11 +42638,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-465')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-484')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_1_voltage',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_1_voltage',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -43033,27 +42667,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'voltage',
-    'unique_id': '00000000000004D2-0000000000000052-463-465-ElectricalPowerMeasurementVoltage-144-4',
+    'unique_id': '00000000000004D2-0000000000000052-463-484-ElectricalPowerMeasurementVoltage-144-4',
     'unit_of_measurement': <UnitOfElectricPotential.VOLT: 'V'>,
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_1_voltage-state]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_1_voltage-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'voltage',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Channel 1 Voltage',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Phase 1 Voltage',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfElectricPotential.VOLT: 'V'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_1_voltage',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_1_voltage',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.0',
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_2_active_current-entry]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_2_active_current-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -43065,11 +42699,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-466')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-485')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_2_active_current',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_2_active_current',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -43094,27 +42728,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'active_current',
-    'unique_id': '00000000000004D2-0000000000000052-463-466-ElectricalPowerMeasurementActiveCurrent-144-5',
+    'unique_id': '00000000000004D2-0000000000000052-463-485-ElectricalPowerMeasurementActiveCurrent-144-5',
     'unit_of_measurement': <UnitOfElectricCurrent.AMPERE: 'A'>,
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_2_active_current-state]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_2_active_current-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'current',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Channel 2 Active current',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Phase 2 Active current',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfElectricCurrent.AMPERE: 'A'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_2_active_current',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_2_active_current',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': '0.027',
+    'state': '0.029',
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_2_energy-entry]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_2_energy-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -43126,11 +42760,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-466')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-485')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_2_energy',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_2_energy',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -43155,27 +42789,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': None,
-    'unique_id': '00000000000004D2-0000000000000052-463-466-ElectricalEnergyMeasurementCumulativeEnergyImported-145-1',
+    'unique_id': '00000000000004D2-0000000000000052-463-485-ElectricalEnergyMeasurementCumulativeEnergyImported-145-1',
     'unit_of_measurement': <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_2_energy-state]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_2_energy-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'energy',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Channel 2 Energy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Phase 2 Energy',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL_INCREASING: 'total_increasing'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_2_energy',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_2_energy',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '5e-05',
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_2_energy_exported-entry]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_2_energy_exported-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -43187,11 +42821,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-466')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-485')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_2_energy_exported',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_2_energy_exported',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -43216,27 +42850,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'energy_exported',
-    'unique_id': '00000000000004D2-0000000000000052-463-466-ElectricalEnergyMeasurementCumulativeEnergyExported-145-2',
+    'unique_id': '00000000000004D2-0000000000000052-463-485-ElectricalEnergyMeasurementCumulativeEnergyExported-145-2',
     'unit_of_measurement': <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_2_energy_exported-state]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_2_energy_exported-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'energy',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Channel 2 Energy exported',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Phase 2 Energy exported',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL_INCREASING: 'total_increasing'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_2_energy_exported',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_2_energy_exported',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.0',
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_2_frequency-entry]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_2_frequency-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -43248,11 +42882,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-466')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-485')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_2_frequency',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_2_frequency',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -43277,27 +42911,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'frequency',
-    'unique_id': '00000000000004D2-0000000000000052-463-466-ElectricalPowerMeasurementFrequency-144-14',
+    'unique_id': '00000000000004D2-0000000000000052-463-485-ElectricalPowerMeasurementFrequency-144-14',
     'unit_of_measurement': <UnitOfFrequency.HERTZ: 'Hz'>,
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_2_frequency-state]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_2_frequency-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'frequency',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Channel 2 Frequency',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Phase 2 Frequency',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfFrequency.HERTZ: 'Hz'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_2_frequency',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_2_frequency',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.0',
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_2_power-entry]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_2_power-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -43309,11 +42943,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-466')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-485')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_2_power',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_2_power',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -43338,27 +42972,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': None,
-    'unique_id': '00000000000004D2-0000000000000052-463-466-ElectricalPowerMeasurementWatt-144-8',
+    'unique_id': '00000000000004D2-0000000000000052-463-485-ElectricalPowerMeasurementWatt-144-8',
     'unit_of_measurement': <UnitOfPower.WATT: 'W'>,
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_2_power-state]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_2_power-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'power',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Channel 2 Power',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Phase 2 Power',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfPower.WATT: 'W'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_2_power',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_2_power',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.0',
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_2_voltage-entry]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_2_voltage-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -43370,11 +43004,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-466')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-485')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_2_voltage',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_2_voltage',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -43399,27 +43033,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'voltage',
-    'unique_id': '00000000000004D2-0000000000000052-463-466-ElectricalPowerMeasurementVoltage-144-4',
+    'unique_id': '00000000000004D2-0000000000000052-463-485-ElectricalPowerMeasurementVoltage-144-4',
     'unit_of_measurement': <UnitOfElectricPotential.VOLT: 'V'>,
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_2_voltage-state]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_2_voltage-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'voltage',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Channel 2 Voltage',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Phase 2 Voltage',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfElectricPotential.VOLT: 'V'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_2_voltage',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_2_voltage',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.0',
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_3_active_current-entry]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_3_active_current-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -43431,11 +43065,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-467')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-486')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_3_active_current',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_3_active_current',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -43460,27 +43094,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'active_current',
-    'unique_id': '00000000000004D2-0000000000000052-463-467-ElectricalPowerMeasurementActiveCurrent-144-5',
+    'unique_id': '00000000000004D2-0000000000000052-463-486-ElectricalPowerMeasurementActiveCurrent-144-5',
     'unit_of_measurement': <UnitOfElectricCurrent.AMPERE: 'A'>,
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_3_active_current-state]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_3_active_current-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'current',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Channel 3 Active current',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Phase 3 Active current',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfElectricCurrent.AMPERE: 'A'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_3_active_current',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_3_active_current',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': '3.896',
+    'state': '2.433',
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_3_energy-entry]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_3_energy-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -43492,11 +43126,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-467')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-486')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_3_energy',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_3_energy',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -43521,27 +43155,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': None,
-    'unique_id': '00000000000004D2-0000000000000052-463-467-ElectricalEnergyMeasurementCumulativeEnergyImported-145-1',
+    'unique_id': '00000000000004D2-0000000000000052-463-486-ElectricalEnergyMeasurementCumulativeEnergyImported-145-1',
     'unit_of_measurement': <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_3_energy-state]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_3_energy-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'energy',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Channel 3 Energy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Phase 3 Energy',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL_INCREASING: 'total_increasing'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_3_energy',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_3_energy',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': '6799.4074',
+    'state': '8010.58674',
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_3_energy_exported-entry]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_3_energy_exported-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -43553,11 +43187,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-467')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-486')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_3_energy_exported',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_3_energy_exported',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -43582,27 +43216,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'energy_exported',
-    'unique_id': '00000000000004D2-0000000000000052-463-467-ElectricalEnergyMeasurementCumulativeEnergyExported-145-2',
+    'unique_id': '00000000000004D2-0000000000000052-463-486-ElectricalEnergyMeasurementCumulativeEnergyExported-145-2',
     'unit_of_measurement': <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_3_energy_exported-state]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_3_energy_exported-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'energy',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Channel 3 Energy exported',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Phase 3 Energy exported',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL_INCREASING: 'total_increasing'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_3_energy_exported',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_3_energy_exported',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': '153.60561',
+    'state': '157.35567',
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_3_frequency-entry]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_3_frequency-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -43614,11 +43248,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-467')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-486')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_3_frequency',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_3_frequency',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -43643,27 +43277,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'frequency',
-    'unique_id': '00000000000004D2-0000000000000052-463-467-ElectricalPowerMeasurementFrequency-144-14',
+    'unique_id': '00000000000004D2-0000000000000052-463-486-ElectricalPowerMeasurementFrequency-144-14',
     'unit_of_measurement': <UnitOfFrequency.HERTZ: 'Hz'>,
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_3_frequency-state]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_3_frequency-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'frequency',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Channel 3 Frequency',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Phase 3 Frequency',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfFrequency.HERTZ: 'Hz'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_3_frequency',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_3_frequency',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '50.0',
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_3_power-entry]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_3_power-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -43675,11 +43309,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-467')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-486')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_3_power',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_3_power',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -43704,27 +43338,27 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': None,
-    'unique_id': '00000000000004D2-0000000000000052-463-467-ElectricalPowerMeasurementWatt-144-8',
+    'unique_id': '00000000000004D2-0000000000000052-463-486-ElectricalPowerMeasurementWatt-144-8',
     'unit_of_measurement': <UnitOfPower.WATT: 'W'>,
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_3_power-state]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_3_power-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'power',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Channel 3 Power',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Phase 3 Power',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfPower.WATT: 'W'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_3_power',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_3_power',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': '578.8',
+    'state': '9.0',
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_3_voltage-entry]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_3_voltage-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -43736,11 +43370,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-467')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-486')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_3_voltage',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_3_voltage',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -43765,24 +43399,24 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'voltage',
-    'unique_id': '00000000000004D2-0000000000000052-463-467-ElectricalPowerMeasurementVoltage-144-4',
+    'unique_id': '00000000000004D2-0000000000000052-463-486-ElectricalPowerMeasurementVoltage-144-4',
     'unit_of_measurement': <UnitOfElectricPotential.VOLT: 'V'>,
   })
 # ---
-# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_channel_3_voltage-state]
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_phase_3_voltage-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'voltage',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Channel 3 Voltage',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Phase 3 Voltage',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfElectricPotential.VOLT: 'V'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.shellypro3em_aabbccddeeff_channel_3_voltage',
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_phase_3_voltage',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': '230.6',
+    'state': '231.8',
   })
 # ---
 # name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_temperature-entry]
@@ -43840,7 +43474,373 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': '52.6',
+    'state': '51.7',
+  })
+# ---
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_total_active_current-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-464')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_total_active_current',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Active current',
+    'options': dict({
+      'sensor': dict({
+        'suggested_display_precision': 2,
+      }),
+      'sensor.private': dict({
+        'suggested_unit_of_measurement': <UnitOfElectricCurrent.AMPERE: 'A'>,
+      }),
+    }),
+    'original_device_class': <SensorDeviceClass.CURRENT: 'current'>,
+    'original_icon': None,
+    'original_name': 'Active current',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'active_current',
+    'unique_id': '00000000000004D2-0000000000000052-463-464-ElectricalPowerMeasurementActiveCurrent-144-5',
+    'unit_of_measurement': <UnitOfElectricCurrent.AMPERE: 'A'>,
+  })
+# ---
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_total_active_current-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'current',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Total Active current',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfElectricCurrent.AMPERE: 'A'>,
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_total_active_current',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2.49',
+  })
+# ---
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_total_energy-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL_INCREASING: 'total_increasing'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-464')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_total_energy',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Energy',
+    'options': dict({
+      'sensor': dict({
+        'suggested_display_precision': 3,
+      }),
+      'sensor.private': dict({
+        'suggested_unit_of_measurement': <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
+      }),
+    }),
+    'original_device_class': <SensorDeviceClass.ENERGY: 'energy'>,
+    'original_icon': None,
+    'original_name': 'Energy',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': '00000000000004D2-0000000000000052-463-464-ElectricalEnergyMeasurementCumulativeEnergyImported-145-1',
+    'unit_of_measurement': <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
+  })
+# ---
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_total_energy-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'energy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Total Energy',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL_INCREASING: 'total_increasing'>,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_total_energy',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '8010.58686',
+  })
+# ---
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_total_energy_exported-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL_INCREASING: 'total_increasing'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-464')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_total_energy_exported',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Energy exported',
+    'options': dict({
+      'sensor': dict({
+        'suggested_display_precision': 3,
+      }),
+      'sensor.private': dict({
+        'suggested_unit_of_measurement': <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
+      }),
+    }),
+    'original_device_class': <SensorDeviceClass.ENERGY: 'energy'>,
+    'original_icon': None,
+    'original_name': 'Energy exported',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'energy_exported',
+    'unique_id': '00000000000004D2-0000000000000052-463-464-ElectricalEnergyMeasurementCumulativeEnergyExported-145-2',
+    'unit_of_measurement': <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
+  })
+# ---
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_total_energy_exported-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'energy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Total Energy exported',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL_INCREASING: 'total_increasing'>,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_total_energy_exported',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '157.35567',
+  })
+# ---
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_total_frequency-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-464')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_total_frequency',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Frequency',
+    'options': dict({
+      'sensor': dict({
+        'suggested_display_precision': 1,
+      }),
+      'sensor.private': dict({
+        'suggested_unit_of_measurement': <UnitOfFrequency.HERTZ: 'Hz'>,
+      }),
+    }),
+    'original_device_class': <SensorDeviceClass.FREQUENCY: 'frequency'>,
+    'original_icon': None,
+    'original_name': 'Frequency',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'frequency',
+    'unique_id': '00000000000004D2-0000000000000052-463-464-ElectricalPowerMeasurementFrequency-144-14',
+    'unit_of_measurement': <UnitOfFrequency.HERTZ: 'Hz'>,
+  })
+# ---
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_total_frequency-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'frequency',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Total Frequency',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfFrequency.HERTZ: 'Hz'>,
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_total_frequency',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
+  })
+# ---
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_total_power-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-464')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_total_power',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Power',
+    'options': dict({
+      'sensor': dict({
+        'suggested_display_precision': 2,
+      }),
+      'sensor.private': dict({
+        'suggested_unit_of_measurement': <UnitOfPower.WATT: 'W'>,
+      }),
+    }),
+    'original_device_class': <SensorDeviceClass.POWER: 'power'>,
+    'original_icon': None,
+    'original_name': 'Power',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': '00000000000004D2-0000000000000052-463-464-ElectricalPowerMeasurementWatt-144-8',
+    'unit_of_measurement': <UnitOfPower.WATT: 'W'>,
+  })
+# ---
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_total_power-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'power',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Total Power',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfPower.WATT: 'W'>,
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_total_power',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '9.017',
+  })
+# ---
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_total_voltage-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-463-464')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_total_voltage',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Voltage',
+    'options': dict({
+      'sensor': dict({
+        'suggested_display_precision': 0,
+      }),
+      'sensor.private': dict({
+        'suggested_unit_of_measurement': <UnitOfElectricPotential.VOLT: 'V'>,
+      }),
+    }),
+    'original_device_class': <SensorDeviceClass.VOLTAGE: 'voltage'>,
+    'original_icon': None,
+    'original_name': 'Voltage',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'voltage',
+    'unique_id': '00000000000004D2-0000000000000052-463-464-ElectricalPowerMeasurementVoltage-144-4',
+    'unit_of_measurement': <UnitOfElectricPotential.VOLT: 'V'>,
+  })
+# ---
+# name: test_sensors[shelly_pro_3em][sensor.shellypro3em_aabbccddeeff_total_voltage-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'voltage',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Total Voltage',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfElectricPotential.VOLT: 'V'>,
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.shellypro3em_aabbccddeeff_total_voltage',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
   })
 # ---
 # name: test_sensors[silabs_closure][sensor.closure_boot_reason-entry]
