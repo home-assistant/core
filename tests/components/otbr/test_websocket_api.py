@@ -1311,15 +1311,36 @@ async def test_create_ephemeral_key_fails(
     assert any(call[0] == "DELETE" for call in aioclient_mock.mock_calls) is revoked
 
 
-@pytest.mark.parametrize("error", [aiohttp.ClientError, TimeoutError])
+@pytest.mark.parametrize(
+    ("state_error", "key_error", "requests_sent"),
+    [
+        pytest.param(aiohttp.ClientError, None, ["PUT"], id="enable_client_error"),
+        pytest.param(TimeoutError, None, ["PUT"], id="enable_timeout"),
+        # The router may have activated a key before the connection was lost
+        pytest.param(
+            None,
+            aiohttp.ClientError,
+            ["PUT", "POST", "DELETE"],
+            id="activate_client_error",
+        ),
+        pytest.param(
+            None, TimeoutError, ["PUT", "POST", "DELETE"], id="activate_timeout"
+        ),
+    ],
+)
 @pytest.mark.usefixtures("otbr_config_entry_multipan")
 async def test_create_ephemeral_key_connection_error(
     aioclient_mock: AiohttpClientMocker,
     websocket_client: MockHAClientWebSocket,
-    error: type[Exception],
+    state_error: type[Exception] | None,
+    key_error: type[Exception] | None,
+    requests_sent: list[str],
 ) -> None:
     """Test create ephemeral key when the border router cannot be reached."""
-    aioclient_mock.put(f"{BASE_URL}/node/ba-epskc/state", exc=error)
+    aioclient_mock.put(f"{BASE_URL}/node/ba-epskc/state", exc=state_error)
+    aioclient_mock.post(f"{BASE_URL}/node/ba-epskc/key", exc=key_error)
+    aioclient_mock.delete(f"{BASE_URL}/node/ba-epskc/key", exc=key_error)
+    calls_before = len(aioclient_mock.mock_calls)
 
     with patch(
         "python_otbr_api.OTBR.get_extended_address",
@@ -1335,6 +1356,9 @@ async def test_create_ephemeral_key_connection_error(
 
     assert not msg["success"]
     assert msg["error"]["code"] == "create_ephemeral_key_failed"
+    assert [call[0] for call in aioclient_mock.mock_calls[calls_before:]] == (
+        requests_sent
+    )
 
 
 @pytest.mark.parametrize("command", EPHEMERAL_KEY_COMMANDS)

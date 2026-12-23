@@ -230,7 +230,7 @@ class OTBRData:
             raise EphemeralKeyInUse from err
         except python_otbr_api.EphemeralKeyNotSupportedError:
             raise
-        except python_otbr_api.OTBRError:
+        except python_otbr_api.OTBRError, aiohttp.ClientError, TimeoutError:
             # The router may have activated a key whose passcode never reached
             # us, which nothing else could revoke
             with contextlib.suppress(
