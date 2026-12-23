@@ -2445,6 +2445,7 @@ async def test_upgrade_preserves_pending_interview(
 
 async def test_pending_area_at_startup(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
     client: MagicMock,
     device_registry: dr.DeviceRegistry,
     hank_binary_switch_state: NodeDataType,
@@ -2460,6 +2461,12 @@ async def test_pending_area_at_startup(
     assert updated is not None
     assert updated.area_id == "front_yard"
     assert "inclusion_areas" not in entry.data
+    assert entity_registry.async_get(
+        "sensor.front_yard_smart_plug_with_two_usb_ports_node_status"
+    )
+    assert entity_registry.async_get(
+        "button.front_yard_smart_plug_with_two_usb_ports_ping"
+    )
 
 
 @pytest.mark.parametrize(
@@ -2725,6 +2732,41 @@ async def test_restored_switch_keeps_cleared_area(
     )
 
 
+@pytest.mark.parametrize(
+    "reason", [None, RemoveNodeReason.REPLACED, RemoveNodeReason.PROXY_REPLACED]
+)
+async def test_pending_area_after_node_removal(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    excluded_switch: tuple[MockConfigEntry, NodeDataType],
+    reason: RemoveNodeReason | None,
+) -> None:
+    """Keep an unfinished interview eligible when the same device returns."""
+    entry, state = excluded_switch
+    device = await _start_interview(hass, client, entry, state)
+    if reason is None:
+        await _exclude_switch(hass, client, state)
+        assert device_registry.async_get(device.id) is None
+        restored = await _start_interview(hass, client, entry, state)
+        assert restored.id == device.id
+        await _finish_interview(
+            hass,
+            client,
+            entry,
+            state,
+            device.id,
+            "front_yard",
+            "switch.front_yard_christmas_lights",
+        )
+    else:
+        await _replace_node(hass, client, state, state, reason)
+        updated = device_registry.async_get(device.id)
+        assert updated is not None
+        assert updated.area_id == "front_yard"
+        assert "inclusion_areas" not in entry.data
+
+
 async def test_exclusion_during_interview_keeps_cleared_area(
     hass: HomeAssistant,
     area_registry: ar.AreaRegistry,
@@ -2808,6 +2850,15 @@ async def test_smart_start_late_area(
         device_registry.async_update_device(device.id, area_id=area_id)
     await hass.async_block_till_done()
     assert integration.data.get("inclusion_areas", {}).get(device.id) == area_state
+
+    if area_state == "cleared":
+        device_registry.async_remove_device(device.id)
+        await hass.async_block_till_done()
+        restored = device_registry.async_get_or_create(
+            config_entry_id=integration.entry_id,
+            identifiers={(DOMAIN, "provision_test")},
+        )
+        assert restored.id == device.id
 
     provisioning = ProvisioningEntry.from_dict(
         {

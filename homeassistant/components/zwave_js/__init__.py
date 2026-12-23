@@ -124,6 +124,7 @@ from .const import (
     CONF_ADDON_S2_UNAUTHENTICATED_KEY,
     CONF_ADDON_SOCKET,
     CONF_DATA_COLLECTION_OPTED_IN,
+    CONF_INCLUSION_AREAS,
     CONF_INTEGRATION_CREATED_ADDON,
     CONF_LR_S2_ACCESS_CONTROL_KEY,
     CONF_LR_S2_AUTHENTICATED_KEY,
@@ -141,6 +142,8 @@ from .const import (
     EVENT_METADATA_UPDATED,
     EVENT_VALUE_ADDED,
     EVENT_VALUE_UPDATED,
+    INCLUSION_AREA_CLEARED,
+    INCLUSION_AREA_PENDING,
     LIB_LOGGER,
     LOGGER,
     LR_ADDON_VERSION,
@@ -201,28 +204,27 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     if hass.state is CoreState.running:
         for entry in hass.config_entries.async_entries(DOMAIN):
             states = _unassigned_placeholder_states(hass, entry)
-            if states != entry.data.get("inclusion_areas", {}):
+            if states != entry.data.get(CONF_INCLUSION_AREAS, {}):
                 _save_area_states(hass, entry, states)
 
     @callback
     def cancel_pending_area(event: Event[dr.EventDeviceRegistryUpdatedData]) -> None:
         """Respect area edits even while the owning controller is unloaded."""
         data = event.data
-        device_id = data["device_id"]
-        if data["action"] == "remove":
-            entry_id = data["device"]["config_entry_id"]
-            cleared = False
-        elif data["action"] == "update" and "area_id" in data["changes"]:
-            if (device := dr.async_get(hass).async_get(device_id)) is None:
-                return
-            entry_id = device.config_entry_id
-            cleared = _is_unassigned_placeholder(device)
-        else:
+        # Removed devices can be restored with the same ID and area history.
+        if data["action"] != "update" or "area_id" not in data["changes"]:
+            return
+        if (device := dr.async_get(hass).async_get(data["device_id"])) is None:
             return
 
-        owner = hass.config_entries.async_get_entry(entry_id)
+        owner = hass.config_entries.async_get_entry(device.config_entry_id)
         if owner is not None and owner.domain == DOMAIN:
-            _set_area_state(hass, owner, device_id, "cleared" if cleared else None)
+            _set_area_state(
+                hass,
+                owner,
+                device.id,
+                INCLUSION_AREA_CLEARED if _is_unassigned_placeholder(device) else None,
+            )
 
     hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, cancel_pending_area)
     return True
@@ -234,7 +236,7 @@ def _unassigned_placeholder_states(
 ) -> dict[str, str]:
     """Protect placeholders whose area history was not observed."""
     return {
-        device.id: "cleared"
+        device.id: INCLUSION_AREA_CLEARED
         for device in dr.async_entries_for_config_entry(
             dr.async_get(hass), entry.entry_id
         )
@@ -257,9 +259,9 @@ def _save_area_states(
     """Store all inclusion area changes for an entry together."""
     data = dict(entry.data)
     if states:
-        data["inclusion_areas"] = states
+        data[CONF_INCLUSION_AREAS] = states
     else:
-        del data["inclusion_areas"]
+        del data[CONF_INCLUSION_AREAS]
     hass.config_entries.async_update_entry(entry, data=data)
 
 
@@ -268,7 +270,7 @@ def _set_area_state(
     hass: HomeAssistant, entry: ZwaveJSConfigEntry, device_id: str, state: str | None
 ) -> None:
     """Keep first-interview eligibility and SmartStart clears across reloads."""
-    states = entry.data.get("inclusion_areas", {})
+    states = entry.data.get(CONF_INCLUSION_AREAS, {})
     if states.get(device_id) == state:
         return
     updated = dict(states)
@@ -364,9 +366,9 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) ->
         # Before area tracking, even an untouched placeholder kept its empty area.
         data = dict(entry.data)
         if placeholders := _unassigned_placeholder_states(hass, entry):
-            data["inclusion_areas"] = {
+            data[CONF_INCLUSION_AREAS] = {
                 **placeholders,
-                **data.get("inclusion_areas", {}),
+                **data.get(CONF_INCLUSION_AREAS, {}),
             }
         hass.config_entries.async_update_entry(entry, data=data, minor_version=3)
 
@@ -804,8 +806,31 @@ class ControllerEvents:
 
         self.async_check_pre_provisioned_device(node, provisioning_entry)
 
-        # Status and ping entities can register the device before discovery.
-        registration_start = dt_util.utcnow()
+        LOGGER.debug("Node added: %s", node.node_id)
+
+        # Listen for ready node events, both new and re-interview.
+        self.config_entry.async_on_unload(
+            node.on(
+                "ready",
+                lambda event: self.hass.async_create_task(
+                    self.node_events.async_on_node_ready(event["node"]),
+                    eager_start=False,
+                ),
+            )
+        )
+
+        # Register the device and its area before node-level entities get IDs.
+        if node.ready:
+            await self.node_events.async_on_node_ready(node)
+        else:
+            registration_start = dt_util.utcnow()
+            device, replaced_device = await self.async_register_node_in_dev_reg(node)
+            self.async_remove_replaced_device(node, replaced_device, device, set())
+            # Restored devices retain their creation time and original area choice.
+            if device.created_at >= registration_start and device.area_id is None:
+                _set_area_state(
+                    self.hass, self.config_entry, device.id, INCLUSION_AREA_PENDING
+                )
 
         if node.is_controller_node:
             # Create a controller status sensor for each device
@@ -835,33 +860,6 @@ class ControllerEvents:
             node,
         )
 
-        LOGGER.debug("Node added: %s", node.node_id)
-
-        # Listen for ready node events, both new and re-interview.
-        self.config_entry.async_on_unload(
-            node.on(
-                "ready",
-                lambda event: self.hass.async_create_task(
-                    self.node_events.async_on_node_ready(event["node"]),
-                    eager_start=False,
-                ),
-            )
-        )
-
-        # we only want to run discovery when the node has reached ready state,
-        # otherwise we'll have all kinds of missing info issues.
-        if node.ready:
-            await self.node_events.async_on_node_ready(node)
-            return
-
-        # we do submit the node to device registry so user has
-        # some visual feedback that something is (in the process of) being added
-        device, replaced_device = await self.async_register_node_in_dev_reg(node)
-        self.async_remove_replaced_device(node, replaced_device, device, set())
-        # Restored registry devices retain their original creation time and area choice.
-        if device.created_at >= registration_start and device.area_id is None:
-            _set_area_state(self.hass, self.config_entry, device.id, "pending")
-
     @callback
     def async_on_node_removed(self, event: dict) -> None:
         """Handle node removed event."""
@@ -874,7 +872,6 @@ class ControllerEvents:
         )
         # We assert because we know the device exists
         assert device
-        _set_area_state(self.hass, self.config_entry, device.id, None)
         if reason in (RemoveNodeReason.REPLACED, RemoveNodeReason.PROXY_REPLACED):
             self.discovered_value_ids.pop(device.id, None)
 
@@ -992,13 +989,15 @@ class ControllerEvents:
                     new_identifiers=new_identifiers,
                 )
                 placeholder_id = pre_provisioned_device.id
-                states = self.config_entry.data.get("inclusion_areas", {})
+                states = self.config_entry.data.get(CONF_INCLUSION_AREAS, {})
                 if pre_provisioned_device.area_id is None:
                     _set_area_state(
                         self.hass,
                         self.config_entry,
                         placeholder_id,
-                        None if states.get(placeholder_id) == "cleared" else "pending",
+                        None
+                        if states.get(placeholder_id) == INCLUSION_AREA_CLEARED
+                        else INCLUSION_AREA_PENDING,
                     )
 
     async def async_register_node_in_dev_reg(
@@ -1071,8 +1070,8 @@ class ControllerEvents:
         # The registry only applies suggested_area when creating a device.
         if (
             node.ready
-            and self.config_entry.data.get("inclusion_areas", {}).get(device.id)
-            == "pending"
+            and self.config_entry.data.get(CONF_INCLUSION_AREAS, {}).get(device.id)
+            == INCLUSION_AREA_PENDING
         ):
             _set_area_state(self.hass, self.config_entry, device.id, None)
             if device.area_id is None and node.location:
