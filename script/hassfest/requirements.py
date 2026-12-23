@@ -215,7 +215,6 @@ FORBIDDEN_PACKAGE_EXCEPTIONS: dict[str, dict[str, set[str]]] = {
     "simplisafe": {"simplisafe-python": {"backoff"}},
     "tailwind": {"gotailwind": {"backoff"}},
     "tasmota": {"aiogithubapi": {"backoff"}},
-    "tibber": {"gql": {"backoff"}},
     "toon": {"toonapi": {"backoff"}},
     "volkszaehler": {"volkszaehler": {"async-timeout"}},
     "weatherflow_cloud": {"weatherflow4py": {"dataclasses-json"}},
