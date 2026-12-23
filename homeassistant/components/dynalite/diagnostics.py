@@ -39,8 +39,7 @@ async def async_get_config_entry_diagnostics(
         )
     return {
         "config": async_redact_data(dict(entry.data), TO_REDACT),
-        # There is no bridge if setup failed or the entry was unloaded, but it is
-        # still there, and maybe connected, if the entry failed to unload
+        # A failed unload can leave the bridge connected.
         "connected": hasattr(entry, "runtime_data")
         and entry.runtime_data.dynalite_devices.connected,
         "entities": entities,
