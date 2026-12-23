@@ -106,13 +106,15 @@ async def test_streaming_locks(
         )
 
 
+@pytest.mark.parametrize("error", [TeslaFleetError(), TimeoutError()])
 async def test_streaming_fallback_on_config_error(
     hass: HomeAssistant,
     mock_fleet_telemetry_config: AsyncMock,
     mock_tessie_stream_start: MagicMock,
+    error: Exception,
 ) -> None:
     """Test fallback to polling when fleet_telemetry_config fails."""
-    mock_fleet_telemetry_config.side_effect = TeslaFleetError()
+    mock_fleet_telemetry_config.side_effect = error
 
     entry = await setup_platform(hass, [Platform.LOCK])
 
@@ -270,3 +272,20 @@ async def test_streaming_rehydrates_on_connect_and_respects_fresher_stream(
     gate.set()
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+
+
+async def test_streaming_unavailable_on_initial_connection_failure(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_fleet_telemetry_config: AsyncMock,
+) -> None:
+    """Test streaming entities become unavailable if the initial connection never succeeds."""
+    mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
+
+    await setup_platform(hass, [Platform.LOCK])
+    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+
+    freezer.tick(timedelta(seconds=STREAM_DISCONNECT_GRACE_PERIOD))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get("lock.test_lock").state == STATE_UNAVAILABLE

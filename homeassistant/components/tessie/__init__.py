@@ -121,7 +121,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TessieConfigEntry) -> No
         stream_vehicle = None
         try:
             telemetry_config = await vehicle_api.get_fleet_telemetry_config()
-        except (TeslaFleetError, ClientError) as err:
+        except (TeslaFleetError, ClientError, TimeoutError) as err:
             _LOGGER.debug(
                 "Could not fetch Fleet Telemetry config for %s; using polling: %s",
                 vin,

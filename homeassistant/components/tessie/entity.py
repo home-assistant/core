@@ -188,6 +188,7 @@ class TessieStreamEntity(Entity):
             self.vehicle.add_rehydrate_listener(self._handle_rehydrate)
         )
         self.async_on_remove(self._cancel_disconnect_timer)
+        self._handle_connection(self.stream_vehicle.connected)
 
     def _listen_field(self, field_name: str, handler: Callable[[Any], None]) -> None:
         """Subscribe to a telemetry field and record update timestamps."""
