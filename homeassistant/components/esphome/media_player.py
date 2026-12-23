@@ -17,6 +17,7 @@ from aioesphomeapi import (
 )
 
 from homeassistant.components import media_source, tts
+from homeassistant.components.assist_satellite import SPEECH_GAIN_DB
 from homeassistant.components.media_player import (
     BrowseMedia,
     MediaPlayerDeviceClass,
@@ -32,7 +33,7 @@ from homeassistant.components.media_player import (
 from homeassistant.core import callback
 from homeassistant.exceptions import ServiceValidationError
 
-from .const import DOMAIN, SPEECH_GAIN_DB
+from .const import DOMAIN
 from .entity import (
     EsphomeEntity,
     convert_api_error_ha_error,

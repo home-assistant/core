@@ -50,7 +50,6 @@ from homeassistant.util.hass_dict import HassKey
 from .const import (
     ASSIST_SATELLITE_KEY,
     DOMAIN,
-    SPEECH_GAIN_DB,
     TIMER_LIST_KEY,
     WAKE_WORD_SELECT_KEY,
     WAKE_WORDS_API_PATH,
@@ -835,7 +834,6 @@ class EsphomeAssistSatellite(
 
         self._attr_tts_options = {
             TextToSpeechCommonOption.PREFERRED_FORMAT: supported_format.format,
-            TextToSpeechCommonOption.PREFERRED_GAIN: SPEECH_GAIN_DB,
         }
 
         if supported_format.sample_rate > 0:

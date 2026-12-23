@@ -41,10 +41,6 @@ PROJECT_URLS = {
 STABLE_BLE_URL_VERSION = f"{STABLE_BLE_VERSION.major}.{STABLE_BLE_VERSION.minor}.0"
 DEFAULT_URL = f"https://esphome.io/changelog/{STABLE_BLE_URL_VERSION}.html"
 
-# Text-to-speech replies are about 10 LU quieter than music. Home Assistant
-# makes speech for a voice satellite louder by this gain, with a limiter.
-SPEECH_GAIN_DB: Final = 6
-
 NO_WAKE_WORD: Final[str] = "no_wake_word"
 WAKE_WORD_SELECT_KEY: Final[str] = "wake_word"
 
