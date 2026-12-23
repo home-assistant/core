@@ -484,14 +484,23 @@ class MikrotikDataUpdateCoordinator(DataUpdateCoordinator[None]):
             scheduled=scheduled,
             raise_on_entry_error=raise_on_entry_error,
         )
-        if isinstance(self.last_exception, UpdateFailed):
+        if not self.last_update_success and isinstance(
+            self.last_exception, UpdateFailed
+        ):
             key = self.last_exception.translation_key
-            if log_failures and not previous_success and key != previous_key:
-                LOGGER.warning(
-                    "Mikrotik %s update failed: %s", self.host, self.last_exception
+            if (
+                log_failures
+                and not previous_success
+                and key == "invalid_certificate"
+                and key != previous_key
+            ):
+                LOGGER.info(
+                    "Mikrotik %s certificate verification failed: %s",
+                    self.host,
+                    self.last_exception,
                 )
             self._last_error_key = key
-        elif self.last_update_success:
+        else:
             self._last_error_key = None
 
 

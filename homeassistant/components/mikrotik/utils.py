@@ -11,7 +11,10 @@ from homeassistant.exceptions import (
     ConfigEntryNotReady,
     HomeAssistantError,
 )
-from homeassistant.helpers.update_coordinator import UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 from homeassistant.util import slugify
 from homeassistant.util.dt import utcnow
 
@@ -108,7 +111,7 @@ def mikrotik_config_entry_errors(
                 translation_key="cannot_connect",
                 translation_placeholders={"error": repr(err)},
             ) from err
-        raise UpdateFailed(
+        raise UpdateFailedUnreachable(
             translation_domain=DOMAIN,
             translation_key="cannot_connect",
             translation_placeholders={"error": repr(err)},

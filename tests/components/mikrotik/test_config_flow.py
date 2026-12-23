@@ -132,12 +132,23 @@ async def test_host_already_configured(
 
 
 @pytest.mark.usefixtures("mock_setup_entry", "socket_enabled")
+@pytest.mark.parametrize(
+    ("entry_host", "certificate_host"),
+    [
+        pytest.param(TEST_HOST, TEST_HOST, id="dns_name"),
+        pytest.param(ROUTER_IP, ROUTER_IP, id="ip_address"),
+    ],
+)
 async def test_config_flow_accepts_trusted_certificate(
-    hass: HomeAssistant, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    hass: HomeAssistant,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    entry_host: str,
+    certificate_host: str,
 ) -> None:
     """Test a real TLS handshake through the config flow creates the entry."""
     ca = create_certificate_authority(tmp_path, "ca")
-    certificate_file = issue_certificate(tmp_path, "router", ca, TEST_HOST)
+    certificate_file = issue_certificate(tmp_path, "router", ca, certificate_host)
     context = ssl.create_default_context(cafile=str(ca.trust_store))
     monkeypatch.setattr(coordinator, "client_context", lambda: context)
 
@@ -156,7 +167,7 @@ async def test_config_flow_accepts_trusted_certificate(
             result["flow_id"],
             user_input={
                 **DEMO_USER_INPUT,
-                CONF_HOST: TEST_HOST,
+                CONF_HOST: entry_host,
                 CONF_PORT: address[1],
                 CONF_VERIFY_SSL: True,
             },

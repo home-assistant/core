@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterator
 import contextlib
 from dataclasses import dataclass
 from datetime import timedelta
+import ipaddress
 from pathlib import Path
 import socket
 import ssl
@@ -73,6 +74,12 @@ def issue_certificate(
     """Issue a certificate for hostname and return a file with its key."""
     key = ec.generate_private_key(ec.SECP256R1())
     now = dt_util.utcnow()
+    try:
+        ip = ipaddress.ip_address(hostname)
+    except ValueError:
+        san = x509.DNSName(hostname)
+    else:
+        san = x509.IPAddress(ip)
     certificate = (
         x509.CertificateBuilder()
         .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, hostname)]))
@@ -81,9 +88,7 @@ def issue_certificate(
         .serial_number(x509.random_serial_number())
         .not_valid_before(now - timedelta(minutes=5))
         .not_valid_after(now + timedelta(days=1))
-        .add_extension(
-            x509.SubjectAlternativeName([x509.DNSName(hostname)]), critical=False
-        )
+        .add_extension(x509.SubjectAlternativeName([san]), critical=False)
         .add_extension(
             x509.AuthorityKeyIdentifier.from_issuer_public_key(ca.key.public_key()),
             critical=False,

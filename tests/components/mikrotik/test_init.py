@@ -37,7 +37,10 @@ from homeassistant.helpers import (
     entity_registry as er,
     label_registry as lr,
 )
-from homeassistant.helpers.update_coordinator import UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -59,6 +62,8 @@ from .const import (
 )
 
 CPU_USAGE_ENTITY_ID = "sensor.mikrotik_cpu_usage"
+API_COMMAND = "homeassistant.components.mikrotik.coordinator.MikrotikData.command"
+ROUTEROS_CONNECT = "librouteros.connect"
 
 _BASE_COMMAND_RESPONSES: dict[str, list[dict[str, Any]]] = {
     MIKROTIK_SERVICES[IDENTITY]: [{"name": "Mikrotik"}]
@@ -178,47 +183,6 @@ async def test_hub_connect_error_retries_setup(
     assert entry.state is ConfigEntryState.SETUP_RETRY
 
 
-async def test_certificate_error_after_connection_error_is_logged(
-    hass: HomeAssistant,
-    mock_api: MagicMock,
-    mock_config_entry: MockConfigEntryFactory,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Test a certificate failure is logged once after a connection failure."""
-    entry = mock_config_entry(data={**MOCK_DATA, CONF_VERIFY_SSL: True})
-    await setup_integration(hass, entry, command_responses={})
-    coordinator = entry.runtime_data
-
-    mock_api.side_effect = ConnectionClosed()
-    with patch("librouteros.connect", side_effect=OSError()):
-        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
-        await hass.async_block_till_done(wait_background_tasks=True)
-
-    assert coordinator.last_exception.translation_key == "cannot_connect"
-
-    caplog.clear()
-    with (
-        caplog.at_level(logging.WARNING, logger="homeassistant.components.mikrotik"),
-        patch(
-            "librouteros.connect", side_effect=ssl.SSLCertVerificationError()
-        ) as mock_connect,
-    ):
-        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=20))
-        await hass.async_block_till_done(wait_background_tasks=True)
-        assert coordinator.last_exception.translation_key == "invalid_certificate"
-
-        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=30))
-        await hass.async_block_till_done(wait_background_tasks=True)
-        assert mock_connect.call_count == 2
-
-    certificate_records = [
-        record
-        for record in caplog.records
-        if "certificate" in record.getMessage().lower()
-    ]
-    assert len(certificate_records) == 1
-
-
 async def test_hub_login_error_starts_reauth(
     hass: HomeAssistant, mock_config_entry: MockConfigEntryFactory
 ) -> None:
@@ -316,74 +280,153 @@ async def test_required_command_error_fails_setup(
 
 
 @pytest.mark.parametrize(
-    "error",
-    [OSError(), TimeoutError(), ConnectionClosed()],
-    ids=["os_error", "timeout_error", "connection_closed"],
-)
-async def test_connection_lost_during_refresh_raises_update_failed(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntryFactory,
-    error: Exception,
-) -> None:
-    """Test a lost connection during a scheduled refresh is treated as UpdateFailed.
-
-    ConfigEntryNotReady is only special-cased on the first refresh; raising
-    it from later scheduled refreshes falls through to the coordinator's
-    generic exception handler instead of the dedicated UpdateFailed one.
-    """
-    entry = mock_config_entry()
-    await setup_integration(hass, entry, command_responses={})
-    assert entry.state is ConfigEntryState.LOADED
-
-    coordinator = entry.runtime_data
-
-    with patch.object(
-        entry.runtime_data.api,
-        "command",
-        side_effect=error,
-    ):
-        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
-        await hass.async_block_till_done(wait_background_tasks=True)
-
-    assert entry.state is ConfigEntryState.LOADED
-    assert coordinator.last_update_success is False
-    assert isinstance(coordinator.last_exception, UpdateFailed)
-
-
-@pytest.mark.parametrize(
-    ("error", "translation_key"),
+    (
+        "patch_target",
+        "errors",
+        "exception_types",
+        "translation_keys",
+        "certificate_logs",
+    ),
     [
-        pytest.param(OSError(), "cannot_connect", id="cannot_connect"),
         pytest.param(
-            ssl.SSLCertVerificationError(),
-            "invalid_certificate",
-            id="invalid_certificate",
+            API_COMMAND,
+            (OSError(), OSError()),
+            (UpdateFailedUnreachable, UpdateFailedUnreachable),
+            ("cannot_connect", "cannot_connect"),
+            0,
+            id="api_os_error",
+        ),
+        pytest.param(
+            API_COMMAND,
+            (TimeoutError(), TimeoutError()),
+            (UpdateFailedUnreachable, UpdateFailedUnreachable),
+            ("cannot_connect", "cannot_connect"),
+            0,
+            id="api_timeout",
+        ),
+        pytest.param(
+            API_COMMAND,
+            (ConnectionClosed(), ConnectionClosed()),
+            (UpdateFailedUnreachable, UpdateFailedUnreachable),
+            ("cannot_connect", "cannot_connect"),
+            0,
+            id="api_connection_closed",
+        ),
+        pytest.param(
+            ROUTEROS_CONNECT,
+            (OSError(), OSError()),
+            (UpdateFailedUnreachable, UpdateFailedUnreachable),
+            ("cannot_connect", "cannot_connect"),
+            0,
+            id="reconnect_os_error",
+        ),
+        pytest.param(
+            ROUTEROS_CONNECT,
+            (TimeoutError(), TimeoutError()),
+            (UpdateFailedUnreachable, UpdateFailedUnreachable),
+            ("cannot_connect", "cannot_connect"),
+            0,
+            id="reconnect_timeout",
+        ),
+        pytest.param(
+            ROUTEROS_CONNECT,
+            (ConnectionClosed(), ConnectionClosed()),
+            (UpdateFailedUnreachable, UpdateFailedUnreachable),
+            ("cannot_connect", "cannot_connect"),
+            0,
+            id="reconnect_connection_closed",
+        ),
+        pytest.param(
+            ROUTEROS_CONNECT,
+            (OSError(), ssl.SSLCertVerificationError(), ssl.SSLCertVerificationError()),
+            (UpdateFailedUnreachable, UpdateFailed, UpdateFailed),
+            ("cannot_connect", "invalid_certificate", "invalid_certificate"),
+            1,
+            id="reconnect_certificate",
         ),
     ],
 )
-async def test_hub_reconnect_error_during_refresh_raises_update_failed(
+async def test_refresh_connection_errors_raise_update_failed(
     hass: HomeAssistant,
     mock_api: MagicMock,
     mock_config_entry: MockConfigEntryFactory,
-    error: Exception,
-    translation_key: str,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+    patch_target: str,
+    errors: tuple[Exception, ...],
+    exception_types: tuple[type[UpdateFailed], ...],
+    translation_keys: tuple[str, ...],
+    certificate_logs: int,
 ) -> None:
-    """Test a failed reconnect is reported with the matching error."""
+    """Test refresh error types, mappings, and certificate transition logging."""
     entry = mock_config_entry(data={**MOCK_DATA, CONF_VERIFY_SSL: True})
     await setup_integration(hass, entry, command_responses={})
     assert entry.state is ConfigEntryState.LOADED
 
     coordinator = entry.runtime_data
     mock_api.side_effect = ConnectionClosed()
+    caplog.set_level(logging.INFO, logger="homeassistant.components.mikrotik")
 
-    with patch("librouteros.connect", side_effect=error):
-        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
+    async def _refresh() -> BaseException | None:
+        freezer.tick(timedelta(seconds=10))
+        async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
+        return coordinator.last_exception
 
-    assert entry.state is ConfigEntryState.LOADED
-    assert coordinator.last_update_success is False
-    assert isinstance(coordinator.last_exception, UpdateFailed)
-    assert coordinator.last_exception.translation_key == translation_key
+    with patch(patch_target, side_effect=list(errors)) as mock_call:
+        for expected_type, translation_key in zip(
+            exception_types, translation_keys, strict=True
+        ):
+            last_exception = await _refresh()
+            assert isinstance(last_exception, UpdateFailed)
+            assert type(last_exception) is expected_type
+            assert last_exception.translation_key == translation_key
+
+    assert mock_call.call_count == len(errors)
+    error_records = [
+        record
+        for record in caplog.records
+        if record.name == "homeassistant.components.mikrotik"
+        and record.levelno >= logging.INFO
+    ]
+    assert all(record.levelno <= logging.INFO for record in error_records)
+    assert any(record.levelno == logging.INFO for record in error_records)
+
+    with patch.object(coordinator, "_async_update_data", side_effect=Exception("boom")):
+        await _refresh()
+    assert not coordinator.last_update_success
+    assert coordinator._last_error_key is None
+    assert any(
+        record.levelno == logging.ERROR and "Unexpected error" in record.getMessage()
+        for record in caplog.records
+    )
+
+    connection_error = UpdateFailedUnreachable(
+        translation_domain=DOMAIN, translation_key="cannot_connect"
+    )
+    with patch.object(coordinator, "_async_update_data", side_effect=connection_error):
+        await _refresh()
+    assert not coordinator.last_update_success
+    assert coordinator._last_error_key == "cannot_connect"
+
+    with patch.object(coordinator, "_async_update_data", return_value=None):
+        await _refresh()
+    assert coordinator.last_update_success
+    assert coordinator._last_error_key is None
+    assert any(
+        record.levelno == logging.INFO and "recovered" in record.getMessage()
+        for record in caplog.records
+    )
+
+    certificate_records = [
+        record
+        for record in caplog.records
+        if record.name == "homeassistant.components.mikrotik"
+        and record.levelno >= logging.INFO
+        and "certificate" in record.getMessage().lower()
+    ]
+    assert len(certificate_records) == certificate_logs
+    assert all(record.levelno == logging.INFO for record in certificate_records)
 
 
 @pytest.mark.parametrize(
