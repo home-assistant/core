@@ -45,7 +45,7 @@ rules:
   log-when-unavailable: todo
   parallel-updates: todo
   reauthentication-flow: todo
-  test-coverage: done
+  test-coverage: todo
 
   # Gold
   devices: todo
@@ -55,7 +55,9 @@ rules:
   docs-data-update: done
   docs-examples: done
   docs-known-limitations: done
-  docs-supported-devices: todo
+  docs-supported-devices:
+    status: exempt
+    comment: This integration does not have any physical devices.
   docs-supported-functions: done
   docs-troubleshooting: todo
   docs-use-cases: todo
