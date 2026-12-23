@@ -3306,6 +3306,57 @@
     'state': 'standard_0_4',
   })
 # ---
+# name: test_hotend_rack_sensors[sensor.x1_carbon_hotend_rack_hotend_1_filament-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('bambu_lab', '01P00A000000001_rack')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.x1_carbon_hotend_rack_hotend_1_filament',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Hotend 1 filament',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Hotend 1 filament',
+    'platform': 'bambu_lab',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'hotend_filament',
+    'unique_id': '01P00A000000001_rack_slot_1_filament',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_hotend_rack_sensors[sensor.x1_carbon_hotend_rack_hotend_1_filament-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      'color': '#00AE42FF',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Hotend rack Hotend 1 filament',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.x1_carbon_hotend_rack_hotend_1_filament',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'PLA Basic',
+  })
+# ---
 # name: test_hotend_rack_sensors[sensor.x1_carbon_hotend_rack_hotend_2-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -3396,6 +3447,57 @@
     'state': 'high_0_6',
   })
 # ---
+# name: test_hotend_rack_sensors[sensor.x1_carbon_hotend_rack_hotend_2_filament-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('bambu_lab', '01P00A000000001_rack')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.x1_carbon_hotend_rack_hotend_2_filament',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Hotend 2 filament',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Hotend 2 filament',
+    'platform': 'bambu_lab',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'hotend_filament',
+    'unique_id': '01P00A000000001_rack_slot_2_filament',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_hotend_rack_sensors[sensor.x1_carbon_hotend_rack_hotend_2_filament-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      'color': None,
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Hotend rack Hotend 2 filament',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.x1_carbon_hotend_rack_hotend_2_filament',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'none',
+  })
+# ---
 # name: test_hotend_rack_sensors[sensor.x1_carbon_hotend_rack_hotend_3-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -3484,6 +3586,57 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'empty',
+  })
+# ---
+# name: test_hotend_rack_sensors[sensor.x1_carbon_hotend_rack_hotend_3_filament-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('bambu_lab', '01P00A000000001_rack')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.x1_carbon_hotend_rack_hotend_3_filament',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Hotend 3 filament',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Hotend 3 filament',
+    'platform': 'bambu_lab',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'hotend_filament',
+    'unique_id': '01P00A000000001_rack_slot_3_filament',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_hotend_rack_sensors[sensor.x1_carbon_hotend_rack_hotend_3_filament-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      'color': None,
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Hotend rack Hotend 3 filament',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.x1_carbon_hotend_rack_hotend_3_filament',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'none',
   })
 # ---
 # name: test_hotend_rack_sensors[sensor.x1_carbon_hotend_rack_mounted_hotend-entry]

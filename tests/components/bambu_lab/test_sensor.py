@@ -54,6 +54,9 @@ RIGHT_EXTERNAL_SPOOL = "sensor.x1_carbon_right_external_spool"
 MOUNTED_HOTEND = "sensor.x1_carbon_hotend_rack_mounted_hotend"
 HOTEND_1 = "sensor.x1_carbon_hotend_rack_hotend_1"
 HOTEND_2 = "sensor.x1_carbon_hotend_rack_hotend_2"
+HOTEND_1_FILAMENT = "sensor.x1_carbon_hotend_rack_hotend_1_filament"
+HOTEND_2_FILAMENT = "sensor.x1_carbon_hotend_rack_hotend_2_filament"
+TOOL_RACK_HOTEND_1_FILAMENT = "sensor.x1_carbon_tool_rack_hotend_1_filament"
 ACTIVE_TOOL = "sensor.x1_carbon_tool_rack_active_tool"
 TOOL_1 = "sensor.x1_carbon_tool_rack_tool_1"
 
@@ -678,7 +681,11 @@ def mock_rack(mock_bambu_lab_client: MagicMock) -> MagicMock:
             1: RackSlot(
                 number=1,
                 state=RackSlotState.MOUNTED,
-                nozzle=Nozzle(diameter=0.4, type="HS01"),
+                nozzle=Nozzle(
+                    diameter=0.4,
+                    type="HS01",
+                    filament=Filament(type="PLA", name="PLA Basic", color="00AE42FF"),
+                ),
             ),
             2: RackSlot(
                 number=2,
@@ -891,6 +898,66 @@ async def test_rack_removed(
     assert state.state == STATE_UNAVAILABLE
     assert (state := hass.states.get(HOTEND_1)) is not None
     assert state.state == STATE_UNAVAILABLE
+
+
+@pytest.mark.parametrize(
+    ("filament", "expected_state", "expected_color"),
+    [
+        pytest.param(
+            Filament(type="PETG", name="PETG HF", color="FF6A13FF"),
+            "PETG HF",
+            "#FF6A13FF",
+            id="other_filament",
+        ),
+        pytest.param(
+            Filament(color="161616FF"),
+            STATE_UNKNOWN,
+            "#161616FF",
+            id="unknown_filament",
+        ),
+        pytest.param(None, "none", None, id="no_filament"),
+    ],
+)
+async def test_hotend_filament_update(
+    hass: HomeAssistant,
+    mock_rack: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    filament: Filament | None,
+    expected_state: str,
+    expected_color: str | None,
+) -> None:
+    """Test the filament of a hotend follows the printer."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert (state := hass.states.get(HOTEND_1_FILAMENT)) is not None
+    assert state.state == "PLA Basic"
+    assert state.attributes["color"] == "#00AE42FF"
+    assert (state := hass.states.get(HOTEND_2_FILAMENT)) is not None
+    assert state.state == "none"
+
+    rack = mock_rack.state.nozzle_rack
+    nozzle = replace(rack[1].nozzle, filament=filament)
+    mock_rack.state = replace(
+        mock_rack.state, nozzle_rack={**rack, 1: replace(rack[1], nozzle=nozzle)}
+    )
+    push_update(mock_rack)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(HOTEND_1_FILAMENT)) is not None
+    assert state.state == expected_state
+    assert state.attributes["color"] == expected_color
+
+
+@pytest.mark.usefixtures("mock_tool_rack")
+async def test_tool_rack_without_filament(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the tools of a printer that changes tools have no filament sensor."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(TOOL_1) is not None
+    assert hass.states.get(TOOL_RACK_HOTEND_1_FILAMENT) is None
 
 
 @pytest.mark.freeze_time("2026-11-15 12:00:00+00:00")
