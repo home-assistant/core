@@ -1872,7 +1872,7 @@ async def test_oauth_session_replaced_during_refresh(
     aioclient_mock: AiohttpClientMocker,
     response: dict[str, Any],
 ) -> None:
-    """A late refresh must not overwrite or invalidate a new authorization."""
+    """Pending requests must not use the replacement account."""
     entry = MockConfigEntry(
         domain=TEST_DOMAIN,
         data={
@@ -1889,14 +1889,25 @@ async def test_oauth_session_replaced_during_refresh(
     async def reconfigure(
         method: str, url: URL, data: dict[str, Any]
     ) -> AiohttpClientMockResponse:
+        # Let the second command queue behind the refresh.
+        await asyncio.sleep(0)
         hass.config_entries.async_update_entry(entry, data=replacement)
         return AiohttpClientMockResponse(method=method, url=url, **response)
 
     aioclient_mock.post(TOKEN_URL, side_effect=reconfigure)
     session = config_entry_oauth2_flow.OAuth2Session(hass, entry, local_impl)
+    aioclient_mock.post("https://example.com/command")
     with patch.object(entry, "async_start_reauth_if_available") as start_reauth:
-        await session.async_ensure_token_valid()
+        results = await asyncio.gather(
+            session.async_request("post", "https://example.com/command"),
+            session.async_request("post", "https://example.com/command"),
+            return_exceptions=True,
+        )
 
+    assert all(
+        isinstance(result, OAuth2TokenRequestConnectionError) for result in results
+    )
+    assert len(aioclient_mock.mock_calls) == 1
     start_reauth.assert_not_called()
     assert entry.data == replacement
 
@@ -1915,6 +1926,7 @@ async def test_oauth_session_expiry_reset_during_refresh(
     async def invalidate(
         method: str, url: URL, data: dict[str, Any]
     ) -> AiohttpClientMockResponse:
+        await asyncio.sleep(0)
         hass.config_entries.async_update_entry(
             entry, data={"token": {**entry.data["token"], "expires_at": 0}}
         )
@@ -1930,7 +1942,10 @@ async def test_oauth_session_expiry_reset_during_refresh(
 
     aioclient_mock.post(TOKEN_URL, side_effect=invalidate)
     session = config_entry_oauth2_flow.OAuth2Session(hass, entry, local_impl)
-    await session.async_ensure_token_valid()
+    await asyncio.gather(
+        session.async_ensure_token_valid(), session.async_ensure_token_valid()
+    )
+    assert len(aioclient_mock.mock_calls) == 1
     assert session.token["access_token"] == ACCESS_TOKEN_2
     assert session.token["refresh_token"] == "rotated"
 
