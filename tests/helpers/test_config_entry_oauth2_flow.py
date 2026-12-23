@@ -1950,6 +1950,37 @@ async def test_oauth_session_expiry_reset_during_refresh(
     assert session.token["refresh_token"] == "rotated"
 
 
+async def test_oauth_session_expiry_reset_after_refresh(
+    hass: HomeAssistant,
+    local_impl: config_entry_oauth2_flow.LocalOAuth2Implementation,
+) -> None:
+    """A queued request can refresh again if only the new expiry was reset."""
+    entry = MockConfigEntry(
+        domain=TEST_DOMAIN, data={"token": {**TOKEN_RESPONSE, "expires_at": 0}}
+    )
+    entry.add_to_hass(hass)
+    session = config_entry_oauth2_flow.OAuth2Session(hass, entry, local_impl)
+
+    async def refresh(token: dict) -> dict:
+        await asyncio.sleep(0)
+        return {**token, "refresh_token": "rotated", "expires_at": FUTURE_EXPIRES_AT}
+
+    async def refresh_and_invalidate() -> None:
+        await session.async_ensure_token_valid()
+        hass.config_entries.async_update_entry(
+            entry, data={"token": {**session.token, "expires_at": 0}}
+        )
+
+    with patch.object(local_impl, "async_refresh_token", side_effect=refresh) as renew:
+        await asyncio.gather(
+            refresh_and_invalidate(), session.async_ensure_token_valid()
+        )
+
+    assert renew.await_count == 2
+    assert renew.await_args.args[0]["refresh_token"] == "rotated"
+    assert session.valid_token
+
+
 async def test_oauth_session_replaced_with_expired_token(
     hass: HomeAssistant,
     local_impl: config_entry_oauth2_flow.LocalOAuth2Implementation,

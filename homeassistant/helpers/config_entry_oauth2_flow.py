@@ -1203,12 +1203,15 @@ class OAuth2Session:
             > time.time() + CLOCK_OUT_OF_SYNC_MAX_SEC
         )
 
-    def _raise_if_token_replaced(self, token: dict) -> None:
+    def _raise_if_token_replaced(self, *expected: dict | None) -> None:
         """Stop pending requests if the new grant could belong to another account."""
         current = self.token
-        # Some integrations force a refresh by resetting only the expiry.
-        if current is token or current == {**token, "expires_at": 0}:
-            return
+        for token in expected:
+            if token is None:
+                continue
+            # Some integrations force a refresh by resetting only the expiry.
+            if current is token or current == {**token, "expires_at": 0}:
+                return
         raise OAuth2TokenRequestConnectionError(
             domain=self.implementation.service_domain
         )
@@ -1219,8 +1222,7 @@ class OAuth2Session:
         async with self._token_lock:
             token = self.token
             # Queued requests can share a refresh completed by this session.
-            if token is not self._last_refresh:
-                self._raise_if_token_replaced(pending_token)
+            self._raise_if_token_replaced(pending_token, self._last_refresh)
             if self.valid_token:
                 return
 
