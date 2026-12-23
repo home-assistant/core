@@ -11,6 +11,7 @@ import ssl
 import sys
 from types import MappingProxyType
 from typing import Any, cast
+from urllib.parse import unquote
 
 import httpx2
 from telegram import (
@@ -1190,15 +1191,22 @@ def _url_file_name(url: str) -> str | None:
     """Return the last path segment of a URL as a file name.
 
     The segment is percent-decoded, without query, fragment, path parameters
-    and non-printable characters.
+    and non-printable characters. Dot segments give no file name.
     """
     try:
-        name = URL(url).name
+        # Not normalized, so an encoded ";" in the name stays encoded
+        raw_name = URL(url, encoded=True).raw_name
     except ValueError:
         return None
+    # Invalid UTF-8 becomes lone surrogates, which are dropped as non-printable
+    name = unquote(raw_name.partition(";")[0], errors="surrogateescape")
     # A decoded "%2F" can add a "/" to the segment
-    name = name.partition(";")[0].rpartition("/")[2]
-    return "".join(char for char in name if char.isprintable()) or None
+    name = name.rpartition("/")[2]
+    name = "".join(char for char in name if char.isprintable())
+    # Dot segments are not normalized away with encoded=True
+    if name in ("", ".", ".."):
+        return None
+    return name
 
 
 def _is_cert_verification_error(

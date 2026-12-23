@@ -3,43 +3,47 @@
 from collections.abc import Awaitable, Callable, Coroutine
 from functools import wraps
 import logging
-from typing import Any, Concatenate, override
+from typing import TYPE_CHECKING, Any, Concatenate, override
 
 import probatio
 from pyemby import EmbyAuthError, EmbyConnectionError, EmbyError, EmbyServer
 
 from homeassistant.components.media_player import (
+    DOMAIN as MEDIA_PLAYER_DOMAIN,
     PLATFORM_SCHEMA as MEDIA_PLAYER_PLATFORM_SCHEMA,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
     MediaPlayerState,
     MediaType,
 )
+from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import (
     CONF_API_KEY,
     CONF_HOST,
     CONF_PORT,
     CONF_SSL,
-    EVENT_HOMEASSISTANT_START,
-    EVENT_HOMEASSISTANT_STOP,
+    DEVICE_DEFAULT_NAME,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers import config_validation as cv, entity_registry as er
+from homeassistant.helpers.entity_platform import (
+    AddConfigEntryEntitiesCallback,
+    AddEntitiesCallback,
+)
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.util import dt as dt_util
 
-_LOGGER = logging.getLogger(__name__)
+from . import EmbyConfigEntry
+from .const import DEFAULT_SSL, DOMAIN
+from .issue import async_create_deprecated_yaml_issue, async_create_import_failed_issue
 
-DOMAIN = "emby"
+_LOGGER = logging.getLogger(__name__)
 
 MEDIA_TYPE_TRAILER = "trailer"
 
 DEFAULT_HOST = "localhost"
-DEFAULT_PORT = 8096
-DEFAULT_SSL_PORT = 8920
-DEFAULT_SSL = False
 
 SUPPORT_EMBY = (
     MediaPlayerEntityFeature.PAUSE
@@ -63,74 +67,80 @@ PLATFORM_SCHEMA = MEDIA_PLAYER_PLATFORM_SCHEMA.extend(
 async def async_setup_platform(
     hass: HomeAssistant,
     config: ConfigType,
-    async_add_entities: AddEntitiesCallback,
-    discovery_info: DiscoveryInfoType | None = None,
+    _: AddEntitiesCallback,
+    _discovery_info: DiscoveryInfoType | None = None,
 ) -> None:
-    """Set up the Emby platform."""
+    """Migrate the YAML media player platform configuration to a config entry."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_IMPORT}, data=dict(config)
+    )
+    if (
+        result["type"] is FlowResultType.ABORT
+        and result["reason"] != "already_configured"
+    ):
+        async_create_import_failed_issue(hass, result["reason"], config)
+    else:
+        async_create_deprecated_yaml_issue(hass)
 
-    host = config.get(CONF_HOST)
-    key = config.get(CONF_API_KEY)
-    port = config.get(CONF_PORT)
-    ssl = config[CONF_SSL]
 
-    if port is None:
-        port = DEFAULT_SSL_PORT if ssl else DEFAULT_PORT
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: EmbyConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up the Emby media players."""
+    emby = entry.runtime_data
+    server_id = entry.unique_id
+    if TYPE_CHECKING:
+        assert server_id is not None
+    entity_registry = er.async_get(hass)
 
-    _LOGGER.debug("Setting up Emby server at: %s:%s", host, port)
-
-    emby = EmbyServer(host, key, port, ssl, hass.loop)
-
-    active_emby_devices: dict[str, EmbyDevice] = {}
-    inactive_emby_devices: dict[str, EmbyDevice] = {}
+    emby_devices: set[str] = set()
 
     @callback
     def device_update_callback(data):
         """Handle devices which are added to Emby."""
         new_devices = []
-        active_devices = []
-        for dev_id, dev in emby.devices.items():
-            active_devices.append(dev_id)
-            if (
-                dev_id not in active_emby_devices
-                and dev_id not in inactive_emby_devices
-            ):
-                new = EmbyDevice(emby, dev_id)
-                active_emby_devices[dev_id] = new
-                new_devices.append(new)
-
-            elif dev_id in inactive_emby_devices and dev.state != "Off":
-                add = inactive_emby_devices.pop(dev_id)
-                active_emby_devices[dev_id] = add
-                _LOGGER.debug("Showing %s, item: %s", dev_id, add)
-                add.set_available(True)
+        for dev_id in emby.devices:
+            if dev_id not in emby_devices:
+                emby_devices.add(dev_id)
+                _async_migrate_unique_id(entity_registry, entry, server_id, dev_id)
+                new_devices.append(EmbyDevice(emby, server_id, dev_id))
 
         if new_devices:
             _LOGGER.debug("Adding new devices: %s", new_devices)
             async_add_entities(new_devices, True)
 
-    @callback
-    def device_removal_callback(data):
-        """Handle the removal of devices from Emby."""
-        if data in active_emby_devices:
-            rem = active_emby_devices.pop(data)
-            inactive_emby_devices[data] = rem
-            _LOGGER.debug("Inactive %s, item: %s", data, rem)
-            rem.set_available(False)
-
-    @callback
-    def start_emby(event):
-        """Start Emby connection."""
-        emby.start()
-
-    async def stop_emby(event):
-        """Stop Emby connection."""
-        await emby.stop()
-
     emby.add_new_devices_callback(device_update_callback)
-    emby.add_stale_devices_callback(device_removal_callback)
 
-    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_START, start_emby)
-    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, stop_emby)
+
+@callback
+def _async_migrate_unique_id(
+    entity_registry: er.EntityRegistry,
+    entry: EmbyConfigEntry,
+    server_id: str,
+    device_id: str,
+) -> None:
+    """Move a media player from the YAML platform's unique ID to this server's."""
+    # The YAML platform used the client key alone, which is not unique across servers
+    if not (
+        entity_id := entity_registry.async_get_entity_id(
+            MEDIA_PLAYER_DOMAIN, DOMAIN, device_id
+        )
+    ):
+        return
+    entity_entry = entity_registry.async_get(entity_id)
+    if TYPE_CHECKING:
+        assert entity_entry is not None
+    if entity_entry.config_entry_id not in (None, entry.entry_id):
+        return
+    new_unique_id = f"{server_id}_{device_id}"
+    # A downgrade and upgrade can leave a media player with each unique ID
+    if entity_registry.async_get_entity_id(MEDIA_PLAYER_DOMAIN, DOMAIN, new_unique_id):
+        return
+    entity_registry.async_update_entity(
+        entity_id, config_entry_id=entry.entry_id, new_unique_id=new_unique_id
+    )
 
 
 def emby_command[_EmbyDeviceT: EmbyDevice, **_P](
@@ -163,7 +173,7 @@ class EmbyDevice(MediaPlayerEntity):
 
     _attr_should_poll = False
 
-    def __init__(self, emby, device_id):
+    def __init__(self, emby: EmbyServer, server_id: str, device_id: str) -> None:
         """Initialize the Emby device."""
         _LOGGER.debug("New Emby Device initialized with ID: %s", device_id)
         self.emby = emby
@@ -173,12 +183,26 @@ class EmbyDevice(MediaPlayerEntity):
         self.media_status_last_position = None
         self.media_status_received = None
 
-        self._attr_unique_id = device_id
+        self._attr_unique_id = f"{server_id}_{device_id}"
 
     @override
     async def async_added_to_hass(self) -> None:
-        """Register callback."""
+        """Register callbacks."""
         self.emby.add_update_callback(self.async_update_callback, self.device_id)
+        self.async_on_remove(
+            lambda: self.emby.remove_update_callback(
+                self.async_update_callback, self.device_id
+            )
+        )
+        self.emby.add_connection_callback(self.async_connection_callback)
+        self.async_on_remove(
+            lambda: self.emby.remove_connection_callback(self.async_connection_callback)
+        )
+
+    @callback
+    def async_connection_callback(self, connected: bool) -> None:
+        """Handle the server connection being made or lost."""
+        self.async_write_ha_state()
 
     @callback
     def async_update_callback(self, msg):
@@ -195,9 +219,11 @@ class EmbyDevice(MediaPlayerEntity):
 
         self.async_write_ha_state()
 
-    def set_available(self, value: bool) -> None:
-        """Set available property."""
-        self._attr_available = value
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the server connection is live and the session is active."""
+        return self.emby.connected and self.device.is_active
 
     @property
     def supports_remote_control(self):
@@ -206,9 +232,11 @@ class EmbyDevice(MediaPlayerEntity):
 
     @property
     @override
-    def name(self):
+    def name(self) -> str:
         """Return the name of the device."""
-        return f"Emby {self.device.name}"
+        if device_name := self.device.name:
+            return f"Emby {device_name}"
+        return DEVICE_DEFAULT_NAME
 
     @property
     @override

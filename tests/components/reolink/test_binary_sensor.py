@@ -56,14 +56,14 @@ async def test_motion_sensor(
     reolink_host: MagicMock,
 ) -> None:
     """Test binary sensor entity with motion sensor."""
-    reolink_host.model = TEST_DUO_MODEL
+    reolink_host.is_dual_lens = True
     reolink_host.motion_detected.return_value = True
     with patch("homeassistant.components.reolink.PLATFORMS", [Platform.BINARY_SENSOR]):
         assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
     assert config_entry.state is ConfigEntryState.LOADED
 
-    entity_id = f"{Platform.BINARY_SENSOR}.{TEST_NVR_NAME}_lens_0_motion"
+    entity_id = f"{Platform.BINARY_SENSOR}.{TEST_CAM_NAME}_lens_0_motion"
     assert hass.states.get(entity_id).state == STATE_ON
 
     reolink_host.motion_detected.return_value = False
@@ -163,12 +163,12 @@ async def test_dual_lens_sub_devices(
     ("supported", "parent_dev_id"),
     [
         pytest.param(
-            lambda ch, cap: True,
+            lambda ch, cap, sub=None: True,
             f"{TEST_UID}_{TEST_UID_CAM}",
             id="uid",
         ),
         pytest.param(
-            lambda ch, cap: not (cap == "UID" and ch is not None),
+            lambda ch, cap, sub=None: not (cap == "UID" and ch is not None),
             f"{TEST_UID}_ch0",
             id="no_uid",
         ),
@@ -183,8 +183,9 @@ async def test_dual_lens_sub_devices_nvr(
     parent_dev_id: str,
 ) -> None:
     """Test lens child devices are children of the camera device of a NVR host."""
-    reolink_host.model = TEST_DUO_MODEL
+    reolink_host.is_dual_lens = True
     reolink_host.supported.side_effect = supported
+    reolink_host.baichuan.lens_type.return_value = "wide"
 
     with patch("homeassistant.components.reolink.PLATFORMS", [Platform.BINARY_SENSOR]):
         assert await hass.config_entries.async_setup(config_entry.entry_id)
@@ -195,10 +196,11 @@ async def test_dual_lens_sub_devices_nvr(
     )
     assert parent_device is not None
     lens_device = device_registry.async_get_child_device_by_identifier(
-        (DOMAIN, f"{TEST_UID}_lens0"), config_entry.entry_id
+        (DOMAIN, f"{parent_dev_id}_lens0"), config_entry.entry_id
     )
     assert lens_device is not None
     assert lens_device.parent_device_id == parent_device.id
+    assert lens_device.name == "Wide lens"
 
 
 async def test_dual_lens_sub_devices_nvr_multi_channel(
@@ -208,11 +210,11 @@ async def test_dual_lens_sub_devices_nvr_multi_channel(
     device_registry: dr.DeviceRegistry,
 ) -> None:
     """Test a lens child device on channel >= 1 is a child of its camera on a NVR host."""
-    reolink_host.model = TEST_DUO_MODEL
+    reolink_host.is_dual_lens = True
     reolink_host.channels = [0, 1]
     reolink_host.stream_channels = [0, 1]
     # channel 1 camera device uses the "_ch{channel}" id (no UID support)
-    reolink_host.supported.side_effect = lambda ch, cap: (
+    reolink_host.supported.side_effect = lambda ch, cap, sub=None: (
         not (cap == "UID" and ch is not None)
     )
 
@@ -225,7 +227,7 @@ async def test_dual_lens_sub_devices_nvr_multi_channel(
     )
     assert parent_device is not None
     lens_device = device_registry.async_get_child_device_by_identifier(
-        (DOMAIN, f"{TEST_UID}_lens1"), config_entry.entry_id
+        (DOMAIN, f"{TEST_UID}_ch1_lens1"), config_entry.entry_id
     )
     assert lens_device is not None
     assert lens_device.parent_device_id == parent_device.id
@@ -254,6 +256,51 @@ async def test_smart_ai_sensor(
     await hass.async_block_till_done()
 
     assert hass.states.get(entity_id).state == STATE_OFF
+
+
+async def test_sub_channel_sensors(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    config_entry: MockConfigEntry,
+    reolink_host: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test motion and AI binary sensors follow their own sub channel."""
+    detected = {0: True, 1: False}
+
+    reolink_host.sub_channels.return_value = {0, 1}
+    reolink_host.motion_detected.side_effect = lambda ch, sub=None: detected[sub]
+    reolink_host.ai_detected.side_effect = lambda ai_type, ch, sub=None: detected[sub]
+
+    with patch("homeassistant.components.reolink.PLATFORMS", [Platform.BINARY_SENSOR]):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    entity_ids: dict[tuple[str, int], str] = {}
+    for key in ("motion", "person"):
+        for sub in (0, 1):
+            entity_id = entity_registry.async_get_entity_id(
+                Platform.BINARY_SENSOR,
+                DOMAIN,
+                f"{TEST_UID}_{TEST_UID_CAM}_sub{sub:02d}_{key}",
+            )
+            assert entity_id is not None
+            entity_ids[key, sub] = entity_id
+
+    for (_, sub), entity_id in entity_ids.items():
+        expected = STATE_ON if detected[sub] else STATE_OFF
+        assert hass.states.get(entity_id).state == expected
+
+    # swap the states of the sub channels
+    detected.update({0: False, 1: True})
+    freezer.tick(DEVICE_UPDATE_INTERVAL_MIN)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    for (_, sub), entity_id in entity_ids.items():
+        expected = STATE_ON if detected[sub] else STATE_OFF
+        assert hass.states.get(entity_id).state == expected
 
 
 async def test_index_sensor(

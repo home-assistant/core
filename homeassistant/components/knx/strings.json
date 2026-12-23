@@ -1550,7 +1550,8 @@
       "select_option_required": "At least one option is required.",
       "select_option_value_invalid_for_dpt": "Value of option {option} is invalid for DPT {dpt}.",
       "select_option_value_requires_dpt": "A data point type is required for the typed option {option}.",
-      "sensor_enum_device_class_unsupported": "Device class 'enum' is not supported for KNX sensors.",
+      "sensor_attribute_fixed_for_dpt": "This can not be set for DPT {dpt}.",
+      "sensor_enum_device_class_unsupported": "Device class 'enum' is only supported for enum data point types.",
       "space_not_found": "Space {space_id} was not found in the project.",
       "space_without_area": "Space {space_id} is not within a room, corridor, stairway or area.",
       "state_class_invalid_for_device_class": "State class {state_class} is not valid for device class {device_class}. Valid options are: {options}.",
@@ -1602,11 +1603,58 @@
       }
     },
     "sensor": {
+      "changeover_mode": {
+        "state": {
+          "auto": "[%key:common::state::auto%]",
+          "cooling_only": "Cooling only",
+          "heating_only": "Heating only"
+        }
+      },
       "connected_since": {
         "name": "Connection established"
       },
       "connection_type": {
         "name": "Connection type"
+      },
+      "enable_hc_stage": {
+        "state": {
+          "both_stages": "Both stages",
+          "disabled": "[%key:common::state::disabled%]",
+          "stage_a": "Stage A",
+          "stage_b": "Stage B"
+        }
+      },
+      "hvac_controller_mode": {
+        "state": {
+          "auto": "[%key:common::state::auto%]",
+          "calibration_mode": "Calibration",
+          "cool": "[%key:component::climate::entity_component::_::state::cool%]",
+          "dehumidification": "Dehumidification",
+          "economic_heat_cool_mode": "Economic heat/cool",
+          "emergency_cool_mode": "Emergency cool",
+          "emergency_heat": "Emergency heat",
+          "emergency_steam_mode": "Emergency steam",
+          "fan_only": "[%key:component::climate::entity_component::_::state::fan_only%]",
+          "free_cool": "Free cooling",
+          "heat": "[%key:component::climate::entity_component::_::state::heat%]",
+          "ice": "Ice",
+          "maximum_heating_mode": "Maximum heating",
+          "morning_warmup": "Morning warmup",
+          "night_purge": "Night purge",
+          "nodem": "No demand",
+          "off": "[%key:common::state::off%]",
+          "precool": "Precool",
+          "test": "Test"
+        }
+      },
+      "hvac_mode": {
+        "state": {
+          "auto": "[%key:common::state::auto%]",
+          "building_protection": "[%key:component::knx::entity::climate::knx_climate::state_attributes::preset_mode::state::building_protection%]",
+          "comfort": "[%key:component::climate::entity_component::_::state_attributes::preset_mode::state::comfort%]",
+          "economy": "[%key:component::climate::entity_component::_::state_attributes::preset_mode::state::eco%]",
+          "standby": "[%key:common::state::standby%]"
+        }
       },
       "individual_address": {
         "name": "[%key:component::knx::config::step::routing::data::individual_address%]"
