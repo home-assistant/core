@@ -9,7 +9,7 @@ import probatio
 from homeassistant.components import stt
 from homeassistant.const import CONF_ENABLED, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Context, Event, HomeAssistant, callback
-from homeassistant.helpers import chat_session, config_validation as cv
+from homeassistant.helpers import chat_session, config_validation as cv, instance_id
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 
@@ -101,6 +101,16 @@ def _migrate_debug_recording_dir(config: dict[str, Any]) -> dict[str, Any]:
     return config
 
 
+def _limits_need_temporary_directory(options: dict[str, Any]) -> dict[str, Any]:
+    """Reject limits for a directory that is never cleaned up."""
+    if CONF_DIR in options and (CONF_MAX_SIZE_MB in options or CONF_MAX_AGE in options):
+        raise probatio.Invalid(
+            "max_size_mb and max_age only apply to the temporary directory, "
+            "remove dir to use them"
+        )
+    return options
+
+
 CONFIG_SCHEMA = probatio.Schema(
     {
         DOMAIN: probatio.All(
@@ -108,17 +118,20 @@ CONFIG_SCHEMA = probatio.Schema(
             _migrate_debug_recording_dir,
             probatio.Schema(
                 {
-                    probatio.Optional(CONF_DEBUG_RECORDING): probatio.Schema(
-                        {
-                            probatio.Optional(CONF_ENABLED): bool,
-                            probatio.Optional(CONF_DIR): str,
-                            probatio.Optional(CONF_MAX_SIZE_MB): probatio.All(
-                                probatio.Coerce(int), probatio.Range(min=1)
-                            ),
-                            probatio.Optional(
-                                CONF_MAX_AGE
-                            ): cv.positive_time_period_dict,
-                        }
+                    probatio.Optional(CONF_DEBUG_RECORDING): probatio.All(
+                        probatio.Schema(
+                            {
+                                probatio.Optional(CONF_ENABLED): bool,
+                                probatio.Optional(CONF_DIR): str,
+                                probatio.Optional(CONF_MAX_SIZE_MB): probatio.All(
+                                    probatio.Coerce(int), probatio.Range(min=1)
+                                ),
+                                probatio.Optional(
+                                    CONF_MAX_AGE
+                                ): cv.positive_time_period_dict,
+                            }
+                        ),
+                        _limits_need_temporary_directory,
                     ),
                 }
             ),
@@ -131,7 +144,9 @@ CONFIG_SCHEMA = probatio.Schema(
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Assist pipeline integration."""
     hass.data[DATA_CONFIG] = config.get(DOMAIN, {})
-    default_directory = await hass.async_add_executor_job(prepare_default_directory)
+    default_directory = await hass.async_add_executor_job(
+        prepare_default_directory, await instance_id.async_get(hass)
+    )
     debug_recording = hass.data[KEY_DEBUG_RECORDING] = DebugRecording(
         hass, default_directory
     )

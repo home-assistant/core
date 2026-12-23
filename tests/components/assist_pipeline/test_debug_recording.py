@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import time
 from typing import Any
+from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 import probatio
@@ -16,12 +17,11 @@ from homeassistant.components.assist_pipeline import CONFIG_SCHEMA, async_get_pi
 from homeassistant.components.assist_pipeline.const import (
     CONF_DEBUG_RECORDING,
     CONF_DIR,
-    CONF_MAX_AGE,
     DATA_CONFIG,
     DOMAIN,
 )
 from homeassistant.components.assist_pipeline.debug_recording import (
-    DEFAULT_RECORDING_DIR,
+    DEFAULT_RECORDING_PREFIX,
     KEY_DEBUG_RECORDING,
     prepare_default_directory,
     prune_recordings,
@@ -295,25 +295,44 @@ def test_prune_recordings_keeps_recordings_that_fit(tmp_path: Path) -> None:
     assert run.exists()
 
 
+INSTANCE_ID = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d"
+
+
 def test_prepare_default_directory_deletes_earlier_recordings(tmp_path: Path) -> None:
     """Test recordings left behind by an earlier start are deleted."""
     stale = _write_run(
-        tmp_path / f"{DEFAULT_RECORDING_DIR}_earlier", "stale", 100, 1000
+        tmp_path / f"{DEFAULT_RECORDING_PREFIX}1a2b3c4d_earlier", "stale", 100, 1000
     )
 
-    directory = Path(prepare_default_directory())
+    directory = Path(prepare_default_directory(INSTANCE_ID))
 
     assert not stale.exists()
     assert directory.parent == tmp_path
+    assert directory.name.startswith(f"{DEFAULT_RECORDING_PREFIX}1a2b3c4d_")
     assert directory.stat().st_mode & 0o777 == 0o700
+
+
+def test_prepare_default_directory_leaves_other_instances_alone(
+    tmp_path: Path,
+) -> None:
+    """Test starting an instance keeps the recordings of another instance."""
+    other = _write_run(
+        tmp_path / f"{DEFAULT_RECORDING_PREFIX}ffffffff_earlier", "run", 100, 1000
+    )
+
+    prepare_default_directory(INSTANCE_ID)
+
+    assert other.exists()
 
 
 def test_prepare_default_directory_ignores_symbolic_links(tmp_path: Path) -> None:
     """Test a symbolic link left in the temporary directory is not followed."""
     target = _write_run(tmp_path / "elsewhere", "run", 100, 1000)
-    (tmp_path / f"{DEFAULT_RECORDING_DIR}_link").symlink_to(tmp_path / "elsewhere")
+    (tmp_path / f"{DEFAULT_RECORDING_PREFIX}1a2b3c4d_link").symlink_to(
+        tmp_path / "elsewhere"
+    )
 
-    directory = Path(prepare_default_directory())
+    directory = Path(prepare_default_directory(INSTANCE_ID))
 
     assert target.exists()
     assert directory.is_dir()
@@ -344,6 +363,18 @@ def test_prune_recordings_only_deletes_recordings_of_runs(tmp_path: Path) -> Non
     assert (wav_directory / "inside.txt").exists()
     assert link.is_symlink()
     assert tmp_path.exists()
+
+
+def test_prune_recordings_keeps_recently_modified_runs(tmp_path: Path) -> None:
+    """Test a run that only just started is not deleted."""
+    now = time.time()
+    fresh = _write_run(tmp_path, "fresh", 100, now - 10)
+    older = _write_run(tmp_path, "older", 100, now - 600)
+
+    prune_recordings(tmp_path, 0, None)
+
+    assert fresh.exists()
+    assert not older.exists()
 
 
 def test_prune_recordings_keeps_active_runs(tmp_path: Path) -> None:
@@ -383,29 +414,32 @@ async def test_prune_applies_defaults_to_temporary_directory(
     assert recent.exists()
 
 
-@pytest.mark.parametrize(
-    ("options", "old_deleted"),
-    [
-        pytest.param({}, False, id="no_options"),
-        pytest.param({CONF_MAX_AGE: {"hours": 1}}, True, id="max_age"),
-    ],
-)
-async def test_prune_only_limits_yaml_directory_when_configured(
-    hass: HomeAssistant,
-    tmp_path: Path,
-    options: dict[str, Any],
-    old_deleted: bool,
+async def test_prune_leaves_yaml_directory_alone(
+    hass: HomeAssistant, tmp_path: Path
 ) -> None:
-    """Test a directory in the YAML configuration is only limited by its options."""
+    """Test a directory in the YAML configuration is never cleaned up."""
     yaml_directory = tmp_path / "yaml"
     hass.data[DATA_CONFIG] = CONFIG_SCHEMA(
-        {DOMAIN: {CONF_DEBUG_RECORDING: {CONF_DIR: str(yaml_directory), **options}}}
+        {DOMAIN: {CONF_DEBUG_RECORDING: {CONF_DIR: str(yaml_directory)}}}
     )[DOMAIN]
-    old = _write_run(yaml_directory, "old", 100, time.time() - 7200)
+    old = _write_run(yaml_directory, "old", 100, time.time() - 30 * 86400)
 
     await hass.data[KEY_DEBUG_RECORDING].async_prune()
 
-    assert old.exists() is not old_deleted
+    assert old.exists()
+
+
+async def test_prune_failure_is_logged(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test a failure to delete recordings does not raise."""
+    with patch(
+        "homeassistant.components.assist_pipeline.debug_recording.prune_recordings",
+        side_effect=PermissionError,
+    ):
+        await hass.data[KEY_DEBUG_RECORDING].async_prune()
+
+    assert "Could not delete old debug recordings" in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -419,15 +453,9 @@ async def test_prune_only_limits_yaml_directory_when_configured(
         pytest.param(
             {
                 "debug_recording_dir": "/share/assist",
-                "debug_recording": {"enabled": False, "max_size_mb": "20"},
+                "debug_recording": {"enabled": False, "dir": "/share/other"},
             },
-            {
-                "debug_recording": {
-                    "enabled": False,
-                    "dir": "/share/assist",
-                    "max_size_mb": 20,
-                }
-            },
+            {"debug_recording": {"enabled": False, "dir": "/share/other"}},
             id="deprecated_dir_does_not_override",
         ),
         pytest.param(
@@ -444,7 +472,13 @@ def test_config_schema(config: dict[str, Any], expected: dict[str, Any]) -> None
 
 @pytest.mark.parametrize(
     "debug_recording",
-    [{"max_size_mb": 0}, {"enabled": "maybe"}, {"unknown": 1}],
+    [
+        {"max_size_mb": 0},
+        {"enabled": "maybe"},
+        {"unknown": 1},
+        {"dir": "/share/assist", "max_size_mb": 20},
+        {"dir": "/share/assist", "max_age": {"hours": 1}},
+    ],
 )
 def test_config_schema_invalid(debug_recording: dict[str, Any]) -> None:
     """Test invalid options of the YAML configuration are rejected."""

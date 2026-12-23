@@ -1,6 +1,7 @@
 """Switchable debug recording of pipeline audio."""
 
 from datetime import datetime, timedelta
+import logging
 import os
 from pathlib import Path
 import shutil
@@ -23,26 +24,31 @@ from .const import (
     DOMAIN,
 )
 
-DEFAULT_RECORDING_DIR = "assist_pipeline_debug"
+DEFAULT_RECORDING_PREFIX = "voice_debug_"
+RECENT_RECORDING = timedelta(minutes=1)
 DEFAULT_RECORDING_MINUTES = 30
 DEFAULT_MAX_BYTES = 50 * 1024 * 1024
 DEFAULT_MAX_AGE = timedelta(days=1)
 
+_LOGGER = logging.getLogger(__name__)
+
 KEY_DEBUG_RECORDING: HassKey[DebugRecording] = HassKey(f"{DOMAIN}.debug_recording")
 
 
-def prepare_default_directory() -> str:
-    """Create a private temporary recording directory.
+def prepare_default_directory(instance_id: str) -> str:
+    """Create a private temporary recording directory for this instance.
 
     The directory is only accessible to Home Assistant. Directories of earlier
-    starts are deleted, unless someone else owns them or they are symbolic links.
+    starts of this instance are deleted, unless someone else owns them or they
+    are symbolic links. Other instances sharing the temporary directory are not
+    touched.
     """
-    temp_dir = Path(tempfile.gettempdir())
+    prefix = f"{DEFAULT_RECORDING_PREFIX}{instance_id[:8]}_"
     uid = os.getuid()
-    for earlier in temp_dir.glob(f"{DEFAULT_RECORDING_DIR}_*"):
+    for earlier in Path(tempfile.gettempdir()).glob(f"{prefix}*"):
         if not earlier.is_symlink() and earlier.stat().st_uid == uid:
             shutil.rmtree(earlier, ignore_errors=True)
-    return tempfile.mkdtemp(prefix=f"{DEFAULT_RECORDING_DIR}_")
+    return tempfile.mkdtemp(prefix=prefix)
 
 
 def prune_recordings(
@@ -53,8 +59,8 @@ def prune_recordings(
 ) -> None:
     """Delete runs older than max_age, then the oldest runs until max_bytes fit.
 
-    Only the WAV files of runs are deleted, and runs that are still being
-    recorded are never deleted.
+    Only the WAV files of runs are deleted. Runs that are still being recorded,
+    or were modified in the last minute, are never deleted.
     """
     runs: dict[Path, tuple[float, int, list[Path]]] = {}
     for path in directory.rglob("*.wav"):
@@ -73,13 +79,11 @@ def prune_recordings(
 
     oldest_first = sorted(runs.items(), key=lambda run: run[1][0])
     total = sum(size for _, size, _ in runs.values())
-    cutoff = (
-        None
-        if max_age is None
-        else dt_util.utcnow().timestamp() - max_age.total_seconds()
-    )
+    now = dt_util.utcnow().timestamp()
+    cutoff = None if max_age is None else now - max_age.total_seconds()
+    recent = now - RECENT_RECORDING.total_seconds()
     for run_dir, (newest, size, files) in oldest_first:
-        if run_dir in active_runs:
+        if run_dir in active_runs or newest > recent:
             continue
         too_old = cutoff is not None and newest < cutoff
         too_big = max_bytes is not None and total > max_bytes
@@ -167,25 +171,25 @@ class DebugRecording:
     async def async_prune(self, _now: datetime | None = None) -> None:
         """Delete the recordings that are too old or no longer fit.
 
-        The temporary directory is always limited. A `dir` set in the YAML
-        configuration is only limited by the options set there.
+        Only the temporary directory is limited. A `dir` set in the YAML
+        configuration is never cleaned up.
         """
         options = self._options
-        max_size = options.get(CONF_MAX_SIZE_MB)
-        max_bytes = None if max_size is None else max_size * 1024 * 1024
-        max_age = options.get(CONF_MAX_AGE)
-        if not options.get(CONF_DIR):
-            max_bytes = DEFAULT_MAX_BYTES if max_bytes is None else max_bytes
-            max_age = DEFAULT_MAX_AGE if max_age is None else max_age
-        elif max_bytes is None and max_age is None:
+        if options.get(CONF_DIR):
             return
-        await self._hass.async_add_executor_job(
-            prune_recordings,
-            Path(self.directory),
-            max_bytes,
-            max_age,
-            frozenset(self._active_runs),
-        )
+        max_size = options.get(CONF_MAX_SIZE_MB)
+        max_bytes = DEFAULT_MAX_BYTES if max_size is None else max_size * 1024 * 1024
+        max_age = options.get(CONF_MAX_AGE, DEFAULT_MAX_AGE)
+        try:
+            await self._hass.async_add_executor_job(
+                prune_recordings,
+                Path(self._default_directory),
+                max_bytes,
+                max_age,
+                frozenset(self._active_runs),
+            )
+        except OSError:
+            _LOGGER.warning("Could not delete old debug recordings", exc_info=True)
 
     @callback
     def enable(self, pipeline_id: str, duration: timedelta) -> None:
