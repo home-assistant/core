@@ -2,8 +2,10 @@
 
 from unittest.mock import patch
 
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import WebSocketGenerator
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import dynalite, frontend
 from homeassistant.components.cover import DEVICE_CLASSES
@@ -182,3 +184,110 @@ async def test_panel_registration(hass: HomeAssistant) -> None:
     module_url = panel.config["_panel_custom"]["module_url"]
     assert module_url == "/dynalite_static/entrypoint-1.2.3.js"
     assert "entrypoint.1.2.3.js" not in module_url  # Ensure wrong format is not used
+
+
+async def test_save_config_reconfigures_library(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test a config saved from the panel is validated, stored and sent to the library."""
+    entry = MockConfigEntry(
+        domain=dynalite.DOMAIN, data={CONF_HOST: "1.2.3.4", CONF_PORT: 12345}
+    )
+    entry.add_to_hass(hass)
+    with (
+        patch(
+            "homeassistant.components.dynalite.bridge.DynaliteDevices.async_setup",
+            return_value=True,
+        ),
+        patch(
+            "homeassistant.components.dynalite.bridge.DynaliteDevices.configure"
+        ) as mock_configure,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        mock_configure.reset_mock()
+
+        client = await hass_ws_client(hass)
+        await client.send_json_auto_id(
+            {
+                "type": "dynalite/save-config",
+                "entry_id": entry.entry_id,
+                "config": {
+                    CONF_HOST: "1.2.3.4",
+                    CONF_PORT: 12345,
+                    "active": "init",
+                    "default": {"fade": "0.5"},
+                    "preset": {1: {"name": "On", "level": "1"}},
+                    "template": {
+                        "room": {"room_on": 1, "room_off": 4},
+                        "time_cover": {"channel_cover": 2, "duration": 30},
+                    },
+                    "area": {
+                        1: {
+                            "name": "Lights",
+                            "nodefault": "true",
+                            "channel": {1: {"name": "Downlight"}},
+                            "preset": {5: {"name": "Party", "fade": 2}},
+                        },
+                        2: {"name": "Room", "template": "room", "room_on": 2},
+                        3: {
+                            "name": "Blind",
+                            "template": "time_cover",
+                            "class": "shutter",
+                            "tilt": 1,
+                        },
+                    },
+                },
+            }
+        )
+        msg = await client.receive_json()
+        assert msg["success"]
+        await hass.async_block_till_done()
+
+    assert entry.data == snapshot(name="entry_data")
+    mock_configure.assert_called_once()
+    assert mock_configure.call_args.args[0] == snapshot(name="library_config")
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"area": {"abc": {"name": "Not a number"}}},
+        {"area": {1: {"template": "room"}}},
+        {"area": {1: {"name": "Bad template", "template": "unknown"}}},
+        {"area": {1: {"name": "No template", "room_on": 1}}},
+        {"area": {1: {"name": "Wrong template", "template": "room", "duration": 5}}},
+        {"area": {1: {"name": "Bad channel", "channel": {1: {"type": "dimmer"}}}}},
+        {"area": {1: {"name": "Bad class", "template": "time_cover", "class": "x"}}},
+        {"preset": {"one": {"name": "Not a number"}}},
+        {"template": {"room": {"room_on": "on"}}},
+        {"active": "sometimes"},
+    ],
+)
+async def test_save_config_invalid(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, config: dict
+) -> None:
+    """Test the panel rejects an invalid config and leaves the entry unchanged."""
+    entry = MockConfigEntry(domain=dynalite.DOMAIN, data={CONF_HOST: "1.2.3.4"})
+    entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.dynalite.bridge.DynaliteDevices.async_setup",
+        return_value=True,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {
+            "type": "dynalite/save-config",
+            "entry_id": entry.entry_id,
+            "config": {CONF_HOST: "1.2.3.4", **config},
+        }
+    )
+    msg = await client.receive_json()
+    assert not msg["success"]
+    assert msg["error"]["code"] == "invalid_format"
+    assert entry.data == {CONF_HOST: "1.2.3.4"}
