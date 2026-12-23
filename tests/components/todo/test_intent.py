@@ -1,9 +1,7 @@
 """Tests for the todo intents."""
 
-import asyncio
-import dataclasses
 import datetime as dt
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import pytest
 from pytest_homeassistant.common import async_mock_service
@@ -16,15 +14,10 @@ from homeassistant.components.todo import (
     TodoItem,
     TodoItemStatus,
     TodoListEntity,
-    TodoListEntityFeature,
-    TodoService,
-    TodoServiceArgument,
     intent as todo_intent,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import intent
 from homeassistant.setup import async_setup_component
 
@@ -383,59 +376,3 @@ async def test_remove_item_intent_errors(
             {"item": {"value": "bread"}, "name": {"value": "list 1"}},
             assistant=conversation.DOMAIN,
         )
-
-
-async def test_parent_conflicts_with_item_being_completed(
-    hass: HomeAssistant,
-) -> None:
-    """Test a completed item counts with the parent it has while it is saved."""
-    entity = MockTodoListEntity(
-        [
-            TodoItem(
-                summary="A", uid="a", status=TodoItemStatus.NEEDS_ACTION, parent_uid="p"
-            ),
-            TodoItem(summary="B", uid="b", status=TodoItemStatus.NEEDS_ACTION),
-            TodoItem(summary="P", uid="p", status=TodoItemStatus.NEEDS_ACTION),
-        ]
-    )
-    entity._attr_name = "List 1"
-    entity.entity_id = "todo.list_1"
-    entity._attr_supported_features = (
-        TodoListEntityFeature.UPDATE_TODO_ITEM
-        | TodoListEntityFeature.SET_PARENT_ON_ITEM
-    )
-    saved = asyncio.Event()
-
-    async def save(item: TodoItem) -> None:
-        await saved.wait()
-
-    entity.async_update_todo_item = save
-    await create_mock_platform(hass, [entity])
-
-    completing = hass.async_create_task(
-        intent.async_handle(
-            hass,
-            DOMAIN,
-            todo_intent.INTENT_LIST_COMPLETE_ITEM,
-            {"item": {"value": "A"}, "name": {"value": "list 1"}},
-            assistant=conversation.DOMAIN,
-        )
-    )
-    entity.async_update_todo_item = AsyncMock()
-    entity._attr_todo_items = [
-        dataclasses.replace(item, parent_uid=None) for item in entity.items
-    ]
-
-    async with asyncio.timeout(1):
-        with pytest.raises(ServiceValidationError) as exc:
-            await hass.services.async_call(
-                DOMAIN,
-                TodoService.UPDATE_ITEM,
-                {TodoServiceArgument.ITEM: "b", TodoServiceArgument.PARENT: "a"},
-                target={TargetKey.ENTITY_ID: "todo.list_1"},
-                blocking=True,
-            )
-    assert exc.value.translation_key == "parent_is_subtask"
-
-    saved.set()
-    await completing

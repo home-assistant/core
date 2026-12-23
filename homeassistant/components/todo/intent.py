@@ -125,11 +125,9 @@ class ListCompleteItemIntentHandler(ListBaseIntentHandler):
             )
 
         # Mark as completed
-        completed_item = dataclasses.replace(
-            matching_item, status=TodoItemStatus.COMPLETED
+        await target_list.async_update_todo_item(
+            dataclasses.replace(matching_item, status=TodoItemStatus.COMPLETED)
         )
-        with target_list.async_saving_item(completed_item):
-            await target_list.async_update_todo_item(completed_item)
 
 
 class ListRemoveItemIntentHandler(ListBaseIntentHandler):
