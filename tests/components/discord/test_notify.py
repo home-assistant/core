@@ -1,6 +1,8 @@
 """Test Discord notify."""
 
 import logging
+from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import nextcord
@@ -60,6 +62,45 @@ async def test_send_message_communication_error(
         )
     assert exc_info.value.translation_key == "communication_error"
     client.close.assert_awaited_once()
+
+
+async def test_send_message_images_to_multiple_targets(
+    hass: HomeAssistant,
+    discord_notification_service: DiscordNotificationService,
+    discord_aiohttp_mock_factory: AiohttpClientMocker,
+    tmp_path: Path,
+) -> None:
+    """Test every target receives the content of every image."""
+    discord_aiohttp_mock_factory()
+    image = tmp_path / "local.jpg"
+    image.write_bytes(b"LocalContent")
+    hass.config.allowlist_external_dirs.add(str(tmp_path))
+
+    sent: list[dict[str, bytes]] = []
+
+    async def send(message: str, files: list[nextcord.File], **kwargs: Any) -> None:
+        sent.append({file.filename: file.fp.read() for file in files})
+
+    client = MagicMock()
+    client.login = AsyncMock()
+    client.close = AsyncMock()
+    client.fetch_channel = AsyncMock(return_value=MagicMock(send=send))
+    with patch(
+        "homeassistant.components.discord.notify.nextcord.Client",
+        return_value=client,
+    ):
+        await discord_notification_service.async_send_message(
+            MESSAGE,
+            **{
+                NotifyServiceArgument.TARGET: [TARGET, "9876543210"],
+                NotifyServiceArgument.DATA: {
+                    "images": [str(image)],
+                    "urls": [URL_ATTACHMENT],
+                },
+            },
+        )
+
+    assert sent == [{"local.jpg": b"LocalContent", "image.jpg": CONTENT}] * 2
 
 
 async def test_get_file_from_url(
