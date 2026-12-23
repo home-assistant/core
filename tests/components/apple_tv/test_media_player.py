@@ -26,6 +26,7 @@ from homeassistant.components.media_player import (
     DOMAIN as MP_DOMAIN,
     BrowseMedia,
     MediaClass,
+    MediaPlayerEntityFeature,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaType,
@@ -33,6 +34,7 @@ from homeassistant.components.media_player import (
 from homeassistant.components.media_source import PlayMedia
 from homeassistant.components.remote import DOMAIN as REMOTE_DOMAIN, RemoteService
 from homeassistant.const import (
+    ATTR_SUPPORTED_FEATURES,
     CONF_ADDRESS,
     CONF_NAME,
     STATE_OFF,
@@ -513,6 +515,36 @@ async def test_group_members_without_output_devices(
 
     assert hass.states.get(ENTITY_ID).attributes[ATTR_GROUP_MEMBERS] == [ENTITY_ID]
     assert hass.states.get(HOMEPOD_ENTITY_ID).attributes[ATTR_GROUP_MEMBERS] is None
+
+
+async def test_no_grouping_without_output_device_features(
+    hass: HomeAssistant, mock_atv: AsyncMock, mock_homepod_atv: AsyncMock
+) -> None:
+    """A player without the output device features does not offer grouping."""
+    for feature in (
+        FeatureName.AddOutputDevices,
+        FeatureName.RemoveOutputDevices,
+        FeatureName.OutputDevices,
+    ):
+        mock_homepod_atv.features.set_state(feature, FeatureState.Unsupported)
+    output_device_reads = MagicMock(side_effect=NotSupportedError)
+    type(mock_homepod_atv.audio).output_devices = property(
+        lambda _: output_device_reads(), lambda _, __: None
+    )
+
+    await _setup_homepod(hass, mock_atv, mock_homepod_atv, [ATV_OUTPUT], [])
+
+    features = hass.states.get(HOMEPOD_ENTITY_ID).attributes[ATTR_SUPPORTED_FEATURES]
+    assert not features & MediaPlayerEntityFeature.GROUPING
+    output_device_reads.assert_not_called()
+
+    # The features offered while disconnected must not add grouping
+    with patch("homeassistant.components.apple_tv.scan", return_value=[]):
+        mock_homepod_atv.listener.connection_closed()
+        await hass.async_block_till_done()
+
+    features = hass.states.get(HOMEPOD_ENTITY_ID).attributes[ATTR_SUPPORTED_FEATURES]
+    assert not features & MediaPlayerEntityFeature.GROUPING
 
 
 async def test_join(

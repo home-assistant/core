@@ -67,7 +67,7 @@ SUPPORT_BASE = MediaPlayerEntityFeature.TURN_ON | MediaPlayerEntityFeature.TURN_
 
 # This is the "optimistic" view of supported features and will be returned until the
 # actual set of supported feature have been determined (will always be all or a subset
-# of these).
+# of these). Grouping is added only when the device reports it.
 SUPPORT_APPLE_TV = (
     SUPPORT_BASE
     | MediaPlayerEntityFeature.BROWSE_MEDIA
@@ -82,7 +82,6 @@ SUPPORT_APPLE_TV = (
     | MediaPlayerEntityFeature.VOLUME_STEP
     | MediaPlayerEntityFeature.REPEAT_SET
     | MediaPlayerEntityFeature.SHUFFLE_SET
-    | MediaPlayerEntityFeature.GROUPING
 )
 
 
@@ -285,7 +284,9 @@ class AppleTvMediaPlayer(
     @override
     def async_device_disconnected(self) -> None:
         """Handle when connection was lost to device."""
-        self._attr_supported_features = SUPPORT_APPLE_TV
+        self._attr_supported_features = SUPPORT_APPLE_TV | (
+            self._attr_supported_features & MediaPlayerEntityFeature.GROUPING
+        )
 
     @property
     @override
