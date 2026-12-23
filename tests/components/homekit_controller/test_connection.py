@@ -6,6 +6,11 @@ from typing import Any
 from unittest import mock
 
 from aiohomekit.controller import TransportType
+from aiohomekit.exceptions import (
+    AccessoryDisconnectedError,
+    AccessoryNotFoundError,
+    EncryptionError,
+)
 from aiohomekit.hkjson import loads as hkloads
 from aiohomekit.model import Accessories, Accessory
 from aiohomekit.model.characteristics import CharacteristicsTypes
@@ -1022,3 +1027,39 @@ async def test_services_without_child_device(
         device_registry, helper.config_entry.entry_id
     )
     assert sorted(device.name for device in child_devices) == expected_names
+
+
+def _create_outlet(accessory: Accessory) -> None:
+    """Define an outlet with a writable on characteristic."""
+    service = accessory.add_service(ServicesTypes.OUTLET)
+    service.add_char(CharacteristicsTypes.ON).value = False
+
+
+@pytest.mark.parametrize(
+    "exception",
+    [
+        AccessoryDisconnectedError("Timeout while waiting for response"),
+        AccessoryNotFoundError("Accessory not found"),
+        EncryptionError("Encryption failed"),
+        TimeoutError(),
+    ],
+)
+async def test_write_communication_error(
+    hass: HomeAssistant,
+    get_next_aid: Callable[[], int],
+    exception: Exception,
+) -> None:
+    """Test a failed write is reported as a Home Assistant error."""
+    helper = await setup_test_component(hass, get_next_aid(), _create_outlet)
+
+    with (
+        mock.patch.object(helper.pairing, "put_characteristics", side_effect=exception),
+        pytest.raises(HomeAssistantError) as error,
+    ):
+        await hass.services.async_call(
+            "switch", "turn_on", {"entity_id": helper.entity_id}, blocking=True
+        )
+
+    assert error.value.translation_domain == DOMAIN
+    assert error.value.translation_key == "communication_error"
+    assert error.value.__cause__ is exception

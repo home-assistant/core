@@ -1106,7 +1106,22 @@ class HKDevice:
         self, characteristics: Iterable[tuple[int, int, Any]]
     ) -> None:
         """Control a HomeKit device state from Home Assistant."""
-        await self.pairing.put_characteristics(characteristics)
+        try:
+            await self.pairing.put_characteristics(characteristics)
+        except (
+            AccessoryDisconnectedError,
+            AccessoryNotFoundError,
+            EncryptionError,
+            TimeoutError,
+        ) as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="communication_error",
+                translation_placeholders={
+                    "name": self.config_entry.title,
+                    "error": str(err) or type(err).__name__,
+                },
+            ) from err
 
     @property
     def is_unprovisioned_thread_device(self) -> bool:

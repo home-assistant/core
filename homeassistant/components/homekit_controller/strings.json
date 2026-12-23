@@ -209,5 +209,10 @@
       }
     }
   },
+  "exceptions": {
+    "communication_error": {
+      "message": "Error communicating with {name}: {error}"
+    }
+  },
   "title": "HomeKit Device"
 }
