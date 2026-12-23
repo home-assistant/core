@@ -211,10 +211,12 @@ class NativeWebRTCRestream:
                 return
             self._closed = True
             try:
-                if self._ws is not None:
-                    await self._ws.close()
-                if self._runner is not None:
-                    await self._runner.cleanup()
+                try:
+                    if self._ws is not None:
+                        await self._ws.close()
+                finally:
+                    if self._runner is not None:
+                        await self._runner.cleanup()
             finally:
                 try:
                     self._end_native_session()
