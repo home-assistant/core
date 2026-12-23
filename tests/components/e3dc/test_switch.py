@@ -2,7 +2,9 @@
 
 from datetime import timedelta
 
+from e3dc_ess_modbus import WallboxControl
 from e3dc_ess_modbus.model import register
+from e3dc_ess_modbus.wallbox import WALLBOX_0_CTRL
 from freezegun.api import FrozenDateTimeFactory
 from modbus_connection import ModbusTimeoutError
 from modbus_connection.mock import MockModbusUnit
@@ -29,7 +31,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
-from . import WALLBOX_0_CONTROL, WallboxControl, seed
+from . import seed
 
 ALLOW_CHARGING = "switch.wallbox_1_allow_charging"
 SOLAR_MODE = "switch.wallbox_1_solar_mode"
@@ -120,13 +122,13 @@ async def test_turn_on_off(
     expected_state: str,
 ) -> None:
     """Test a switch changes only its own bit, and shows the state it reads back."""
-    seed(mock_unit, {WALLBOX_0_CONTROL: before})
+    seed(mock_unit, {WALLBOX_0_CTRL: before})
 
     await hass.services.async_call(
         SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: entity_id}, blocking=True
     )
 
-    assert mock_unit.holding[register(WALLBOX_0_CONTROL)] == after
+    assert mock_unit.holding[register(WALLBOX_0_CTRL)] == after
     assert hass.states.get(entity_id).state == expected_state
 
 
@@ -140,7 +142,7 @@ async def test_bit_cleared_by_power_station(
     )
     assert hass.states.get(ONE_PHASE).state == STATE_ON
 
-    seed(mock_unit, {WALLBOX_0_CONTROL: CONNECTED})
+    seed(mock_unit, {WALLBOX_0_CTRL: CONNECTED})
     freezer.tick(timedelta(seconds=SCAN_INTERVAL))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
@@ -151,7 +153,7 @@ async def test_bit_cleared_by_power_station(
 @pytest.mark.usefixtures("init_integration")
 async def test_write_fails(hass: HomeAssistant, mock_unit: MockModbusUnit) -> None:
     """Test a failed write raises and leaves the state alone."""
-    mock_unit.fail_write(register(WALLBOX_0_CONTROL), ModbusTimeoutError())
+    mock_unit.fail_write(register(WALLBOX_0_CTRL), ModbusTimeoutError())
 
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
@@ -167,7 +169,7 @@ async def test_wallbox_gone(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory, mock_unit: MockModbusUnit
 ) -> None:
     """Test the switches go unavailable when the power station no longer reaches the wallbox."""
-    seed(mock_unit, {WALLBOX_0_CONTROL: 0})
+    seed(mock_unit, {WALLBOX_0_CTRL: 0})
     freezer.tick(timedelta(seconds=SCAN_INTERVAL))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()

@@ -1,8 +1,8 @@
 """Tests for the E3/DC integration."""
 
-from enum import IntFlag
-
+from e3dc_ess_modbus import WallboxControl
 from e3dc_ess_modbus.model import register
+from e3dc_ess_modbus.wallbox import WALLBOX_0_CTRL
 from modbus_connection.mock import MockModbusUnit
 
 from homeassistant.const import CONF_HOST, CONF_PORT
@@ -13,20 +13,6 @@ MOCK_TITLE = f"E3/DC {MOCK_MODEL}"
 MOCK_FIRMWARE = "S10_2026_04"
 
 MOCK_ENTRY_DATA = {CONF_HOST: "192.168.1.100", CONF_PORT: 502}
-
-WALLBOX_0_CONTROL = 40088
-WALLBOX_2_CONTROL = 40090
-
-
-class WallboxControl(IntFlag):
-    """The bits of a wallbox control register."""
-
-    AVAILABLE = 1 << 0
-    SOLAR_MODE = 1 << 1
-    CHARGING_ABORTED = 1 << 2
-    CHARGING = 1 << 3
-    TYPE2_PLUGGED = 1 << 5
-    ONE_PHASE = 1 << 12
 
 
 def _ascii_words(text: str, length: int) -> list[int]:
@@ -84,7 +70,7 @@ def seed_power_station(unit: MockModbusUnit) -> None:
             40083: 87,  # Battery state of charge, in %
             40084: 2,  # Emergency power not active
             40085: 0b0000100,  # EMS status: emergency power ready
-            WALLBOX_0_CONTROL: WallboxControl.AVAILABLE,
+            WALLBOX_0_CTRL: WallboxControl.AVAILABLE,
             40105: 1,  # Power meter slot 0 at the grid connection point
             40106: 0xFED4,  # Power meter slot 0 power L1, -300 W
             40107: 0xFF38,  # Power meter slot 0 power L2, -200 W
