@@ -80,15 +80,19 @@ class TessieStreamingLockEntity(TessieStreamEntity, LockEntity):
     def __init__(self, vehicle: TessieVehicleData) -> None:
         """Initialize the streaming lock."""
         super().__init__(vehicle, "vehicle_state_locked")
+        self._apply_snapshot(self._initial_data)
+
+    @callback
+    @override
+    def _apply_snapshot(self, data: dict[str, Any]) -> None:
+        """Hydrate lock state from a /state snapshot."""
         self._attr_is_locked = self.get_initial()
 
     @override
     async def async_added_to_hass(self) -> None:
         """Subscribe to Locked telemetry updates."""
         await super().async_added_to_hass()
-        self.async_on_remove(
-            self.stream_vehicle.listen_field("Locked", self._handle_locked)
-        )
+        self._listen_field("Locked", self._handle_locked)
 
     @callback
     def _handle_locked(self, value: bool | None) -> None:
@@ -148,6 +152,12 @@ class TessieStreamingCableLockEntity(TessieStreamEntity, LockEntity):
     def __init__(self, vehicle: TessieVehicleData) -> None:
         """Initialize the streaming cable lock."""
         super().__init__(vehicle, "charge_state_charge_port_latch")
+        self._apply_snapshot(self._initial_data)
+
+    @callback
+    @override
+    def _apply_snapshot(self, data: dict[str, Any]) -> None:
+        """Hydrate cable lock state from a /state snapshot."""
         initial = self.get_initial()
         self._attr_is_locked = (
             None if initial is None else initial in ENGAGED_LATCH_VALUES
@@ -157,9 +167,7 @@ class TessieStreamingCableLockEntity(TessieStreamEntity, LockEntity):
     async def async_added_to_hass(self) -> None:
         """Subscribe to ChargePortLatch telemetry updates."""
         await super().async_added_to_hass()
-        self.async_on_remove(
-            self.stream_vehicle.listen_field("ChargePortLatch", self._handle_latch)
-        )
+        self._listen_field("ChargePortLatch", self._handle_latch)
 
     @callback
     def _handle_latch(self, value: str | None) -> None:

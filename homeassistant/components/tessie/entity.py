@@ -4,6 +4,7 @@ from abc import abstractmethod
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from inspect import isawaitable
+import time
 from typing import TYPE_CHECKING, Any, override
 
 from homeassistant.core import CALLBACK_TYPE, callback
@@ -107,6 +108,7 @@ class TessieEntity(TessieBaseEntity):
         """Run a legacy tessie_api command function or awaitable Vehicle command."""
         if isawaitable(command):
             await handle_command(command)
+            self._last_update_at = time.monotonic()
             return
 
         await handle_legacy_command(
@@ -118,6 +120,7 @@ class TessieEntity(TessieBaseEntity):
             ),
             name=getattr(self, "name", self.entity_id),
         )
+        self._last_update_at = time.monotonic()
 
     @override
     def _async_update_attrs(self) -> None:
@@ -150,6 +153,7 @@ class TessieStreamEntity(Entity):
     _attr_has_entity_name = True
     _attr_should_poll = False
     _disconnect_unsub: CALLBACK_TYPE | None = None
+    _last_update_at: float = 0.0
 
     def __init__(
         self,
@@ -180,7 +184,33 @@ class TessieStreamEntity(Entity):
         self.async_on_remove(
             self.stream_vehicle.listen_connection(self._handle_connection)
         )
+        self.async_on_remove(
+            self.vehicle.add_rehydrate_listener(self._handle_rehydrate)
+        )
         self.async_on_remove(self._cancel_disconnect_timer)
+
+    def _listen_field(self, field_name: str, handler: Callable[[Any], None]) -> None:
+        """Subscribe to a telemetry field and record update timestamps."""
+
+        @callback
+        def _wrapped(value: Any) -> None:
+            self._last_update_at = time.monotonic()
+            handler(value)
+
+        self.async_on_remove(self.stream_vehicle.listen_field(field_name, _wrapped))
+
+    @callback
+    def _apply_snapshot(self, data: dict[str, Any]) -> None:
+        """Hydrate entity state from a /state snapshot."""
+
+    @callback
+    def _handle_rehydrate(self, data: dict[str, Any], connected_at: float) -> None:
+        """Rehydrate from /state unless a fresher stream or command update arrived."""
+        if self._last_update_at >= connected_at:
+            return
+        self._initial_data = data
+        self._apply_snapshot(data)
+        self.async_write_ha_state()
 
     @callback
     def _cancel_disconnect_timer(self) -> None:
@@ -225,6 +255,7 @@ class TessieStreamEntity(Entity):
         """Run a legacy tessie_api command function or awaitable Vehicle command."""
         if isawaitable(command):
             await handle_command(command)
+            self._last_update_at = time.monotonic()
             return
 
         await handle_legacy_command(
@@ -236,6 +267,7 @@ class TessieStreamEntity(Entity):
             ),
             name=getattr(self, "name", self.entity_id),
         )
+        self._last_update_at = time.monotonic()
 
 
 class TessieEnergyEntity(TessieBaseEntity):

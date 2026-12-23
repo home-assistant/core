@@ -1,6 +1,8 @@
 """The Tessie integration models."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from tesla_fleet_api.tessie import (
     EnergySite,
@@ -9,6 +11,7 @@ from tesla_fleet_api.tessie import (
     Vehicle,
 )
 
+from homeassistant.core import CALLBACK_TYPE, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 
 from .coordinator import (
@@ -50,9 +53,25 @@ class TessieVehicleData:
     vin: str
     stream_vehicle: TessieStreamVehicle | None = None
     streamed_fields: frozenset[str] = field(default_factory=frozenset)
+    rehydrate_listeners: list[Callable[[dict[str, Any], float], None]] = field(
+        default_factory=list
+    )
 
     def streams_fields(self, *fields: str) -> bool:
         """Return True if Fleet Telemetry streams all given fields for this vehicle."""
         return self.stream_vehicle is not None and all(
             f in self.streamed_fields for f in fields
         )
+
+    def add_rehydrate_listener(
+        self, listener: Callable[[dict[str, Any], float], None]
+    ) -> CALLBACK_TYPE:
+        """Register a callback invoked when /state refreshes after stream connect."""
+        self.rehydrate_listeners.append(listener)
+
+        @callback
+        def _remove() -> None:
+            if listener in self.rehydrate_listeners:
+                self.rehydrate_listeners.remove(listener)
+
+        return _remove

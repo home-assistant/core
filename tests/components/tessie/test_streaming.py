@@ -1,5 +1,7 @@
 """Tests for Tessie Fleet Telemetry streaming setup and lock entities."""
 
+import asyncio
+from copy import deepcopy
 from datetime import timedelta
 import logging
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -27,7 +29,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 
-from .common import setup_platform
+from .common import TEST_VEHICLE_STATE_ONLINE, setup_platform
 
 LOCK_TELEMETRY_CONFIG = {
     "synced": True,
@@ -216,4 +218,55 @@ async def test_streaming_availability_grace_period(
 
     vehicle.stream_vehicle._set_connected(True)
     await hass.async_block_till_done()
+    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+
+
+async def test_streaming_rehydrates_on_connect_and_respects_fresher_stream(
+    hass: HomeAssistant,
+    mock_fleet_telemetry_config: AsyncMock,
+    mock_get_state: AsyncMock,
+) -> None:
+    """Test /state rehydration on connect and that fresher live frames are not overwritten."""
+    mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
+
+    entry = await setup_platform(hass, [Platform.LOCK])
+    vehicle = entry.runtime_data.vehicles[0]
+    assert vehicle.stream_vehicle is not None
+    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+    assert hass.states.get("lock.test_charge_cable_lock").state == LockState.LOCKED
+
+    # State changed while disconnected: rehydration updates both locks on connect
+    unlocked_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
+    unlocked_state["vehicle_state"]["locked"] = False
+    unlocked_state["charge_state"]["charge_port_latch"] = "Disengaged"
+    mock_get_state.return_value = unlocked_state
+
+    vehicle.stream_vehicle._set_connected(True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get("lock.test_charge_cable_lock").state == LockState.UNLOCKED
+
+    # Disconnect, then reconnect while /state is still in flight; a live frame
+    # arriving after connect must not be overwritten by an older /state response.
+    vehicle.stream_vehicle._set_connected(False)
+    gate = asyncio.Event()
+    stale_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
+    stale_state["vehicle_state"]["locked"] = False
+
+    async def _delayed_state() -> dict:
+        await gate.wait()
+        return stale_state
+
+    mock_get_state.side_effect = _delayed_state
+    vehicle.stream_vehicle._set_connected(True)
+    await asyncio.sleep(0)
+
+    vehicle.stream_vehicle.handle_message(
+        {"data": [{"key": "Locked", "value": {"booleanValue": True}}]}
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+
+    gate.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get("lock.test_lock").state == LockState.LOCKED
