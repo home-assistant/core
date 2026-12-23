@@ -11,15 +11,17 @@ import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
+    async_load_json_object_fixture,
     load_json_object_fixture,
 )
 
-from homeassistant.components.climate import HVACMode
+from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN, HVACMode
 from homeassistant.components.lyric.api import OAuth2SessionLyric
 from homeassistant.components.lyric.const import DOMAIN
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.config_entry_oauth2_flow import (
     ImplementationUnavailableError,
 )
@@ -134,6 +136,53 @@ async def test_setup_error_starts_reauth_on_authentication_failure(
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
     flows = hass.config_entries.flow.async_progress()
     assert any(flow["context"]["source"] == SOURCE_REAUTH for flow in flows)
+
+
+@pytest.mark.usefixtures("setup_credentials")
+async def test_setup_skips_devices_that_are_not_thermostats(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A leak detector, which has no MAC address, should not stop the thermostat loading."""
+    location = LyricLocation(
+        MagicMock(),
+        location_json(
+            LOCATION_ID,
+            [
+                await async_load_json_object_fixture(
+                    hass, "leak_detector.json", DOMAIN
+                ),
+                await async_load_json_object_fixture(
+                    hass, "thermostat_lcc.json", DOMAIN
+                ),
+            ],
+        ),
+    )
+
+    with patch(
+        "homeassistant.components.lyric.Lyric",
+        return_value=build_mock_lyric([location]),
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert "Not adding entity" not in caplog.text
+
+    devices = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert [device.identifiers for device in devices] == [
+        {(dr.CONNECTION_NETWORK_MAC, LCC_MAC_ID)}
+    ]
+
+    entities = er.async_entries_for_config_entry(
+        entity_registry, mock_config_entry.entry_id
+    )
+    assert {entity.device_id for entity in entities} == {devices[0].id}
+    assert hass.states.async_entity_ids(CLIMATE_DOMAIN) == [LCC_ENTITY_ID]
 
 
 @pytest.mark.usefixtures("setup_credentials")
