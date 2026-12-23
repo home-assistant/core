@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Generator
 from time import monotonic
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
@@ -22,6 +23,7 @@ from homeassistant.components.sandbox.manager import SandboxManager
 from homeassistant.components.sandbox.proxy_flow import SandboxFlowProxy
 from homeassistant.config_entries import (
     SOURCE_USER,
+    ConfigEntries,
     ConfigEntryState,
     ConfigFlow,
     ConfigFlowContext,
@@ -307,3 +309,30 @@ async def test_domain_can_be_selected_twice(
             hass, "sandbox", {"sandbox": {"integrations": ["random", "random"]}}
         )
     assert hass.config_entries.router is not None
+
+
+async def test_placement_is_saved_before_worker_setup(
+    hass: HomeAssistant, hass_storage: dict[str, Any], sandbox_manager: MagicMock
+) -> None:
+    """A worker cannot write data before its entry is known to be in the sandbox."""
+    mock_integration(hass, MockModule("selected"))
+    entry = MockConfigEntry(domain="selected")
+    entry.add_to_hass(hass)
+    assert await async_setup_component(
+        hass, "sandbox", {"sandbox": {"integrations": ["selected"]}}
+    )
+    placements = []
+
+    async def setup_after_restart(
+        message: str, payload: pb.EntrySetup
+    ) -> pb.EntrySetupResult:
+        restarted = ConfigEntries(hass, {})
+        await restarted.async_initialize()
+        placements.extend(item.sandbox for item in restarted.async_entries())
+        return pb.EntrySetupResult(ok=True)
+
+    sandbox_manager.ensure_started.return_value.channel.call.side_effect = (
+        setup_after_restart
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    assert placements == ["built-in"]

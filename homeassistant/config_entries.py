@@ -3314,6 +3314,16 @@ class ConfigEntries:
 
         return await entry.async_unload(self.hass, integration=integration)
 
+    async def async_set_sandbox(self, entry: ConfigEntry, group: str) -> None:
+        """Assign the entry to a sandbox group and save that right away.
+
+        The sandbox gets its own copy of the integration's stored data, so a lost
+        assignment would run the entry here with old data.
+        """
+        object.__setattr__(entry, "sandbox", group)
+        entry.clear_storage_cache()
+        await self._store.async_save(self._data_to_save())
+
     @callback
     def _async_schedule_save(self) -> None:
         """Save the entity registry to a file."""

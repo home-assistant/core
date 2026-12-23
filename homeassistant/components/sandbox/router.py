@@ -139,9 +139,7 @@ class SandboxFlowRouter:
                 assignment = await self._assignment_for_new_flow(entry.domain)
                 group = assignment.group
                 assert group is not None
-                # Placement is derived before setup; invalidate any cached storage view.
-                object.__setattr__(entry, "sandbox", group)
-                entry.clear_storage_cache()
+                await self._hass.config_entries.async_set_sandbox(entry, group)
             sandbox = await self._manager.ensure_started(group)
         except Exception as err:
             raise ConfigEntryError("Sandbox failed to start") from err
