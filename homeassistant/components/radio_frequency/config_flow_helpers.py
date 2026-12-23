@@ -52,7 +52,11 @@ class RadioFrequencyConsumerConfigFlow(ConfigFlow, metaclass=ABCMeta):
         """Handle a flow initialized by the user."""
         transmitters = await self._async_get_rf_transmitters()
 
-        if user_input is not None:
+        # The transmitter may be gone or renamed since the form was shown.
+        if (
+            user_input is not None
+            and user_input[self.RF_TRANSMITTER_KEY] in transmitters
+        ):
             self._async_abort_rf_entities_match(
                 user_input, self._async_rf_match_dict(user_input)
             )
@@ -78,7 +82,11 @@ class RadioFrequencyConsumerConfigFlow(ConfigFlow, metaclass=ABCMeta):
         transmitters = await self._async_get_rf_transmitters()
         schema = self._async_rf_reconfigure_schema(transmitters)
 
-        if user_input is not None:
+        # The transmitter may be gone or renamed since the form was shown.
+        if (
+            user_input is not None
+            and user_input[self.RF_TRANSMITTER_KEY] in transmitters
+        ):
             # Keep the data the form does not show, and drop cleared optional fields.
             data = {
                 key: value

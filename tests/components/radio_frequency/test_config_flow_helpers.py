@@ -30,6 +30,7 @@ from homeassistant.components.radio_frequency import (
 from homeassistant.config_entries import SOURCE_USER, ConfigFlowResult
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
+from homeassistant.helpers import entity_registry as er
 
 TEST_DOMAIN = "test"
 CONF_DEVICE_TYPE = "device_type"
@@ -179,6 +180,62 @@ async def test_invalid_transmitter_selection(
 
     with pytest.raises(InvalidData):
         await _async_run_flow(hass, user_input)
+
+
+@pytest.mark.usefixtures("mock_rf_entity")
+async def test_transmitter_renamed_before_submit(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test the user form is shown again if the transmitter was renamed meanwhile."""
+    result = await hass.config_entries.flow.async_init(
+        TEST_DOMAIN, context={"source": SOURCE_USER}
+    )
+    entity_registry.async_update_entity(ENTITY_ID, new_entity_id=OTHER_ENTITY_ID)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {TRANSMITTER_KEY: ENTITY_ID}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {TRANSMITTER_KEY: OTHER_ENTITY_ID}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {TRANSMITTER_KEY: OTHER_ENTITY_ID}
+
+
+@pytest.mark.usefixtures("mock_rf_entity")
+async def test_reconfigure_transmitter_renamed_before_submit(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test the reconfigure form is shown again if the transmitter was renamed."""
+    original_data = {TRANSMITTER_KEY: "radio_frequency.old_rf_transmitter"}
+    entry = MockConfigEntry(domain=TEST_DOMAIN, data=original_data)
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reconfigure_flow(hass)
+    entity_registry.async_update_entity(ENTITY_ID, new_entity_id=OTHER_ENTITY_ID)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {TRANSMITTER_KEY: ENTITY_ID}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+    assert entry.data == original_data
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {TRANSMITTER_KEY: OTHER_ENTITY_ID}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data == {TRANSMITTER_KEY: OTHER_ENTITY_ID}
 
 
 @pytest.mark.parametrize("consumer_flow", [MockDeviceTypeConsumerFlow])
