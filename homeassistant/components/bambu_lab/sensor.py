@@ -117,6 +117,16 @@ SENSORS: tuple[BambuLabSensorEntityDescription, ...] = (
         suggested_display_precision=0,
         value_fn=lambda state: state.bed_temperature,
     ),
+    BambuLabSensorEntityDescription(
+        key="bed_target_temperature",
+        translation_key="bed_target_temperature",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        value_fn=lambda state: state.bed_target_temperature,
+    ),
 )
 
 # Not every printer measures the temperature of its chamber.
@@ -143,29 +153,51 @@ def _extruder_value(
 
 
 def _nozzle_temperature_sensor(
-    key: str, position: ExtruderPosition
+    key: str,
+    position: ExtruderPosition,
+    value_fn: Callable[[Extruder], StateType],
+    entity_category: EntityCategory | None = None,
 ) -> BambuLabSensorEntityDescription:
-    """Return the description of the nozzle temperature sensor of an extruder."""
+    """Return the description of a nozzle temperature sensor of an extruder."""
     return BambuLabSensorEntityDescription(
         key=key,
         translation_key=key,
+        entity_category=entity_category,
         device_class=SensorDeviceClass.TEMPERATURE,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=0,
-        value_fn=_extruder_value(position, lambda extruder: extruder.temperature),
+        value_fn=_extruder_value(position, value_fn),
+    )
+
+
+def _nozzle_temperature_sensors(
+    position: ExtruderPosition, prefix: str = ""
+) -> tuple[BambuLabSensorEntityDescription, ...]:
+    """Return the descriptions of the nozzle temperature sensors of an extruder."""
+    return (
+        _nozzle_temperature_sensor(
+            f"{prefix}nozzle_temperature",
+            position,
+            lambda extruder: extruder.temperature,
+        ),
+        _nozzle_temperature_sensor(
+            f"{prefix}nozzle_target_temperature",
+            position,
+            lambda extruder: extruder.target_temperature,
+            EntityCategory.DIAGNOSTIC,
+        ),
     )
 
 
 # A printer with one extruder has the right one.
-NOZZLE_SENSORS = (
-    _nozzle_temperature_sensor("nozzle_temperature", ExtruderPosition.RIGHT),
-)
+NOZZLE_SENSORS = _nozzle_temperature_sensors(ExtruderPosition.RIGHT)
 
 DUAL_NOZZLE_SENSORS = (
     *(
-        _nozzle_temperature_sensor(f"{position}_nozzle_temperature", position)
+        description
         for position in ExtruderPosition
+        for description in _nozzle_temperature_sensors(position, f"{position}_")
     ),
     BambuLabSensorEntityDescription(
         key="active_nozzle",
