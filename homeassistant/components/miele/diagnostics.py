@@ -86,22 +86,17 @@ async def async_get_device_diagnostics(
     aux_coordinator = config_entry.runtime_data.aux_coordinator
 
     device_id = cast(str, device.serial_number)
+    if (appliance := coordinator.data.devices.get(device_id)) is None:
+        return {"info": info, "miele_data": {}}
+
+    identifier = hash_identifier(device_id)
+    actions = coordinator.data.actions.get(device_id)
+    aux_data = aux_coordinator.data_or_none
+    levels = aux_data.filling_levels.get(device_id) if aux_data else None
     miele_data: dict[str, Any] = {
-        "devices": {
-            hash_identifier(device_id): coordinator.data.devices[device_id].raw
-        },
-        "filling_levels": (
-            {
-                hash_identifier(device_id): aux_coordinator.data.filling_levels[
-                    device_id
-                ].raw
-            }
-            if aux_coordinator.data_or_none
-            else {}
-        ),
-        "actions": {
-            hash_identifier(device_id): coordinator.data.actions[device_id].raw
-        },
+        "devices": {identifier: appliance.raw},
+        "filling_levels": {identifier: levels.raw} if levels else {},
+        "actions": {identifier: actions.raw} if actions else {},
         "programs": "Not implemented",
     }
     miele_data["missing_code_warnings"] = (

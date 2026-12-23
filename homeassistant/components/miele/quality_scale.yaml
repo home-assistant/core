@@ -37,10 +37,7 @@ rules:
   docs-configuration-parameters:
     status: exempt
     comment: No configuration parameters
-  docs-installation-parameters:
-    status: exempt
-    comment: |
-      Integration uses account linking via Nabu casa so no installation parameters are needed.
+  docs-installation-parameters: done
   entity-unavailable: done
   integration-owner: done
   log-when-unavailable:

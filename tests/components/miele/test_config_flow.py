@@ -361,10 +361,30 @@ async def test_zeroconf_flow(
 
 
 @pytest.mark.parametrize(
-    ("callback", "reason"),
+    ("callback", "token", "reason"),
     [
-        pytest.param("error=access_denied", "user_rejected_authorize", id="denied"),
-        pytest.param("code=abcd", "oauth_failed", id="token-service-unavailable"),
+        pytest.param(
+            "error=access_denied", None, "user_rejected_authorize", id="denied"
+        ),
+        pytest.param("code=abcd", None, "oauth_failed", id="token-service-unavailable"),
+        pytest.param(
+            "code=abcd",
+            {"expires_in": 3600, "refresh_token": "refresh"},
+            "oauth_error",
+            id="missing-access-token",
+        ),
+        pytest.param(
+            "code=abcd",
+            {"expires_in": 3600, "access_token": "access"},
+            "oauth_error",
+            id="missing-refresh-token",
+        ),
+        pytest.param(
+            "code=abcd",
+            {"expires_in": 3600, "access_token": "access", "refresh_token": ""},
+            "oauth_error",
+            id="empty-refresh-token",
+        ),
     ],
 )
 @pytest.mark.usefixtures("current_request_with_host")
@@ -374,10 +394,13 @@ async def test_reconfigure_failed(
     mock_config_entry: MockConfigEntry,
     aioclient_mock: AiohttpClientMocker,
     callback: str,
+    token: dict[str, str | int] | None,
     reason: str,
 ) -> None:
     """Keep the original grant if switching providers fails."""
-    aioclient_mock.post(OAUTH2_TOKEN_NEW, status=503)
+    aioclient_mock.post(
+        OAUTH2_TOKEN_NEW, status=503 if token is None else 200, json=token
+    )
     original = dict(mock_config_entry.data)
     result = await mock_config_entry.start_reconfigure_flow(hass)
     result = await hass.config_entries.flow.async_configure(

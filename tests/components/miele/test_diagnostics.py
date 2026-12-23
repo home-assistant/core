@@ -116,3 +116,26 @@ async def test_diagnostics_without_filling_levels(
 
     assert entry_result["miele_data"]["filling_levels"] == {}
     assert device_result["miele_data"]["filling_levels"] == {}
+
+
+async def test_diagnostics_unshared_device(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    device_registry: DeviceRegistry,
+    mock_miele_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A device can remain registered after the user stops sharing it."""
+    await setup_integration(hass, mock_config_entry)
+    device_id = "Dummy_Appliance_1"
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, device_id), mock_config_entry.entry_id
+    )
+    assert device is not None
+
+    del mock_miele_client.get_devices.return_value[device_id]
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    result = await get_diagnostics_for_device(
+        hass, hass_client, mock_config_entry, device
+    )
+    assert result["miele_data"] == {}

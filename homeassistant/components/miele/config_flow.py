@@ -97,6 +97,14 @@ class OAuth2FlowHandler(
     @override
     async def async_oauth_create_entry(self, data: dict) -> ConfigFlowResult:
         """Create or update the config entry."""
+        if isinstance(self.flow_impl, AuthImplementation):
+            token = data["token"]
+            if any(
+                not isinstance(value, str) or not value.strip()
+                for value in (token.get("access_token"), token.get("refresh_token"))
+            ):
+                return self.async_abort(reason="oauth_error")
+
         if isinstance(self.flow_impl, DeviceSpecificAuth):
             data[CONF_DEVICE_SPECIFIC] = True
 
