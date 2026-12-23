@@ -45,6 +45,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: DuotecnoConfigEntry) -> 
     """Set up duotecno from a config entry."""
 
     controller = PyDuotecno(session=async_get_clientsession(hass))
+    # Also runs when the setup below fails or is cancelled.
+    entry.async_on_unload(controller.disconnect)
     try:
         await controller.connect(
             entry.data[CONF_HOST], entry.data[CONF_PORT], entry.data[CONF_PASSWORD]
@@ -53,16 +55,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: DuotecnoConfigEntry) -> 
         if controller.gateway_id is None:
             await controller.fetch_gateway_info()
     except (OSError, InvalidPassword, LoadFailure) as err:
-        await controller.disconnect()
         raise ConfigEntryNotReady from err
 
     gateway_id = controller.gateway_id
-    if entry.unique_id is not None and gateway_id not in (None, entry.unique_id):
-        # Another gateway now answers at this address, e.g. after a DHCP change.
-        await controller.disconnect()
+    if entry.unique_id is not None and gateway_id != entry.unique_id:
+        # Another gateway may answer at this address now, e.g. after a DHCP
+        # change; also when it doesn't tell its hardware address.
         raise ConfigEntryNotReady(
-            f"Gateway {gateway_id} answers at {entry.data[CONF_HOST]}, "
-            f"expected {entry.unique_id}"
+            f"Gateway {gateway_id or 'without a hardware address'} answers at "
+            f"{entry.data[CONF_HOST]}, expected {entry.unique_id}"
         )
 
     if (
@@ -73,13 +74,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: DuotecnoConfigEntry) -> 
             for other in hass.config_entries.async_entries(DOMAIN)
         )
     ):
-        await controller.disconnect()
         raise ConfigEntryError(f"Gateway {gateway_id} is already set up")
 
     _async_migrate_ids(hass, entry, gateway_id)
 
     entry.runtime_data = controller
-    entry.async_on_unload(controller.disconnect)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
 

@@ -1,5 +1,6 @@
 """Test the duotecno setup, unload and id migration."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from duotecno.unit import SwitchUnit
@@ -145,6 +146,23 @@ async def test_setup_retry(
     mock_controller["disconnect"].assert_awaited_once()
 
 
+async def test_setup_cancelled(
+    hass: HomeAssistant,
+    mock_controller: dict[str, AsyncMock],
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the connection is closed when setup is cancelled after connecting."""
+    mock_controller["gateway_id"].return_value = None
+    mock_controller["fetch_gateway_info"].side_effect = asyncio.CancelledError
+    mock_config_entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    mock_controller["disconnect"].assert_awaited_once()
+
+
 async def test_setup_uses_shared_session(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
@@ -162,13 +180,13 @@ async def test_setup_uses_shared_session(
     mock_controller.assert_called_once_with(session=async_get_clientsession(hass))
 
 
+@pytest.mark.parametrize("gateway_id", ["185649", None])
 async def test_other_gateway_at_address(
     hass: HomeAssistant,
     mock_controller: dict[str, AsyncMock],
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test setup is retried when another gateway answers at the address."""
-    mock_controller["gateway_id"].return_value = "185649"
+    """Test setup is retried when another or an unknown gateway answers."""
     mock_config_entry.add_to_hass(hass)
 
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
