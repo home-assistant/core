@@ -1,7 +1,8 @@
 """Test the Switch config flow."""
 
+import asyncio
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import probatio
 import pytest
@@ -4805,3 +4806,55 @@ async def test_option_flow_preview_invalid_action(
         "code": "invalid_user_input",
         "message": {"turn_on": "Unable to determine action at '[0]'"},
     }
+
+
+async def test_config_flow_preview_closed_during_validation(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test the preview does not start when the connection closes during validation."""
+    client = await hass_ws_client(hass)
+    validating = asyncio.Event()
+    release = asyncio.Event()
+
+    async def blocked_validation(hass: HomeAssistant, actions: Any) -> list[Any]:
+        validating.set()
+        await release.wait()
+        return actions
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "switch"}
+    )
+
+    preview_entity = Mock()
+    with (
+        patch(
+            "homeassistant.components.template.config_flow.async_validate_actions",
+            blocked_validation,
+        ),
+        patch.dict(
+            "homeassistant.components.template.config_flow.CREATE_PREVIEW_ENTITY",
+            {"switch": preview_entity},
+        ),
+    ):
+        await client.send_json_auto_id(
+            {
+                "type": "template/start_preview",
+                "flow_id": result["flow_id"],
+                "flow_type": "config_flow",
+                "user_input": {
+                    "name": "My template",
+                    "value_template": "{{ true }}",
+                    "turn_on": [],
+                    "turn_off": [],
+                },
+            }
+        )
+        await validating.wait()
+        await client.close()
+        release.set()
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    preview_entity.assert_not_called()

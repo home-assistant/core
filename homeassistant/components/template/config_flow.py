@@ -1405,7 +1405,11 @@ async def ws_start_preview(
         if entries:
             entity_registry_entry = entries[0]
 
+    # A placeholder subscription that closing the connection removes during the await
+    connection.subscriptions[msg["id"]] = lambda: None
     errors = await _validate(schema, template_type, msg["user_input"])
+    if connection.subscriptions.pop(msg["id"], None) is None:
+        return
 
     @callback
     def async_preview_updated(
