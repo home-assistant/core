@@ -7,14 +7,12 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
-from .const import CONF_DEBUG_RECORDING_DIR, DATA_CONFIG
+from .const import CONF_DEBUG_RECORDING_DIR, DATA_CONFIG, DOMAIN
 
 DEFAULT_RECORDING_DIR = "assist_pipeline_debug"
 DEFAULT_RECORDING_MINUTES = 30
 
-KEY_DEBUG_RECORDING: HassKey[DebugRecording] = HassKey(
-    "assist_pipeline.debug_recording"
-)
+KEY_DEBUG_RECORDING: HassKey[DebugRecording] = HassKey(f"{DOMAIN}.debug_recording")
 
 
 class DebugRecording:
