@@ -78,6 +78,7 @@ class ComelitCoverEntity(ComelitBridgeBaseEntity, RestoreEntity, CoverEntity):
         self._movement_start: datetime | None = None
         self._movement_start_position = 0
         self._movement_target_position = 0
+        self._movement_start_observed = True
         self._position_timer: CALLBACK_TYPE | None = None
 
     def _current_action(self, action: str) -> bool:
@@ -120,6 +121,7 @@ class ComelitCoverEntity(ComelitBridgeBaseEntity, RestoreEntity, CoverEntity):
         self._movement_start_position = start
         self._movement_target_position = target
         self._movement_start = dt_util.utcnow()
+        self._movement_start_observed = True
 
     def _end_movement(self) -> None:
         """Freeze the estimated position at the end of a cover movement."""
@@ -177,9 +179,10 @@ class ComelitCoverEntity(ComelitBridgeBaseEntity, RestoreEntity, CoverEntity):
             # Movement started or reversed outside HA (wall switch, Comelit app)
             self._start_movement(100 if self.is_opening else 0)
         elif not is_moving and self._movement_start is not None:
+            # The relay outlasts the travel time, so an earlier stop is a manual one
             self._end_movement()
-            if self._movement_target_position in (0, 100):
-                # Stopped on its own during full travel: end stop reached
+            if not self._movement_start_observed:
+                # Already moving at setup: elapsed time is unknown, assume end stop
                 self._position = self._movement_target_position
         self._update_cover_position()
         super()._handle_coordinator_update()
@@ -284,3 +287,7 @@ class ComelitCoverEntity(ComelitBridgeBaseEntity, RestoreEntity, CoverEntity):
                 self._position = 100
 
             self._update_cover_position()
+
+        if self.is_opening or self.is_closing:
+            self._start_movement(100 if self.is_opening else 0)
+            self._movement_start_observed = False

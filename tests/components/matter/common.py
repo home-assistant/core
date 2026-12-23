@@ -110,6 +110,7 @@ FIXTURES = [
     "mock_onoff_light_alt_name",
     "mock_onoff_light_no_name",
     "mock_oven",
+    "mock_periodic_energy_meter",
     "mock_pressure_sensor",
     "mock_pump",
     "mock_room_airconditioner",
@@ -152,9 +153,12 @@ FIXTURES = [
     "uascent_smart_switch",
     "wago_home_blind_control",
     "wago_home_relay_16a",
+    "wago_home_relay_6a",
     "yandex_smart_socket",
     "zemismart_mt25b",
     "zemismart_wifi_smart_switch",
+    "zimi_smarter_power_point",
+    "zimi_smarter_switch_6_gang",
 ]
 
 
@@ -179,6 +183,45 @@ TAPO_STRIP_NUMBER_TAG_ATTRIBUTES = {
         for endpoint_id in range(1, 7)
     },
     **{f"{endpoint_id}/29/65532": 1 for endpoint_id in range(1, 7)},
+}
+
+
+# The V2X feature on the EVSE, while discharging, as a real EVSE reports it.
+EVSE_V2X_ATTRIBUTES = {
+    "1/153/0": 4,
+    "1/153/1": 2,
+    "1/153/4": None,
+    "1/153/8": 0,
+    "1/153/67": 1500000,
+    "1/153/65532": 25,
+    "1/153/65529": [1, 2, 3, 5, 6, 7, 4],
+    "1/153/65531": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        35,
+        36,
+        37,
+        38,
+        39,
+        64,
+        65,
+        66,
+        67,
+        65528,
+        65529,
+        65531,
+        65532,
+        65533,
+    ],
 }
 
 
