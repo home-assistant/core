@@ -387,7 +387,7 @@ class _DefaultPipelineProcessor:
         if (
             is_vad_enabled
             and ((audio_run := self._audio_input.audio_run) is not None)
-            and (audio_run.listening or (audio_run.speech_ended_ms is not None))
+            and not audio_run.interrupted
         ):
             run = audio_run
 
@@ -543,7 +543,7 @@ class _DefaultPipelineProcessor:
                     self._async_stt_vad_end(run.speech_ended_ms)
                     break
 
-                if (not run.listening) and (run.speech_ended_ms is None):
+                if run.interrupted:
                     _LOGGER.debug(
                         "The run stopped listening at %s ms",
                         chunk.timestamp_ms,

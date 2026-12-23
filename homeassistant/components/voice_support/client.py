@@ -163,6 +163,7 @@ class AudioRun:
 
         self._websocket = websocket
         self._source = audio
+        self._audio_end_sent = False
         self._verifies_wake_word = verifies_wake_word
         self._chunks: asyncio.Queue[bytes | None] = asyncio.Queue()
         self._error: Exception | None = None
@@ -174,6 +175,15 @@ class AudioRun:
         )
         self._reader = hass.async_create_background_task(
             self._async_read_answers(), "voice_support run answers", eager_start=True
+        )
+
+    @property
+    def interrupted(self) -> bool:
+        """Whether the app stopped listening before the command or input ended."""
+        return (
+            not self.listening
+            and self.speech_ended_ms is None
+            and not self._audio_end_sent
         )
 
     async def async_wake_word(self) -> WakeWordAccepted | WakeWordRejected | None:
@@ -232,7 +242,9 @@ class AudioRun:
             async for chunk in self._source:
                 self._chunks.put_nowait(chunk)
                 await self._async_send(self._websocket.send_bytes, chunk)
-            await self._async_send(self._websocket.send_json, {"type": "audio-end"})
+            self._audio_end_sent = await self._async_send(
+                self._websocket.send_json, {"type": "audio-end"}
+            )
             try:
                 async with asyncio.timeout(FINAL_EVENT_TIMEOUT):
                     await self._finished.wait()
@@ -245,15 +257,17 @@ class AudioRun:
 
     async def _async_send[T](
         self, send: Callable[[T], Awaitable[None]], message: T
-    ) -> None:
+    ) -> bool:
         if (not self.listening) or self._websocket.closed:
-            return
+            return False
         try:
             async with asyncio.timeout(SEND_TIMEOUT):
                 await send(message)
         except (aiohttp.ClientError, TimeoutError) as err:
             _LOGGER.debug("The app went away mid-run (%r)", err)
             self._async_stop_listening()
+            return False
+        return True
 
     async def _async_read_answers(self) -> None:
         """Read the app's answers until it has no more."""

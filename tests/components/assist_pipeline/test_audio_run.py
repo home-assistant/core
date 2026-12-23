@@ -713,6 +713,66 @@ async def test_a_provider_that_never_ends_the_command(
 
 
 @pytest.mark.usefixtures("init_components")
+@pytest.mark.parametrize(
+    ("answers", "final_answers", "expected", "vad_ends"),
+    [
+        pytest.param([], [None], WORD + COMMAND + TAIL, [], id="audio_end"),
+        pytest.param(
+            [], [speech_ended(20), None], WORD + COMMAND, [20], id="speech_end"
+        ),
+        pytest.param([(3, None)], [], b"", [0], id="disconnect"),
+    ],
+)
+async def test_provider_reads_after_the_audio_ends(
+    hass: HomeAssistant,
+    mock_stt_provider_entity: MockSTTProviderEntity,
+    answers: list[tuple[int, Answer]],
+    final_answers: list[Answer],
+    expected: bytes,
+    vad_ends: list[int],
+) -> None:
+    """Test a delayed provider reads queued audio unless the app disconnected."""
+    websocket = FakeWebsocket(answers)
+    source_finished = asyncio.Event()
+    process = mock_stt_provider_entity.async_process_audio_stream
+
+    async def source() -> AsyncGenerator[bytes]:
+        yield WORD
+        yield COMMAND
+        yield TAIL
+        source_finished.set()
+
+    async def delayed_process(
+        metadata: stt.SpeechMetadata, stream: AsyncIterable[bytes]
+    ) -> stt.SpeechResult:
+        await source_finished.wait()
+        for answer in final_answers:
+            websocket.queue_answer(answer)
+        # Let the run read the app's final answers before the first audio read.
+        await asyncio.sleep(0)
+        return await process(metadata, stream)
+
+    with patch.object(
+        mock_stt_provider_entity, "async_process_audio_stream", delayed_process
+    ):
+        events = await _async_run_pipeline(
+            hass,
+            source(),
+            wake_word_audio_ms=None,
+            wake_word_phrase=None,
+            is_vad_enabled=True,
+            client=MockClient(websocket=websocket),
+        )
+
+    assert b"".join(mock_stt_provider_entity.received) == expected
+    assert [
+        event.data["timestamp"]
+        for event in events
+        if event.type is PipelineEventType.STT_VAD_END
+    ] == vad_ends
+
+
+@pytest.mark.usefixtures("init_components")
 async def test_a_provider_that_goes_away_ends_the_command_there(
     hass: HomeAssistant, mock_stt_provider_entity: MockSTTProviderEntity
 ) -> None:
