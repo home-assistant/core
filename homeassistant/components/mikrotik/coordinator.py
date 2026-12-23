@@ -13,7 +13,7 @@ from librouteros.login import plain as login_plain, token as login_token
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME, CONF_VERIFY_SSL
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 from homeassistant.util.ssl import client_context
 
@@ -388,6 +388,7 @@ class MikrotikDataUpdateCoordinator(DataUpdateCoordinator[None]):
     ) -> None:
         """Initialize the Mikrotik Client."""
         self._mk_data = mk_data
+        self._last_error_key: str | None = None
         # MACs which have a device tracker entity
         self.tracked_macs: set[str] = set()
         super().__init__(
@@ -464,7 +465,15 @@ class MikrotikDataUpdateCoordinator(DataUpdateCoordinator[None]):
     @override
     async def _async_update_data(self) -> None:
         """Update Mikrotik devices information."""
-        await self.hass.async_add_executor_job(self._mk_data.update_devices)
+        try:
+            await self.hass.async_add_executor_job(self._mk_data.update_devices)
+        except UpdateFailed as err:
+            if err.translation_key != self._last_error_key:
+                LOGGER.warning("Mikrotik %s update failed: %s", self.host, err)
+                self._last_error_key = err.translation_key
+            raise
+        else:
+            self._last_error_key = None
 
 
 def get_api(entry: dict[str, Any]) -> librouteros.Api:

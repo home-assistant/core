@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from datetime import timedelta
+import logging
 import ssl
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -175,6 +176,44 @@ async def test_hub_connect_error_retries_setup(
         await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_certificate_error_after_connection_error_is_logged(
+    hass: HomeAssistant,
+    mock_api: MagicMock,
+    mock_config_entry: MockConfigEntryFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a certificate failure is logged once after a connection failure."""
+    entry = mock_config_entry(data={**MOCK_DATA, CONF_VERIFY_SSL: True})
+    await setup_integration(hass, entry, command_responses={})
+    coordinator = entry.runtime_data
+
+    mock_api.side_effect = ConnectionClosed()
+    with patch("librouteros.connect", side_effect=OSError()):
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert coordinator.last_exception.translation_key == "cannot_connect"
+
+    caplog.clear()
+    with (
+        caplog.at_level(logging.WARNING, logger="homeassistant.components.mikrotik"),
+        patch("librouteros.connect", side_effect=ssl.SSLCertVerificationError()),
+    ):
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=20))
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert coordinator.last_exception.translation_key == "invalid_certificate"
+
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=30))
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    certificate_records = [
+        record
+        for record in caplog.records
+        if "certificate" in record.getMessage().lower()
+    ]
+    assert len(certificate_records) == 1
 
 
 async def test_hub_login_error_starts_reauth(
