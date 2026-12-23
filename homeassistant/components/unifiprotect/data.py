@@ -731,6 +731,8 @@ class ProtectData:
 
     @callback
     def _async_remove_device(self, device: ProtectAdoptableDeviceModel) -> None:
+        # The answer to a refresh that is running can still contain the device.
+        self._refreshed_ids.add(device.id)
         registry = dr.async_get(self._hass)
         device_entry = registry.async_get_device_by_connection(
             (dr.CONNECTION_NETWORK_MAC, device.mac), self._entry.entry_id

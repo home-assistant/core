@@ -164,15 +164,22 @@ async def test_adoptable_device_announced_again(
     assert "does not generate unique IDs" not in caplog.text
 
 
+@pytest.mark.parametrize("known_since_setup", [True, False])
 async def test_device_removed_during_refresh(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     ufp: MockUFPFixture,
     light: Light,
     freezer: FrozenDateTimeFactory,
+    known_since_setup: bool,
 ) -> None:
     """A refresh does not bring back a device that was removed meanwhile."""
-    await init_entry(hass, ufp, [light], regenerate_ids=False)
+    await init_entry(
+        hass, ufp, [light] if known_since_setup else [], regenerate_ids=False
+    )
+    if not known_since_setup:
+        light._api = ufp.api
+        await adopt_devices(hass, ufp, [light])
     assert _unique_ids(entity_registry, light)
 
     async def update() -> None:
