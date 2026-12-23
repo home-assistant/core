@@ -102,7 +102,11 @@ async def mock_incompatible_rf_transmitter(
 ) -> None:
     """Add a transmitter that cannot send the device commands."""
     await hass.data[DATA_COMPONENT].async_add_entities(
-        [MockRadioFrequencyEntity("incompatible_rf_transmitter", [])]
+        [
+            MockRadioFrequencyEntity(
+                "incompatible_rf_transmitter", [], name="Incompatible RF transmitter"
+            )
+        ]
     )
 
 
@@ -171,6 +175,8 @@ async def test_invalid_transmitter_selection(
     hass: HomeAssistant, user_input: dict[str, str]
 ) -> None:
     """Test the transmitter is required and must be able to send the commands."""
+    assert hass.states.get(INCOMPATIBLE_ENTITY_ID) is not None
+
     with pytest.raises(InvalidData):
         await _async_run_flow(hass, user_input)
 
