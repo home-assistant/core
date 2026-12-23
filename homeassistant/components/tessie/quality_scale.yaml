@@ -44,7 +44,7 @@ rules:
   log-when-unavailable:
     status: done
     comment: |
-      Handled by coordinators.
+      Handled by coordinators and Fleet Telemetry stream connection monitoring.
   parallel-updates: done
   reauthentication-flow: done
   test-coverage: done
