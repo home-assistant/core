@@ -105,46 +105,60 @@ async def async_setup_entry(hass: HomeAssistant, entry: OmadaConfigEntry) -> Non
         [platform for platform in PLATFORMS if platform is not Platform.DEVICE_TRACKER],
     )
 
-    if enable_device_trackers:
-        # Forward trackers only after entry setup releases its lock.
+    if enable_device_trackers and not await _async_setup_device_trackers(hass, entry):
         controller.device_tracker_setup_task = entry.async_create_background_task(
             hass,
-            _async_setup_device_trackers(hass, entry),
-            "Omada device tracker setup",
-            eager_start=False,
+            _async_retry_device_trackers(hass, entry),
+            "Omada device tracker setup retry",
         )
 
 
 async def _async_setup_device_trackers(
     hass: HomeAssistant, entry: OmadaConfigEntry
-) -> None:
-    """Load trackers without delaying equipment setup on client queries."""
+) -> bool:
+    """Load trackers if the client queries succeed."""
     controller = entry.runtime_data
-    retry_delay = _CLIENT_SETUP_RETRY_DELAY
-    while True:
-        await controller.known_clients_coordinator.async_refresh()
-        if controller.known_clients_coordinator.last_update_success:
-            await controller.clients_coordinator.async_refresh()
-            if controller.clients_coordinator.last_update_success:
-                break
-        await asyncio.sleep(retry_delay)
-        retry_delay = min(
-            retry_delay + _CLIENT_SETUP_RETRY_DELAY, _MAX_CLIENT_SETUP_RETRY_DELAY
-        )
+    if not await controller.async_refresh_clients():
+        return False
 
     await hass.config_entries.async_forward_entry_setups(
         entry, [Platform.DEVICE_TRACKER]
     )
+    controller.device_trackers_loaded = True
+    return True
+
+
+async def _async_retry_device_trackers(
+    hass: HomeAssistant, entry: OmadaConfigEntry
+) -> None:
+    """Retry loading trackers without affecting the equipment platforms."""
+    retry_delay = _CLIENT_SETUP_RETRY_DELAY
+    while True:
+        await asyncio.sleep(retry_delay)
+        if await _async_setup_device_trackers(hass, entry):
+            return
+        retry_delay = min(
+            retry_delay + _CLIENT_SETUP_RETRY_DELAY, _MAX_CLIENT_SETUP_RETRY_DELAY
+        )
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: OmadaConfigEntry) -> None:
     """Unload a config entry."""
+    controller = entry.runtime_data
     # Stop client setup before it can forward a platform during unload.
-    if (task := entry.runtime_data.device_tracker_setup_task) and not task.done():
+    if (task := controller.device_tracker_setup_task) and not task.done():
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
-    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(
+        entry,
+        [
+            platform
+            for platform in PLATFORMS
+            if platform is not Platform.DEVICE_TRACKER
+            or controller.device_trackers_loaded
+        ],
+    )
 
 
 @callback

@@ -30,6 +30,7 @@ class OmadaSiteController:
     """Controller for the Omada SDN site."""
 
     device_tracker_setup_task: Task[None] | None = None
+    device_trackers_loaded = False
 
     _gateway_coordinator: OmadaGatewayCoordinator | None = None
     _vpn_policies_coordinator: OmadaVpnPoliciesCoordinator | None = None
@@ -75,6 +76,22 @@ class OmadaSiteController:
                 self._hass, self._config_entry, self._omada_client
             )
             await self._vpn_policies_coordinator.async_config_entry_first_refresh()
+
+    async def async_refresh_clients(self) -> bool:
+        """Fetch the client data the trackers need and return if it is available."""
+        known_clients_coordinator = self.known_clients_coordinator
+        if known_clients_coordinator.data_or_none is None:
+            await known_clients_coordinator.async_refresh()
+            if not known_clients_coordinator.last_update_success:
+                return False
+            # Keep the client history on its normal refresh interval, so that
+            # retries only query the connected clients.
+            self._config_entry.async_on_unload(
+                known_clients_coordinator.async_add_listener(lambda: None)
+            )
+
+        await self.clients_coordinator.async_refresh()
+        return self.clients_coordinator.last_update_success
 
     async def async_register_device_entities(
         self,
