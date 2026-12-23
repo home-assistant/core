@@ -198,6 +198,17 @@
       "wallbox_solar_power": {
         "name": "Wallbox solar power"
       }
+    },
+    "switch": {
+      "charging_allowed": {
+        "name": "Allow charging"
+      },
+      "one_phase": {
+        "name": "Single-phase charging"
+      },
+      "solar_mode": {
+        "name": "Solar mode"
+      }
     }
   },
   "exceptions": {
@@ -209,6 +220,9 @@
     },
     "serial_mismatch": {
       "message": "The device at this address has serial number {found}, not {expected}. If the power station's IP address changed, reconfigure the entry."
+    },
+    "write_failed": {
+      "message": "Failed to write to the power station."
     }
   }
 }
