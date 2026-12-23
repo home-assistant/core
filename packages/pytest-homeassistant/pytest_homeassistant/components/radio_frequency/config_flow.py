@@ -168,7 +168,11 @@ class RadioFrequencyConsumerConfigFlowTests:
         original_data = dict(mock_config_entry.data)
         MockConfigEntry(
             domain=self.DOMAIN,
-            data={**original_data, self.TRANSMITTER_KEY: SECOND_ENTITY_ID},
+            data={
+                **original_data,
+                **self.RECONFIGURE_INPUT,
+                self.TRANSMITTER_KEY: SECOND_ENTITY_ID,
+            },
         ).add_to_hass(hass)
 
         result = await mock_config_entry.start_reconfigure_flow(hass)
