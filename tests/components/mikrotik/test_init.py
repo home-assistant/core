@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from datetime import timedelta
+import ssl
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -90,17 +91,41 @@ async def test_successful_config_entry(
     assert entry.state is ConfigEntryState.LOADED
 
 
-async def test_hub_connect_uses_ssl_when_verify_ssl_enabled(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntryFactory
+@pytest.mark.parametrize(
+    ("verify_ssl", "wrapped"),
+    [
+        pytest.param(True, True, id="ssl"),
+        pytest.param(False, False, id="plain"),
+    ],
+)
+async def test_hub_connect_ssl_wrapper(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntryFactory,
+    verify_ssl: bool,
+    wrapped: bool,
 ) -> None:
-    """Test setup wraps the hub connection in an SSL context when verify_ssl is set."""
-    entry = mock_config_entry(data={**MOCK_DATA, CONF_VERIFY_SSL: True})
+    """Test setup wraps the socket only when SSL is enabled."""
+    entry = mock_config_entry(data={**MOCK_DATA, CONF_VERIFY_SSL: verify_ssl})
 
     with patch("librouteros.connect", return_value=MagicMock()) as mock_connect:
         await setup_integration(hass, entry, command_responses={})
 
     assert entry.state is ConfigEntryState.LOADED
-    assert "ssl_wrapper" in mock_connect.call_args.kwargs
+    assert ("ssl_wrapper" in mock_connect.call_args.kwargs) is wrapped
+
+
+async def test_hub_connect_invalid_certificate_fails_setup(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntryFactory
+) -> None:
+    """Test setup fails with a certificate-specific error instead of retrying."""
+    entry = mock_config_entry(data={**MOCK_DATA, CONF_VERIFY_SSL: True})
+    entry.add_to_hass(hass)
+
+    with patch("librouteros.connect", side_effect=ssl.SSLCertVerificationError()):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_ERROR
 
 
 @pytest.mark.parametrize(
@@ -297,6 +322,28 @@ async def test_hub_reconnect_error_during_refresh_raises_update_failed(
     mock_api.side_effect = ConnectionClosed()
 
     with patch("librouteros.connect", side_effect=OSError()):
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert coordinator.last_update_success is False
+    assert isinstance(coordinator.last_exception, UpdateFailed)
+
+
+async def test_reconnect_with_invalid_certificate_is_update_failed(
+    hass: HomeAssistant,
+    mock_api: MagicMock,
+    mock_config_entry: MockConfigEntryFactory,
+) -> None:
+    """Test a certificate error on reconnect is reported as UpdateFailed."""
+    entry = mock_config_entry()
+    await setup_integration(hass, entry, command_responses={})
+    assert entry.state is ConfigEntryState.LOADED
+
+    coordinator = entry.runtime_data
+    mock_api.side_effect = ConnectionClosed()
+
+    with patch("librouteros.connect", side_effect=ssl.SSLCertVerificationError()):
         async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
         await hass.async_block_till_done(wait_background_tasks=True)
 

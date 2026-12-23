@@ -1,5 +1,6 @@
 """Test Mikrotik setup process."""
 
+import ssl
 from unittest.mock import AsyncMock, patch
 
 from librouteros.exceptions import ConnectionClosed, TrapError
@@ -123,9 +124,22 @@ async def test_host_already_configured(
     assert result["reason"] == "already_configured"
 
 
-@pytest.mark.parametrize("mock_api_error", [CONN_ERROR], indirect=True)
+@pytest.mark.parametrize(
+    ("mock_api_error", "expected_errors"),
+    [
+        pytest.param(CONN_ERROR, {"base": "cannot_connect"}, id="cannot_connect"),
+        pytest.param(
+            ssl.SSLCertVerificationError(),
+            {"base": "invalid_certificate"},
+            id="invalid_certificate",
+        ),
+    ],
+    indirect=["mock_api_error"],
+)
 @pytest.mark.usefixtures("mock_api_error", "mock_setup_entry")
-async def test_connection_error(hass: HomeAssistant) -> None:
+async def test_connection_error(
+    hass: HomeAssistant, expected_errors: dict[str, str]
+) -> None:
     """Test error when connection is unsuccessful."""
 
     result = await hass.config_entries.flow.async_init(
@@ -135,7 +149,7 @@ async def test_connection_error(hass: HomeAssistant) -> None:
         result["flow_id"], user_input=DEMO_USER_INPUT
     )
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "cannot_connect"}
+    assert result["errors"] == expected_errors
 
     with patch("librouteros.connect"):
         result = await hass.config_entries.flow.async_configure(
@@ -241,11 +255,23 @@ async def test_reauth_failed(
     assert result3["reason"] == "reauth_successful"
 
 
-@pytest.mark.parametrize("mock_api_error", [CONN_ERROR], indirect=True)
+@pytest.mark.parametrize(
+    ("mock_api_error", "expected_errors"),
+    [
+        pytest.param(CONN_ERROR, {"base": "cannot_connect"}, id="cannot_connect"),
+        pytest.param(
+            ssl.SSLCertVerificationError(),
+            {"base": "invalid_certificate"},
+            id="invalid_certificate",
+        ),
+    ],
+    indirect=["mock_api_error"],
+)
 @pytest.mark.usefixtures("mock_api_error", "mock_setup_entry")
 async def test_reauth_failed_conn_error(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntryFactory,
+    expected_errors: dict[str, str],
 ) -> None:
     """Test reauth failed due to connection error."""
     entry = mock_config_entry(data=DEMO_USER_INPUT)
@@ -264,7 +290,7 @@ async def test_reauth_failed_conn_error(
     )
 
     assert result2["type"] is FlowResultType.FORM
-    assert result2["errors"] == {"base": "cannot_connect"}
+    assert result2["errors"] == expected_errors
 
     with patch("librouteros.connect"):
         result3 = await hass.config_entries.flow.async_configure(
@@ -338,6 +364,11 @@ async def test_reconfigure_host_already_configured(
     ("side_effect", "expected_errors"),
     [
         pytest.param(CONN_ERROR, {"base": "cannot_connect"}, id="cannot_connect"),
+        pytest.param(
+            ssl.SSLCertVerificationError(),
+            {"base": "invalid_certificate"},
+            id="invalid_certificate",
+        ),
         pytest.param(
             AUTH_ERROR,
             {CONF_USERNAME: "invalid_auth", CONF_PASSWORD: "invalid_auth"},

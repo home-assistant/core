@@ -30,7 +30,7 @@ from .const import (
     DOMAIN,
 )
 from .coordinator import MikrotikConfigEntry, get_api
-from .errors import CannotConnect, LoginError
+from .errors import CannotConnect, InvalidCertificate, LoginError
 
 DATA_SCHEMA = probatio.Schema(
     {
@@ -74,6 +74,8 @@ class MikrotikFlowHandler(ConfigFlow, domain=DOMAIN):
 
             try:
                 await self.hass.async_add_executor_job(get_api, user_input)
+            except InvalidCertificate:
+                errors["base"] = "invalid_certificate"
             except CannotConnect:
                 errors["base"] = "cannot_connect"
             except LoginError:
@@ -101,6 +103,8 @@ class MikrotikFlowHandler(ConfigFlow, domain=DOMAIN):
 
             try:
                 await self.hass.async_add_executor_job(get_api, user_input)
+            except InvalidCertificate:
+                errors["base"] = "invalid_certificate"
             except CannotConnect:
                 errors["base"] = "cannot_connect"
             except LoginError:
@@ -137,6 +141,8 @@ class MikrotikFlowHandler(ConfigFlow, domain=DOMAIN):
             user_input = {**reauth_entry.data, **user_input}
             try:
                 await self.hass.async_add_executor_job(get_api, user_input)
+            except InvalidCertificate:
+                errors["base"] = "invalid_certificate"
             except CannotConnect:
                 errors["base"] = "cannot_connect"
             except LoginError:
