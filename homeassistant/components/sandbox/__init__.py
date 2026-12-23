@@ -54,14 +54,14 @@ class SandboxData:
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Sandbox integration."""
-    selected = config.get(DOMAIN, {}).get("integrations", ())
+    selected = set(config.get(DOMAIN, {}).get("integrations", ()))
     if domains := await _async_supported_domains(hass, selected):
         await async_setup_runtime(hass, domains=domains)
     return True
 
 
 async def _async_supported_domains(
-    hass: HomeAssistant, selected: list[str]
+    hass: HomeAssistant, selected: set[str]
 ) -> frozenset[str]:
     """Return the selected domains that can run in a worker."""
     domains = set()

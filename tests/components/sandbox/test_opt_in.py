@@ -296,3 +296,14 @@ async def test_opt_in_precedes_early_bootstrap_integrations(
         )
     local_setup.assert_not_called()
     sandbox_manager.ensure_started.assert_not_called()
+
+
+async def test_domain_can_be_selected_twice(
+    hass: HomeAssistant, sandbox_manager: MagicMock
+) -> None:
+    """A repeated domain does not block setup while its integration is looked up."""
+    async with asyncio.timeout(5):
+        assert await async_setup_component(
+            hass, "sandbox", {"sandbox": {"integrations": ["random", "random"]}}
+        )
+    assert hass.config_entries.router is not None
