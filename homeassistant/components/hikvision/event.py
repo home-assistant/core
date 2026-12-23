@@ -56,14 +56,17 @@ def event_type_for_target(detection_target: str | None) -> str:
     """Return the event type for a pyhik detection target."""
     if detection_target is None:
         return EVENT_TYPE_TRIGGERED
-    if detection_target not in DETECTION_TARGETS:
-        _LOGGER.warning(
-            "Unknown Hikvision detection target '%s', please report this at "
-            "https://github.com/home-assistant/core/issues",
-            detection_target,
-        )
-        return EVENT_TYPE_TRIGGERED
-    return detection_target
+    # Some devices report several targets at once, like "human,vehicle". An
+    # event has a single type, so the first known target in the list wins.
+    for target in detection_target.split(","):
+        if (target := target.strip()) in DETECTION_TARGETS:
+            return target
+    _LOGGER.warning(
+        "Unknown Hikvision detection target '%s', please report this at "
+        "https://github.com/home-assistant/core/issues",
+        detection_target,
+    )
+    return EVENT_TYPE_TRIGGERED
 
 
 async def async_setup_entry(

@@ -125,6 +125,9 @@ async def test_events_no_sensors(
         pytest.param("pet", "pet", id="pet"),
         pytest.param(None, "triggered", id="no_detection_target"),
         pytest.param("bicycle", "triggered", id="unrecognized_detection_target"),
+        pytest.param("human,vehicle", "human", id="combined_detection_targets"),
+        pytest.param("vehicle, human", "vehicle", id="combined_with_spaces"),
+        pytest.param("bicycle,pet", "pet", id="combined_with_unrecognized"),
     ],
 )
 async def test_event_triggered_with_detection_target(
