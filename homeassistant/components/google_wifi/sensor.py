@@ -189,13 +189,10 @@ class GoogleWifiSensor(CoordinatorEntity[GoogleWifiCoordinator], SensorEntity):
         self.entity_description = description
         self._attr_name = f"{coordinator.config_entry.title} {description.name}"
         self._attr_unique_id = f"{coordinator.config_entry.entry_id}_{description.key}"
-        # Metadata is registered in async_setup_entry and refreshed with the
-        # coordinator. Identifiers link each sensor to that device.
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, coordinator.config_entry.entry_id)},
         )
-        # A device name is prefixed onto object_id_base. Set the entity id so a
-        # legacy YAML namespace stays the full id, for example sensor.lab_google_wifi_uptime.
+        # Set entity_id to avoid prefixing the device name onto a legacy namespace.
         if namespace := coordinator.config_entry.data.get(CONF_ENTITY_NAMESPACE):
             self.entity_id = (
                 f"{SENSOR_DOMAIN}."

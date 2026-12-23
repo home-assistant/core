@@ -18,6 +18,7 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.google_wifi import const
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
+    ATTR_FRIENDLY_NAME,
     CONF_ENTITY_NAMESPACE,
     CONF_HOST,
     STATE_UNAVAILABLE,
@@ -111,11 +112,7 @@ async def test_all_entities(
         (const.DOMAIN, mock_config_entry.entry_id),
         mock_config_entry.entry_id,
     )
-    assert device is not None
-    assert device.manufacturer == "Google"
-    assert device.model_id == "modelId"
-    assert device.name == "Google Wifi"
-    assert device.sw_version == "softwareVersion"
+    assert device == snapshot(name="device")
 
 
 async def test_invalid_host_on_update(
@@ -381,6 +378,30 @@ async def test_sensor_updates_after_failure_and_recovery(
     assert hass.states.get("sensor.test_wifi_uptime").state == "2.0"
     assert hass.states.get("sensor.test_wifi_local_ip").state == STATE_UNKNOWN
     assert hass.states.get("sensor.test_wifi_status").state == "Offline"
+
+
+@pytest.mark.usefixtures("mock_default_status_response")
+async def test_config_entry_rename_does_not_double_friendly_name(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test polling after renaming the config entry keeps names aligned."""
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    hass.config_entries.async_update_entry(mock_config_entry, title="Living Room Wifi")
+    await fire_polling_update(hass, 31)
+
+    device = device_registry.async_get_device_by_identifier(
+        (const.DOMAIN, mock_config_entry.entry_id), mock_config_entry.entry_id
+    )
+    assert device is not None
+    assert device.name == "Google Wifi"
+    state = hass.states.get("sensor.google_wifi_uptime")
+    assert state is not None
+    assert state.attributes[ATTR_FRIENDLY_NAME] == "Google Wifi Uptime"
 
 
 @pytest.mark.usefixtures("mock_default_status_response")
