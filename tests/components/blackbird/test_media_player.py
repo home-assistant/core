@@ -126,7 +126,11 @@ def test_valid_socket_schema() -> None:
     ],
 )
 async def test_ir_control_configuration(
-    hass: HomeAssistant, mock_blackbird, connection, ir_control, expected_kwargs
+    hass: HomeAssistant,
+    mock_blackbird: MockBlackbird,
+    connection: str,
+    ir_control: bool | None,
+    expected_kwargs: dict[str, bool],
 ) -> None:
     """Test IR control configuration is passed to pyblackbird."""
     address = "/dev/ttyUSB0" if connection == "port" else "192.168.1.50"
