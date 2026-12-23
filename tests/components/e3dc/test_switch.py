@@ -100,10 +100,10 @@ async def test_turn_on_off(
 
 
 @pytest.mark.usefixtures("init_integration")
-async def test_write_undone_by_power_station(
+async def test_bit_cleared_by_power_station(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory, mock_unit: MockModbusUnit
 ) -> None:
-    """Test a switch follows the power station when it changes the bit back."""
+    """Test a switch turns off when the power station clears its bit."""
     await hass.services.async_call(
         SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: ONE_PHASE}, blocking=True
     )
