@@ -547,6 +547,12 @@
       "gas_summary_consumption_heating_lastsevendays": {
         "name": "Heating gas consumption last seven days"
       },
+      "grid_power_export": {
+        "name": "Power export to grid"
+      },
+      "grid_power_import": {
+        "name": "Power import from grid"
+      },
       "heat_production_current": {
         "name": "Heat production"
       },
@@ -709,6 +715,9 @@
       },
       "power_production_today": {
         "name": "Energy production today"
+      },
+      "power_production_total": {
+        "name": "Energy production total"
       },
       "primary_circuit_pump_rotation": {
         "name": "Primary circuit pump rotation"
