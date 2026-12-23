@@ -2800,6 +2800,7 @@ class ConfigEntries:
         # started by the setup below updates it instead of losing its ignore.
         _abort_reauth_flows(self.hass, entry.domain, entry_id)
 
+        cancelled = False
         try:
             if entry.domain not in self.hass.config.components:
                 # If the component is not loaded, just load it as
@@ -2816,8 +2817,16 @@ class ConfigEntries:
                     return unload_result
 
                 return await self.async_setup(entry_id, _lock=False)
+        except asyncio.CancelledError:
+            # A reload cut short, such as one still running when Home Assistant
+            # cancels its tasks after the final write, proved nothing about the
+            # credentials. Leave the issue alone; deleting it here would only
+            # schedule a registry save that is never written.
+            cancelled = True
+            raise
         finally:
-            entry._async_delete_stale_reauth_issue(self.hass)  # noqa: SLF001
+            if not cancelled:
+                entry._async_delete_stale_reauth_issue(self.hass)  # noqa: SLF001
 
     async def async_set_disabled_by(
         self, entry_id: str, disabled_by: ConfigEntryDisabler | None
