@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from copy import deepcopy
 import logging
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 from aiohasupervisor import SupervisorError
 from aiohasupervisor.models import AddonsOptions, PartialBackupOptions
@@ -712,20 +712,21 @@ async def test_check_pre_provisioned_device_remove_device(
 
 
 @contextmanager
-def _send_event_when_setup_reaches_node(
-    hass: HomeAssistant, client: MagicMock, event: Event, node: Node
+def _send_events_when_setup_reaches_node(
+    hass: HomeAssistant, client: MagicMock, node: Node, *events: Event
 ) -> Generator[None]:
-    """Send a controller event once setup reaches the node."""
+    """Send driver events once setup reaches the node."""
 
-    async def send_event_and_report_unchanged() -> bool:
-        # The node setup checks the device config last. The event arrives once the setup loop yields after the node
-        hass.loop.call_soon(client.driver.controller.receive_event, event)
+    async def send_events_and_report_unchanged() -> bool:
+        # The node setup checks the device config last. The events arrive once the setup loop yields after the node
+        for event in events:
+            hass.loop.call_soon(client.driver.receive_event, event)
         return False
 
     with patch.object(
         node,
         "async_has_device_config_changed",
-        side_effect=send_event_and_report_unchanged,
+        side_effect=send_events_and_report_unchanged,
     ):
         yield
 
@@ -733,10 +734,10 @@ def _send_event_when_setup_reaches_node(
 async def _async_set_up_with_event_during_setup(
     hass: HomeAssistant, client: MagicMock, event: Event, node: Node
 ) -> MockConfigEntry:
-    """Set up a Z-Wave JS config entry and send a controller event once setup reaches the node."""
+    """Set up a Z-Wave JS config entry and send a driver event once setup reaches the node."""
     entry = MockConfigEntry(domain=DOMAIN, data={"url": "ws://test.org"})
     entry.add_to_hass(hass)
-    with _send_event_when_setup_reaches_node(hass, client, event, node):
+    with _send_events_when_setup_reaches_node(hass, client, node, event):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
     return entry
@@ -752,7 +753,7 @@ async def test_setup_sets_up_all_nodes_when_node_added_while_iterating_nodes(
     zp3111_not_ready_state: NodeDataType,
 ) -> None:
     """Test setup sets up every existing node when a node is added while setup iterates over the nodes."""
-    # Add a new node once setup reaches the multisensor and the thermostat still waits for its setup
+    # Add a node while the binary switch and the thermostat wait for their setup
     event = Event(
         "node added",
         {
@@ -768,7 +769,7 @@ async def test_setup_sets_up_all_nodes_when_node_added_while_iterating_nodes(
 
     assert zp3111_not_ready_state["nodeId"] in client.driver.controller.nodes
 
-    # The entry is loaded and every node that existed before setup has a device
+    # Check the nodes that existed before setup
     assert entry.state is ConfigEntryState.LOADED
     for node in (
         multisensor_6,
@@ -779,7 +780,7 @@ async def test_setup_sets_up_all_nodes_when_node_added_while_iterating_nodes(
             get_device_id(client.driver, node), entry.entry_id
         )
 
-    # The setups of the nodes after the multisensor ran to their device config check
+    # A device config check shows that the setup of a waiting node ran to its end
     for node in (hank_binary_switch, climate_radio_thermostat_ct100_plus):
         assert (
             call(
@@ -802,7 +803,7 @@ async def test_setup_skips_node_removed_before_its_setup_started(
     climate_radio_thermostat_ct100_plus: Node,
 ) -> None:
     """Test setup skips a node that is removed while it still waits for its setup to start."""
-    # Remove the thermostat once setup reaches the multisensor and the thermostat still waits for its setup
+    # Remove the thermostat while it waits for its setup
     removed_node = climate_radio_thermostat_ct100_plus
     event = Event(
         "node removed",
@@ -817,14 +818,12 @@ async def test_setup_skips_node_removed_before_its_setup_started(
         hass, client, event, multisensor_6
     )
 
-    # The entry is loaded and the nodes that stay have a device
+    # Check the nodes that stay
     assert entry.state is ConfigEntryState.LOADED
     for node in (multisensor_6, hank_binary_switch):
         assert device_registry.async_get_device_by_identifier(
             get_device_id(client.driver, node), entry.entry_id
         )
-
-    # The setup of the binary switch ran to its device config check
     assert (
         call(
             {
@@ -836,7 +835,7 @@ async def test_setup_skips_node_removed_before_its_setup_started(
         in client.async_send_command.call_args_list
     )
 
-    # The removed node has no device and got no device config check
+    # Check the removed node
     assert not device_registry.async_get_device_by_identifier(
         get_device_id(client.driver, removed_node), entry.entry_id
     )
@@ -892,11 +891,10 @@ async def test_setup_cancels_started_node_setups_when_cancelled(
             await setup_task
         await hass.async_block_till_done()
 
-    # The entry failed setup and only the multisensor setup reached its device config check
     assert entry.state is ConfigEntryState.SETUP_ERROR
     assert mock_has_device_config_changed.call_args_list == [call(multisensor_6)]
 
-    # The multisensor got its device and no repair issue for the changed device config
+    # A repair issue for the changed device config shows a node setup that was not cancelled
     device = device_registry.async_get_device_by_identifier(
         get_device_id(client.driver, multisensor_6), entry.entry_id
     )
@@ -905,7 +903,7 @@ async def test_setup_cancels_started_node_setups_when_cancelled(
         DOMAIN, f"device_config_file_changed.{device.id}"
     )
 
-    # The nodes after the multisensor got no device
+    # Check the nodes that waited for their setup
     for node in (hank_binary_switch, climate_radio_thermostat_ct100_plus):
         assert not device_registry.async_get_device_by_identifier(
             get_device_id(client.driver, node), entry.entry_id
@@ -945,33 +943,66 @@ async def test_reload_relays_value_notification_of_node_that_waits_for_its_setup
     hass: HomeAssistant,
     client: MagicMock,
     multisensor_6: Node,
-    hank_binary_switch: Node,
     climate_radio_thermostat_ct100_plus: Node,
     integration: MockConfigEntry,
 ) -> None:
     """Test a reload relays a value notification of a node that still waits for its setup."""
+    thermostat = climate_radio_thermostat_ct100_plus
     events = async_capture_events(hass, "zwave_js_value_notification")
 
-    # Reload the entry and send a notification of the thermostat once setup reaches the multisensor
-    event = _scene_activation_event(climate_radio_thermostat_ct100_plus)
-    with _send_event_when_setup_reaches_node(hass, client, event, multisensor_6):
+    # Reload with a notification of the thermostat while it waits for its setup
+    with _send_events_when_setup_reaches_node(
+        hass, client, multisensor_6, _scene_activation_event(thermostat)
+    ):
         await hass.config_entries.async_reload(integration.entry_id)
         await hass.async_block_till_done()
 
-    # The entry is loaded and the notification reached the event bus
     assert integration.state is ConfigEntryState.LOADED
     assert len(events) == 1
-    assert events[0].data["node_id"] == climate_radio_thermostat_ct100_plus.node_id
+    assert events[0].data["node_id"] == thermostat.node_id
     assert events[0].data["value"] == 16
 
-    # Send the notification again after setup
-    client.driver.controller.receive_event(
-        _scene_activation_event(climate_radio_thermostat_ct100_plus)
-    )
+    # A notification after the reload must reach the event bus once
+    client.driver.receive_event(_scene_activation_event(thermostat))
     await hass.async_block_till_done()
 
-    # The event bus got the second notification once
     assert len(events) == 2
+
+
+async def test_reload_relays_value_notification_of_node_that_becomes_ready_before_its_setup(
+    hass: HomeAssistant,
+    client: MagicMock,
+    multisensor_6: Node,
+    zp3111_not_ready: Node,
+    zp3111_state: NodeDataType,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a reload relays a value notification of a node that becomes ready while it waits for its setup."""
+    events = async_capture_events(hass, "zwave_js_value_notification")
+    ready_event = Event(
+        "ready",
+        {
+            "source": "node",
+            "event": "ready",
+            "nodeId": zp3111_not_ready.node_id,
+            "nodeState": deepcopy(zp3111_state),
+        },
+    )
+
+    # Reload while the waiting node becomes ready and then sends a notification
+    with _send_events_when_setup_reaches_node(
+        hass,
+        client,
+        multisensor_6,
+        ready_event,
+        _scene_activation_event(zp3111_not_ready),
+    ):
+        await hass.config_entries.async_reload(integration.entry_id)
+        await hass.async_block_till_done()
+
+    assert integration.state is ConfigEntryState.LOADED
+    assert len(events) == 1
+    assert events[0].data["node_id"] == zp3111_not_ready.node_id
 
 
 async def test_reload_relays_no_value_notification_of_node_that_is_not_ready(
@@ -984,39 +1015,54 @@ async def test_reload_relays_no_value_notification_of_node_that_is_not_ready(
     """Test a reload relays no value notification of a node that is not ready."""
     events = async_capture_events(hass, "zwave_js_value_notification")
 
-    # Reload the entry and send a notification of the node that is not ready once setup reaches the multisensor
-    event = _scene_activation_event(zp3111_not_ready)
-    with _send_event_when_setup_reaches_node(hass, client, event, multisensor_6):
+    # Reload with a notification of the node while it waits for its setup
+    with _send_events_when_setup_reaches_node(
+        hass, client, multisensor_6, _scene_activation_event(zp3111_not_ready)
+    ):
         await hass.config_entries.async_reload(integration.entry_id)
         await hass.async_block_till_done()
 
-    # The entry is loaded and the event bus got no notification
     assert integration.state is ConfigEntryState.LOADED
     assert not events
 
 
-async def test_setup_logs_no_error_for_value_notification_of_node_without_device(
+async def test_reload_relays_value_notification_with_device_of_replaced_hardware(
     hass: HomeAssistant,
-    caplog: pytest.LogCaptureFixture,
+    device_registry: dr.DeviceRegistry,
     client: MagicMock,
     multisensor_6: Node,
-    hank_binary_switch: Node,
     climate_radio_thermostat_ct100_plus: Node,
+    integration: MockConfigEntry,
 ) -> None:
-    """Test the first setup logs no error for a value notification of a node that has no device yet."""
-    notification_listener = Mock()
-    climate_radio_thermostat_ct100_plus.on("value notification", notification_listener)
+    """Test a reload relays a value notification of a waiting node with the device of its new hardware."""
+    thermostat = climate_radio_thermostat_ct100_plus
+    events = async_capture_events(hass, "zwave_js_value_notification")
 
-    # Send a notification of the thermostat once setup reaches the multisensor and the thermostat still waits for its setup
-    event = _scene_activation_event(climate_radio_thermostat_ct100_plus)
-    entry = await _async_set_up_with_event_during_setup(
-        hass, client, event, multisensor_6
+    # Make the thermostat's device belong to other hardware. A node replaced while the entry was not loaded leaves the registry in this state
+    device_id = get_device_id(client.driver, thermostat)
+    old_device = device_registry.async_get_device_by_identifier(
+        device_id, integration.entry_id
+    )
+    assert old_device
+    device_registry.async_update_device(
+        old_device.id,
+        new_identifiers={device_id, (DOMAIN, f"{device_id[1]}-1:2:3")},
     )
 
-    # The entry is loaded, the thermostat got the notification and no notification handler failed
-    assert entry.state is ConfigEntryState.LOADED
-    notification_listener.assert_called_once()
-    assert "Error handling event" not in caplog.text
+    # Reload with a notification of the thermostat while it waits for its setup
+    with _send_events_when_setup_reaches_node(
+        hass, client, multisensor_6, _scene_activation_event(thermostat)
+    ):
+        await hass.config_entries.async_reload(integration.entry_id)
+        await hass.async_block_till_done()
+
+    new_device = device_registry.async_get_device_by_identifier(
+        device_id, integration.entry_id
+    )
+    assert new_device
+    assert new_device.id != old_device.id
+    assert len(events) == 1
+    assert events[0].data["device_id"] == new_device.id
 
 
 async def test_setup_links_pre_provisioned_device_with_one_provisioning_call(

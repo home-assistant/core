@@ -2,7 +2,9 @@
 
 import asyncio
 from collections import defaultdict
+from collections.abc import Callable
 import contextlib
+from functools import partial
 from ipaddress import ip_address
 import logging
 import os
@@ -513,18 +515,14 @@ class DriverEvents:
         nodes = [
             node for node in controller.nodes.values() if node != controller.own_node
         ]
-        # Listen for stateless notifications before the loop yields. Skip nodes
-        # without a device because the handlers need it
+        # Buffer the stateless notifications of the nodes that wait for their setup.
+        # They arrive while the loop yields, before a node listens for them
         node_events = self.controller_events.node_events
-        for node in nodes:
-            if node.ready and self.dev_reg.async_get_device_by_identifier(
-                get_device_id(driver, node), self.config_entry.entry_id
-            ):
-                node_events.async_listen_for_notifications(node)
+        buffers = [node_events.async_buffer_notifications(node) for node in nodes]
         try:
             # Start one async_on_node_added call per event loop iteration
             # so other work can run in between
-            for node in nodes:
+            for node, stop_buffering in zip(nodes, buffers, strict=True):
                 # Nodes can be removed or replaced while the loop yields
                 if controller.nodes.get(node.node_id) is not node:
                     continue
@@ -537,12 +535,18 @@ class DriverEvents:
                         f"{DOMAIN}_node_{node.node_id}_added",
                     )
                 )
+                # Relay the buffered events of a ready node. Its task registered
+                # the device and the notification listeners before its first wait
+                stop_buffering(bool(node.ready))
                 await asyncio.sleep(0)
         except asyncio.CancelledError:
             # The config entry waits for its tasks on unload and does not cancel them
             for task in node_tasks:
                 task.cancel()
             raise
+        finally:
+            for stop_buffering in buffers:
+                stop_buffering(False)
         await asyncio.gather(*node_tasks)
 
         # listen for driver ready event to reload the config entry
@@ -1077,19 +1081,40 @@ class NodeEvents:
             self.async_remove_node_listeners(node_id)
 
     @callback
-    def async_listen_for_notifications(self, node: ZwaveNode) -> None:
-        """Listen for the stateless notification events of a node."""
-        self._node_listener_unsubs[node.node_id].extend(
-            (
-                node.on(
-                    "value notification",
-                    lambda event: self.async_on_value_notification(
-                        event["value_notification"]
-                    ),
+    def async_buffer_notifications(self, node: ZwaveNode) -> Callable[[bool], None]:
+        """Buffer the stateless notification events of a node.
+
+        Return a callback that stops the buffering. Its argument says whether
+        the callback relays the buffered events.
+        """
+        buffered: list[Callable[[], None]] = []
+        unsubs = (
+            node.on(
+                "value notification",
+                lambda event: buffered.append(
+                    partial(
+                        self.async_on_value_notification, event["value_notification"]
+                    )
                 ),
-                node.on("notification", self.async_on_notification),
-            )
+            ),
+            node.on(
+                "notification",
+                lambda event: buffered.append(
+                    partial(self.async_on_notification, event)
+                ),
+            ),
         )
+
+        @callback
+        def async_stop_buffering(relay: bool) -> None:
+            for unsub in unsubs:
+                unsub()
+            if relay:
+                for relay_event in buffered:
+                    relay_event()
+            buffered.clear()
+
+        return async_stop_buffering
 
     async def async_on_node_ready(self, node: ZwaveNode) -> None:
         """Handle node ready event."""
@@ -1188,7 +1213,20 @@ class NodeEvents:
                 )
             )
 
-        self.async_listen_for_notifications(node)
+        # add listener for stateless node value notification events
+        self._node_listener_unsubs[node.node_id].append(
+            node.on(
+                "value notification",
+                lambda event: self.async_on_value_notification(
+                    event["value_notification"]
+                ),
+            )
+        )
+
+        # add listener for stateless node notification events
+        self._node_listener_unsubs[node.node_id].append(
+            node.on("notification", self.async_on_notification)
+        )
 
         # Create a firmware update entity for each device that
         # supports firmware updates
