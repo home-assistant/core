@@ -14,6 +14,7 @@ from .const import DEFAULT_PORT, DOMAIN, LOGGER, PLATFORMS
 from .devices import (
     async_create_network_device,
     async_remove_leftover_devices,
+    async_update_area_names,
     is_removable_device,
 )
 from .migration import async_migrate_to_area_devices
@@ -54,6 +55,7 @@ async def async_entry_changed(hass: HomeAssistant, entry: DynaliteConfigEntry) -
         return
     LOGGER.debug("Reconfiguring entry %s", entry.data)
     bridge.reload_config(entry.data)
+    async_update_area_names(hass, entry)
     LOGGER.debug("Reconfiguring entry finished %s", entry.data)
 
 

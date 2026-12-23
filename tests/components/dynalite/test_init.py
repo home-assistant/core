@@ -396,6 +396,69 @@ async def test_remove_device_after_config_change(
         assert entry.runtime_data is bridge
 
 
+async def test_rename_in_config(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test that new names show without a reload, and that the user's own stay."""
+
+    def config(area: dict[str, Any], channel: dict[str, Any]) -> dict[str, Any]:
+        return {
+            CONF_HOST: "1.2.3.4",
+            "area": {
+                number: {"nodefault": True, **area, "channel": {"1": channel}}
+                for number in ("4", "5")
+            },
+        }
+
+    entry = MockConfigEntry(
+        domain=dynalite.DOMAIN, data=config({"name": "Hall"}, {"name": "Lamp"})
+    )
+    entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.dynalite.bridge.DynaliteDevices.async_setup",
+        return_value=True,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    bridge = entry.runtime_data
+    bridge.dynalite_devices.connected = True
+
+    entity_ids = {}
+    devices = {}
+    for area in (4, 5):
+        entity_ids[area] = entity_registry.async_get_entity_id(
+            Platform.LIGHT, dynalite.DOMAIN, f"{entry.entry_id}_area_{area}_channel_1"
+        )
+        devices[area] = device_registry.async_get_child_device_by_identifier(
+            (dynalite.DOMAIN, f"area_{area}"), entry.entry_id
+        ).id
+    device_registry.async_update_child_device(devices[5], name_by_user="Mine")
+
+    for area, channel, name, item in (
+        ({"name": "Attic"}, {"name": "Lamp"}, "Attic", "Lamp"),
+        ({"name": "Attic"}, {"name": "Spot"}, "Attic", "Spot"),
+        ({}, {}, "Area 4", "Channel 1"),
+    ):
+        hass.config_entries.async_update_entry(entry, data=config(area, channel))
+        await hass.async_block_till_done()
+        assert entry.runtime_data is bridge
+        assert device_registry.async_get(devices[4]).name == name
+        assert device_registry.async_get(devices[5]).name_by_user == "Mine"
+        assert (
+            hass.states.get(entity_ids[4]).attributes["friendly_name"]
+            == f"{name} {item}"
+        )
+        assert (
+            hass.states.get(entity_ids[5]).attributes["friendly_name"] == f"Mine {item}"
+        )
+        # The entity IDs do not change with the names
+        assert entity_ids[4] == entity_registry.async_get_entity_id(
+            Platform.LIGHT, dynalite.DOMAIN, f"{entry.entry_id}_area_4_channel_1"
+        )
+
+
 async def test_remove_device_entry_not_loaded(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,

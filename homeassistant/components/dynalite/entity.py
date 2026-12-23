@@ -5,7 +5,7 @@ from collections.abc import Callable
 from typing import Any, override
 
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device_registry import ChildDeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -87,7 +87,7 @@ class DynaliteBase(RestoreEntity, ABC):
             async_dispatcher_connect(
                 self.hass,
                 self._bridge.update_signal(self._device),
-                self.async_schedule_update_ha_state,
+                self._async_device_updated,
             )
         )
         # register for wide update
@@ -98,6 +98,16 @@ class DynaliteBase(RestoreEntity, ABC):
                 self.async_schedule_update_ha_state,
             )
         )
+
+    @callback
+    def _async_device_updated(self) -> None:
+        """Write the state, and the name if the config has another one."""
+        if self._attr_name != self._device.item_name:
+            self._attr_name = self._device.item_name
+            er.async_get(self.hass).async_update_entity(
+                self.entity_id, original_name=self._attr_name
+            )
+        self.async_schedule_update_ha_state()
 
     @abstractmethod
     def initialize_state(self, state):

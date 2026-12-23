@@ -8,6 +8,7 @@ from typing import Any
 
 from homeassistant.components.automation import automations_with_device
 from homeassistant.components.script import scripts_with_device
+from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -47,6 +48,23 @@ def async_create_network_device(
         manufacturer="Dynalite",
         name=entry.title,
     )
+
+
+@callback
+def async_update_area_names(hass: HomeAssistant, entry: DynaliteConfigEntry) -> None:
+    """Rename the devices of areas that got another name in the config.
+
+    Home Assistant only takes a device's name from its entities when they are
+    added. A name that the user gave the device stays.
+    """
+    dev_reg = dr.async_get(hass)
+    for area, config in area_configs(entry).items():
+        device = dev_reg.async_get_child_device_by_identifier(
+            area_identifier(area), entry.entry_id
+        )
+        name = config.get(CONF_NAME, f"Area {area}")
+        if device and device.name != name:
+            dev_reg.async_update_child_device(device.id, name=name)
 
 
 def is_removable_device(entry: DynaliteConfigEntry, device: dr.AnyDeviceEntry) -> bool:
