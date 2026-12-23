@@ -25,7 +25,7 @@
     'entities': list([
       dict({
         'disabled_by': None,
-        'entity_id': 'light.kitchen_downlight',
+        'entity_id': 'light.mock_title_kitchen_downlight',
         'state': dict({
           'attributes': dict({
             'friendly_name': 'Kitchen Downlight',
@@ -34,22 +34,22 @@
             ]),
             'supported_features': 0,
           }),
-          'entity_id': 'light.kitchen_downlight',
+          'entity_id': 'light.mock_title_kitchen_downlight',
           'state': 'unavailable',
         }),
-        'unique_id': 'dynalite_area_1_channel_1',
+        'unique_id': 'network1_area_1_channel_1',
       }),
       dict({
         'disabled_by': None,
-        'entity_id': 'switch.fan',
+        'entity_id': 'switch.mock_title_fan',
         'state': dict({
           'attributes': dict({
             'friendly_name': 'Fan',
           }),
-          'entity_id': 'switch.fan',
+          'entity_id': 'switch.mock_title_fan',
           'state': 'unavailable',
         }),
-        'unique_id': 'dynalite_area_2_room_switch',
+        'unique_id': 'network1_area_2_room_switch',
       }),
     ]),
   })

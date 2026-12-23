@@ -24,6 +24,7 @@ async def test_diagnostics(
     """Test diagnostics include the config, connection state and entities."""
     entry = MockConfigEntry(
         domain=dynalite.DOMAIN,
+        entry_id="network1",
         data={
             CONF_HOST: "1.2.3.4",
             CONF_PORT: 12345,

@@ -1,5 +1,5 @@
 # serializer version: 1
-# name: test_light_setup[light.name-entry]
+# name: test_light_setup[light.mock_title_name-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -13,11 +13,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('dynalite', 'UNIQUE')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('dynalite', 'area_1')]>,
     'disabled_by': None,
     'domain': 'light',
     'entity_category': None,
-    'entity_id': 'light.name',
+    'entity_id': 'light.mock_title_name',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -36,11 +36,11 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': None,
-    'unique_id': 'UNIQUE',
+    'unique_id': 'network1_area_1_UNIQUE',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_light_setup[light.name-state]
+# name: test_light_setup[light.mock_title_name-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <LightEntityStateAttribute.BRIGHTNESS: 'brightness'>: None,
@@ -52,7 +52,7 @@
       <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <LightEntityFeature: 0>,
     }),
     'context': <ANY>,
-    'entity_id': 'light.name',
+    'entity_id': 'light.mock_title_name',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

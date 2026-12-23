@@ -25,6 +25,8 @@ from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
+from .common import create_mock_area
+
 
 async def test_update_device(hass: HomeAssistant) -> None:
     """Test that update works."""
@@ -73,24 +75,27 @@ async def test_add_devices_then_register(hass: HomeAssistant) -> None:
     # Now with devices
     device1 = Mock()
     device1.category = "light"
-    device1.name = "NAME"
+    device1.item_name = "NAME"
+    device1.parent = create_mock_area(1, "Kitchen")
     device1.unique_id = "unique1"
     device1.brightness = 1
     device2 = Mock()
     device2.category = "switch"
-    device2.name = "NAME2"
+    device2.item_name = "NAME2"
+    device2.parent = create_mock_area(1, "Kitchen")
     device2.unique_id = "unique2"
     device2.brightness = 1
     new_device_func([device1, device2])
     device3 = Mock()
     device3.category = "switch"
-    device3.name = "NAME3"
+    device3.item_name = "NAME3"
+    device3.parent = create_mock_area(1, "Kitchen")
     device3.unique_id = "unique3"
     new_device_func([device3])
     await hass.async_block_till_done()
-    assert hass.states.get("light.name")
-    assert hass.states.get("switch.name2")
-    assert hass.states.get("switch.name3")
+    assert hass.states.get("light.mock_title_kitchen_name")
+    assert hass.states.get("switch.mock_title_kitchen_name2")
+    assert hass.states.get("switch.mock_title_kitchen_name3")
 
 
 async def test_register_then_add_devices(hass: HomeAssistant) -> None:
@@ -109,18 +114,20 @@ async def test_register_then_add_devices(hass: HomeAssistant) -> None:
     # Now with devices
     device1 = Mock()
     device1.category = "light"
-    device1.name = "NAME"
+    device1.item_name = "NAME"
+    device1.parent = create_mock_area(1, "Kitchen")
     device1.unique_id = "unique1"
     device1.brightness = 1
     device2 = Mock()
     device2.category = "switch"
-    device2.name = "NAME2"
+    device2.item_name = "NAME2"
+    device2.parent = create_mock_area(1, "Kitchen")
     device2.unique_id = "unique2"
     device2.brightness = 1
     new_device_func([device1, device2])
     await hass.async_block_till_done()
-    assert hass.states.get("light.name")
-    assert hass.states.get("switch.name2")
+    assert hass.states.get("light.mock_title_kitchen_name")
+    assert hass.states.get("switch.mock_title_kitchen_name2")
 
 
 async def test_notifications(hass: HomeAssistant) -> None:
@@ -180,8 +187,8 @@ async def test_setup_with_empty_area_and_preset(hass: HomeAssistant) -> None:
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.LOADED
-    assert hass.states.get("switch.area_5_preset_3")
-    assert hass.states.get("switch.kitchen_preset_2")
+    assert hass.states.get("switch.mock_title_area_5_preset_3")
+    assert hass.states.get("switch.mock_title_kitchen_preset_2")
 
 
 ENTRY_DATA = {

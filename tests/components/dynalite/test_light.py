@@ -65,21 +65,21 @@ async def test_light_setup(
 async def test_unload_config_entry(hass: HomeAssistant, mock_device) -> None:
     """Test when a config entry is unloaded from HA."""
     await create_entity_from_device(hass, mock_device)
-    assert hass.states.get("light.name")
+    assert hass.states.get("light.mock_title_name")
     entry_id = await get_entry_id_from_hass(hass)
     assert await hass.config_entries.async_unload(entry_id)
     await hass.async_block_till_done()
-    assert hass.states.get("light.name").state == STATE_UNAVAILABLE
+    assert hass.states.get("light.mock_title_name").state == STATE_UNAVAILABLE
 
 
 async def test_remove_config_entry(hass: HomeAssistant, mock_device) -> None:
     """Test when a config entry is removed from HA."""
     await create_entity_from_device(hass, mock_device)
-    assert hass.states.get("light.name")
+    assert hass.states.get("light.mock_title_name")
     entry_id = await get_entry_id_from_hass(hass)
     assert await hass.config_entries.async_remove(entry_id)
     await hass.async_block_till_done()
-    assert not hass.states.get("light.name")
+    assert not hass.states.get("light.mock_title_name")
 
 
 async def test_light_restore_state(hass: HomeAssistant, mock_device) -> None:
@@ -88,7 +88,7 @@ async def test_light_restore_state(hass: HomeAssistant, mock_device) -> None:
         hass,
         [
             State(
-                "light.name",
+                "light.mock_title_name",
                 STATE_ON,
                 attributes={LightEntityStateAttribute.BRIGHTNESS: 77},
             )
@@ -96,7 +96,7 @@ async def test_light_restore_state(hass: HomeAssistant, mock_device) -> None:
     )
     await create_entity_from_device(hass, mock_device)
     mock_device.init_level.assert_called_once_with(77)
-    entity_state = hass.states.get("light.name")
+    entity_state = hass.states.get("light.mock_title_name")
     assert entity_state.state == STATE_ON
     assert entity_state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 77
     assert (
@@ -109,9 +109,9 @@ async def test_light_restore_state_bad_cache(hass: HomeAssistant, mock_device) -
     """Test restore from a cache without the attribute."""
     mock_restore_cache(
         hass,
-        [State("light.name", "abc", attributes={"blabla": 77})],
+        [State("light.mock_title_name", "abc", attributes={"blabla": 77})],
     )
     await create_entity_from_device(hass, mock_device)
     mock_device.init_level.assert_not_called()
-    entity_state = hass.states.get("light.name")
+    entity_state = hass.states.get("light.mock_title_name")
     assert entity_state.state == STATE_OFF

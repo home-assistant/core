@@ -5,13 +5,15 @@ from collections.abc import Callable
 from typing import Any, override
 
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.device_registry import ChildDeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .bridge import DynaliteBridge, DynaliteConfigEntry
 from .const import DOMAIN, LOGGER
+from .devices import NETWORK_IDENTIFIER, area_identifier
 
 
 def async_setup_entry_base(
@@ -38,19 +40,17 @@ class DynaliteBase(RestoreEntity, ABC):
     """Base class for the Dynalite entities."""
 
     _attr_has_entity_name = True
-    _attr_name = None
 
     def __init__(self, device: Any, bridge: DynaliteBridge) -> None:
         """Initialize the base class."""
         self._device = device
         self._bridge = bridge
         self._unsub_dispatchers: list[Callable[[], None]] = []
-
-    @property
-    @override
-    def unique_id(self) -> str:
-        """Return the unique ID of the entity."""
-        return self._device.unique_id
+        # None if the entity stands for its whole area, which names it
+        self._attr_name = device.item_name
+        # The library's ID is only unique within one Dynet network
+        key = device.unique_id.removeprefix(f"{DOMAIN}_")
+        self._attr_unique_id = f"{bridge.entry_id}_{key}"
 
     @property
     @override
@@ -60,12 +60,15 @@ class DynaliteBase(RestoreEntity, ABC):
 
     @property
     @override
-    def device_info(self) -> DeviceInfo:
-        """Device info for this entity."""
-        return DeviceInfo(
-            identifiers={(DOMAIN, self._device.unique_id)},
-            manufacturer="Dynalite",
-            name=self._device.name,
+    def device_info(self) -> ChildDeviceInfo:
+        """Return the device of the entity's area, a part of the network."""
+        area = self._device.parent
+        return ChildDeviceInfo(
+            identifiers={area_identifier(area.number)},
+            name=area.name,
+            parent_device_id=dr.async_get_device_id_by_identifier(
+                self.hass, NETWORK_IDENTIFIER, config_entry_id=self._bridge.entry_id
+            ),
         )
 
     @override
