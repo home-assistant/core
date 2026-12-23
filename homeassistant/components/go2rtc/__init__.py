@@ -1,5 +1,6 @@
 """The go2rtc component."""
 
+import asyncio
 from dataclasses import dataclass
 import logging
 import re
@@ -81,6 +82,7 @@ _LOGGER = logging.getLogger(__name__)
 
 _FFMPEG = "ffmpeg"
 _AUTH = "auth"
+_NATIVE_RESTREAM_MIN_VERSION = AwesomeVersion("1.11.0")
 # Mirrors go2rtc 1.9.15+, which masks the userinfo of URLs in its API responses
 _USERINFO = re.compile(r"://[A-Za-z0-9\-._~!$&'()*+,;=%:]+@")
 
@@ -225,6 +227,19 @@ async def async_create_ring_restream(
         or not camera.available
         or not (camera.supported_features & CameraEntityFeature.STREAM)
     ):
+        return None
+
+    # Earlier releases do not synchronize dynamic stream removal.
+    try:
+        async with asyncio.timeout(5):
+            version = await Go2RtcRestClient(
+                config.session, config.url
+            ).validate_server_version()
+    except Go2RtcClientError, Go2RtcVersionError, TimeoutError:
+        _LOGGER.warning("Unable to validate go2rtc version for native restream")
+        return None
+    if version < _NATIVE_RESTREAM_MIN_VERSION:
+        _LOGGER.warning("Native camera restream requires go2rtc 1.11.0 or newer")
         return None
 
     async def offer(sdp: str, session_id: str, emit: Signal) -> None:

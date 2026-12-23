@@ -704,6 +704,35 @@ async def test_camera_stop_during_native_registration(
 
 
 @pytest.mark.parametrize("native_camera", [{}], indirect=True)
+async def test_camera_inactive_during_native_registration(
+    hass: HomeAssistant,
+    native_camera: Camera,
+    native_restream_mocks: tuple[MagicMock, AsyncMock, MagicMock],
+) -> None:
+    """Recheck the active state after acquiring a restream lease."""
+    lease, acquire, ffmpeg_mock = native_restream_mocks
+    acquiring = asyncio.Event()
+    release = asyncio.Event()
+
+    async def acquire_lease(*args: Any) -> MagicMock:
+        acquiring.set()
+        await release.wait()
+        return lease
+
+    acquire.side_effect = acquire_lease
+    with patch.object(
+        Camera, "homekit_camera_active", new_callable=PropertyMock, return_value=True
+    ) as active:
+        native_camera.set_selected_stream_configuration(MOCK_START_STREAM_TLV)
+        await acquiring.wait()
+        active.return_value = False
+        release.set()
+        await hass.async_block_till_done()
+        lease.close.assert_awaited_once()
+        ffmpeg_mock.open.assert_not_awaited()
+
+
+@pytest.mark.parametrize("native_camera", [{}], indirect=True)
 async def test_camera_stop_during_native_ffmpeg_open(
     hass: HomeAssistant,
     native_camera: Camera,

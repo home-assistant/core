@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 from urllib.parse import urlsplit, urlunsplit
 
 from aiohttp import encode_basic_auth
+from awesomeversion import AwesomeVersion
 import pytest
 from ring_doorbell.webrtcstream import RingWebRtcMessage
 
@@ -78,6 +79,10 @@ async def test_homekit_ring_signaling(
         with (
             patch("homeassistant.components.go2rtc.HA_MANAGED_URL", restream.api_url),
             patch(
+                "homeassistant.components.go2rtc.Go2RtcRestClient.validate_server_version",
+                return_value=AwesomeVersion("1.11.0"),
+            ),
+            patch(
                 "homeassistant.components.homekit.type_cameras.HAFFmpeg",
                 return_value=ffmpeg_mock,
             ),
@@ -91,7 +96,7 @@ async def test_homekit_ring_signaling(
             await asyncio.wait_for(ffmpeg_opened.wait(), timeout=5)
             name, producer = next(iter(restream.registered.items()))
             assert ffmpeg_mock.open.call_args.kwargs["input_source"] == (
-                f"-rtsp_transport tcp -i rtsp://127.0.0.1:{go2rtc.HA_MANAGED_RTSP_PORT}/{name}"
+                f"-rtsp_transport tcp -i rtsp://127.0.0.1:18554/{name}"
             )
             parsed = urlsplit(producer.removeprefix("webrtc:"))
             assert parsed.username is not None

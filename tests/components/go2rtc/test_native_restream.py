@@ -54,6 +54,8 @@ class RestreamHarness:
     registered: dict[str, str] = field(default_factory=dict)
     reject_put: bool = False
     reject_delete: bool = False
+    delete_failures: int = 0
+    delete_attempts: int = 0
     leases: list[NativeWebRTCRestream] = field(default_factory=list)
     offer: AsyncMock = field(default_factory=AsyncMock)
     candidate: AsyncMock = field(default_factory=AsyncMock)
@@ -68,6 +70,10 @@ class RestreamHarness:
 
     async def delete(self, request: web.Request) -> web.Response:
         """Remove a registered stream."""
+        self.delete_attempts += 1
+        if self.delete_failures:
+            self.delete_failures -= 1
+            return web.Response(status=500)
         if self.reject_delete:
             return web.Response(status=500)
         self.registered.pop(request.query["src"], None)
@@ -150,8 +156,8 @@ async def test_signal_order_and_lifetime(restream: RestreamHarness) -> None:
         }
         await ws.send_json({"type": "webrtc/candidate", "value": "candidate:late"})
     await asyncio.sleep(0)
-    assert restream.offer.await_args.args[0] == h264_only_offer(OFFER)
-    session_id = restream.offer.await_args.args[1]
+    assert restream.offer.await_args_list[-1].args[0] == h264_only_offer(OFFER)
+    session_id = restream.offer.await_args_list[-1].args[1]
     assert restream.candidate.await_args_list[0].args == (
         session_id,
         "candidate:early",
@@ -169,6 +175,42 @@ async def test_signal_order_and_lifetime(restream: RestreamHarness) -> None:
     assert not restream.registered
 
 
+async def test_signaling_can_idle_after_answer(restream: RestreamHarness) -> None:
+    """The handshake deadline must not apply to subsequent ICE messages."""
+    candidate_received = asyncio.Event()
+    restream.candidate.side_effect = lambda *args: candidate_received.set()
+    lease, uri, auth = await restream.new_lease()
+    with patch(
+        "homeassistant.components.go2rtc.native_restream._HANDSHAKE_TIMEOUT", 0.25
+    ):
+        async with restream.client.ws_connect(uri, headers=auth) as ws:
+            await ws.send_json({"type": "webrtc/offer", "value": OFFER})
+            assert (await ws.receive_json())["type"] == "webrtc/answer"
+            await ws.receive_json()
+            await asyncio.sleep(0.5)
+            await ws.send_json({"type": "webrtc/candidate", "value": "candidate:late"})
+            await asyncio.wait_for(candidate_received.wait(), timeout=5)
+    restream.close_session.assert_not_called()
+    await lease.close()
+
+
+async def test_signaling_times_out_without_answer(restream: RestreamHarness) -> None:
+    """An unanswered offer still closes the native session."""
+    restream.offer.side_effect = None
+    lease, uri, auth = await restream.new_lease()
+    with patch(
+        "homeassistant.components.go2rtc.native_restream._HANDSHAKE_TIMEOUT", 0.25
+    ):
+        async with restream.client.ws_connect(uri, headers=auth) as ws:
+            await ws.send_json({"type": "webrtc/offer", "value": OFFER})
+            assert (await ws.receive(timeout=5)).type.name != "TEXT"
+    await asyncio.sleep(0)
+    restream.close_session.assert_called_once_with(
+        restream.offer.await_args_list[-1].args[1]
+    )
+    await lease.close()
+
+
 async def test_reconnect_replaces_native_session(restream: RestreamHarness) -> None:
     """Retire the old native session when go2rtc reconnects to the lease."""
     lease, uri, auth = await restream.new_lease()
@@ -177,14 +219,14 @@ async def test_reconnect_replaces_native_session(restream: RestreamHarness) -> N
         assert (await ws.receive_json())["type"] == "webrtc/answer"
         await ws.receive_json()
     await asyncio.sleep(0)
-    first_id = restream.offer.await_args.args[1]
+    first_id = restream.offer.await_args_list[-1].args[1]
     restream.close_session.assert_not_called()
 
     async with restream.client.ws_connect(uri, headers=auth) as ws:
         await ws.send_json({"type": "webrtc/offer", "value": OFFER})
         assert (await ws.receive_json())["type"] == "webrtc/answer"
         await ws.receive_json()
-        second_id = restream.offer.await_args.args[1]
+        second_id = restream.offer.await_args_list[-1].args[1]
         assert second_id != first_id
         restream.close_session.assert_called_once_with(first_id)
     await lease.close()
@@ -201,10 +243,14 @@ async def test_failed_error_write_closes_native_session(
         assert (await ws.receive_json())["type"] == "webrtc/answer"
         await ws.receive_json()
         with patch.object(web.WebSocketResponse, "send_json", side_effect=OSError):
-            restream.offer.await_args.args[2]("error", "Camera signaling failed")
+            restream.offer.await_args_list[-1].args[2](
+                "error", "Camera signaling failed"
+            )
             await ws.receive()
     await asyncio.sleep(0)
-    restream.close_session.assert_called_once_with(restream.offer.await_args.args[1])
+    restream.close_session.assert_called_once_with(
+        restream.offer.await_args_list[-1].args[1]
+    )
     await lease.close()
     restream.close_session.assert_called_once()
 
@@ -268,7 +314,9 @@ async def test_offer_failure_closes_partial_session(restream: RestreamHarness) -
         await ws.send_json({"type": "webrtc/offer", "value": OFFER})
         await ws.receive()
     await lease.close()
-    restream.close_session.assert_called_once_with(restream.offer.await_args.args[1])
+    restream.close_session.assert_called_once_with(
+        restream.offer.await_args_list[-1].args[1]
+    )
     assert not restream.registered
 
 
@@ -307,7 +355,22 @@ async def test_failed_delete_is_logged(
     restream.reject_delete = True
     await lease.close()
     assert "Unable to remove native restream" in caplog.text
+    assert restream.delete_attempts == 3
     restream.close_session.assert_not_called()
+    restream.reject_delete = False
+    await lease.close()
+    assert not restream.registered
+
+
+async def test_transient_delete_failure(restream: RestreamHarness) -> None:
+    """Retry transient go2rtc failures before releasing the lease."""
+    lease, _, _ = await restream.new_lease()
+    restream.delete_failures = 1
+    await lease.close()
+    assert restream.delete_attempts == 2
+    assert not restream.registered
+    await lease.close()
+    assert restream.delete_attempts == 2
 
 
 async def test_two_leases_are_distinct(restream: RestreamHarness) -> None:

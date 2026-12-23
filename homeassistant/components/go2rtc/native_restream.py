@@ -16,6 +16,9 @@ _LOGGER = logging.getLogger(__name__)
 _MAX_CANDIDATES = 128
 _HANDSHAKE_TIMEOUT = 20
 _API_TIMEOUT = 10
+_REMOVE_ATTEMPTS = 3
+_REMOVE_TIMEOUT = 3
+_REMOVE_RETRY_DELAY = 0.25
 
 Signal = Callable[[str, str], None]
 Offer = Callable[[str, str, Signal], Awaitable[None]]
@@ -204,38 +207,43 @@ class NativeWebRTCRestream:
             self._session_id = None
             self._close_session(session_id)
 
+    async def _remove_source(self) -> None:
+        """Retry transient source removal failures within a bounded time."""
+        for attempt in range(_REMOVE_ATTEMPTS):
+            try:
+                async with asyncio.timeout(_REMOVE_TIMEOUT):
+                    async with self._api_session.delete(
+                        self._api_url, params={"src": self._name}
+                    ) as response:
+                        if 200 <= response.status < 300 or response.status == 404:
+                            self._registration_attempted = False
+                            return
+                        if response.status < 500 and response.status != 429:
+                            break
+            except ClientError, OSError, RuntimeError, TimeoutError:
+                pass
+            if attempt < _REMOVE_ATTEMPTS - 1:
+                await asyncio.sleep(_REMOVE_RETRY_DELAY)
+        _LOGGER.warning("Unable to remove native restream")
+
     async def close(self) -> None:
         """Revoke signaling, close the native session and remove the source."""
         async with self._close_lock:
-            if self._closed:
-                return
-            self._closed = True
             try:
-                try:
-                    if self._ws is not None:
-                        await self._ws.close()
-                finally:
-                    if self._runner is not None:
-                        await self._runner.cleanup()
-            finally:
-                try:
-                    self._end_native_session()
-                finally:
-                    if self._registration_attempted:
+                if not self._closed:
+                    self._closed = True
+                    try:
                         try:
-                            async with asyncio.timeout(_API_TIMEOUT):
-                                async with self._api_session.delete(
-                                    self._api_url, params={"src": self._name}
-                                ) as response:
-                                    if not (
-                                        200 <= response.status < 300
-                                        or response.status == 404
-                                    ):
-                                        _LOGGER.warning(
-                                            "Unable to remove native restream"
-                                        )
-                        except ClientError, OSError, RuntimeError, TimeoutError:
-                            _LOGGER.warning("Unable to remove native restream")
+                            if self._ws is not None:
+                                await self._ws.close()
+                        finally:
+                            if self._runner is not None:
+                                await self._runner.cleanup()
+                    finally:
+                        self._end_native_session()
+            finally:
+                if self._registration_attempted:
+                    await self._remove_source()
 
     async def _receive_signaling(
         self,
@@ -248,9 +256,8 @@ class NativeWebRTCRestream:
         mline_index: int | None = None
         pending_candidates: list[str] = []
         while not ws.closed:
-            message = await ws.receive(
-                timeout=None if answered.is_set() else _HANDSHAKE_TIMEOUT
-            )
+            # The sender enforces the answer deadline, including an idle socket.
+            message = await ws.receive()
             if message.type in {WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.CLOSED}:
                 return
             if message.type == WSMsgType.ERROR and answered.is_set():

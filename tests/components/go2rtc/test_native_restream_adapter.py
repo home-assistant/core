@@ -3,6 +3,8 @@
 from collections.abc import Generator
 from unittest.mock import AsyncMock, Mock, call, patch
 
+from awesomeversion import AwesomeVersion
+from go2rtc_client.exceptions import Go2RtcClientError
 import pytest
 from webrtc_models import RTCIceCandidateInit
 
@@ -48,7 +50,13 @@ def restream_factory() -> Generator[Mock]:
         yield factory
 
 
-@pytest.mark.usefixtures("init_integration")
+@pytest.fixture
+def safe_go2rtc(init_integration: None, rest_client: AsyncMock) -> None:
+    """Mock a managed server with synchronized source removal."""
+    rest_client.validate_server_version.return_value = AwesomeVersion("1.11.0")
+
+
+@pytest.mark.usefixtures("safe_go2rtc")
 async def test_ring_signaling(
     hass: HomeAssistant, ring_camera: Mock, restream_factory: Mock
 ) -> None:
@@ -83,7 +91,7 @@ async def test_ring_signaling(
     ring_camera.close_webrtc_session.assert_called_once_with("session")
 
 
-@pytest.mark.usefixtures("init_integration")
+@pytest.mark.usefixtures("safe_go2rtc")
 @pytest.mark.parametrize(
     ("platform", "available", "features"),
     [
@@ -114,7 +122,7 @@ async def test_unavailable_go2rtc(hass: HomeAssistant, restream_factory: Mock) -
     restream_factory.assert_not_called()
 
 
-@pytest.mark.usefixtures("init_integration", "ring_camera")
+@pytest.mark.usefixtures("safe_go2rtc", "ring_camera")
 async def test_registration_failure(
     hass: HomeAssistant, restream_factory: Mock
 ) -> None:
@@ -124,3 +132,23 @@ async def test_registration_failure(
     )
     with pytest.raises(HomeAssistantError, match="Registration failed"):
         await async_create_ring_restream(hass, ENTITY_ID)
+
+
+@pytest.mark.usefixtures("init_integration", "ring_camera")
+async def test_old_go2rtc_version(
+    hass: HomeAssistant, rest_client: AsyncMock, restream_factory: Mock
+) -> None:
+    """Never use dynamic source registration on an unsafe server version."""
+    rest_client.validate_server_version.return_value = AwesomeVersion("1.10.0")
+    assert await async_create_ring_restream(hass, ENTITY_ID) is None
+    restream_factory.assert_not_called()
+
+
+@pytest.mark.usefixtures("safe_go2rtc", "ring_camera")
+async def test_version_validation_failure(
+    hass: HomeAssistant, rest_client: AsyncMock, restream_factory: Mock
+) -> None:
+    """Fail closed if the managed server version cannot be determined."""
+    rest_client.validate_server_version.side_effect = Go2RtcClientError
+    assert await async_create_ring_restream(hass, ENTITY_ID) is None
+    restream_factory.assert_not_called()
