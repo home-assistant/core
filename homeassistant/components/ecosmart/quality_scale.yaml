@@ -74,7 +74,7 @@ rules:
   repair-issues:
     status: exempt
     comment: No repairable condition exists that the user could act on.
-  stale-devices: todo
+  stale-devices: done
 
   # Platinum
   async-dependency: done

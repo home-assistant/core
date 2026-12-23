@@ -2,10 +2,11 @@
 
 from dataclasses import replace
 from datetime import timedelta
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from aioecosmart import (
     EcosmartAuthError,
+    EcosmartClient,
     EcosmartConnectionError,
     EcosmartError,
     EcosmartRateLimitError,
@@ -15,13 +16,15 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from homeassistant.components.ecosmart.const import SPOT_SCAN_INTERVAL
+from homeassistant.components.ecosmart.const import DOMAIN, SPOT_SCAN_INTERVAL
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
+from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from . import setup_integration
-from .conftest import TEST_POC, load_identity
+from .conftest import TEST_ICP, TEST_POC, load_identity, load_spot
 
 
 async def test_setup_and_unload(
@@ -259,3 +262,231 @@ async def test_rate_limit_retry_after_moves_the_next_poll(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert mock_ecosmart_client.spot.await_count == 2
+
+
+async def test_removed_icp_removes_stale_device(
+    hass: HomeAssistant,
+    mock_ecosmart_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a departed connection point loses its device and stops being polled."""
+    identity = load_identity()
+    other = IcpScope(
+        icp="0000123456AB125",
+        poc="ISL0661",
+        network="OTPO",
+        price_category_code="RSUC",
+    )
+    mock_ecosmart_client.me.return_value = replace(
+        identity, allowed_icps=[identity.allowed_icps[0], other]
+    )
+
+    await setup_integration(hass, mock_config_entry)
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, other.icp), mock_config_entry.entry_id
+        )
+        is not None
+    )
+    assert (
+        entity_registry.async_get_entity_id("sensor", DOMAIN, f"{other.icp}-spot_price")
+        is not None
+    )
+
+    mock_ecosmart_client.spot.reset_mock()
+    mock_ecosmart_client.me.return_value = identity
+    freezer.tick(SPOT_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, other.icp), mock_config_entry.entry_id
+        )
+        is None
+    )
+    assert (
+        entity_registry.async_get_entity_id("sensor", DOMAIN, f"{other.icp}-spot_price")
+        is None
+    )
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, TEST_ICP), mock_config_entry.entry_id
+        )
+        is not None
+    )
+    assert (
+        entity_registry.async_get_entity_id("sensor", DOMAIN, f"{TEST_ICP}-spot_price")
+        is not None
+    )
+    mock_ecosmart_client.spot.assert_awaited_once_with(TEST_POC)
+
+
+async def test_removed_icp_on_reload_removes_stale_device(
+    hass: HomeAssistant,
+    mock_ecosmart_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test a property that left before a reload loses its device on startup."""
+    identity = load_identity()
+    other = IcpScope(
+        icp="0000123456AB125",
+        poc="ISL0661",
+        network="OTPO",
+        price_category_code="RSUC",
+    )
+    mock_ecosmart_client.me.return_value = replace(
+        identity, allowed_icps=[identity.allowed_icps[0], other]
+    )
+
+    await setup_integration(hass, mock_config_entry)
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, other.icp), mock_config_entry.entry_id
+        )
+        is not None
+    )
+
+    mock_ecosmart_client.me.return_value = identity
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, other.icp), mock_config_entry.entry_id
+        )
+        is None
+    )
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, TEST_ICP), mock_config_entry.entry_id
+        )
+        is not None
+    )
+
+
+async def test_stale_device_cleanup_leaves_other_entries_and_domains_alone(
+    hass: HomeAssistant,
+    mock_ecosmart_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test cleanup only removes stale ecosmart devices on this config entry."""
+    identity = load_identity()
+    departing = IcpScope(
+        icp="0000123456AB125",
+        poc="ISL0661",
+        network="OTPO",
+        price_category_code="RSUC",
+    )
+    other_account_icp = IcpScope(
+        icp="0000999999ZZ999",
+        poc="ISL0661",
+        network="OTPO",
+        price_category_code="RSUC",
+    )
+    other_account_identity = replace(
+        identity, account_ref="ACC-000001", allowed_icps=[other_account_icp]
+    )
+    other_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="other",
+        unique_id="ACC-000001",
+        data={CONF_API_KEY: "ecos_live_other"},
+    )
+
+    mock_ecosmart_client.me.return_value = replace(
+        identity, allowed_icps=[identity.allowed_icps[0], departing]
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    # The other account keeps its own client, so both accounts refresh below.
+    other_client = AsyncMock(spec=EcosmartClient)
+    other_client.me.return_value = other_account_identity
+    other_client.spot.return_value = load_spot()
+    with patch(
+        "homeassistant.components.ecosmart.EcosmartClient", return_value=other_client
+    ):
+        await setup_integration(hass, other_entry)
+
+    foreign_device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={("other_domain", "unrelated")},
+    )
+
+    mock_ecosmart_client.me.return_value = identity
+    freezer.tick(SPOT_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, departing.icp), mock_config_entry.entry_id
+        )
+        is None
+    )
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, other_account_icp.icp), other_entry.entry_id
+        )
+        is not None
+    )
+    assert device_registry.async_get(foreign_device.id) is not None
+
+
+async def test_later_me_auth_failure_keeps_devices_and_starts_reauth(
+    hass: HomeAssistant,
+    mock_ecosmart_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a rejected key on a later refresh starts reauth without removing devices."""
+    await setup_integration(hass, mock_config_entry)
+    mock_ecosmart_client.spot.reset_mock()
+
+    mock_ecosmart_client.me.side_effect = EcosmartAuthError("revoked")
+    freezer.tick(SPOT_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, TEST_ICP), mock_config_entry.entry_id
+        )
+        is not None
+    )
+    mock_ecosmart_client.spot.assert_not_awaited()
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+
+
+async def test_later_me_connection_error_keeps_devices(
+    hass: HomeAssistant,
+    mock_ecosmart_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a transient identity error does not remove existing devices."""
+    await setup_integration(hass, mock_config_entry)
+    mock_ecosmart_client.spot.reset_mock()
+
+    mock_ecosmart_client.me.side_effect = EcosmartConnectionError("offline")
+    freezer.tick(SPOT_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, TEST_ICP), mock_config_entry.entry_id
+        )
+        is not None
+    )
+    mock_ecosmart_client.spot.assert_not_awaited()

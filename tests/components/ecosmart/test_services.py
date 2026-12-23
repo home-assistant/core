@@ -287,20 +287,15 @@ async def test_get_forecasts_icp_no_longer_on_key(
     mock_config_entry: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
 ) -> None:
-    """Test a device left behind by an ICP the key no longer covers is refused."""
-    identity = load_identity()
-    mock_ecosmart_client.me.return_value = replace(
-        identity, allowed_icps=[identity.allowed_icps[0], OTHER_ICP]
-    )
+    """Test a device for an ICP the key no longer covers is refused."""
     await setup_integration(hass, mock_config_entry)
-    stale_device_id = _device_id(device_registry, mock_config_entry, OTHER_ICP.icp)
-
-    mock_ecosmart_client.me.return_value = identity
-    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    stale_device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, OTHER_ICP.icp)},
+    )
 
     with pytest.raises(ServiceValidationError) as exc_info:
-        await _get_forecasts(hass, stale_device_id)
+        await _get_forecasts(hass, stale_device.id)
 
     assert exc_info.value.translation_domain == DOMAIN
     assert exc_info.value.translation_key == "icp_not_on_key"
