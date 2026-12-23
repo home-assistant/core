@@ -180,13 +180,39 @@ class EntryUpdateResult(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
 
+class EntryCapabilities(_message.Message):
+    __slots__ = ("supports_options", "supports_reconfigure", "supports_unload", "supports_remove_device", "subentry_types")
+    SUPPORTS_OPTIONS_FIELD_NUMBER: _ClassVar[int]
+    SUPPORTS_RECONFIGURE_FIELD_NUMBER: _ClassVar[int]
+    SUPPORTS_UNLOAD_FIELD_NUMBER: _ClassVar[int]
+    SUPPORTS_REMOVE_DEVICE_FIELD_NUMBER: _ClassVar[int]
+    SUBENTRY_TYPES_FIELD_NUMBER: _ClassVar[int]
+    supports_options: bool
+    supports_reconfigure: bool
+    supports_unload: bool
+    supports_remove_device: bool
+    subentry_types: bytes
+    def __init__(self, supports_options: bool = ..., supports_reconfigure: bool = ..., supports_unload: bool = ..., supports_remove_device: bool = ..., subentry_types: _Optional[bytes] = ...) -> None: ...
+
 class EntrySetupResult(_message.Message):
-    __slots__ = ("ok", "reason")
+    __slots__ = ("ok", "reason", "retry", "retry_after", "translation_domain", "translation_key", "translation_placeholders", "capabilities")
     OK_FIELD_NUMBER: _ClassVar[int]
     REASON_FIELD_NUMBER: _ClassVar[int]
+    RETRY_FIELD_NUMBER: _ClassVar[int]
+    RETRY_AFTER_FIELD_NUMBER: _ClassVar[int]
+    TRANSLATION_DOMAIN_FIELD_NUMBER: _ClassVar[int]
+    TRANSLATION_KEY_FIELD_NUMBER: _ClassVar[int]
+    TRANSLATION_PLACEHOLDERS_FIELD_NUMBER: _ClassVar[int]
+    CAPABILITIES_FIELD_NUMBER: _ClassVar[int]
     ok: bool
     reason: str
-    def __init__(self, ok: bool = ..., reason: _Optional[str] = ...) -> None: ...
+    retry: bool
+    retry_after: float
+    translation_domain: str
+    translation_key: str
+    translation_placeholders: bytes
+    capabilities: EntryCapabilities
+    def __init__(self, ok: bool = ..., reason: _Optional[str] = ..., retry: bool = ..., retry_after: _Optional[float] = ..., translation_domain: _Optional[str] = ..., translation_key: _Optional[str] = ..., translation_placeholders: _Optional[bytes] = ..., capabilities: _Optional[_Union[EntryCapabilities, _Mapping]] = ...) -> None: ...
 
 class EntryUnload(_message.Message):
     __slots__ = ("entry_id",)

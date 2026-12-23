@@ -109,26 +109,24 @@ class EntryRunner:
                     ok=False,
                     reason="Configuration writeback failed; unload and reload required",
                 )
-            # Main owns retries; stop the child timer before removing its entry.
-            entry.async_cancel_retry_setup()
-            if self.entry_sync is not None:
-                self.entry_sync.forget(entry.entry_id)
-            config_entries._entries.pop(entry.entry_id, None)  # noqa: SLF001
-            return pb.EntrySetupResult(
-                ok=False, reason=str(err) or err.__class__.__name__
-            )
+            result = _setup_result(entry, reason=str(err) or err.__class__.__name__)
+            self._discard_failed_entry(entry)
+            return result
         if not ok:
-            # Same cleanup on a plain failed setup (returns False / SETUP_ERROR
-            # / SETUP_RETRY) so the entry_id is free for main's retry.
-            entry.async_cancel_retry_setup()
-            if self.entry_sync is not None:
-                self.entry_sync.forget(entry.entry_id)
-            config_entries._entries.pop(entry.entry_id, None)  # noqa: SLF001
-            return pb.EntrySetupResult(
-                ok=False, reason=entry.reason or f"async_setup returned {ok!r}"
+            result = _setup_result(
+                entry, reason=entry.reason or f"async_setup returned {ok!r}"
             )
+            self._discard_failed_entry(entry)
+            return result
         self.approved.add(entry.domain)
-        return pb.EntrySetupResult(ok=True)
+        return _setup_result(entry)
+
+    def _discard_failed_entry(self, entry: ConfigEntry) -> None:
+        """Free the entry ID for main, which owns the retries."""
+        entry.async_cancel_retry_setup()
+        if self.entry_sync is not None:
+            self.entry_sync.forget(entry.entry_id)
+        self.hass.config_entries._entries.pop(entry.entry_id, None)  # noqa: SLF001
 
     async def _handle_entry_unload(self, msg: pb.EntryUnload) -> pb.EntryUnloadResult:
         """Unload an entry by id and drop it from the sandbox's store."""
@@ -236,6 +234,37 @@ def _resolve_entity(hass: HomeAssistant, entity_id: str) -> Entity:
     if entity is None:
         raise HomeAssistantError(f"entity_query: unknown entity_id {entity_id!r}")
     return entity
+
+
+def _setup_result(
+    entry: ConfigEntry, *, reason: str | None = None
+) -> pb.EntrySetupResult:
+    """Describe a finished setup attempt, which failed if there is a reason."""
+    result = pb.EntrySetupResult(
+        ok=reason is None,
+        capabilities=pb.EntryCapabilities(
+            supports_options=entry.supports_options,
+            supports_reconfigure=entry.supports_reconfigure,
+            supports_unload=bool(entry.supports_unload),
+            supports_remove_device=bool(entry.supports_remove_device),
+            subentry_types=encode_json(entry.supported_subentry_types),
+        ),
+    )
+    if reason is None:
+        return result
+    result.reason = reason
+    if entry.state is ConfigEntryState.SETUP_RETRY:
+        result.retry = True
+        if entry._setup_retry_after is not None:  # noqa: SLF001
+            result.retry_after = entry._setup_retry_after  # noqa: SLF001
+    if entry.error_reason_translation_key is not None:
+        result.translation_key = entry.error_reason_translation_key
+        result.translation_domain = entry.error_reason_translation_domain or ""
+        if entry.error_reason_translation_placeholders:
+            result.translation_placeholders = encode_json(
+                entry.error_reason_translation_placeholders
+            )
+    return result
 
 
 def _entry_from_proto(msg: pb.EntrySetup) -> ConfigEntry:

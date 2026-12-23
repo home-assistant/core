@@ -479,6 +479,7 @@ class ConfigEntry[_DataT = Any]:
     _background_tasks: set[asyncio.Future[Any]]
     _integration_for_domain: loader.Integration | None
     _tries: int
+    _setup_retry_after: float | None
     created_at: datetime
     modified_at: datetime
     discovery_keys: MappingProxyType[str, tuple[DiscoveryKey, ...]]
@@ -613,6 +614,9 @@ class ConfigEntry[_DataT = Any]:
 
         _setter(self, "_integration_for_domain", None)
         _setter(self, "_tries", 0)
+
+        # Delay requested by the last ConfigEntryNotReady, read by sandbox workers
+        _setter(self, "_setup_retry_after", None)
         _setter(self, "created_at", created_at or utcnow())
         _setter(self, "modified_at", modified_at or utcnow())
         _setter(self, "discovery_keys", discovery_keys)
@@ -765,8 +769,12 @@ class ConfigEntry[_DataT = Any]:
         if (router := hass.config_entries.router) is not None:
             try:
                 result = await router.async_setup_entry(self)
-            except ConfigEntryError as err:
-                self._async_set_state(hass, ConfigEntryState.SETUP_ERROR, str(err))
+            except (ConfigEntryError, ConfigEntryNotReady) as err:
+                reason, retry_later = self.__async_handle_config_entry_setup_error(
+                    hass, self.domain, err
+                )
+                if not retry_later:
+                    self._async_set_state(hass, ConfigEntryState.SETUP_ERROR, *reason)
                 return
             if result is not None:
                 if result:
@@ -795,7 +803,7 @@ class ConfigEntry[_DataT = Any]:
     def __async_handle_config_entry_setup_error(
         self,
         hass: HomeAssistant,
-        integration: loader.Integration,
+        integration_domain: str,
         exc: BaseException,
         *,
         migration: bool = False,
@@ -862,6 +870,7 @@ class ConfigEntry[_DataT = Any]:
                 translation_domain=exc.translation_domain,
             )
             retry_later = True
+            self._setup_retry_after = exc.retry_after
             self._async_set_state(
                 hass,
                 ConfigEntryState.SETUP_RETRY,
@@ -937,7 +946,7 @@ class ConfigEntry[_DataT = Any]:
                 if migration
                 else "Error setting up entry %s for %s",
                 self.title,
-                integration.domain,
+                integration_domain,
             )
 
         else:
@@ -946,7 +955,7 @@ class ConfigEntry[_DataT = Any]:
                 if migration
                 else "Error setting up entry %s for %s",
                 self.title,
-                integration.domain,
+                integration_domain,
             )
         return (reason, retry_later)
 
@@ -1035,7 +1044,7 @@ class ConfigEntry[_DataT = Any]:
                 Exception,  # noqa: BLE001
             ) as exc:
                 reason, retry_later = self.__async_handle_config_entry_setup_error(
-                    hass, integration, exc, migration=True
+                    hass, integration.domain, exc, migration=True
                 )
                 if retry_later:
                     return
@@ -1068,7 +1077,7 @@ class ConfigEntry[_DataT = Any]:
             Exception,  # noqa: BLE001
         ) as exc:
             reason, retry_later = self.__async_handle_config_entry_setup_error(
-                hass, integration, exc
+                hass, integration.domain, exc
             )
             if retry_later:
                 return
@@ -2359,7 +2368,8 @@ class ConfigEntryRouter(Protocol):
 
         Return True on success (core marks the entry LOADED) or None to
         fall through to the default setup. Raise ConfigEntryError on
-        failure — core marks the entry SETUP_ERROR with the message.
+        failure — core marks the entry SETUP_ERROR with the message. Raise
+        ConfigEntryNotReady to have core retry the setup later.
         The router must not mutate entry state itself.
         """
 
@@ -2799,6 +2809,7 @@ class ConfigEntries:
             )
             return False
         if result:
+            entry.async_cancel_retry_setup()
             entry._async_set_state(  # noqa: SLF001
                 self.hass, ConfigEntryState.NOT_LOADED, None
             )

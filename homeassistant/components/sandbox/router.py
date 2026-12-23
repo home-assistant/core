@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowContext
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryError
+from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers.translation import async_invalidate_translations
 from homeassistant.loader import async_get_integration
 
@@ -18,6 +18,8 @@ from .messages import (
     MSG_ENTRY_SETUP,
     MSG_ENTRY_UNLOAD,
     core_config_to_proto,
+    decode_json,
+    decode_json_dict,
     entry_to_setup_proto,
 )
 from .proxy_flow import SandboxFlowProxy, SandboxSubentryFlowProxy
@@ -102,6 +104,9 @@ class SandboxFlowRouter:
         group = entry.sandbox
         if group is None and self._domains is None:
             return None
+        if entry.supports_unload is None:
+            # Offer a reload even if the worker fails before it reports capabilities.
+            object.__setattr__(entry, "supports_unload", True)
         try:
             if group is None:
                 assignment = await self._assignment_for_new_flow(entry.domain)
@@ -130,7 +135,7 @@ class SandboxFlowRouter:
         try:
             result = await channel.call(MSG_ENTRY_SETUP, payload)
         except ChannelClosedError as err:
-            # The router has no retry timer; SETUP_ERROR keeps manual reload available.
+            # The entry may have crashed the worker, so do not retry it automatically.
             raise ConfigEntryError(
                 "Sandbox channel closed during setup; reload to retry"
             ) from err
@@ -139,11 +144,10 @@ class SandboxFlowRouter:
                 f"Sandbox raised {err.error_type or 'error'}: {err.error}"
             ) from err
 
+        if result.HasField("capabilities"):
+            _apply_capabilities(entry, result.capabilities)
         if not result.ok:
-            reason = (
-                result.reason if result.HasField("reason") else "sandbox refused setup"
-            )
-            raise ConfigEntryError(reason)
+            raise _setup_error(result)
 
         return True
 
@@ -211,6 +215,40 @@ class SandboxFlowRouter:
         return SandboxAssignment(
             group=GROUP_BUILT_IN if integration.is_built_in else GROUP_CUSTOM
         )
+
+
+def _apply_capabilities(entry: ConfigEntry, capabilities: pb.EntryCapabilities) -> None:
+    """Fill the properties that core derives from the integration's own code."""
+    for attribute, value in (
+        ("_supports_options", capabilities.supports_options),
+        ("_supports_reconfigure", capabilities.supports_reconfigure),
+        ("_supported_subentry_types", decode_json_dict(capabilities.subentry_types)),
+        ("supports_unload", capabilities.supports_unload),
+        ("supports_remove_device", capabilities.supports_remove_device),
+    ):
+        object.__setattr__(entry, attribute, value)
+    entry.clear_state_cache()
+
+
+def _setup_error(
+    result: pb.EntrySetupResult,
+) -> ConfigEntryError | ConfigEntryNotReady:
+    """Rebuild the error the integration raised, including its translation."""
+    reason = result.reason if result.HasField("reason") else "sandbox refused setup"
+    translation: dict[str, Any] = {}
+    if result.HasField("translation_key"):
+        translation = {
+            "translation_domain": result.translation_domain,
+            "translation_key": result.translation_key,
+            "translation_placeholders": decode_json(result.translation_placeholders),
+        }
+    if not result.retry:
+        return ConfigEntryError(reason, **translation)
+    return ConfigEntryNotReady(
+        reason,
+        retry_after=result.retry_after if result.HasField("retry_after") else None,
+        **translation,
+    )
 
 
 async def _entry_setup_payload(

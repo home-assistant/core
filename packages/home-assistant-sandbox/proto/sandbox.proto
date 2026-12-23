@@ -149,9 +149,25 @@ message EntryUpdate {
 }
 message EntryUpdateResult {}
 
+// What the integration's code supports for an entry. Main has no handler to
+// inspect, but the frontend needs these to offer the matching buttons.
+message EntryCapabilities {
+  bool supports_options = 1;
+  bool supports_reconfigure = 2;
+  bool supports_unload = 3;
+  bool supports_remove_device = 4;
+  bytes subentry_types = 5;  // JSON object, ConfigEntry.supported_subentry_types
+}
+
 message EntrySetupResult {
   bool ok = 1;
   optional string reason = 2;
+  bool retry = 3;  // the integration raised ConfigEntryNotReady
+  optional double retry_after = 4;
+  optional string translation_domain = 5;
+  optional string translation_key = 6;
+  bytes translation_placeholders = 7;  // JSON object
+  optional EntryCapabilities capabilities = 8;
 }
 
 message EntryUnload {
