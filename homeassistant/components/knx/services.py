@@ -314,6 +314,7 @@ async def service_send_to_knx_bus(call: ServiceCall) -> None:
             if attr_response
             else GroupValueWrite(payload),
             source_address=knx_module.xknx.current_address,
+            context=call.context,
         )
         await knx_module.xknx.telegrams.put(telegram)
 
