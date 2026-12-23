@@ -5,7 +5,7 @@ import os
 import re
 from typing import Any
 
-from psutil._ntuples import sfan, shwtemp
+from psutil._ntuples import sdiskpart, sfan, shwtemp
 import psutil_home_assistant as ha_psutil
 
 from homeassistant.core import HomeAssistant
@@ -26,51 +26,26 @@ def split_legacy_disk_resource(resource: str) -> tuple[str, str]:
     return "disk_use", resource.removeprefix("disk_use_")
 
 
-def get_all_disk_mounts(
-    hass: HomeAssistant, psutil_wrapper: ha_psutil.PsutilWrapper
-) -> set[str]:
-    """Return all disk mount points on system."""
-    disks: set[str] = set()
-    for part in psutil_wrapper.psutil.disk_partitions(all=True):
-        if part.fstype in SKIP_DISK_TYPES:
-            # Ignore memory disks and read-only images, such as snaps
-            continue
-        try:
-            if not os.path.isdir(part.mountpoint):
-                _LOGGER.debug(
-                    "Mountpoint %s was excluded because it is not a directory",
-                    part.mountpoint,
-                )
-                continue
-            usage = psutil_wrapper.psutil.disk_usage(part.mountpoint)
-        except PermissionError:
+def is_disk_mount(psutil: Any, part: sdiskpart) -> bool:
+    """Return if a disk partition is a mounted disk to monitor."""
+    if part.fstype in SKIP_DISK_TYPES:
+        # Ignore memory disks and read-only images, such as snaps
+        return False
+    try:
+        if not os.path.isdir(part.mountpoint):
             _LOGGER.debug(
-                "No permission for running user to access %s", part.mountpoint
+                "Mountpoint %s was excluded because it is not a directory",
+                part.mountpoint,
             )
-            continue
-        except OSError as err:
-            _LOGGER.debug(
-                "Mountpoint %s was excluded because of: %s", part.mountpoint, err
-            )
-            continue
-        if usage.total > 0 and part.device != "":
-            disks.add(part.mountpoint)
-    _LOGGER.debug("Adding disks: %s", ", ".join(disks))
-    return disks
-
-
-def get_all_network_interfaces(
-    hass: HomeAssistant, psutil_wrapper: ha_psutil.PsutilWrapper
-) -> set[str]:
-    """Return all network interfaces on system."""
-    interfaces: set[str] = set()
-    for interface in psutil_wrapper.psutil.net_if_addrs():
-        if interface.startswith("veth"):
-            # Don't load docker virtual network interfaces
-            continue
-        interfaces.add(interface)
-    _LOGGER.debug("Adding interfaces: %s", ", ".join(interfaces))
-    return interfaces
+            return False
+        usage = psutil.disk_usage(part.mountpoint)
+    except PermissionError:
+        _LOGGER.debug("No permission for running user to access %s", part.mountpoint)
+        return False
+    except OSError as err:
+        _LOGGER.debug("Mountpoint %s was excluded because of: %s", part.mountpoint, err)
+        return False
+    return usage.total > 0 and part.device != ""
 
 
 def get_all_running_processes(hass: HomeAssistant) -> set[str]:
