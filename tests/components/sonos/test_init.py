@@ -28,6 +28,7 @@ from homeassistant.components.sonos.const import (
 from homeassistant.components.sonos.exception import SonosUpdateError
 from homeassistant.components.sonos.speaker import RESUB_COOLDOWN_SECONDS
 from homeassistant.components.ssdp import SsdpChange
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import (
@@ -533,6 +534,51 @@ async def test_discovery_unknown_uid_on_known_speaker_ip(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert soco.zoneGroupTopology.subscribe.await_count == expected_subscribes
+
+
+@pytest.mark.parametrize(
+    ("speaker_changes", "boot_seqnum", "expected_subscribes", "expected_unavailable"),
+    [
+        pytest.param([], 68, 1, False, id="rebooted_while_available"),
+        pytest.param([SsdpChange.BYEBYE], 68, 1, False, id="rebooted_during_cooldown"),
+        pytest.param([SsdpChange.BYEBYE], 67, 0, True, id="cooldown_without_reboot"),
+    ],
+)
+async def test_rebooted_speaker_reconnects(
+    hass: HomeAssistant,
+    async_setup_sonos: Callable[[], Coroutine[Any, Any, None]],
+    soco: MockSoCo,
+    discover: MagicMock,
+    speaker_changes: list[SsdpChange],
+    boot_seqnum: int,
+    expected_subscribes: int,
+    expected_unavailable: bool,
+) -> None:
+    """Test a new boot number reconnects a speaker despite the resubscribe cooldown."""
+    soco.boot_seqnum = 67
+    await async_setup_sonos()
+
+    ssdp_callback = discover.call_args.args[1]
+    discovery_info = SsdpServiceInfo(
+        ssdp_location=f"http://{soco.ip_address}:1400/",
+        ssdp_st=UPNP_ST,
+        ssdp_usn=f"uuid:{soco.uid}::{UPNP_ST}",
+        upnp={ATTR_UPNP_UDN: f"uuid:{soco.uid}"},
+        ssdp_headers={"X-RINCON-BOOTSEQ": str(boot_seqnum)},
+    )
+    for change in speaker_changes:
+        ssdp_callback(discovery_info, change)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    for service in _speaker_services(soco):
+        service.subscribe.reset_mock()
+
+    ssdp_callback(discovery_info, SsdpChange.ALIVE)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get("media_player.zone_a")
+    assert (state.state == STATE_UNAVAILABLE) is expected_unavailable
+    for service in _speaker_services(soco):
+        assert service.subscribe.await_count == expected_subscribes
 
 
 async def test_async_poll_manual_hosts_warnings(

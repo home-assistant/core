@@ -852,6 +852,8 @@ class SonosSpeaker:
         """Handle a detected speaker reboot."""
         _LOGGER.debug("%s rebooted, reconnecting", self.zone_name)
         await self.async_offline()
+        # A reboot means the speaker is back, so don't let the cooldown block it
+        self._resub_cooldown_expires_at = None
         self.speaker_activity("reboot")
 
     #
