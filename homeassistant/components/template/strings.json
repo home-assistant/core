@@ -223,11 +223,13 @@
           "position_options": {
             "data": {
               "position": "Position",
-              "set_cover_position": "Actions on set position"
+              "set_cover_position": "Actions on set position",
+              "supported_speeds": "Supported speeds"
             },
             "data_description": {
               "position": "Defines a template to get the position of the cover. Valid values are numbers between `0` (`closed`) and `100` (`open`).",
-              "set_cover_position": "Defines actions to run when the cover is given a `set_cover_position` command. Receives variable `position`."
+              "set_cover_position": "Defines actions to run when the cover is given a `set_cover_position` command. Receives variable `position`.",
+              "supported_speeds": "List of speeds supported by the cover. If set, the actions on open, close and set position receive the requested speed in the variable `speed`, which is `none` if no speed or a speed not in this list was requested."
             },
             "name": "Position"
           }
@@ -1218,11 +1220,13 @@
           "position_options": {
             "data": {
               "position": "[%key:component::template::config::step::cover::sections::position_options::data::position%]",
-              "set_cover_position": "[%key:component::template::config::step::cover::sections::position_options::data::set_cover_position%]"
+              "set_cover_position": "[%key:component::template::config::step::cover::sections::position_options::data::set_cover_position%]",
+              "supported_speeds": "[%key:component::template::config::step::cover::sections::position_options::data::supported_speeds%]"
             },
             "data_description": {
               "position": "[%key:component::template::config::step::cover::sections::position_options::data_description::position%]",
-              "set_cover_position": "[%key:component::template::config::step::cover::sections::position_options::data_description::set_cover_position%]"
+              "set_cover_position": "[%key:component::template::config::step::cover::sections::position_options::data_description::set_cover_position%]",
+              "supported_speeds": "[%key:component::template::config::step::cover::sections::position_options::data_description::supported_speeds%]"
             },
             "name": "[%key:component::template::config::step::cover::sections::position_options::name%]"
           }
