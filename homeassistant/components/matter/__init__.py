@@ -44,7 +44,13 @@ from homeassistant.helpers.typing import ConfigType
 from .adapter import MatterAdapter
 from .addon import get_addon_manager
 from .api import async_register_api
-from .const import CONF_INTEGRATION_CREATED_ADDON, CONF_USE_ADDON, DOMAIN, LOGGER
+from .const import (
+    CONF_INTEGRATION_CREATED_ADDON,
+    CONF_USE_ADDON,
+    DOMAIN,
+    ID_TYPE_SERIAL,
+    LOGGER,
+)
 from .discovery import SUPPORTED_PLATFORMS
 from .helpers import (
     MatterConfigEntry,
@@ -96,6 +102,9 @@ async def async_migrate_entry(hass: HomeAssistant, entry: MatterConfigEntry) -> 
     if entry.version == 1 and entry.minor_version < 2:
         _async_migrate_eve_temperature_offset(hass, entry)
         hass.config_entries.async_update_entry(entry, minor_version=2)
+    if entry.version == 1 and entry.minor_version < 3:
+        _async_migrate_serial_number_identifiers(hass, entry)
+        hass.config_entries.async_update_entry(entry, minor_version=3)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: MatterConfigEntry) -> None:
@@ -286,6 +295,25 @@ def _async_migrate_eve_temperature_offset(
         entity_registry.async_update_entity(
             reg_entry.entity_id, new_unique_id=new_unique_id
         )
+
+
+@callback
+def _async_migrate_serial_number_identifiers(
+    hass: HomeAssistant, entry: MatterConfigEntry
+) -> None:
+    """Remove the serial number identifiers, which merged nodes sharing a serial."""
+    device_registry = dr.async_get(hass)
+    prefix = f"{ID_TYPE_SERIAL}_"
+    for device in dr.async_entries_for_config_entry(device_registry, entry.entry_id):
+        serial_identifiers = {
+            (domain, value)
+            for domain, value in device.identifiers
+            if domain == DOMAIN and value.startswith(prefix)
+        }
+        if serial_identifiers:
+            device_registry.async_update_device(
+                device.id, new_identifiers=device.identifiers - serial_identifiers
+            )
 
 
 def _derive_ble_proxy_url(matter_ws_url: str) -> str | None:

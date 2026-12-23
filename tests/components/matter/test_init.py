@@ -175,7 +175,7 @@ async def test_migrate_eve_temperature_offset_unique_id(
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.LOADED
-    assert entry.minor_version == 2
+    assert entry.minor_version == 3
     migrated_entity = entity_registry.async_get(stale_entity.entity_id)
     assert migrated_entity
     assert migrated_entity.unique_id == NEW_TEMPERATURE_OFFSET_UNIQUE_ID
@@ -223,7 +223,7 @@ async def test_migrate_eve_temperature_offset_unique_id_conflict(
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.LOADED
-    assert entry.minor_version == 2
+    assert entry.minor_version == 3
     assert entity_registry.async_get(stale_generic_entity.entity_id) is None
     migrated_entity = entity_registry.async_get(eve_entity.entity_id)
     assert migrated_entity
@@ -1534,3 +1534,36 @@ async def test_ble_proxy_skipped_when_url_underivable(
     proxy.connect.assert_not_awaited()
     assert entry.runtime_data.ble_proxy is None
     assert "BLE proxy will not be used" in caplog.text
+
+
+async def test_migrate_serial_number_identifiers(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test the serial number identifiers are removed from the device entries."""
+    matter_client.get_nodes.return_value = [
+        create_node_from_fixture("mock_onoff_light")
+    ]
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={"url": "ws://localhost:5580/ws"}, minor_version=2
+    )
+    entry.add_to_hass(hass)
+
+    node_identifier = (
+        DOMAIN,
+        "deviceid_00000000000004D2-000000000000001E-MatterNodeDevice",
+    )
+    device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={node_identifier, (DOMAIN, "serial_12345678")},
+    )
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.minor_version == 3
+    device_entry = device_registry.async_get(device.id)
+    assert device_entry is not None
+    assert device_entry.identifiers == {node_identifier}

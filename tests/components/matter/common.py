@@ -294,9 +294,11 @@ def create_node_from_fixture(
 ) -> MatterNode:
     """Create a node from a fixture."""
     node_data = load_and_parse_node_fixture(node_fixture)
-    # Override serial number to ensure uniqueness across fixtures
+    # Override serial number and UniqueID to ensure uniqueness across fixtures
     if override_serial and "0/40/15" in node_data["attributes"]:
         node_data["attributes"]["0/40/15"] = f"serial_{node_data['node_id']}"
+    if override_serial and node_data["attributes"].get("0/40/18"):
+        node_data["attributes"]["0/40/18"] = f"uniqueid_{node_data['node_id']}"
     if override_attributes:
         node_data["attributes"].update(override_attributes)
     return MatterNode(

@@ -13,7 +13,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import Undefined
 
-from .const import DOMAIN, ID_TYPE_DEVICE_ID, ID_TYPE_SERIAL, LOGGER
+from .const import DOMAIN, ID_TYPE_DEVICE_ID, ID_TYPE_UNIQUE_ID, LOGGER
 from .discovery import async_discover_entities
 from .helpers import (
     MatterConfigEntry,
@@ -28,6 +28,7 @@ from .helpers import (
     get_entity_unique_id,
     get_legacy_device_id,
     get_node_device_identifier,
+    get_operational_instance_id,
     get_power_topology_endpoint_id,
 )
 from .util import get_clean_name
@@ -150,6 +151,16 @@ def _child_device_endpoint_id(child_device: dr.ChildDeviceEntry) -> int | None:
         return None
     endpoint_part = device_id.rsplit("-", 1)[-1]
     return int(endpoint_part) if endpoint_part.isdigit() else None
+
+
+def _get_operational_instance_ids(device: dr.DeviceEntry) -> set[str]:
+    """Return the operational instance IDs of the nodes in a device's identifiers."""
+    prefix = f"{ID_TYPE_DEVICE_ID}_"
+    return {
+        "-".join(value.removeprefix(prefix).split("-")[:2])
+        for domain, value in device.identifiers
+        if domain == DOMAIN and value.startswith(prefix)
+    }
 
 
 def get_suggested_area(endpoint: MatterEndpoint) -> str | None:
@@ -620,22 +631,79 @@ class MatterAdapter:
         )
         node_device_identifier = (DOMAIN, f"{ID_TYPE_DEVICE_ID}_{node_device_id}")
         identifiers = {node_device_identifier}
+        # the serial number is not unique across devices, so it is no identifier
         serial_number: str | None = None
-        # if available, we also add the serial number as identifier
         if (
             (basic_info_serial_number := basic_info.serialNumber)
             and "test" not in basic_info_serial_number.lower()
-            # some bridges report their own serial number for the devices they bridge,
-            # which would make the identifier resolve to the bridge's device
+            # some bridges report their own serial number for the devices they bridge
             and not (
                 isinstance(basic_info, clusters.BridgedDeviceBasicInformation)
                 and node_info is not None
                 and basic_info_serial_number == node_info.serialNumber
             )
         ):
-            # prefix identifier with 'serial_' to be able to filter it
-            identifiers.add((DOMAIN, f"{ID_TYPE_SERIAL}_{basic_info_serial_number}"))
             serial_number = basic_info_serial_number
+
+        # nodes with the same UniqueID are the same device, reached through
+        # different nodes, so they share a device entry; it is only reliable from
+        # cluster revision 4 (Matter 1.4) on, which makes it mandatory
+        unique_id_identifier: tuple[str, str] | None = None
+        if (
+            basic_info.clusterRevision >= 4
+            and (unique_id := basic_info.uniqueID)
+            # some bridges report their own UniqueID for the devices they bridge
+            and not (
+                isinstance(basic_info, clusters.BridgedDeviceBasicInformation)
+                and node_info is not None
+                and unique_id == node_info.uniqueID
+            )
+            and (
+                vendor_id := basic_info.vendorID
+                or (node_info.vendorID if node_info is not None else None)
+            )
+        ):
+            unique_id_identifier = (
+                DOMAIN,
+                f"{ID_TYPE_UNIQUE_ID}_{vendor_id}_{unique_id}",
+            )
+            identifiers.add(unique_id_identifier)
+
+        # nodes that shared a serial number were merged into one device entry,
+        # which the node with the lowest ID keeps
+        operational_instance_id = get_operational_instance_id(
+            server_info, endpoint.node
+        )
+        node_device = device_registry.async_get_device_by_identifier(
+            node_device_identifier, self.config_entry.entry_id
+        )
+        if (
+            node_device is not None
+            and unique_id_identifier not in node_device.identifiers
+            and any(
+                other_id < operational_instance_id
+                for other_id in _get_operational_instance_ids(node_device)
+            )
+        ):
+            device_registry.async_update_device(
+                node_device.id,
+                new_identifiers=node_device.identifiers - identifiers,
+            )
+            node_device = None
+
+        # merging two existing device entries would make the registry raise, so
+        # the node keeps its own device entry
+        if (
+            unique_id_identifier is not None
+            and node_device is not None
+            and (
+                unique_id_device := device_registry.async_get_device_by_identifier(
+                    unique_id_identifier, self.config_entry.entry_id
+                )
+            )
+            and unique_id_device.id != node_device.id
+        ):
+            identifiers.discard(unique_id_identifier)
 
         # the bridge's device entry keeps every identifier that was ever merged onto
         # it, so a bridged device can still resolve to it through one left behind
