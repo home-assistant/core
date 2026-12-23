@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from aiohttp.client_exceptions import ClientConnectionError
 import aiosomecomfort
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import (
@@ -119,6 +119,8 @@ async def async_setup_entry(
         ) from ex
 
     _async_clear_null_cookie_state(hass, config_entry)
+    for flow in config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}):
+        hass.config_entries.flow.async_abort(flow["flow_id"])
 
     devices = {}
     for location in client.locations_by_id.values():

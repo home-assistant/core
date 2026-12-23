@@ -158,7 +158,7 @@ async def test_null_cookie_error_retries_and_recovers(
     # Still below the 10-minute threshold: keep retrying with no repair issue.
     freezer.tick(NULL_COOKIE_REPAIR_DELAY - timedelta(minutes=1))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
@@ -167,7 +167,7 @@ async def test_null_cookie_error_retries_and_recovers(
     client.login.side_effect = None
     freezer.tick(timedelta(minutes=2))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert config_entry.state is ConfigEntryState.LOADED
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
@@ -191,7 +191,7 @@ async def test_null_cookie_error_creates_and_clears_repair_issue(
 
     freezer.tick(NULL_COOKIE_REPAIR_DELAY)
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
     issue = issue_registry.async_get_issue(DOMAIN, issue_id)
@@ -207,7 +207,7 @@ async def test_null_cookie_error_creates_and_clears_repair_issue(
     client.login.side_effect = None
     freezer.tick(timedelta(minutes=1))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert config_entry.state is ConfigEntryState.LOADED
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
@@ -236,13 +236,13 @@ async def test_null_cookie_issue_cleared_on_auth_error(
 
     freezer.tick(NULL_COOKIE_REPAIR_DELAY)
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
 
     client.login.side_effect = aiosomecomfort.AuthError
     freezer.tick(timedelta(minutes=1))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert config_entry.state is ConfigEntryState.SETUP_ERROR
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
@@ -266,7 +266,7 @@ async def test_null_cookie_state_cleaned_on_entry_remove(
 
     freezer.tick(NULL_COOKIE_REPAIR_DELAY)
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
     assert config_entry.entry_id in hass.data[DATA_NULL_COOKIE_SINCE]
 

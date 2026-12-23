@@ -1,5 +1,6 @@
 """Test the Honeywell repairs."""
 
+from datetime import timedelta
 from unittest.mock import MagicMock
 
 import aiosomecomfort
@@ -43,7 +44,7 @@ async def _trigger_null_cookie_issue(
     await init_integration(hass, config_entry)
     freezer.tick(NULL_COOKIE_REPAIR_DELAY)
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     return f"{ISSUE_NULL_COOKIE}_{config_entry.entry_id}"
 
 
@@ -110,3 +111,36 @@ async def test_null_cookie_repair_reuses_existing_reauth(
     assert result["next_flow"] == [FlowType.CONFIG_FLOW, reauth_result["flow_id"]]
     assert len(hass.config_entries.flow.async_progress_by_handler(DOMAIN)) == 1
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+
+async def test_null_cookie_recovery_aborts_pending_reauth(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test background setup recovery aborts a pending reauth flow started via repair."""
+    issue_id = await _trigger_null_cookie_issue(hass, client, config_entry, freezer)
+
+    http_client = await hass_client()
+    result = await start_repair_fix_flow(http_client, DOMAIN, issue_id)
+    result = await process_repair_fix_flow(http_client, result["flow_id"], json={})
+    assert result["type"] == FlowResultType.ABORT
+    assert result["reason"] == "reauth_started"
+
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+    # Service recovers on a background retry before credentials are submitted.
+    client.login.side_effect = None
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
