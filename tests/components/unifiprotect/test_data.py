@@ -5,7 +5,14 @@ from unittest.mock import AsyncMock, Mock
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
-from uiprotect.data import Light, ProtectAdoptableDeviceModel, Sensor, WSAction
+from uiprotect.data import (
+    Camera,
+    Chime,
+    Light,
+    ProtectAdoptableDeviceModel,
+    Sensor,
+    WSAction,
+)
 
 from homeassistant.components.unifiprotect import SCAN_INTERVAL
 from homeassistant.core import HomeAssistant
@@ -50,21 +57,23 @@ def _unique_ids(
     }
 
 
-async def test_device_adopted_during_outage(
+async def test_devices_adopted_during_outage(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     ufp: MockUFPFixture,
-    device: ProtectAdoptableDeviceModel,
+    light: Light,
+    doorbell: Camera,
+    chime: Chime,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """The refresh adds a device that no websocket message announced."""
+    """The refresh adds the devices that no websocket message announced."""
     await init_entry(hass, ufp, [])
-    ufp.api.update = AsyncMock(
-        side_effect=lambda: add_device(ufp.api.bootstrap, device, False)
-    )
+    for device in (light, doorbell, chime):
+        add_device(ufp.api.bootstrap, device, False)
 
     await _refresh(hass, freezer)
-    assert _unique_ids(entity_registry, device)
+    for device in (light, doorbell, chime):
+        assert _unique_ids(entity_registry, device)
 
 
 async def test_device_announced_again(
@@ -116,7 +125,7 @@ async def test_public_device_waits_for_adoption(
     light: Light,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """The public API announces a device before it is adopted."""
+    """A device that is announced before its adoption is added afterwards."""
     await init_entry(hass, ufp, [])
     light._api = ufp.api
     light.is_adopted = False
@@ -129,6 +138,30 @@ async def test_public_device_waits_for_adoption(
     )
     await _refresh(hass, freezer)
     assert not _unique_ids(entity_registry, light)
+
+    light.is_adopted = True
+    await _refresh(hass, freezer)
+    assert _unique_ids(entity_registry, light)
+
+
+async def test_adoptable_device_announced_again(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    ufp: MockUFPFixture,
+    light: Light,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The button to adopt a device is added once."""
+    await init_entry(hass, ufp, [])
+    light._api = ufp.api
+    light.is_adopted = False
+    light.can_adopt = True
+    for _ in range(2):
+        ufp.ws_msg(Mock(changed_data={}, old_obj=None, new_obj=light))
+        await hass.async_block_till_done()
+
+    assert _unique_ids(entity_registry, light) == {f"{light.mac}_adopt"}
+    assert "does not generate unique IDs" not in caplog.text
 
 
 async def test_device_removed_during_refresh(

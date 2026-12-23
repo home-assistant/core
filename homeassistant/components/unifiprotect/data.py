@@ -154,6 +154,8 @@ class ProtectData:
         ] = defaultdict(set)
         self._pending_camera_ids: set[str] = set()
         self._known_public_macs: set[str] = set()
+        # Adopted devices of the private API, as of setup or the last refresh.
+        self._refreshed_ids: set[str] = set()
         self._public_baseline_taken = False
         self._unsubs: list[CALLBACK_TYPE] = []
         self._auth_failures = 0
@@ -320,6 +322,7 @@ class ProtectData:
             # No private session: the private websocket and the private poll
             # (which calls the private ``update()``) do not apply.
             return
+        self._refreshed_ids = self._async_adopted_ids()
         self._unsubs += [
             api.subscribe_websocket_state(self._async_websocket_state_changed),
             api.subscribe_websocket(self._async_process_ws_message),
@@ -385,11 +388,12 @@ class ProtectData:
 
     @callback
     def _async_dispatch_new_public_device(self, device: PublicDeviceModel) -> None:
-        """Offer a public device to the platforms, once per mac.
+        """Offer a public device to the platforms.
 
-        Cameras are offered too: the channels signal only serves the camera
-        platform. Dedup happens here so platforms can add without their own
-        duplicate checks.
+        A device with a private counterpart is offered as that one. The others
+        are offered once per mac, so platforms can add them without their own
+        duplicate checks. Cameras are offered too: the channels signal only
+        serves the camera platform.
         """
         if not self._async_uses_public_add(device):
             # Entities that depend on the public device could not be added before.
@@ -664,7 +668,6 @@ class ProtectData:
             # The refresh replaces cached objects without device frames.
             self._async_offer_chimes()
             return
-        known_ids = {device.id for device in self.get_by_types(DEVICES_THAT_ADOPT)}
         try:
             await self.api.update()
         except NotAuthorized as ex:
@@ -683,10 +686,18 @@ class ProtectData:
             self._async_update_change(False, exception=ex)
         else:
             self._async_update_change(True, force_update=True)
-            # No websocket message announces the devices that a refresh finds.
+            # No websocket message announces a device that was adopted while the
+            # websocket was down.
+            previous_ids = self._refreshed_ids
+            self._refreshed_ids = self._async_adopted_ids()
             for device in self.get_by_types(DEVICES_THAT_ADOPT):
-                if device.id not in known_ids:
+                if device.id not in previous_ids:
                     self._async_add_device(device)
+
+    @callback
+    def _async_adopted_ids(self) -> set[str]:
+        """Return the ids of the adopted devices of the private API."""
+        return {device.id for device in self.get_by_types(DEVICES_THAT_ADOPT)}
 
     @callback
     def async_add_pending_camera_id(self, camera_id: str) -> None:

@@ -148,7 +148,7 @@ async def async_setup_entry(
         if not device.can_adopt or not device.can_create(data.api.bootstrap.auth_user):
             _LOGGER.debug("Device is not adoptable: %s", device.id)
             return
-        async_add_entities(adopt_entities(ufp_device=device))
+        add_missing(adopt_entities(ufp_device=device))
 
     data.async_subscribe_adopt(_add_new_device)
     entry.async_on_unload(
