@@ -1200,6 +1200,46 @@ async def test_parent_invalid(
             "parent_is_subtask",
             {"parent": "Parent"},
         ),
+        (
+            [
+                TodoItem(
+                    summary="Item #1",
+                    uid="1",
+                    status=TodoItemStatus.NEEDS_ACTION,
+                    parent_uid="1",
+                ),
+                TodoItem(
+                    summary="Item #2",
+                    uid="2",
+                    status=TodoItemStatus.NEEDS_ACTION,
+                    parent_uid="1",
+                ),
+                TodoItem(
+                    summary="Item #3", uid="3", status=TodoItemStatus.NEEDS_ACTION
+                ),
+            ],
+            TodoService.UPDATE_ITEM,
+            {TodoServiceArgument.ITEM: "1", TodoServiceArgument.PARENT: "3"},
+            "item_has_subtasks",
+            {"item": "Item #1"},
+        ),
+        (
+            [
+                TodoItem(
+                    summary="Item #1",
+                    uid="1",
+                    status=TodoItemStatus.NEEDS_ACTION,
+                    parent_uid="1",
+                ),
+                TodoItem(
+                    summary="Item #2", uid="2", status=TodoItemStatus.NEEDS_ACTION
+                ),
+            ],
+            TodoService.UPDATE_ITEM,
+            {TodoServiceArgument.ITEM: "2", TodoServiceArgument.PARENT: "1"},
+            "parent_is_subtask",
+            {"parent": "1"},
+        ),
     ],
     ids=[
         "items_not_loaded",
@@ -1209,6 +1249,8 @@ async def test_parent_invalid(
         "item_has_only_completed_subtasks",
         "item_without_summary_has_subtasks",
         "first_item_with_the_name_is_subtask",
+        "item_is_its_own_parent_and_has_subtasks",
+        "parent_is_its_own_parent",
     ],
 )
 async def test_parent_invalid_for_list(
@@ -1328,12 +1370,22 @@ async def test_parent_is_self_in_new_item_objects(
                 parent_uid="",
             ),
         ],
+        [
+            TodoItem(
+                summary="Item",
+                uid="1",
+                status=TodoItemStatus.NEEDS_ACTION,
+                parent_uid="1",
+            ),
+            TodoItem(summary="Parent", uid="2", status=TodoItemStatus.NEEDS_ACTION),
+        ],
     ],
     ids=[
         "completed_parent",
         "item_without_uid",
         "parent_with_empty_parent_uid",
         "empty_uid_and_parent_uid",
+        "item_is_its_own_parent",
     ],
 )
 async def test_update_todo_item_service_accepted_parent(
@@ -1344,13 +1396,18 @@ async def test_update_todo_item_service_accepted_parent(
     """Test items that can be a parent or get one."""
     await create_mock_platform(hass, [subtask_entity])
 
-    await hass.services.async_call(
-        DOMAIN,
-        TodoService.UPDATE_ITEM,
-        {TodoServiceArgument.ITEM: "Item", TodoServiceArgument.PARENT: "Parent"},
-        target={TargetKey.ENTITY_ID: "todo.entity1"},
-        blocking=True,
-    )
+    with patch.object(
+        MockTodoListEntity,
+        "todo_items",
+        PropertyMock(side_effect=lambda: copy.deepcopy(subtask_items)),
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            TodoService.UPDATE_ITEM,
+            {TodoServiceArgument.ITEM: "Item", TodoServiceArgument.PARENT: "Parent"},
+            target={TargetKey.ENTITY_ID: "todo.entity1"},
+            blocking=True,
+        )
 
     args = subtask_entity.async_update_todo_item.call_args
     assert args

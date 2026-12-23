@@ -145,7 +145,13 @@ def _resolve_parent_uid(
             translation_key="parent_is_subtask",
             translation_placeholders={"parent": parent},
         )
-    if item and item.uid and any(other.parent_uid == item.uid for other in items):
+    if (
+        item
+        and item.uid
+        and any(
+            other.parent_uid == item.uid and other.uid != item.uid for other in items
+        )
+    ):
         raise ServiceValidationError(
             translation_domain=DOMAIN,
             translation_key="item_has_subtasks",
