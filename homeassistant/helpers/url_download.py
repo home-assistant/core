@@ -445,14 +445,14 @@ async def _async_request(
             # The error can hold the credentials
             raise DownloadRequestInvalidError(url) from None
     # Request middlewares replace the session's, which hold the SSRF redirect check
-    middlewares = (
-        (
-            *session._middlewares,  # noqa: SLF001
-            aiohttp.DigestAuthMiddleware(auth.username, auth.password),
-        )
-        if auth is not None and auth.method == "digest" and auth.username is not None
-        else None
-    )
+    middlewares = None
+    if auth is not None and auth.method == "digest" and auth.username is not None:
+        try:
+            digest_auth = aiohttp.DigestAuthMiddleware(auth.username, auth.password)
+        except ValueError:
+            # The error can hold the credentials
+            raise DownloadRequestInvalidError(url) from None
+        middlewares = (*session._middlewares, digest_auth)  # noqa: SLF001
 
     for _ in range(options.max_redirects + 1):
         if _has_dot_segment(url) or not hass.config.is_allowed_external_url(
@@ -651,9 +651,11 @@ def _create_staging_file(directory: Path | None) -> _StagingFile:
     Without a directory, it is created in the temporary directory.
     """
     try:
-        return _create_staging_file_in(Path(directory or tempfile.gettempdir()))
+        if directory is None:
+            directory = Path(tempfile.gettempdir())
+        return _create_staging_file_in(directory)
     except OSError as err:
-        raise os_write_error(err, str(directory or tempfile.gettempdir())) from err
+        raise os_write_error(err, str(directory or "temporary directory")) from err
 
 
 def _create_staging_file_in(directory: Path) -> _StagingFile:

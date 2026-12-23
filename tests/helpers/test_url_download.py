@@ -616,6 +616,13 @@ async def test_digest_auth_keeps_session_middlewares(
             DownloadOptions(headers={"host": "other.example.com"}),
             id="host_header",
         ),
+        pytest.param(
+            "http://{host}/digest",
+            DownloadOptions(
+                auth=DownloadAuth(method="digest", username="a:b", password=PASSWORD)
+            ),
+            id="colon_in_digest_username",
+        ),
     ],
 )
 async def test_request_invalid(
@@ -1337,6 +1344,24 @@ async def test_temp_file_remove_error_keeps_body_error(
             raise ValueError("body error")
 
     assert "Could not remove the temporary download file" in caplog.text
+
+
+async def test_no_temp_dir(hass: HomeAssistant, server: TestServer) -> None:
+    """Test that a missing temporary directory gives a translated error."""
+    with (
+        patch.object(
+            url_download.tempfile,
+            "gettempdir",
+            side_effect=FileNotFoundError(
+                errno.ENOENT, "No usable temporary directory"
+            ),
+        ),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        async with async_download_url_to_file(hass, _url(server, "/file")):
+            pass
+
+    assert exc_info.value.translation_key is not None
 
 
 async def test_temp_file_private(hass: HomeAssistant, server: TestServer) -> None:
