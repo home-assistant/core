@@ -3,7 +3,7 @@
   "name": "Google Gemini",
   "after_dependencies": ["assist_pipeline", "intent"],
   "categories": ["ai_voice.ai_models", "ai_voice.speech"],
-  "codeowners": ["@tronikos", "@ivanlh"],
+  "codeowners": ["@tronikos", "@IvanLH"],
   "config_flow": true,
   "connectivity": ["cloud"],
   "dependencies": ["conversation"],
