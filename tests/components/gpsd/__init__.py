@@ -14,6 +14,7 @@ class FakeGPSDClient(aiogps):
         """Initialize the fake client."""
         super().__init__(*args, **kwargs)
         self.queue: asyncio.Queue[str] = asyncio.Queue()
+        self.exited = False
 
     async def __aenter__(self) -> Self:
         """Enter the async context manager."""
@@ -21,6 +22,7 @@ class FakeGPSDClient(aiogps):
 
     async def __aexit__(self, *_args: object) -> None:
         """Exit the async context manager."""
+        self.exited = True
 
     def __aiter__(self) -> Self:
         """Return the async iterator."""

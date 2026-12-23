@@ -55,3 +55,4 @@ async def setup_entry(
     yield mock_config_entry
     assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
+    assert mock_gpsd_client.exited
