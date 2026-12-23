@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 
 from aioecosmart import EcosmartConnectionError
 from freezegun.api import FrozenDateTimeFactory
+import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
@@ -22,6 +23,7 @@ from . import setup_integration
 from .conftest import TEST_ICP, load_spot
 
 SPOT_UNIQUE_ID = f"{TEST_ICP}-spot_price"
+SELL_UNIQUE_ID = f"{TEST_ICP}-sell_price"
 
 
 def _entity_id(entity_registry: er.EntityRegistry, unique_id: str) -> str:
@@ -38,7 +40,7 @@ async def test_all_entities(
     snapshot: SnapshotAssertion,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test the spot price sensor against a snapshot."""
+    """Test the price sensors against a snapshot."""
     await setup_integration(hass, mock_config_entry)
 
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
@@ -64,27 +66,43 @@ async def test_device_is_one_service_per_icp(
     assert device.configuration_url == "https://my.ecosmart.co.nz"
 
 
-async def test_stale_spot_price_is_unavailable(
+@pytest.mark.parametrize(
+    "unique_id",
+    [
+        pytest.param(SPOT_UNIQUE_ID, id="spot"),
+        pytest.param(SELL_UNIQUE_ID, id="sell"),
+    ],
+)
+async def test_stale_price_is_unavailable(
     hass: HomeAssistant,
     mock_ecosmart_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
+    unique_id: str,
 ) -> None:
     """Test an old price is withheld rather than published as current."""
     mock_ecosmart_client.spot.return_value = load_spot("spot_stale.json")
 
     await setup_integration(hass, mock_config_entry)
 
-    state = hass.states.get(_entity_id(entity_registry, SPOT_UNIQUE_ID))
+    state = hass.states.get(_entity_id(entity_registry, unique_id))
     assert state is not None
     assert state.state == STATE_UNAVAILABLE
 
 
-async def test_null_spot_price_is_unavailable(
+@pytest.mark.parametrize(
+    "unique_id",
+    [
+        pytest.param(SPOT_UNIQUE_ID, id="spot"),
+        pytest.param(SELL_UNIQUE_ID, id="sell"),
+    ],
+)
+async def test_null_price_is_unavailable(
     hass: HomeAssistant,
     mock_ecosmart_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
+    unique_id: str,
 ) -> None:
     """Test a fresh observation with no price is unavailable, not zero."""
     mock_ecosmart_client.spot.return_value = replace(
@@ -93,27 +111,36 @@ async def test_null_spot_price_is_unavailable(
 
     await setup_integration(hass, mock_config_entry)
 
-    state = hass.states.get(_entity_id(entity_registry, SPOT_UNIQUE_ID))
+    state = hass.states.get(_entity_id(entity_registry, unique_id))
     assert state is not None
     assert state.state == STATE_UNAVAILABLE
 
 
-async def test_negative_spot_price_passes_through(
+@pytest.mark.parametrize(
+    ("unique_id", "expected"),
+    [
+        pytest.param(SPOT_UNIQUE_ID, "-7.636", id="spot"),
+        pytest.param(SELL_UNIQUE_ID, "-0.0664", id="sell"),
+    ],
+)
+async def test_negative_price_passes_through(
     hass: HomeAssistant,
     mock_ecosmart_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
+    unique_id: str,
+    expected: str,
 ) -> None:
     """Test a negative wholesale price is published as-is, not clamped."""
     mock_ecosmart_client.spot.return_value = replace(
-        load_spot(), price_cents_per_kwh_incl_gst=-7.636
+        load_spot(), price_dollars_per_mwh=-66.4, price_cents_per_kwh_incl_gst=-7.636
     )
 
     await setup_integration(hass, mock_config_entry)
 
-    state = hass.states.get(_entity_id(entity_registry, SPOT_UNIQUE_ID))
+    state = hass.states.get(_entity_id(entity_registry, unique_id))
     assert state is not None
-    assert state.state == "-7.636"
+    assert state.state == expected
 
 
 async def test_coordinator_failure_makes_sensor_unavailable(

@@ -43,6 +43,9 @@
   },
   "entity": {
     "sensor": {
+      "sell_price": {
+        "name": "Sell price"
+      },
       "spot_price": {
         "name": "Spot price"
       }

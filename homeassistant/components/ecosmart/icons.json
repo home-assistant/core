@@ -1,6 +1,9 @@
 {
   "entity": {
     "sensor": {
+      "sell_price": {
+        "default": "mdi:transmission-tower-export"
+      },
       "spot_price": {
         "default": "mdi:transmission-tower"
       }

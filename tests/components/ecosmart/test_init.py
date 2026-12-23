@@ -58,8 +58,8 @@ async def test_pocs_are_deduplicated(
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
     mock_ecosmart_client.spot.assert_awaited_once_with(TEST_POC)
-    # Two ICPs, one grid exit point, two entities.
-    assert len(hass.states.async_entity_ids("sensor")) == 2
+    # Two ICPs, one grid exit point, two sensors each.
+    assert len(hass.states.async_entity_ids("sensor")) == 4
 
 
 async def test_two_pocs_are_both_fetched(
