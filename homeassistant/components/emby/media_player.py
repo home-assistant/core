@@ -243,6 +243,13 @@ class EmbyDevice(MediaPlayerEntity):
             self.media_status_last_position = None
             self.media_status_received = None
 
+        if self.device_entry:
+            dr.async_get(self.hass).async_update_device(
+                self.device_entry.id,
+                name=self.device.name or DEVICE_DEFAULT_NAME,
+                sw_version=self.device.app_version,
+            )
+
         self.async_write_ha_state()
 
     @property
