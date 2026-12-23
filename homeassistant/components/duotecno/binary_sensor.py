@@ -33,9 +33,9 @@ class DuotecnoBinarySensor(DuotecnoEntity, BinarySensorEntity):
 
     _unit: ControlUnit | VirtualUnit
 
-    def __init__(self, unit: BaseUnit) -> None:
+    def __init__(self, unit: BaseUnit, prefix: str) -> None:
         """Initialize the binary sensor."""
-        super().__init__(unit)
+        super().__init__(unit, prefix)
         self._attr_device_class = try_parse_enum(
             BinarySensorDeviceClass, unit.device_class
         )

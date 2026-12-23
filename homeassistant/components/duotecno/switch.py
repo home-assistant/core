@@ -30,9 +30,9 @@ class DuotecnoSwitch(DuotecnoEntity, SwitchEntity):
 
     _unit: SwitchUnit
 
-    def __init__(self, unit: BaseUnit) -> None:
+    def __init__(self, unit: BaseUnit, prefix: str) -> None:
         """Initialize the switch."""
-        super().__init__(unit)
+        super().__init__(unit, prefix)
         self._attr_device_class = try_parse_enum(SwitchDeviceClass, unit.device_class)
 
     @property
