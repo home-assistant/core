@@ -406,6 +406,20 @@ async def test_zeroconf_flow(
         pytest.param(
             "code=abcd",
             200,
+            {"expires_in": 3600, "access_token": " ", "refresh_token": "refresh"},
+            "oauth_error",
+            id="blank-access-token",
+        ),
+        pytest.param(
+            "code=abcd",
+            200,
+            {"expires_in": 3600, "access_token": 123, "refresh_token": "refresh"},
+            "oauth_error",
+            id="non-string-access-token",
+        ),
+        pytest.param(
+            "code=abcd",
+            200,
             {"expires_in": 3600, "access_token": "access"},
             "oauth_error",
             id="missing-refresh-token",

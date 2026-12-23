@@ -460,11 +460,6 @@ async def test_abort_if_no_url_available(
             {"access_token": ACCESS_TOKEN_1, "expires_in": "badnumber"},
             id="invalid-expiry",
         ),
-        pytest.param({"expires_in": 60}, id="missing-access-token"),
-        pytest.param({"expires_in": 60, "access_token": " "}, id="blank-access-token"),
-        pytest.param(
-            {"expires_in": 60, "access_token": 123}, id="invalid-access-token"
-        ),
     ],
 )
 @pytest.mark.usefixtures("current_request_with_host")
