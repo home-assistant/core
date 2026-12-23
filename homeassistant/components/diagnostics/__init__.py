@@ -120,6 +120,24 @@ def _register_diagnostics_platform(
     )
 
 
+@callback
+def _async_get_platforms(hass: HomeAssistant) -> dict[str, DiagnosticsPlatformData]:
+    """Return the platforms, with remote ones instead of their local code."""
+    platforms = hass.data[_DIAGNOSTICS_DATA].platforms
+    if (router := hass.config_entries.router) is None:
+        return platforms
+    return platforms | {
+        domain: DiagnosticsPlatformData(
+            router.async_get_diagnostics if supports_entry else None,
+            router.async_get_diagnostics if supports_device else None,
+        )
+        for domain, (
+            supports_entry,
+            supports_device,
+        ) in router.async_get_diagnostics_support().items()
+    }
+
+
 @websocket_api.require_admin
 @websocket_api.websocket_command({probatio.Required("type"): "diagnostics/list"})
 @callback
@@ -127,7 +145,6 @@ def handle_info(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
 ) -> None:
     """List all possible diagnostic handlers."""
-    diagnostics_data = hass.data[_DIAGNOSTICS_DATA]
     result = [
         {
             "domain": domain,
@@ -136,7 +153,7 @@ def handle_info(
                 DiagnosticsSubType.DEVICE: info.device_diagnostics is not None,
             },
         }
-        for domain, info in diagnostics_data.platforms.items()
+        for domain, info in _async_get_platforms(hass).items()
     ]
     connection.send_result(msg["id"], result)
 
@@ -154,9 +171,8 @@ def handle_get(
 ) -> None:
     """List all diagnostic handlers for a domain."""
     domain = msg["domain"]
-    diagnostics_data = hass.data[_DIAGNOSTICS_DATA]
 
-    if (info := diagnostics_data.platforms.get(domain)) is None:
+    if (info := _async_get_platforms(hass).get(domain)) is None:
         connection.send_error(
             msg["id"], websocket_api.ERR_NOT_FOUND, "Domain not supported"
         )
@@ -280,8 +296,7 @@ class DownloadDiagnosticsView(http.HomeAssistantView):
         if (config_entry := hass.config_entries.async_get_entry(d_id)) is None:
             return web.Response(status=HTTPStatus.NOT_FOUND)
 
-        diagnostics_data = hass.data[_DIAGNOSTICS_DATA]
-        if (info := diagnostics_data.platforms.get(config_entry.domain)) is None:
+        if (info := _async_get_platforms(hass).get(config_entry.domain)) is None:
             return web.Response(status=HTTPStatus.NOT_FOUND)
 
         filename = f"{config_entry.domain}-{config_entry.entry_id}"

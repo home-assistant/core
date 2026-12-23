@@ -413,6 +413,26 @@ class IssueRegistry(BaseRegistry):
         )
 
     @callback
+    def async_deactivate(self, domain: str, issue_id: str) -> None:
+        """Hide an issue until it is created again, unless it is persistent.
+
+        A restart does the same. Unlike a deleted issue, it stays ignored if the user
+        ignored it.
+        """
+        issue = self.async_get_issue(domain, issue_id)
+        if issue is None or issue.is_persistent or not issue.active:
+            return
+        self.issues[(domain, issue_id)] = dataclasses.replace(issue, active=False)
+        self.hass.bus.async_fire_internal(
+            EVENT_REPAIRS_ISSUE_REGISTRY_UPDATED,
+            EventIssueRegistryUpdatedData(
+                action="update",
+                domain=domain,
+                issue_id=issue_id,
+            ),
+        )
+
+    @callback
     @verify_event_loop_thread("issue_registry.async_keep")
     def async_keep(self, domain: str, issue_id: str) -> None:
         """Keep an issue in active refreshes, see async_keep_issue."""

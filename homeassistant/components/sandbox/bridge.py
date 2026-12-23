@@ -33,6 +33,7 @@ from homeassistant.helpers import (
     device_registry as dr,
     discovery_flow,
     entity_registry as er,
+    issue_registry as ir,
 )
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_component import DATA_INSTANCES, EntityComponent
@@ -53,6 +54,7 @@ from .messages import (
     MSG_ENTRY_RELOAD,
     MSG_FIRE_EVENT,
     MSG_FLOW_UPDATE,
+    MSG_ISSUE_UPDATE,
     MSG_REGISTER_ENTITY,
     MSG_REGISTER_SERVICE,
     MSG_START_FLOW,
@@ -66,6 +68,8 @@ from .messages import (
     decode_json,
     decode_json_dict,
     encode_json,
+    issue_from_proto,
+    issue_to_proto,
 )
 from .proxy_flow import SandboxProxyFlow
 from .schema_bridge import reconstruct_schema
@@ -145,6 +149,11 @@ class SandboxBridge:
         # Used to clean up on shutdown / unregister.
         self._mirrored_services: set[tuple[str, str]] = set()
 
+        # Domains that main asked this worker to run. They stay after their last entry
+        # is deleted, because its cleanup can still delete issues.
+        self._issue_domains: set[str] = set()
+        self._issues: set[tuple[str, str]] = set()
+
         self._store_server = SandboxStoreServer(hass, group)
 
         # Invalidate ownership when entries or proxies change.
@@ -178,6 +187,7 @@ class SandboxBridge:
         channel.register(MSG_UNREGISTER_SERVICE, self._handle_unregister_service)
         channel.register_push_inline(MSG_FIRE_EVENT, self._handle_fire_event)
         channel.register_push_inline(MSG_FLOW_UPDATE, self._handle_flow_update)
+        channel.register_push_inline(MSG_ISSUE_UPDATE, self._handle_issue_update)
         channel.register(MSG_ENTRY_RELOAD, self._handle_entry_reload)
         channel.register(MSG_START_FLOW, self._handle_start_flow)
         channel.register(MSG_STORE_LOAD, self._handle_store_load)
@@ -582,6 +592,45 @@ class SandboxBridge:
         return pb.StartFlowResult()
 
     @callback
+    def async_prepare_entry(self, entry: ConfigEntry, msg: pb.EntrySetup) -> None:
+        """Complete the message that makes the worker run an integration's code."""
+        self._issue_domains.add(entry.domain)
+        msg.issues.extend(
+            issue_to_proto(issue)
+            for issue in ir.async_get(self.hass).issues.values()
+            if issue.domain == entry.domain and issue.is_persistent
+        )
+        self.entry_sync.async_prepare_setup(entry, msg)
+
+    @callback
+    def _handle_issue_update(self, msg: pb.IssueUpdate) -> None:
+        """Show or remove a repair issue of an integration in the worker."""
+        domain, issue_id = msg.issue.domain, msg.issue.issue_id
+        if domain not in self._issue_domains:
+            _LOGGER.debug(
+                "SandboxBridge[%s]: ignoring issue %s of %s",
+                self.group,
+                issue_id,
+                domain,
+            )
+            return
+        registry = ir.async_get(self.hass)
+        if msg.deleted:
+            self._issues.discard((domain, issue_id))
+            registry.async_delete(domain, issue_id)
+            return
+        fields = issue_from_proto(msg.issue)
+        if (entry_id := fields["config_entry_id"]) is not None:
+            entry = self._owned_entry(entry_id)
+            if (subentry_id := fields["config_subentry_id"]) is not None:
+                subentry_id = self.entry_sync.local_subentry_id(entry_id, subentry_id)
+                fields["config_subentry_id"] = (
+                    subentry_id if subentry_id in entry.subentries else None
+                )
+        registry.async_get_or_create(domain, issue_id, **fields)
+        self._issues.add((domain, issue_id))
+
+    @callback
     def _proxy_flows(self) -> list[SandboxProxyFlow]:
         """Return the open flows that run in this group."""
         config_entries = self.hass.config_entries
@@ -740,11 +789,14 @@ class SandboxBridge:
 
     @callback
     def async_mark_all_unavailable(self) -> None:
-        """Flip every proxy this bridge owns to unavailable and end its flows."""
+        """Flip every proxy to unavailable and drop what else needs the worker."""
         for proxy in self._entities.values():
             proxy.sandbox_set_available(False)
         for flow in self._proxy_flows():
             flow.async_worker_lost()
+        registry = ir.async_get(self.hass)
+        for domain, issue_id in self._issues:
+            registry.async_deactivate(domain, issue_id)
 
     async def async_unload_entry(self, entry: ConfigEntry) -> None:
         """Drop every platform and proxy this bridge added for ``entry``."""

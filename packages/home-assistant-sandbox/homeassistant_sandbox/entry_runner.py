@@ -2,17 +2,25 @@
 
 from collections.abc import Generator
 from contextlib import contextmanager
+import json
 import logging
-from types import MappingProxyType
+from types import MappingProxyType, ModuleType
+from typing import Any
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.helpers.discovery_flow import DiscoveryKey
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_component import DATA_INSTANCES
-from homeassistant.loader import async_get_integration
+from homeassistant.helpers.json import ExtendedJSONEncoder
+from homeassistant.loader import IntegrationNotFound, async_get_integration
+from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_system import get_unit_system
 
 from ._proto import sandbox_pb2 as pb
@@ -22,6 +30,7 @@ from .entry_sync import EntrySync
 from .messages import (
     MSG_CALL_SERVICE,
     MSG_DEVICE_REMOVE,
+    MSG_DIAGNOSTICS,
     MSG_ENTITY_QUERY,
     MSG_ENTITY_REMOVE,
     MSG_ENTRY_REMOVE,
@@ -31,6 +40,7 @@ from .messages import (
     decode_json_dict,
     device_info_from_proto,
     encode_json,
+    issue_from_proto,
 )
 from .sources import FetchPrimitive, SandboxSourceError, async_ensure_integration_source
 
@@ -60,6 +70,7 @@ class EntryRunner:
         channel.register(MSG_ENTRY_UNLOAD, self._handle_entry_unload)
         channel.register(MSG_ENTRY_REMOVE, self._handle_entry_remove)
         channel.register(MSG_DEVICE_REMOVE, self._handle_device_remove)
+        channel.register(MSG_DIAGNOSTICS, self._handle_diagnostics)
         channel.register(MSG_ENTITY_REMOVE, self._handle_entity_remove)
         channel.register(MSG_CALL_SERVICE, self._handle_call_service)
         channel.register(MSG_ENTITY_QUERY, self._handle_entity_query)
@@ -107,17 +118,19 @@ class EntryRunner:
                     ok=False,
                     reason="Configuration writeback failed; unload and reload required",
                 )
-            result = _setup_result(entry, reason=str(err) or err.__class__.__name__)
+            result = await self._setup_result(
+                entry, reason=str(err) or err.__class__.__name__
+            )
             self._discard_failed_entry(entry)
             return result
         if not ok:
-            result = _setup_result(
+            result = await self._setup_result(
                 entry, reason=entry.reason or f"async_setup returned {ok!r}"
             )
             self._discard_failed_entry(entry)
             return result
         self.approved.add(entry.domain)
-        return _setup_result(entry)
+        return await self._setup_result(entry)
 
     async def _async_prepare(self, msg: pb.EntrySetup) -> None:
         """Get the worker ready to run an integration's code."""
@@ -132,6 +145,59 @@ class EntryRunner:
         # sources are a no-op.
         await async_ensure_integration_source(
             self.hass.config.config_dir, msg.integration_source, fetch=self._fetch
+        )
+        issues = ir.async_get(self.hass).issues
+        for issue in msg.issues:
+            issues.setdefault(
+                (issue.domain, issue.issue_id),
+                ir.IssueEntry(
+                    active=True,
+                    created=dt_util.utcnow(),
+                    dismissed_version=None,
+                    domain=issue.domain,
+                    issue_id=issue.issue_id,
+                    **issue_from_proto(issue),
+                ),
+            )
+
+    async def _setup_result(
+        self, entry: ConfigEntry, *, reason: str | None = None
+    ) -> pb.EntrySetupResult:
+        """Describe a finished setup attempt, which failed if there is a reason."""
+        result = _setup_result(entry, reason=reason)
+        platform = await self._async_diagnostics_platform(entry.domain)
+        result.capabilities.entry_diagnostics = hasattr(
+            platform, "async_get_config_entry_diagnostics"
+        )
+        result.capabilities.device_diagnostics = hasattr(
+            platform, "async_get_device_diagnostics"
+        )
+        return result
+
+    async def _async_diagnostics_platform(self, domain: str) -> ModuleType | None:
+        try:
+            integration = await async_get_integration(self.hass, domain)
+            if not integration.platforms_exists(("diagnostics",)):
+                return None
+            return await integration.async_get_platform("diagnostics")
+        except (IntegrationNotFound, ImportError) as err:
+            _LOGGER.warning("Could not load diagnostics of %s: %s", domain, err)
+            return None
+
+    async def _handle_diagnostics(self, msg: pb.Diagnostics) -> pb.DiagnosticsResult:
+        """Collect the diagnostics of an entry or one of its devices."""
+        entry = self.hass.config_entries.async_get_known_entry(msg.entry_id)
+        platform: Any = await self._async_diagnostics_platform(entry.domain)
+        if msg.HasField("device"):
+            with self._registry_device(entry, msg.device) as device:
+                data = await platform.async_get_device_diagnostics(
+                    self.hass, entry, device
+                )
+        else:
+            data = await platform.async_get_config_entry_diagnostics(self.hass, entry)
+        # Encode like the diagnostics download does, which accepts any object.
+        return pb.DiagnosticsResult(
+            data=json.dumps(data, cls=ExtendedJSONEncoder).encode()
         )
 
     def _discard_failed_entry(self, entry: ConfigEntry) -> None:

@@ -139,6 +139,9 @@ message EntrySetup {
   bytes discovery_keys = 13;
   bool pref_disable_new_entities = 14;
   bool pref_disable_polling = 15;
+  // The integration's persistent repair issues. The worker's registry starts
+  // empty, and an integration can only delete issues that the registry knows.
+  repeated Issue issues = 16;
 }
 
 // Changed fields are compared against before before applying after.
@@ -157,6 +160,8 @@ message EntryCapabilities {
   bool supports_unload = 3;
   bool supports_remove_device = 4;
   bytes subentry_types = 5;  // JSON object, ConfigEntry.supported_subentry_types
+  bool entry_diagnostics = 6;
+  bool device_diagnostics = 7;
 }
 
 message EntrySetupResult {
@@ -188,6 +193,39 @@ message EntryRemove {
 }
 
 message EntryRemoveResult {}
+
+// --- diagnostics (main -> sandbox) ----------------------------------------
+
+message Diagnostics {
+  string entry_id = 1;
+  optional DeviceInfo device = 2;  // unset for the diagnostics of the entry
+}
+
+message DiagnosticsResult {
+  bytes data = 1;  // JSON object
+}
+
+// --- repair issues (sandbox -> main, push) --------------------------------
+
+message Issue {
+  string domain = 1;
+  string issue_id = 2;
+  optional string breaks_in_ha_version = 3;
+  optional string config_entry_id = 4;
+  optional string config_subentry_id = 5;
+  bytes data = 6;  // JSON object or null
+  bool is_persistent = 7;
+  optional string issue_domain = 8;
+  optional string learn_more_url = 9;
+  string severity = 10;
+  string translation_key = 11;
+  bytes translation_placeholders = 12;  // JSON object or null
+}
+
+message IssueUpdate {
+  Issue issue = 1;  // only domain and issue_id are set for a deleted issue
+  bool deleted = 2;
+}
 
 // --- registry removal (main -> sandbox) -----------------------------------
 

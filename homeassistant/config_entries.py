@@ -2403,6 +2403,18 @@ class ConfigEntryRouter(Protocol):
         Return None to ask the integration locally.
         """
 
+    @callback
+    def async_get_diagnostics_support(self) -> Mapping[str, tuple[bool, bool]]:
+        """Return the remote domains that offer entry and device diagnostics."""
+
+    async def async_get_diagnostics(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        device: dr.DeviceEntry | dr.ChildDeviceEntry | None = None,
+    ) -> Mapping[str, Any]:
+        """Return the diagnostics of a remote entry or one of its devices."""
+
 
 class ConfigEntries:
     """Manage the configuration entries.

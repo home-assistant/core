@@ -5,7 +5,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowContext
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import (
     ConfigEntryError,
     ConfigEntryNotReady,
@@ -21,6 +21,7 @@ from .classifier import GROUP_BUILT_IN, GROUP_CUSTOM, MAIN, SandboxAssignment, c
 from .manager import SandboxError, SandboxManager
 from .messages import (
     MSG_DEVICE_REMOVE,
+    MSG_DIAGNOSTICS,
     MSG_ENTRY_REMOVE,
     MSG_ENTRY_SETUP,
     MSG_ENTRY_UNLOAD,
@@ -60,6 +61,7 @@ class SandboxFlowRouter:
         self._manager = manager
         self._data = data
         self._domains = domains
+        self._diagnostics: dict[str, tuple[bool, bool]] = {}
 
     async def async_setup_component(self, domain: str) -> bool | None:
         """Set up only config entries for selected domains, without running YAML setup."""
@@ -156,7 +158,7 @@ class SandboxFlowRouter:
             self._data is not None
             and (bridge := self._data.bridges.get(group)) is not None
         ):
-            bridge.entry_sync.async_prepare_setup(entry, payload)
+            bridge.async_prepare_entry(entry, payload)
         try:
             result = await channel.call(MSG_ENTRY_SETUP, payload)
         except ChannelClosedError as err:
@@ -171,6 +173,10 @@ class SandboxFlowRouter:
 
         if result.HasField("capabilities"):
             _apply_capabilities(entry, result.capabilities)
+            self._diagnostics[entry.domain] = (
+                result.capabilities.entry_diagnostics,
+                result.capabilities.device_diagnostics,
+            )
         if not result.ok:
             raise _setup_error(result)
 
@@ -233,6 +239,11 @@ class SandboxFlowRouter:
                     if sibling.sandbox == group
                 ],
             )
+            if (
+                self._data is not None
+                and (bridge := self._data.bridges.get(group)) is not None
+            ):
+                bridge.async_prepare_entry(entry, request.entry)
             assert sandbox.channel is not None
             await sandbox.channel.call(MSG_ENTRY_REMOVE, request)
         except (
@@ -262,6 +273,26 @@ class SandboxFlowRouter:
             pb.DeviceRemove(entry_id=entry.entry_id, device=_device_to_proto(device)),
         )
         return bool(result.ok)
+
+    @callback
+    def async_get_diagnostics_support(self) -> dict[str, tuple[bool, bool]]:
+        """Return the sandboxed domains that offer entry and device diagnostics."""
+        return self._diagnostics
+
+    async def async_get_diagnostics(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        device: dr.DeviceEntry | dr.ChildDeviceEntry | None = None,
+    ) -> dict[str, Any]:
+        """Collect diagnostics in the worker, beside the live integration."""
+        if entry.sandbox is None:
+            raise HomeAssistantError(f"{entry.title} does not run in the sandbox")
+        request = pb.Diagnostics(entry_id=entry.entry_id)
+        if device is not None:
+            request.device.CopyFrom(_device_to_proto(device))
+        result = await self._async_call(entry.sandbox, MSG_DIAGNOSTICS, request)
+        return decode_json_dict(result.data)
 
     async def _async_call(self, group: str, msg_type: str, request: Any) -> Any:
         """Call a running worker and raise errors that the user can read."""
@@ -334,9 +365,9 @@ def _setup_error(
 
 def _device_to_proto(
     device: dr.DeviceEntry | dr.ChildDeviceEntry,
-) -> pb.DeviceInfo | None:
+) -> pb.DeviceInfo:
     """Describe a device so that the worker can find it in its own registry."""
-    return device_info_to_proto(
+    info = device_info_to_proto(
         {
             key: getattr(device, key)
             for key in (
@@ -354,6 +385,8 @@ def _device_to_proto(
             )
         }
     )
+    assert info is not None
+    return info
 
 
 async def _entry_setup_payload(

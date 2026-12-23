@@ -9,7 +9,7 @@ from typing import Any, Final
 from google.protobuf.message import Message
 import orjson
 
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.helpers.json import json_encoder_default
 
 from ._proto import sandbox_pb2 as pb
@@ -26,6 +26,7 @@ MSG_ENTRY_UNLOAD: Final = "sandbox/entry_unload"
 MSG_ENTRY_REMOVE: Final = "sandbox/entry_remove"
 MSG_DEVICE_REMOVE: Final = "sandbox/device_remove"
 MSG_ENTITY_REMOVE: Final = "sandbox/entity_remove"
+MSG_DIAGNOSTICS: Final = "sandbox/diagnostics"
 MSG_CALL_SERVICE: Final = "sandbox/call_service"
 MSG_ENTITY_QUERY: Final = "sandbox/entity_query"
 MSG_GET_TRANSLATIONS: Final = "sandbox/get_translations"
@@ -45,6 +46,7 @@ MSG_FIRE_EVENT: Final = "sandbox/fire_event"
 MSG_ENTRY_RELOAD: Final = "sandbox/entry_reload"
 MSG_START_FLOW: Final = "sandbox/start_flow"
 MSG_FLOW_UPDATE: Final = "sandbox/flow_update"
+MSG_ISSUE_UPDATE: Final = "sandbox/issue_update"
 # main -> sandbox one-way push: live core-config update (entry_setup carries
 # the initial snapshot; this keeps a running sandbox in step when the user
 # changes the home location / units / language on main).
@@ -84,6 +86,8 @@ REGISTRY: dict[str, tuple[type[Message], type[Message] | None]] = {
     MSG_ENTRY_RELOAD: (pb.EntryReload, pb.EntryReloadResult),
     MSG_START_FLOW: (pb.StartFlow, pb.StartFlowResult),
     MSG_FLOW_UPDATE: (pb.FlowUpdate, None),
+    MSG_ISSUE_UPDATE: (pb.IssueUpdate, None),
+    MSG_DIAGNOSTICS: (pb.Diagnostics, pb.DiagnosticsResult),
     MSG_ENTRY_REMOVE: (pb.EntryRemove, pb.EntryRemoveResult),
     MSG_DEVICE_REMOVE: (pb.DeviceRemove, pb.DeviceRemoveResult),
     MSG_ENTITY_REMOVE: (pb.EntityRemove, pb.EntityRemoveResult),
@@ -291,6 +295,46 @@ def entry_to_setup_proto(entry: Any) -> pb.EntrySetup:
     return msg
 
 
+def issue_to_proto(issue: ir.IssueEntry) -> pb.Issue:
+    """Serialise a repair issue. Fix flows cannot cross, so main never offers one."""
+    return pb.Issue(
+        domain=issue.domain,
+        issue_id=issue.issue_id,
+        breaks_in_ha_version=issue.breaks_in_ha_version,
+        config_entry_id=issue.config_entry_id,
+        config_subentry_id=issue.config_subentry_id,
+        data=encode_json(issue.data),
+        is_persistent=issue.is_persistent,
+        issue_domain=issue.issue_domain,
+        learn_more_url=issue.learn_more_url,
+        severity=issue.severity,
+        translation_key=issue.translation_key,
+        translation_placeholders=encode_json(issue.translation_placeholders),
+    )
+
+
+def issue_from_proto(msg: pb.Issue) -> dict[str, Any]:
+    """Return the fields of an issue, except for its key."""
+    return {
+        **{
+            key: getattr(msg, key) if msg.HasField(key) else None
+            for key in (
+                "breaks_in_ha_version",
+                "config_entry_id",
+                "config_subentry_id",
+                "issue_domain",
+                "learn_more_url",
+            )
+        },
+        "data": decode_json(msg.data),
+        "is_fixable": False,
+        "is_persistent": msg.is_persistent,
+        "severity": ir.IssueSeverity(msg.severity),
+        "translation_key": msg.translation_key,
+        "translation_placeholders": decode_json(msg.translation_placeholders),
+    }
+
+
 def core_config_to_proto(config: Any) -> pb.CoreConfig:
     """Snapshot a hass ``Config`` into the wire ``CoreConfig`` message."""
     msg = pb.CoreConfig(
@@ -313,6 +357,7 @@ def core_config_to_proto(config: Any) -> pb.CoreConfig:
 __all__ = [
     "MSG_CALL_SERVICE",
     "MSG_DEVICE_REMOVE",
+    "MSG_DIAGNOSTICS",
     "MSG_ENTITY_QUERY",
     "MSG_ENTITY_REMOVE",
     "MSG_ENTRY_RELOAD",
@@ -326,6 +371,7 @@ __all__ = [
     "MSG_FLOW_STEP",
     "MSG_FLOW_UPDATE",
     "MSG_GET_TRANSLATIONS",
+    "MSG_ISSUE_UPDATE",
     "MSG_PING",
     "MSG_READY",
     "MSG_REGISTER_ENTITY",
@@ -345,6 +391,8 @@ __all__ = [
     "device_info_from_proto",
     "device_info_to_proto",
     "encode_json",
+    "issue_from_proto",
+    "issue_to_proto",
     "make_entity_description",
     "to_jsonable",
 ]

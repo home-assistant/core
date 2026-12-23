@@ -133,7 +133,7 @@ class CoreConfig(_message.Message):
     def __init__(self, latitude: _Optional[float] = ..., longitude: _Optional[float] = ..., elevation: _Optional[float] = ..., time_zone: _Optional[str] = ..., unit_system: _Optional[str] = ..., language: _Optional[str] = ..., country: _Optional[str] = ..., currency: _Optional[str] = ..., location_name: _Optional[str] = ...) -> None: ...
 
 class EntrySetup(_message.Message):
-    __slots__ = ("entry_id", "domain", "title", "data", "options", "source", "unique_id", "version", "minor_version", "integration_source", "core_config", "subentries", "discovery_keys", "pref_disable_new_entities", "pref_disable_polling")
+    __slots__ = ("entry_id", "domain", "title", "data", "options", "source", "unique_id", "version", "minor_version", "integration_source", "core_config", "subentries", "discovery_keys", "pref_disable_new_entities", "pref_disable_polling", "issues")
     ENTRY_ID_FIELD_NUMBER: _ClassVar[int]
     DOMAIN_FIELD_NUMBER: _ClassVar[int]
     TITLE_FIELD_NUMBER: _ClassVar[int]
@@ -149,6 +149,7 @@ class EntrySetup(_message.Message):
     DISCOVERY_KEYS_FIELD_NUMBER: _ClassVar[int]
     PREF_DISABLE_NEW_ENTITIES_FIELD_NUMBER: _ClassVar[int]
     PREF_DISABLE_POLLING_FIELD_NUMBER: _ClassVar[int]
+    ISSUES_FIELD_NUMBER: _ClassVar[int]
     entry_id: str
     domain: str
     title: str
@@ -164,7 +165,8 @@ class EntrySetup(_message.Message):
     discovery_keys: bytes
     pref_disable_new_entities: bool
     pref_disable_polling: bool
-    def __init__(self, entry_id: _Optional[str] = ..., domain: _Optional[str] = ..., title: _Optional[str] = ..., data: _Optional[bytes] = ..., options: _Optional[bytes] = ..., source: _Optional[str] = ..., unique_id: _Optional[str] = ..., version: _Optional[int] = ..., minor_version: _Optional[int] = ..., integration_source: _Optional[_Union[IntegrationSource, _Mapping]] = ..., core_config: _Optional[_Union[CoreConfig, _Mapping]] = ..., subentries: _Optional[bytes] = ..., discovery_keys: _Optional[bytes] = ..., pref_disable_new_entities: bool = ..., pref_disable_polling: bool = ...) -> None: ...
+    issues: _containers.RepeatedCompositeFieldContainer[Issue]
+    def __init__(self, entry_id: _Optional[str] = ..., domain: _Optional[str] = ..., title: _Optional[str] = ..., data: _Optional[bytes] = ..., options: _Optional[bytes] = ..., source: _Optional[str] = ..., unique_id: _Optional[str] = ..., version: _Optional[int] = ..., minor_version: _Optional[int] = ..., integration_source: _Optional[_Union[IntegrationSource, _Mapping]] = ..., core_config: _Optional[_Union[CoreConfig, _Mapping]] = ..., subentries: _Optional[bytes] = ..., discovery_keys: _Optional[bytes] = ..., pref_disable_new_entities: bool = ..., pref_disable_polling: bool = ..., issues: _Optional[_Iterable[_Union[Issue, _Mapping]]] = ...) -> None: ...
 
 class EntryUpdate(_message.Message):
     __slots__ = ("entry_id", "before", "after")
@@ -181,18 +183,22 @@ class EntryUpdateResult(_message.Message):
     def __init__(self) -> None: ...
 
 class EntryCapabilities(_message.Message):
-    __slots__ = ("supports_options", "supports_reconfigure", "supports_unload", "supports_remove_device", "subentry_types")
+    __slots__ = ("supports_options", "supports_reconfigure", "supports_unload", "supports_remove_device", "subentry_types", "entry_diagnostics", "device_diagnostics")
     SUPPORTS_OPTIONS_FIELD_NUMBER: _ClassVar[int]
     SUPPORTS_RECONFIGURE_FIELD_NUMBER: _ClassVar[int]
     SUPPORTS_UNLOAD_FIELD_NUMBER: _ClassVar[int]
     SUPPORTS_REMOVE_DEVICE_FIELD_NUMBER: _ClassVar[int]
     SUBENTRY_TYPES_FIELD_NUMBER: _ClassVar[int]
+    ENTRY_DIAGNOSTICS_FIELD_NUMBER: _ClassVar[int]
+    DEVICE_DIAGNOSTICS_FIELD_NUMBER: _ClassVar[int]
     supports_options: bool
     supports_reconfigure: bool
     supports_unload: bool
     supports_remove_device: bool
     subentry_types: bytes
-    def __init__(self, supports_options: bool = ..., supports_reconfigure: bool = ..., supports_unload: bool = ..., supports_remove_device: bool = ..., subentry_types: _Optional[bytes] = ...) -> None: ...
+    entry_diagnostics: bool
+    device_diagnostics: bool
+    def __init__(self, supports_options: bool = ..., supports_reconfigure: bool = ..., supports_unload: bool = ..., supports_remove_device: bool = ..., subentry_types: _Optional[bytes] = ..., entry_diagnostics: bool = ..., device_diagnostics: bool = ...) -> None: ...
 
 class EntrySetupResult(_message.Message):
     __slots__ = ("ok", "reason", "retry", "retry_after", "translation_domain", "translation_key", "translation_placeholders", "capabilities")
@@ -237,6 +243,56 @@ class EntryRemove(_message.Message):
 class EntryRemoveResult(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
+
+class Diagnostics(_message.Message):
+    __slots__ = ("entry_id", "device")
+    ENTRY_ID_FIELD_NUMBER: _ClassVar[int]
+    DEVICE_FIELD_NUMBER: _ClassVar[int]
+    entry_id: str
+    device: DeviceInfo
+    def __init__(self, entry_id: _Optional[str] = ..., device: _Optional[_Union[DeviceInfo, _Mapping]] = ...) -> None: ...
+
+class DiagnosticsResult(_message.Message):
+    __slots__ = ("data",)
+    DATA_FIELD_NUMBER: _ClassVar[int]
+    data: bytes
+    def __init__(self, data: _Optional[bytes] = ...) -> None: ...
+
+class Issue(_message.Message):
+    __slots__ = ("domain", "issue_id", "breaks_in_ha_version", "config_entry_id", "config_subentry_id", "data", "is_persistent", "issue_domain", "learn_more_url", "severity", "translation_key", "translation_placeholders")
+    DOMAIN_FIELD_NUMBER: _ClassVar[int]
+    ISSUE_ID_FIELD_NUMBER: _ClassVar[int]
+    BREAKS_IN_HA_VERSION_FIELD_NUMBER: _ClassVar[int]
+    CONFIG_ENTRY_ID_FIELD_NUMBER: _ClassVar[int]
+    CONFIG_SUBENTRY_ID_FIELD_NUMBER: _ClassVar[int]
+    DATA_FIELD_NUMBER: _ClassVar[int]
+    IS_PERSISTENT_FIELD_NUMBER: _ClassVar[int]
+    ISSUE_DOMAIN_FIELD_NUMBER: _ClassVar[int]
+    LEARN_MORE_URL_FIELD_NUMBER: _ClassVar[int]
+    SEVERITY_FIELD_NUMBER: _ClassVar[int]
+    TRANSLATION_KEY_FIELD_NUMBER: _ClassVar[int]
+    TRANSLATION_PLACEHOLDERS_FIELD_NUMBER: _ClassVar[int]
+    domain: str
+    issue_id: str
+    breaks_in_ha_version: str
+    config_entry_id: str
+    config_subentry_id: str
+    data: bytes
+    is_persistent: bool
+    issue_domain: str
+    learn_more_url: str
+    severity: str
+    translation_key: str
+    translation_placeholders: bytes
+    def __init__(self, domain: _Optional[str] = ..., issue_id: _Optional[str] = ..., breaks_in_ha_version: _Optional[str] = ..., config_entry_id: _Optional[str] = ..., config_subentry_id: _Optional[str] = ..., data: _Optional[bytes] = ..., is_persistent: bool = ..., issue_domain: _Optional[str] = ..., learn_more_url: _Optional[str] = ..., severity: _Optional[str] = ..., translation_key: _Optional[str] = ..., translation_placeholders: _Optional[bytes] = ...) -> None: ...
+
+class IssueUpdate(_message.Message):
+    __slots__ = ("issue", "deleted")
+    ISSUE_FIELD_NUMBER: _ClassVar[int]
+    DELETED_FIELD_NUMBER: _ClassVar[int]
+    issue: Issue
+    deleted: bool
+    def __init__(self, issue: _Optional[_Union[Issue, _Mapping]] = ..., deleted: bool = ...) -> None: ...
 
 class EntityRemove(_message.Message):
     __slots__ = ("sandbox_entity_id",)

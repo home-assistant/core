@@ -28,6 +28,7 @@ from homeassistant_sandbox.entry_runner import EntryRunner, apply_core_config
 from homeassistant_sandbox.entry_sync import EntrySync
 from homeassistant_sandbox.event_mirror import EventMirror
 from homeassistant_sandbox.flow_runner import FlowRunner
+from homeassistant_sandbox.issue_mirror import IssueMirror
 from homeassistant_sandbox.messages import (
     MSG_CORE_CONFIG,
     MSG_GET_TRANSLATIONS,
@@ -68,6 +69,7 @@ class SandboxRuntime:
         self._entry_runner: EntryRunner | None = None
         self._entity_bridge: EntityBridge | None = None
         self._service_mirror: ServiceMirror | None = None
+        self._issue_mirror: IssueMirror | None = None
         self._event_mirror: EventMirror | None = None
         self._approved = ApprovedDomains()
 
@@ -130,6 +132,7 @@ class SandboxRuntime:
         self._entity_bridge = EntityBridge(hass, self._approved)
         self._service_mirror = ServiceMirror(hass, self._approved)
         self._event_mirror = EventMirror(hass, self._approved)
+        self._issue_mirror = IssueMirror(hass)
 
         self._channel = await self._channel_factory()
         sandbox_token: Any = None
@@ -156,6 +159,7 @@ class SandboxRuntime:
             self._entity_bridge.register(self._channel)
             self._service_mirror.register(self._channel)
             self._event_mirror.register(self._channel)
+            self._issue_mirror.register(self._channel)
             # Load restore state before readiness so new entities see their previous values.
             await async_load_restore_data(hass)
             # Ready is the LAST frame sent: handlers are up and the restore
@@ -173,6 +177,8 @@ class SandboxRuntime:
             _LOGGER.info("sandbox runtime shutting down (group=%s)", self.group)
             if self._event_mirror is not None:
                 await self._event_mirror.async_stop()
+            if self._issue_mirror is not None:
+                await self._issue_mirror.async_stop()
             if self._service_mirror is not None:
                 await self._service_mirror.async_stop()
             if self._entity_bridge is not None:
