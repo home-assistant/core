@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 import os
 from pathlib import Path
 import shutil
+from stat import S_ISREG
 import tempfile
 from typing import Any
 
@@ -52,38 +53,46 @@ def prune_recordings(
 ) -> None:
     """Delete runs older than max_age, then the oldest runs until max_bytes fit.
 
-    Runs that are still being recorded are never deleted.
+    Only the WAV files of runs are deleted, and runs that are still being
+    recorded are never deleted.
     """
-    runs: dict[Path, tuple[float, int]] = {}
+    runs: dict[Path, tuple[float, int, list[Path]]] = {}
     for path in directory.rglob("*.wav"):
+        # A recording is <pipeline>/<run>/<name>.wav below the directory
+        if len(path.relative_to(directory).parts) < 3 or path.is_symlink():
+            continue
         try:
             stat = path.stat()
         except FileNotFoundError:
             continue
-        newest, size = runs.get(path.parent, (0.0, 0))
-        runs[path.parent] = (max(newest, stat.st_mtime), size + stat.st_size)
+        if not S_ISREG(stat.st_mode):
+            continue
+        newest, size, files = runs.get(path.parent, (0.0, 0, []))
+        files.append(path)
+        runs[path.parent] = (max(newest, stat.st_mtime), size + stat.st_size, files)
 
     oldest_first = sorted(runs.items(), key=lambda run: run[1][0])
-    total = sum(size for _, size in runs.values())
+    total = sum(size for _, size, _ in runs.values())
     cutoff = (
         None
         if max_age is None
         else dt_util.utcnow().timestamp() - max_age.total_seconds()
     )
-    for run_dir, (newest, size) in oldest_first:
+    for run_dir, (newest, size, files) in oldest_first:
         if run_dir in active_runs:
             continue
         too_old = cutoff is not None and newest < cutoff
         too_big = max_bytes is not None and total > max_bytes
         if not too_old and not too_big:
             break
-        shutil.rmtree(run_dir, ignore_errors=True)
+        for file in files:
+            file.unlink(missing_ok=True)
         total -= size
-        for parent in run_dir.parents:
-            if parent == directory:
+        for empty in (run_dir, *run_dir.parents):
+            if empty == directory:
                 break
             try:
-                parent.rmdir()
+                empty.rmdir()
             except OSError:
                 break
 

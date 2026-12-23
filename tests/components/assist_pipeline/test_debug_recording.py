@@ -320,6 +320,32 @@ def test_prepare_default_directory_ignores_symbolic_links(tmp_path: Path) -> Non
     assert not directory.is_symlink()
 
 
+def test_prune_recordings_only_deletes_recordings_of_runs(tmp_path: Path) -> None:
+    """Test unrelated files and the configured directory are never deleted."""
+    run = _write_run(tmp_path, "run", 100, 1000)
+    unrelated = run / "notes.txt"
+    unrelated.write_text("keep")
+    stray = tmp_path / "stray.wav"
+    stray.write_bytes(b"\0" * 100)
+    stray_in_pipeline = tmp_path / "pipeline" / "stray.wav"
+    stray_in_pipeline.write_bytes(b"\0" * 100)
+    wav_directory = run / "directory.wav"
+    wav_directory.mkdir()
+    (wav_directory / "inside.txt").write_text("keep")
+    link = run / "link.wav"
+    link.symlink_to(stray)
+
+    prune_recordings(tmp_path, 0, None)
+
+    assert not (run / "01_stt-engine.wav").exists()
+    assert unrelated.exists()
+    assert stray.exists()
+    assert stray_in_pipeline.exists()
+    assert (wav_directory / "inside.txt").exists()
+    assert link.is_symlink()
+    assert tmp_path.exists()
+
+
 def test_prune_recordings_keeps_active_runs(tmp_path: Path) -> None:
     """Test a run that is still being recorded is not deleted."""
     active = _write_run(tmp_path, "active", 100, 1000)
