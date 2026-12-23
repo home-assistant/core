@@ -178,6 +178,7 @@ class InfraredConsumerConfigFlowTests:
                     for key, value in original_data.items()
                     if key not in infrared_keys
                 },
+                **self.RECONFIGURE_INPUT,
                 self.EMITTER_KEY: SECOND_EMITTER_ENTITY_ID,
             },
         ).add_to_hass(hass)
@@ -333,6 +334,7 @@ class InfraredReceiverConsumerConfigFlowTests(InfraredConsumerConfigFlowTests):
             domain=self.DOMAIN,
             data={
                 **original_data,
+                **self.RECONFIGURE_INPUT,
                 self.EMITTER_KEY: SECOND_EMITTER_ENTITY_ID,
                 self.RECEIVER_KEY: SECOND_RECEIVER_ENTITY_ID,
             },

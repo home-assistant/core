@@ -55,6 +55,9 @@
       }
     },
     "sensor": {
+      "extract_temperature": {
+        "name": "Extract temperature"
+      },
       "inside_temperature": {
         "name": "Inside temperature"
       },
@@ -66,6 +69,9 @@
       },
       "outside_temperature_2": {
         "name": "Outside temperature 2"
+      },
+      "supply_temperature": {
+        "name": "Supply temperature"
       }
     },
     "switch": {

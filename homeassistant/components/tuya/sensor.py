@@ -50,6 +50,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import (
+    DEGREE,
     EntityCategory,
     UnitOfApparentPower,
     UnitOfDensity,
@@ -1392,7 +1393,8 @@ SENSORS: dict[str, tuple[TuyaSensorEntityDescription, ...]] = {
             key=DPCode.WIND_DIRECT,
             translation_key="wind_direction",
             device_class=SensorDeviceClass.WIND_DIRECTION,
-            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=DEGREE,
+            state_class=SensorStateClass.MEASUREMENT_ANGLE,
             wrapper_class=(WindDirectionEnumWrapper,),
         ),
         TuyaSensorEntityDescription(
@@ -1941,6 +1943,12 @@ SENSORS: dict[str, tuple[TuyaSensorEntityDescription, ...]] = {
         TuyaSensorEntityDescription(
             key=DPCode.REVERSE_ENERGY_TOTAL,
             translation_key="total_production",
+            device_class=SensorDeviceClass.ENERGY,
+            state_class=SensorStateClass.TOTAL_INCREASING,
+        ),
+        TuyaSensorEntityDescription(
+            key=DPCode.ACTIVE_ENERGY_TOTAL,
+            translation_key="combined_active_energy",
             device_class=SensorDeviceClass.ENERGY,
             state_class=SensorStateClass.TOTAL_INCREASING,
         ),
