@@ -27,6 +27,9 @@
       }
     },
     "switch": {
+      "dsp": {
+        "default": "mdi:equalizer"
+      },
       "queue_autoplay": {
         "default": "mdi:infinity"
       },

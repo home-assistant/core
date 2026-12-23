@@ -1,8 +1,11 @@
 """Constants for the ENGIE Belgium integration."""
 
 from datetime import timedelta
+from enum import StrEnum
 import logging
 from zoneinfo import ZoneInfo
+
+from aioengiebelgium import TouDirectionSchedule, TouSchedule
 
 DOMAIN = "engie_be"
 ATTRIBUTION = "Data provided by ENGIE Belgium"
@@ -25,3 +28,18 @@ PRICES_SCAN_INTERVAL = timedelta(hours=1)
 EPEX_SCAN_INTERVAL = timedelta(hours=1)
 PEAKS_SCAN_INTERVAL = timedelta(hours=1)
 TOU_SCAN_INTERVAL = timedelta(hours=1)
+
+
+class EngieBeTouDirection(StrEnum):
+    """Direction of a time-of-use schedule."""
+
+    OFFTAKE = "offtake"
+    INJECTION = "injection"
+
+    def schedule(self, schedule: TouSchedule) -> TouDirectionSchedule | None:
+        """Return the part of a time-of-use schedule for this direction."""
+        return (
+            schedule.offtake
+            if self is EngieBeTouDirection.OFFTAKE
+            else schedule.injection
+        )
