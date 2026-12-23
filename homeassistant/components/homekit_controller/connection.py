@@ -1117,10 +1117,7 @@ class HKDevice:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="communication_error",
-                translation_placeholders={
-                    "name": self.config_entry.title,
-                    "error": str(err) or type(err).__name__,
-                },
+                translation_placeholders={"name": self.config_entry.title},
             ) from err
 
     @property

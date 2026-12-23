@@ -211,7 +211,7 @@
   },
   "exceptions": {
     "communication_error": {
-      "message": "Error communicating with {name}: {error}"
+      "message": "Error communicating with {name}"
     }
   },
   "title": "HomeKit Device"

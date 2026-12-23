@@ -1062,4 +1062,5 @@ async def test_write_communication_error(
 
     assert error.value.translation_domain == DOMAIN
     assert error.value.translation_key == "communication_error"
+    assert error.value.translation_placeholders == {"name": helper.config_entry.title}
     assert error.value.__cause__ is exception
