@@ -29,6 +29,8 @@ SOURCE_SCHEMA = probatio.Schema({probatio.Required(CONF_NAME): cv.string})
 
 CONF_ZONES = "zones"
 CONF_SOURCES = "sources"
+CONF_IR_CONTROL = "ir_control"
+DEFAULT_IR_CONTROL = True
 
 
 # Valid zone ids: 1-8
@@ -43,6 +45,7 @@ PLATFORM_SCHEMA = probatio.All(
         {
             probatio.Exclusive(CONF_PORT, CONF_TYPE): cv.string,
             probatio.Exclusive(CONF_HOST, CONF_TYPE): cv.string,
+            probatio.Optional(CONF_IR_CONTROL, default=DEFAULT_IR_CONTROL): bool,
             probatio.Required(CONF_ZONES): probatio.Schema({ZONE_IDS: ZONE_SCHEMA}),
             probatio.Required(CONF_SOURCES): probatio.Schema(
                 {SOURCE_IDS: SOURCE_SCHEMA}
@@ -64,11 +67,12 @@ def setup_platform(
 
     port = config.get(CONF_PORT)
     host = config.get(CONF_HOST)
+    ir_control = config.get(CONF_IR_CONTROL, DEFAULT_IR_CONTROL)
 
     connection = None
     if port is not None:
         try:
-            blackbird = get_blackbird(port)
+            blackbird = get_blackbird(port, ir_control=ir_control)
             connection = port
         except SerialException:
             _LOGGER.error("Error connecting to the Blackbird controller")
@@ -76,7 +80,7 @@ def setup_platform(
 
     if host is not None:
         try:
-            blackbird = get_blackbird(host, False)
+            blackbird = get_blackbird(host, use_serial=False, ir_control=ir_control)
             connection = host
         except TimeoutError:
             _LOGGER.error("Error connecting to the Blackbird controller")
@@ -106,7 +110,7 @@ class BlackbirdZone(MediaPlayerEntity):
         | MediaPlayerEntityFeature.SELECT_SOURCE
     )
 
-    def __init__(self, blackbird, sources, zone_id, zone_name):
+    def __init__(self, blackbird, sources, zone_id, zone_name) -> None:
         """Initialize new zone."""
         self._blackbird = blackbird
         # dict source_id -> source name
@@ -131,7 +135,7 @@ class BlackbirdZone(MediaPlayerEntity):
 
     @property
     @override
-    def media_title(self):
+    def media_title(self) -> str | None:
         """Return the current source as media title."""
         return self.source
 
