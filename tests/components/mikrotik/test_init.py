@@ -199,7 +199,9 @@ async def test_certificate_error_after_connection_error_is_logged(
     caplog.clear()
     with (
         caplog.at_level(logging.WARNING, logger="homeassistant.components.mikrotik"),
-        patch("librouteros.connect", side_effect=ssl.SSLCertVerificationError()),
+        patch(
+            "librouteros.connect", side_effect=ssl.SSLCertVerificationError()
+        ) as mock_connect,
     ):
         async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=20))
         await hass.async_block_till_done(wait_background_tasks=True)
@@ -207,6 +209,7 @@ async def test_certificate_error_after_connection_error_is_logged(
 
         async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=30))
         await hass.async_block_till_done(wait_background_tasks=True)
+        assert mock_connect.call_count == 2
 
     certificate_records = [
         record

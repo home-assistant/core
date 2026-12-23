@@ -49,6 +49,7 @@ DEMO_CONFIG_ENTRY = {
 }
 
 TEST_HOST = "router.example.com"
+ROUTER_IP = "192.0.2.1"
 OTHER_HOST = "other.example.com"
 
 AUTH_ERROR = TrapError("invalid user name or password")
@@ -165,13 +166,28 @@ async def test_config_flow_accepts_trusted_certificate(
 
 
 @pytest.mark.usefixtures("mock_setup_entry", "socket_enabled")
+@pytest.mark.parametrize(
+    ("entry_host", "certificate_host", "certificate_ca"),
+    [
+        pytest.param(TEST_HOST, OTHER_HOST, "trusted", id="hostname_mismatch"),
+        pytest.param(TEST_HOST, TEST_HOST, "untrusted", id="untrusted_ca"),
+        pytest.param(ROUTER_IP, TEST_HOST, "trusted", id="ip_mismatch"),
+    ],
+)
 async def test_config_flow_shows_certificate_error(
-    hass: HomeAssistant, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    hass: HomeAssistant,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    entry_host: str,
+    certificate_host: str,
+    certificate_ca: str,
 ) -> None:
-    """Test a real TLS failure surfaces as the certificate error in the form."""
-    ca = create_certificate_authority(tmp_path, "ca")
-    certificate_file = issue_certificate(tmp_path, "router", ca, OTHER_HOST)
-    context = ssl.create_default_context(cafile=str(ca.trust_store))
+    """Test real TLS failures surface as the certificate error in the form."""
+    trusted_ca = create_certificate_authority(tmp_path, "trusted")
+    untrusted_ca = create_certificate_authority(tmp_path, "untrusted")
+    issuer = {"trusted": trusted_ca, "untrusted": untrusted_ca}[certificate_ca]
+    certificate_file = issue_certificate(tmp_path, "router", issuer, certificate_host)
+    context = ssl.create_default_context(cafile=str(trusted_ca.trust_store))
     monkeypatch.setattr(coordinator, "client_context", lambda: context)
 
     def connect(host: str, username: str, password: str, **kwargs: object) -> MagicMock:
@@ -189,7 +205,7 @@ async def test_config_flow_shows_certificate_error(
             result["flow_id"],
             user_input={
                 **DEMO_USER_INPUT,
-                CONF_HOST: TEST_HOST,
+                CONF_HOST: entry_host,
                 CONF_PORT: address[1],
                 CONF_VERIFY_SSL: True,
             },
@@ -198,7 +214,7 @@ async def test_config_flow_shows_certificate_error(
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "invalid_certificate"}
 
-    trusted_file = issue_certificate(tmp_path, "router-ok", ca, TEST_HOST)
+    trusted_file = issue_certificate(tmp_path, "router-ok", trusted_ca, TEST_HOST)
 
     def connect_trusted(
         host: str, username: str, password: str, **kwargs: object
