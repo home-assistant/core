@@ -7,7 +7,6 @@ from typing import Any, NamedTuple, cast, override
 import probatio
 
 from homeassistant import config as conf_util
-from homeassistant.components.light import ATTR_TRANSITION
 from homeassistant.components.scene import (
     DOMAIN as SCENE_DOMAIN,
     STATES,
@@ -34,7 +33,7 @@ from homeassistant.helpers.service import (
     async_extract_entity_ids,
     async_register_admin_service,
 )
-from homeassistant.helpers.state import async_reproduce_state
+from homeassistant.helpers.state import ReproduceStateOption, async_reproduce_state
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.loader import async_get_integration
 
@@ -220,10 +219,10 @@ async def async_setup_platform(
 
     async def apply_service(call: ServiceCall) -> None:
         """Apply a scene."""
-        reproduce_options = {}
+        reproduce_options: dict[str, Any] = {}
 
         if SceneServiceArgument.TRANSITION in call.data:
-            reproduce_options[ATTR_TRANSITION] = call.data[
+            reproduce_options[ReproduceStateOption.TRANSITION] = call.data[
                 SceneServiceArgument.TRANSITION
             ]
 

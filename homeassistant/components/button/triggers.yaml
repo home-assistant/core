@@ -5,11 +5,34 @@ pressed:
       - domain: input_button
       - domain: event
         device_class: button
+        capabilities:
+          event_types:
+            - single_press
+            - press_end
+            - press_start
+            - multi_press
+  fields:
+    press_count:
+      required: true
+      default: "1"
+      selector:
+        select:
+          translation_key: press_count
+          mode: dropdown
+          options:
+            - "1"
+            - "2"
+            - "3"
+            - "4"
 held:
   target:
     entity:
       - domain: event
         device_class: button
+        capabilities:
+          event_types:
+            - long_press_start
+            - long_press_end
   fields:
     interval:
       required: false
@@ -21,3 +44,7 @@ hold_ended:
     entity:
       - domain: event
         device_class: button
+        capabilities:
+          event_types:
+            - - long_press_start
+              - long_press_end

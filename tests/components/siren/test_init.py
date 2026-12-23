@@ -1,12 +1,19 @@
 """The tests for the siren component."""
 
+from enum import StrEnum
+from types import ModuleType
 from unittest.mock import MagicMock
 
 import pytest
+from pytest_homeassistant.common import import_and_test_deprecated_constant_enum
 
+from homeassistant.components import siren
 from homeassistant.components.siren import (
     SirenEntity,
+    SirenEntityCapabilityAttribute,
     SirenEntityDescription,
+    SirenService,
+    SirenServiceArgument,
     process_turn_on_params,
 )
 from homeassistant.components.siren.const import SirenEntityFeature
@@ -106,3 +113,50 @@ async def test_missing_tones_dict(hass: HomeAssistant) -> None:
     siren.hass = hass
     with pytest.raises(ServiceValidationError):
         process_turn_on_params(siren, {"tone": 3})
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(siren, id="siren"),
+        pytest.param(siren.const, id="siren.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param(
+            SirenEntityCapabilityAttribute.AVAILABLE_TONES, id="ATTR_AVAILABLE_TONES"
+        ),
+        pytest.param(SirenServiceArgument.DURATION, id="ATTR_DURATION"),
+        pytest.param(SirenServiceArgument.TONE, id="ATTR_TONE"),
+        pytest.param(SirenServiceArgument.VOLUME_LEVEL, id="ATTR_VOLUME_LEVEL"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: StrEnum,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, "ATTR_", "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param(SirenService.TOGGLE, id="SERVICE_TOGGLE"),
+        pytest.param(SirenService.TURN_OFF, id="SERVICE_TURN_OFF"),
+        pytest.param(SirenService.TURN_ON, id="SERVICE_TURN_ON"),
+    ],
+)
+def test_deprecated_core_constant_reexports(
+    caplog: pytest.LogCaptureFixture,
+    replacement: StrEnum,
+) -> None:
+    """Test the deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, siren, replacement, "SERVICE_", "2028.2.0"
+    )

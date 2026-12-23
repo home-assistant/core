@@ -24,6 +24,21 @@ def has_full_credentials(cred: dict[str, str]) -> bool:
     return bool(cred["password"] and cred["crypto_serial"] and cred["mac"])
 
 
+def async_disabled_serials(hass: HomeAssistant, entry_id: str) -> set[str]:
+    """Return the serials of the entry's devices the user has disabled.
+
+    An account can span several sites; disabling a unit that is not on this
+    network excludes it from setup and from the missing-address repair.
+    """
+    return {
+        identifier
+        for device in dr.async_entries_for_config_entry(dr.async_get(hass), entry_id)
+        if device.disabled
+        for domain, identifier in device.identifiers
+        if domain == DOMAIN
+    }
+
+
 def async_create_missing_address_issue(hass: HomeAssistant, entry_id: str) -> None:
     """Raise the fixable repair offering manual entry of missing LAN addresses."""
     ir.async_create_issue(
@@ -50,10 +65,11 @@ def async_reconcile_missing_address_issue(
     """
     addresses: dict[str, str] = entry.data.get(CONF_ADDRESSES, {})
     credentials: dict[str, dict[str, str]] = entry.data.get(CONF_CREDENTIALS, {})
+    disabled = async_disabled_serials(hass, entry.entry_id)
     if any(
         dr.format_mac(cred["mac"]) not in addresses
-        for cred in credentials.values()
-        if has_full_credentials(cred)
+        for serial, cred in credentials.items()
+        if has_full_credentials(cred) and serial not in disabled
     ):
         async_create_missing_address_issue(hass, entry.entry_id)
     else:

@@ -1,34 +1,52 @@
-"""Test the FastdotcomDataUpdateCoordindator."""
+"""Test the Fast.com sensors."""
 
-from unittest.mock import patch
+from unittest.mock import MagicMock
 
-from freezegun.api import FrozenDateTimeFactory
-from pytest_homeassistant.common import MockConfigEntry
+import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.fastdotcom.const import DEFAULT_NAME, DOMAIN
+from homeassistant.const import STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 from . import MOCK_DATA
 
 
-async def test_fastdotcom_data_update_coordinator(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+@pytest.mark.usefixtures("mock_fast_com")
+async def test_sensors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
 ) -> None:
-    """Test the update coordinator."""
-    config_entry = MockConfigEntry(
-        domain=DOMAIN,
-        unique_id="UNIQUE_TEST_ID",
-        title=DEFAULT_NAME,
-    )
-    config_entry.add_to_hass(hass)
+    """Test all sensors, including the download unique ID that must not change."""
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
 
-    with patch(
-        "homeassistant.components.fastdotcom.coordinator.fast_com",
-        return_value=MOCK_DATA,
-    ):
-        await hass.config_entries.async_setup(config_entry.entry_id)
-        await hass.async_block_till_done()
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
-    state = hass.states.get("sensor.fast_com_download")
-    assert state is not None
-    assert state.state == "100.0"
+
+@pytest.mark.parametrize(
+    ("measurement", "entity_id"),
+    [
+        ("upload_speed", "sensor.fast_com_upload"),
+        ("unloaded_ping", "sensor.fast_com_unloaded_ping"),
+    ],
+)
+async def test_failed_measurement(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_fast_com: MagicMock,
+    measurement: str,
+    entity_id: str,
+) -> None:
+    """Test a failed measurement is unknown and does not affect the download."""
+    mock_fast_com.return_value = MOCK_DATA | {measurement: 0}
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(entity_id).state == STATE_UNKNOWN
+    assert hass.states.get("sensor.fast_com_download").state == "100.0"

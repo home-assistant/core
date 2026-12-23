@@ -12,7 +12,7 @@ from PyViCare.PyViCareUtils import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.fan import DOMAIN as FAN_DOMAIN
-from homeassistant.const import ATTR_ICON, Platform
+from homeassistant.const import EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_component import async_update_entity
@@ -124,22 +124,34 @@ async def test_standby_quickmode(
     entity_id = hass.states.async_entity_ids(FAN_DOMAIN)[0]
     assert "standby" in hass.states.get(entity_id).attributes["vicare_quickmodes"]
     # The first state is published before the first poll.
-    assert hass.states.get(entity_id).attributes[ATTR_ICON] == "mdi:fan-off"
+    assert (
+        hass.states.get(entity_id).attributes[EntityStateAttribute.ICON]
+        == "mdi:fan-off"
+    )
 
     # The fixture runs sensor driven and reports the quickmode as inactive.
     await async_update_entity(hass, entity_id)
-    assert hass.states.get(entity_id).attributes[ATTR_ICON] == "mdi:fan-auto"
+    assert (
+        hass.states.get(entity_id).attributes[EntityStateAttribute.ICON]
+        == "mdi:fan-auto"
+    )
 
     with patch(GET_QUICKMODE, return_value=True):
         await async_update_entity(hass, entity_id)
-    assert hass.states.get(entity_id).attributes[ATTR_ICON] == "mdi:fan-off"
+    assert (
+        hass.states.get(entity_id).attributes[EntityStateAttribute.ICON]
+        == "mdi:fan-off"
+    )
 
     with patch(
         GET_QUICKMODE,
         side_effect=PyViCareNotSupportedFeatureError("standby"),
     ):
         await async_update_entity(hass, entity_id)
-    assert hass.states.get(entity_id).attributes[ATTR_ICON] == "mdi:fan-auto"
+    assert (
+        hass.states.get(entity_id).attributes[EntityStateAttribute.ICON]
+        == "mdi:fan-auto"
+    )
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -164,8 +176,14 @@ async def test_standby_quickmode_with_a_second_fan(
         await setup_integration(hass, mock_config_entry)
 
     entity_id = hass.states.async_entity_ids(FAN_DOMAIN)[0]
-    assert hass.states.get(entity_id).attributes[ATTR_ICON] == "mdi:fan-off"
+    assert (
+        hass.states.get(entity_id).attributes[EntityStateAttribute.ICON]
+        == "mdi:fan-off"
+    )
 
     # The fixture itself reports the quickmode as inactive.
     await async_update_entity(hass, entity_id)
-    assert hass.states.get(entity_id).attributes[ATTR_ICON] == "mdi:fan-auto"
+    assert (
+        hass.states.get(entity_id).attributes[EntityStateAttribute.ICON]
+        == "mdi:fan-auto"
+    )

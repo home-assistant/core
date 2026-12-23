@@ -7,6 +7,7 @@ from types import MappingProxyType
 from typing import Any
 from unittest.mock import patch
 
+from aiounifi import RequestError
 from aiounifi.models.device import DeviceState
 from aiounifi.models.message import MessageKey
 from freezegun.api import FrozenDateTimeFactory, freeze_time
@@ -37,15 +38,17 @@ from homeassistant.components.unifi.const import (
     DEFAULT_DETECTION_TIME,
     DEVICE_STATES,
 )
-from homeassistant.components.unifi.coordinator import POLL_INTERVAL
+from homeassistant.components.unifi.coordinator import (
+    FIREWALL_POLICY_POLL_INTERVAL,
+    WEBSOCKET_FALLBACK_INTERVAL,
+)
 from homeassistant.components.unifi.sensor import TELEMETRY_UPDATE_INTERVAL
 from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityCategory,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant
@@ -510,6 +513,63 @@ UPS_BATTERY_POOL_FIELDS = [
     if field in device["vbms_table"]["battpool"]
 ]
 
+SPEEDTEST_RESULT = {
+    "latency": 3,
+    "rundate": 1793934268,
+    "runtime": 26,
+    "status_download": 2,
+    "status_ping": 2,
+    "status_summary": 2,
+    "status_upload": 2,
+    "xput_download": 946.0,
+    "xput_upload": 492.0,
+}
+
+SPEEDTEST_DEVICE = {
+    "device_id": "mock-id",
+    "mac": "00:00:00:00:01:01",
+    "model": "UDMPROSE",
+    "name": "Device",
+    "state": 1,
+    "type": "udm",
+    "version": "4.0.42.10433",
+    "speedtest-status": SPEEDTEST_RESULT,
+}
+
+SPEEDTEST_DEVICE_WITHOUT_STATUS = {
+    key: value for key, value in SPEEDTEST_DEVICE.items() if key != "speedtest-status"
+}
+
+SPEEDTEST_DEVICE_NEW_RESULT = {
+    **SPEEDTEST_DEVICE,
+    "speedtest-status": {
+        **SPEEDTEST_RESULT,
+        "latency": 2,
+        "rundate": 1793984149,
+        "xput_download": 1014.0,
+        "xput_upload": 531.0,
+    },
+}
+
+# Reported by a UDM-SE while a speedtest runs.
+SPEEDTEST_STARTED = {
+    **SPEEDTEST_RESULT,
+    "latency": 2,
+    "rundate": 0,
+    "runtime": 0,
+    "status_download": 1,
+    "status_summary": 1,
+    "status_upload": 0,
+    "xput_download": 0.0,
+    "xput_upload": 0.0,
+}
+SPEEDTEST_PARTIAL = {
+    **SPEEDTEST_STARTED,
+    "status_download": 2,
+    "status_upload": 1,
+    "xput_download": 1014.0,
+}
+
 
 @pytest.mark.parametrize(
     "config_entry_options",
@@ -556,6 +616,7 @@ UPS_BATTERY_POOL_FIELDS = [
                 "model": "US16P150",
                 "name": "mock-name",
                 "port_overrides": [],
+                "speedtest-status": SPEEDTEST_RESULT,
                 "uptime_stats": {
                     "WAN": {
                         "availability": 100.0,
@@ -663,6 +724,7 @@ async def test_no_clients(hass: HomeAssistant) -> None:
     ],
 )
 @pytest.mark.parametrize("client_payload", [[WIRED_CLIENT, WIRELESS_CLIENT]])
+@pytest.mark.usefixtures("disable_polling")
 async def test_bandwidth_sensors(
     hass: HomeAssistant,
     mock_websocket_message: WebsocketMessageMock,
@@ -805,8 +867,9 @@ async def test_client_sensors_discovered_when_ssid_changes_to_allowed(
 
 
 @pytest.mark.parametrize("client_payload", [[WIRED_CLIENT]])
-@pytest.mark.usefixtures("config_entry_setup")
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.usefixtures(
+    "disable_polling", "entity_registry_enabled_by_default", "config_entry_setup"
+)
 async def test_wired_client_speed_sensor(
     hass: HomeAssistant,
     mock_websocket_message: WebsocketMessageMock,
@@ -838,6 +901,103 @@ async def test_wired_client_speed_sensor(
         await hass.async_block_till_done()
 
     assert hass.states.get("sensor.wired_client_link_speed").state == STATE_UNAVAILABLE
+
+
+@pytest.mark.parametrize("client_payload", [[WIRED_CLIENT.copy()]])
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_wired_client_speed_sensor_updates_from_fallback(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    config_entry_setup: MockConfigEntry,
+    client_payload: list[dict[str, Any]],
+    mock_requests: Callable[[str, str], None],
+) -> None:
+    """Refresh an entity when its handler has received no updates."""
+    assert hass.states.get("sensor.wired_client_link_speed").state == "1000"
+
+    client_payload[0]["wired_rate_mbps"] = 2500
+    aioclient_mock.clear_requests()
+    mock_requests()
+    async_fire_time_changed(
+        hass, dt_util.utcnow() + WEBSOCKET_FALLBACK_INTERVAL + timedelta(seconds=1)
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get("sensor.wired_client_link_speed").state == "2500"
+
+
+@pytest.mark.parametrize("client_payload", [[WIRED_CLIENT.copy()]])
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_omitted_client_sensor_stays_unavailable_after_fallback(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    config_entry_factory: ConfigEntryFactoryType,
+    client_payload: list[dict[str, Any]],
+    mock_requests: Callable[[str, str], None],
+) -> None:
+    """An omitted client is not made available by an unrelated refresh."""
+    client_payload[0]["last_seen"] = dt_util.as_timestamp(dt_util.utcnow())
+    await config_entry_factory()
+    assert hass.states.get("sensor.wired_client_link_speed").state == "1000"
+
+    client_payload.clear()
+    aioclient_mock.clear_requests()
+    mock_requests()
+    freezer.tick(timedelta(seconds=DEFAULT_DETECTION_TIME + 1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("sensor.wired_client_link_speed").state == STATE_UNAVAILABLE
+
+    freezer.tick(WEBSOCKET_FALLBACK_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("sensor.wired_client_link_speed").state == STATE_UNAVAILABLE
+
+
+@pytest.mark.parametrize(
+    "client_payload",
+    [
+        [
+            WIRED_CLIENT,
+            WIRED_CLIENT
+            | {"mac": "00:00:00:00:00:03", "hostname": "Other wired client"},
+        ]
+    ],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_websocket_fallback_failure_keeps_pushed_data(
+    hass: HomeAssistant,
+    config_entry_setup: MockConfigEntry,
+    client_payload: list[dict[str, Any]],
+    mock_websocket_message: WebsocketMessageMock,
+) -> None:
+    """A failed handler refresh keeps entities available for subsequent pushes."""
+    entity_ids = (
+        "sensor.wired_client_link_speed",
+        "sensor.other_wired_client_link_speed",
+    )
+    mock_websocket_message(message=MessageKey.CLIENT, data=client_payload[0])
+    await hass.async_block_till_done()
+
+    with patch.object(
+        config_entry_setup.runtime_data.api.clients, "update", side_effect=RequestError
+    ):
+        async_fire_time_changed(
+            hass, dt_util.utcnow() + WEBSOCKET_FALLBACK_INTERVAL + timedelta(seconds=1)
+        )
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    for entity_id in entity_ids:
+        assert hass.states.get(entity_id).state == "1000"
+
+    mock_websocket_message(
+        message=MessageKey.CLIENT,
+        data={**client_payload[0], "wired_rate_mbps": 2500},
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_ids[0]).state == "2500"
+    assert hass.states.get(entity_ids[1]).state == "1000"
 
 
 @pytest.mark.parametrize(
@@ -991,7 +1151,10 @@ async def test_poe_port_switches(
     # Validate state object
     poe_sensor = hass.states.get("sensor.mock_name_port_1_poe_power")
     assert poe_sensor.state == "2.56"
-    assert poe_sensor.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.POWER
+    assert (
+        poe_sensor.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == SensorDeviceClass.POWER
+    )
 
     # Update state object
     device_1 = deepcopy(DEVICE_1)
@@ -1039,7 +1202,9 @@ async def test_poe_port_switches(
 @pytest.mark.parametrize("wlan_payload", [[WLAN]])
 async def test_wlan_client_sensors(
     hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
     config_entry_factory: ConfigEntryFactoryType,
+    mock_requests: Callable[[str, str], None],
     mock_websocket_message: WebsocketMessageMock,
     mock_websocket_state: WebsocketStateManager,
     client_payload: list[dict[str, Any]],
@@ -1082,6 +1247,8 @@ async def test_wlan_client_sensors(
     wireless_client_2["essid"] = "SSID 1"
     mock_websocket_message(message=MessageKey.CLIENT, data=wireless_client_2)
     await hass.async_block_till_done()
+    aioclient_mock.clear_requests()
+    mock_requests()
 
     ssid_1 = hass.states.get("sensor.ssid_1_clients")
     assert ssid_1.state == "1"
@@ -1096,6 +1263,8 @@ async def test_wlan_client_sensors(
 
     wireless_client_1["essid"] = "SSID"
     mock_websocket_message(message=MessageKey.CLIENT, data=wireless_client_1)
+    aioclient_mock.clear_requests()
+    mock_requests()
 
     async_fire_time_changed(hass, dt_util.utcnow() + SCAN_INTERVAL)
     await hass.async_block_till_done()
@@ -1107,6 +1276,8 @@ async def test_wlan_client_sensors(
 
     wireless_client_2["last_seen"] = 0
     mock_websocket_message(message=MessageKey.CLIENT, data=wireless_client_2)
+    aioclient_mock.clear_requests()
+    mock_requests()
 
     async_fire_time_changed(hass, dt_util.utcnow() + SCAN_INTERVAL)
     await hass.async_block_till_done()
@@ -1122,6 +1293,8 @@ async def test_wlan_client_sensors(
 
     # Controller reconnects, the recovery refetches the clients and the mocked
     # payload still lists one on the SSID
+    wireless_client_1["essid"] = "SSID 1"
+    aioclient_mock.clear_requests()
     await mock_websocket_state.reconnect()
     assert hass.states.get("sensor.ssid_1_clients").state == "1"
 
@@ -1292,8 +1465,11 @@ async def test_ups_battery_pool_sensors(
     power_factor = hass.states.get(f"sensor.{device_name}_output_power_factor")
     assert power_factor is not None
     assert power_factor.state == "0.98"
-    assert power_factor.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.POWER_FACTOR
-    assert power_factor.attributes.get(ATTR_UNIT_OF_MEASUREMENT) is None
+    assert (
+        power_factor.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.POWER_FACTOR
+    )
+    assert power_factor.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) is None
 
     updated_device_data = deepcopy(device_payload[0])
     updated_device_data["vbms_table"]["battpool"]["batteryLevel"] = 95
@@ -1550,6 +1726,125 @@ async def test_device_system_stats(
 
     assert hass.states.get("sensor.device_cpu_utilization").state == "7.7"
     assert hass.states.get("sensor.device_memory_utilization").state == "33.3"
+
+
+def _speedtest_states(hass: HomeAssistant) -> tuple[str, str, str]:
+    """Return the download, upload and ping states."""
+    return (
+        hass.states.get("sensor.device_speedtest_download").state,
+        hass.states.get("sensor.device_speedtest_upload").state,
+        hass.states.get("sensor.device_speedtest_ping").state,
+    )
+
+
+@pytest.mark.parametrize("device_payload", [[SPEEDTEST_DEVICE]])
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "config_entry_setup")
+async def test_device_speedtest(
+    hass: HomeAssistant,
+    mock_websocket_message: WebsocketMessageMock,
+) -> None:
+    """Verify that speedtest sensors follow completed results and availability."""
+    assert _speedtest_states(hass) == ("946.0", "492.0", "3")
+
+    mock_websocket_message(
+        message=MessageKey.DEVICE,
+        data=SPEEDTEST_DEVICE_NEW_RESULT,
+    )
+    assert _speedtest_states(hass) == ("1014.0", "531.0", "2")
+
+    mock_websocket_message(
+        message=MessageKey.DEVICE, data={**SPEEDTEST_DEVICE, "disabled": True}
+    )
+    assert _speedtest_states(hass) == (STATE_UNAVAILABLE,) * 3
+
+
+@pytest.mark.parametrize("device_payload", [[SPEEDTEST_DEVICE]])
+@pytest.mark.parametrize(
+    "running_device",
+    [
+        pytest.param(SPEEDTEST_DEVICE_WITHOUT_STATUS, id="missing"),
+        pytest.param(
+            {**SPEEDTEST_DEVICE, "speedtest-status": None},
+            id="null",
+        ),
+        pytest.param({**SPEEDTEST_DEVICE, "speedtest-status": {}}, id="empty"),
+        pytest.param(
+            {**SPEEDTEST_DEVICE, "speedtest-status": SPEEDTEST_STARTED},
+            id="started",
+        ),
+        pytest.param(
+            {**SPEEDTEST_DEVICE, "speedtest-status": SPEEDTEST_PARTIAL},
+            id="partial",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "config_entry_setup")
+async def test_device_speedtest_keeps_result_during_run(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_websocket_message: WebsocketMessageMock,
+    running_device: dict[str, Any],
+) -> None:
+    """Verify a running speedtest keeps the entities and last completed result."""
+    mock_websocket_message(message=MessageKey.DEVICE, data=running_device)
+    await hass.async_block_till_done()
+
+    assert _speedtest_states(hass) == ("946.0", "492.0", "3")
+    assert entity_registry.async_get("sensor.device_speedtest_download") is not None
+
+    mock_websocket_message(
+        message=MessageKey.DEVICE,
+        data=SPEEDTEST_DEVICE_NEW_RESULT,
+    )
+    assert _speedtest_states(hass) == ("1014.0", "531.0", "2")
+
+
+@pytest.mark.parametrize(
+    "device_payload", [[{**SPEEDTEST_DEVICE, "speedtest-status": {}}]]
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "config_entry_setup")
+async def test_device_speedtest_discovered_after_setup(
+    hass: HomeAssistant,
+    mock_websocket_message: WebsocketMessageMock,
+) -> None:
+    """Verify sensors appear without a reload if setup happened during a run."""
+    assert hass.states.get("sensor.device_speedtest_download") is None
+
+    mock_websocket_message(message=MessageKey.DEVICE, data=SPEEDTEST_DEVICE)
+    await hass.async_block_till_done()
+
+    assert _speedtest_states(hass) == ("946.0", "492.0", "3")
+
+
+@pytest.mark.parametrize(
+    "device_payload",
+    [[{**SPEEDTEST_DEVICE, "speedtest-status": SPEEDTEST_STARTED}]],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "config_entry_setup")
+async def test_device_speedtest_no_completed_result(
+    hass: HomeAssistant,
+    mock_websocket_message: WebsocketMessageMock,
+) -> None:
+    """Verify sensors are unknown until a speedtest completes."""
+    assert _speedtest_states(hass) == (STATE_UNKNOWN,) * 3
+
+    mock_websocket_message(message=MessageKey.DEVICE, data=SPEEDTEST_DEVICE)
+    assert _speedtest_states(hass) == ("946.0", "492.0", "3")
+
+
+@pytest.mark.parametrize(
+    "device_payload",
+    [
+        pytest.param([SPEEDTEST_DEVICE_WITHOUT_STATUS], id="missing"),
+        pytest.param([{**SPEEDTEST_DEVICE, "speedtest-status": {}}], id="empty"),
+    ],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "config_entry_setup")
+async def test_device_speedtest_not_supported(hass: HomeAssistant) -> None:
+    """Verify a device without speedtest data gets no speedtest sensors."""
+    assert hass.states.get("sensor.device_speedtest_download") is None
+    assert hass.states.get("sensor.device_speedtest_upload") is None
+    assert hass.states.get("sensor.device_speedtest_ping") is None
 
 
 @pytest.mark.parametrize(
@@ -1887,16 +2182,14 @@ async def test_port_link_speed_sensors(
     p2_reg_entry = entity_registry.async_get("sensor.mock_name_port_2_link_speed")
     assert p2_reg_entry.disabled_by == RegistryEntryDisabler.INTEGRATION
 
-    # Port with speed 0 should not create an entity
-    assert not entity_registry.async_get("sensor.mock_name_port_3_link_speed")
+    p3_reg_entry = entity_registry.async_get("sensor.mock_name_port_3_link_speed")
+    assert p3_reg_entry.disabled_by == RegistryEntryDisabler.INTEGRATION
 
     # Enable entity
-    entity_registry.async_update_entity(
-        entity_id="sensor.mock_name_port_1_link_speed", disabled_by=None
-    )
-    entity_registry.async_update_entity(
-        entity_id="sensor.mock_name_port_2_link_speed", disabled_by=None
-    )
+    for port in (1, 2, 3):
+        entity_registry.async_update_entity(
+            entity_id=f"sensor.mock_name_port_{port}_link_speed", disabled_by=None
+        )
     await hass.async_block_till_done()
 
     async_fire_time_changed(
@@ -1908,15 +2201,28 @@ async def test_port_link_speed_sensors(
     # Verify sensor state
     assert hass.states.get("sensor.mock_name_port_1_link_speed").state == "1000"
     assert hass.states.get("sensor.mock_name_port_2_link_speed").state == "100"
+    assert hass.states.get("sensor.mock_name_port_3_link_speed").state == "0"
 
     # Verify state update
     device_1 = device_payload[0]
     device_1["port_table"][0]["speed"] = 100
+    device_1["port_table"][2]["up"] = True
+    device_1["port_table"][2]["speed"] = 1000
 
     mock_websocket_message(message=MessageKey.DEVICE, data=device_1)
     await hass.async_block_till_done()
 
     assert hass.states.get("sensor.mock_name_port_1_link_speed").state == "100"
+    assert hass.states.get("sensor.mock_name_port_3_link_speed").state == "1000"
+
+    # Verify a port that loses its link keeps its entity
+    device_1["port_table"][0]["up"] = False
+    device_1["port_table"][0]["speed"] = 0
+
+    mock_websocket_message(message=MessageKey.DEVICE, data=device_1)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.mock_name_port_1_link_speed").state == "0"
 
 
 @pytest.mark.parametrize(
@@ -1944,10 +2250,12 @@ async def test_port_link_speed_sensors(
 )
 async def test_device_client_sensors(
     hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
     entity_registry: er.EntityRegistry,
     config_entry_factory: ConfigEntryFactoryType,
+    mock_requests: Callable[[str, str], None],
     mock_websocket_message: WebsocketMessageMock,
-    client_payload: dict[str, Any],
+    client_payload: list[dict[str, Any]],
 ) -> None:
     """Verify that WLAN client sensors are working as expected."""
     client_payload += [
@@ -2014,6 +2322,8 @@ async def test_device_client_sensors(
     wireless_client_1 = client_payload[2]
     wireless_client_1["last_seen"] = 0
     mock_websocket_message(message=MessageKey.CLIENT, data=wireless_client_1)
+    aioclient_mock.clear_requests()
+    mock_requests()
 
     async_fire_time_changed(hass, dt_util.utcnow() + SCAN_INTERVAL)
     await hass.async_block_till_done()
@@ -2378,6 +2688,63 @@ async def test_wan_monitor_latency(
     mock_websocket_message(message=MessageKey.DEVICE, data=device)
 
     # Verify state update
+    assert hass.states.get(entity_id).state == updated_state
+
+
+@pytest.mark.parametrize(
+    "device_payload",
+    [
+        [
+            {
+                "device_id": "mock-id",
+                "mac": "00:00:00:00:01:01",
+                "model": "US16P150",
+                "name": "Device",
+                "state": 1,
+                "type": "usw",
+                "version": "4.0.42.10433",
+                "temperatures": [{"name": "CPU", "type": "cpu", "value": 54000.0}],
+            }
+        ]
+    ],
+)
+@pytest.mark.parametrize(
+    ("updated_value", "updated_state"),
+    [
+        pytest.param(55500.0, "55.5", id="millidegrees"),
+        pytest.param("55500", "55.5", id="string-millidegrees"),
+        pytest.param(1000.0, "1000.0", id="at-threshold"),
+        pytest.param(1001.0, "1.001", id="above-threshold"),
+    ],
+)
+@pytest.mark.usefixtures("config_entry_setup")
+async def test_device_temperature_conversion(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    mock_websocket_message: WebsocketMessageMock,
+    device_payload: list[dict[str, Any]],
+    updated_value: float | str,
+    updated_state: str,
+) -> None:
+    """Verify large temperature readings are converted to degrees."""
+    device = deepcopy(device_payload[0])
+
+    entity_id = "sensor.device_cpu_temperature"
+    entity_registry.async_update_entity(entity_id=entity_id, disabled_by=None)
+    await hass.async_block_till_done()
+    async_fire_time_changed(
+        hass,
+        dt_util.utcnow() + timedelta(seconds=RELOAD_AFTER_UPDATE_DELAY + 1),
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get(entity_id).state == "54.0"
+
+    freezer.tick(TELEMETRY_UPDATE_INTERVAL)
+    device["temperatures"][0]["value"] = updated_value
+    mock_websocket_message(message=MessageKey.DEVICE, data=device)
+
     assert hass.states.get(entity_id).state == updated_state
 
 
@@ -3003,7 +3370,7 @@ async def test_firewall_policy_schedule_status_follows_polling(
     aioclient_mock.clear_requests()
     mock_requests()
 
-    freezer.tick(POLL_INTERVAL)
+    freezer.tick(FIREWALL_POLICY_POLL_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get(SCHEDULE_STATUS_ENTITY).state == "disabled"

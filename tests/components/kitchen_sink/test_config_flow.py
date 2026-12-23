@@ -39,7 +39,9 @@ def infrared_only() -> Generator[None]:
 
 async def test_import(hass: HomeAssistant) -> None:
     """Test that we can import a config entry."""
-    with patch("homeassistant.components.kitchen_sink.async_setup_entry"):
+    with patch(
+        "homeassistant.components.kitchen_sink.async_setup_entry", return_value=None
+    ):
         assert await setup.async_setup_component(hass, DOMAIN, {DOMAIN: {}})
         await hass.async_block_till_done()
 
@@ -67,7 +69,7 @@ async def test_import_once(hass: HomeAssistant) -> None:
 
     # Test importing again doesn't create a 2nd entry
     with patch(
-        "homeassistant.components.kitchen_sink.async_setup_entry"
+        "homeassistant.components.kitchen_sink.async_setup_entry", return_value=None
     ) as mock_setup_entry:
         result = await hass.config_entries.flow.async_init(
             DOMAIN,

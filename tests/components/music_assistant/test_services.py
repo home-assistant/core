@@ -6,24 +6,20 @@ from unittest.mock import AsyncMock, MagicMock, call
 from music_assistant_client.helpers import LinkedUser
 from music_assistant_models.auth import AuthProviderType
 from music_assistant_models.enums import MediaType
-from music_assistant_models.errors import MediaNotFoundError, UserNotFoundError
+from music_assistant_models.errors import UserNotFoundError
 from music_assistant_models.media_items import SearchResults
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, MockUser
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.music_assistant.const import (
-    ATTR_FAVORITE,
-    ATTR_MEDIA_TYPE,
-    DOMAIN,
-)
+from homeassistant.components.music_assistant.const import DOMAIN
 from homeassistant.components.music_assistant.services import (
     MusicAssistantService,
     MusicAssistantServiceArgument,
 )
 from homeassistant.const import CommonServiceArgument
 from homeassistant.core import Context, HomeAssistant
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import ServiceValidationError
 
 from .common import create_library_albums_from_fixture, setup_integration_from_fixtures
 
@@ -242,7 +238,7 @@ async def test_get_library_action(
         MusicAssistantService.GET_LIBRARY,
         {
             CommonServiceArgument.CONFIG_ENTRY_ID: entry.entry_id,
-            ATTR_MEDIA_TYPE: media_type,
+            MusicAssistantServiceArgument.MEDIA_TYPE: media_type,
         },
         blocking=True,
         return_response=True,
@@ -264,10 +260,10 @@ async def test_get_library_action_favorite_filter(
     entry = await setup_integration_from_fixtures(hass, music_assistant_client)
     data = {
         CommonServiceArgument.CONFIG_ENTRY_ID: entry.entry_id,
-        ATTR_MEDIA_TYPE: "album",
+        MusicAssistantServiceArgument.MEDIA_TYPE: "album",
     }
     if favorite is not None:
-        data[ATTR_FAVORITE] = favorite
+        data[MusicAssistantServiceArgument.FAVORITE] = favorite
 
     await hass.services.async_call(
         DOMAIN,
@@ -311,7 +307,7 @@ async def test_get_library_action_with_username(
         MusicAssistantService.GET_LIBRARY,
         {
             CommonServiceArgument.CONFIG_ENTRY_ID: entry.entry_id,
-            ATTR_MEDIA_TYPE: media_type,
+            MusicAssistantServiceArgument.MEDIA_TYPE: media_type,
             MusicAssistantServiceArgument.USERNAME: "user_user",
         },
         blocking=True,
@@ -337,7 +333,7 @@ async def test_get_library_action_with_unknown_username(
             MusicAssistantService.GET_LIBRARY,
             {
                 CommonServiceArgument.CONFIG_ENTRY_ID: entry.entry_id,
-                ATTR_MEDIA_TYPE: "track",
+                MusicAssistantServiceArgument.MEDIA_TYPE: "track",
                 MusicAssistantServiceArgument.USERNAME: "nobody",
             },
             blocking=True,
@@ -348,26 +344,42 @@ async def test_get_library_action_with_unknown_username(
 
 
 @pytest.mark.parametrize(
-    ("extra_data", "expected_user"),
+    ("schema_version", "extra_data", "expected_user", "expected_schema"),
     [
         pytest.param(
-            {MusicAssistantServiceArgument.USERNAME: "john"}, "john", id="given_user"
+            101,
+            {MusicAssistantServiceArgument.USERNAME: "john"},
+            "john",
+            101,
+            id="given_user",
         ),
         pytest.param(
+            101,
             {},
             {"provider": "homeassistant", "user_id": "ha_user_1", "required": False},
+            101,
             id="calling_user",
         ),
+        pytest.param(
+            100,
+            {MusicAssistantServiceArgument.USERNAME: "john"},
+            "john",
+            101,
+            id="given_user_older_server",
+        ),
+        pytest.param(100, {}, None, None, id="older_server"),
     ],
 )
 async def test_add_to_playlist_action(
     hass: HomeAssistant,
     music_assistant_client: MagicMock,
+    schema_version: int,
     extra_data: dict[str, Any],
-    expected_user: str | dict[str, Any],
+    expected_user: str | dict[str, Any] | None,
+    expected_schema: int | None,
 ) -> None:
-    """Test add_to_playlist adds to a library playlist as the user."""
-    music_assistant_client.server_info.schema_version = 101
+    """Test add_to_playlist adds to a library playlist as a user where supported."""
+    music_assistant_client.server_info.schema_version = schema_version
     entry = await setup_integration_from_fixtures(hass, music_assistant_client)
     MockUser(id="ha_user_1", is_owner=True).add_to_hass(hass)
     await hass.services.async_call(
@@ -385,13 +397,12 @@ async def test_add_to_playlist_action(
         blocking=True,
         context=Context(user_id="ha_user_1"),
     )
-    assert music_assistant_client.send_command.call_args == call(
-        "music/playlists/add_playlist_tracks",
-        db_playlist_id="12",
-        uris=["spotify://track/1234", "library://track/5"],
-        require_schema=101,
-        user=expected_user,
-    )
+    sent = music_assistant_client.send_command.call_args
+    assert sent.args == ("music/playlists/add_playlist_tracks",)
+    assert sent.kwargs["db_playlist_id"] == "12"
+    assert sent.kwargs["uris"] == ["spotify://track/1234", "library://track/5"]
+    assert sent.kwargs.get("user") == expected_user
+    assert sent.kwargs["require_schema"] == expected_schema
 
 
 async def test_add_to_playlist_action_provider_playlist(
@@ -399,7 +410,6 @@ async def test_add_to_playlist_action_provider_playlist(
     music_assistant_client: MagicMock,
 ) -> None:
     """Test add_to_playlist refuses a playlist that is not in the library."""
-    music_assistant_client.server_info.schema_version = 101
     entry = await setup_integration_from_fixtures(hass, music_assistant_client)
     with pytest.raises(ServiceValidationError) as err:
         await hass.services.async_call(
@@ -414,27 +424,3 @@ async def test_add_to_playlist_action_provider_playlist(
         )
     assert err.value.translation_key == "playlist_not_in_library"
     music_assistant_client.send_command.assert_not_called()
-
-
-async def test_add_to_playlist_action_older_server_error(
-    hass: HomeAssistant,
-    music_assistant_client: MagicMock,
-) -> None:
-    """Test add_to_playlist sends no user to an older server and converts its errors."""
-    music_assistant_client.server_info.schema_version = 100
-    entry = await setup_integration_from_fixtures(hass, music_assistant_client)
-    music_assistant_client.send_command.side_effect = MediaNotFoundError(
-        "Playlist 999 not found"
-    )
-    with pytest.raises(HomeAssistantError, match="Playlist 999 not found"):
-        await hass.services.async_call(
-            DOMAIN,
-            MusicAssistantService.ADD_TO_PLAYLIST,
-            {
-                CommonServiceArgument.CONFIG_ENTRY_ID: entry.entry_id,
-                MusicAssistantServiceArgument.PLAYLIST: "library://playlist/999",
-                MusicAssistantServiceArgument.MEDIA_ID: "library://track/5",
-            },
-            blocking=True,
-        )
-    assert "user" not in music_assistant_client.send_command.call_args.kwargs

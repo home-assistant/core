@@ -42,6 +42,7 @@ class PranaSensorEntityDescription(SensorEntityDescription):
     key: PranaSensorType
     state_class: SensorStateClass = SensorStateClass.MEASUREMENT
     value_fn: Callable[[PranaCoordinator], StateType | None]
+    supported_fn: Callable[[PranaCoordinator], bool] = lambda _: True
 
 
 ENTITIES: tuple[PranaSensorEntityDescription, ...] = (
@@ -75,6 +76,16 @@ ENTITIES: tuple[PranaSensorEntityDescription, ...] = (
         value_fn=lambda coord: coord.data.inside_temperature,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         device_class=SensorDeviceClass.TEMPERATURE,
+        supported_fn=lambda coord: not coord.is_neo,
+    ),
+    # On Prana Neo this probe measures the supply air temperature.
+    PranaSensorEntityDescription(
+        key=PranaSensorType.INSIDE_TEMPERATURE,
+        translation_key="supply_temperature",
+        value_fn=lambda coord: coord.data.inside_temperature,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        supported_fn=lambda coord: coord.is_neo,
     ),
     PranaSensorEntityDescription(
         key=PranaSensorType.INSIDE_TEMPERATURE_2,
@@ -96,6 +107,16 @@ ENTITIES: tuple[PranaSensorEntityDescription, ...] = (
         value_fn=lambda coord: coord.data.outside_temperature_2,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         device_class=SensorDeviceClass.TEMPERATURE,
+        supported_fn=lambda coord: not coord.is_neo,
+    ),
+    # On Prana Neo this probe measures the extract air temperature.
+    PranaSensorEntityDescription(
+        key=PranaSensorType.OUTSIDE_TEMPERATURE_2,
+        translation_key="extract_temperature",
+        value_fn=lambda coord: coord.data.outside_temperature_2,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        supported_fn=lambda coord: coord.is_neo,
     ),
 )
 
@@ -106,10 +127,12 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Prana sensor entities from a config entry."""
+    coordinator = entry.runtime_data
     async_add_entities(
-        PranaSensor(entry.runtime_data, description)
+        PranaSensor(coordinator, description)
         for description in ENTITIES
-        if description.value_fn(entry.runtime_data) is not None
+        if description.supported_fn(coordinator)
+        and description.value_fn(coordinator) is not None
     )
 
 

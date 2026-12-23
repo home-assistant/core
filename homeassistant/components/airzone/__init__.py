@@ -163,11 +163,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: AirzoneConfigEntry) -> N
         ws_device_id: str | None = None
         ws_data: dict[str, Any] | None = coordinator.data.get(AZD_WEBSERVER)
         if ws_data is not None:
+            connections = set()
+
             mac = ws_data.get(AZD_MAC, "")
+            if mac is not None:
+                connections.add((dr.CONNECTION_NETWORK_MAC, mac))
 
             ws_device = device_registry.async_get_or_create(
                 config_entry_id=entry.entry_id,
-                connections={(dr.CONNECTION_NETWORK_MAC, mac)},
+                connections=connections,
                 identifiers={(DOMAIN, f"{entry.entry_id}_ws")},
                 manufacturer=MANUFACTURER,
                 model=ws_data.get(AZD_MODEL),
