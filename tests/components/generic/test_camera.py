@@ -718,50 +718,54 @@ async def test_stream_forwards_newer_cached_image(
         CONF_FRAMERATE: 20,
     }
     await help_setup_mock_config_entry(hass, options)
+    camera = get_camera_from_entity_id(hass, "camera.config_test")
     client = await hass_client()
 
-    outcomes = iter(
-        [
-            httpx2.Response(200, content=b"first"),
-            httpx2.Response(200, content=b"second"),
-            httpx2.TimeoutException(""),
-            httpx2.TimeoutException(""),
-            httpx2.TimeoutException(""),
-            httpx2.Response(200, content=b""),
-        ]
-    )
+    respx.get("http://example.com/still.jpg").side_effect = [
+        httpx2.Response(200, content=b"first"),
+        httpx2.Response(200, content=b"second"),
+        httpx2.TimeoutException(""),
+        httpx2.Response(200, content=b"newer"),
+        httpx2.TimeoutException(""),
+        httpx2.TimeoutException(""),
+        httpx2.Response(200, content=b""),
+    ]
+
+    poll_gate = asyncio.Event()
+    original_image = camera.async_camera_image
     in_snapshot = False
+    stream_polls = 0
 
-    def _response(_request: Any) -> httpx2.Response:
-        if in_snapshot:
-            return httpx2.Response(200, content=b"newer")
-        outcome = next(outcomes)
-        if isinstance(outcome, Exception):
-            raise outcome
-        return outcome
+    async def _gated_image(*args: Any, **kwargs: Any) -> bytes | None:
+        nonlocal stream_polls
+        if not in_snapshot:
+            stream_polls += 1
+            if stream_polls == 4:
+                await poll_gate.wait()
+        return await original_image(*args, **kwargs)
 
-    respx.get("http://example.com/still.jpg").mock(side_effect=_response)
+    with patch.object(camera, "async_camera_image", _gated_image):
+        async with client.get(
+            "/api/camera_proxy_stream/camera.config_test?interval=0.5"
+        ) as response:
+            assert response.status == HTTPStatus.OK
+            chunks: list[bytes] = []
+            while b"".join(chunks).count(b"--frameboundary\r\n") < 4:
+                chunk = await response.content.read(1024)
+                assert chunk
+                chunks.append(chunk)
 
-    async with client.get(
-        "/api/camera_proxy_stream/camera.config_test?interval=0.5"
-    ) as response:
-        assert response.status == HTTPStatus.OK
-        chunks: list[bytes] = []
-        while b"".join(chunks).count(b"--frameboundary\r\n") < 4:
-            chunk = await response.content.read(1024)
-            assert chunk
-            chunks.append(chunk)
+            in_snapshot = True
+            try:
+                snapshot = await client.get("/api/camera_proxy/camera.config_test")
+                assert await snapshot.read() == b"newer"
+            finally:
+                in_snapshot = False
+            # Advance past the 50 ms cache window before releasing the poll.
+            await asyncio.sleep(0.06)
+            poll_gate.set()
 
-        in_snapshot = True
-        try:
-            snapshot = await client.get("/api/camera_proxy/camera.config_test")
-            assert await snapshot.read() == b"newer"
-        finally:
-            in_snapshot = False
-        # Expire the 50 ms frame-rate cache before the next stream poll.
-        await asyncio.sleep(0.06)
-
-        body = b"".join(chunks) + await response.content.read()
+            body = b"".join(chunks) + await response.content.read()
 
     assert _mjpeg_parts(body) == [
         b"first",
