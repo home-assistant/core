@@ -3416,72 +3416,7 @@
     'state': 'unknown',
   })
 # ---
-# name: test_events[mock_generic_switch_multi][event.mock_generic_switch_button_1-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': dict({
-      <EventEntityCapabilityAttribute.EVENT_TYPES: 'event_types'>: list([
-        'multi_press_1',
-        'multi_press_2',
-        'long_press',
-        'long_release',
-      ]),
-    }),
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000012-MatterNodeDevice'), ('matter', 'serial_serial_18')]>,
-    'disabled_by': None,
-    'domain': 'event',
-    'entity_category': None,
-    'entity_id': 'event.mock_generic_switch_button_1',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Button (1)',
-    'options': dict({
-    }),
-    'original_device_class': <EventDeviceClass.BUTTON: 'button'>,
-    'original_icon': None,
-    'original_name': 'Button (1)',
-    'platform': 'matter',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'button',
-    'unique_id': '00000000000004D2-0000000000000012-MatterNodeDevice-1-GenericSwitch-59-1',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_events[mock_generic_switch_multi][event.mock_generic_switch_button_1-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'button',
-      <EventEntityStateAttribute.EVENT_TYPE: 'event_type'>: None,
-      <EventEntityCapabilityAttribute.EVENT_TYPES: 'event_types'>: list([
-        'multi_press_1',
-        'multi_press_2',
-        'long_press',
-        'long_release',
-      ]),
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mock Generic Switch Button (1)',
-    }),
-    'context': <ANY>,
-    'entity_id': 'event.mock_generic_switch_button_1',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'unknown',
-  })
-# ---
-# name: test_events[mock_generic_switch_multi][event.mock_generic_switch_button_fancy_button-entry]
+# name: test_events[mock_generic_switch_multi][event.mock_generic_switch_button_blinds_up-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -3504,7 +3439,7 @@
     'disabled_by': None,
     'domain': 'event',
     'entity_category': None,
-    'entity_id': 'event.mock_generic_switch_button_fancy_button',
+    'entity_id': 'event.mock_generic_switch_button_blinds_up',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -3512,12 +3447,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Button (Fancy Button)',
+    'object_id_base': 'Button (Blinds up)',
     'options': dict({
     }),
     'original_device_class': <EventDeviceClass.BUTTON: 'button'>,
     'original_icon': None,
-    'original_name': 'Button (Fancy Button)',
+    'original_name': 'Button (Blinds up)',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -3527,7 +3462,7 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_events[mock_generic_switch_multi][event.mock_generic_switch_button_fancy_button-state]
+# name: test_events[mock_generic_switch_multi][event.mock_generic_switch_button_blinds_up-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'button',
@@ -3540,10 +3475,75 @@
         'long_press',
         'long_release',
       ]),
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mock Generic Switch Button (Fancy Button)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mock Generic Switch Button (Blinds up)',
     }),
     'context': <ANY>,
-    'entity_id': 'event.mock_generic_switch_button_fancy_button',
+    'entity_id': 'event.mock_generic_switch_button_blinds_up',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
+  })
+# ---
+# name: test_events[mock_generic_switch_multi][event.mock_generic_switch_button_lights-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <EventEntityCapabilityAttribute.EVENT_TYPES: 'event_types'>: list([
+        'multi_press_1',
+        'multi_press_2',
+        'long_press',
+        'long_release',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000012-MatterNodeDevice'), ('matter', 'serial_serial_18')]>,
+    'disabled_by': None,
+    'domain': 'event',
+    'entity_category': None,
+    'entity_id': 'event.mock_generic_switch_button_lights',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Button (Lights)',
+    'options': dict({
+    }),
+    'original_device_class': <EventDeviceClass.BUTTON: 'button'>,
+    'original_icon': None,
+    'original_name': 'Button (Lights)',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'button',
+    'unique_id': '00000000000004D2-0000000000000012-MatterNodeDevice-1-GenericSwitch-59-1',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_events[mock_generic_switch_multi][event.mock_generic_switch_button_lights-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'button',
+      <EventEntityStateAttribute.EVENT_TYPE: 'event_type'>: None,
+      <EventEntityCapabilityAttribute.EVENT_TYPES: 'event_types'>: list([
+        'multi_press_1',
+        'multi_press_2',
+        'long_press',
+        'long_release',
+      ]),
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mock Generic Switch Button (Lights)',
+    }),
+    'context': <ANY>,
+    'entity_id': 'event.mock_generic_switch_button_lights',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

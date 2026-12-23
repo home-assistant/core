@@ -80,11 +80,11 @@ async def test_generic_switch_multi_node(
     matter_node: MatterNode,
 ) -> None:
     """Test event entity for a GenericSwitch node with multiple buttons."""
-    state_button_1 = hass.states.get("event.mock_generic_switch_button_1")
+    state_button_1 = hass.states.get("event.mock_generic_switch_button_lights")
     assert state_button_1
     assert state_button_1.state == "unknown"
-    # name should be 'DeviceName Button (1)'
-    assert state_button_1.name == "Mock Generic Switch Button (1)"
+    # name should be 'DeviceName Button (Lights)' due to UserLabel 'Lights'
+    assert state_button_1.name == "Mock Generic Switch Button (Lights)"
     # check event_types from featuremap 30 (0b11110) and MultiPressMax unset (default 2)
     assert state_button_1.attributes[EventEntityCapabilityAttribute.EVENT_TYPES] == [
         "multi_press_1",
@@ -93,12 +93,12 @@ async def test_generic_switch_multi_node(
         "long_release",
     ]
     # check button 2
-    state_button_2 = hass.states.get("event.mock_generic_switch_button_fancy_button")
+    state_button_2 = hass.states.get("event.mock_generic_switch_button_blinds_up")
     assert state_button_2
     assert state_button_2.state == "unknown"
-    # name should be 'DeviceName Button (Fancy Button)' due to
-    # ha_entitylabel 'Fancy Button'
-    assert state_button_2.name == "Mock Generic Switch Button (Fancy Button)"
+    # name should be 'DeviceName Button (Blinds up)' due to UserLabel 'Blinds up',
+    # which wins over the ha_entitylabel FixedLabel 'Fancy Button'
+    assert state_button_2.name == "Mock Generic Switch Button (Blinds up)"
     # check event_types from featuremap 30 (0b11110) and MultiPressMax 4
     assert state_button_2.attributes[EventEntityCapabilityAttribute.EVENT_TYPES] == [
         "multi_press_1",
@@ -126,8 +126,71 @@ async def test_generic_switch_multi_node(
             data={"totalNumberOfPressesCounted": 2},
         ),
     )
-    state = hass.states.get("event.mock_generic_switch_button_1")
+    state = hass.states.get("event.mock_generic_switch_button_lights")
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "multi_press_2"
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_generic_switch_multi"])
+@pytest.mark.parametrize(
+    ("attributes", "expected_names"),
+    [
+        pytest.param(
+            {
+                "0/40/2": 4660,
+                "0/40/4": 1,
+                "1/65/0": [{"0": "Label", "1": "Lights"}],
+                "2/65/0": [{"0": "label", "1": "All off"}],
+            },
+            {
+                "event.mock_generic_switch_button_lights": (
+                    "Mock Generic Switch Button (Lights)"
+                ),
+                "event.mock_generic_switch_button_all_off": (
+                    "Mock Generic Switch Button (All off)"
+                ),
+            },
+            id="user_label_any_vendor",
+        ),
+        pytest.param(
+            {
+                "0/40/2": 4660,
+                "0/40/4": 1,
+                "1/64/0": [{"0": "Label", "1": "Lights"}],
+                "1/65/0": [{"0": "Name", "1": "Lights"}],
+                "2/64/0": [],
+                "2/65/0": [],
+            },
+            {
+                "event.mock_generic_switch_button_1": (
+                    "Mock Generic Switch Button (1)"
+                ),
+                "event.mock_generic_switch_button_2": (
+                    "Mock Generic Switch Button (2)"
+                ),
+            },
+            id="fixed_label_or_other_user_label_ignored",
+        ),
+        pytest.param(
+            {"2/65/0": []},
+            {
+                "event.mock_generic_switch_button_fancy_button": (
+                    "Mock Generic Switch Button (Fancy Button)"
+                ),
+            },
+            id="vendor_fixed_label_without_user_label",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("matter_node")
+async def test_generic_switch_user_label(
+    hass: HomeAssistant,
+    expected_names: dict[str, str],
+) -> None:
+    """Test a UserLabel Label entry names the endpoint's entities."""
+    for entity_id, name in expected_names.items():
+        state = hass.states.get(entity_id)
+        assert state
+        assert state.name == name
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_generic_switch"])

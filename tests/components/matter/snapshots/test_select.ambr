@@ -2673,7 +2673,7 @@
     'state': 'Local Timer Disable',
   })
 # ---
-# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_power_on_behavior_load_control-entry]
+# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_power_on_behavior_ceiling_light-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2694,7 +2694,7 @@
     'disabled_by': None,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.white_series_onoff_switch_power_on_behavior_load_control',
+    'entity_id': 'select.white_series_onoff_switch_power_on_behavior_ceiling_light',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2702,12 +2702,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Power-on behavior (Load Control)',
+    'object_id_base': 'Power-on behavior (Ceiling light)',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Power-on behavior (Load Control)',
+    'original_name': 'Power-on behavior (Ceiling light)',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -2717,10 +2717,10 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_power_on_behavior_load_control-state]
+# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_power_on_behavior_ceiling_light-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Power-on behavior (Load Control)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Power-on behavior (Ceiling light)',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'on',
         'off',
@@ -2729,7 +2729,7 @@
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'select.white_series_onoff_switch_power_on_behavior_load_control',
+    'entity_id': 'select.white_series_onoff_switch_power_on_behavior_ceiling_light',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
