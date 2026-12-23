@@ -910,21 +910,18 @@ async def test_network_connections_not_stored(
     """Test fetched and pushed network data is stored without connections."""
     coordinator = mock_config_entry.runtime_data
     connections = [NetworkConnection(fd=1)]
-    expected = replace(FIXTURE_NETWORKS, connections=None)
-    mock_websocket_client.get_data.return_value = ModulesData(
-        networks=replace(FIXTURE_NETWORKS, connections=connections)
-    )
+    fetched = replace(FIXTURE_NETWORKS, networks=[], connections=connections)
+    mock_websocket_client.get_data.return_value = ModulesData(networks=fetched)
 
     await coordinator.async_get_data([Module.NETWORKS])
 
-    assert coordinator.data.networks == expected
+    assert coordinator.data.networks == replace(fetched, connections=None)
 
+    pushed = replace(FIXTURE_NETWORKS, connections=connections)
     handle_module = mock_websocket_client.listen.call_args.kwargs["callback"]
-    await handle_module(
-        Module.NETWORKS, replace(FIXTURE_NETWORKS, connections=connections)
-    )
+    await handle_module(Module.NETWORKS, pushed)
 
-    assert coordinator.data.networks == expected
+    assert coordinator.data.networks == replace(pushed, connections=None)
 
 
 @pytest.mark.usefixtures("init_integration")
