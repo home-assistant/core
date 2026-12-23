@@ -733,12 +733,15 @@ async def test_stream_forwards_newer_cached_image(
 
     poll_gate = asyncio.Event()
     original_image = camera.async_camera_image
-    in_snapshot = False
+    stream_task: asyncio.Task[Any] | None = None
     stream_polls = 0
 
     async def _gated_image(*args: Any, **kwargs: Any) -> bytes | None:
-        nonlocal stream_polls
-        if not in_snapshot:
+        nonlocal stream_task, stream_polls
+        current = asyncio.current_task()
+        if stream_task is None:
+            stream_task = current
+        if current is stream_task:
             stream_polls += 1
             if stream_polls == 4:
                 await poll_gate.wait()
@@ -755,12 +758,8 @@ async def test_stream_forwards_newer_cached_image(
                 assert chunk
                 chunks.append(chunk)
 
-            in_snapshot = True
-            try:
-                snapshot = await client.get("/api/camera_proxy/camera.config_test")
-                assert await snapshot.read() == b"newer"
-            finally:
-                in_snapshot = False
+            snapshot = await client.get("/api/camera_proxy/camera.config_test")
+            assert await snapshot.read() == b"newer"
             # Advance past the 50 ms cache window before releasing the poll.
             await asyncio.sleep(0.06)
             poll_gate.set()
