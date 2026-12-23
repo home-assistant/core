@@ -35,6 +35,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
+    issue_registry as ir,
     label_registry as lr,
 )
 from homeassistant.helpers.update_coordinator import (
@@ -86,6 +87,117 @@ def _command_side_effect(
         return _BASE_COMMAND_RESPONSES.get(cmd, [])
 
     return side_effect
+
+
+async def test_setup_certificate_failure_creates_and_clears_repair_issue(
+    hass: HomeAssistant,
+    mock_api: MagicMock,
+    mock_config_entry: MockConfigEntryFactory,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test setup creates a certificate repair issue and recovery clears it."""
+    responses = _BASE_COMMAND_RESPONSES | {MIKROTIK_SERVICES[RESOURCE]: SYSTEM_DATA}
+    entry = mock_config_entry(data={**MOCK_DATA, CONF_VERIFY_SSL: True})
+    entry.add_to_hass(hass)
+    issue_id = f"invalid_certificate_{entry.entry_id}"
+
+    with patch("librouteros.connect", side_effect=ssl.SSLCertVerificationError()):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert issue_registry.async_get_issue(DOMAIN, issue_id)
+
+    mock_api.side_effect = lambda cmd, **params: responses.get(cmd, [])
+    with patch("librouteros.connect", return_value=mock_api):
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_first_refresh_certificate_failure_creates_repair_issue(
+    hass: HomeAssistant,
+    mock_api: MagicMock,
+    mock_config_entry: MockConfigEntryFactory,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test first-refresh certificate failure creates and then clears an issue."""
+    responses = _BASE_COMMAND_RESPONSES | {
+        MIKROTIK_SERVICES[ROUTERBOARD]: ROUTERBOARD_DATA,
+        MIKROTIK_SERVICES[RESOURCE]: SYSTEM_DATA,
+    }
+    entry = mock_config_entry(data={**MOCK_DATA, CONF_VERIFY_SSL: True})
+    entry.add_to_hass(hass)
+    issue_id = f"invalid_certificate_{entry.entry_id}"
+    connect_calls = 0
+
+    def api_call(cmd: str, **params: Any) -> list[dict[str, Any]]:
+        if cmd == MIKROTIK_SERVICES[DHCP]:
+            raise ConnectionClosed
+        return responses.get(cmd, [])
+
+    def connect(*args: Any, **kwargs: Any) -> MagicMock:
+        nonlocal connect_calls
+        connect_calls += 1
+        if connect_calls == 1:
+            return mock_api
+        raise ssl.SSLCertVerificationError
+
+    mock_api.side_effect = api_call
+    with patch("librouteros.connect", side_effect=connect):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert connect_calls == 2
+    assert issue_registry.async_get_issue(DOMAIN, issue_id)
+
+    mock_api.side_effect = lambda cmd, **params: responses.get(cmd, [])
+    with patch("librouteros.connect", return_value=mock_api):
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_refresh_certificate_failure_creates_and_clears_repair_issue(
+    hass: HomeAssistant,
+    mock_api: MagicMock,
+    mock_config_entry: MockConfigEntryFactory,
+    freezer: FrozenDateTimeFactory,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test refresh creates an issue, unload preserves it, and recovery clears it."""
+    responses = _BASE_COMMAND_RESPONSES | {MIKROTIK_SERVICES[RESOURCE]: SYSTEM_DATA}
+    entry = mock_config_entry(data={**MOCK_DATA, CONF_VERIFY_SSL: True})
+    await setup_integration(hass, entry, command_responses=responses)
+    assert hass.states.get(CPU_USAGE_ENTITY_ID).state == "15"
+    issue_id = f"invalid_certificate_{entry.entry_id}"
+
+    mock_api.side_effect = ConnectionClosed()
+    with patch("librouteros.connect", side_effect=ssl.SSLCertVerificationError()):
+        freezer.tick(timedelta(seconds=10))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(CPU_USAGE_ENTITY_ID).state == STATE_UNAVAILABLE
+    assert issue_registry.async_get_issue(DOMAIN, issue_id)
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(DOMAIN, issue_id)
+
+    new_api = MagicMock(side_effect=lambda cmd, **params: responses.get(cmd, []))
+    with patch("librouteros.connect", return_value=new_api):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert hass.states.get(CPU_USAGE_ENTITY_ID).state == "15"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
 
 async def test_successful_config_entry(

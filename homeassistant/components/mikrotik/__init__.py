@@ -7,6 +7,7 @@ from librouteros import Api
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device_registry import AnyDeviceEntry, format_mac
 
@@ -18,6 +19,8 @@ from .coordinator import (
     get_api,
 )
 from .utils import (
+    create_certificate_issue,
+    delete_certificate_issue,
     interface_identifier,
     legacy_interface_identifier,
     mikrotik_config_entry_errors,
@@ -136,12 +139,22 @@ async def async_setup_entry(
     hass: HomeAssistant, config_entry: MikrotikConfigEntry
 ) -> None:
     """Set up the Mikrotik component."""
-    mk_data = await hass.async_add_executor_job(
-        _setup_mikrotik_data, hass, config_entry, dict(config_entry.data)
-    )
+    try:
+        mk_data = await hass.async_add_executor_job(
+            _setup_mikrotik_data, hass, config_entry, dict(config_entry.data)
+        )
+    except ConfigEntryNotReady as err:
+        if err.translation_key == "invalid_certificate":
+            create_certificate_issue(hass, config_entry)
+        raise
 
     coordinator = MikrotikDataUpdateCoordinator(hass, config_entry, mk_data)
-    await coordinator.async_config_entry_first_refresh()
+    try:
+        await coordinator.async_config_entry_first_refresh()
+    except ConfigEntryNotReady as err:
+        if err.translation_key == "invalid_certificate":
+            create_certificate_issue(hass, config_entry)
+        raise
 
     config_entry.runtime_data = coordinator
 
@@ -186,6 +199,7 @@ async def async_setup_entry(
     )
 
     await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
+    delete_certificate_issue(hass, config_entry)
 
 
 async def async_unload_entry(

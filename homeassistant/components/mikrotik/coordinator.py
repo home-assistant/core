@@ -13,7 +13,10 @@ from librouteros.login import plain as login_plain, token as login_token
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME, CONF_VERIFY_SSL
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailedUnreachable,
+)
 from homeassistant.util import dt as dt_util
 from homeassistant.util.ssl import client_context
 
@@ -49,7 +52,13 @@ from .const import (
 )
 from .device import Device
 from .errors import CannotConnect, InvalidCertificate, LoginError, RouterOSError
-from .utils import calculate_uptime, mikrotik_config_entry_errors, percentage
+from .utils import (
+    calculate_uptime,
+    create_certificate_issue,
+    delete_certificate_issue,
+    mikrotik_config_entry_errors,
+    percentage,
+)
 
 type MikrotikConfigEntry = ConfigEntry[MikrotikDataUpdateCoordinator]
 
@@ -483,7 +492,14 @@ class MikrotikDataUpdateCoordinator(DataUpdateCoordinator[None]):
     @override
     async def _async_update_data(self) -> None:
         """Update Mikrotik devices information."""
-        await self.hass.async_add_executor_job(self._mk_data.update_devices)
+        try:
+            await self.hass.async_add_executor_job(self._mk_data.update_devices)
+        except UpdateFailedUnreachable as err:
+            if err.translation_key == "invalid_certificate":
+                create_certificate_issue(self.hass, self.config_entry)
+            raise
+        else:
+            delete_certificate_issue(self.hass, self.config_entry)
 
 
 def get_api(entry: dict[str, Any]) -> librouteros.Api:

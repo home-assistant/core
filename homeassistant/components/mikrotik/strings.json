@@ -143,6 +143,12 @@
       "message": "The MikroTik API returned an error."
     }
   },
+  "issues": {
+    "invalid_certificate": {
+      "description": "The router certificate for {host} could not be verified. Check that Host matches the certificate and that its CA is trusted.",
+      "title": "MikroTik certificate verification failed"
+    }
+  },
   "options": {
     "step": {
       "device_tracker": {

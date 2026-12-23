@@ -3,14 +3,18 @@
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
 
 from librouteros.exceptions import ConnectionClosed, LibRouterosError
 
+from homeassistant.const import CONF_HOST
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryNotReady,
     HomeAssistantError,
 )
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import (
     UpdateFailed,
     UpdateFailedUnreachable,
@@ -20,6 +24,37 @@ from homeassistant.util.dt import utcnow
 
 from .const import DOMAIN, LOGGER
 from .errors import CannotConnect, InvalidCertificate, LoginError, RouterOSError
+
+if TYPE_CHECKING:
+    from .coordinator import MikrotikConfigEntry
+
+
+def _certificate_issue_id(entry_id: str) -> str:
+    """Return the repair issue ID for a config entry."""
+    return f"invalid_certificate_{entry_id}"
+
+
+def create_certificate_issue(
+    hass: HomeAssistant, config_entry: MikrotikConfigEntry
+) -> None:
+    """Create an actionable repair issue for a certificate failure."""
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        _certificate_issue_id(config_entry.entry_id),
+        config_entry_id=config_entry.entry_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key="invalid_certificate",
+        translation_placeholders={"host": str(config_entry.data[CONF_HOST])},
+    )
+
+
+def delete_certificate_issue(
+    hass: HomeAssistant, config_entry: MikrotikConfigEntry
+) -> None:
+    """Delete the certificate repair issue after a successful connection."""
+    ir.async_delete_issue(hass, DOMAIN, _certificate_issue_id(config_entry.entry_id))
 
 
 def interface_identifier(scope: str, name: str) -> str:
