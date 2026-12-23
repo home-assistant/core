@@ -1,5 +1,7 @@
 rules:
-  action-exceptions: todo
+  action-exceptions:
+    status: exempt
+    comment: The integration does not register actions.
   action-setup:
     status: exempt
     comment: The integration does not register actions.
@@ -23,12 +25,14 @@ rules:
   docs-conditions:
     status: exempt
     comment: The integration does not provide conditions.
-  docs-configuration-parameters: todo
+  docs-configuration-parameters:
+    status: exempt
+    comment: The integration has no options flow.
   docs-data-update: todo
   docs-examples: todo
   docs-high-level-description: done
   docs-installation-instructions: done
-  docs-installation-parameters: todo
+  docs-installation-parameters: done
   docs-known-limitations: todo
   docs-removal-instructions: done
   docs-supported-devices: todo
@@ -44,16 +48,18 @@ rules:
   entity-disabled-by-default: todo
   entity-event-setup: done
   entity-translations: todo
-  entity-unavailable: todo
+  entity-unavailable: done
   entity-unique-id: done
   exception-translations: todo
   has-entity-name: done
   icon-translations: todo
   inject-websession: done
-  integration-owner: todo
-  log-when-unavailable: todo
-  parallel-updates: todo
-  reauthentication-flow: todo
+  integration-owner: done
+  log-when-unavailable: done
+  parallel-updates: done
+  reauthentication-flow:
+    status: exempt
+    comment: The API does not require authentication.
   reconfiguration-flow: todo
   repair-issues: todo
   runtime-data: done
@@ -61,5 +67,5 @@ rules:
   strict-typing: done
   test-before-configure: done
   test-before-setup: done
-  test-coverage: todo
+  test-coverage: done
   unique-config-entry: done

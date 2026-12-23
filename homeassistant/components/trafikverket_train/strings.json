@@ -42,8 +42,8 @@
       },
       "select_stations": {
         "data": {
-          "from": "From station",
-          "to": "To station"
+          "from": "[%key:component::trafikverket_train::config::step::initial::data::from%]",
+          "to": "[%key:component::trafikverket_train::config::step::initial::data::to%]"
         },
         "data_description": {
           "from": "The station the train leaves from",

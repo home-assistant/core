@@ -174,6 +174,12 @@
       "honk": {
         "default": "mdi:bullhorn"
       },
+      "start_battery_preconditioning": {
+        "default": "mdi:fire"
+      },
+      "stop_battery_preconditioning": {
+        "default": "mdi:fire-off"
+      },
       "wake": {
         "default": "mdi:sleep-off"
       }
@@ -524,6 +530,9 @@
           "r": "mdi:alpha-r"
         }
       },
+      "energy_left": {
+        "default": "mdi:battery"
+      },
       "energy_remaining": {
         "default": "mdi:battery-medium"
       },
@@ -759,7 +768,10 @@
       "total_home_usage": {
         "default": "mdi:home-lightning-bolt"
       },
-      "total_solar_production": {
+      "total_pack_energy": {
+        "default": "mdi:battery-high"
+      },
+      "total_solar_generation": {
         "default": "mdi:solar-power-variant"
       },
       "tpms_hard_warnings": {
@@ -813,9 +825,9 @@
         "default": "mdi:snowflake-melt"
       },
       "components_disallow_charge_from_grid_with_solar_installed": {
+        "default": "mdi:solar-power",
         "state": {
-          "false": "mdi:transmission-tower",
-          "true": "mdi:solar-power"
+          "on": "mdi:transmission-tower"
         }
       },
       "guest_mode_enabled": {

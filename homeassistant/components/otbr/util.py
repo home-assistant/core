@@ -68,7 +68,24 @@ def _handle_otbr_error[**_P, _R](
     async def _func(self: OTBRData, *args: _P.args, **kwargs: _P.kwargs) -> _R:
         try:
             return await func(self, *args, **kwargs)
-        except (python_otbr_api.OTBRError, aiohttp.ClientError, TimeoutError) as exc:
+        except python_otbr_api.PendingDatasetConflictError as exc:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="pending_dataset_in_place"
+            ) from exc
+        except python_otbr_api.PendingDatasetRejectedError as exc:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="pending_dataset_rejected"
+            ) from exc
+        except python_otbr_api.PendingDatasetOutcomeUnknownError as exc:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="pending_dataset_unanswered"
+            ) from exc
+        except (
+            python_otbr_api.OTBRError,
+            tlv_parser.TLVError,
+            aiohttp.ClientError,
+            TimeoutError,
+        ) as exc:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="api_error"
             ) from exc
@@ -150,7 +167,21 @@ class OTBRData:
         self, channel: int, delay: float = PENDING_DATASET_DELAY_TIMER / 1000
     ) -> None:
         """Set current channel."""
-        await self.api.set_channel(channel, delay=int(delay * 1000))
+        if not await self.api.registers_pending_dataset_with_leader():
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="pending_dataset_unsupported",
+            )
+        if (active_dataset := await self.api.get_active_dataset_tlvs()) is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="router_has_no_dataset"
+            )
+        dataset = tlv_parser.parse_tlv(active_dataset.hex())
+        dataset[MeshcopTLVType.CHANNEL] = tlv_parser.Channel.from_channel(channel)
+        pending_dataset = tlv_parser.pending_dataset(dataset, int(delay * 1000))
+        await self.api.set_pending_dataset_tlvs(
+            bytes.fromhex(tlv_parser.encode_tlv(pending_dataset))
+        )
 
     @_handle_otbr_error
     async def get_extended_address(self) -> bytes:

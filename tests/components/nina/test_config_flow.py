@@ -4,7 +4,7 @@ from copy import deepcopy
 from typing import Any
 from unittest.mock import AsyncMock
 
-from pynina import ApiError, Warning
+from pynina import ApiError, RegionUpdate, Warning
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -430,7 +430,9 @@ async def test_reconfigure_flow_device_removal(
 
     result = await mock_config_entry_multiple_regions.start_reconfigure_flow(hass)
 
-    mock_nina_class.warnings = {"095760000000": deepcopy(nina_warnings)}
+    mock_nina_class.update.return_value = {
+        "095760000000": RegionUpdate(warnings=deepcopy(nina_warnings))
+    }
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
