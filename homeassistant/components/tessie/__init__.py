@@ -1,6 +1,7 @@
 """Tessie integration."""
 
 import asyncio
+from datetime import datetime
 import logging
 import time
 
@@ -30,8 +31,9 @@ from homeassistant.exceptions import (
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.event import async_call_later
 
-from .const import DOMAIN, MODELS
+from .const import DOMAIN, MODELS, STREAM_DISCONNECT_GRACE_PERIOD
 from .coordinator import (
     TessieEnergyHistoryCoordinator,
     TessieEnergySiteInfoCoordinator,
@@ -306,18 +308,48 @@ def _register_vehicle_rehydration(
     entry: TessieConfigEntry,
     vehicle: TessieVehicleData,
 ) -> None:
-    """Refresh /state once per vehicle whenever its telemetry stream connects."""
+    """Refresh /state when a vehicle's stream connects and log prolonged outages."""
     if vehicle.stream_vehicle is None:
         return
-    connection_gen = 0
+    stream_vehicle = vehicle.stream_vehicle
+    vehicle_name = vehicle.device.name or vehicle.vin
     rehydrate_task: asyncio.Task[None] | None = None
     retry_unsub: CALLBACK_TYPE | None = None
+    disconnect_timer_unsub: CALLBACK_TYPE | None = None
+    pending_connected_at: float | None = None
+    unavailable_logged = False
+    unloaded = False
 
     def _clear_retry() -> None:
         nonlocal retry_unsub
         if retry_unsub is not None:
             retry_unsub()
             retry_unsub = None
+
+    def _cancel_disconnect_timer() -> None:
+        nonlocal disconnect_timer_unsub
+        if disconnect_timer_unsub is not None:
+            disconnect_timer_unsub()
+            disconnect_timer_unsub = None
+
+    @callback
+    def _on_disconnect_timeout(_now: datetime) -> None:
+        nonlocal disconnect_timer_unsub, unavailable_logged
+        disconnect_timer_unsub = None
+        unavailable_logged = True
+        _LOGGER.warning(
+            "Tessie telemetry stream for %s is unavailable",
+            vehicle_name,
+        )
+
+    def _schedule_disconnect_log() -> None:
+        nonlocal disconnect_timer_unsub
+        if disconnect_timer_unsub is None and not unavailable_logged:
+            disconnect_timer_unsub = async_call_later(
+                hass,
+                STREAM_DISCONNECT_GRACE_PERIOD,
+                _on_disconnect_timeout,
+            )
 
     def _notify(connected_at: float) -> bool:
         data = vehicle.data_coordinator.data
@@ -327,19 +359,11 @@ def _register_vehicle_rehydration(
         ]
         return all(results)
 
-    async def _async_rehydrate(gen: int, connected_at: float) -> None:
+    def _register_retry(connected_at: float) -> None:
         nonlocal retry_unsub
-        await vehicle.data_coordinator.async_refresh()
-        if gen != connection_gen:
-            return
-        if vehicle.data_coordinator.last_update_success and _notify(connected_at):
-            return
 
         @callback
         def _on_coordinator_update() -> None:
-            if gen != connection_gen:
-                _clear_retry()
-                return
             if vehicle.data_coordinator.last_update_success and _notify(connected_at):
                 _clear_retry()
 
@@ -347,30 +371,59 @@ def _register_vehicle_rehydration(
             _on_coordinator_update
         )
 
+    async def _async_rehydrate_loop() -> None:
+        nonlocal pending_connected_at
+        while pending_connected_at is not None and not unloaded:
+            connected_at = pending_connected_at
+            pending_connected_at = None
+            await vehicle.data_coordinator.async_refresh()
+            if unloaded or not stream_vehicle.connected:
+                return
+            if pending_connected_at is not None:
+                continue
+            if vehicle.data_coordinator.last_update_success and _notify(connected_at):
+                return
+            _register_retry(connected_at)
+            return
+
     def _cancel_on_unload() -> None:
-        nonlocal connection_gen, rehydrate_task
-        connection_gen += 1
+        nonlocal pending_connected_at, rehydrate_task, unloaded
+        unloaded = True
+        pending_connected_at = None
         _clear_retry()
+        _cancel_disconnect_timer()
         if rehydrate_task is not None and not rehydrate_task.done():
             rehydrate_task.cancel()
         rehydrate_task = None
 
     @callback
     def _on_connection(connected: bool) -> None:
-        nonlocal connection_gen, rehydrate_task
-        connection_gen += 1
+        nonlocal pending_connected_at, rehydrate_task, unavailable_logged
         _clear_retry()
-        if connected:
-            gen = connection_gen
-            connected_at = time.monotonic()
+        if not connected:
+            pending_connected_at = None
+            _schedule_disconnect_log()
+            return
+
+        _cancel_disconnect_timer()
+        if unavailable_logged:
+            unavailable_logged = False
+            _LOGGER.info(
+                "Tessie telemetry stream for %s is back online",
+                vehicle_name,
+            )
+        pending_connected_at = time.monotonic()
+        if rehydrate_task is None or rehydrate_task.done():
             rehydrate_task = entry.async_create_background_task(
                 hass,
-                _async_rehydrate(gen, connected_at),
+                _async_rehydrate_loop(),
                 f"tessie_rehydrate_{vehicle.vin}",
             )
 
-    entry.async_on_unload(vehicle.stream_vehicle.listen_connection(_on_connection))
+    entry.async_on_unload(stream_vehicle.listen_connection(_on_connection))
     entry.async_on_unload(_cancel_on_unload)
+    if not stream_vehicle.connected:
+        _schedule_disconnect_log()
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: TessieConfigEntry) -> None:

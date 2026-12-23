@@ -19,8 +19,8 @@ from tesla_fleet_api.exceptions import (
 )
 
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockService, LockState
+from homeassistant.components.tessie.const import STREAM_DISCONNECT_GRACE_PERIOD
 from homeassistant.components.tessie.coordinator import TESSIE_SYNC_INTERVAL
-from homeassistant.components.tessie.entity import STREAM_DISCONNECT_GRACE_PERIOD
 from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
@@ -47,6 +47,7 @@ LOCK_TELEMETRY_CONFIG = {
 
 async def test_streaming_locks(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     mock_fleet_telemetry_config: AsyncMock,
     mock_tessie_stream_start: MagicMock,
     mock_get_state: AsyncMock,
@@ -54,7 +55,7 @@ async def test_streaming_locks(
     """Test lock entities hydrated from /state and updated via Fleet Telemetry."""
     mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
 
-    entry = await setup_platform(hass, [Platform.LOCK])
+    entry = await setup_platform(hass, [Platform.LOCK, Platform.BINARY_SENSOR])
     mock_tessie_stream_start.assert_called_once()
 
     vehicle = entry.runtime_data.vehicles[0]
@@ -84,7 +85,8 @@ async def test_streaming_locks(
 
     # A stale /state poll does not snap streamed lock state back
     mock_get_state.reset_mock()
-    await vehicle.data_coordinator.async_refresh()
+    freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
+    async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
     mock_get_state.assert_awaited_once()
     assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
@@ -214,8 +216,10 @@ async def test_streaming_availability_grace_period(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     mock_fleet_telemetry_config: AsyncMock,
+    mock_get_state: AsyncMock,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test streaming entities tolerate brief disconnects and go unavailable after grace period."""
+    """Test streaming entities tolerate brief disconnects, log prolonged outages, and wait for fresh state."""
     mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
 
     entry = await setup_platform(hass, [Platform.LOCK])
@@ -224,6 +228,7 @@ async def test_streaming_availability_grace_period(
 
     # Connect, then briefly disconnect and reconnect before grace period expires
     vehicle.stream_vehicle._set_connected(True)
+    await hass.async_block_till_done(wait_background_tasks=True)
     vehicle.stream_vehicle._set_connected(False)
     freezer.tick(timedelta(seconds=STREAM_DISCONNECT_GRACE_PERIOD - 10))
     async_fire_time_changed(hass)
@@ -233,19 +238,38 @@ async def test_streaming_availability_grace_period(
     vehicle.stream_vehicle._set_connected(True)
     freezer.tick(timedelta(seconds=STREAM_DISCONNECT_GRACE_PERIOD))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get("lock.test_lock").state == LockState.LOCKED
 
-    # Prolonged disconnect marks entities unavailable, and reconnect restores them
-    vehicle.stream_vehicle._set_connected(False)
-    freezer.tick(timedelta(seconds=STREAM_DISCONNECT_GRACE_PERIOD))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
-    assert hass.states.get("lock.test_lock").state == STATE_UNAVAILABLE
+    # Prolonged disconnect marks entities unavailable and logs once per vehicle
+    with caplog.at_level(logging.INFO):
+        vehicle.stream_vehicle._set_connected(False)
+        freezer.tick(timedelta(seconds=STREAM_DISCONNECT_GRACE_PERIOD))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert hass.states.get("lock.test_lock").state == STATE_UNAVAILABLE
+        assert caplog.text.count("is unavailable") == 1
 
-    vehicle.stream_vehicle._set_connected(True)
-    await hass.async_block_till_done()
-    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+        # Reconnect logs recovery, but entity stays unavailable until /state or telemetry refreshes it
+        gate = asyncio.Event()
+        unlocked_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
+        unlocked_state["vehicle_state"]["locked"] = False
+        unlocked_state["vehicle_state"]["timestamp"] += 1_000
+
+        async def _delayed_state(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            await gate.wait()
+            return unlocked_state
+
+        mock_get_state.side_effect = _delayed_state
+        vehicle.stream_vehicle._set_connected(True)
+        await asyncio.sleep(0)
+        assert caplog.text.count("is back online") == 1
+        assert hass.states.get("lock.test_lock").state == STATE_UNAVAILABLE
+
+        # Once /state completes, availability and updated state are restored together
+        gate.set()
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
 
 
 async def test_streaming_rehydrates_on_connect_and_respects_fresher_stream(
@@ -501,3 +525,47 @@ async def test_streaming_unavailable_on_initial_connection_failure(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get("lock.test_lock").state == STATE_UNAVAILABLE
+
+
+async def test_streaming_coalesces_flapping_reconnect_refreshes(
+    hass: HomeAssistant,
+    mock_fleet_telemetry_config: AsyncMock,
+    mock_get_state: AsyncMock,
+) -> None:
+    """Test rapid reconnect flapping coalesces to at most one follow-up /state refresh."""
+    mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
+
+    entry = await setup_platform(hass, [Platform.LOCK])
+    vehicle = entry.runtime_data.vehicles[0]
+    assert vehicle.stream_vehicle is not None
+
+    mock_get_state.reset_mock()
+    gate = asyncio.Event()
+    calls = 0
+
+    async def _gated_state(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            await gate.wait()
+        state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
+        state["vehicle_state"]["locked"] = calls == 1
+        return state
+
+    mock_get_state.side_effect = _gated_state
+
+    # First connect starts the in-flight refresh
+    vehicle.stream_vehicle._set_connected(True)
+    await asyncio.sleep(0)
+
+    # Flap multiple times while the first refresh is still in flight
+    for _ in range(4):
+        vehicle.stream_vehicle._set_connected(False)
+        vehicle.stream_vehicle._set_connected(True)
+
+    gate.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # Only the in-flight refresh plus one coalesced follow-up refresh ran
+    assert calls == 2
+    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED

@@ -4,6 +4,8 @@ from enum import IntEnum, StrEnum
 
 DOMAIN = "tessie"
 
+STREAM_DISCONNECT_GRACE_PERIOD = 60
+
 MODELS = {
     "model3": "Model 3",
     "modelx": "Model X",

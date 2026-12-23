@@ -15,7 +15,7 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN
+from .const import DOMAIN, STREAM_DISCONNECT_GRACE_PERIOD
 from .coordinator import (
     TessieEnergyHistoryCoordinator,
     TessieEnergySiteInfoCoordinator,
@@ -127,7 +127,6 @@ class TessieEntity(TessieBaseEntity):
         # Not used in this class yet
 
 
-STREAM_DISCONNECT_GRACE_PERIOD = 60
 _STATE_SECTIONS = (
     "vehicle_state",
     "charge_state",
@@ -226,6 +225,7 @@ class TessieStreamEntity(Entity):
             self._last_stream_ts_ms = (
                 frame_ts if frame_ts is not None else time.time() * 1000
             )
+            self._attr_available = True
             handler(value)
 
         self.async_on_remove(self.stream_vehicle.listen_field(field_name, _wrapped))
@@ -240,6 +240,9 @@ class TessieStreamEntity(Entity):
         if self._last_update_at >= connected_at:
             return True
         if self.data_key not in data:
+            if not self._attr_available:
+                self._attr_available = True
+                self.async_write_ha_state()
             return True
         snapshot_ts = self._snapshot_timestamp_ms(data)
         last_ts = max(self._last_stream_ts_ms, self._last_command_ts_ms)
@@ -247,6 +250,7 @@ class TessieStreamEntity(Entity):
             return False
         self._initial_data = data
         self._apply_snapshot(data)
+        self._attr_available = True
         if snapshot_ts is not None:
             self._last_stream_ts_ms = max(self._last_stream_ts_ms, snapshot_ts)
         self.async_write_ha_state()
@@ -264,12 +268,9 @@ class TessieStreamEntity(Entity):
         """Update availability on stream connection changes with a grace period."""
         if connected:
             self._cancel_disconnect_timer()
-            if not self._attr_available:
-                self._attr_available = True
-                self.async_write_ha_state()
             return
 
-        if self._disconnect_unsub is None:
+        if self._disconnect_unsub is None and self._attr_available:
             self._disconnect_unsub = async_call_later(
                 self.hass,
                 STREAM_DISCONNECT_GRACE_PERIOD,
