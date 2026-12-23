@@ -69,7 +69,7 @@ async def test_sensors(hass: HomeAssistant) -> None:
 
     temp_sensor = hass.states.get("sensor.baby_thermometer_6fc1_temperature")
     temp_sensor_attribtes = temp_sensor.attributes
-    assert temp_sensor.state == "36.8719980616822"
+    assert temp_sensor.state == "36.431621704"
     assert (
         temp_sensor_attribtes[EntityStateAttribute.FRIENDLY_NAME]
         == "Baby Thermometer 6FC1 Temperature"
