@@ -205,12 +205,10 @@ rubric:
 
 1. Locate the publish workflow / job (name or filename contains
    `release`, `publish`, `pypi`, or `deploy`).
-   - GitHub: list `.github/workflows` (no trailing slash) via the `repos`
-     MCP, or `web-fetch`
-     `https://github.com/{owner}/{repo}/tree/HEAD/.github/workflows` if
-     that is refused. Pick the promising file by name and `web-fetch`
-     `https://raw.githubusercontent.com/{owner}/{repo}/HEAD/.github/workflows/{file}`;
-     the MCP never returns workflow files.
+   - GitHub: list `.github/workflows` via the `repos` MCP, then `web-fetch`
+     the promising file from
+     `https://raw.githubusercontent.com/{owner}/{repo}/HEAD/.github/workflows/{file}`
+     (the MCP refuses workflow files).
    - GitLab: fetch `.gitlab-ci.yml` from the default ref via
      `https://gitlab.com/api/v4/projects/{id}/repository/files/.gitlab-ci.yml/raw?ref=HEAD`.
    - Codeberg (Forgejo): list `.forgejo/workflows/` (Forgejo Actions) — also
