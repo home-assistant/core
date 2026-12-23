@@ -19,6 +19,7 @@ from homeassistant.helpers import (
     entity_registry as er,
 )
 from homeassistant.helpers.entity_component import async_update_entity
+from homeassistant.util import dt as dt_util
 
 from .conftest import create_tibber_device, create_tibber_home
 
@@ -26,13 +27,22 @@ RT_POWER_ENTITY_ID = "sensor.tibber_pulse_home_power"
 
 
 @pytest.mark.usefixtures("recorder_mock", "setup_credentials")
+@pytest.mark.parametrize(
+    "active", [pytest.param(True, id="active"), pytest.param(False, id="inactive")]
+)
 async def test_realtime_error_recovery(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     realtime_home: MagicMock,
+    tibber_mock: MagicMock,
+    active: bool,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Realtime errors make sensors unavailable until a new measurement arrives."""
+    realtime_home.has_active_subscription = active
+    tibber_mock.get_homes.side_effect = lambda only_active=True: (
+        [] if only_active and not active else [realtime_home]
+    )
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
     on_update = realtime_home.rt_subscribe.call_args.args[0]
@@ -205,6 +215,38 @@ async def test_price_sensor_state_unit_and_attributes(
     assert state.attributes["min_price"] == 0.8
     assert state.attributes["off_peak_1"] == 0.9
     assert state.attributes["peak"] == 1.7
+    assert state.attributes["off_peak_2"] == 1.0
+
+
+@pytest.mark.usefixtures("recorder_mock", "setup_credentials")
+async def test_price_sensor_without_prices(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    tibber_mock: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """The price sensor is unavailable until a day without prices gets prices."""
+    home = create_tibber_home(current_price=None)
+    attributes = home.current_attributes.return_value
+    home.current_attributes.return_value = {}
+    tibber_mock.get_homes.return_value = [home]
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    entity_id = entity_registry.async_get_entity_id("sensor", DOMAIN, home.home_id)
+    assert entity_id is not None
+    assert (state := hass.states.get(entity_id)) is not None
+    assert state.state == STATE_UNAVAILABLE
+
+    home.current_price_data.return_value = (1.25, dt_util.utcnow(), 0.4)
+    home.current_attributes.return_value = attributes
+    await async_update_entity(hass, entity_id)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(entity_id)) is not None
+    assert float(state.state) == 1.25
+    assert state.attributes["max_price"] == 1.8
     assert state.attributes["off_peak_2"] == 1.0
 
 

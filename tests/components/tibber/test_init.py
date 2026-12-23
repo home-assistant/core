@@ -5,15 +5,56 @@ from collections.abc import Awaitable, Callable
 import time
 from unittest.mock import ANY, MagicMock, patch
 
+import aiohttp
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+import tibber
 
 from homeassistant.components.recorder import Recorder
 from homeassistant.components.tibber import DOMAIN
-from homeassistant.components.tibber.const import AUTH_IMPLEMENTATION
+from homeassistant.components.tibber.const import (
+    AUTH_IMPLEMENTATION,
+    DATA_API_DEFAULT_SCOPES,
+    DATA_API_PRICES_SCOPE,
+)
+from homeassistant.components.tibber.services import TibberService
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import CONF_ACCESS_TOKEN
+from homeassistant.const import CONF_ACCESS_TOKEN, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+
+from .conftest import create_tibber_home
+
+
+@pytest.mark.usefixtures("recorder_mock", "setup_credentials")
+@pytest.mark.parametrize(
+    "update_info_side_effect",
+    [
+        pytest.param(None, id="empty_info"),
+        pytest.param(TimeoutError(), id="timeout"),
+        pytest.param(aiohttp.ClientError(), id="client_error"),
+        pytest.param(tibber.RetryableHttpExceptionError(503), id="retryable_http"),
+        pytest.param(tibber.FatalHttpExceptionError(500), id="fatal_http"),
+    ],
+)
+async def test_setup_retries_without_home_info(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    tibber_mock: MagicMock,
+    update_info_side_effect: Exception | None,
+) -> None:
+    """Setup is retried before fetching prices or setting up the platforms."""
+    home = create_tibber_home()
+    home.update_info.side_effect = update_info_side_effect
+    tibber_mock.get_homes.return_value = [home]
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    home.update_prices.assert_not_awaited()
+    assert not er.async_entries_for_config_entry(entity_registry, config_entry.entry_id)
 
 
 async def test_entry_unload(
@@ -62,12 +103,9 @@ async def test_entry_unload_rt_disconnect_error(
 
 
 async def _async_trigger_client_fetch(hass: HomeAssistant) -> None:
-    """Make the integration fetch its client through a public entity action."""
+    """Make the integration fetch its client through a public action."""
     await hass.services.async_call(
-        "notify",
-        "send_message",
-        {"entity_id": "notify.tibber", "message": "message"},
-        blocking=True,
+        DOMAIN, TibberService.GET_PRICES, blocking=True, return_response=True
     )
 
 
@@ -141,3 +179,72 @@ async def test_setup_missing_access_token_triggers_reauth(
     flows = hass.config_entries.flow.async_progress()
     assert len(flows) == 1
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
+
+
+@pytest.mark.usefixtures("recorder_mock", "tibber_mock", "setup_credentials")
+@pytest.mark.parametrize(
+    ("scopes", "expected_state", "expected_flow_sources"),
+    [
+        pytest.param(
+            DATA_API_DEFAULT_SCOPES, ConfigEntryState.LOADED, [], id="with_prices"
+        ),
+        pytest.param(
+            [
+                scope
+                for scope in DATA_API_DEFAULT_SCOPES
+                if scope != DATA_API_PRICES_SCOPE
+            ],
+            ConfigEntryState.SETUP_ERROR,
+            [SOURCE_REAUTH],
+            id="without_prices",
+        ),
+    ],
+)
+async def test_setup_requires_prices_scope(
+    hass: HomeAssistant,
+    scopes: list[str],
+    expected_state: ConfigEntryState,
+    expected_flow_sources: list[str],
+) -> None:
+    """Ensure a token without the prices scope triggers reauthentication."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            AUTH_IMPLEMENTATION: DOMAIN,
+            "token": {
+                "access_token": "test-token",
+                "refresh_token": "refresh-token",
+                "token_type": "Bearer",
+                "expires_at": time.time() + 3600,
+                "scope": " ".join(scopes),
+            },
+        },
+        unique_id="tibber",
+    )
+    entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is expected_state
+    assert [
+        flow["context"]["source"] for flow in hass.config_entries.flow.async_progress()
+    ] == expected_flow_sources
+
+
+@pytest.mark.usefixtures("recorder_mock", "tibber_mock", "setup_credentials")
+async def test_setup_removes_notify_entity(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Ensure setup removes the notify entity the integration no longer provides."""
+    notify_entity = entity_registry.async_get_or_create(
+        Platform.NOTIFY, DOMAIN, config_entry.entry_id, config_entry=config_entry
+    )
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert entity_registry.async_get(notify_entity.entity_id) is None

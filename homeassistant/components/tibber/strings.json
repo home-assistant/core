@@ -221,6 +221,9 @@
     }
   },
   "exceptions": {
+    "data_api_reauth_required": {
+      "message": "Reconnect Tibber so Home Assistant can enable the new Tibber Data API features."
+    },
     "get_prices_communication_failed": {
       "message": "Could not fetch energy prices from Tibber ({detail})"
     },
@@ -235,9 +238,6 @@
     },
     "no_config_entry": {
       "message": "No Tibber integration configured"
-    },
-    "send_message_timeout": {
-      "message": "Timeout sending message with Tibber"
     }
   },
   "services": {
