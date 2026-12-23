@@ -2215,6 +2215,49 @@ async def test_options_light_deprecated_temperature(
     }
 
 
+async def test_options_light_deprecated_temperature_rejected_input(
+    hass: HomeAssistant,
+) -> None:
+    """Test a rejected input keeps the deprecated light temperature for the retry."""
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={**LIGHT_OPTIONS, "temperature": "{{ 500 }}"},
+        title="My template",
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "turn_on": INVALID_ACTION,
+            "turn_off": [],
+            "color_temperature_options": {
+                "set_temperature": [],
+                "temperature_kelvin": "{{ 2000 }}",
+            },
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "invalid_action"}
+    section_schema = _color_temperature_schema(result["data_schema"])
+    assert _get_schema_key(section_schema, "temperature") is not None
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "turn_on": [],
+            "turn_off": [],
+            "color_temperature_options": {"set_temperature": []},
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {**LIGHT_OPTIONS, "temperature": "{{ 500 }}"}
+
+
 async def test_options_media_player_sections(hass: HomeAssistant) -> None:
     """Test the media player options are grouped in sections."""
     config_entry = MockConfigEntry(
@@ -4856,5 +4899,64 @@ async def test_config_flow_preview_closed_during_validation(
         await client.close()
         release.set()
         await hass.async_block_till_done(wait_background_tasks=True)
+
+    preview_entity.assert_not_called()
+
+
+async def test_config_flow_preview_unsubscribed_during_validation(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test the preview ends with a result when it is unsubscribed during validation."""
+    client = await hass_ws_client(hass)
+    validating = asyncio.Event()
+    release = asyncio.Event()
+
+    async def blocked_validation(hass: HomeAssistant, actions: Any) -> list[Any]:
+        validating.set()
+        await release.wait()
+        return actions
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "switch"}
+    )
+
+    preview_entity = Mock()
+    start_preview = {
+        "type": "template/start_preview",
+        "flow_id": result["flow_id"],
+        "flow_type": "config_flow",
+        "user_input": {
+            "name": "My template",
+            "value_template": "{{ true }}",
+            "turn_on": [],
+            "turn_off": [],
+        },
+    }
+    with (
+        patch(
+            "homeassistant.components.template.config_flow.async_validate_actions",
+            blocked_validation,
+        ),
+        patch.dict(
+            "homeassistant.components.template.config_flow.CREATE_PREVIEW_ENTITY",
+            {"switch": preview_entity},
+        ),
+    ):
+        await client.send_json_auto_id(start_preview)
+        await validating.wait()
+        await client.send_json_auto_id(
+            {"type": "unsubscribe_events", "subscription": start_preview["id"]}
+        )
+        msg = await client.receive_json()
+        assert msg["id"] == start_preview["id"] + 1
+        assert msg["success"]
+
+        release.set()
+        msg = await client.receive_json()
+        assert msg["id"] == start_preview["id"]
+        assert msg["success"]
 
     preview_entity.assert_not_called()

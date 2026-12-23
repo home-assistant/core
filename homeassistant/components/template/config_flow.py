@@ -985,23 +985,27 @@ def validate_user_input(
         if template_type == Platform.SENSOR:
             _validate_unit(user_input)
             _validate_state_class(user_input)
+        removed_options: list[str] = []
         if template_type == Platform.LIGHT and (
             CONF_TEMPERATURE_KELVIN in user_input
             or CONF_TEMPERATURE_ACTION not in user_input
         ):
             # The deprecated temperature is read only, it is removed by replacing it
             # with temperature_kelvin or by removing the color temperature action
-            handler.options.pop(CONF_TEMPERATURE, None)
-            user_input.pop(CONF_TEMPERATURE, None)
+            removed_options.append(CONF_TEMPERATURE)
         if template_type == Platform.VACUUM and not user_input.get(CONF_FAN_SPEED_LIST):
             # The frontend sends an empty list when all fan speeds are removed
-            handler.options.pop(CONF_FAN_SPEED_LIST, None)
-            user_input.pop(CONF_FAN_SPEED_LIST, None)
+            removed_options.append(CONF_FAN_SPEED_LIST)
+        for option in removed_options:
+            user_input.pop(option, None)
         for option, required_option, error in _REQUIRED_OPTIONS.get(template_type, ()):
             if option in user_input and required_option not in user_input:
                 raise SchemaFlowError(error)
         if await _action_errors(handler.parent_handler.hass, schema, user_input):
             raise SchemaFlowError("invalid_action")
+        # Removed only now, so a rejected input keeps the options for the retry
+        for option in removed_options:
+            handler.options.pop(option, None)
         # The flow only removes omitted top level options; do the same in
         # sections, keeping read only fields like the flow does
         for value in schema.schema.values():
@@ -1405,10 +1409,12 @@ async def ws_start_preview(
         if entries:
             entity_registry_entry = entries[0]
 
-    # A placeholder subscription that closing the connection removes during the await
+    # A placeholder subscription that closing the connection or unsubscribing
+    # removes during the await
     connection.subscriptions[msg["id"]] = lambda: None
     errors = await _validate(schema, template_type, msg["user_input"])
     if connection.subscriptions.pop(msg["id"], None) is None:
+        connection.send_result(msg["id"])
         return
 
     @callback
