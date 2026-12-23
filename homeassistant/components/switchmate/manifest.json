@@ -2,7 +2,7 @@
   "domain": "switchmate",
   "name": "Switchmate SimplySmart Home",
   "categories": ["plugs_switches"],
-  "codeowners": ["@danielhiversen", "@qiz-li"],
+  "codeowners": ["@Danielhiversen", "@qiz-li"],
   "connectivity": ["bluetooth"],
   "documentation": "https://www.home-assistant.io/integrations/switchmate",
   "iot_class": "local_polling",
