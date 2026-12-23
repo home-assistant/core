@@ -34,6 +34,9 @@
     },
     "cannot_connect": {
       "message": "Unable to connect to the OTBR"
+    },
+    "router_dataset_invalid": {
+      "message": "The OTBR returned a dataset that could not be parsed"
     }
   },
   "issues": {
