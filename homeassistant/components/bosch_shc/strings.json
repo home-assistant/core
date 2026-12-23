@@ -90,6 +90,9 @@
       "function_test_stop": {
         "name": "Stop function test"
       },
+      "intrusion_alarm_mute": {
+        "name": "Mute alarm"
+      },
       "preview_max_brightness": {
         "name": "Preview max brightness"
       },
@@ -467,6 +470,12 @@
       },
       "pet_immunity_enabled": {
         "name": "Pet immunity"
+      },
+      "pre_alarm_enabled": {
+        "name": "Pre-alarm"
+      },
+      "rcd_warning": {
+        "name": "RCD warning"
       },
       "routing": {
         "name": "Range extension"

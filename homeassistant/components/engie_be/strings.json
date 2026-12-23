@@ -61,6 +61,15 @@
   "device": {
     "business_agreement": {
       "name": "Business agreement {ban}"
+    },
+    "ean_electricity": {
+      "name": "Electricity (EAN {ean})"
+    },
+    "ean_gas": {
+      "name": "Gas (EAN {ean})"
+    },
+    "ean_unknown": {
+      "name": "EAN {ean}"
     }
   },
   "entity": {
@@ -91,20 +100,11 @@
       "electricity_price_injection_excl_vat": {
         "name": "Electricity injection price excl. VAT"
       },
-      "electricity_price_injection_excl_vat_with_ean": {
-        "name": "Electricity injection price excl. VAT ({ean_suffix})"
-      },
       "electricity_price_injection_offpeak": {
         "name": "Electricity off-peak injection price"
       },
       "electricity_price_injection_offpeak_excl_vat": {
         "name": "Electricity off-peak injection price excl. VAT"
-      },
-      "electricity_price_injection_offpeak_excl_vat_with_ean": {
-        "name": "Electricity off-peak injection price excl. VAT ({ean_suffix})"
-      },
-      "electricity_price_injection_offpeak_with_ean": {
-        "name": "Electricity off-peak injection price ({ean_suffix})"
       },
       "electricity_price_injection_peak": {
         "name": "Electricity peak injection price"
@@ -112,23 +112,11 @@
       "electricity_price_injection_peak_excl_vat": {
         "name": "Electricity peak injection price excl. VAT"
       },
-      "electricity_price_injection_peak_excl_vat_with_ean": {
-        "name": "Electricity peak injection price excl. VAT ({ean_suffix})"
-      },
-      "electricity_price_injection_peak_with_ean": {
-        "name": "Electricity peak injection price ({ean_suffix})"
-      },
       "electricity_price_injection_slot": {
         "name": "Electricity injection price ({slot_code})"
       },
       "electricity_price_injection_slot_excl_vat": {
         "name": "Electricity injection price excl. VAT ({slot_code})"
-      },
-      "electricity_price_injection_slot_excl_vat_with_ean": {
-        "name": "Electricity injection price excl. VAT ({slot_code}) ({ean_suffix})"
-      },
-      "electricity_price_injection_slot_with_ean": {
-        "name": "Electricity injection price ({slot_code}) ({ean_suffix})"
       },
       "electricity_price_injection_superoffpeak": {
         "name": "Electricity super off-peak injection price"
@@ -136,23 +124,11 @@
       "electricity_price_injection_superoffpeak_excl_vat": {
         "name": "Electricity super off-peak injection price excl. VAT"
       },
-      "electricity_price_injection_superoffpeak_excl_vat_with_ean": {
-        "name": "Electricity super off-peak injection price excl. VAT ({ean_suffix})"
-      },
-      "electricity_price_injection_superoffpeak_with_ean": {
-        "name": "Electricity super off-peak injection price ({ean_suffix})"
-      },
-      "electricity_price_injection_with_ean": {
-        "name": "Electricity injection price ({ean_suffix})"
-      },
       "electricity_price_offtake": {
         "name": "Electricity offtake price"
       },
       "electricity_price_offtake_excl_vat": {
         "name": "Electricity offtake price excl. VAT"
-      },
-      "electricity_price_offtake_excl_vat_with_ean": {
-        "name": "Electricity offtake price excl. VAT ({ean_suffix})"
       },
       "electricity_price_offtake_offpeak": {
         "name": "Electricity off-peak offtake price"
@@ -160,23 +136,11 @@
       "electricity_price_offtake_offpeak_excl_vat": {
         "name": "Electricity off-peak offtake price excl. VAT"
       },
-      "electricity_price_offtake_offpeak_excl_vat_with_ean": {
-        "name": "Electricity off-peak offtake price excl. VAT ({ean_suffix})"
-      },
-      "electricity_price_offtake_offpeak_with_ean": {
-        "name": "Electricity off-peak offtake price ({ean_suffix})"
-      },
       "electricity_price_offtake_peak": {
         "name": "Electricity peak offtake price"
       },
       "electricity_price_offtake_peak_excl_vat": {
         "name": "Electricity peak offtake price excl. VAT"
-      },
-      "electricity_price_offtake_peak_excl_vat_with_ean": {
-        "name": "Electricity peak offtake price excl. VAT ({ean_suffix})"
-      },
-      "electricity_price_offtake_peak_with_ean": {
-        "name": "Electricity peak offtake price ({ean_suffix})"
       },
       "electricity_price_offtake_slot": {
         "name": "Electricity offtake price ({slot_code})"
@@ -184,26 +148,11 @@
       "electricity_price_offtake_slot_excl_vat": {
         "name": "Electricity offtake price excl. VAT ({slot_code})"
       },
-      "electricity_price_offtake_slot_excl_vat_with_ean": {
-        "name": "Electricity offtake price excl. VAT ({slot_code}) ({ean_suffix})"
-      },
-      "electricity_price_offtake_slot_with_ean": {
-        "name": "Electricity offtake price ({slot_code}) ({ean_suffix})"
-      },
       "electricity_price_offtake_superoffpeak": {
         "name": "Electricity super off-peak offtake price"
       },
       "electricity_price_offtake_superoffpeak_excl_vat": {
         "name": "Electricity super off-peak offtake price excl. VAT"
-      },
-      "electricity_price_offtake_superoffpeak_excl_vat_with_ean": {
-        "name": "Electricity super off-peak offtake price excl. VAT ({ean_suffix})"
-      },
-      "electricity_price_offtake_superoffpeak_with_ean": {
-        "name": "Electricity super off-peak offtake price ({ean_suffix})"
-      },
-      "electricity_price_offtake_with_ean": {
-        "name": "Electricity offtake price ({ean_suffix})"
       },
       "energy_price_injection": {
         "name": "Injection price"
@@ -211,20 +160,11 @@
       "energy_price_injection_excl_vat": {
         "name": "Injection price excl. VAT"
       },
-      "energy_price_injection_excl_vat_with_ean": {
-        "name": "Injection price excl. VAT ({ean_suffix})"
-      },
       "energy_price_injection_offpeak": {
         "name": "Off-peak injection price"
       },
       "energy_price_injection_offpeak_excl_vat": {
         "name": "Off-peak injection price excl. VAT"
-      },
-      "energy_price_injection_offpeak_excl_vat_with_ean": {
-        "name": "Off-peak injection price excl. VAT ({ean_suffix})"
-      },
-      "energy_price_injection_offpeak_with_ean": {
-        "name": "Off-peak injection price ({ean_suffix})"
       },
       "energy_price_injection_peak": {
         "name": "Peak injection price"
@@ -232,23 +172,11 @@
       "energy_price_injection_peak_excl_vat": {
         "name": "Peak injection price excl. VAT"
       },
-      "energy_price_injection_peak_excl_vat_with_ean": {
-        "name": "Peak injection price excl. VAT ({ean_suffix})"
-      },
-      "energy_price_injection_peak_with_ean": {
-        "name": "Peak injection price ({ean_suffix})"
-      },
       "energy_price_injection_slot": {
         "name": "Injection price ({slot_code})"
       },
       "energy_price_injection_slot_excl_vat": {
         "name": "Injection price excl. VAT ({slot_code})"
-      },
-      "energy_price_injection_slot_excl_vat_with_ean": {
-        "name": "Injection price excl. VAT ({slot_code}) ({ean_suffix})"
-      },
-      "energy_price_injection_slot_with_ean": {
-        "name": "Injection price ({slot_code}) ({ean_suffix})"
       },
       "energy_price_injection_superoffpeak": {
         "name": "Super off-peak injection price"
@@ -256,23 +184,11 @@
       "energy_price_injection_superoffpeak_excl_vat": {
         "name": "Super off-peak injection price excl. VAT"
       },
-      "energy_price_injection_superoffpeak_excl_vat_with_ean": {
-        "name": "Super off-peak injection price excl. VAT ({ean_suffix})"
-      },
-      "energy_price_injection_superoffpeak_with_ean": {
-        "name": "Super off-peak injection price ({ean_suffix})"
-      },
-      "energy_price_injection_with_ean": {
-        "name": "Injection price ({ean_suffix})"
-      },
       "energy_price_offtake": {
         "name": "Offtake price"
       },
       "energy_price_offtake_excl_vat": {
         "name": "Offtake price excl. VAT"
-      },
-      "energy_price_offtake_excl_vat_with_ean": {
-        "name": "Offtake price excl. VAT ({ean_suffix})"
       },
       "energy_price_offtake_offpeak": {
         "name": "Off-peak offtake price"
@@ -280,23 +196,11 @@
       "energy_price_offtake_offpeak_excl_vat": {
         "name": "Off-peak offtake price excl. VAT"
       },
-      "energy_price_offtake_offpeak_excl_vat_with_ean": {
-        "name": "Off-peak offtake price excl. VAT ({ean_suffix})"
-      },
-      "energy_price_offtake_offpeak_with_ean": {
-        "name": "Off-peak offtake price ({ean_suffix})"
-      },
       "energy_price_offtake_peak": {
         "name": "Peak offtake price"
       },
       "energy_price_offtake_peak_excl_vat": {
         "name": "Peak offtake price excl. VAT"
-      },
-      "energy_price_offtake_peak_excl_vat_with_ean": {
-        "name": "Peak offtake price excl. VAT ({ean_suffix})"
-      },
-      "energy_price_offtake_peak_with_ean": {
-        "name": "Peak offtake price ({ean_suffix})"
       },
       "energy_price_offtake_slot": {
         "name": "Offtake price ({slot_code})"
@@ -304,26 +208,11 @@
       "energy_price_offtake_slot_excl_vat": {
         "name": "Offtake price excl. VAT ({slot_code})"
       },
-      "energy_price_offtake_slot_excl_vat_with_ean": {
-        "name": "Offtake price excl. VAT ({slot_code}) ({ean_suffix})"
-      },
-      "energy_price_offtake_slot_with_ean": {
-        "name": "Offtake price ({slot_code}) ({ean_suffix})"
-      },
       "energy_price_offtake_superoffpeak": {
         "name": "Super off-peak offtake price"
       },
       "energy_price_offtake_superoffpeak_excl_vat": {
         "name": "Super off-peak offtake price excl. VAT"
-      },
-      "energy_price_offtake_superoffpeak_excl_vat_with_ean": {
-        "name": "Super off-peak offtake price excl. VAT ({ean_suffix})"
-      },
-      "energy_price_offtake_superoffpeak_with_ean": {
-        "name": "Super off-peak offtake price ({ean_suffix})"
-      },
-      "energy_price_offtake_with_ean": {
-        "name": "Offtake price ({ean_suffix})"
       },
       "epex_current_hour": {
         "name": "EPEX current hour price"
@@ -355,37 +244,14 @@
       "gas_price_offtake_excl_vat": {
         "name": "Gas offtake price excl. VAT"
       },
-      "gas_price_offtake_excl_vat_with_ean": {
-        "name": "Gas offtake price excl. VAT ({ean_suffix})"
-      },
       "gas_price_offtake_per_m3": {
         "name": "Gas offtake price per m³"
       },
       "gas_price_offtake_per_m3_excl_vat": {
         "name": "Gas offtake price per m³ excl. VAT"
       },
-      "gas_price_offtake_per_m3_excl_vat_with_ean": {
-        "name": "Gas offtake price per m³ excl. VAT ({ean_suffix})"
-      },
-      "gas_price_offtake_per_m3_with_ean": {
-        "name": "Gas offtake price per m³ ({ean_suffix})"
-      },
-      "gas_price_offtake_with_ean": {
-        "name": "Gas offtake price ({ean_suffix})"
-      },
       "supplier_injection_slot": {
         "name": "Supplier injection slot",
-        "state": {
-          "day": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::day%]",
-          "exclusive_night": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::exclusive_night%]",
-          "offpeak": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::offpeak%]",
-          "peak": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::peak%]",
-          "superoffpeak": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::superoffpeak%]",
-          "total_hours": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::total_hours%]"
-        }
-      },
-      "supplier_injection_slot_with_ean": {
-        "name": "Supplier injection slot ({ean_suffix})",
         "state": {
           "day": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::day%]",
           "exclusive_night": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::exclusive_night%]",
@@ -405,17 +271,6 @@
           "superoffpeak": "Super off-peak",
           "total_hours": "Total hours"
         }
-      },
-      "supplier_offtake_slot_with_ean": {
-        "name": "Supplier offtake slot ({ean_suffix})",
-        "state": {
-          "day": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::day%]",
-          "exclusive_night": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::exclusive_night%]",
-          "offpeak": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::offpeak%]",
-          "peak": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::peak%]",
-          "superoffpeak": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::superoffpeak%]",
-          "total_hours": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::total_hours%]"
-        }
       }
     }
   },
@@ -429,8 +284,14 @@
     "remove_device_active_agreement": {
       "message": "This household still has an active agreement at ENGIE. To remove it, delete the ENGIE Belgium integration."
     },
+    "remove_device_active_service_point": {
+      "message": "This metering point is still part of your ENGIE account and is added back automatically."
+    },
     "remove_device_not_loaded": {
       "message": "ENGIE Belgium is not loaded. Try again once the integration is running."
+    },
+    "remove_device_unverifiable": {
+      "message": "This device could not be verified against your ENGIE account. Try again later."
     }
   },
   "selector": {

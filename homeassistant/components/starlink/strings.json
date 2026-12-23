@@ -65,6 +65,15 @@
       "last_restart": {
         "name": "Last restart"
       },
+      "obstruction": {
+        "name": "Obstruction"
+      },
+      "obstruction_duration": {
+        "name": "Obstruction duration"
+      },
+      "obstruction_interval": {
+        "name": "Obstruction interval"
+      },
       "ping": {
         "name": "Ping"
       },
