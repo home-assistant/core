@@ -89,6 +89,11 @@
       "emergency_heat": {
         "name": "Emergency heat"
       }
+    },
+    "time": {
+      "hold_until": {
+        "name": "Hold until"
+      }
     }
   },
   "exceptions": {
@@ -112,6 +117,9 @@
     },
     "failed_to_set_temperature": {
       "message": "Failed to set temperature"
+    },
+    "hold_until_invalid_time": {
+      "message": "The hold time must be in steps of {step} minutes, with no seconds"
     }
   },
   "services": {
