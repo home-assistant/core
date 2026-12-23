@@ -140,7 +140,12 @@ class DebugRecording:
         return options
 
     async def async_prepare_default_directory(self) -> None:
-        """Empty the temporary directory, or raise an issue if it can't be used."""
+        """Empty the temporary directory, or raise an issue if it can't be used.
+
+        Nothing is done when the YAML configuration sets a `dir`.
+        """
+        if self._options.get(CONF_DIR):
+            return
         self._default_directory_ready = await self._hass.async_add_executor_job(
             prepare_default_directory, self._default_directory
         )

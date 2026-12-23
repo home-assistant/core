@@ -384,6 +384,24 @@ async def test_unusable_directory_raises_repair_that_deletes_it(
     assert debug_recording.session("pipeline") is not None
 
 
+async def test_no_repair_when_yaml_directory_is_configured(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry, tmp_path: Path
+) -> None:
+    """Test an unusable temporary directory doesn't matter with a configured dir."""
+    hass.data[DATA_CONFIG] = CONFIG_SCHEMA(
+        {DOMAIN: {CONF_DEBUG_RECORDING: {CONF_DIR: str(tmp_path / "yaml")}}}
+    )[DOMAIN]
+    shutil.rmtree(tmp_path / DEFAULT_RECORDING_DIR)
+    (tmp_path / DEFAULT_RECORDING_DIR).symlink_to(tmp_path)
+    debug_recording = hass.data[KEY_DEBUG_RECORDING] = DebugRecording(hass)
+
+    await debug_recording.async_prepare_default_directory()
+    debug_recording.enable("pipeline", timedelta(minutes=5))
+
+    assert issue_registry.async_get_issue(DOMAIN, ISSUE_DIRECTORY) is None
+    assert debug_recording.session("pipeline") is not None
+
+
 async def test_repair_aborts_when_directory_cannot_be_deleted(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
