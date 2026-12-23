@@ -1,14 +1,18 @@
 """Sandbox-side entry runner — loads integrations + drives ``async_setup_entry``."""
 
+from collections.abc import Generator
+from contextlib import contextmanager
 import logging
 from types import MappingProxyType
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.discovery_flow import DiscoveryKey
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_component import DATA_INSTANCES
+from homeassistant.loader import async_get_integration
 from homeassistant.util.unit_system import get_unit_system
 
 from ._proto import sandbox_pb2 as pb
@@ -17,11 +21,15 @@ from .channel import Channel
 from .entry_sync import EntrySync
 from .messages import (
     MSG_CALL_SERVICE,
+    MSG_DEVICE_REMOVE,
     MSG_ENTITY_QUERY,
+    MSG_ENTITY_REMOVE,
+    MSG_ENTRY_REMOVE,
     MSG_ENTRY_SETUP,
     MSG_ENTRY_UNLOAD,
     decode_json,
     decode_json_dict,
+    device_info_from_proto,
     encode_json,
 )
 from .sources import FetchPrimitive, SandboxSourceError, async_ensure_integration_source
@@ -50,6 +58,9 @@ class EntryRunner:
         """Wire the ``sandbox/entry_*`` + ``call_service`` handlers."""
         channel.register(MSG_ENTRY_SETUP, self._handle_entry_setup)
         channel.register(MSG_ENTRY_UNLOAD, self._handle_entry_unload)
+        channel.register(MSG_ENTRY_REMOVE, self._handle_entry_remove)
+        channel.register(MSG_DEVICE_REMOVE, self._handle_device_remove)
+        channel.register(MSG_ENTITY_REMOVE, self._handle_entity_remove)
         channel.register(MSG_CALL_SERVICE, self._handle_call_service)
         channel.register(MSG_ENTITY_QUERY, self._handle_entity_query)
 
@@ -60,21 +71,8 @@ class EntryRunner:
         except (KeyError, TypeError) as err:
             return pb.EntrySetupResult(ok=False, reason=f"bad payload: {err}")
 
-        # Mirror main's core config before setup so the integration computes
-        # sun times / distances / unit conversions against main's location
-        # and units, not the bare-hass defaults. Idempotent, cheap.
-        if msg.HasField("core_config"):
-            await apply_core_config(self.hass, msg.core_config)
-
-        # Fetch the integration code before setup so a stateless sandbox can
-        # load custom Marketplace integrations whose code isn't bundled. Built-in
-        # sources are a no-op.
         try:
-            await async_ensure_integration_source(
-                self.hass.config.config_dir,
-                msg.integration_source,
-                fetch=self._fetch,
-            )
+            await self._async_prepare(msg)
         except SandboxSourceError as err:
             _LOGGER.error(
                 "sandbox entry_setup: source fetch failed for %s (%s): %s",
@@ -121,6 +119,21 @@ class EntryRunner:
         self.approved.add(entry.domain)
         return _setup_result(entry)
 
+    async def _async_prepare(self, msg: pb.EntrySetup) -> None:
+        """Get the worker ready to run an integration's code."""
+        # Mirror main's core config before setup so the integration computes
+        # sun times / distances / unit conversions against main's location
+        # and units, not the bare-hass defaults. Idempotent, cheap.
+        if msg.HasField("core_config"):
+            await apply_core_config(self.hass, msg.core_config)
+
+        # Fetch the integration code before setup so a stateless sandbox can
+        # load custom Marketplace integrations whose code isn't bundled. Built-in
+        # sources are a no-op.
+        await async_ensure_integration_source(
+            self.hass.config.config_dir, msg.integration_source, fetch=self._fetch
+        )
+
     def _discard_failed_entry(self, entry: ConfigEntry) -> None:
         """Free the entry ID for main, which owns the retries."""
         entry.async_cancel_retry_setup()
@@ -156,6 +169,83 @@ class EntryRunner:
         # domain keeps it approved.
         self.approved.remove(entry.domain)
         return pb.EntryUnloadResult(ok=bool(unloaded))
+
+    async def _handle_entry_remove(self, msg: pb.EntryRemove) -> pb.EntryRemoveResult:
+        """Run the integration's cleanup for an entry that main deleted."""
+        await self._async_prepare(msg.entry)
+        config_entries = self.hass.config_entries
+        entries = config_entries._entries  # noqa: SLF001
+        # An open flow can have left a copy.
+        entries.pop(msg.entry.entry_id, None)
+        siblings = [
+            _entry_from_proto(sibling)
+            for sibling in msg.siblings
+            if sibling.entry_id not in entries
+        ]
+        for sibling in siblings:
+            entries[sibling.entry_id] = sibling
+        entry = _entry_from_proto(msg.entry)
+        try:
+            async with entry.setup_lock:
+                await entry.async_remove(self.hass)
+        finally:
+            for sibling in siblings:
+                # A setup that started meanwhile replaced our copy.
+                if entries.get(sibling.entry_id) is sibling:
+                    del entries[sibling.entry_id]
+        config_entries._async_clean_up(entry)  # noqa: SLF001
+        return pb.EntryRemoveResult()
+
+    async def _handle_device_remove(
+        self, msg: pb.DeviceRemove
+    ) -> pb.DeviceRemoveResult:
+        """Ask the integration whether main may remove a device."""
+        entry = self.hass.config_entries.async_get_known_entry(msg.entry_id)
+        integration = await async_get_integration(self.hass, entry.domain)
+        component = await integration.async_get_component()
+        with self._registry_device(entry, msg.device) as device:
+            ok = await component.async_remove_config_entry_device(
+                self.hass, entry, device
+            )
+            registry = dr.async_get(self.hass)
+            if ok and registry.async_get(device.id):
+                registry.async_remove_device(device.id)
+        return pb.DeviceRemoveResult(ok=ok)
+
+    @contextmanager
+    def _registry_device(
+        self, entry: ConfigEntry, info: pb.DeviceInfo
+    ) -> Generator[dr.DeviceEntry]:
+        """Provide the worker's own registry entry for a device on main."""
+        registry = dr.async_get(self.hass)
+        device_info = device_info_from_proto(info) or {}
+        devices = registry.async_get_devices(
+            identifiers=device_info.get("identifiers"),
+            connections=device_info.get("connections"),
+            config_entry_id=entry.entry_id,
+        )
+        if devices:
+            yield devices[0]
+            return
+        # Main remembers devices that the integration did not provide since this
+        # worker started. Those are the ones that users want to remove.
+        device = registry.async_get_or_create(
+            config_entry_id=entry.entry_id, **device_info
+        )
+        try:
+            yield device
+        finally:
+            if registry.async_get(device.id):
+                registry.async_remove_device(device.id)
+
+    async def _handle_entity_remove(
+        self, msg: pb.EntityRemove
+    ) -> pb.EntityRemoveResult:
+        """Remove an entity that the user deleted on main."""
+        registry = er.async_get(self.hass)
+        if registry.async_get(msg.sandbox_entity_id) is not None:
+            registry.async_remove(msg.sandbox_entity_id)
+        return pb.EntityRemoveResult()
 
     async def _handle_call_service(self, msg: pb.CallService) -> pb.CallServiceResult:
         """Dispatch a main→sandbox service call through HA's normal path."""

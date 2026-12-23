@@ -1,15 +1,10 @@
 """Wire-facing entity description shared by the bridge and the proxy entities."""
 
 from dataclasses import dataclass, field
-import logging
 from typing import Any
 
-from homeassistant.helpers import device_registry as dr
-
 from ._proto import sandbox_pb2 as pb
-from .messages import decode_json_dict
-
-_LOGGER = logging.getLogger(__name__)
+from .messages import decode_json_dict, device_info_from_proto
 
 
 @dataclass
@@ -38,7 +33,7 @@ class SandboxEntityDescription:
         description = msg.info.description
         initial = msg.initial
         device_info = (
-            _deserialise_device_info(msg.info.device_info)
+            device_info_from_proto(msg.info.device_info)
             if msg.info.HasField("device_info")
             else None
         )
@@ -69,46 +64,6 @@ class SandboxEntityDescription:
             initial_attributes=decode_json_dict(initial.attributes),
             device_info=device_info,
         )
-
-
-_DEVICE_INFO_STR_FIELDS = (
-    "name",
-    "manufacturer",
-    "model",
-    "model_id",
-    "sw_version",
-    "hw_version",
-    "serial_number",
-    "suggested_area",
-    "configuration_url",
-    "default_name",
-    "default_manufacturer",
-    "default_model",
-    "translation_key",
-)
-
-
-def _deserialise_device_info(info: pb.DeviceInfo) -> dict[str, Any] | None:
-    """Rebuild a ``DeviceInfo`` from the typed proto."""
-    out: dict[str, Any] = {}
-    if info.identifiers:
-        out["identifiers"] = {(pair.key, pair.value) for pair in info.identifiers}
-    if info.connections:
-        out["connections"] = {(pair.key, pair.value) for pair in info.connections}
-    if info.HasField("via_device"):
-        out["via_device"] = (info.via_device.key, info.via_device.value)
-    if info.entry_type:
-        try:
-            out["entry_type"] = dr.DeviceEntryType(info.entry_type)
-        except ValueError:
-            _LOGGER.debug(
-                "register_entity: unknown entry_type %r — dropping", info.entry_type
-            )
-    for field_name in _DEVICE_INFO_STR_FIELDS:
-        value = getattr(info, field_name)
-        if value:
-            out[field_name] = value
-    return out or None
 
 
 __all__ = ["SandboxEntityDescription"]

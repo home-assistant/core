@@ -38,6 +38,12 @@ asyncio.run(SandboxRuntime(group=group, url=url, config_dir=config_dir).run())
 
 
 @pytest.fixture
+def hass_config_dir(hass_tmp_config_dir: str) -> str:
+    """Keep the stored files out of the shared test configuration."""
+    return hass_tmp_config_dir
+
+
+@pytest.fixture
 async def start_worker(
     hass: HomeAssistant, tmp_path: Path
 ) -> AsyncGenerator[StartWorker]:

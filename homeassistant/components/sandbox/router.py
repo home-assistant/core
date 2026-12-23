@@ -6,20 +6,28 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowContext
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
+from homeassistant.exceptions import (
+    ConfigEntryError,
+    ConfigEntryNotReady,
+    HomeAssistantError,
+)
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.translation import async_invalidate_translations
 from homeassistant.loader import async_get_integration
 
 from ._proto import sandbox_pb2 as pb
 from .channel import ChannelClosedError, ChannelRemoteError
 from .classifier import GROUP_BUILT_IN, GROUP_CUSTOM, MAIN, SandboxAssignment, classify
-from .manager import SandboxManager
+from .manager import SandboxError, SandboxManager
 from .messages import (
+    MSG_DEVICE_REMOVE,
+    MSG_ENTRY_REMOVE,
     MSG_ENTRY_SETUP,
     MSG_ENTRY_UNLOAD,
     core_config_to_proto,
     decode_json,
     decode_json_dict,
+    device_info_to_proto,
     entry_to_setup_proto,
 )
 from .proxy_flow import (
@@ -27,6 +35,7 @@ from .proxy_flow import (
     SandboxOptionsFlowProxy,
     SandboxSubentryFlowProxy,
 )
+from .service_forwarder import translate_remote_error
 from .sources import SandboxSourceError, async_resolve_integration_source
 
 if TYPE_CHECKING:
@@ -210,6 +219,62 @@ class SandboxFlowRouter:
         await self._async_unload_main_side(group, entry)
         return True
 
+    async def async_remove_entry(self, entry: ConfigEntry) -> None:
+        """Run the integration's cleanup for a deleted entry in its worker."""
+        group = entry.sandbox
+        assert group is not None
+        try:
+            sandbox = await self._manager.ensure_started(group)
+            request = pb.EntryRemove(
+                entry=await _entry_setup_payload(self._hass, entry),
+                siblings=[
+                    entry_to_setup_proto(sibling)
+                    for sibling in self._hass.config_entries.async_entries(entry.domain)
+                    if sibling.sandbox == group
+                ],
+            )
+            assert sandbox.channel is not None
+            await sandbox.channel.call(MSG_ENTRY_REMOVE, request)
+        except (
+            SandboxError,
+            SandboxSourceError,
+            ChannelClosedError,
+            ChannelRemoteError,
+        ) as err:
+            # The user wants the entry gone, so a broken worker must not keep it.
+            _LOGGER.warning(
+                "Sandbox %r could not clean up after deleted entry %s (%s): %s",
+                group,
+                entry.title,
+                entry.domain,
+                err,
+            )
+
+    async def async_remove_config_entry_device(
+        self, entry: ConfigEntry, device: dr.DeviceEntry | dr.ChildDeviceEntry
+    ) -> bool | None:
+        """Ask the integration in the worker whether a device may be removed."""
+        if entry.sandbox is None:
+            return None
+        result = await self._async_call(
+            entry.sandbox,
+            MSG_DEVICE_REMOVE,
+            pb.DeviceRemove(entry_id=entry.entry_id, device=_device_to_proto(device)),
+        )
+        return bool(result.ok)
+
+    async def _async_call(self, group: str, msg_type: str, request: Any) -> Any:
+        """Call a running worker and raise errors that the user can read."""
+        sandbox = self._manager.get(group)
+        if sandbox is None or sandbox.channel is None:
+            raise HomeAssistantError(f"Sandbox {group!r} is not running")
+        try:
+            return await sandbox.channel.call(msg_type, request)
+        except ChannelRemoteError as err:
+            raise translate_remote_error(err) from err
+        except ChannelClosedError as err:
+            raise HomeAssistantError(f"Sandbox {group!r} stopped") from err
+
     async def _async_unload_main_side(self, group: str, entry: ConfigEntry) -> None:
         """Tear down the main-side proxies + platform slot for ``entry``."""
         if self._data is None:
@@ -264,6 +329,30 @@ def _setup_error(
         reason,
         retry_after=result.retry_after if result.HasField("retry_after") else None,
         **translation,
+    )
+
+
+def _device_to_proto(
+    device: dr.DeviceEntry | dr.ChildDeviceEntry,
+) -> pb.DeviceInfo | None:
+    """Describe a device so that the worker can find it in its own registry."""
+    return device_info_to_proto(
+        {
+            key: getattr(device, key)
+            for key in (
+                "identifiers",
+                "connections",
+                "entry_type",
+                "name",
+                "manufacturer",
+                "model",
+                "model_id",
+                "sw_version",
+                "hw_version",
+                "serial_number",
+                "configuration_url",
+            )
+        }
     )
 
 

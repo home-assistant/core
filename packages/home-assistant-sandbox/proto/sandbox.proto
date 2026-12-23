@@ -178,6 +178,35 @@ message EntryUnloadResult {
   bool ok = 1;
 }
 
+// The user deleted an entry. Carries the entry, because the worker dropped it
+// when it was unloaded.
+message EntryRemove {
+  EntrySetup entry = 1;
+  // The other entries of the integration. The worker only has the loaded ones,
+  // and integrations clean up shared data when no entry is left.
+  repeated EntrySetup siblings = 2;
+}
+
+message EntryRemoveResult {}
+
+// --- registry removal (main -> sandbox) -----------------------------------
+
+message EntityRemove {
+  string sandbox_entity_id = 1;
+}
+
+message EntityRemoveResult {}
+
+// Asks the integration whether the user may remove a device.
+message DeviceRemove {
+  string entry_id = 1;
+  DeviceInfo device = 2;
+}
+
+message DeviceRemoveResult {
+  bool ok = 1;
+}
+
 // --- call_service (main -> sandbox) ---------------------------------------
 
 message CallService {

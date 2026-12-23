@@ -259,15 +259,22 @@ async def _async_remove_device(
     if not config_entry.supports_remove_device:
         raise HomeAssistantError("Config entry does not support device removal")
 
-    try:
-        integration = await loader.async_get_integration(hass, config_entry.domain)
-        component = await integration.async_get_component()
-    except (ImportError, loader.IntegrationNotFound) as exc:
-        raise HomeAssistantError("Integration not found") from exc
+    removed: bool | None = None
+    if (router := hass.config_entries.router) is not None:
+        removed = await router.async_remove_config_entry_device(
+            config_entry, device_entry
+        )
+    if removed is None:
+        try:
+            integration = await loader.async_get_integration(hass, config_entry.domain)
+            component = await integration.async_get_component()
+        except (ImportError, loader.IntegrationNotFound) as exc:
+            raise HomeAssistantError("Integration not found") from exc
+        removed = await component.async_remove_config_entry_device(
+            hass, config_entry, device_entry
+        )
 
-    if not await component.async_remove_config_entry_device(
-        hass, config_entry, device_entry
-    ):
+    if not removed:
         raise HomeAssistantError(
             "Failed to remove device entry, rejected by integration"
         )

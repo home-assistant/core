@@ -3,14 +3,18 @@
 from collections.abc import Mapping
 import dataclasses
 from ipaddress import IPv4Address, IPv6Address
+import logging
 from typing import Any, Final
 
 from google.protobuf.message import Message
 import orjson
 
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.json import json_encoder_default
 
 from ._proto import sandbox_pb2 as pb
+
+_LOGGER = logging.getLogger(__name__)
 
 # Readiness is a protocol message; stdout is reserved for channel frames.
 MSG_READY: Final = "sandbox/ready"
@@ -19,6 +23,9 @@ MSG_READY: Final = "sandbox/ready"
 MSG_ENTRY_SETUP: Final = "sandbox/entry_setup"
 MSG_ENTRY_UPDATE: Final = "sandbox/entry_update"
 MSG_ENTRY_UNLOAD: Final = "sandbox/entry_unload"
+MSG_ENTRY_REMOVE: Final = "sandbox/entry_remove"
+MSG_DEVICE_REMOVE: Final = "sandbox/device_remove"
+MSG_ENTITY_REMOVE: Final = "sandbox/entity_remove"
 MSG_CALL_SERVICE: Final = "sandbox/call_service"
 MSG_ENTITY_QUERY: Final = "sandbox/entity_query"
 MSG_GET_TRANSLATIONS: Final = "sandbox/get_translations"
@@ -77,6 +84,9 @@ REGISTRY: dict[str, tuple[type[Message], type[Message] | None]] = {
     MSG_ENTRY_RELOAD: (pb.EntryReload, pb.EntryReloadResult),
     MSG_START_FLOW: (pb.StartFlow, pb.StartFlowResult),
     MSG_FLOW_UPDATE: (pb.FlowUpdate, None),
+    MSG_ENTRY_REMOVE: (pb.EntryRemove, pb.EntryRemoveResult),
+    MSG_DEVICE_REMOVE: (pb.DeviceRemove, pb.DeviceRemoveResult),
+    MSG_ENTITY_REMOVE: (pb.EntityRemove, pb.EntityRemoveResult),
     MSG_CORE_CONFIG: (pb.CoreConfig, None),
     MSG_STORE_LOAD: (pb.StoreLoad, pb.StoreLoadResult),
     MSG_STORE_SAVE: (pb.StoreSave, pb.StoreSaveResult),
@@ -186,6 +196,26 @@ def device_info_to_proto(flat: dict[str, Any] | None) -> pb.DeviceInfo | None:
     return info
 
 
+def device_info_from_proto(info: pb.DeviceInfo) -> dict[str, Any] | None:
+    """Rebuild a ``DeviceInfo`` from the typed proto."""
+    out: dict[str, Any] = {}
+    if info.identifiers:
+        out["identifiers"] = {(pair.key, pair.value) for pair in info.identifiers}
+    if info.connections:
+        out["connections"] = {(pair.key, pair.value) for pair in info.connections}
+    if info.HasField("via_device"):
+        out["via_device"] = (info.via_device.key, info.via_device.value)
+    for key in _DEVICE_INFO_SCALARS:
+        if value := getattr(info, key):
+            out[key] = value
+    if entry_type := out.pop("entry_type", None):
+        try:
+            out["entry_type"] = dr.DeviceEntryType(entry_type)
+        except ValueError:
+            _LOGGER.debug("Dropping unknown device entry type %r", entry_type)
+    return out or None
+
+
 def make_entity_description(
     *,
     entry_id: str,
@@ -282,8 +312,11 @@ def core_config_to_proto(config: Any) -> pb.CoreConfig:
 
 __all__ = [
     "MSG_CALL_SERVICE",
+    "MSG_DEVICE_REMOVE",
     "MSG_ENTITY_QUERY",
+    "MSG_ENTITY_REMOVE",
     "MSG_ENTRY_RELOAD",
+    "MSG_ENTRY_REMOVE",
     "MSG_ENTRY_SETUP",
     "MSG_ENTRY_UNLOAD",
     "MSG_ENTRY_UPDATE",
@@ -309,6 +342,7 @@ __all__ = [
     "core_config_to_proto",
     "decode_json",
     "decode_json_dict",
+    "device_info_from_proto",
     "device_info_to_proto",
     "encode_json",
     "make_entity_description",

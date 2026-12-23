@@ -1265,6 +1265,13 @@ class ConfigEntry[_DataT = Any]:
                 "the setup lock"
             )
 
+        if self.sandbox is not None:
+            # The integration's data is in the sandbox, so its cleanup must not
+            # run here.
+            if (router := hass.config_entries.router) is not None:
+                await router.async_remove_entry(self)
+            return
+
         if not (integration := self._integration_for_domain):
             try:
                 integration = await loader.async_get_integration(hass, self.domain)
@@ -2383,6 +2390,17 @@ class ConfigEntryRouter(Protocol):
         to fall through to the default unload. Raise ConfigEntryError if
         the entry cannot be unloaded — core leaves the entry state (and
         the loaded remote entry) untouched.
+        """
+
+    async def async_remove_entry(self, entry: ConfigEntry) -> None:
+        """Run the integration's cleanup for a remote entry that was deleted."""
+
+    async def async_remove_config_entry_device(
+        self, entry: ConfigEntry, device: dr.DeviceEntry | dr.ChildDeviceEntry
+    ) -> bool | None:
+        """Ask a remote integration whether a device may be removed.
+
+        Return None to ask the integration locally.
         """
 
 

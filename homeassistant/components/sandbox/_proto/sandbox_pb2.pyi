@@ -226,6 +226,42 @@ class EntryUnloadResult(_message.Message):
     ok: bool
     def __init__(self, ok: bool = ...) -> None: ...
 
+class EntryRemove(_message.Message):
+    __slots__ = ("entry", "siblings")
+    ENTRY_FIELD_NUMBER: _ClassVar[int]
+    SIBLINGS_FIELD_NUMBER: _ClassVar[int]
+    entry: EntrySetup
+    siblings: _containers.RepeatedCompositeFieldContainer[EntrySetup]
+    def __init__(self, entry: _Optional[_Union[EntrySetup, _Mapping]] = ..., siblings: _Optional[_Iterable[_Union[EntrySetup, _Mapping]]] = ...) -> None: ...
+
+class EntryRemoveResult(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class EntityRemove(_message.Message):
+    __slots__ = ("sandbox_entity_id",)
+    SANDBOX_ENTITY_ID_FIELD_NUMBER: _ClassVar[int]
+    sandbox_entity_id: str
+    def __init__(self, sandbox_entity_id: _Optional[str] = ...) -> None: ...
+
+class EntityRemoveResult(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class DeviceRemove(_message.Message):
+    __slots__ = ("entry_id", "device")
+    ENTRY_ID_FIELD_NUMBER: _ClassVar[int]
+    DEVICE_FIELD_NUMBER: _ClassVar[int]
+    entry_id: str
+    device: DeviceInfo
+    def __init__(self, entry_id: _Optional[str] = ..., device: _Optional[_Union[DeviceInfo, _Mapping]] = ...) -> None: ...
+
+class DeviceRemoveResult(_message.Message):
+    __slots__ = ("ok",)
+    OK_FIELD_NUMBER: _ClassVar[int]
+    ok: bool
+    def __init__(self, ok: bool = ...) -> None: ...
+
 class CallService(_message.Message):
     __slots__ = ("domain", "service", "target", "service_data", "context_id", "return_response")
     DOMAIN_FIELD_NUMBER: _ClassVar[int]

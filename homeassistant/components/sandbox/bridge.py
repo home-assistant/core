@@ -27,7 +27,7 @@ from homeassistant.const import (
     EVENT_STATE_CHANGED,
     EVENT_STATE_REPORTED,
 )
-from homeassistant.core import CALLBACK_TYPE, Context, HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, Context, Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     device_registry as dr,
@@ -49,6 +49,7 @@ from .messages import (
     MSG_CALL_SERVICE,
     MSG_CORE_CONFIG,
     MSG_ENTITY_QUERY,
+    MSG_ENTITY_REMOVE,
     MSG_ENTRY_RELOAD,
     MSG_FIRE_EVENT,
     MSG_FLOW_UPDATE,
@@ -108,6 +109,11 @@ class _CachedContext(NamedTuple):
     expires_at: datetime
 
 
+@callback
+def _is_registry_removal(data: er.EventEntityRegistryUpdatedData) -> bool:
+    return data["action"] == "remove"
+
+
 class SandboxBridge:
     """Per-sandbox-group bridge owning entities + outbound RPC dispatch."""
 
@@ -151,6 +157,12 @@ class SandboxBridge:
         # location / units / language.
         self._unsub_core_config: CALLBACK_TYPE | None = self.hass.bus.async_listen(
             EVENT_CORE_CONFIG_UPDATE, self._on_core_config_update
+        )
+
+        self._unsub_entity_registry: CALLBACK_TYPE | None = hass.bus.async_listen(
+            er.EVENT_ENTITY_REGISTRY_UPDATED,
+            self._on_entity_removed,
+            event_filter=_is_registry_removal,
         )
 
         # Restore attribution only from contexts issued by main.
@@ -438,6 +450,29 @@ class SandboxBridge:
         if component is not None:
             await component.async_remove_entity(entity_id)
         return pb.UnregisterEntityResult(ok=True)
+
+    @callback
+    def _on_entity_removed(
+        self, event: Event[er.EventEntityRegistryUpdatedData]
+    ) -> None:
+        """Remove an entity from the worker after the user deleted it."""
+        for sandbox_entity_id, proxy in self._entities.items():
+            if proxy.entity_id == event.data["entity_id"]:
+                self.hass.async_create_task(
+                    self._async_remove_remote_entity(sandbox_entity_id)
+                )
+
+    async def _async_remove_remote_entity(self, sandbox_entity_id: str) -> None:
+        try:
+            await self.channel.call(
+                MSG_ENTITY_REMOVE, pb.EntityRemove(sandbox_entity_id=sandbox_entity_id)
+            )
+        except ChannelClosedError:
+            pass  # A new worker starts without the entity.
+        except ChannelRemoteError as err:
+            _LOGGER.warning(
+                "Sandbox %r did not remove %s: %s", self.group, sandbox_entity_id, err
+            )
 
     @callback
     def _handle_state_changed(self, msg: pb.StateChanged) -> None:
@@ -733,6 +768,9 @@ class SandboxBridge:
         if self._unsub_core_config is not None:
             self._unsub_core_config()
             self._unsub_core_config = None
+        if self._unsub_entity_registry is not None:
+            self._unsub_entity_registry()
+            self._unsub_entity_registry = None
         self._unsub_entry_changed()
         await self.entry_sync.async_stop()
 
