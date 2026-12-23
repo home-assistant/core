@@ -1022,11 +1022,13 @@ class Camera(HomeDoorbellAccessory, PyhapCamera):  # type: ignore[misc]
 
     async def _async_close_native_restream(self, session_info: dict[str, Any]) -> None:
         """Release native signaling and the ephemeral go2rtc source."""
-        if (lease := session_info.pop("native_restream", None)) is not None:
+        if (lease := session_info.get("native_restream")) is not None:
             try:
                 await lease.close()
             except HomeAssistantError, OSError, TimeoutError:
                 _LOGGER.warning("Unable to fully close native camera restream")
+            if session_info.get("native_restream") is lease:
+                del session_info["native_restream"]
 
     async def stop_stream(self, session_info: dict[str, Any]) -> None:
         """Stop FFmpeg and release a native restream even on failure."""
