@@ -3,6 +3,7 @@
 import datetime as dt
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.wiz.const import DOMAIN
@@ -26,32 +27,9 @@ from . import (
 )
 
 
-async def test_hostname_without_ipv4(hass: HomeAssistant) -> None:
-    """Attempt IPv6 when the name has only an IPv6 address."""
-    entry = MockConfigEntry(
-        domain=DOMAIN, unique_id=FAKE_MAC, data={CONF_HOST: "bulb.local"}
-    )
-    entry.add_to_hass(hass)
-    with (
-        _patch_discovery(),
-        patch(
-            "homeassistant.helpers.aiohttp_client.HomeAssistantTCPConnector.async_resolve_host",
-            return_value=[{"host": "2001:db8::1"}],
-        ),
-        patch(
-            "homeassistant.components.wiz.wizlight",
-            return_value=_mocked_wizlight(None, None, FAKE_SOCKET),
-        ) as create,
-    ):
-        await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done(wait_background_tasks=True)
-        create.assert_called_once_with("2001:db8::1")
-    assert entry.state is ConfigEntryState.LOADED
-    assert entry.data[CONF_HOST] == "bulb.local"
-
-
-async def test_hostname_address_change(hass: HomeAssistant) -> None:
-    """Reload a hostname entry after a failed poll reveals a new address."""
+@pytest.mark.parametrize("new_address", ["192.0.2.42", "2001:db8::1"])
+async def test_hostname_address_change(hass: HomeAssistant, new_address: str) -> None:
+    """Prefer IPv4 initially and reload with the only address left after a failure."""
     entry = MockConfigEntry(
         domain=DOMAIN, unique_id=FAKE_MAC, data={CONF_HOST: "bulb.local"}
     )
@@ -73,10 +51,10 @@ async def test_hostname_address_change(hass: HomeAssistant) -> None:
         await hass.async_block_till_done(wait_background_tasks=True)
         create.assert_called_once_with(FAKE_IP)
         bulb.updateState.side_effect = OSError
-        resolve.return_value = [{"host": "192.0.2.42"}]
+        resolve.return_value = [{"host": new_address}]
         await entry.runtime_data.coordinator.async_refresh()
         await hass.async_block_till_done(wait_background_tasks=True)
-        create.assert_called_with("192.0.2.42")
+        create.assert_called_with(new_address)
     assert entry.state is ConfigEntryState.LOADED
     assert entry.data[CONF_HOST] == "bulb.local"
 
