@@ -56,7 +56,7 @@
           "name": "The name of your Mikrotik router.",
           "password": "The password for your Mikrotik router.",
           "port": "The port of your Mikrotik router.",
-          "ssl_ca": "Path to a CA certificate bundle to trust in addition to the system certificate authorities, relative to the configuration directory or absolute. Leave empty to trust only the system certificate authorities.",
+          "ssl_ca": "Path to a CA certificate bundle to trust in addition to Home Assistant's default trust store, relative to the configuration directory or absolute. Leave empty to trust only the default trust store.",
           "username": "The username for your Mikrotik router.",
           "verify_ssl": "Verify SSL certificate of your Mikrotik router."
         },

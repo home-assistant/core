@@ -27,8 +27,10 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
-from .certs import create_certificate_authority
+from .certs import create_certificate_authority, exchange, issue_certificate, serve_tls
 from .conftest import MockConfigEntryFactory
+
+TEST_HOST = "router.example.com"
 
 DEMO_USER_INPUT = {
     CONF_HOST: "0.0.0.0",
@@ -105,6 +107,62 @@ async def test_options(
         CONF_ARP_PING: True,
         CONF_FORCE_DHCP: False,
     }
+
+
+@pytest.mark.usefixtures("mock_setup_entry", "socket_enabled")
+async def test_config_flow_trusts_ca_after_failure(
+    hass: HomeAssistant, tmp_path: Path
+) -> None:
+    """Test a real handshake fails without the CA and succeeds with it."""
+    ca = create_certificate_authority(tmp_path, "ca")
+    certificate_file = issue_certificate(tmp_path, "router", ca, TEST_HOST)
+
+    def connect(host: str, username: str, password: str, **kwargs: object) -> MagicMock:
+        exchange(kwargs["ssl_wrapper"], address)
+        return MagicMock()
+
+    with (
+        serve_tls(certificate_file) as address,
+        patch("librouteros.connect", side_effect=connect),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={
+                **DEMO_USER_INPUT,
+                CONF_HOST: TEST_HOST,
+                CONF_PORT: address[1],
+                CONF_VERIFY_SSL: True,
+            },
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "invalid_certificate"}
+
+    def connect_trusted(
+        host: str, username: str, password: str, **kwargs: object
+    ) -> MagicMock:
+        assert exchange(kwargs["ssl_wrapper"], trusted_address) == b"ok"
+        return MagicMock()
+
+    with (
+        serve_tls(certificate_file) as trusted_address,
+        patch("librouteros.connect", side_effect=connect_trusted),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={
+                **DEMO_USER_INPUT,
+                CONF_HOST: TEST_HOST,
+                CONF_PORT: trusted_address[1],
+                CONF_VERIFY_SSL: True,
+                CONF_SSL_CA: str(ca.trust_store),
+            },
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
 @pytest.mark.parametrize("mock_api_error", [AUTH_ERROR], indirect=True)

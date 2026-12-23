@@ -1,8 +1,13 @@
 """Certificate helpers for MikroTik TLS tests."""
 
+from collections.abc import Callable, Iterator
+import contextlib
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
+import socket
+import ssl
+import threading
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -111,3 +116,57 @@ def issue_certificate(
         + certificate.public_bytes(serialization.Encoding.PEM)
     )
     return certificate_file
+
+
+type Address = tuple[str, int]
+
+
+@contextlib.contextmanager
+def serve_tls(certificate_file: Path) -> Iterator[Address]:
+    """Serve one TLS connection on localhost and yield its address."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(certificate_file)
+
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    server.settimeout(0.5)
+    stop = threading.Event()
+
+    def _serve() -> None:
+        while not stop.is_set():
+            try:
+                connection, _ = server.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            with (
+                contextlib.suppress(OSError),
+                context.wrap_socket(connection, server_side=True) as tls_socket,
+            ):
+                tls_socket.settimeout(10)
+                tls_socket.recv(1)
+                tls_socket.sendall(b"ok")
+            return
+
+    thread = threading.Thread(target=_serve, daemon=True)
+    thread.start()
+    try:
+        yield ("127.0.0.1", server.getsockname()[1])
+    finally:
+        stop.set()
+        server.close()
+        thread.join(timeout=10)
+
+
+def exchange(
+    wrapper: Callable[[socket.socket], ssl.SSLSocket], address: Address
+) -> bytes:
+    """Open a plain socket to the TLS server and wrap it with the wrapper."""
+    with (
+        socket.create_connection(address, timeout=10) as plain_socket,
+        wrapper(plain_socket) as tls_socket,
+    ):
+        tls_socket.sendall(b"x")
+        return tls_socket.recv(2)

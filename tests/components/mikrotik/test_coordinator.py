@@ -1,11 +1,9 @@
 """Tests for the Mikrotik coordinator."""
 
-from collections.abc import Callable, Iterator
-import contextlib
+from collections.abc import Callable
 from pathlib import Path
 import socket
 import ssl
-import threading
 from unittest.mock import patch
 
 import pytest
@@ -14,42 +12,15 @@ from homeassistant.components.mikrotik.const import CONF_SSL_CA
 from homeassistant.components.mikrotik.coordinator import get_api
 from homeassistant.components.mikrotik.errors import InvalidCA
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_VERIFY_SSL
+from homeassistant.util.ssl import create_client_context
 
 from . import create_mock_config_entry
-from .certs import create_certificate_authority, issue_certificate
+from .certs import create_certificate_authority, exchange, issue_certificate, serve_tls
 from .const import MOCK_DATA
 
 TEST_HOST = "router.example.com"
 OTHER_HOST = "other.example.com"
 ROUTER_IP = "192.0.2.1"
-
-type Address = tuple[str, int]
-
-
-@contextlib.contextmanager
-def _tls_server(certificate_file: Path) -> Iterator[Address]:
-    """Serve one TLS connection on localhost and yield its address."""
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    context.load_cert_chain(certificate_file)
-
-    server = socket.socket()
-    server.bind(("127.0.0.1", 0))
-    server.listen(1)
-
-    def _serve() -> None:
-        with contextlib.suppress(OSError):
-            connection, _ = server.accept()
-            with context.wrap_socket(connection, server_side=True) as tls_socket:
-                tls_socket.recv(1)
-                tls_socket.sendall(b"ok")
-
-    thread = threading.Thread(target=_serve, daemon=True)
-    thread.start()
-    try:
-        yield ("127.0.0.1", server.getsockname()[1])
-    finally:
-        server.close()
-        thread.join(timeout=10)
 
 
 def _wrapper_for_host(
@@ -70,16 +41,31 @@ def _wrapper_for_host(
     return mock_connect.call_args.kwargs["ssl_wrapper"]
 
 
-def _exchange(
-    wrapper: Callable[[socket.socket], ssl.SSLSocket], address: Address
-) -> bytes:
-    """Open a plain socket to the TLS server and wrap it with the wrapper."""
-    with (
-        socket.create_connection(address) as plain_socket,
-        wrapper(plain_socket) as tls_socket,
-    ):
-        tls_socket.sendall(b"x")
-        return tls_socket.recv(2)
+@pytest.mark.usefixtures("socket_enabled")
+def test_entry_ca_is_not_shared_with_other_entries(tmp_path: Path) -> None:
+    """A CA configured on one entry must not trust another entry."""
+    ca = create_certificate_authority(tmp_path, "trusted")
+    certificate_file = issue_certificate(tmp_path, "router", ca, TEST_HOST)
+
+    with serve_tls(certificate_file) as address:
+        wrapper = _wrapper_for_host(TEST_HOST, ca.trust_store, tmp_path)
+        assert exchange(wrapper, address) == b"ok"
+
+    with serve_tls(certificate_file) as address:
+        wrapper = _wrapper_for_host(TEST_HOST)
+        with pytest.raises(ssl.SSLCertVerificationError):
+            exchange(wrapper, address)
+
+
+def test_custom_ca_keeps_default_trust(tmp_path: Path) -> None:
+    """Adding a custom CA must extend, not replace, the default roots."""
+    ca = create_certificate_authority(tmp_path, "trusted")
+    context = create_client_context()
+    default_roots = len(context.get_ca_certs())
+    context.load_verify_locations(cafile=ca.trust_store)
+
+    assert default_roots > 0
+    assert len(context.get_ca_certs()) == default_roots + 1
 
 
 @pytest.mark.usefixtures("socket_enabled")
@@ -89,8 +75,8 @@ def test_verify_ssl_accepts_certificate_for_configured_host(tmp_path: Path) -> N
     certificate_file = issue_certificate(tmp_path, "router", ca, TEST_HOST)
     wrapper = _wrapper_for_host(TEST_HOST, ca.trust_store, tmp_path)
 
-    with _tls_server(certificate_file) as address:
-        assert _exchange(wrapper, address) == b"ok"
+    with serve_tls(certificate_file) as address:
+        assert exchange(wrapper, address) == b"ok"
 
 
 def test_missing_ca_file_raises(tmp_path: Path) -> None:
@@ -127,7 +113,7 @@ def test_verify_ssl_rejects_certificate(
     wrapper = _wrapper_for_host(entry_host, trust_stores[trust_store], tmp_path)
 
     with (
-        _tls_server(certificate_file) as address,
+        serve_tls(certificate_file) as address,
         pytest.raises(ssl.SSLCertVerificationError),
     ):
-        _exchange(wrapper, address)
+        exchange(wrapper, address)
