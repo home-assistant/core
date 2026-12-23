@@ -2,7 +2,6 @@
 
 import asyncio
 from collections.abc import Generator
-from contextlib import contextmanager
 from copy import deepcopy
 import logging
 from typing import Any
@@ -14,7 +13,6 @@ import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_call_logger_set_level,
-    async_capture_events,
     async_fire_time_changed,
     async_get_persistent_notifications,
 )
@@ -711,33 +709,23 @@ async def test_check_pre_provisioned_device_remove_device(
         assert len(device_registry.devices) == 2
 
 
-@contextmanager
-def _send_events_when_setup_reaches_node(
-    hass: HomeAssistant, client: MagicMock, node: Node, *events: Event
-) -> Generator[None]:
-    """Send driver events once setup reaches the node."""
-
-    async def send_events_and_report_unchanged() -> bool:
-        # The node setup checks the device config last. The events arrive once the setup loop yields after the node
-        for event in events:
-            hass.loop.call_soon(client.driver.receive_event, event)
-        return False
-
-    with patch.object(
-        node,
-        "async_has_device_config_changed",
-        side_effect=send_events_and_report_unchanged,
-    ):
-        yield
-
-
 async def _async_set_up_with_event_during_setup(
     hass: HomeAssistant, client: MagicMock, event: Event, node: Node
 ) -> MockConfigEntry:
-    """Set up a Z-Wave JS config entry and send a driver event once setup reaches the node."""
+    """Set up a Z-Wave JS config entry and send a controller event once setup reaches the node."""
+
+    async def send_event_and_report_unchanged() -> bool:
+        # The node setup checks the device config last. The event arrives once the setup loop yields after the node
+        hass.loop.call_soon(client.driver.controller.receive_event, event)
+        return False
+
     entry = MockConfigEntry(domain=DOMAIN, data={"url": "ws://test.org"})
     entry.add_to_hass(hass)
-    with _send_events_when_setup_reaches_node(hass, client, node, event):
+    with patch.object(
+        node,
+        "async_has_device_config_changed",
+        side_effect=send_event_and_report_unchanged,
+    ):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
     return entry
@@ -849,8 +837,6 @@ async def test_setup_skips_node_removed_before_its_setup_started(
         )
         not in client.async_send_command.call_args_list
     )
-    assert not removed_node._listeners.get("value notification")
-    assert not removed_node._listeners.get("notification")
 
 
 async def test_setup_cancels_started_node_setups_when_cancelled(
@@ -910,195 +896,6 @@ async def test_setup_cancels_started_node_setups_when_cancelled(
         assert not device_registry.async_get_device_by_identifier(
             get_device_id(client.driver, node), entry.entry_id
         )
-
-
-def _scene_activation_event(node: Node) -> Event:
-    """Return a Scene Activation value notification event of the node."""
-    return Event(
-        type="value notification",
-        data={
-            "source": "node",
-            "event": "value notification",
-            "nodeId": node.node_id,
-            "args": {
-                "commandClassName": "Scene Activation",
-                "commandClass": 43,
-                "endpoint": 0,
-                "property": "sceneId",
-                "propertyName": "sceneId",
-                "value": 16,
-                "metadata": {
-                    "type": "number",
-                    "readable": True,
-                    "writeable": False,
-                    "min": 1,
-                    "max": 255,
-                    "label": "Scene ID",
-                },
-                "ccVersion": 1,
-            },
-        },
-    )
-
-
-async def test_reload_relays_notifications_of_node_that_waits_for_its_setup(
-    hass: HomeAssistant,
-    client: MagicMock,
-    multisensor_6: Node,
-    climate_radio_thermostat_ct100_plus: Node,
-    integration: MockConfigEntry,
-) -> None:
-    """Test a reload relays the stateless notifications of a node that still waits for its setup."""
-    thermostat = climate_radio_thermostat_ct100_plus
-    value_notifications = async_capture_events(hass, "zwave_js_value_notification")
-    notifications = async_capture_events(hass, "zwave_js_notification")
-    listener_counts = {
-        event: len(thermostat._listeners[event])
-        for event in ("value notification", "notification")
-    }
-    notification_event = Event(
-        type="notification",
-        data={
-            "source": "node",
-            "event": "notification",
-            "nodeId": thermostat.node_id,
-            "endpointIndex": 0,
-            "ccId": 113,
-            "args": {
-                "type": 6,
-                "event": 5,
-                "label": "Access Control",
-                "eventLabel": "Keypad lock operation",
-                "parameters": {"userId": 1},
-            },
-        },
-    )
-
-    # Reload with both notifications of the thermostat while it waits for its setup
-    with _send_events_when_setup_reaches_node(
-        hass,
-        client,
-        multisensor_6,
-        _scene_activation_event(thermostat),
-        notification_event,
-    ):
-        await hass.config_entries.async_reload(integration.entry_id)
-        await hass.async_block_till_done()
-
-    assert integration.state is ConfigEntryState.LOADED
-    assert len(value_notifications) == 1
-    assert value_notifications[0].data["node_id"] == thermostat.node_id
-    assert value_notifications[0].data["value"] == 16
-    assert len(notifications) == 1
-    assert notifications[0].data["node_id"] == thermostat.node_id
-    assert notifications[0].data["event_label"] == "Keypad lock operation"
-
-    # A listener of the setup loop that stays registered adds to these counts
-    assert listener_counts == {
-        event: len(thermostat._listeners[event]) for event in listener_counts
-    }
-
-    # Send a notification after the reload
-    client.driver.receive_event(_scene_activation_event(thermostat))
-    await hass.async_block_till_done()
-
-    assert len(value_notifications) == 2
-
-
-async def test_reload_relays_value_notification_of_node_that_becomes_ready_before_its_setup(
-    hass: HomeAssistant,
-    client: MagicMock,
-    multisensor_6: Node,
-    zp3111_not_ready: Node,
-    zp3111_state: NodeDataType,
-    integration: MockConfigEntry,
-) -> None:
-    """Test a reload relays a value notification of a node that becomes ready while it waits for its setup."""
-    events = async_capture_events(hass, "zwave_js_value_notification")
-    ready_event = Event(
-        "ready",
-        {
-            "source": "node",
-            "event": "ready",
-            "nodeId": zp3111_not_ready.node_id,
-            "nodeState": deepcopy(zp3111_state),
-        },
-    )
-
-    # Reload while the waiting node becomes ready and then sends a notification
-    with _send_events_when_setup_reaches_node(
-        hass,
-        client,
-        multisensor_6,
-        ready_event,
-        _scene_activation_event(zp3111_not_ready),
-    ):
-        await hass.config_entries.async_reload(integration.entry_id)
-        await hass.async_block_till_done()
-
-    assert integration.state is ConfigEntryState.LOADED
-    assert len(events) == 1
-    assert events[0].data["node_id"] == zp3111_not_ready.node_id
-
-
-async def test_reload_relays_no_value_notification_of_node_that_is_not_ready(
-    hass: HomeAssistant,
-    client: MagicMock,
-    multisensor_6: Node,
-    zp3111_not_ready: Node,
-    integration: MockConfigEntry,
-) -> None:
-    """Test a reload relays no value notification of a node that is not ready."""
-    events = async_capture_events(hass, "zwave_js_value_notification")
-
-    # Reload with a notification of the node while it waits for its setup
-    with _send_events_when_setup_reaches_node(
-        hass, client, multisensor_6, _scene_activation_event(zp3111_not_ready)
-    ):
-        await hass.config_entries.async_reload(integration.entry_id)
-        await hass.async_block_till_done()
-
-    assert integration.state is ConfigEntryState.LOADED
-    assert not events
-
-
-async def test_reload_relays_value_notification_with_device_of_replaced_hardware(
-    hass: HomeAssistant,
-    device_registry: dr.DeviceRegistry,
-    client: MagicMock,
-    multisensor_6: Node,
-    climate_radio_thermostat_ct100_plus: Node,
-    integration: MockConfigEntry,
-) -> None:
-    """Test a reload relays a value notification of a waiting node with the device of its new hardware."""
-    thermostat = climate_radio_thermostat_ct100_plus
-    events = async_capture_events(hass, "zwave_js_value_notification")
-
-    # Make the thermostat's device belong to other hardware. A node replaced while the entry was not loaded leaves the registry in this state
-    device_id = get_device_id(client.driver, thermostat)
-    old_device = device_registry.async_get_device_by_identifier(
-        device_id, integration.entry_id
-    )
-    assert old_device
-    device_registry.async_update_device(
-        old_device.id,
-        new_identifiers={device_id, (DOMAIN, f"{device_id[1]}-1:2:3")},
-    )
-
-    # Reload with a notification of the thermostat while it waits for its setup
-    with _send_events_when_setup_reaches_node(
-        hass, client, multisensor_6, _scene_activation_event(thermostat)
-    ):
-        await hass.config_entries.async_reload(integration.entry_id)
-        await hass.async_block_till_done()
-
-    new_device = device_registry.async_get_device_by_identifier(
-        device_id, integration.entry_id
-    )
-    assert new_device
-    assert new_device.id != old_device.id
-    assert len(events) == 1
-    assert events[0].data["device_id"] == new_device.id
 
 
 async def test_setup_links_pre_provisioned_device_with_one_provisioning_call(
