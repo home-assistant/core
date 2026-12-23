@@ -38,6 +38,7 @@ MSG_FLOW_ABORT: Final = "sandbox/flow_abort"
 
 # Sandbox → Main
 MSG_REGISTER_ENTITY: Final = "sandbox/register_entity"
+MSG_REGISTER_DEVICE: Final = "sandbox/register_device"
 MSG_UNREGISTER_ENTITY: Final = "sandbox/unregister_entity"
 MSG_STATE_CHANGED: Final = "sandbox/state_changed"
 MSG_REGISTER_SERVICE: Final = "sandbox/register_service"
@@ -75,6 +76,7 @@ REGISTRY: dict[str, tuple[type[Message], type[Message] | None]] = {
     MSG_FLOW_ABORT: (pb.FlowAbort, pb.FlowAbortResult),
     # sandbox → main
     MSG_REGISTER_ENTITY: (pb.EntityDescription, pb.RegisterEntityResult),
+    MSG_REGISTER_DEVICE: (pb.RegisterDevice, pb.RegisterDeviceResult),
     MSG_UNREGISTER_ENTITY: (pb.UnregisterEntity, pb.UnregisterEntityResult),
     MSG_STATE_CHANGED: (pb.StateChanged, None),
     MSG_REGISTER_SERVICE: (pb.RegisterService, pb.RegisterServiceResult),
@@ -197,6 +199,32 @@ def device_info_to_proto(flat: dict[str, Any] | None) -> pb.DeviceInfo | None:
                 info.via_device.value = str(raw[1])
         elif key in _DEVICE_INFO_SCALARS:
             setattr(info, key, str(raw))
+    return info
+
+
+def device_entry_to_proto(
+    device: dr.DeviceEntry | dr.ChildDeviceEntry,
+) -> pb.DeviceInfo:
+    """Describe a registered device so that the peer can find or create it."""
+    info = device_info_to_proto(
+        {
+            key: getattr(device, key)
+            for key in (
+                "identifiers",
+                "connections",
+                "entry_type",
+                "name",
+                "manufacturer",
+                "model",
+                "model_id",
+                "sw_version",
+                "hw_version",
+                "serial_number",
+                "configuration_url",
+            )
+        }
+    )
+    assert info is not None
     return info
 
 
@@ -374,6 +402,7 @@ __all__ = [
     "MSG_ISSUE_UPDATE",
     "MSG_PING",
     "MSG_READY",
+    "MSG_REGISTER_DEVICE",
     "MSG_REGISTER_ENTITY",
     "MSG_REGISTER_SERVICE",
     "MSG_SHUTDOWN",
@@ -388,6 +417,7 @@ __all__ = [
     "core_config_to_proto",
     "decode_json",
     "decode_json_dict",
+    "device_entry_to_proto",
     "device_info_from_proto",
     "device_info_to_proto",
     "encode_json",

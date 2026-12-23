@@ -55,6 +55,7 @@ from .messages import (
     MSG_FIRE_EVENT,
     MSG_FLOW_UPDATE,
     MSG_ISSUE_UPDATE,
+    MSG_REGISTER_DEVICE,
     MSG_REGISTER_ENTITY,
     MSG_REGISTER_SERVICE,
     MSG_START_FLOW,
@@ -67,6 +68,7 @@ from .messages import (
     core_config_to_proto,
     decode_json,
     decode_json_dict,
+    device_info_from_proto,
     encode_json,
     issue_from_proto,
     issue_to_proto,
@@ -178,6 +180,7 @@ class SandboxBridge:
         self._contexts: OrderedDict[str, _CachedContext] = OrderedDict()
 
         channel.register(MSG_REGISTER_ENTITY, self._handle_register_entity)
+        channel.register(MSG_REGISTER_DEVICE, self._handle_register_device)
         channel.register(MSG_UNREGISTER_ENTITY, self._handle_unregister_entity)
         # State pushes + event re-fires are pure sync work (dict updates +
         # a bus fire) — dispatch them inline in the read loop so per-entity
@@ -369,20 +372,11 @@ class SandboxBridge:
         )
         # Create the device first so proxy registration can reuse its registry ID.
         if description.device_info is not None:
-            device_registry = dr.async_get(self.hass)
-            # Do not merge sandbox devices into devices owned outside this group.
-            self._reject_foreign_device_merge(device_registry, description)
-            try:
-                device_registry.async_get_or_create(
-                    config_entry_id=description.entry_id,
-                    config_subentry_id=description.config_subentry_id,
-                    **description.device_info,
-                )
-            except dr.DeviceInfoError as err:
-                raise HomeAssistantError(
-                    f"register_entity: invalid device_info for "
-                    f"{description.sandbox_entity_id!r}: {err}"
-                ) from err
+            self._async_register_device(
+                description.entry_id,
+                description.config_subentry_id,
+                description.device_info,
+            )
         # Refresh repeated registrations in place to preserve entity identity.
         existing = self._entities.get(description.sandbox_entity_id)
         if existing is not None:
@@ -407,27 +401,61 @@ class SandboxBridge:
         }
 
     @callback
-    def _reject_foreign_device_merge(
+    def _async_register_device(
         self,
-        device_registry: dr.DeviceRegistry,
-        description: SandboxEntityDescription,
+        entry_id: str,
+        config_subentry_id: str | None,
+        device_info: dict[str, Any],
     ) -> None:
-        """Reject device identifiers or connections claimed outside this group."""
-        info = description.device_info or {}
-        identifiers: set[tuple[str, str]] = info.get("identifiers") or set()
-        connections: set[tuple[str, str]] = info.get("connections") or set()
-        if not identifiers and not connections:
-            return
+        """Create or update a device, but never one owned outside this group."""
+        registry = dr.async_get(self.hass)
         owned_entry_ids = self._owned_entry_ids()
-        matches = device_registry.async_get_devices(
-            identifiers=identifiers or None, connections=connections or None
-        )
-        if any(device.config_entry_id not in owned_entry_ids for device in matches):
+        if any(
+            device.config_entry_id not in owned_entry_ids
+            for device in registry.async_get_devices(
+                identifiers=device_info.get("identifiers"),
+                connections=device_info.get("connections"),
+            )
+        ):
             raise HomeAssistantError(
-                f"register_entity: device for "
-                f"{description.sandbox_entity_id!r} already belongs to a config "
+                f"device {device_info.get('name')!r} already belongs to a config "
                 f"entry outside group {self.group!r}; refusing to merge"
             )
+        try:
+            registry.async_get_or_create(
+                config_entry_id=entry_id,
+                config_subentry_id=config_subentry_id,
+                **device_info,
+            )
+        except dr.DeviceInfoError as err:
+            raise HomeAssistantError(
+                f"invalid device_info for entry {entry_id!r}: {err}"
+            ) from err
+
+    async def _handle_register_device(
+        self, msg: pb.RegisterDevice
+    ) -> pb.RegisterDeviceResult:
+        """Mirror a device from the worker's registry."""
+        entry = self._owned_entry(msg.entry_id)
+        subentry_id = None
+        if msg.HasField("config_subentry_id"):
+            subentry_id = self.entry_sync.local_subentry_id(
+                entry.entry_id, msg.config_subentry_id
+            )
+            if subentry_id not in entry.subentries:
+                raise HomeAssistantError("register_device: unknown config subentry")
+        device_info = device_info_from_proto(msg.device) or {}
+        if msg.HasField("via"):
+            via = device_info_from_proto(msg.via) or {}
+            owned_entry_ids = self._owned_entry_ids()
+            for device in dr.async_get(self.hass).async_get_devices(
+                identifiers=via.get("identifiers"), connections=via.get("connections")
+            ):
+                if device.config_entry_id in owned_entry_ids:
+                    device_info["via_device_id"] = device.id
+                    break
+        self._async_register_device(entry.entry_id, subentry_id, device_info)
+        return pb.RegisterDeviceResult()
 
     async def _ensure_domain_loaded(self, domain: str, *, allow_bare: bool) -> None:
         """Make sure the domain's :class:`EntityComponent` is loaded on main."""

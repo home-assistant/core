@@ -28,7 +28,7 @@ from .messages import (
     core_config_to_proto,
     decode_json,
     decode_json_dict,
-    device_info_to_proto,
+    device_entry_to_proto,
     entry_to_setup_proto,
 )
 from .proxy_flow import (
@@ -270,7 +270,9 @@ class SandboxFlowRouter:
         result = await self._async_call(
             entry.sandbox,
             MSG_DEVICE_REMOVE,
-            pb.DeviceRemove(entry_id=entry.entry_id, device=_device_to_proto(device)),
+            pb.DeviceRemove(
+                entry_id=entry.entry_id, device=device_entry_to_proto(device)
+            ),
         )
         return bool(result.ok)
 
@@ -290,7 +292,7 @@ class SandboxFlowRouter:
             raise HomeAssistantError(f"{entry.title} does not run in the sandbox")
         request = pb.Diagnostics(entry_id=entry.entry_id)
         if device is not None:
-            request.device.CopyFrom(_device_to_proto(device))
+            request.device.CopyFrom(device_entry_to_proto(device))
         result = await self._async_call(entry.sandbox, MSG_DIAGNOSTICS, request)
         return decode_json_dict(result.data)
 
@@ -361,32 +363,6 @@ def _setup_error(
         retry_after=result.retry_after if result.HasField("retry_after") else None,
         **translation,
     )
-
-
-def _device_to_proto(
-    device: dr.DeviceEntry | dr.ChildDeviceEntry,
-) -> pb.DeviceInfo:
-    """Describe a device so that the worker can find it in its own registry."""
-    info = device_info_to_proto(
-        {
-            key: getattr(device, key)
-            for key in (
-                "identifiers",
-                "connections",
-                "entry_type",
-                "name",
-                "manufacturer",
-                "model",
-                "model_id",
-                "sw_version",
-                "hw_version",
-                "serial_number",
-                "configuration_url",
-            )
-        }
-    )
-    assert info is not None
-    return info
 
 
 async def _entry_setup_payload(

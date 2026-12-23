@@ -8,7 +8,11 @@ from typing import Any
 
 from homeassistant.const import EVENT_STATE_CHANGED, EntityStateAttribute
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import (
+    area_registry as ar,
+    device_registry as dr,
+    entity_registry as er,
+)
 from homeassistant.helpers.device_registry import (
     EVENT_DEVICE_REGISTRY_UPDATED,
     DeviceInfo,
@@ -20,12 +24,14 @@ from homeassistant.helpers.entity_registry import EVENT_ENTITY_REGISTRY_UPDATED
 from ._json import json_safe
 from ._proto import sandbox_pb2 as pb
 from .approved_domains import ApprovedDomains
-from .channel import Channel
+from .channel import Channel, ChannelRemoteError
 from .entry_sync import EntrySync
 from .messages import (
+    MSG_REGISTER_DEVICE,
     MSG_REGISTER_ENTITY,
     MSG_STATE_CHANGED,
     MSG_UNREGISTER_ENTITY,
+    device_entry_to_proto,
     encode_json,
     make_entity_description,
 )
@@ -34,6 +40,9 @@ _LOGGER = logging.getLogger(__name__)
 
 # Slot value marking a pending removal for an entity.
 _REMOVED = object()
+
+# Slot value for a new or changed device. Its key is the device ID.
+_DEVICE = object()
 
 
 class EntityBridge:
@@ -171,6 +180,9 @@ class EntityBridge:
 
     async def _process_slot(self, entity_id: str, slot: Any) -> None:
         """Ship one drained slot to main."""
+        if slot is _DEVICE:
+            await self._register_device(entity_id)
+            return
         removed = entity_id in self._removed
         self._removed.discard(entity_id)
         if slot is _REMOVED:
@@ -211,9 +223,14 @@ class EntityBridge:
     def _on_device_registry_updated(self, event: Event[Any]) -> None:
         if self._channel is None or self._channel.closed:
             return
-        if event.data.get("action") != "update":
+        if event.data["action"] == "remove":
             return
         device_id: str = event.data["device_id"]
+        # The writer keeps the order, so a hub arrives before the devices behind it.
+        self._pending[device_id] = _DEVICE
+        self._wake.set()
+        if event.data["action"] != "update":
+            return
         ent_reg = er.async_get(self.hass)
         # Re-send every tracked entity linked to the changed device so the
         # refreshed device_info reaches main.
@@ -225,6 +242,33 @@ class EntityBridge:
                 self._resend(entity_id),
                 name=f"sandbox:resend:{entity_id}",
             )
+
+    async def _register_device(self, device_id: str) -> None:
+        """Send a device, which may have no entities that bring it along."""
+        assert self._channel is not None
+        registry = dr.async_get(self.hass)
+        device = registry.async_get(device_id, include_child_devices=False)
+        if device is None:
+            return
+        if self.entry_sync is not None:
+            await self.entry_sync.flush(device.config_entry_id)
+        msg = pb.RegisterDevice(
+            entry_id=device.config_entry_id,
+            config_subentry_id=device.config_subentry_id,
+            device=device_entry_to_proto(device),
+        )
+        if device.area_id is not None and (
+            area := ar.async_get(self.hass).async_get_area(device.area_id)
+        ):
+            msg.device.suggested_area = area.name
+        if device.via_device_id is not None and (
+            via := registry.async_get(device.via_device_id, include_child_devices=False)
+        ):
+            msg.via.CopyFrom(device_entry_to_proto(via))
+        try:
+            await self._channel.call(MSG_REGISTER_DEVICE, msg)
+        except ChannelRemoteError as err:
+            _LOGGER.warning("Main did not register device %s: %s", device.name, err)
 
     def _describe(self, entity_id: str) -> dict[str, Any] | None:
         """Build the registry-shaped description for a live entity, or None."""

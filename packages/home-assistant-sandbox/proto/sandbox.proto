@@ -471,6 +471,18 @@ message RegisterEntityResult {
   string entity_id = 1;
 }
 
+// A device in the worker's registry. Entities bring their own device along, but
+// a device such as a hub can have none.
+message RegisterDevice {
+  string entry_id = 1;
+  optional string config_subentry_id = 2;
+  DeviceInfo device = 3;
+  // Identifies the device behind via_device_id, which only the worker knows.
+  optional DeviceInfo via = 4;
+}
+
+message RegisterDeviceResult {}
+
 message UnregisterEntity {
   string sandbox_entity_id = 1;
 }

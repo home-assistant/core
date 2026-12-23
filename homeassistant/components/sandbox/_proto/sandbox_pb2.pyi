@@ -595,6 +595,22 @@ class RegisterEntityResult(_message.Message):
     entity_id: str
     def __init__(self, entity_id: _Optional[str] = ...) -> None: ...
 
+class RegisterDevice(_message.Message):
+    __slots__ = ("entry_id", "config_subentry_id", "device", "via")
+    ENTRY_ID_FIELD_NUMBER: _ClassVar[int]
+    CONFIG_SUBENTRY_ID_FIELD_NUMBER: _ClassVar[int]
+    DEVICE_FIELD_NUMBER: _ClassVar[int]
+    VIA_FIELD_NUMBER: _ClassVar[int]
+    entry_id: str
+    config_subentry_id: str
+    device: DeviceInfo
+    via: DeviceInfo
+    def __init__(self, entry_id: _Optional[str] = ..., config_subentry_id: _Optional[str] = ..., device: _Optional[_Union[DeviceInfo, _Mapping]] = ..., via: _Optional[_Union[DeviceInfo, _Mapping]] = ...) -> None: ...
+
+class RegisterDeviceResult(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
 class UnregisterEntity(_message.Message):
     __slots__ = ("sandbox_entity_id",)
     SANDBOX_ENTITY_ID_FIELD_NUMBER: _ClassVar[int]
