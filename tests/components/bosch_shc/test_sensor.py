@@ -688,8 +688,21 @@ async def test_next_setpoint_shares_room_device_name(
                 shutter_control_device(
                     device_id="hdm:ZigBee:uncalibrated",
                     name="Uncalibrated Shutter",
+                    calibrated=False,
                 ),
-            ]
+            ],
+            "micromodule_shutter_controls": [
+                micromodule_shutter_control_device(
+                    device_id="hdm:ZigBee:micromodule",
+                    name="Micromodule Shutter",
+                    reference_moving_time_top_to_bottom_ms=18000,
+                ),
+            ],
+            "micromodule_blinds": [
+                micromodule_blinds_device(
+                    reference_moving_time_top_to_bottom_ms=19000,
+                ),
+            ],
         }
     ],
     indirect=True,
@@ -699,7 +712,7 @@ async def test_reference_moving_time_sensors(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Shutter Control II exposes its calibrated travel times in seconds."""
+    """Shutter devices expose their calibrated travel times in seconds."""
     await setup_integration(hass, mock_config_entry)
 
     state = hass.states.get(
@@ -718,3 +731,12 @@ async def test_reference_moving_time_sensors(
     )
     assert state is not None
     assert state.state == "unknown"
+
+    state = hass.states.get(
+        "sensor.micromodule_shutter_reference_moving_time_top_to_bottom"
+    )
+    assert state is not None
+    assert state.state == "18.0"
+    state = hass.states.get("sensor.blinds_reference_moving_time_top_to_bottom")
+    assert state is not None
+    assert state.state == "19.0"

@@ -673,7 +673,11 @@ async def async_setup_entry(
             shc_info.unique_id,
             config_entry.entry_id,
         )
-        for device in session.device_helper.shutter_controls
+        for device in (
+            *session.device_helper.shutter_controls,
+            *session.device_helper.micromodule_shutter_controls,
+            *session.device_helper.micromodule_blinds,
+        )
         for description in (
             _REFERENCE_MOVING_TIME_TTB_DESCRIPTION,
             _REFERENCE_MOVING_TIME_BTT_DESCRIPTION,
