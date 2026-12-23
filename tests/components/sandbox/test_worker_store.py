@@ -95,8 +95,8 @@ async def test_entry_keeps_stored_data(
             await asyncio.sleep(0.02)
 
     await hass.config_entries.async_remove(entry.entry_id)
-    assert not stored.exists()
-    assert not original.exists()
+    assert json.loads(stored.read_text("utf-8")) == {}
+    assert _read_data(original) == {"count": 5}
 
     entry = MockConfigEntry(domain=WORKER_DOMAIN)
     entry.add_to_hass(hass)

@@ -145,15 +145,17 @@ class SandboxStoreServer:
             )
 
     async def async_remove(self, key: str) -> None:
-        """Unlink the file backing ``key`` if it exists."""
-        paths = [self._path_for(key)]
-        if not await self._async_is_host_key(key):
-            # Remove the original first, or the next load could copy it back in.
-            paths.insert(0, Path(self.hass.config.path(STORAGE_DIR, key)))
-        await self.hass.async_add_executor_job(self._remove_sync, paths)
+        """Drop the group's data for ``key``, but never the host's own file."""
+        await self.hass.async_add_executor_job(
+            self._remove_sync, key, self._path_for(key)
+        )
 
-    def _remove_sync(self, paths: list[Path]) -> None:
-        for path in paths:
+    def _remove_sync(self, key: str, path: Path) -> None:
+        if os.path.isfile(self.hass.config.path(STORAGE_DIR, key)):
+            # An empty file loads as missing and stops the original from coming back.
+            os.makedirs(path.parent, exist_ok=True)
+            write_utf8_file_atomic(str(path), "{}", True)
+        else:
             path.unlink(missing_ok=True)
 
 
