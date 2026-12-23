@@ -681,13 +681,16 @@ async def test_stream_starts_with_cached_image_on_failure(
     options = {
         CONF_NAME: "config_test",
         CONF_STILL_IMAGE_URL: "http://example.com/still.jpg",
-        CONF_FRAMERATE: 1000,
+        CONF_FRAMERATE: 20,
     }
     await help_setup_mock_config_entry(hass, options)
 
     client = await hass_client()
     snapshot = await client.get("/api/camera_proxy/camera.config_test")
     assert await snapshot.read() == b"cached"
+    # Expire the frame-rate cache so the first stream poll hits the route.
+    camera = get_camera_from_entity_id(hass, "camera.config_test")
+    camera._last_update = 0.0
 
     route.side_effect = [
         httpx2.TimeoutException,
@@ -709,14 +712,14 @@ async def test_stream_starts_with_cached_image_on_failure(
 async def test_stream_forwards_newer_cached_image(
     hass: HomeAssistant, hass_client: ClientSessionGenerator
 ) -> None:
-    """Test a newer cached image during an outage is forwarded and duplicated."""
+    """Test a snapshot refreshing the cache during an outage is forwarded."""
     options = {
         CONF_NAME: "config_test",
         CONF_STILL_IMAGE_URL: "http://example.com/still.jpg",
         CONF_FRAMERATE: 20,
     }
     await help_setup_mock_config_entry(hass, options)
-    camera = get_camera_from_entity_id(hass, "camera.config_test")
+    client = await hass_client()
 
     outcomes = iter(
         [
@@ -724,31 +727,46 @@ async def test_stream_forwards_newer_cached_image(
             httpx2.Response(200, content=b"second"),
             httpx2.TimeoutException(""),
             httpx2.TimeoutException(""),
-            "refresh",
             httpx2.TimeoutException(""),
             httpx2.Response(200, content=b""),
         ]
     )
+    snapshot_task: asyncio.Task[bytes] | None = None
+    in_snapshot = False
+    poll_count = 0
+
+    async def _snapshot() -> bytes:
+        nonlocal in_snapshot
+        in_snapshot = True
+        try:
+            snapshot = await client.get("/api/camera_proxy/camera.config_test")
+            return await snapshot.read()
+        finally:
+            in_snapshot = False
 
     def _response(_request: Any) -> httpx2.Response:
+        nonlocal snapshot_task, poll_count
+        if in_snapshot:
+            return httpx2.Response(200, content=b"newer")
         outcome = next(outcomes)
-        if outcome == "refresh":
-            # Simulate another request refreshing the cached image.
-            camera._last_image = b"newer"
-            raise httpx2.TimeoutException("")
+        poll_count += 1
+        if poll_count == 3:
+            # Refresh the shared cache from another request between polls.
+            snapshot_task = asyncio.create_task(_snapshot())
         if isinstance(outcome, Exception):
             raise outcome
         return outcome
 
     respx.get("http://example.com/still.jpg").mock(side_effect=_response)
 
-    client = await hass_client()
     response = await client.get(
         "/api/camera_proxy_stream/camera.config_test?interval=0.5"
     )
     body = await response.read()
 
     assert response.status == HTTPStatus.OK
+    assert snapshot_task is not None
+    assert await snapshot_task == b"newer"
     assert _mjpeg_parts(body) == [
         b"first",
         b"first",
