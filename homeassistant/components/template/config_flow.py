@@ -95,6 +95,7 @@ from .cover import (
     CLOSE_ACTION,
     CONF_OPEN_AND_CLOSE,
     CONF_POSITION,
+    CONF_SUPPORTED_SPEEDS,
     OPEN_ACTION,
     POSITION_ACTION,
     STOP_ACTION,
@@ -114,6 +115,7 @@ from .fan import (
     CONF_SPEED_COUNT,
     async_create_preview_fan,
 )
+from .helpers import async_validate_actions
 from .light import (
     CONF_HS_ACTION,
     CONF_LEVEL,
@@ -403,6 +405,14 @@ def generate_schema(
                 {
                     probatio.Optional(CONF_POSITION): selector.TemplateSelector(),
                     probatio.Optional(POSITION_ACTION): selector.ActionSelector(),
+                    probatio.Optional(CONF_SUPPORTED_SPEEDS): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=[],
+                            multiple=True,
+                            custom_value=True,
+                            mode=selector.SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
                 }
             ),
         }
@@ -920,6 +930,35 @@ def _validate_state_class(options: dict[str, Any]) -> None:
         )
 
 
+def _action_fields(schema: probatio.Schema) -> list[str]:
+    """Return the fields of the schema, also in sections, that are actions."""
+    fields: list[str] = []
+    for key, value in schema.schema.items():
+        if isinstance(value, section):
+            fields.extend(_action_fields(value.schema))
+        elif isinstance(value, selector.ActionSelector):
+            fields.append(key.schema)
+    return fields
+
+
+async def _action_errors(
+    hass: HomeAssistant, schema: probatio.Schema, user_input: Mapping[str, Any]
+) -> dict[str, str]:
+    """Return the errors of the actions in the flattened user input, by field.
+
+    The actions are validated like they are when the entity is set up.
+    """
+    errors: dict[str, str] = {}
+    for field in _action_fields(schema):
+        if (actions := user_input.get(field)) is None:
+            continue
+        try:
+            await async_validate_actions(hass, actions)
+        except (probatio.Invalid, HomeAssistantError) as err:
+            errors[field] = str(err)
+    return errors
+
+
 def validate_user_input(
     template_type: str,
 ) -> Callable[
@@ -929,6 +968,7 @@ def validate_user_input(
     """Do post validation of user input.
 
     For sensors: Validate unit of measurement.
+    For all domains: Validate actions like the entity does when it is set up.
     For climates, lights, media players, vacuums and water heaters: Validate
     options that require another option.
     For all domaines: Flatten sections and set template type.
@@ -945,21 +985,27 @@ def validate_user_input(
         if template_type == Platform.SENSOR:
             _validate_unit(user_input)
             _validate_state_class(user_input)
+        removed_options: list[str] = []
         if template_type == Platform.LIGHT and (
             CONF_TEMPERATURE_KELVIN in user_input
             or CONF_TEMPERATURE_ACTION not in user_input
         ):
             # The deprecated temperature is read only, it is removed by replacing it
             # with temperature_kelvin or by removing the color temperature action
-            handler.options.pop(CONF_TEMPERATURE, None)
-            user_input.pop(CONF_TEMPERATURE, None)
+            removed_options.append(CONF_TEMPERATURE)
         if template_type == Platform.VACUUM and not user_input.get(CONF_FAN_SPEED_LIST):
             # The frontend sends an empty list when all fan speeds are removed
-            handler.options.pop(CONF_FAN_SPEED_LIST, None)
-            user_input.pop(CONF_FAN_SPEED_LIST, None)
+            removed_options.append(CONF_FAN_SPEED_LIST)
+        for option in removed_options:
+            user_input.pop(option, None)
         for option, required_option, error in _REQUIRED_OPTIONS.get(template_type, ()):
             if option in user_input and required_option not in user_input:
                 raise SchemaFlowError(error)
+        if await _action_errors(handler.parent_handler.hass, schema, user_input):
+            raise SchemaFlowError("invalid_action")
+        # Removed only now, so a rejected input keeps the options for the retry
+        for option in removed_options:
+            handler.options.pop(option, None)
         # The flow only removes omitted top level options; do the same in
         # sections, keeping read only fields like the flow does
         for value in schema.schema.values():
@@ -1285,15 +1331,15 @@ class TemplateConfigFlowHandler(SchemaConfigFlowHandler, domain=DOMAIN):
         probatio.Required("user_input"): dict,
     }
 )
-@callback
-def ws_start_preview(
+@websocket_api.async_response
+async def ws_start_preview(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
     """Generate a preview."""
 
-    def _validate(
+    async def _validate(
         schema: probatio.Schema, domain: str, user_input: dict[str, Any]
     ) -> Any:
         errors = {}
@@ -1339,7 +1385,7 @@ def ws_start_preview(
             except probatio.Invalid as ex:
                 errors[option] = str(ex.msg)
 
-        return errors
+        return await _action_errors(hass, schema, user_input) | errors
 
     entity_registry_entry: er.RegistryEntry | None = None
     if msg["flow_type"] == "config_flow":
@@ -1363,7 +1409,13 @@ def ws_start_preview(
         if entries:
             entity_registry_entry = entries[0]
 
-    errors = _validate(schema, template_type, msg["user_input"])
+    # A placeholder subscription that closing the connection or unsubscribing
+    # removes during the await
+    connection.subscriptions[msg["id"]] = lambda: None
+    errors = await _validate(schema, template_type, msg["user_input"])
+    if connection.subscriptions.pop(msg["id"], None) is None:
+        connection.send_result(msg["id"])
+        return
 
     @callback
     def async_preview_updated(
