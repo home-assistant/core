@@ -52,6 +52,7 @@ from .const import (
 from .device import Device
 from .errors import (
     CannotConnect,
+    DefaultTrustStoreError,
     InvalidCA,
     InvalidCertificate,
     LoginError,
@@ -495,7 +496,7 @@ def get_api(entry: dict[str, Any], config_dir: str | None = None) -> librouteros
         try:
             ssl_context = create_client_context()
         except (OSError, ValueError) as err:
-            raise InvalidCA from err
+            raise DefaultTrustStoreError from err
         if ca_file:
             try:
                 ssl_context.load_verify_locations(cafile=ca_file)

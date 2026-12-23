@@ -19,6 +19,7 @@ from homeassistant.util.dt import utcnow
 from .const import DOMAIN, LOGGER
 from .errors import (
     CannotConnect,
+    DefaultTrustStoreError,
     InvalidCA,
     InvalidCertificate,
     LoginError,
@@ -93,6 +94,16 @@ def mikrotik_config_entry_errors(
     """
     try:
         yield
+    except DefaultTrustStoreError as err:
+        if during_setup:
+            raise ConfigEntryError(
+                translation_domain=DOMAIN,
+                translation_key="default_trust_store_error",
+            ) from err
+        raise UpdateFailed(
+            translation_domain=DOMAIN,
+            translation_key="default_trust_store_error",
+        ) from err
     except SSLCARequiresSSL as err:
         if during_setup:
             raise ConfigEntryError(

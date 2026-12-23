@@ -103,20 +103,51 @@ def _disable_ssl(
     )
 
 
+def _valid_environment_ca(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, ca: CertificateAuthority
+) -> None:
+    """Use a valid CA bundle for the default trust store."""
+    path = tmp_path / "ca.pem"
+    path.write_bytes(ca.trust_store.read_bytes())
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(path))
+
+
+def _missing_environment_ca(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, _ca: CertificateAuthority
+) -> None:
+    """Use an unreadable CA bundle for the default trust store."""
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(tmp_path / "missing.pem"))
+
+
+def _keep_configuration(
+    _hass: HomeAssistant, _entry: MockConfigEntry, _ca: CertificateAuthority
+) -> None:
+    """Keep the entry configuration unchanged."""
+
+
 @pytest.mark.parametrize(
-    ("data", "expected_state", "expected_key"),
+    ("data", "expected_state", "expected_key", "environment_setup"),
     [
         pytest.param(
             {**MOCK_DATA, CONF_VERIFY_SSL: True, CONF_SSL_CA: "missing.pem"},
             ConfigEntryState.SETUP_RETRY,
             "invalid_ca",
+            _valid_environment_ca,
             id="missing_ca",
         ),
         pytest.param(
             {**MOCK_DATA, CONF_VERIFY_SSL: False, CONF_SSL_CA: "ca.pem"},
             ConfigEntryState.SETUP_ERROR,
             "ssl_ca_requires_ssl",
+            _valid_environment_ca,
             id="ssl_disabled",
+        ),
+        pytest.param(
+            {**MOCK_DATA, CONF_VERIFY_SSL: True},
+            ConfigEntryState.SETUP_ERROR,
+            "default_trust_store_error",
+            _missing_environment_ca,
+            id="default_trust_store_error",
         ),
     ],
 )
@@ -126,8 +157,13 @@ async def test_setup_with_invalid_ca_configuration(
     data: dict[str, Any],
     expected_state: ConfigEntryState,
     expected_key: str,
+    environment_setup: Callable[[pytest.MonkeyPatch, Path, CertificateAuthority], None],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test invalid CA configurations fail with the matching error."""
+    ca = create_certificate_authority(tmp_path, "ca")
+    environment_setup(monkeypatch, tmp_path, ca)
     entry = mock_config_entry(data=data)
     entry.add_to_hass(hass)
 
@@ -158,10 +194,23 @@ async def test_setup_with_relative_ca_loads(
 
 
 @pytest.mark.parametrize(
-    ("mutation", "expected_key"),
+    ("mutation", "expected_key", "reconnect_environment"),
     [
-        pytest.param(_remove_ca_file, "invalid_ca", id="missing_ca"),
-        pytest.param(_disable_ssl, "ssl_ca_requires_ssl", id="ssl_disabled"),
+        pytest.param(
+            _remove_ca_file, "invalid_ca", _valid_environment_ca, id="missing_ca"
+        ),
+        pytest.param(
+            _disable_ssl,
+            "ssl_ca_requires_ssl",
+            _valid_environment_ca,
+            id="ssl_disabled",
+        ),
+        pytest.param(
+            _keep_configuration,
+            "default_trust_store_error",
+            _missing_environment_ca,
+            id="default_trust_store_error",
+        ),
     ],
 )
 async def test_reconnect_with_invalid_ca_configuration(
@@ -171,15 +220,21 @@ async def test_reconnect_with_invalid_ca_configuration(
     tmp_path: Path,
     mutation: Callable[[HomeAssistant, MockConfigEntry, CertificateAuthority], None],
     expected_key: str,
+    reconnect_environment: Callable[
+        [pytest.MonkeyPatch, Path, CertificateAuthority], None
+    ],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test reconnect reports the matching CA configuration error."""
     ca = create_certificate_authority(tmp_path, "ca")
+    _valid_environment_ca(monkeypatch, tmp_path, ca)
     entry = mock_config_entry(
         data={**MOCK_DATA, CONF_VERIFY_SSL: True, CONF_SSL_CA: str(ca.trust_store)}
     )
     await setup_integration(hass, entry, command_responses={})
     assert entry.state is ConfigEntryState.LOADED
 
+    reconnect_environment(monkeypatch, tmp_path, ca)
     mutation(hass, entry, ca)
     mock_api.side_effect = ConnectionClosed()
 

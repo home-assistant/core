@@ -10,6 +10,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
+from homeassistant.components.mikrotik import coordinator
 from homeassistant.components.mikrotik.const import (
     CONF_ARP_PING,
     CONF_DETECTION_TIME,
@@ -34,6 +35,7 @@ from .certs import (
     create_certificate_authority,
     exchange,
     issue_certificate,
+    issue_ip_certificate,
     serve_tls,
 )
 from .conftest import MockConfigEntryFactory
@@ -260,6 +262,83 @@ async def test_config_flow_uses_environment_ca_without_entry_ca(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert CONF_SSL_CA not in result["data"]
+
+
+@pytest.mark.usefixtures("mock_setup_entry", "socket_enabled")
+async def test_config_flow_default_trust_store_error(
+    hass: HomeAssistant, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test a default trust-store failure is not reported on the CA field."""
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(tmp_path / "missing.pem"))
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={**DEMO_USER_INPUT, CONF_VERIFY_SSL: True},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "default_trust_store_error"}
+
+    ca = create_certificate_authority(tmp_path, "ca")
+    certificate_file = issue_certificate(tmp_path, "router", ca, TEST_HOST)
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(ca.trust_store))
+
+    def connect(host: str, username: str, password: str, **kwargs: object) -> MagicMock:
+        assert exchange(kwargs["ssl_wrapper"], address) == b"ok"
+        return MagicMock()
+
+    with (
+        serve_tls(certificate_file) as address,
+        patch("librouteros.connect", side_effect=connect),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={
+                **DEMO_USER_INPUT,
+                CONF_HOST: TEST_HOST,
+                CONF_PORT: address[1],
+                CONF_VERIFY_SSL: True,
+            },
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.usefixtures("mock_setup_entry", "socket_enabled")
+async def test_config_flow_accepts_ip_certificate(
+    hass: HomeAssistant, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test IP-SAN acceptance through the config flow."""
+    ca = create_certificate_authority(tmp_path, "ca")
+    certificate_file = issue_ip_certificate(tmp_path, "router", ca, "127.0.0.1")
+    context = ssl.create_default_context(cafile=str(ca.trust_store))
+    monkeypatch.setattr(coordinator, "create_client_context", lambda: context)
+
+    def connect(host: str, username: str, password: str, **kwargs: object) -> MagicMock:
+        assert exchange(kwargs["ssl_wrapper"], address) == b"ok"
+        return MagicMock()
+
+    with (
+        serve_tls(certificate_file) as address,
+        patch("librouteros.connect", side_effect=connect),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={
+                **DEMO_USER_INPUT,
+                CONF_HOST: "127.0.0.1",
+                CONF_PORT: address[1],
+                CONF_VERIFY_SSL: True,
+                CONF_SSL_CA: str(ca.trust_store),
+            },
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
 @pytest.mark.parametrize("mock_api_error", [AUTH_ERROR], indirect=True)
@@ -696,6 +775,55 @@ RECONFIGURE_INPUT = {
     CONF_PORT: 8729,
     CONF_VERIFY_SSL: True,
 }
+
+
+@pytest.mark.usefixtures("mock_setup_entry", "socket_enabled")
+async def test_reauth_with_default_trust_store_error(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntryFactory,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test reauth reports a default trust-store error and recovers."""
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(tmp_path / "missing.pem"))
+    entry = mock_config_entry(data={**DEMO_USER_INPUT, CONF_VERIFY_SSL: True})
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PASSWORD: "test-password"}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "default_trust_store_error"}
+
+    ca = create_certificate_authority(tmp_path, "ca")
+    certificate_file = issue_certificate(tmp_path, "router", ca, TEST_HOST)
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(ca.trust_store))
+
+    def connect(host: str, username: str, password: str, **kwargs: object) -> MagicMock:
+        assert exchange(kwargs["ssl_wrapper"], address) == b"ok"
+        return MagicMock()
+
+    with (
+        serve_tls(certificate_file) as address,
+        patch("librouteros.connect", side_effect=connect),
+    ):
+        hass.config_entries.async_update_entry(
+            entry,
+            data={
+                **entry.data,
+                CONF_HOST: TEST_HOST,
+                CONF_PORT: address[1],
+                CONF_VERIFY_SSL: True,
+            },
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_PASSWORD: "test-password"}
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
 
 
 async def test_reconfigure_success(

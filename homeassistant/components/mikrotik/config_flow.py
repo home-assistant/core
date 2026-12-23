@@ -35,6 +35,7 @@ from .const import (
 from .coordinator import MikrotikConfigEntry, get_api
 from .errors import (
     CannotConnect,
+    DefaultTrustStoreError,
     InvalidCA,
     InvalidCertificate,
     LoginError,
@@ -100,6 +101,8 @@ class MikrotikFlowHandler(ConfigFlow, domain=DOMAIN):
             await self.hass.async_add_executor_job(
                 get_api, user_input, self.hass.config.config_dir
             )
+        except DefaultTrustStoreError:
+            return {"base": "default_trust_store_error"}
         except InvalidCA:
             return {CONF_SSL_CA: "invalid_ca"}
         except InvalidCertificate:
@@ -185,6 +188,8 @@ class MikrotikFlowHandler(ConfigFlow, domain=DOMAIN):
                 )
             except SSLCARequiresSSL:
                 errors["base"] = "ssl_ca_requires_ssl"
+            except DefaultTrustStoreError:
+                errors["base"] = "default_trust_store_error"
             except InvalidCA:
                 errors["base"] = "invalid_ca"
             except InvalidCertificate:

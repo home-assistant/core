@@ -21,3 +21,7 @@ class InvalidCA(HomeAssistantError):
 
 class SSLCARequiresSSL(HomeAssistantError):
     """A CA bundle was configured without enabling SSL."""
+
+
+class DefaultTrustStoreError(HomeAssistantError):
+    """Home Assistant's default CA bundle could not be loaded."""

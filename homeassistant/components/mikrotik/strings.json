@@ -5,6 +5,7 @@
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "default_trust_store_error": "Home Assistant's default CA bundle could not be loaded.",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
       "invalid_ca": "The CA certificate could not be loaded. Check the path and that the file contains a PEM certificate.",
       "invalid_certificate": "The TLS certificate of the router could not be verified. Use the hostname that the certificate is issued for, or install a certificate from a trusted certificate authority.",
@@ -135,6 +136,9 @@
     },
     "cannot_retrieve_data": {
       "message": "Error retrieving data: {error}"
+    },
+    "default_trust_store_error": {
+      "message": "[%key:component::mikrotik::config::error::default_trust_store_error%]"
     },
     "invalid_auth": {
       "message": "[%key:common::config_flow::error::invalid_auth%]"

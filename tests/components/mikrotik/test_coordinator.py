@@ -11,9 +11,14 @@ import librouteros
 from librouteros.exceptions import ConnectionClosed
 import pytest
 
+from homeassistant.components.mikrotik import coordinator
 from homeassistant.components.mikrotik.const import CONF_SSL_CA
 from homeassistant.components.mikrotik.coordinator import get_api
-from homeassistant.components.mikrotik.errors import InvalidCA, SSLCARequiresSSL
+from homeassistant.components.mikrotik.errors import (
+    DefaultTrustStoreError,
+    InvalidCA,
+    SSLCARequiresSSL,
+)
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_VERIFY_SSL
 from homeassistant.util.ssl import create_client_context
 
@@ -23,10 +28,10 @@ from .certs import (
     exchange,
     issue_certificate,
     issue_ip_certificate,
+    serve_routeros,
     serve_tls,
 )
 from .const import MOCK_DATA
-from .routeros import serve_routeros
 
 TEST_HOST = "router.example.com"
 OTHER_HOST = "other.example.com"
@@ -90,6 +95,15 @@ def test_custom_ca_keeps_default_trust(
     monkeypatch.delenv("REQUESTS_CA_BUNDLE", raising=False)
     ca = create_certificate_authority(tmp_path, "trusted")
     default_roots = len(create_client_context().get_ca_certs())
+    contexts = []
+    real_create = create_client_context
+
+    def capture_context() -> ssl.SSLContext:
+        context = real_create()
+        contexts.append(context)
+        return context
+
+    monkeypatch.setattr(coordinator, "create_client_context", capture_context)
     entry = create_mock_config_entry(
         data={
             **MOCK_DATA,
@@ -98,13 +112,12 @@ def test_custom_ca_keeps_default_trust(
         }
     )
 
-    with patch("librouteros.connect") as mock_connect:
+    with patch("librouteros.connect"):
         get_api(dict(entry.data), str(tmp_path))
 
-    ssl_wrapper = mock_connect.call_args.kwargs["ssl_wrapper"]
-    context = ssl_wrapper.func.__self__
+    assert len(contexts) == 1
     assert default_roots > 0
-    assert len(context.get_ca_certs()) == default_roots + 1
+    assert len(contexts[0].get_ca_certs()) == default_roots + 1
 
 
 @pytest.mark.usefixtures("socket_enabled")
@@ -116,11 +129,11 @@ def test_get_api_performs_real_routeros_login(
     ca = create_certificate_authority(tmp_path, "ca")
     certificate_file = issue_ip_certificate(tmp_path, "router", ca, "127.0.0.1")
 
-    with serve_routeros(certificate_file) as port:
+    with serve_routeros(certificate_file) as address:
         data = {
             **MOCK_DATA,
-            CONF_HOST: "127.0.0.1",
-            CONF_PORT: port,
+            CONF_HOST: address[0],
+            CONF_PORT: address[1],
             CONF_VERIFY_SSL: True,
             CONF_SSL_CA: str(ca.trust_store),
         }
@@ -162,7 +175,7 @@ def test_invalid_environment_ca_raises(
 ) -> None:
     """Test an unreadable environment CA bundle is a CA error."""
     monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(tmp_path / "missing.pem"))
-    with pytest.raises(InvalidCA):
+    with pytest.raises(DefaultTrustStoreError):
         _wrapper_without_ca(TEST_HOST)
 
 
