@@ -3,6 +3,7 @@
 from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -34,6 +35,8 @@ async def async_get_config_entry_diagnostics(
         )
     return {
         "config": async_redact_data(dict(entry.data), TO_REDACT),
-        "connected": entry.runtime_data.dynalite_devices.connected,
+        # The bridge only exists while the entry is loaded
+        "connected": entry.state is ConfigEntryState.LOADED
+        and entry.runtime_data.dynalite_devices.connected,
         "entities": entities,
     }
