@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Callable
 
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.config_entries import (
@@ -12,7 +13,7 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
 )
 from homeassistant.const import CONF_TOKEN
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceResponse
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import issue_registry as ir
 
@@ -166,3 +167,154 @@ async def test_running_integration_starts_flows(
     assert flow["context"]["source"] == SOURCE_INTEGRATION_DISCOVERY
     assert flow["context"]["unique_id"] == "7"
     assert not hass.config_entries.flow.async_progress_by_handler("hue")
+
+
+OPTIONS_FILES = {
+    "__init__.py": """
+        from homeassistant.core import SupportsResponse
+
+        async def async_setup(hass, config):
+            async def report(call):
+                return {
+                    "options": [
+                        dict(entry.options)
+                        for entry in hass.config_entries.async_loaded_entries(
+                            "worker_test"
+                        )
+                    ],
+                    "setups": hass.data["setups"],
+                }
+
+            hass.data["setups"] = 0
+            hass.services.async_register(
+                "worker_test",
+                "report",
+                report,
+                supports_response=SupportsResponse.ONLY,
+            )
+            return True
+
+        async def async_setup_entry(hass, entry):
+            async def updated(hass, entry):
+                await hass.config_entries.async_reload(entry.entry_id)
+
+            hass.data["setups"] += 1
+            if entry.data["listener"]:
+                entry.async_on_unload(entry.add_update_listener(updated))
+            return True
+
+        async def async_unload_entry(hass, entry):
+            return True
+    """,
+    "config_flow.py": """
+        import probatio
+
+        from homeassistant.config_entries import (
+            ConfigFlow,
+            OptionsFlow,
+            OptionsFlowWithReload,
+        )
+        from homeassistant.core import callback
+
+        class Steps:
+            async def async_step_init(self, user_input=None):
+                if user_input is None:
+                    schema = probatio.Schema({probatio.Required("interval"): int})
+                    return self.async_show_form(
+                        data_schema=self.add_suggested_values_to_schema(
+                            schema, self.config_entry.options
+                        ),
+                        preview="worker_test",
+                    )
+                if user_input["interval"] == 0:
+                    return self.async_create_entry(data=None)
+                return self.async_create_entry(data=user_input)
+
+        class Options(Steps, OptionsFlow):
+            pass
+
+        class ReloadingOptions(Steps, OptionsFlowWithReload):
+            pass
+
+        class Flow(ConfigFlow, domain="worker_test"):
+            @staticmethod
+            @callback
+            def async_get_options_flow(config_entry):
+                if config_entry.data["reload"]:
+                    return ReloadingOptions()
+                return Options()
+    """,
+}
+
+
+async def _finish_options_flow(
+    hass: HomeAssistant, entry: MockConfigEntry, interval: int
+) -> ConfigFlowResult:
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    # The worker cannot serve the WebSocket command behind a preview.
+    assert result["preview"] is None
+    return await hass.config_entries.options.async_configure(
+        result["flow_id"], {"interval": interval}
+    )
+
+
+@pytest.mark.parametrize(
+    ("data", "setups"),
+    [
+        pytest.param({"listener": False, "reload": False}, 1, id="plain"),
+        pytest.param({"listener": True, "reload": False}, 2, id="update-listener"),
+        pytest.param({"listener": False, "reload": True}, 2, id="reloading-flow"),
+    ],
+)
+async def test_options_flow(
+    hass: HomeAssistant,
+    start_worker: StartWorker,
+    data: dict[str, bool],
+    setups: int,
+) -> None:
+    """The host saves the options, and the running integration gets them once."""
+    await start_worker(OPTIONS_FILES)
+    entry = MockConfigEntry(domain=WORKER_DOMAIN, data=data, options={"interval": 5})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.supports_options
+
+    result = await _finish_options_flow(hass, entry, 30)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options == {"interval": 30}
+
+    async def report() -> ServiceResponse:
+        return await hass.services.async_call(
+            WORKER_DOMAIN, "report", blocking=True, return_response=True
+        )
+
+    expected = {"options": [{"interval": 30}], "setups": setups}
+    await _wait_for(lambda: hass.services.has_service(WORKER_DOMAIN, "report"))
+    async with asyncio.timeout(10):
+        while await report() != expected:
+            await asyncio.sleep(0.02)
+
+    # Submitting the same options, or none, neither changes nor reloads the entry.
+    await _finish_options_flow(hass, entry, 30)
+    await _finish_options_flow(hass, entry, 0)
+    await hass.async_block_till_done()
+    assert entry.options == {"interval": 30}
+    assert await report() == expected
+
+
+async def test_options_flow_rejects_reload_with_listener(
+    hass: HomeAssistant, start_worker: StartWorker
+) -> None:
+    """A flow that would reload twice fails like it does on the host."""
+    await start_worker(OPTIONS_FILES)
+    entry = MockConfigEntry(
+        domain=WORKER_DOMAIN,
+        data={"listener": True, "reload": True},
+        options={"interval": 5},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    result = await _finish_options_flow(hass, entry, 30)
+    assert result["type"] is FlowResultType.ABORT
+    assert entry.options == {"interval": 5}

@@ -8,6 +8,7 @@ from homeassistant.config_entries import (
     ConfigFlow,
     ConfigFlowResult,
     ConfigSubentryFlow,
+    OptionsFlowWithReload,
 )
 from homeassistant.data_entry_flow import FlowResultType
 
@@ -109,6 +110,7 @@ class _SandboxFlowProxyMixin:
                 )
                 if self._remote_subentry_type is not None:
                     request.subentry_type = self._remote_subentry_type
+                request.options_flow = isinstance(self, SandboxOptionsFlowProxy)
                 if user_input is not None:
                     request.data = encode_json(to_jsonable(user_input))
                 if (entry := await self._async_prepare_entry(request)) is not None and (
@@ -183,8 +185,6 @@ class _SandboxFlowProxyMixin:
     @property
     def _target_entry_id(self) -> str | None:
         """The ID of the entry this flow works on, if any."""
-        if self._remote_subentry_type is not None:
-            return self.handler[0]
         return self.context.get("entry_id")
 
     async def _async_prepare_entry(
@@ -203,7 +203,7 @@ class _SandboxFlowProxyMixin:
 
     async def _apply_remote_context(self, result: pb.FlowResult) -> None:
         """Mirror ``unique_id`` (and other context bits) onto our own flow."""
-        if self._remote_subentry_type is not None or not result.HasField("context"):
+        if not isinstance(self, ConfigFlow) or not result.HasField("context"):
             return
         remote = decode_json_dict(result.context)
         if "unique_id" not in remote:
@@ -235,6 +235,18 @@ class _SandboxFlowProxyMixin:
                     unique_id=result.unique_id
                     if result.HasField("unique_id")
                     else None,
+                )
+            if isinstance(self, SandboxOptionsFlowProxy):
+                self._terminated = True
+                self.automatic_reload = result.automatic_reload
+                # Without data, core leaves the stored options alone.
+                return self.async_create_entry(
+                    title=result.title if result.HasField("title") else None,
+                    data=decode_json(result.data),
+                    description=(
+                        result.description if result.HasField("description") else None
+                    ),
+                    description_placeholders=placeholders,
                 )
             options = (
                 decode_json_dict(result.options) if result.HasField("options") else None
@@ -288,7 +300,6 @@ class _SandboxFlowProxyMixin:
                 errors=errors or None,
                 description_placeholders=placeholders,
                 last_step=result.last_step if result.HasField("last_step") else None,
-                preview=result.preview if result.HasField("preview") else None,
             )
 
         if result_type is FlowResultType.MENU:
@@ -350,6 +361,20 @@ class SandboxFlowProxy(_SandboxFlowProxyMixin, ConfigFlow):
 class SandboxSubentryFlowProxy(_SandboxFlowProxyMixin, ConfigSubentryFlow):
     """Forward a subentry flow while main owns the resulting subentry."""
 
+    @property
+    @override
+    def _target_entry_id(self) -> str:
+        return self.handler[0]
+
+
+class SandboxOptionsFlowProxy(_SandboxFlowProxyMixin, OptionsFlowWithReload):
+    """Forward an options flow while main saves the options and reloads."""
+
+    @property
+    @override
+    def _target_entry_id(self) -> str:
+        return self.handler
+
 
 def _reconstruct_menu_options(items: list[Any]) -> list[str] | dict[str, str]:
     """Rebuild MENU ``menu_options`` from the wire list."""
@@ -366,4 +391,8 @@ async def _safe_abort(channel: Any, flow_id: str, group: str, handler: str) -> N
         _LOGGER.debug("Sandbox %r flow_abort for %s failed: %s", group, handler, err)
 
 
-__all__ = ["SandboxFlowProxy"]
+__all__ = [
+    "SandboxFlowProxy",
+    "SandboxOptionsFlowProxy",
+    "SandboxSubentryFlowProxy",
+]

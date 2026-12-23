@@ -2363,6 +2363,9 @@ class ConfigEntryRouter(Protocol):
     ) -> ConfigSubentryFlow | None:
         """Return a remote subentry flow, or None for local execution."""
 
+    async def async_create_options_flow(self, entry: ConfigEntry) -> OptionsFlow | None:
+        """Return a remote options flow, or None for local execution."""
+
     async def async_setup_entry(self, entry: ConfigEntry) -> bool | None:
         """Set up the entry remotely.
 
@@ -4332,6 +4335,10 @@ class OptionsFlowManager(
         The entry_id and the flow.handler is the same thing to map entry with flow.
         """
         entry = self._async_get_config_entry(handler_key)
+        if (router := self.hass.config_entries.router) is not None and (
+            remote_flow := await router.async_create_options_flow(entry)
+        ) is not None:
+            return remote_flow
         handler = await _async_get_flow_handler(self.hass, entry.domain, {})
         return handler.async_get_options_flow(entry)
 

@@ -15,7 +15,12 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
 )
 from homeassistant.core import CoreState, HomeAssistant, callback
-from homeassistant.data_entry_flow import BaseServiceInfo, FlowResultType, UnknownFlow
+from homeassistant.data_entry_flow import (
+    BaseServiceInfo,
+    FlowManager,
+    FlowResultType,
+    UnknownFlow,
+)
 from homeassistant.helpers import (
     area_registry as ar,
     category_registry as cr,
@@ -134,6 +139,29 @@ class _SandboxSubentryFlowManager(ha_config_entries.ConfigSubentryFlowManager):
         return result
 
 
+class _SandboxOptionsFlowManager(ha_config_entries.OptionsFlowManager):
+    """Leave saving options, and the reload that follows, to main."""
+
+    @override
+    async def async_finish_flow(
+        self, flow: Any, result: ConfigFlowResult
+    ) -> ConfigFlowResult:
+        """Return the options with the reload that the flow wants."""
+        if (
+            result["type"] is not FlowResultType.CREATE_ENTRY
+            or not isinstance(flow, ha_config_entries.OptionsFlowWithReload)
+            or not flow.automatic_reload
+        ):
+            return result
+        if flow.config_entry.update_listeners:
+            # Main cannot see the listeners, so repeat the check from core here.
+            raise ValueError(
+                "Config entry update listeners should not be"
+                " used with OptionsFlowWithReload"
+            )
+        return cast(ConfigFlowResult, {**result, "automatic_reload": True})
+
+
 class _SandboxConfigEntries(ha_config_entries.ConfigEntries):
     """Config entries whose reloads run on main, which owns the entry state."""
 
@@ -174,7 +202,6 @@ class FlowRunner:
         """Initialise with a configured HomeAssistant instance."""
         self.hass = hass
         self.entry_sync: EntrySync | None = None
-        self._subentry_flows: set[str] = set()
 
     @classmethod
     async def create(cls, *, config_dir: str) -> FlowRunner:
@@ -187,6 +214,7 @@ class FlowRunner:
         # has built its default one, so we inherit all the wiring.
         hass.config_entries.flow = _SandboxFlowManager(hass, hass.config_entries, {})
         hass.config_entries.subentries = _SandboxSubentryFlowManager(hass)
+        hass.config_entries.options = _SandboxOptionsFlowManager(hass)
         loader.async_setup(hass)
         # Load registries before enabling remote storage so their initial data stays local.
         entity.async_setup(hass)
@@ -219,12 +247,21 @@ class FlowRunner:
     def _flow_manager(self) -> _SandboxFlowManager:
         return cast(_SandboxFlowManager, self.hass.config_entries.flow)
 
+    @property
+    def _flow_managers(self) -> tuple[FlowManager[Any, Any, Any], ...]:
+        config_entries = self.hass.config_entries
+        return (config_entries.flow, config_entries.subentries, config_entries.options)
+
+    def _manager_for_flow(self, flow_id: str) -> FlowManager[Any, Any, Any]:
+        """Return the manager that runs a flow or raise."""
+        for manager in self._flow_managers:
+            if flow_id in manager._progress:  # noqa: SLF001
+                return manager
+        raise UnknownFlow
+
     async def async_stop(self) -> None:
         """Tear down in-progress flows and stop the private hass."""
-        for flow_manager in (
-            self.hass.config_entries.flow,
-            self.hass.config_entries.subentries,
-        ):
+        for flow_manager in self._flow_managers:
             for progress in list(
                 flow_manager.async_progress(include_uninitialized=True)
             ):
@@ -249,11 +286,11 @@ class FlowRunner:
             result = await manager.async_init(
                 (msg.entry.entry_id, msg.subentry_type), context=context, data=data
             )
-            if result["type"] not in (
-                FlowResultType.CREATE_ENTRY,
-                FlowResultType.ABORT,
-            ):
-                self._subentry_flows.add(result["flow_id"])
+        elif msg.options_flow:
+            manager = self.hass.config_entries.options
+            result = await manager.async_init(
+                msg.entry.entry_id, context=context, data=data
+            )
         else:
             manager = self._flow_manager
             result = await manager.async_init_from_main(
@@ -279,14 +316,8 @@ class FlowRunner:
         user_input = (
             decode_json_dict(msg.user_input) if msg.HasField("user_input") else None
         )
-        manager = (
-            self.hass.config_entries.subentries
-            if msg.flow_id in self._subentry_flows
-            else self.hass.config_entries.flow
-        )
+        manager = self._manager_for_flow(msg.flow_id)
         result = await manager.async_configure(msg.flow_id, user_input)
-        if result["type"] in (FlowResultType.CREATE_ENTRY, FlowResultType.ABORT):
-            self._subentry_flows.discard(msg.flow_id)
         if self.entry_sync is not None:
             await self.entry_sync.flush()
         return _marshal_result(result, manager)
@@ -294,19 +325,13 @@ class FlowRunner:
     async def _handle_flow_abort(self, msg: pb.FlowAbort) -> pb.FlowAbortResult:
         with contextlib.suppress(UnknownFlow):
             # Idempotent — main may have already given up on the flow.
-            manager = (
-                self.hass.config_entries.subentries
-                if msg.flow_id in self._subentry_flows
-                else self.hass.config_entries.flow
-            )
-            manager.async_abort(msg.flow_id)
-        self._subentry_flows.discard(msg.flow_id)
+            self._manager_for_flow(msg.flow_id).async_abort(msg.flow_id)
         return pb.FlowAbortResult()
 
 
 def _marshal_result(
     result: Mapping[str, Any],
-    flow_manager: ConfigEntriesFlowManager | None = None,
+    flow_manager: FlowManager[Any, Any, Any] | None = None,
 ) -> pb.FlowResult:
     """Marshal a FlowResult into the typed ``FlowResult`` message."""
     out = pb.FlowResult(type=_flow_type_value(result["type"]))
@@ -324,8 +349,8 @@ def _marshal_result(
         out.minor_version = int(result["minor_version"])
     if result.get("last_step") is not None:
         out.last_step = bool(result["last_step"])
-    if result.get("preview") is not None:
-        out.preview = str(result["preview"])
+    if result.get("automatic_reload"):
+        out.automatic_reload = True
     menu_options = result.get("menu_options")
     if menu_options is not None:
         out.menu_options = encode_json(_marshal_menu_options(menu_options))

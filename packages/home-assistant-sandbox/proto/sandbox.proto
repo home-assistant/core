@@ -294,6 +294,7 @@ message FlowInit {
   // of raising UnknownEntry. Unset for a plain user / discovery flow.
   optional EntrySetup entry = 4;
   optional string subentry_type = 5;
+  bool options_flow = 6;  // run the options flow of ``entry``
 }
 
 message FlowStep {
@@ -324,10 +325,11 @@ message FlowResult {
   optional string title = 6;
   optional string description = 7;
   optional bool last_step = 8;
-  optional string preview = 9;
+  reserved 9;  // preview: its WebSocket command only exists in the worker
   optional int32 version = 10;
   optional int32 minor_version = 11;
-  bytes data = 12;                            // JSON object
+  // JSON object. Unset when an options flow finishes without new options.
+  bytes data = 12;
   optional bytes options = 13;                // JSON object
   optional bytes errors = 14;                 // JSON object
   optional bytes description_placeholders = 15;  // JSON object
@@ -344,6 +346,7 @@ message FlowResult {
   bytes subentries = 21;  // JSON list of new subentries from an initial flow
   optional string unique_id = 22;
   optional string translation_domain = 23;
+  bool automatic_reload = 24;  // options flow: main reloads after a change
 }
 
 // --- register_entity (sandbox -> main) ------------------------------------

@@ -22,7 +22,11 @@ from .messages import (
     decode_json_dict,
     entry_to_setup_proto,
 )
-from .proxy_flow import SandboxFlowProxy, SandboxSubentryFlowProxy
+from .proxy_flow import (
+    SandboxFlowProxy,
+    SandboxOptionsFlowProxy,
+    SandboxSubentryFlowProxy,
+)
 from .sources import SandboxSourceError, async_resolve_integration_source
 
 if TYPE_CHECKING:
@@ -92,6 +96,18 @@ class SandboxFlowRouter:
             manager=self._manager,
             handler_key=entry.domain,
             subentry_type=subentry_type,
+        )
+
+    async def async_create_options_flow(
+        self, entry: ConfigEntry
+    ) -> SandboxOptionsFlowProxy | None:
+        """Run options flows beside the integration's live Python objects."""
+        if entry.sandbox is None:
+            return None
+        return SandboxOptionsFlowProxy(
+            sandbox_group=entry.sandbox,
+            manager=self._manager,
+            handler_key=entry.domain,
         )
 
     async def async_setup_entry(self, entry: ConfigEntry) -> bool | None:
