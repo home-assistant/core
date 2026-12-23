@@ -77,6 +77,25 @@ async def test_frozen_worker_is_replaced(
     assert entry.state is ConfigEntryState.LOADED
 
 
+async def test_entities_return_after_reload(
+    hass: HomeAssistant, start_worker: StartWorker
+) -> None:
+    """A running worker registers its entities again after each reload."""
+    data = await start_worker(FILES)
+    entry = MockConfigEntry(domain=WORKER_DOMAIN, title="Counter")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await _wait_for_state(hass, ENTITY_ID, "1")
+    pid = data.manager.get("built-in").pid
+
+    for _ in range(3):
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await _wait_for_state(hass, ENTITY_ID, "1")
+    assert data.manager.get("built-in").pid == pid
+
+
 async def test_failed_worker_recovers_on_reload(
     hass: HomeAssistant, issue_registry: ir.IssueRegistry, start_worker: StartWorker
 ) -> None:

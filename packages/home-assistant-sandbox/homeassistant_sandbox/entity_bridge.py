@@ -6,7 +6,7 @@ import json
 import logging
 from typing import Any
 
-from homeassistant.const import EVENT_STATE_CHANGED
+from homeassistant.const import EVENT_STATE_CHANGED, EntityStateAttribute
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import (
@@ -48,6 +48,9 @@ class EntityBridge:
         self.approved = approved if approved is not None else ApprovedDomains()
         self._channel: Channel | None = None
         self._registered: set[str] = set()
+        # Entities removed since they were registered. Main may have dropped their
+        # proxies, so the next state needs a new registration.
+        self._removed: set[str] = set()
         # Per-entity latest-state slot, drained in insertion order by the
         # writer task. Values are a State (latest write wins — a burst for
         # one entity coalesces to a single push) or ``_REMOVED``.
@@ -128,7 +131,9 @@ class EntityBridge:
             return
         new_state = event.data.get("new_state")
 
-        if new_state is None:
+        # Core leaves a restored state behind for a removed entity that has a
+        # registry entry, such as during a reload.
+        if new_state is None or new_state.attributes.get(EntityStateAttribute.RESTORED):
             # Only meaningful for entities we track or are about to: a
             # removal for a never-seen entity has nothing to unregister.
             if (
@@ -137,11 +142,12 @@ class EntityBridge:
                 and entity_id != self._writing
             ):
                 return
+            self._removed.add(entity_id)
             self._pending[entity_id] = _REMOVED
         else:
             # Latest write wins. This may also overwrite a pending _REMOVED:
-            # main's register is an upsert, so skipping the removal blip and
-            # jumping straight to the newer state is safe.
+            # main's register is an upsert, so registering again without the
+            # removal is safe.
             self._pending[entity_id] = new_state
         self._wake.set()
 
@@ -165,6 +171,8 @@ class EntityBridge:
 
     async def _process_slot(self, entity_id: str, slot: Any) -> None:
         """Ship one drained slot to main."""
+        removed = entity_id in self._removed
+        self._removed.discard(entity_id)
         if slot is _REMOVED:
             if entity_id in self._registered:
                 self._registered.discard(entity_id)
@@ -173,8 +181,11 @@ class EntityBridge:
                 await self._push_unregister(entity_id)
             return
         if entity_id in self._registered:
-            await self._push_state(entity_id, slot)
-            return
+            if not removed:
+                await self._push_state(entity_id, slot)
+                return
+            self._registered.discard(entity_id)
+            self._release_approval(entity_id)
         await self._register(entity_id, slot)
         # No post-register flush needed: any state change during the register
         # RPC landed in a fresh _pending slot and gets its own round.
