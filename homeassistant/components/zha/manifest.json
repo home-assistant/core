@@ -25,7 +25,7 @@
     "universal_silabs_flasher",
     "serialx"
   ],
-  "requirements": ["zha==2.5.1", "zha-quirks==2.5.0"],
+  "requirements": ["zha==2.5.2", "zha-quirks==2.5.1"],
   "usb": [
     {
       "description": "*2652*",
@@ -121,6 +121,12 @@
       "description": "*sonoff*max*cc2674p10*",
       "known_devices": ["SONOFF Dongle Max CC2674P10"],
       "pid": "4001",
+      "vid": "303A"
+    },
+    {
+      "description": "*sonoff*max*cc2674p10*",
+      "known_devices": ["SONOFF Dongle Max CC2674P10"],
+      "pid": "83F3",
       "vid": "303A"
     }
   ],

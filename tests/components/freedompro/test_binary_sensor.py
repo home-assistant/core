@@ -1,17 +1,42 @@
 """Tests for the Freedompro binary sensor."""
 
+from collections.abc import Generator
 from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
+from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.const import STATE_OFF, STATE_ON
+from homeassistant.const import STATE_OFF, STATE_ON, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util.dt import utcnow
 
 from .conftest import get_states_response_for_uid
+
+
+@pytest.fixture(autouse=True)
+def platforms_only_binary_sensor() -> Generator[None]:
+    """Only set up the binary_sensor platform."""
+    with patch(
+        "homeassistant.components.freedompro.PLATFORMS", [Platform.BINARY_SENSOR]
+    ):
+        yield
+
+
+async def test_binary_sensor_entities(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    init_integration: MockConfigEntry,
+) -> None:
+    """Test the binary_sensor entities."""
+    await snapshot_platform(hass, entity_registry, snapshot, init_integration.entry_id)
 
 
 @pytest.mark.parametrize(
@@ -63,16 +88,6 @@ async def test_binary_sensor_get_state(
     assert device.manufacturer == "Freedompro"
     assert device.name == name
     assert device.model == model
-
-    state = hass.states.get(entity_id)
-    assert state
-    assert state.attributes.get("friendly_name") == name
-
-    entry = entity_registry.async_get(entity_id)
-    assert entry
-    assert entry.unique_id == uid
-
-    assert state.state == STATE_OFF
 
     with patch(
         "homeassistant.components.freedompro.coordinator.get_states",

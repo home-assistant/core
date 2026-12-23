@@ -15,6 +15,7 @@ from pytouchline_extended import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailed,
@@ -46,7 +47,9 @@ class TouchlineCoordinator(DataUpdateCoordinator[dict[str, RoomStatus]]):
             update_interval=UPDATE_INTERVAL,
             always_update=False,
         )
-        self.controller = TouchlineController(url=entry.data[CONF_HOST])
+        self.controller = TouchlineController(
+            url=entry.data[CONF_HOST], client=get_async_client(hass, verify_ssl=False)
+        )
 
     @override
     async def _async_update_data(self) -> dict[str, RoomStatus]:

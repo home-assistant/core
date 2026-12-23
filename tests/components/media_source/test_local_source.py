@@ -38,6 +38,19 @@ async def temp_dir(hass: HomeAssistant) -> AsyncGenerator[str]:
         yield str(target_dir)
 
 
+@pytest.mark.parametrize("file_name", ["README", "file.unknownext"])
+async def test_resolve_media_unknown_type(
+    hass: HomeAssistant, temp_dir: str, file_name: str
+) -> None:
+    """Test resolving a file with an unknown media type."""
+    (Path(temp_dir) / file_name).write_text("text")
+
+    with pytest.raises(media_source.Unresolvable, match="Unknown media type."):
+        await media_source.async_resolve_media(
+            hass, f"{const.URI_SCHEME}{const.DOMAIN}/test_dir/{file_name}", None
+        )
+
+
 async def test_async_browse_media(hass: HomeAssistant) -> None:
     """Test browse media."""
     local_media = hass.config.path("media")
@@ -252,6 +265,32 @@ async def test_async_search_media_folders(
         (f"{const.URI_SCHEME}{const.DOMAIN}/local/{location}", *flags)
         for location, *flags in expected
     ]
+
+
+async def test_browse_media_directory_with_file_extension(
+    hass: HomeAssistant, tmp_path: Path
+) -> None:
+    """Test that a directory named like a file is still a directory."""
+    (tmp_path / "album.png").mkdir()
+    (tmp_path / "album.png" / "photo.png").touch()
+
+    await async_process_ha_core_config(hass, {"media_dirs": {"local": str(tmp_path)}})
+    await hass.async_block_till_done()
+
+    assert await async_setup_component(hass, const.DOMAIN, {})
+    await hass.async_block_till_done()
+
+    root = await media_source.async_browse_media(
+        hass, f"{const.URI_SCHEME}{const.DOMAIN}/local/."
+    )
+    folder = await media_source.async_browse_media(
+        hass, f"{const.URI_SCHEME}{const.DOMAIN}/local/album.png"
+    )
+    for item in (root.children[0], folder):
+        assert item.media_class == MediaClass.DIRECTORY
+        assert item.media_content_type == ""
+        assert item.can_expand
+    assert folder.children[0].media_content_type == "image/png"
 
 
 async def test_browse_media_can_search(hass: HomeAssistant) -> None:

@@ -16,8 +16,8 @@ from .const import (
     DOMAIN,
     TodoItemStatus,
     TodoListEntityFeature,
+    TodoService,
     TodoServiceArgument,
-    TodoServices,
 )
 from .entity import TodoItem, TodoListEntity, api_items_factory
 
@@ -251,7 +251,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
     component = hass.data[DATA_COMPONENT]
 
     component.async_register_entity_service(
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         probatio.All(
             cv.make_entity_service_schema(
                 {
@@ -267,7 +267,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
         required_features=[TodoListEntityFeature.CREATE_TODO_ITEM],
     )
     component.async_register_entity_service(
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         probatio.All(
             cv.make_entity_service_schema(
                 {
@@ -294,7 +294,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
         required_features=[TodoListEntityFeature.UPDATE_TODO_ITEM],
     )
     component.async_register_entity_service(
-        TodoServices.REMOVE_ITEM,
+        TodoService.REMOVE_ITEM,
         cv.make_entity_service_schema(
             {
                 probatio.Required(TodoServiceArgument.ITEM): probatio.All(
@@ -306,13 +306,13 @@ def async_setup_services(hass: HomeAssistant) -> None:
         required_features=[TodoListEntityFeature.DELETE_TODO_ITEM],
     )
     component.async_register_entity_service(
-        TodoServices.GET_ITEMS,
+        TodoService.GET_ITEMS,
         cv.make_entity_service_schema(TODO_SERVICE_GET_ITEMS_SCHEMA),
         _async_get_todo_items,
         supports_response=SupportsResponse.ONLY,
     )
     component.async_register_entity_service(
-        TodoServices.REMOVE_COMPLETED_ITEMS,
+        TodoService.REMOVE_COMPLETED_ITEMS,
         None,
         _async_remove_completed_items,
         required_features=[TodoListEntityFeature.DELETE_TODO_ITEM],

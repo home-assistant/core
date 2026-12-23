@@ -17,8 +17,8 @@ from homeassistant.components.todo import (
     TodoItemStatus,
     TodoListEntity,
     TodoListEntityFeature,
+    TodoService,
     TodoServiceArgument,
-    TodoServices,
     intent as todo_intent,
 )
 from homeassistant.config_entries import ConfigEntryState
@@ -430,7 +430,7 @@ async def test_parent_conflicts_with_item_being_completed(
         with pytest.raises(ServiceValidationError) as exc:
             await hass.services.async_call(
                 DOMAIN,
-                TodoServices.UPDATE_ITEM,
+                TodoService.UPDATE_ITEM,
                 {TodoServiceArgument.ITEM: "b", TodoServiceArgument.PARENT: "a"},
                 target={TargetKey.ENTITY_ID: "todo.list_1"},
                 blocking=True,
