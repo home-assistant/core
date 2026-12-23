@@ -1294,8 +1294,22 @@ class Integration:
             return cache[domain]
         return self._get_component()
 
+    def _raise_if_remote(self) -> None:
+        """Raise if a config entry router runs the integration in another process."""
+        entries = self.hass.config_entries
+        if (
+            entries is not None
+            and (router := entries.router) is not None
+            and router.is_remote_domain(self.domain)
+        ):
+            raise ModuleNotFoundError(
+                f"{self.pkg_path} runs in the sandbox and cannot be imported here",
+                name=self.pkg_path,
+            )
+
     def _get_component(self, preload_platforms: bool = False) -> ComponentProtocol:
         """Return the component."""
+        self._raise_if_remote()
         cache = self._cache
         domain = self.domain
         try:
@@ -1495,6 +1509,7 @@ class Integration:
         with a dict cache which is thread-safe since importlib has
         appropriate locks.
         """
+        self._raise_if_remote()
         full_name = f"{self.domain}.{platform_name}"
         cache = self.hass.data[DATA_COMPONENTS]
         try:

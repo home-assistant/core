@@ -97,7 +97,7 @@ In Home Assistant, go to **Settings → Devices & services → Helpers**, select
 
 A missing or empty list leaves routing inactive. A selected integration that cannot run in a worker stays on the host, and Home Assistant logs a warning with the reason. The rules are in [classifier.py](../../homeassistant/components/sandbox/classifier.py) and [const.py](../../homeassistant/components/sandbox/const.py). If you remove a domain from the list, its sandboxed entries refuse setup until you add it back.
 
-For selected domains, the host skips both `async_setup` and synchronous `setup`, even when YAML is present. Only config entries run in the worker. YAML-created instances are outside scope. Startup or setup failure leaves the entry in error, without local fallback.
+For selected domains, the host skips both `async_setup` and synchronous `setup`, even when YAML is present. Only config entries run in the worker. YAML-created instances are outside scope. The host also refuses to import the code of a selected integration, so its platforms for features such as the logbook, system health, or energy do nothing on the host. Startup or setup failure leaves the entry in error, without local fallback.
 
 Built-in code comes from the matching checkout. Custom code requires a registered source resolver with a repository URL, commit ref, and integration path. The worker fetches the source before setup. Marketplace installation metadata is not yet connected to this resolver.
 

@@ -63,6 +63,10 @@ class SandboxFlowRouter:
         self._domains = domains
         self._diagnostics: dict[str, tuple[bool, bool]] = {}
 
+    def is_remote_domain(self, domain: str) -> bool:
+        """Return if the integration's code must not run on main."""
+        return self._domains is not None and domain in self._domains
+
     async def async_setup_component(self, domain: str) -> bool | None:
         """Set up only config entries for selected domains, without running YAML setup."""
         if self._domains is None or domain not in self._domains:

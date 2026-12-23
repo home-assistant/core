@@ -2353,6 +2353,12 @@ class ConfigEntryRouter(Protocol):
     the default behaviour and a concrete value to take over.
     """
 
+    def is_remote_domain(self, domain: str) -> bool:
+        """Return if the integration's code must not be imported in this process.
+
+        This method must be thread-safe, as the import executor calls it.
+        """
+
     async def async_setup_component(self, domain: str) -> bool | None:
         """Set up a component remotely, or return None for normal local setup."""
 

@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Generator
+import sys
 from time import monotonic
 from types import SimpleNamespace
 from typing import Any
@@ -17,6 +18,11 @@ from pytest_homeassistant.common import (
 )
 
 from homeassistant import bootstrap
+from homeassistant.components.device_automation import (
+    DeviceAutomationType,
+    InvalidDeviceAutomationConfig,
+    async_get_device_automation_platform,
+)
 from homeassistant.components.sandbox._proto import sandbox_pb2 as pb
 from homeassistant.components.sandbox.const import DATA_SANDBOX
 from homeassistant.components.sandbox.manager import SandboxManager
@@ -336,3 +342,34 @@ async def test_placement_is_saved_before_worker_setup(
     )
     assert await hass.config_entries.async_setup(entry.entry_id)
     assert placements == ["built-in"]
+
+
+@pytest.mark.parametrize("diagnostics_first", [True, False])
+@pytest.mark.parametrize("setup_ok", [True, False])
+async def test_host_never_imports_selected_integration(
+    hass: HomeAssistant,
+    sandbox_manager: MagicMock,
+    monkeypatch: pytest.MonkeyPatch,
+    diagnostics_first: bool,
+    setup_ok: bool,
+) -> None:
+    """Features that look for platforms do not import the integration on the host."""
+    package = "homeassistant.components.airgradient"
+    for name in [name for name in sys.modules if name.startswith(package)]:
+        monkeypatch.delitem(sys.modules, name)
+    config = {"sandbox": {"integrations": ["airgradient"]}}
+    order = ["diagnostics", "airgradient"]
+    order.sort(reverse=diagnostics_first)
+    sandbox_manager.ensure_started.return_value.channel.call.return_value = (
+        pb.EntrySetupResult(ok=setup_ok)
+    )
+    MockConfigEntry(domain="airgradient").add_to_hass(hass)
+    assert await async_setup_component(hass, "sandbox", config)
+    for domain in order:
+        assert await async_setup_component(hass, domain, config)
+    await hass.async_block_till_done()
+    with pytest.raises(InvalidDeviceAutomationConfig):
+        await async_get_device_automation_platform(
+            hass, "airgradient", DeviceAutomationType.TRIGGER
+        )
+    assert not [name for name in sys.modules if name.startswith(package)]
