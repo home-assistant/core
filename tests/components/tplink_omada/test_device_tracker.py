@@ -185,7 +185,7 @@ async def _async_check_tracker_option_toggle(
         result["flow_id"], {CONF_ENABLE_DEVICE_TRACKERS: True}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     restored_tracker = entity_registry.async_get(entity_id)
     assert restored_tracker is not None

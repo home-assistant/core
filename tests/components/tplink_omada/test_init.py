@@ -4,6 +4,7 @@ from asyncio import Event
 from collections.abc import AsyncGenerator
 from datetime import timedelta
 from functools import partial
+from typing import NoReturn
 from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -818,8 +819,15 @@ async def test_client_fetch_failure_only_retries_trackers(
 
     client_mock = getattr(mock_omada_site_client, client_method)
     original_side_effect = client_mock.side_effect
-    client_mock.side_effect = error
+    client_failure = Event()
+
+    def raise_client_error() -> NoReturn:
+        client_failure.set()
+        raise error
+
+    client_mock.side_effect = raise_client_error
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await client_failure.wait()
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.LOADED

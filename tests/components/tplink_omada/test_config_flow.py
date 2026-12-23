@@ -86,6 +86,7 @@ async def test_device_trackers_option(
         domain=DOMAIN,
         data=MOCK_ENTRY_DATA,
         options={"unrelated": "preserved", **saved_options},
+        version=2,
     )
     entry.add_to_hass(hass)
 
