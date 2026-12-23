@@ -127,22 +127,6 @@ class TessieEntity(TessieBaseEntity):
         # Not used in this class yet
 
 
-def stream_float(value: Any) -> float | None:
-    """Coerce a Fleet Telemetry numeric or stringValue payload to float."""
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        return float(value)
-    except TypeError, ValueError:
-        return None
-
-
-def stream_int(value: Any) -> int | None:
-    """Coerce a Fleet Telemetry numeric or stringValue payload to int."""
-    number = stream_float(value)
-    return None if number is None else int(number)
-
-
 STREAM_DISCONNECT_GRACE_PERIOD = 60
 _STATE_SECTIONS = (
     "vehicle_state",
