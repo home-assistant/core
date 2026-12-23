@@ -46,6 +46,12 @@
           "pen": "mdi:pen"
         }
       },
+      "hotend_filament": {
+        "default": "mdi:album",
+        "state": {
+          "none": "mdi:circle-outline"
+        }
+      },
       "job_name": {
         "default": "mdi:file-outline"
       },

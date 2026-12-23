@@ -763,6 +763,95 @@ async def test_migrate_entity_id_zoom(
     assert entity_registry.async_get(entity_id).original_name == "Zoom"
 
 
+@pytest.mark.parametrize(
+    ("ch_id", "is_nvr"),
+    [
+        ("0", False),
+        (TEST_UID_CAM, True),
+    ],
+)
+@pytest.mark.parametrize(
+    ("domain", "key", "migrated_capability", "sub_ch"),
+    [
+        (Platform.BINARY_SENSOR, "motion", "motion_detection", 1),
+        (Platform.BINARY_SENSOR, "crossline_person_1", "ai_crossline", 0),
+        (Platform.NUMBER, "crossline_sensitivity_1", "ai_crossline", 0),
+    ],
+)
+async def test_migrate_entity_id_sub_channel(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    reolink_host: MagicMock,
+    entity_registry: er.EntityRegistry,
+    ch_id: str,
+    is_nvr: bool,
+    domain: Platform,
+    key: str,
+    migrated_capability: str,
+    sub_ch: int,
+) -> None:
+    """Test entity ids that need to be migrated to a sub channel."""
+    original_id = f"{TEST_UID}_{ch_id}_{key}"
+    new_id = f"{TEST_UID}_{ch_id}_sub{sub_ch:02d}_{key}"
+    unchanged_id = f"{TEST_UID}_{ch_id}_person"
+
+    def mock_supported(ch, capability, sub_channel=None, any_sub=False):
+        if capability == "UID" and ch is not None:
+            return is_nvr
+        if any_sub:
+            return True
+        if capability == migrated_capability:
+            return sub_channel == sub_ch
+        return sub_channel is None
+
+    reolink_host.is_nvr = is_nvr
+    reolink_host.sub_channels.return_value = {None, sub_ch}
+    reolink_host.supported = mock_supported
+
+    entity_registry.async_get_or_create(
+        domain=domain,
+        platform=DOMAIN,
+        unique_id=new_id,
+        config_entry=config_entry,
+        suggested_object_id=new_id,
+        disabled_by=None,
+        original_name="NEEDS_REMOVAL",
+    )
+
+    entity_registry.async_get_or_create(
+        domain=domain,
+        platform=DOMAIN,
+        unique_id=original_id,
+        config_entry=config_entry,
+        suggested_object_id=original_id,
+        disabled_by=None,
+        original_name="Motion",
+    )
+
+    entity_registry.async_get_or_create(
+        domain=domain,
+        platform=DOMAIN,
+        unique_id=unchanged_id,
+        config_entry=config_entry,
+        suggested_object_id=unchanged_id,
+        disabled_by=None,
+    )
+
+    assert entity_registry.async_get_entity_id(domain, DOMAIN, original_id)
+    entity_id = entity_registry.async_get_entity_id(domain, DOMAIN, new_id)
+    assert entity_registry.async_get(entity_id).original_name == "NEEDS_REMOVAL"
+
+    with patch("homeassistant.components.reolink.PLATFORMS", [domain]):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get_entity_id(domain, DOMAIN, original_id) is None
+    entity_id = entity_registry.async_get_entity_id(domain, DOMAIN, new_id)
+    assert entity_id == f"{domain}.{original_id.lower()}"
+    assert hass.states.get(entity_id) is not None
+    assert entity_registry.async_get_entity_id(domain, DOMAIN, unchanged_id)
+
+
 async def test_migrate_with_already_existing_device(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
