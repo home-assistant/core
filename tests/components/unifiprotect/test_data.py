@@ -37,6 +37,8 @@ def device_fixture(
     """Return a device of each family that has entities on several platforms."""
     device: ProtectAdoptableDeviceModel = request.getfixturevalue(request.param)
     device._api = ufp.api
+    if isinstance(device, Sensor):
+        ufp.api.public_bootstrap.sensors[device.id] = make_public_sensor(device)
     return device
 
 

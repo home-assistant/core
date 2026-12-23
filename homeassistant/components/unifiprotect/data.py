@@ -712,6 +712,13 @@ class ProtectData:
     @callback
     def _async_add_device(self, device: ProtectAdoptableDeviceModel) -> None:
         if device.is_adopted_by_us:
+            if device.model is ModelType.SENSOR and (
+                not self.api.has_public_bootstrap
+                or self.async_get_public_device(device) is None
+            ):
+                # Only the public API knows its capabilities. The sensor is
+                # offered again when the public API announces it.
+                return
             _LOGGER.debug("Device adopted: %s", device.id)
             if isinstance(device, Camera) and device.feature_flags.is_ptz:
                 self._hass.async_create_task(
