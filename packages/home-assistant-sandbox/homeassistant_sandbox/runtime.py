@@ -36,6 +36,7 @@ from homeassistant_sandbox.messages import (
     MSG_SHUTDOWN,
     encode_json,
 )
+from homeassistant_sandbox.restore_data import async_load as async_load_restore_data
 from homeassistant_sandbox.sandbox_bridge import ChannelSandboxBridge
 from homeassistant_sandbox.service_mirror import ServiceMirror
 
@@ -156,7 +157,7 @@ class SandboxRuntime:
             self._service_mirror.register(self._channel)
             self._event_mirror.register(self._channel)
             # Load restore state before readiness so new entities see their previous values.
-            await _load_restore_state(hass)
+            await async_load_restore_data(hass)
             # Ready is the LAST frame sent: handlers are up and the restore
             # cache is warm, so every entry_setup the manager now sends lands
             # on a registered, ready handler.
@@ -307,15 +308,6 @@ async def _collect_component_strings(
         hass, [language], components, integrations
     )
     return by_language.get(language, {})
-
-
-async def _load_restore_state(hass: Any) -> None:
-    """Warm-load this sandbox's ``core.restore_state`` cache."""
-    data = restore_state.async_get(hass)
-    try:
-        await data.async_load()
-    except Exception:
-        _LOGGER.exception("sandbox: failed to pre-load core.restore_state")
 
 
 def _transport_scheme(url: str) -> str:

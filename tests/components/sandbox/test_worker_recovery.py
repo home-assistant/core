@@ -70,6 +70,9 @@ async def test_frozen_worker_is_replaced(
 
     await _wait_for_state(hass, ENTITY_ID, STATE_UNAVAILABLE)
     await _wait_for_state(hass, ENTITY_ID, "1")
+    # The entity can appear before the reload has finished.
+    async with entry.setup_lock:
+        pass
     assert process.pid != frozen_pid
     assert entry.state is ConfigEntryState.LOADED
 

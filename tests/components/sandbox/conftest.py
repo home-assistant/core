@@ -31,7 +31,10 @@ WORKER_CONFIG = SandboxConfig(
 
 _RUN_WORKER = """
 import asyncio, sys
+from datetime import timedelta
+from homeassistant.helpers import restore_state
 from homeassistant_sandbox.runtime import SandboxRuntime
+restore_state.STATE_DUMP_INTERVAL = timedelta(seconds=0.2)
 group, url, config_dir = sys.argv[1:]
 asyncio.run(SandboxRuntime(group=group, url=url, config_dir=config_dir).run())
 """
