@@ -1,7 +1,7 @@
 """Tests for TP-Link Omada diagnostics."""
 
 import json
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_load_json_array_fixture
@@ -103,26 +103,16 @@ async def test_entry_diagnostics_without_client_tracking(
     mock_config_entry: MockConfigEntry,
     mock_omada_site_client: MagicMock,
 ) -> None:
-    """Diagnostics do not initialize client coordinators with tracking off."""
+    """Diagnostics do not query clients with tracking off."""
     mock_config_entry.add_to_hass(hass)
     hass.config_entries.async_update_entry(
         mock_config_entry, options={CONF_ENABLE_DEVICE_TRACKERS: False}
     )
-    with (
-        patch(
-            "homeassistant.components.tplink_omada.controller.OmadaClientsCoordinator"
-        ) as clients_coordinator,
-        patch(
-            "homeassistant.components.tplink_omada.controller.OmadaKnownClientsCoordinator"
-        ) as known_clients_coordinator,
-    ):
-        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-        await hass.async_block_till_done()
-        result = await get_diagnostics_for_config_entry(
-            hass, hass_client, mock_config_entry
-        )
-        clients_coordinator.assert_not_called()
-        known_clients_coordinator.assert_not_called()
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    result = await get_diagnostics_for_config_entry(
+        hass, hass_client, mock_config_entry
+    )
 
     assert result["runtime"]["clients"] == {}
     assert result["runtime"]["devices"]

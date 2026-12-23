@@ -21,11 +21,15 @@ from .coordinator import (
 )
 
 if TYPE_CHECKING:
+    from asyncio import Task
+
     from . import OmadaConfigEntry
 
 
 class OmadaSiteController:
     """Controller for the Omada SDN site."""
+
+    device_tracker_setup_task: Task[None] | None = None
 
     _gateway_coordinator: OmadaGatewayCoordinator | None = None
     _vpn_policies_coordinator: OmadaVpnPoliciesCoordinator | None = None

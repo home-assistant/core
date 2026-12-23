@@ -1,5 +1,6 @@
 """Tests for TP-Link Omada integration init."""
 
+from asyncio import Event
 from collections.abc import AsyncGenerator
 from datetime import timedelta
 from functools import partial
@@ -723,9 +724,10 @@ async def test_cleanup_keeps_trackers_when_first_refresh_fails(
     )
 
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done(wait_background_tasks=True)
+    await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
+    site_client.get_known_clients.assert_called_once()
     assert entity_registry.async_get(stale_tracker.entity_id) is not None
 
 
@@ -758,28 +760,17 @@ async def test_disabled_device_trackers_skips_client_queries(
     mock_omada_site_client: MagicMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Do not create or poll client coordinators when tracking is disabled."""
+    """Do not query clients when tracking is disabled."""
     mock_config_entry.add_to_hass(hass)
     hass.config_entries.async_update_entry(
         mock_config_entry, options={CONF_ENABLE_DEVICE_TRACKERS: False}
     )
-    with (
-        patch(
-            "homeassistant.components.tplink_omada.controller.OmadaClientsCoordinator"
-        ) as clients_coordinator,
-        patch(
-            "homeassistant.components.tplink_omada.controller.OmadaKnownClientsCoordinator"
-        ) as known_clients_coordinator,
-    ):
-        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-        await hass.async_block_till_done()
-        await hass.async_start()
-        freezer.tick(timedelta(seconds=POLL_KNOWN_CLIENTS + 10))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done(wait_background_tasks=True)
-
-        clients_coordinator.assert_not_called()
-        known_clients_coordinator.assert_not_called()
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    await hass.async_start()
+    freezer.tick(timedelta(seconds=POLL_KNOWN_CLIENTS + 10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     mock_omada_site_client.get_known_clients.assert_not_called()
     mock_omada_site_client.get_connected_clients.assert_not_called()
@@ -790,10 +781,10 @@ async def test_disabled_device_trackers_skips_client_queries(
 
 @pytest.mark.usefixtures("mock_omada_client")
 @pytest.mark.parametrize(
-    "coordinator_class",
+    "client_method",
     [
-        pytest.param("OmadaKnownClientsCoordinator", id="known-clients"),
-        pytest.param("OmadaClientsCoordinator", id="connected-clients"),
+        pytest.param("get_known_clients", id="known-clients"),
+        pytest.param("get_connected_clients", id="connected-clients"),
     ],
 )
 @pytest.mark.parametrize(
@@ -808,7 +799,7 @@ async def test_client_fetch_failure_only_retries_trackers(
     mock_config_entry: MockConfigEntry,
     mock_omada_site_client: MagicMock,
     entity_registry: er.EntityRegistry,
-    coordinator_class: str,
+    client_method: str,
     error: type[Exception],
     freezer: FrozenDateTimeFactory,
 ) -> None:
@@ -825,12 +816,11 @@ async def test_client_fetch_failure_only_retries_trackers(
         disabled_by=None,
     )
 
-    with patch(
-        f"homeassistant.components.tplink_omada.coordinator.{coordinator_class}.poll_update",
-        side_effect=error,
-    ):
-        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-        await hass.async_block_till_done(wait_background_tasks=True)
+    client_mock = getattr(mock_omada_site_client, client_method)
+    original_side_effect = client_mock.side_effect
+    client_mock.side_effect = error
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
     assert hass.states.get(tracker.entity_id) is None
@@ -841,7 +831,8 @@ async def test_client_fetch_failure_only_retries_trackers(
     assert firmware is not None
     assert firmware.state != STATE_UNAVAILABLE
 
-    # Platform retries without reloading the config entry.
+    # Client setup retries without reloading the config entry.
+    client_mock.side_effect = original_side_effect
     await hass.async_start()
     freezer.tick(timedelta(seconds=31))
     async_fire_time_changed(hass)
@@ -852,3 +843,163 @@ async def test_client_fetch_failure_only_retries_trackers(
     assert recovered_tracker is not None
     assert recovered_tracker.state != STATE_UNAVAILABLE
     assert entity_registry.async_get(tracker.entity_id).id == tracker.id
+
+
+@pytest.mark.usefixtures("mock_omada_client")
+@pytest.mark.parametrize(
+    "client_method", ["get_known_clients", "get_connected_clients"]
+)
+async def test_slow_client_fetch_does_not_delay_equipment(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_omada_site_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    client_method: str,
+) -> None:
+    """Load equipment before a pending client query finishes."""
+    mock_config_entry.add_to_hass(hass)
+    mock_omada_site_client.get_known_clients.side_effect = partial(
+        _get_known_clients_without, hass, ""
+    )
+    fetch_started = Event()
+    release_fetch = Event()
+    client_mock = getattr(mock_omada_site_client, client_method)
+    client_iterator = client_mock()
+    client_mock.reset_mock()
+
+    async def slow_clients() -> AsyncGenerator[OmadaWiredClient | OmadaWirelessClient]:
+        fetch_started.set()
+        await release_fetch.wait()
+        async for client in client_iterator:
+            yield client
+
+    client_mock.side_effect = slow_clients
+    tracker = entity_registry.async_get_or_create(
+        "device_tracker",
+        DOMAIN,
+        "scanner_Default_2C-71-FF-ED-34-83",
+        config_entry=mock_config_entry,
+        disabled_by=None,
+    )
+
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await fetch_started.wait()
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    poe_switch = hass.states.get("switch.test_poe_switch_port_1_poe")
+    assert poe_switch is not None
+    assert poe_switch.state != STATE_UNAVAILABLE
+    firmware = hass.states.get("update.test_poe_switch_firmware")
+    assert firmware is not None
+    assert firmware.state != STATE_UNAVAILABLE
+    assert hass.states.get(tracker.entity_id) is None
+
+    release_fetch.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(tracker.entity_id) is not None
+    assert entity_registry.async_get(tracker.entity_id).id == tracker.id
+
+
+@pytest.mark.usefixtures("mock_omada_client")
+@pytest.mark.parametrize(
+    "client_method", ["get_known_clients", "get_connected_clients"]
+)
+async def test_unload_cancels_pending_client_fetch(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_omada_site_client: MagicMock,
+    client_method: str,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Cancel client initialization when the entry is unloaded."""
+    mock_config_entry.add_to_hass(hass)
+    fetch_started = Event()
+    fetch_cancelled = Event()
+    release_fetch = Event()
+
+    async def pending_clients() -> AsyncGenerator[
+        OmadaWiredClient | OmadaWirelessClient
+    ]:
+        fetch_started.set()
+        try:
+            await release_fetch.wait()
+        finally:
+            fetch_cancelled.set()
+        async for client in _get_known_clients_without(hass, ""):
+            yield client
+
+    getattr(mock_omada_site_client, client_method).side_effect = pending_clients
+
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await fetch_started.wait()
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert fetch_cancelled.is_set()
+    mock_omada_site_client.get_known_clients.reset_mock()
+    mock_omada_site_client.get_connected_clients.reset_mock()
+    freezer.tick(timedelta(seconds=POLL_KNOWN_CLIENTS + 10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+    mock_omada_site_client.get_known_clients.assert_not_called()
+    mock_omada_site_client.get_connected_clients.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_omada_client")
+async def test_unload_cancels_client_setup_retry(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_omada_site_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Do not retry failed client initialization after unload."""
+    mock_config_entry.add_to_hass(hass)
+    mock_omada_site_client.get_known_clients.side_effect = TimeoutError
+
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    mock_omada_site_client.get_known_clients.assert_called_once()
+
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    mock_omada_site_client.get_known_clients.reset_mock()
+    freezer.tick(timedelta(seconds=POLL_KNOWN_CLIENTS + 10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+    mock_omada_site_client.get_known_clients.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_omada_client")
+async def test_client_setup_retry_backs_off(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_omada_site_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Space out retries instead of repeatedly querying a failing client API."""
+    mock_config_entry.add_to_hass(hass)
+    mock_omada_site_client.get_known_clients.side_effect = TimeoutError
+
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert mock_omada_site_client.get_known_clients.call_count == 1
+
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert mock_omada_site_client.get_known_clients.call_count == 2
+
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert mock_omada_site_client.get_known_clients.call_count == 2
+
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert mock_omada_site_client.get_known_clients.call_count == 3

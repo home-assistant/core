@@ -1,5 +1,7 @@
 """The TP-Link Omada integration."""
 
+import asyncio
+from contextlib import suppress
 import logging
 
 from tplink_omada_client import OmadaSite
@@ -13,17 +15,23 @@ from tplink_omada_client.exceptions import (
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
-from homeassistant.helpers import config_validation as cv, device_registry as dr
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    entity_registry as er,
+)
 from homeassistant.helpers.typing import ConfigType
 
 from .config_flow import CONF_SITE, create_omada_client
-from .const import DOMAIN
+from .const import CONF_ENABLE_DEVICE_TRACKERS, DOMAIN
 from .controller import OmadaSiteController
 from .services import async_setup_services
 
 _LOGGER = logging.getLogger(__name__)
+_CLIENT_SETUP_RETRY_DELAY = 30
+_MAX_CLIENT_SETUP_RETRY_DELAY = 180
 
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
@@ -88,12 +96,83 @@ async def async_setup_entry(hass: HomeAssistant, entry: OmadaConfigEntry) -> Non
         controller.controller_status_coordinator.data.mac,
     )
 
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    enable_device_trackers = entry.options.get(CONF_ENABLE_DEVICE_TRACKERS, True)
+    if not enable_device_trackers:
+        _detach_client_trackers(hass, entry)
+
+    await hass.config_entries.async_forward_entry_setups(
+        entry,
+        [platform for platform in PLATFORMS if platform is not Platform.DEVICE_TRACKER],
+    )
+
+    if enable_device_trackers:
+        # Forward trackers only after entry setup releases its lock.
+        controller.device_tracker_setup_task = entry.async_create_background_task(
+            hass,
+            _async_setup_device_trackers(hass, entry),
+            "Omada device tracker setup",
+            eager_start=False,
+        )
+
+
+async def _async_setup_device_trackers(
+    hass: HomeAssistant, entry: OmadaConfigEntry
+) -> None:
+    """Load trackers without delaying equipment setup on client queries."""
+    controller = entry.runtime_data
+    retry_delay = _CLIENT_SETUP_RETRY_DELAY
+    while True:
+        await controller.known_clients_coordinator.async_refresh()
+        if controller.known_clients_coordinator.last_update_success:
+            await controller.clients_coordinator.async_refresh()
+            if controller.clients_coordinator.last_update_success:
+                break
+        await asyncio.sleep(retry_delay)
+        retry_delay = min(
+            retry_delay + _CLIENT_SETUP_RETRY_DELAY, _MAX_CLIENT_SETUP_RETRY_DELAY
+        )
+
+    await hass.config_entries.async_forward_entry_setups(
+        entry, [Platform.DEVICE_TRACKER]
+    )
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: OmadaConfigEntry) -> None:
     """Unload a config entry."""
+    # Stop client setup before it can forward a platform during unload.
+    if (task := entry.runtime_data.device_tracker_setup_task) and not task.done():
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+
+
+@callback
+def _detach_client_trackers(hass: HomeAssistant, entry: OmadaConfigEntry) -> None:
+    """Remove client-only devices while preserving tracker settings."""
+    entity_registry = er.async_get(hass)
+    device_registry = dr.async_get(hass)
+    client_device_ids = set()
+    for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id):
+        if (
+            entity.domain == Platform.DEVICE_TRACKER
+            and entity.platform == DOMAIN
+            and entity.unique_id.startswith(f"scanner_{entry.data[CONF_SITE]}_")
+            and entity.device_id is not None
+        ):
+            client_device_ids.add(entity.device_id)
+            entity_registry.async_update_entity(entity.entity_id, device_id=None)
+
+    for device_id in client_device_ids:
+        if (
+            (device := device_registry.async_get(device_id)) is not None
+            and device.config_entry_id == entry.entry_id
+            and not any(domain == DOMAIN for domain, _ in device.identifiers)
+            and not er.async_entries_for_device(
+                entity_registry, device_id, include_disabled_entities=True
+            )
+        ):
+            device_registry.async_remove_device(device_id)
 
 
 def _remove_old_devices(
