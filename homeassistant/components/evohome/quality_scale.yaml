@@ -7,19 +7,13 @@ rules:
   config-flow: done
   config-flow-test-coverage: done
   dependency-transparency: done
-  docs-actions:
-    status: todo
-    comment: The documentation doesn't describe each action and its fields.
+  docs-actions: done
   docs-conditions:
     status: exempt
     comment: This integration does not have any conditions.
   docs-high-level-description: done
-  docs-installation-instructions:
-    status: todo
-    comment: The UI setup is documented in home-assistant.io#51939.
-  docs-removal-instructions:
-    status: todo
-    comment: The removal is documented in home-assistant.io#51939.
+  docs-installation-instructions: done
+  docs-removal-instructions: done
   docs-triggers:
     status: exempt
     comment: This integration does not have any triggers.
@@ -39,9 +33,7 @@ rules:
   docs-configuration-parameters:
     status: exempt
     comment: This integration does not have an options flow.
-  docs-installation-parameters:
-    status: todo
-    comment: The setup's parameters are documented in home-assistant.io#51939.
+  docs-installation-parameters: done
   entity-unavailable: done
   integration-owner: done
   log-when-unavailable: done
@@ -58,16 +50,12 @@ rules:
   discovery-update-info:
     status: exempt
     comment: This is a cloud service; there is nothing to discover on the network.
-  docs-data-update:
-    status: todo
-    comment: Documented in home-assistant.io#51939.
+  docs-data-update: done
   docs-examples: done
   docs-known-limitations: todo
   docs-supported-devices: done
   docs-supported-functions: todo
-  docs-troubleshooting:
-    status: todo
-    comment: Documented in home-assistant.io#51939.
+  docs-troubleshooting: done
   docs-use-cases: todo
   dynamic-devices: todo
   entity-category: done
