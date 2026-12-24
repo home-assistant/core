@@ -25,8 +25,7 @@ from homeassistant.components.bluetooth_le_tracker.const import (
     DOMAIN,
     SUBENTRY_DEVICE,
 )
-from homeassistant.components.device_tracker import ATTR_BATTERY
-from homeassistant.components.device_tracker.const import CONF_TRACK_NEW
+from homeassistant.components.device_tracker.legacy import ATTR_BATTERY, CONF_TRACK_NEW
 from homeassistant.const import STATE_HOME, STATE_NOT_HOME, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er

@@ -11,7 +11,7 @@ from homeassistant.components.bluetooth_le_tracker.const import (
     DOMAIN,
     SUBENTRY_DEVICE,
 )
-from homeassistant.components.device_tracker.const import CONF_TRACK_NEW
+from homeassistant.components.device_tracker.legacy import CONF_TRACK_NEW
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant

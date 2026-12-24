@@ -8,7 +8,7 @@ from bleak.uuids import normalize_uuid_str
 import probatio
 
 from homeassistant.components import bluetooth
-from homeassistant.components.device_tracker.const import CONF_TRACK_NEW
+from homeassistant.components.device_tracker.legacy import CONF_TRACK_NEW
 from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,

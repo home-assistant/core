@@ -10,7 +10,7 @@ from pytest_homeassistant.typing import ClientSessionGenerator
 from homeassistant.components.bluetooth_le_tracker.const import DOMAIN
 from homeassistant.components.bluetooth_le_tracker.repairs import async_create_fix_flow
 from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
-from homeassistant.components.device_tracker.const import CONF_TRACK_NEW
+from homeassistant.components.device_tracker.legacy import CONF_TRACK_NEW
 from homeassistant.const import CONF_PLATFORM
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir

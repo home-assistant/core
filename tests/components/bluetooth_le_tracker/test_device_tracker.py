@@ -23,7 +23,7 @@ from homeassistant.components.device_tracker import (
     CONF_CONSIDER_HOME,
     DOMAIN as DEVICE_TRACKER_DOMAIN,
 )
-from homeassistant.components.device_tracker.const import CONF_TRACK_NEW
+from homeassistant.components.device_tracker.legacy import CONF_TRACK_NEW
 from homeassistant.const import CONF_PLATFORM, CONF_SCAN_INTERVAL
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
