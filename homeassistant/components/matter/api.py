@@ -4,8 +4,9 @@ from collections.abc import Callable, Coroutine
 from functools import wraps
 from typing import Any, Concatenate
 
+from chip.clusters.Types import NullValue
 from matter_server.client.exceptions import ServerVersionTooOld
-from matter_server.client.models.node import MatterNode
+from matter_server.client.models.node import MatterEndpoint, MatterNode
 from matter_server.common.errors import MatterError
 from matter_server.common.helpers.util import dataclass_to_dict
 from matter_server.common.models import EventType, NetworkTopology
@@ -14,15 +15,25 @@ import probatio
 from homeassistant.components import websocket_api
 from homeassistant.components.websocket_api import ERR_NOT_SUPPORTED, ActiveConnection
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 
 from .adapter import MatterAdapter
+from .const import DOMAIN
 from .helpers import (
     MissingNode,
+    get_device_endpoints,
     get_matter,
     get_node_device_identifier,
     node_from_ha_device_id,
 )
+from .thread_border_router import (
+    async_push_dataset,
+    async_run_on_entry,
+    get_active_dataset_timestamp,
+    get_border_router_endpoints,
+)
+from .wifi_credentials import async_import_credentials, is_wifi_network_manager
 
 ID = "id"
 TYPE = "type"
@@ -49,6 +60,10 @@ def async_register_api(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, websocket_interview_node)
     websocket_api.async_register_command(hass, websocket_network_topology)
     websocket_api.async_register_command(hass, websocket_subscribe_network_topology)
+    websocket_api.async_register_command(hass, websocket_network_capabilities)
+    websocket_api.async_register_command(hass, websocket_import_thread_dataset)
+    websocket_api.async_register_command(hass, websocket_import_wifi_credentials)
+    websocket_api.async_register_command(hass, websocket_adopt_thread_network)
 
 
 def async_get_node(
@@ -464,3 +479,157 @@ async def websocket_subscribe_network_topology(
             )
         )
     initial_sent = True
+
+
+def _border_routers(
+    node: MatterNode, endpoints: list[MatterEndpoint]
+) -> list[MatterEndpoint]:
+    """Return the Thread border router endpoints among those of a device."""
+    return [
+        endpoint
+        for endpoint in get_border_router_endpoints(node)
+        if endpoint in endpoints
+    ]
+
+
+def _border_router(hass: HomeAssistant, ha_device_id: str) -> MatterEndpoint:
+    """Return the Thread border router endpoint a device stands for."""
+    routers = _border_routers(*get_device_endpoints(hass, ha_device_id))
+    if len(routers) != 1:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="not_a_border_router"
+        )
+    return routers[0]
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required(TYPE): "matter/network_capabilities",
+        probatio.Required(DEVICE_ID): str,
+    }
+)
+@websocket_api.async_response
+@async_handle_failed_command
+@async_get_matter_adapter
+async def websocket_network_capabilities(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict[str, Any],
+    matter: MatterAdapter,
+) -> None:
+    """Return which of the network commands apply to a device, for the frontend.
+
+    A border router is imported from while it reports a network, and
+    adopted while it reports none.
+    """
+    node, endpoints = get_device_endpoints(hass, msg[DEVICE_ID])
+    routers = _border_routers(node, endpoints)
+    has_network = len(routers) == 1 and get_active_dataset_timestamp(
+        routers[0]
+    ) not in (None, NullValue)
+    connection.send_result(
+        msg[ID],
+        {
+            "import_thread_dataset": has_network,
+            "adopt_thread_network": len(routers) == 1 and not has_network,
+            "import_wifi_credentials": len(_wifi_network_managers(endpoints)) == 1,
+        },
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required(TYPE): "matter/import_thread_dataset",
+        probatio.Required(DEVICE_ID): str,
+    }
+)
+@websocket_api.async_response
+@async_handle_failed_command
+@async_get_matter_adapter
+async def websocket_import_thread_dataset(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict[str, Any],
+    matter: MatterAdapter,
+) -> None:
+    """Import the Thread dataset of a border router into the Thread dataset store.
+
+    For administrators only: the dataset holds the network key.
+    """
+    endpoint = _border_router(hass, msg[DEVICE_ID])
+    await matter.config_entry.runtime_data.thread_datasets.async_import(endpoint)
+    connection.send_result(msg[ID])
+
+
+def _wifi_network_managers(endpoints: list[MatterEndpoint]) -> list[MatterEndpoint]:
+    """Return the Wi-Fi network manager endpoints among those of a device."""
+    return [endpoint for endpoint in endpoints if is_wifi_network_manager(endpoint)]
+
+
+def _wifi_network_manager(hass: HomeAssistant, ha_device_id: str) -> MatterEndpoint:
+    """Return the Wi-Fi network manager endpoint a device stands for."""
+    managers = _wifi_network_managers(get_device_endpoints(hass, ha_device_id)[1])
+    if len(managers) != 1:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="not_a_wifi_network_manager"
+        )
+    return managers[0]
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required(TYPE): "matter/import_wifi_credentials",
+        probatio.Required(DEVICE_ID): str,
+    }
+)
+@websocket_api.async_response
+@async_handle_failed_command
+@async_get_matter_adapter
+async def websocket_import_wifi_credentials(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict[str, Any],
+    matter: MatterAdapter,
+) -> None:
+    """Hand the Wi-Fi credentials of a network manager to the Matter server.
+
+    For administrators only, like matter/set_wifi_credentials: they replace
+    the server's.
+    """
+    endpoint = _wifi_network_manager(hass, msg[DEVICE_ID])
+    await async_import_credentials(matter.matter_client, endpoint)
+    connection.send_result(msg[ID])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required(TYPE): "matter/adopt_thread_network",
+        probatio.Required(DEVICE_ID): str,
+    }
+)
+@websocket_api.async_response
+@async_handle_failed_command
+@async_get_matter_adapter
+async def websocket_adopt_thread_network(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict[str, Any],
+    matter: MatterAdapter,
+) -> None:
+    """Adopt a border router without a Thread network into the preferred one.
+
+    A router with a network is left alone: it would take its whole network
+    along. matter.push_thread_dataset moves one.
+    """
+    endpoint = _border_router(hass, msg[DEVICE_ID])
+    await async_run_on_entry(
+        hass,
+        matter.config_entry,
+        async_push_dataset(hass, matter.matter_client, endpoint, None, adopt_only=True),
+        f"matter_adopt_thread_network_{endpoint.node.node_id}",
+    )
+    connection.send_result(msg[ID])
