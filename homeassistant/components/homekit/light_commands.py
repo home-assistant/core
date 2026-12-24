@@ -136,8 +136,10 @@ class LightCommandSlot:
         """Create the slot of a light."""
         self._hass = hass
         self._senders: dict[str, _Sender] = {}
-        # Calls of plain accessories, which are sent without waiting.
+        # Calls that reach the light without going through this slot: those of
+        # plain accessories and those of a group the light is in.
         self._outside: dict[asyncio.Task[bool], str] = {}
+        self._group_calls: set[asyncio.Task[bool]] = set()
         self._active: asyncio.Task[bool] | None = None
         # Unconfirmed power requests live here to survive a reload. The tokens
         # tell a request from a newer one when its call ends.
@@ -256,8 +258,8 @@ class LightCommandSlot:
 
     @property
     def busy(self) -> bool:
-        """Whether a command is in flight or waits for its turn."""
-        return self._active is not None or self._waiting is not None
+        """Whether the next command has to wait for its turn."""
+        return bool(self._active or self._waiting or self._group_calls)
 
     @property
     def _waiting(self) -> LightCommand | None:
@@ -340,16 +342,26 @@ class LightCommandSlot:
         self._waiting = self._merge(self._waiting, command)
 
     @callback
-    def track(self, call: asyncio.Task[bool], service: str) -> None:
-        """Remember a call sent without waiting for the others."""
+    def track(
+        self, call: asyncio.Task[bool], service: str, *, of_group: bool = False
+    ) -> None:
+        """Remember a call that reaches the light without going through here.
+
+        A plain accessory does not wait for its own calls, only for a group's.
+        """
         if call.done():
             return
         self._outside[call] = service
         call.add_done_callback(lambda done: self._outside.pop(done, None))
+        if of_group:
+            self._group_calls.add(call)
+            call.add_done_callback(self._group_calls.discard)
 
     def _wait_for_outside_calls(self) -> None:
-        """Hold the slot until the calls sent without waiting have returned."""
+        """Hold the slot until the calls that went around it have returned."""
         calls, self._outside = self._outside, {}
+        # Holding the slot is what makes the others wait from here on.
+        self._group_calls.clear()
         self._occupy(
             self._hass.async_create_task(_wait_for_calls(calls), eager_start=True),
             LightService.TURN_OFF
@@ -442,7 +454,7 @@ class LightCommandSlot:
             return
         intent = replace(intent, char_values=dict(intent.char_values), repeat=True)
         if self._active is None:
-            self._start(intent)
+            self.submit(intent)
             return
         # What waits is newer than what is repeated.
         if (waiting := self._waiting) is None:
@@ -458,9 +470,12 @@ class LightCommandSlot:
         """Free the slot for the next command, the one waiting first."""
         self._active = None
         self._active_service = None
-        waiting, self._waiting = self._waiting, None
-        if waiting is None:
+        if self._waiting is None:
             return
+        if self._outside:
+            self._wait_for_outside_calls()
+            return
+        waiting, self._waiting = self._waiting, None
         self._start(waiting)
 
     def _merge(
@@ -566,6 +581,19 @@ def async_light_is_going_off(hass: HomeAssistant, entity_id: str) -> bool:
     """Whether a turn-off sent through HomeKit still holds back the curve."""
     slot: LightCommandSlot | None = hass.data[DATA_LIGHT_COMMANDS].get(entity_id)
     return slot is not None and slot.turn_off_blocks_curve
+
+
+@callback
+def async_track_group_call(
+    hass: HomeAssistant, members: Iterable[str], service: str
+) -> None:
+    """Make the lights of a group wait for the call the current task sends."""
+    call = asyncio.current_task()
+    assert call is not None
+    slots: dict[str, LightCommandSlot] = hass.data[DATA_LIGHT_COMMANDS]
+    for entity_id in members:
+        if slot := slots.get(entity_id):
+            slot.track(call, service, of_group=True)
 
 
 @callback

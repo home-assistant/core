@@ -529,6 +529,29 @@ async def test_a_late_call_sent_around_the_queue_does_not_have_the_last_word(
     await light.finish_all()
 
 
+async def test_a_repeat_waits_for_the_calls_sent_around_the_queue(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    light: _SlowLight,
+    slot: LightCommandSlot,
+) -> None:
+    """A repeat does not overtake a call that is still on its way."""
+    slot.submit(_brightness(10))
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+    slot.record(_brightness(20))
+    slot.track(
+        hass.async_create_task(light.run(_brightness(20)), eager_start=True),
+        LightService.TURN_ON,
+    )
+    await light.finish(0)
+    assert light.sent == [_brightness(10), _brightness(20)]
+    await light.finish(1)
+    await _settle()
+
+    assert light.sent == [_brightness(10), _brightness(20), _brightness(20)]
+    await light.finish_all()
+
+
 async def test_a_slow_light_is_not_sent_the_same_command_forever(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,

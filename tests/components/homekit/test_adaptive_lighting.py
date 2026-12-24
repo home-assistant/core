@@ -4224,6 +4224,45 @@ async def test_the_curve_of_a_group_waits_for_a_member_that_is_going_off(
     assert not call_turn_on
 
 
+@pytest.mark.parametrize(
+    "config",
+    [
+        pytest.param({CONF_ADAPTIVE_LIGHTING: True}, id="adaptive"),
+        pytest.param({}, id="plain"),
+    ],
+)
+async def test_an_off_of_a_member_waits_for_the_curve_of_its_group(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    run_driver: HomeDriver,
+    config: dict[str, Any],
+) -> None:
+    """A slow write to the group does not switch the member back on."""
+    group = await _setup_light(hass, hk_driver)
+    _report_a_group(hass, "light.kitchen", STATE_ON, [])
+    _report_a_group(hass, "light.demo", STATE_ON, ["light.kitchen"])
+    member = Light(hass, run_driver, "Light", "light.kitchen", 1, config)
+    run_driver.add_accessory(member)
+    member.run()
+    await asyncio.sleep(0)
+    curve_gate = asyncio.Event()
+    landed = await _start_a_slow_curve_write(hass, group, [curve_gate])
+    landed_before_off: list[int] = []
+
+    async def turn_off(call: ServiceCall) -> None:
+        landed_before_off.append(len(landed))
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_off", turn_off)
+
+    await _send_chars(run_driver, member, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    curve_gate.set()
+    await hass.async_block_till_done()
+
+    assert landed_before_off == [1]
+
+
 async def test_the_tile_keeps_its_temperature_when_the_point_is_not_sent(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:

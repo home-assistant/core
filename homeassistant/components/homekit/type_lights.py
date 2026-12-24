@@ -74,6 +74,7 @@ from .light_commands import (
     LightCommand,
     async_get_light_command_slot,
     async_light_is_going_off,
+    async_track_group_call,
 )
 from .util import get_min_max
 
@@ -592,26 +593,28 @@ class Light(HomeAccessory):
             not entity_on and not self._light_commands.turn_on_unconfirmed
         )
 
-    def _has_a_member_off(self) -> bool:
-        """Whether the light is a group with a light that is off, or going off."""
+    def _members(self) -> set[str]:
+        """Return the lights this one is made of, those of nested groups included."""
+        members: set[str] = set()
         pending = [self.entity_id]
-        checked: set[str] = set()
         while pending:
-            entity_id = pending.pop()
-            if entity_id in checked:
+            if (state := self.hass.states.get(pending.pop())) is None:
                 continue
-            checked.add(entity_id)
-            if (state := self.hass.states.get(entity_id)) is None:
-                continue
-            if state.state == STATE_OFF or async_light_is_going_off(
-                self.hass, entity_id
-            ):
-                return True
             # Light groups list their members in one attribute, the groups of
             # an integration, such as ZHA or MQTT, in another.
             for attribute in (ATTR_ENTITY_ID, ATTR_GROUP_ENTITIES):
-                pending.extend(state.attributes.get(attribute) or ())
-        return False
+                found = set(state.attributes.get(attribute) or ()) - members
+                members |= found
+                pending.extend(found)
+        return members - {self.entity_id}
+
+    def _has_a_member_off(self) -> bool:
+        """Whether the light is a group with a light that is off, or going off."""
+        return any(
+            self.hass.states.is_state(entity_id, STATE_OFF)
+            or async_light_is_going_off(self.hass, entity_id)
+            for entity_id in self._members()
+        )
 
     @callback
     def _async_dispatch(self, command: LightCommand) -> None:
@@ -666,6 +669,8 @@ class Light(HomeAccessory):
                 char_values,
                 params,
             )
+        if self._adaptive_lighting_enabled:
+            async_track_group_call(self.hass, self._members(), command.service)
         return await self._async_call_light_service(
             command.service,
             params,
