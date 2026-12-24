@@ -1350,7 +1350,7 @@ async def load_data(
         )
         return await _load_url_data(hass, url, headers, params, False, num_retries)
     if filepath is not None:
-        if hass.config.is_allowed_path(filepath):
+        if await hass.async_add_executor_job(hass.config.is_allowed_path, filepath):
             return await hass.async_add_executor_job(_read_file_as_bytesio, filepath)
 
         raise ServiceValidationError(

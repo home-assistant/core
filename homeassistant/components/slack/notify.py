@@ -153,7 +153,9 @@ class SlackNotificationService(BaseNotificationService):
         thread_ts: str | None,
     ) -> None:
         """Upload a local file (with message) to Slack."""
-        if not self._hass.config.is_allowed_path(path):
+        if not await self._hass.async_add_executor_job(
+            self._hass.config.is_allowed_path, path
+        ):
             _LOGGER.error("Path does not exist or is not allowed: %s", path)
             return
 
