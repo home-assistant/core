@@ -4,6 +4,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from elvia import error as ElviaError
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
@@ -33,7 +34,7 @@ async def test_setup_import_failed(hass: HomeAssistant) -> None:
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
-    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert entry.state is ConfigEntryState.SETUP_RETRY
     assert entry.reason == "Failed to import meter values from Elvia"
 
 
@@ -125,7 +126,7 @@ async def test_unload_entry(hass: HomeAssistant) -> None:
 )
 @pytest.mark.usefixtures("recorder_mock")
 async def test_setup_starts_history_at_contract_start(
-    hass: HomeAssistant, contract_age: timedelta
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, contract_age: timedelta
 ) -> None:
     """Test the first import keeps all history after the contract started."""
     entry = MockConfigEntry(
@@ -138,20 +139,20 @@ async def test_setup_starts_history_at_contract_start(
     contract_error = ElviaError.AuthError(
         "Query time range is outside of customer contract", 401, {}, ""
     )
-    contract_start = dt_util.utcnow() - contract_age
+    freezer.move_to("2026-06-15 10:23:45+00:00")
+    contract_start = dt_util.utcnow().replace(minute=0, second=0) - contract_age
 
     async def get_meter_values(*, start_time, end_time, metering_point_ids):
         start = dt_util.parse_datetime(start_time)
         if start < contract_start:
             raise contract_error
-        hour = start.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
         return {
             "meteringpoints": [
                 {
                     "metervalue": {
                         "timeSeries": [
                             {
-                                "startTime": hour.isoformat(),
+                                "startTime": start.isoformat(),
                                 "value": 1.5,
                                 "verified": True,
                             }
@@ -183,14 +184,13 @@ async def test_setup_starts_history_at_contract_start(
         {"sum"},
     )
     rows = stats[f"{DOMAIN}:1234_consumption"]
-    # History starts at the first hour after the contract start
-    first = dt_util.utc_from_timestamp(rows[0]["start"])
-    assert contract_start <= first <= contract_start + timedelta(hours=2)
+    # History starts at the first reading of the contract
+    assert dt_util.utc_from_timestamp(rows[0]["start"]) == contract_start
 
 
 @pytest.mark.usefixtures("recorder_mock")
-async def test_setup_fails_when_a_year_fails(hass: HomeAssistant) -> None:
-    """Test an unexpected error for one year fails the first import.
+async def test_setup_retries_when_a_year_fails(hass: HomeAssistant) -> None:
+    """Test an unexpected error for one year retries the whole first import.
 
     Skipping the year would leave a gap that later imports never fill.
     """
@@ -229,4 +229,4 @@ async def test_setup_fails_when_a_year_fails(hass: HomeAssistant) -> None:
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
-    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert entry.state is ConfigEntryState.SETUP_RETRY
