@@ -82,7 +82,7 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
         current = await self.hass.async_add_executor_job(
             _read, self.hass.config.path(self.path)
         )
-        if not current:
+        if current is None or (not for_edit and not current):
             return self._empty_config()
         # An update visits every item, even those after the requested ID.
         if (
@@ -128,27 +128,15 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
             raise InvalidConfigKey(str(err)) from err
 
         await self.async_validate(self.hass, key, value)
+        if expected_hash is not Undefined:
+            await self._async_guarded_edit(key, value, expected_hash)
+            return
         async with self._lock:
-            current = await self._async_read(for_edit=expected_hash is not Undefined)
-            if expected_hash is not Undefined:
-                self._check_revision(current, key, expected_hash)
+            current = await self._async_read(for_edit=False)
             self._write_value(current, key, value)
             await self.hass.async_add_executor_job(
                 _write, self.hass.config.path(self.path), current
             )
-
-            # Conditional writers must finish applying a revision before the next edit.
-            if expected_hash is not Undefined:
-                try:
-                    await self.post_write_hook(ACTION_CREATE_UPDATE, key)
-                except Exception as err:
-                    _LOGGER.exception(
-                        "Failed to reload %s after saving %s", self.path, key
-                    )
-                    raise ConfigReloadError(
-                        f"Saved to {self.path}, but the reload failed. Check the logs."
-                    ) from err
-                return
 
         self.hass.async_create_task(self.post_write_hook(ACTION_CREATE_UPDATE, key))
 
@@ -156,10 +144,10 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
         self, key: str, *, expected_hash: str | Undefined = Undefined
     ) -> Config | None:
         """Delete the specified revision, or any revision if omitted."""
+        if expected_hash is not Undefined:
+            return await self._async_guarded_edit(key, None, expected_hash)
         async with self._lock:
-            current = await self._async_read(for_edit=expected_hash is not Undefined)
-            if expected_hash is not Undefined:
-                self._check_revision(current, key, expected_hash)
+            current = await self._async_read(for_edit=False)
             if (value := self._delete_value(current, key)) is None:
                 return None
             await self.hass.async_add_executor_job(
@@ -168,6 +156,50 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
 
         self.hass.async_create_task(self.post_write_hook(ACTION_DELETE, key))
         return value
+
+    async def _async_guarded_edit(
+        self, key: str, value: Config | None, expected_hash: str | None
+    ) -> Config | None:
+        """Allow cancellation until the write starts, then finish under the lock."""
+        await self._lock.acquire()
+        try:
+            current = await self._async_read(for_edit=True)
+            self._check_revision(current, key, expected_hash)
+            deleted = None
+            if value is None:
+                deleted = self._delete_value(current, key)
+            else:
+                self._write_value(current, key, value)
+            task = self.hass.async_create_task(
+                self._async_commit(current, key, delete=value is None)
+            )
+        except BaseException:
+            self._lock.release()
+            raise
+
+        # The task owns the lock so a cancelled conversation cannot release it
+        # while the executor is still writing or the integration is reloading.
+        await asyncio.shield(task)
+        return deleted
+
+    async def _async_commit(self, current: _DataT, key: str, *, delete: bool) -> None:
+        """Apply a conditional edit and release the lock."""
+        try:
+            await self.hass.async_add_executor_job(
+                _write, self.hass.config.path(self.path), current
+            )
+            if delete:
+                self.hass.async_create_task(self.post_write_hook(ACTION_DELETE, key))
+                return
+            try:
+                await self.post_write_hook(ACTION_CREATE_UPDATE, key)
+            except Exception as err:
+                _LOGGER.exception("Failed to reload %s after saving %s", self.path, key)
+                raise ConfigReloadError(
+                    f"Saved to {self.path}, but the reload failed. Check the logs."
+                ) from err
+        finally:
+            self._lock.release()
 
 
 @dataclass(slots=True)

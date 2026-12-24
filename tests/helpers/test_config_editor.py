@@ -271,3 +271,16 @@ async def test_create_with_null_value(
     with pytest.raises(HomeAssistantError, match="already exists"):
         await editor.async_save("moon", {"alias": "Moon"}, expected_hash=None)
     assert config_file.read_text() == "moon:\n"
+
+
+async def test_create_with_empty_list(
+    editor: KeyBasedConfigEditor, config_file: Path
+) -> None:
+    """Only unconditional writes treat an empty list as an empty mapping."""
+    config_file.write_text("[]")
+    with pytest.raises(HomeAssistantError, match="Expected a mapping"):
+        await editor.async_save("moon", {}, expected_hash=None)
+    assert config_file.read_text() == "[]"
+
+    await editor.async_save("moon", {})
+    assert await editor.async_get("moon") == {}

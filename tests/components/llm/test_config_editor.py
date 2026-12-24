@@ -2,7 +2,7 @@
 
 import asyncio
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import probatio
 import pytest
@@ -265,6 +265,63 @@ async def test_failed_reload(
     )
     assert "reload failed" in result.data["warning"]
     assert await editor.async_get("moon") == {"id": "moon", "name": "Sun"}
+
+
+@pytest.mark.parametrize("contents", ["false", "0", "{}", "''"])
+async def test_create_invalid_root(
+    editor: IdBasedConfigEditor, tmp_path: Path, contents: str
+) -> None:
+    """A falsy YAML value of the wrong type is not an empty file."""
+    path = tmp_path / "items.yaml"
+    path.write_text(contents)
+    with pytest.raises(HomeAssistantError, match="Expected a list"):
+        await async_create_config(editor, "scene", "homeassistant", "moon", {})
+    assert path.read_text() == contents
+
+
+async def test_cancel_queued_edits(
+    editor: IdBasedConfigEditor, entity_registry: er.EntityRegistry
+) -> None:
+    """Closing the conversation cancels edits waiting for an earlier reload."""
+    entry = entity_registry.async_get_or_create("scene", "homeassistant", "moon")
+    started = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def reload(action: str, key: str) -> None:
+        started.set()
+        await finish.wait()
+
+    editor.post_write_hook = reload
+    first = editor.hass.async_create_task(
+        editor.async_save("moon", {}, expected_hash=None)
+    )
+    await started.wait()
+    try:
+        # Let both tools reach the editor lock without waiting for file I/O.
+        with patch("homeassistant.components.llm.config_editor._async_check_source"):
+            create = editor.hass.async_create_task(
+                async_create_config(editor, "scene", "homeassistant", "sun", {}),
+                eager_start=True,
+            )
+            delete = editor.hass.async_create_task(
+                async_delete_config(
+                    editor,
+                    "homeassistant",
+                    entry.entity_id,
+                    config_hash({"id": "moon"}),
+                ),
+                eager_start=True,
+            )
+            for task in (create, delete):
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+    finally:
+        finish.set()
+        await first
+    await editor.hass.async_block_till_done()
+    assert await editor.async_get("sun") is None
+    assert await editor.async_get("moon") == {"id": "moon"}
 
 
 async def test_cancelled_tool(editor: IdBasedConfigEditor) -> None:
