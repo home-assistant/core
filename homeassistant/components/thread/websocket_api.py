@@ -1,5 +1,6 @@
 """The thread websocket API."""
 
+import asyncio
 import logging
 from typing import Any, cast
 
@@ -191,12 +192,16 @@ async def ws_list_datasets(
 
 async def _async_border_router_info(
     domain: str, border_router: ThreadBorderRouter
-) -> dict[str, Any]:
-    """Return information about a border router an integration manages."""
-    border_agent_id = await border_router.async_get_border_agent_id()
-    extended_address = await border_router.async_get_extended_address()
-    dataset_tlvs = await border_router.async_get_active_dataset_tlvs()
-    dataset = tlv_parser.parse_tlv(dataset_tlvs.hex()) if dataset_tlvs else {}
+) -> dict[str, Any] | None:
+    """Return information about a border router, or None if it can't be read."""
+    try:
+        border_agent_id = await border_router.async_get_border_agent_id()
+        extended_address = await border_router.async_get_extended_address()
+        dataset_tlvs = await border_router.async_get_active_dataset_tlvs()
+        dataset = tlv_parser.parse_tlv(dataset_tlvs.hex()) if dataset_tlvs else {}
+    except (HomeAssistantError, TLVError) as err:
+        _LOGGER.warning("Failed to read a %s border router: %s", domain, err)
+        return None
     channel = cast(tlv_parser.Channel | None, dataset.get(MeshcopTLVType.CHANNEL))
     extended_pan_id = dataset.get(MeshcopTLVType.EXTPANID)
     return {
@@ -219,14 +224,16 @@ async def ws_list_border_routers(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Get a list of the border routers Home Assistant manages."""
-    result = []
-    for domain, border_router in async_get_border_routers(hass):
-        try:
-            result.append(await _async_border_router_info(domain, border_router))
-        except (HomeAssistantError, TLVError) as err:
-            _LOGGER.warning("Failed to read a %s border router: %s", domain, err)
-
-    connection.send_result(msg["id"], {"border_routers": result})
+    # Read concurrently, an unreachable router only answers after its timeout
+    infos = await asyncio.gather(
+        *(
+            _async_border_router_info(domain, border_router)
+            for domain, border_router in async_get_border_routers(hass)
+        )
+    )
+    connection.send_result(
+        msg["id"], {"border_routers": [info for info in infos if info is not None]}
+    )
 
 
 @websocket_api.require_admin
