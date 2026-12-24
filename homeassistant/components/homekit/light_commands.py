@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from homeassistant.components.light import LightService
 from homeassistant.core import CALLBACK_TYPE, HassJob, HomeAssistant, callback
 from homeassistant.helpers.event import async_call_later
+from homeassistant.util.hass_dict import HassKey
 
 from .const import (
     CHAR_BRIGHTNESS,
@@ -16,11 +17,15 @@ from .const import (
     CHAR_HUE,
     CHAR_SATURATION,
     COLOR_ONLY_CHARS,
-    DATA_LIGHT_COMMANDS,
+    DOMAIN,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine, Iterable
+
+DATA_LIGHT_COMMANDS: HassKey[dict[str, LightCommandSlot]] = HassKey(
+    f"{DOMAIN}_light_commands"
+)
 
 # How long a curve point waits behind the call in flight.
 LIGHT_COMMAND_WAIT_TIMEOUT = 10
@@ -636,7 +641,7 @@ def async_get_light_command_slot(
     """Return the queue of a light for a new accessory."""
     # It outlives the accessory, for a call that may still be in flight when
     # the replacement is created.
-    slots: dict[str, LightCommandSlot] = hass.data.setdefault(DATA_LIGHT_COMMANDS, {})
+    slots = hass.data.setdefault(DATA_LIGHT_COMMANDS, {})
     if (slot := slots.get(entity_id)) is None:
         slot = slots[entity_id] = LightCommandSlot(hass)
     if not adaptive:
@@ -655,7 +660,7 @@ def async_drop_light_commands(
     Those left without a bridge are forgotten, the ones in use only after a
     while if the entry may be reloading.
     """
-    slots: dict[str, LightCommandSlot] = hass.data.get(DATA_LIGHT_COMMANDS, {})
+    slots = hass.data.get(DATA_LIGHT_COMMANDS, {})
 
     @callback
     def async_forget(entity_id: str) -> None:

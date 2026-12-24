@@ -58,13 +58,13 @@ from homeassistant.components.homekit.const import (
     CONF_MIN_COLOR_TEMP_KELVIN,
     CONF_RGB_BELOW_KELVIN,
     CONF_WARM_RGB_COLOR,
-    DATA_LIGHT_COMMANDS,
     DOMAIN,
     HOMEKIT_MODE_BRIDGE,
     SERV_LIGHTBULB,
     SIGNAL_RELOAD_ENTITIES,
 )
 from homeassistant.components.homekit.light_commands import (
+    DATA_LIGHT_COMMANDS,
     LIGHT_CALL_ABANDON_TIMEOUT,
     LIGHT_COMMAND_WAIT_TIMEOUT,
     POWER_CONFIRM_TIMEOUT,

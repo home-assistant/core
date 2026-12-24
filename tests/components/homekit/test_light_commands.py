@@ -13,10 +13,10 @@ from homeassistant.components.homekit.const import (
     CHAR_BRIGHTNESS,
     CHAR_COLOR_TEMPERATURE,
     CHAR_HUE,
-    DATA_LIGHT_COMMANDS,
 )
 from homeassistant.components.homekit.light_commands import (
     CURVE_HOLD_AFTER_OFF,
+    DATA_LIGHT_COMMANDS,
     LIGHT_CALL_ABANDON_TIMEOUT,
     LIGHT_COMMAND_WAIT_TIMEOUT,
     POWER_CONFIRM_TIMEOUT,
