@@ -47,7 +47,7 @@ rules:
   reauthentication-flow:
     status: exempt
     comment: The integration does not require authentication.
-  test-coverage: todo
+  test-coverage: done
 
   # Gold
   devices: todo
