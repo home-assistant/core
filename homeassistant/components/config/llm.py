@@ -59,6 +59,7 @@ from homeassistant.loader import (
     async_get_integration,
     async_get_integration_descriptions,
 )
+from homeassistant.setup import async_component_setup_failed
 from homeassistant.util.json import JsonObjectType, JsonValueType
 
 from .const import DOMAIN, SUPPORTED_LABEL_THEME_COLORS
@@ -449,17 +450,20 @@ class SetConfigEntryEnabledTool(Tool):
             result = await hass.config_entries.async_set_disabled_by(
                 entry.entry_id, disabled_by, include_restart_info=True
             )
+            # An identical request can return while the first one is still unloading.
+            async with entry.setup_lock:
+                entry = hass.config_entries.async_get_known_entry(entry.entry_id)
         except config_entries.UnknownEntry:
             return _error_result(f"Config entry '{entry_id}' not found.")
 
         data = _format_config_entry(entry, entry_id)
-        # Report a pending restart even when a retry did not change the setting.
         if entry.state is ConfigEntryState.FAILED_UNLOAD:
             data["require_restart"] = True
-        elif (
-            entry.disabled_by is not None and entry.state is ConfigEntryState.NOT_LOADED
-        ):
-            data["require_restart"] = False
+        elif entry.state is ConfigEntryState.NOT_LOADED:
+            data["require_restart"] = entry.disabled_by is None and (
+                result.require_restart
+                or async_component_setup_failed(hass, entry.domain)
+            )
         else:
             data["require_restart"] = result.require_restart
         return ToolResult(data={"result": data})

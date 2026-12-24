@@ -650,6 +650,63 @@ async def test_disable_unloaded_config_entry(
     assert result.data["result"]["require_restart"] is False
 
 
+async def test_enable_retry_after_component_setup_failure(
+    hass: HomeAssistant, llm_api: llm.APIInstance
+) -> None:
+    """A failed component setup stays cached until restart."""
+    setup = AsyncMock(return_value=False)
+    mock_integration(hass, MockModule(TEST_DOMAIN, async_setup=setup))
+    entry = MockConfigEntry(
+        domain=TEST_DOMAIN, entry_id=ENTRY_ID, disabled_by=ConfigEntryDisabler.USER
+    )
+    entry.add_to_hass(hass)
+    enable = llm.ToolInput(
+        "config__set_config_entry_enabled",
+        {"entry_id": f"{TEST_DOMAIN}:1001", "enabled": True},
+    )
+    result = await llm_api.async_call_tool(enable)
+    assert result.data["result"]["require_restart"] is True
+    assert entry.state is ConfigEntryState.NOT_LOADED
+    assert await llm_api.async_call_tool(enable) == result
+    setup.assert_awaited_once()
+
+
+@pytest.mark.parametrize("fails", [False, True])
+async def test_overlapping_disable(
+    hass: HomeAssistant,
+    llm_api: llm.APIInstance,
+    mock_config_entry: MockConfigEntry,
+    fails: bool,
+) -> None:
+    """Both callers see the outcome of the same unload."""
+    started = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def unload(hass: HomeAssistant, entry: ConfigEntry) -> None:
+        started.set()
+        await finish.wait()
+        if fails:
+            raise ConfigEntryError("Cannot unload")
+
+    unload_entry = AsyncMock(side_effect=unload)
+    mock_integration(
+        hass, MockModule(mock_config_entry.domain, async_unload_entry=unload_entry)
+    )
+    hass.config.components.add(mock_config_entry.domain)
+    disable = llm.ToolInput(
+        "config__set_config_entry_enabled",
+        {"entry_id": SHORT_ENTRY_ID, "enabled": False},
+    )
+    first = hass.async_create_task(llm_api.async_call_tool(disable))
+    await started.wait()
+    second = hass.async_create_task(llm_api.async_call_tool(disable))
+    finish.set()
+    result = await first
+    assert result.data["result"]["require_restart"] is fails
+    assert await second == result
+    unload_entry.assert_awaited_once()
+
+
 async def test_config_entry_disable_requires_restart(
     hass: HomeAssistant, llm_api: llm.APIInstance, mock_config_entry: MockConfigEntry
 ) -> None:
