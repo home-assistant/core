@@ -167,9 +167,9 @@ async def test_guarded_save(
     """Two callers reading the same item cannot overwrite each other's edits."""
     initial = {"name": "Sun", "sequence": [{"delay": 1}]}
     await editor.async_save("sun", initial, expected_hash=None)
-    revision = config_hash(initial)
+    revision = config_hash("sun", initial)
     assert len(revision) == 12
-    assert revision == config_hash(dict(reversed(initial.items())))
+    assert revision == config_hash("sun", dict(reversed(initial.items())))
     with pytest.raises(HomeAssistantError, match="already exists"):
         await editor.async_save("sun", {}, expected_hash=None)
 
@@ -191,7 +191,7 @@ async def test_guarded_save(
     await editor.async_delete("sun")
     with pytest.raises(HomeAssistantError, match="changed or was deleted"):
         await editor.async_save(
-            "sun", initial, expected_hash=config_hash(changes[winner])
+            "sun", initial, expected_hash=config_hash("sun", changes[winner])
         )
     assert await editor.async_get("sun") is None
 
@@ -199,7 +199,7 @@ async def test_guarded_save(
 async def test_variable_order(editor: KeyBasedConfigEditor) -> None:
     """Reordering variables invalidates prior revisions for writes and deletes."""
     original = {"variables": {"a": 1, "b": "{{ a | default(0) }}"}}
-    revision = config_hash(original)
+    revision = config_hash("item", original)
     current = {"variables": dict(reversed(original["variables"].items()))}
     await editor.async_save("item", current)
     with pytest.raises(HomeAssistantError, match="changed"):

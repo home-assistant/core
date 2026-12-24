@@ -18,7 +18,11 @@ from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.config_editor import IdBasedConfigEditor, config_hash
+from homeassistant.helpers.config_editor import (
+    IdBasedConfigEditor,
+    KeyBasedConfigEditor,
+    config_hash,
+)
 
 
 @pytest.fixture
@@ -94,10 +98,39 @@ async def test_save_without_state(
         "homeassistant",
         entry.entity_id,
         {"name": "Sun"},
-        config_hash({"id": "moon", "name": "Moon"}),
+        config_hash("moon", {"id": "moon", "name": "Moon"}),
     )
     assert created.data == expected_create
     assert updated.data == expected_update
+
+
+async def test_reassigned_script_entity_id(
+    hass: HomeAssistant, tmp_path: Path, entity_registry: er.EntityRegistry
+) -> None:
+    """A version cannot authorize edits to an identical script under another key."""
+    hass.config.config_dir = str(tmp_path)
+    (tmp_path / "configuration.yaml").write_text("script: !include scripts.yaml\n")
+    editor = KeyBasedConfigEditor(hass, "scripts.yaml", str, AsyncMock(), AsyncMock())
+    config = {"sequence": []}
+    await editor.async_save("first", config)
+    await editor.async_save("second", config)
+    first = entity_registry.async_get_or_create("script", "script", "first")
+    second = entity_registry.async_get_or_create("script", "script", "second")
+    entity_id = first.entity_id
+    stored = await async_get_stored_config(editor, entity_id, "script")
+    assert stored is not None
+    version = stored.data["config_version"]
+
+    entity_registry.async_update_entity(entity_id, new_entity_id="script.renamed")
+    entity_registry.async_update_entity(second.entity_id, new_entity_id=entity_id)
+
+    with pytest.raises(HomeAssistantError, match="changed"):
+        await async_update_config(
+            editor, "script", entity_id, {"alias": "Updated"}, version
+        )
+    with pytest.raises(HomeAssistantError, match="changed"):
+        await async_delete_config(editor, "script", entity_id, version)
+    assert await editor.async_get("second") == config
 
 
 async def test_other_platform(
@@ -110,11 +143,11 @@ async def test_other_platform(
     assert await async_get_stored_config(editor, entity_id, "homeassistant") is None
     with pytest.raises(HomeAssistantError, match="not editable"):
         await async_update_config(
-            editor, "homeassistant", entity_id, {}, config_hash(config)
+            editor, "homeassistant", entity_id, {}, config_hash("moon", config)
         )
     with pytest.raises(HomeAssistantError, match="not editable"):
         await async_delete_config(
-            editor, "homeassistant", entity_id, config_hash(config)
+            editor, "homeassistant", entity_id, config_hash("moon", config)
         )
     assert await editor.async_get("moon") == config
 
@@ -157,7 +190,7 @@ async def test_update_by_id(
     ).entity_id
     original = {"id": "moon", "name": "Moon"}
     await editor.async_save("moon", original)
-    version = config_hash(original)
+    version = config_hash("moon", original)
     with pytest.raises(HomeAssistantError, match="Cannot change"):
         await async_update_config(
             editor, "homeassistant", entity_id, {"id": "sun"}, version
@@ -195,11 +228,11 @@ async def test_unused_file(
         await async_create_config(editor, "scene", "homeassistant", "sun", {})
     with pytest.raises(HomeAssistantError, match="!include items.yaml"):
         await async_update_config(
-            editor, "homeassistant", entity_id, {}, config_hash(original)
+            editor, "homeassistant", entity_id, {}, config_hash("moon", original)
         )
     with pytest.raises(HomeAssistantError, match="!include items.yaml"):
         await async_delete_config(
-            editor, "homeassistant", entity_id, config_hash(original)
+            editor, "homeassistant", entity_id, config_hash("moon", original)
         )
     assert await editor.async_get("moon") == original
     assert await editor.async_get("sun") is None
@@ -245,7 +278,11 @@ async def test_invalid_item_after_match(
     assert await async_get_stored_config(editor, entity_id, "homeassistant") is None
     with pytest.raises(HomeAssistantError, match="mapping"):
         await async_update_config(
-            editor, "homeassistant", entity_id, {"name": "Sun"}, config_hash(original)
+            editor,
+            "homeassistant",
+            entity_id,
+            {"name": "Sun"},
+            config_hash("moon", original),
         )
     assert path.read_text() == contents
 
@@ -287,7 +324,7 @@ async def test_failed_reload(
         "scene", "homeassistant", "moon"
     ).entity_id
     result = await async_update_config(
-        editor, "homeassistant", entity_id, {"name": "Sun"}, config_hash(stored)
+        editor, "homeassistant", entity_id, {"name": "Sun"}, config_hash("moon", stored)
     )
     assert "reload failed" in result.data["warning"]
     assert await editor.async_get("moon") == {"id": "moon", "name": "Sun"}
@@ -334,7 +371,7 @@ async def test_cancel_queued_edits(
                     editor,
                     "homeassistant",
                     entry.entity_id,
-                    config_hash({"id": "moon"}),
+                    config_hash("moon", {"id": "moon"}),
                 ),
                 eager_start=True,
             )
@@ -396,7 +433,7 @@ async def test_unavailable_after_reload(
         "homeassistant",
         "scene.moon",
         {"name": "Sun"},
-        config_hash({"id": "moon", "name": "Moon"}),
+        config_hash("moon", {"id": "moon", "name": "Moon"}),
     )
     assert updated.data["entity_id"] == "scene.moon"
     assert "unavailable" in updated.data["warning"]

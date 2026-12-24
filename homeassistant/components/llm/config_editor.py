@@ -84,7 +84,7 @@ async def async_get_stored_config(
             config := await editor.async_get(entry.unique_id, for_edit=True), dict
         ):
             return None
-        version = config_hash(config)
+        version = config_hash(entry.unique_id, config)
     except HomeAssistantError:
         # A loaded entity can outlive a broken or unsupported YAML file.
         return None

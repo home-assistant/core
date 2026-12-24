@@ -31,13 +31,13 @@ ACTION_DELETE = "delete"
 type Config = dict[str, Any]
 
 
-def config_hash(config: Config) -> str:
+def config_hash(key: str, config: Config) -> str:
     """Preserve nested order because variables can refer to earlier variables."""
     try:
-        encoded = json_bytes(dict(sorted(config.items())))
+        encoded = json_bytes({key: dict(sorted(config.items()))})
     except TypeError as err:
         raise HomeAssistantError("Cannot encode the configuration as JSON.") from err
-    if json_loads_object(encoded) != config:
+    if json_loads_object(encoded) != {key: config}:
         raise HomeAssistantError("Converting this configuration to JSON loses data.")
     return sha256(encoded).hexdigest()[:12]
 
@@ -105,7 +105,7 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
         if expected_hash is None:
             if stored is not None or (isinstance(current, dict) and key in current):
                 raise HomeAssistantError(f"'{key}' already exists.")
-        elif not isinstance(stored, dict) or config_hash(stored) != expected_hash:
+        elif not isinstance(stored, dict) or config_hash(key, stored) != expected_hash:
             raise HomeAssistantError(
                 "The configuration changed or was deleted. Read it again before editing."
             )
