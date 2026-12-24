@@ -234,7 +234,7 @@ async def test_websocket_webrtc_offer(
     hass_admin_user: MockUser,
 ) -> None:
     """Test initiating a WebRTC stream with offer and answer."""
-    view_events = async_capture_events(hass, "camera_view_started")
+    view_events = async_capture_events(hass, "camera_view_requested")
     client = await hass_ws_client(hass)
     await client.send_json_auto_id(
         {
@@ -324,7 +324,7 @@ async def test_websocket_webrtc_offer_webrtc_provider(
     expected_views: int,
 ) -> None:
     """Test initiating a WebRTC stream with a webrtc provider."""
-    view_events = async_capture_events(hass, "camera_view_started")
+    view_events = async_capture_events(hass, "camera_view_requested")
     await _test_websocket_webrtc_offer_webrtc_provider(
         hass,
         hass_ws_client,

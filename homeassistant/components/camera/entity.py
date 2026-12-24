@@ -48,7 +48,7 @@ from .webrtc import (
 
 _RND: Final = SystemRandom()
 
-EVENT_CAMERA_VIEW_STARTED: Final = "camera_view_started"
+EVENT_CAMERA_VIEW_REQUESTED: Final = "camera_view_requested"
 # The frontend requests an open MJPEG stream again every 5 minutes
 VIEW_TIMEOUT: Final = 360
 
@@ -414,11 +414,11 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
     @final
     @callback
     def async_track_view(self, context: Context) -> None:
-        """Fire an event if the user of the context was not viewing the camera yet."""
+        """Fire an event unless the user of the context requested a view recently."""
         now = time.monotonic()
         if now >= self._viewing_until.get(context.user_id, 0):
             self.hass.bus.async_fire(
-                EVENT_CAMERA_VIEW_STARTED,
+                EVENT_CAMERA_VIEW_REQUESTED,
                 {ATTR_ENTITY_ID: self.entity_id},
                 context=context,
             )
