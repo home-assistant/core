@@ -697,6 +697,17 @@ def _unique_points(
             for address, points in fitting.items():
                 if role in points and address not in measurements:
                     points.remove(role)
+    # an address of the point's subtype beats one of only its main number (a
+    # lock object of 1.x); those without a subtype only compete with each other
+    exact = {
+        role
+        for address, points in fitting.items()
+        if (dpt := view.dpt_of(address)) is not None and dpt["sub"] is not None
+        for role in points
+    }
+    for address, points in fitting.items():
+        if (dpt := view.dpt_of(address)) is not None and dpt["sub"] is None:
+            points[:] = [role for role in points if role not in exact]
     # a point that several addresses fit would be a guess as well, also when
     # another of them fits further points or is only sent by a sensor
     fitted_by = Counter(role for points in fitting.values() for role in points)

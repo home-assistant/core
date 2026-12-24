@@ -240,9 +240,37 @@ def test_ambiguous_dpts_are_not_inferred() -> None:
         "Light", "FT-1", "P-2", ("1/0/2", "InfoOnOff"), ("1/0/1", ""), ("4/0/1", "")
     )
     assert _function_roles(TEST_PROJECT, function).addresses == {"InfoOnOff": "1/0/2"}
-    # a bare DPT 1 also fits up/down (besides step and the alarms)
+    # a bare DPT 1 also fits up/down, but the address of its subtype wins
     function = _function("Blind", "FT-7", "P-3", ("2/0/1", ""), ("2/0/4", ""))
-    assert _function_roles(TEST_PROJECT, function).addresses == {}
+    assert _function_roles(TEST_PROJECT, function).addresses == {"MoveUpDown": "2/0/1"}
+
+
+# the actuator receives the command and the lock object
+_LOCKED = {
+    "O-1": _com_object("1/0/1", write=True, device="1.1.1"),
+    "O-2": _com_object("2/0/4", write=True, device="1.1.1"),
+}
+
+
+@pytest.mark.parametrize(
+    ("name", "function_type", "address", "role", "objects"),
+    [
+        ("Blind", "FT-7", "2/0/1", "MoveUpDown", {}),
+        ("Light", "FT-1", "1/0/1", "SwitchOnOff", _LOCKED),
+    ],
+)
+def test_lock_object_without_a_subtype(
+    name: str,
+    function_type: str,
+    address: str,
+    role: str,
+    objects: dict[str, Any],
+) -> None:
+    """Test a lock object of a bare DPT 1 leaves the address of the subtype."""
+    project = {**TEST_PROJECT, "communication_objects": objects}
+    function = _function(name, function_type, "P-3", (address, _GUID), ("2/0/4", _GUID))
+    assert _function_roles(project, function).addresses == {role: address}
+    assert _build_platform_suggestion(project, function) is not None
 
 
 def test_status_address_of_a_push_button_feedback() -> None:
