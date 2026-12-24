@@ -516,6 +516,64 @@ async def test_motion_aware_sensor_zone_not_reporting(
 
 
 @pytest.mark.parametrize(
+    "resource_types",
+    [
+        # the order in which a Hue Bridge Pro announces a new MotionAware zone
+        pytest.param(
+            [
+                "convenience_area_motion",
+                "security_area_motion",
+                "motion_area_configuration",
+            ],
+            id="services_first",
+        ),
+        # the order in which a full state is processed after a lost connection
+        pytest.param(
+            [
+                "motion_area_configuration",
+                "convenience_area_motion",
+                "security_area_motion",
+            ],
+            id="zone_first",
+        ),
+    ],
+)
+async def test_motion_aware_sensor_added(
+    hass: HomeAssistant,
+    mock_bridge_v2: Mock,
+    v2_resources_test_data: JsonArrayType,
+    resource_types: list[str],
+) -> None:
+    """Test the MotionAware sensor is added for a zone created in the Hue app."""
+    zone_resources = {
+        resource["type"]: resource
+        for resource in v2_resources_test_data
+        if resource["type"] in resource_types
+    }
+    await mock_bridge_v2.api.load_test_data(
+        [
+            resource
+            for resource in v2_resources_test_data
+            if resource["type"] not in resource_types
+        ]
+    )
+    await setup_platform(hass, mock_bridge_v2, Platform.BINARY_SENSOR)
+    assert hass.states.get(MOTION_AWARE_ENTITY_ID) is None
+
+    for resource_type in resource_types:
+        mock_bridge_v2.api.emit_event("add", zone_resources[resource_type])
+    await hass.async_block_till_done()
+    assert hass.states.get(MOTION_AWARE_ENTITY_ID).state == "off"
+
+    mock_bridge_v2.api.emit_event(
+        "update",
+        area_motion_service("convenience_area_motion", motion=MOTION_DETECTED),
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(MOTION_AWARE_ENTITY_ID).state == "on"
+
+
+@pytest.mark.parametrize(
     ("group", "device_identifier"),
     [
         pytest.param(
