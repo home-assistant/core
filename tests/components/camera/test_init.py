@@ -852,7 +852,10 @@ async def test_camera_proxy_authenticated_unknown_entity(
 
 
 @pytest.mark.usefixtures("mock_camera")
-@pytest.mark.parametrize("view", ["camera_proxy", "camera_proxy_stream"])
+@pytest.mark.parametrize(
+    ("endpoint", "view"),
+    [("camera_proxy", "image"), ("camera_proxy_stream", "stream")],
+)
 async def test_view_requested(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
@@ -860,18 +863,19 @@ async def test_view_requested(
     hass_read_only_access_token: str,
     hass_read_only_user: MockUser,
     freezer: FrozenDateTimeFactory,
+    endpoint: str,
     view: str,
 ) -> None:
     """Test a user who keeps requesting a camera fires one event."""
     view_events = async_capture_events(hass, "camera_view_requested")
-    url = f"/api/{view}/camera.demo_camera"
+    url = f"/api/{endpoint}/camera.demo_camera"
     client = await hass_client()
 
     for _ in range(3):
         assert (await client.get(url)).status == HTTPStatus.OK
         freezer.tick(VIEW_TIMEOUT - 1)
     assert len(view_events) == 1
-    assert view_events[0].data == {ATTR_ENTITY_ID: "camera.demo_camera"}
+    assert view_events[0].data == {ATTR_ENTITY_ID: "camera.demo_camera", "view": view}
     assert view_events[0].context.user_id == hass_admin_user.id
 
     await (await hass_client(hass_read_only_access_token)).get(url)
@@ -881,6 +885,20 @@ async def test_view_requested(
         hass_read_only_user.id,
         hass_admin_user.id,
     ]
+
+
+@pytest.mark.usefixtures("mock_camera")
+async def test_view_requested_image_and_stream(
+    hass: HomeAssistant, hass_client: ClientSessionGenerator
+) -> None:
+    """Test a still image does not hide a stream that is requested after it."""
+    view_events = async_capture_events(hass, "camera_view_requested")
+    client = await hass_client()
+
+    for endpoint in ("camera_proxy", "camera_proxy_stream", "camera_proxy"):
+        resp = await client.get(f"/api/{endpoint}/camera.demo_camera")
+        assert resp.status == HTTPStatus.OK
+    assert [event.data["view"] for event in view_events] == ["image", "stream"]
 
 
 @pytest.mark.usefixtures("mock_camera")

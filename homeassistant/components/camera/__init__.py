@@ -402,7 +402,7 @@ class CameraImageView(CameraView):
         context = self.context(request)
         # The frontend loads the entity picture, which has no user, by itself
         if context.user_id:
-            camera.async_track_view(context)
+            camera.async_track_view(context, stream=False)
 
         return web.Response(body=image.content, content_type=image.content_type)
 

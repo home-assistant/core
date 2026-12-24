@@ -175,7 +175,7 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         self.async_update_token()
         self._create_stream_lock: asyncio.Lock | None = None
         self._webrtc_provider: CameraWebRTCProvider | None = None
-        self._viewing_until: dict[str | None, float] = {}
+        self._viewing_until: dict[tuple[str | None, bool], float] = {}
         self._supports_native_async_webrtc = (
             type(self).async_handle_async_webrtc_offer
             != Camera.async_handle_async_webrtc_offer
@@ -413,16 +413,20 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
 
     @final
     @callback
-    def async_track_view(self, context: Context) -> None:
+    def async_track_view(self, context: Context, *, stream: bool = True) -> None:
         """Fire an event unless the user of the context requested a view recently."""
         now = time.monotonic()
-        if now >= self._viewing_until.get(context.user_id, 0):
+        key = (context.user_id, stream)
+        if now >= self._viewing_until.get(key, 0):
             self.hass.bus.async_fire(
                 EVENT_CAMERA_VIEW_REQUESTED,
-                {ATTR_ENTITY_ID: self.entity_id},
+                {
+                    ATTR_ENTITY_ID: self.entity_id,
+                    "view": "stream" if stream else "image",
+                },
                 context=context,
             )
-        self._viewing_until[context.user_id] = now + VIEW_TIMEOUT
+        self._viewing_until[key] = now + VIEW_TIMEOUT
 
     @callback
     @override
