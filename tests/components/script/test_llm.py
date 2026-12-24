@@ -1,9 +1,11 @@
 """Tests for the script LLM tools platform."""
 
+from pathlib import Path
 from unittest.mock import patch
 
 import probatio
 import pytest
+from pytest_homeassistant.common import MockUser
 
 from homeassistant.components import llm as llm_component
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
@@ -18,6 +20,7 @@ from homeassistant.helpers import (
     llm,
 )
 from homeassistant.setup import async_setup_component
+from homeassistant.util import yaml as yaml_util
 from homeassistant.util.json import JsonObjectType
 
 ENTITY_ID = "script.test_script"
@@ -170,6 +173,9 @@ async def test_home_assistant_api_tools(hass: HomeAssistant) -> None:
     assert [tool.name for tool in tools.tools] == [
         "script__list_scripts",
         "script__get_config",
+        "script__create_script",
+        "script__update_script",
+        "script__delete_script",
     ]
 
 
@@ -290,3 +296,75 @@ async def test_get_config_of_blueprint_script(hass: HomeAssistant) -> None:
 
     assert hass.states.get("script.from_blueprint").state == "off"
     assert result.data["config"] == {"use_blueprint": use_blueprint}
+
+
+async def test_edit_script(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    entity_registry: er.EntityRegistry,
+    tmp_path: Path,
+) -> None:
+    """Edit through the API and reject an update based on a stale read."""
+    hass.config.config_dir = str(tmp_path)
+    (tmp_path / "configuration.yaml").write_text("script: !include scripts.yaml\n")
+    path = tmp_path / "scripts.yaml"
+    llm_context = _llm_context()
+    llm_context.context = Context(user_id=hass_admin_user.id)
+    api = await llm.async_get_api(hass, llm.LLM_API_HOME_ASSISTANT, llm_context)
+    with pytest.raises(HomeAssistantError):
+        await api.async_call_tool(
+            llm.ToolInput("script__create_script", {"config": {"alias": "Invalid"}})
+        )
+    with pytest.raises(HomeAssistantError, match="alias or provide script_id"):
+        await api.async_call_tool(
+            llm.ToolInput("script__create_script", {"config": {"sequence": []}})
+        )
+    with pytest.raises(HomeAssistantError, match="already in use"):
+        await api.async_call_tool(
+            llm.ToolInput(
+                "script__create_script",
+                {"config": {"sequence": []}, "script_id": "turn_on"},
+            )
+        )
+    assert not path.exists()
+
+    config = {"alias": "Moon", "sequence": []}
+    created = await api.async_call_tool(
+        llm.ToolInput("script__create_script", {"config": config})
+    )
+    assert created.data["entity_id"] == "script.moon"
+    assert hass.states.get("script.moon") is not None
+
+    with pytest.raises(HomeAssistantError, match="already in use"):
+        await api.async_call_tool(
+            llm.ToolInput("script__create_script", {"config": config})
+        )
+
+    target = {"entity_id": "script.moon"}
+    read = await api.async_call_tool(llm.ToolInput("script__get_config", target))
+    assert read.data["config"] == config
+    assert isinstance(read.data["config_hash"], str)
+    assert len(read.data["config_hash"]) == 12
+
+    updated = {**config, "description": "Changed"}
+    with pytest.raises(probatio.Invalid, match="config_hash"):
+        await api.async_call_tool(
+            llm.ToolInput("script__update_script", {**target, "config": updated})
+        )
+
+    await api.async_call_tool(
+        llm.ToolInput("script__update_script", {**read.data, "config": updated})
+    )
+    await hass.async_block_till_done()
+    with pytest.raises(HomeAssistantError, match="changed"):
+        await api.async_call_tool(llm.ToolInput("script__update_script", read.data))
+    assert yaml_util.parse_yaml(path.read_text()) == {"moon": updated}
+    current = await api.async_call_tool(llm.ToolInput("script__get_config", target))
+    assert current.data["config"] == updated
+    assert current.data["config_hash"] != read.data["config_hash"]
+
+    deleted = await api.async_call_tool(llm.ToolInput("script__delete_script", target))
+    assert deleted.data["deleted_config"] == updated
+    await hass.async_block_till_done()
+    assert entity_registry.async_get("script.moon") is None
+    assert yaml_util.parse_yaml(path.read_text()) == {}
