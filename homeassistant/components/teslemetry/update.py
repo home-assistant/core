@@ -253,8 +253,12 @@ class TeslemetryStreamingUpdateEntity(
         self._attr_latest_version = (
             self._attr_installed_version if self._pending_cleared else value
         )
-        # The schedule and percentages can outlive the pending version, so
-        # clearing it can be the only signal that the update ended.
+        if self._pending_cleared:
+            # The vehicle may never reset these, and the next update must not
+            # inherit them.
+            self._scheduled = False
+            self._download_percentage = 0
+            self._install_percentage = 0
         self._async_update_progress()
         self.async_write_ha_state()
 

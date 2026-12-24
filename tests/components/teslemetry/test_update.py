@@ -452,6 +452,44 @@ async def test_update_streaming_pending_version_cleared(
     assert state.attributes["in_progress"] is False
 
 
+async def test_update_streaming_new_version_after_clear_not_in_progress(
+    hass: HomeAssistant,
+    mock_vehicle_data: AsyncMock,
+    mock_add_listener: AsyncMock,
+) -> None:
+    """Test a new version does not inherit the previous update's progress."""
+
+    mock_vehicle_data.return_value = VEHICLE_DATA_ALT
+    await setup_platform(hass, [Platform.UPDATE])
+
+    for data in (
+        {
+            Signal.SOFTWARE_UPDATE_SCHEDULED_START_TIME: 1735689600,
+            Signal.SOFTWARE_UPDATE_DOWNLOAD_PERCENT_COMPLETE: 60,
+            Signal.SOFTWARE_UPDATE_INSTALLATION_PERCENT_COMPLETE: 50,
+            Signal.SOFTWARE_UPDATE_VERSION: "2026.32.1",
+            Signal.VERSION: "2026.26.1",
+        },
+        {Signal.SOFTWARE_UPDATE_VERSION: " "},
+        {Signal.VERSION: "2026.32.1"},
+        {Signal.SOFTWARE_UPDATE_VERSION: "2026.38.1"},
+    ):
+        mock_add_listener.send(
+            {
+                "vin": VEHICLE_DATA_ALT["response"]["vin"],
+                "data": data,
+                "createdAt": "2026-08-25T10:45:17.537Z",
+            }
+        )
+        await hass.async_block_till_done()
+
+    state = hass.states.get("update.test_update")
+    assert state.state == STATE_ON
+    assert state.attributes["latest_version"] == "2026.38.1"
+    assert state.attributes["in_progress"] is False
+    assert state.attributes["update_percentage"] is None
+
+
 async def test_update_streaming_cleared_before_installed_version_known(
     hass: HomeAssistant,
     mock_vehicle_data: AsyncMock,
