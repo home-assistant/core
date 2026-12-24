@@ -4,8 +4,9 @@ from collections.abc import Callable, Coroutine
 from functools import wraps
 from typing import Any, Concatenate
 
+from chip.clusters.Types import NullValue
 from matter_server.client.exceptions import ServerVersionTooOld
-from matter_server.client.models.node import MatterNode
+from matter_server.client.models.node import MatterEndpoint, MatterNode
 from matter_server.common.errors import MatterError
 from matter_server.common.helpers.util import dataclass_to_dict
 from matter_server.common.models import EventType, NetworkTopology
@@ -14,14 +15,21 @@ import probatio
 from homeassistant.components import websocket_api
 from homeassistant.components.websocket_api import ERR_NOT_SUPPORTED, ActiveConnection
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 
 from .adapter import MatterAdapter
+from .const import DOMAIN
 from .helpers import (
     MissingNode,
+    get_device_endpoints,
     get_matter,
     get_node_device_identifier,
     node_from_ha_device_id,
+)
+from .thread_border_router import (
+    get_active_dataset_timestamp,
+    get_border_router_endpoints,
 )
 
 ID = "id"
@@ -49,6 +57,8 @@ def async_register_api(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, websocket_interview_node)
     websocket_api.async_register_command(hass, websocket_network_topology)
     websocket_api.async_register_command(hass, websocket_subscribe_network_topology)
+    websocket_api.async_register_command(hass, websocket_network_capabilities)
+    websocket_api.async_register_command(hass, websocket_import_thread_dataset)
 
 
 def async_get_node(
@@ -464,3 +474,76 @@ async def websocket_subscribe_network_topology(
             )
         )
     initial_sent = True
+
+
+def _border_routers(
+    node: MatterNode, endpoints: list[MatterEndpoint]
+) -> list[MatterEndpoint]:
+    """Return the Thread border router endpoints among those of a device."""
+    return [
+        endpoint
+        for endpoint in get_border_router_endpoints(node)
+        if endpoint in endpoints
+    ]
+
+
+def _border_router(hass: HomeAssistant, ha_device_id: str) -> MatterEndpoint:
+    """Return the Thread border router endpoint a device stands for."""
+    routers = _border_routers(*get_device_endpoints(hass, ha_device_id))
+    if len(routers) != 1:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="not_a_border_router"
+        )
+    return routers[0]
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required(TYPE): "matter/network_capabilities",
+        probatio.Required(DEVICE_ID): str,
+    }
+)
+@websocket_api.async_response
+@async_handle_failed_command
+@async_get_matter_adapter
+async def websocket_network_capabilities(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict[str, Any],
+    matter: MatterAdapter,
+) -> None:
+    """Return which of the network commands apply to a device, for the frontend.
+
+    A border router is imported from while it reports a network.
+    """
+    routers = _border_routers(*get_device_endpoints(hass, msg[DEVICE_ID]))
+    has_network = len(routers) == 1 and get_active_dataset_timestamp(
+        routers[0]
+    ) not in (None, NullValue)
+    connection.send_result(msg[ID], {"import_thread_dataset": has_network})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required(TYPE): "matter/import_thread_dataset",
+        probatio.Required(DEVICE_ID): str,
+    }
+)
+@websocket_api.async_response
+@async_handle_failed_command
+@async_get_matter_adapter
+async def websocket_import_thread_dataset(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict[str, Any],
+    matter: MatterAdapter,
+) -> None:
+    """Import the Thread dataset of a border router into the Thread dataset store.
+
+    For administrators only: the dataset holds the network key.
+    """
+    endpoint = _border_router(hass, msg[DEVICE_ID])
+    await matter.config_entry.runtime_data.thread_datasets.async_import(endpoint)
+    connection.send_result(msg[ID])
