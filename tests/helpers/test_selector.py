@@ -657,6 +657,11 @@ def test_number_selector_schema_error(schema) -> None:
                     "value_min": {"number": 10},
                     "value_max": {"entity": "sensor.max_temp"},
                 },
+                {
+                    "type": "between",
+                    "value_min": {"number": -math.inf},
+                    "value_max": {"number": math.inf},
+                },
             ),
             (
                 None,
@@ -669,6 +674,14 @@ def test_number_selector_schema_error(schema) -> None:
                 {"type": "above", "value": {}},  # Entry missing number and entity
                 {"type": "above", "value": {"number": math.nan}},
                 {"type": "above", "value": {"number": "nan"}},
+                {
+                    "type": "above",
+                    "value": {
+                        "active_choice": "number",
+                        "number": math.nan,
+                        "entity": "sensor.foo",
+                    },
+                },
                 {
                     "type": "between",
                     "value_min": {"number": math.nan},
@@ -824,6 +837,18 @@ def test_numeric_threshold_selector_invalid_config() -> None:
                     "entity": "sensor.temperature",
                     "number": 10,
                     "unit_of_measurement": "°C",
+                },
+            },
+            {"type": "below", "value": {"entity": "sensor.temperature"}},
+        ),
+        # active_choice "entity": the dropped number may be NaN
+        (
+            {
+                "type": "below",
+                "value": {
+                    "active_choice": "entity",
+                    "entity": "sensor.temperature",
+                    "number": math.nan,
                 },
             },
             {"type": "below", "value": {"entity": "sensor.temperature"}},

@@ -1608,13 +1608,6 @@ class NumericThresholdActiveChoice(StrEnum):
     ENTITY = "entity"
 
 
-def _validate_numeric_threshold_not_nan(value: float) -> float:
-    """Validate that the value is not NaN, which passes all range checks."""
-    if math.isnan(value):
-        raise probatio.Invalid(f"Value {value} is not a number")
-    return value
-
-
 def _extract_numeric_threshold_entry(data: dict[str, Any]) -> dict[str, Any]:
     """Extract only the relevant fields from a threshold value entry.
 
@@ -1651,15 +1644,20 @@ def _validate_numeric_threshold_active_choice(
     return data
 
 
+def _validate_numeric_threshold_not_nan(data: dict[str, Any]) -> dict[str, Any]:
+    """Validate that the number is not NaN, which passes all range checks."""
+    if "number" in data and math.isnan(data["number"]):
+        raise probatio.Invalid("Threshold number must not be NaN")
+    return data
+
+
 _NUMERIC_THRESHOLD_VALUE_ENTRY_SCHEMA = probatio.All(
     probatio.Schema(
         {
             probatio.Optional("active_choice"): probatio.All(
                 probatio.Coerce(NumericThresholdActiveChoice), lambda val: val.value
             ),
-            probatio.Optional("number"): probatio.All(
-                probatio.Coerce(float), _validate_numeric_threshold_not_nan
-            ),
+            probatio.Optional("number"): probatio.Coerce(float),
             probatio.Optional("entity"): cv.entity_id,
             probatio.Optional("unit_of_measurement"): probatio.Any(str, None),
         }
@@ -1675,6 +1673,7 @@ _NUMERIC_THRESHOLD_VALUE_ENTRY_SCHEMA = probatio.All(
     ),
     _validate_numeric_threshold_active_choice,
     _extract_numeric_threshold_entry,
+    _validate_numeric_threshold_not_nan,
 )
 
 
