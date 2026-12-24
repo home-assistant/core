@@ -195,6 +195,8 @@ class Recorder(threading.Thread):
         self.async_db_ready: asyncio.Future[bool] = hass.loop.create_future()
         # Database is ready to use and all migration steps completed (used by tests)
         self.async_recorder_ready = asyncio.Event()
+        # None while startup statistics recovery is pending, including retries.
+        self.statistics_recovery_successful: bool | None = None
         self._queue_watch = threading.Event()
         self.engine: Engine | None = None
         self.max_backlog: int = MAX_QUEUE_BACKLOG_MIN_VALUE
@@ -681,9 +683,13 @@ class Recorder(threading.Thread):
         metadata: StatisticMetaData,
         stats: Iterable[StatisticData],
         table: type[Statistics | StatisticsShortTerm],
+        *,
+        skip_existing: bool = False,
     ) -> None:
         """Schedule import of statistics."""
-        self.queue_task(ImportStatisticsTask(metadata, stats, table))
+        self.queue_task(
+            ImportStatisticsTask(metadata, stats, table, skip_existing=skip_existing)
+        )
 
     @callback
     def _async_setup_periodic_tasks(self) -> None:
@@ -956,9 +962,14 @@ class Recorder(threading.Thread):
             # that is pending before running the task
             if TYPE_CHECKING:
                 assert isinstance(task, RecorderTask)
-            if task.commit_before:
-                self._commit_event_session_or_retry()
-            task.run(self)
+            try:
+                if task.commit_before:
+                    self._commit_event_session_or_retry()
+                task.run(self)
+            except Exception:
+                if isinstance(task, CompileMissingStatisticsTask):
+                    self.statistics_recovery_successful = False
+                raise
         except exc.DatabaseError as err:
             if self._handle_database_error(err, setup_run=True):
                 return
