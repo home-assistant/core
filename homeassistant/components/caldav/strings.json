@@ -53,6 +53,9 @@
     "event_not_found": {
       "message": "The event was not found on the CalDAV server"
     },
+    "not_allowed": {
+      "message": "The CalDAV server doesn't allow changing this calendar"
+    },
     "occurrence_not_supported": {
       "message": "A recurring event can only be changed or deleted as a whole, from its first occurrence"
     },

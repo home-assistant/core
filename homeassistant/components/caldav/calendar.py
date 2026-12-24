@@ -9,6 +9,7 @@ from typing import Any, cast, override
 from caldav.calendarobjectresource import Event
 from caldav.davclient import DAVClient
 from caldav.lib.error import (
+    AuthorizationError,
     DAVError,
     ETagMismatchError,
     NotFoundError,
@@ -364,11 +365,9 @@ class WebDavCalendarEntity(CoordinatorEntity[CalDavUpdateCoordinator], CalendarE
                     raise ServiceValidationError(
                         translation_domain=DOMAIN, translation_key="end_before_start"
                     )
-            # Start and end are saved together, so they stay in order
             for key, value in ((EVENT_START, start), (EVENT_END, end)):
                 series.pop(key)
                 series.add(key, value)
-            # DTEND replaces a DURATION
             series.pop("DURATION")
         # Otherwise save() merges just the first component into the stored
         # event when that one is an override
@@ -415,6 +414,10 @@ class WebDavCalendarEntity(CoordinatorEntity[CalDavUpdateCoordinator], CalendarE
         except (ETagMismatchError, ScheduleTagMismatchError) as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="event_changed"
+            ) from err
+        except AuthorizationError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="not_allowed"
             ) from err
         except (caldav_requests.exceptions.RequestException, DAVError) as err:
             raise HomeAssistantError(

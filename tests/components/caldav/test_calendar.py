@@ -11,7 +11,7 @@ import zoneinfo
 from caldav.calendarobjectresource import Event
 from caldav.elements import cdav, dav, ical
 from caldav.elements.base import BaseElement
-from caldav.lib.error import DAVError, NotFoundError
+from caldav.lib.error import AuthorizationError, DAVError, NotFoundError
 from caldav.lib.http_sync import requests as caldav_requests
 from caldav.lib.url import URL
 from freezegun.api import FrozenDateTimeFactory
@@ -2508,6 +2508,30 @@ async def test_event_write_error(
     assert response["error"] == {
         "code": "failed",
         "message": "Error talking to the CalDAV server",
+    }
+
+
+@pytest.mark.parametrize("ics", [SINGLE_ICS])
+@pytest.mark.parametrize(
+    "msg", [UPDATE_SINGLE, DELETE_SINGLE], ids=["update", "delete"]
+)
+@pytest.mark.usefixtures("setup_config_entry")
+async def test_event_write_not_allowed(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    stored_event: Event,
+    msg: dict[str, Any],
+) -> None:
+    """Test the server refusing a change to a read-only calendar."""
+    stored_event.client.put.side_effect = AuthorizationError()
+    stored_event.client.delete.side_effect = AuthorizationError()
+
+    response = await _ws_call(hass, hass_ws_client, **msg)
+
+    assert not response["success"]
+    assert response["error"] == {
+        "code": "failed",
+        "message": "The CalDAV server doesn't allow changing this calendar",
     }
 
 
