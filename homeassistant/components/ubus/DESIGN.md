@@ -156,7 +156,9 @@ applied — the next round polls under the new settings.
 - A router that has not answered a poll successfully for more than 10 minutes
   raises a repair issue bound to that router's subentry; a successful poll
   deletes it. A router that never answered is measured from when the entry
-  came to know it.
+  came to know it — and a rehost starts that clock anew, because the entry
+  comes to know the new address at the reconcile that adopts it, not at the
+  old address's discovery.
 - With polling disabled for the entry, presence moves only when a poll
   completes, and the keep-home (`consider_home`) window is inert — there is
   no interval tick to anchor it (§8) — as the user must have consciously
@@ -266,8 +268,13 @@ entities, so ubus declares `zone` as a manifest dependency, exactly as
 before any ubus entry loads, and validating a binding against a zone that
 is not loaded yet would otherwise report a valid non-home zone as missing.
 The reconfigure flow
-rejects a zone another loaded entry holds, and the repair flows that heal a
-failed entry end in that same reload. The entry's own setup removes its
+rejects a zone any other entry holds — loaded or not, enabled or disabled:
+Core sets a domain's entries up concurrently at startup and an entry becomes
+LOADED only at the very end of its own setup, so a loaded-only check would
+let two entries bind the same zone and both pass validation when they set up
+side by side, violating R2's absolute uniqueness. The load-time check above
+stays as the sequential backstop, and the repair flows that heal a failed
+entry end in that same reload. The entry's own setup removes its
 repair issues once it loads cleanly, and Core removes them when the entry is
 deleted, so a repair never outlives the defect.
 
@@ -335,8 +342,8 @@ it would only invite a setting ubus ignores — and the repair is suppressed,
 so a deleted `associated_zone` cannot raise an issue for a tracker that no
 longer reads it. Two
 frictions come with the override: `state_attributes` is `@final` on Core's
-base — `ScannerEntity` itself re-declares it `@final` with a
-`type: ignore[misc]` — so ubus re-declares it the same way to emit dynamic
+base — `ScannerEntity` itself redeclares it `@final` with a
+`type: ignore[misc]` — so ubus redeclares it the same way to emit dynamic
 attributes; and Core's scanners report the *enclosing* zones alongside the
 associated one, while ubus's deliberate single-item list omits them, so an
 automation that checks membership in a zone enclosing the bound zone will not
@@ -485,7 +492,13 @@ discards the result, while the *replacement* coordinator's submit of that
 address was skipped past the in-flight poll. That submission is not answered
 by the running poll's result, so the settle chase below re-submits it even
 with polling enabled, rather than delaying live reconfiguration until the
-next interval round. Every skipped submit is logged with the reason: a
+next interval round. The settle answers the recorded submitter only with an
+outcome that belongs to *its* settings: when the skipped submit was made
+under a different signature than the running poll, the settle hands it a
+stale marker instead of the running poll's result or exception — a
+superseded poll's failure must never be applied to the new settings, which
+have not been polled — so the stale marker is discarded and chased like any
+stale result. Every skipped submit is logged with the reason: a
 cap-reached skip joins the FIFO; an address-already-in-flight skip needs no
 FIFO entry, but it is *recorded* — address, submitter, time — and the settle
 of that address notifies the recorded submitter *before* the record is
@@ -603,7 +616,14 @@ updates still flow only through the engine's scoped signal, never through it.
 `_UbusHost` is the client and lease state of one router address: the
 `aioubus` client (per-request timeout of 30 seconds) and the lease-reading
 state, plus `poll()` — read the client tables and the lease store. The
-client owns the ubus session: it logs in lazily, and when the session
+interface list is read once and cached for the host's lifetime, but the
+cache is self-healing: an interface that disappears mid-life (a radio
+removed or disabled) answers NOT_FOUND on its read, and the poll drops that
+interface and reads the survivors rather than failing the whole router — one
+vanished interface must not cost the router's entire presence or raise a
+misleading unreachable repair; an emptied cache is re-listed on the next
+poll, so an added radio is picked up too. The client owns the ubus session:
+it logs in lazily, and when the session
 lapses or the router rejects it (a reboot, typically) it logs in once more
 and retries the call — `poll()` never handles authentication itself.
 Every *authorized* WiFi client in the client table is stamped at the moment
@@ -688,7 +708,13 @@ nothing to judge. So when an entry loads, the engine seeds its awareness from
 that entry's registry trackers: each registered MAC enters the merge with an
 empty `Seen(D)`, its entity stands up and subscribes, and the fallback can
 attest its absence — or `home` it on the first sighting — instead of leaving
-it unknown until it is re-sighted.
+it unknown until it is re-sighted. The stand-up that accompanies this seeding
+covers the entry's registered trackers and the devices it currently holds an
+active, still-listed sighting of. A device the entry owns whose registry
+entry is gone and whose sighting is no longer listed is not stood up: R10
+recreates a tracker the user deleted on the device's *next spotting*, and an
+unrelated reload — enabling another tracker, a reconfigure — must not
+resurrect it.
 
 The engine deliberately does not poll, does not own in-flight state (the
 queue), does not create or own entities, and does not write entry structure.
@@ -813,7 +839,14 @@ the trackers that entry owned, directing a surviving entry to stand each one
 up; the move runs in the entry-removal hook and awaits the survivor's
 registry seizure completing there, before the deletion's registry cleanup
 purges the removed entry's entities — else the purge wins and the survivor
-is left with a new entity ID. When no survivor remains, the last entry's
+is left with a new entity ID. The move also transfers each client device to
+the survivor — re-owning it, or folding it into a same-MAC device the
+survivor already owns, exactly as the roam hand-off does — before the
+survivor's platform add resolves it: device lookup is scoped to the creating
+entry, so without the transfer the survivor mints a fresh device and the
+purge takes the old one's id, name, labels, and area with it, breaking
+device automations and user customizations. When no survivor remains, the
+last entry's
 trackers are removed with it, the normal fate of any entity of a deleted
 entry.
 
@@ -1460,7 +1493,12 @@ of the config:
   Removing the entry purges its registry records, so the startup pass must
   transfer them first — re-parenting the duplicate's entities and devices to
   the survivor — or Person and automation links dangle until the client is
-  rediscovered. That transfer is registry-driven (re-parent by
+  rediscovered. The same obligation binds the repair flows that remove a
+  refused entry (consolidate, merge, remove): each purges the entry's
+  registry records with it, so each must transfer them to the surviving
+  entry first — a refused entry never loads again, so nothing else would
+  re-parent its offline clients' records before the purge. That transfer is
+  registry-driven (re-parent by
   `config_entry_id`), not sighting-driven: dedupe runs before any entry loads,
   so the engine's `Seen(D)` is still empty.  When they differ, the duplicate
   is kept in place instead and its config entry fails to migrate with
