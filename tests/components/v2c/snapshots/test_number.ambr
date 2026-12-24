@@ -15,7 +15,7 @@
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('v2c', 'da58ee91f38c2406c2a36d0a1a7f8569')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
     'entity_id': 'number.evse_1_1_1_1_installation_voltage',

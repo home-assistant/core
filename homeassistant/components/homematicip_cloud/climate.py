@@ -19,10 +19,11 @@ from homeassistant.components.climate import (
     PRESET_NONE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -241,7 +242,9 @@ class HomematicipHeatingGroup(HomematicipGenericEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        return await self._device.set_point_temperature_async(kwargs[ATTR_TEMPERATURE])
+        return await self._device.set_point_temperature_async(
+            kwargs[ClimateServiceArgument.TEMPERATURE]
+        )
 
     @handle_errors
     @override

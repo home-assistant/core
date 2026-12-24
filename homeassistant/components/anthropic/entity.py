@@ -15,7 +15,6 @@ from anthropic.types import (
     Base64ImageSourceParam,
     Base64PDFSourceParam,
     BashCodeExecutionToolResultBlock,
-    CitationsDelta,
     CodeExecutionTool20250825Param,
     CodeExecutionToolResultBlock,
     CodeExecutionToolResultBlockContent,
@@ -25,7 +24,6 @@ from anthropic.types import (
     ContentBlockParam,
     DocumentBlockParam,
     ImageBlockParam,
-    InputJSONDelta,
     JSONOutputFormatParam,
     Message,
     MessageDeltaUsage,
@@ -38,13 +36,11 @@ from anthropic.types import (
     RedactedThinkingBlockParam,
     ServerToolUseBlock,
     ServerToolUseBlockParam,
-    SignatureDelta,
     StopReason,
     TextBlock,
     TextBlockParam,
     TextCitation,
     TextCitationParam,
-    TextDelta,
     TextEditorCodeExecutionToolResultBlock,
     ThinkingBlock,
     ThinkingBlockParam,
@@ -52,7 +48,6 @@ from anthropic.types import (
     ThinkingConfigBetweenToolsParam,
     ThinkingConfigDisabledParam,
     ThinkingConfigEnabledParam,
-    ThinkingDelta,
     ToolParam,
     ToolSearchToolBm25_20251119Param,
     ToolSearchToolResultBlock,
@@ -110,6 +105,7 @@ from .const import (
     CONF_CHAT_MODEL,
     CONF_CODE_EXECUTION,
     CONF_EFFORT,
+    CONF_FAST_MODE,
     CONF_MAX_TOKENS,
     CONF_PROMPT_CACHING,
     CONF_THINKING_BUDGET,
@@ -780,22 +776,22 @@ class AnthropicDeltaStream:
 
     def on_content_block_delta_event(self, delta: RawContentBlockDelta) -> None:
         """Handle RawContentBlockDeltaEvent."""
-        if isinstance(delta, InputJSONDelta):
+        if delta.type == "input_json_delta":
             self.on_input_json_delta(delta.partial_json)
             return
-        if isinstance(delta, TextDelta):
+        if delta.type == "text_delta":
             self.on_text_delta(delta.text)
             return
-        if isinstance(delta, ThinkingDelta):
+        if delta.type == "thinking_delta":
             self.on_thinking_delta(delta.thinking)
             return
-        if isinstance(delta, SignatureDelta):
+        if delta.type == "signature_delta":
             self.on_signature_delta(delta.signature)
             return
-        if isinstance(delta, CitationsDelta):
+        if delta.type == "citations_delta":
             self.on_citations_delta(delta.citation)
             return
-        LOGGER.debug("Unhandled content delta type: %s", delta.type)  # type: ignore[unreachable]  # pragma: no cover - All types are handled but we want to verify that
+        LOGGER.debug("Unhandled content delta type: %s", delta.type)  # type: ignore[unreachable]
 
     def on_input_json_delta(self, partial_json: str) -> None:
         """Handle InputJSONDelta."""
@@ -1014,6 +1010,9 @@ class AnthropicBaseLLMEntity(CoordinatorEntity[AnthropicCoordinator]):
         if effort := options.get(CONF_EFFORT):
             model_args["output_config"] = OutputConfigParam(effort=effort)
 
+        if options.get(CONF_FAST_MODE):
+            model_args["speed"] = "fast"
+
         tools: list[
             ToolParam
             | CodeExecutionTool20250825Param
@@ -1064,6 +1063,7 @@ class AnthropicBaseLLMEntity(CoordinatorEntity[AnthropicCoordinator]):
                 web_search = WebSearchTool20260209Param(
                     name="web_search",
                     type="web_search_20260209",
+                    allowed_callers=["direct", "code_execution_20260120"],
                     max_uses=options[CONF_WEB_SEARCH_MAX_USES],
                 )
             if options[CONF_WEB_SEARCH_USER_LOCATION]:
@@ -1094,6 +1094,7 @@ class AnthropicBaseLLMEntity(CoordinatorEntity[AnthropicCoordinator]):
                     WebFetchTool20260209Param(
                         name="web_fetch",
                         type="web_fetch_20260209",
+                        allowed_callers=["direct", "code_execution_20260120"],
                         max_uses=options[CONF_WEB_FETCH_MAX_USES],
                     )
                 )
@@ -1205,6 +1206,15 @@ class AnthropicBaseLLMEntity(CoordinatorEntity[AnthropicCoordinator]):
                     translation_placeholders={"message": err.message},
                 ) from err
             except anthropic.AnthropicError as err:
+                if (
+                    isinstance(err, anthropic.RateLimitError)
+                    and model_args.get("speed") == "fast"
+                ):
+                    LOGGER.info(
+                        "Fast mode is not available at the moment, switching to the standard speed for this request"
+                    )
+                    del model_args["speed"]
+                    continue
                 # Non-connection error, mark connection as healthy
                 coordinator.mark_connection_healthy()
                 # pylint: disable-next=home-assistant-log-and-raise

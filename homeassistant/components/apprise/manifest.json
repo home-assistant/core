@@ -8,5 +8,5 @@
   "iot_class": "cloud_push",
   "loggers": ["apprise"],
   "quality_scale": "legacy",
-  "requirements": ["apprise==2.1.0"]
+  "requirements": ["apprise==2.4.0"]
 }

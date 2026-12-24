@@ -67,10 +67,10 @@ from .entity import (
     async_device_available_fn,
     async_device_device_info_fn,
     async_device_supported_fn,
+    async_firewall_policy_device_info_fn,
     async_firewall_policy_supported_fn,
     async_outlet_device_info_fn,
     async_port_device_info_fn,
-    async_unifi_network_device_info_fn,
     async_wlan_available_fn,
     async_wlan_device_info_fn,
     is_locally_administered_mac,
@@ -251,6 +251,32 @@ def async_device_battery_pool_value_fn(
 ) -> float | int | None:
     """Retrieve a battery pool field."""
     return cast(dict[str, float | int | None], device.battery_pool or {}).get(field)
+
+
+@callback
+def async_device_speedtest_discovery_fn(hub: UnifiHub, obj_id: str) -> bool:
+    """Determine if a device reports speedtest results."""
+    return hub.api.devices[obj_id].speedtest_status is not None
+
+
+@callback
+def async_device_speedtest_value_fn(
+    field: str, hub: UnifiHub, device: Device
+) -> float | None:
+    """Retrieve a field of the last completed speedtest."""
+    status = device.speedtest_status
+    # While a test runs, UniFi empties the status or reports rundate 0
+    if not status or not status.get("rundate"):
+        return None
+    return cast(dict[str, float | None], status).get(field)
+
+
+@callback
+def async_speedtest_value_changed_fn(
+    old: StateType | date | datetime | Decimal, new: datetime | float | str | None
+) -> bool:
+    """Keep the last completed result while a new speedtest runs."""
+    return new is not None and new != old
 
 
 @callback
@@ -448,7 +474,8 @@ def _device_temperature(
     for temperature in temperatures:
         if temperature_name in temperature["name"]:
             if (value := temperature.get("value")) is not None:
-                return value
+                numeric_value = float(value)
+                return numeric_value / 1000 if numeric_value > 1000 else value
     return None
 
 
@@ -630,9 +657,7 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSensorEntityDescription, ...] = (
         available_fn=async_device_available_fn,
         device_info_fn=async_port_device_info_fn,
         object_fn=lambda api, obj_id: api.ports[obj_id],
-        discovery_fn=lambda hub, obj_id: (
-            (hub.api.ports[obj_id].raw.get("speed") or 0) > 0
-        ),
+        discovery_fn=lambda hub, obj_id: "speed" in hub.api.ports[obj_id].raw,
         supported_fn=async_device_supported_fn,
         unique_id_fn=lambda hub, obj_id: f"port_link_speed-{obj_id}",
         value_fn=lambda hub, port: port.raw.get("speed"),
@@ -980,12 +1005,62 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSensorEntityDescription, ...] = (
         entity_registry_enabled_default=False,
         options=list(FirewallPolicyScheduleStatus),
         api_handler_fn=lambda api: api.firewall_policies,
-        device_info_fn=async_unifi_network_device_info_fn,
+        device_info_fn=async_firewall_policy_device_info_fn,
         object_fn=lambda api, obj_id: api.firewall_policies[obj_id],
         supported_fn=async_firewall_policy_supported_fn,
-        translation_placeholders_fn=lambda policy: {"policy_name": policy.name},
         unique_id_fn=lambda hub, obj_id: f"firewall_policy_schedule_status-{obj_id}",
         value_fn=async_firewall_policy_schedule_status_value_fn,
+    ),
+    UnifiSensorEntityDescription[Devices, Device](
+        key="Speedtest download",
+        translation_key="speedtest_download",
+        entity_registry_enabled_default=False,
+        device_class=SensorDeviceClass.DATA_RATE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
+        api_handler_fn=lambda api: api.devices,
+        available_fn=async_device_available_fn,
+        device_info_fn=async_device_device_info_fn,
+        object_fn=lambda api, obj_id: api.devices[obj_id],
+        discovery_fn=async_device_speedtest_discovery_fn,
+        supported_fn=async_device_supported_fn,
+        unique_id_fn=lambda hub, obj_id: f"speedtest_download-{obj_id}",
+        value_fn=partial(async_device_speedtest_value_fn, "xput_download"),
+        value_changed_fn=async_speedtest_value_changed_fn,
+    ),
+    UnifiSensorEntityDescription[Devices, Device](
+        key="Speedtest upload",
+        translation_key="speedtest_upload",
+        entity_registry_enabled_default=False,
+        device_class=SensorDeviceClass.DATA_RATE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
+        api_handler_fn=lambda api: api.devices,
+        available_fn=async_device_available_fn,
+        device_info_fn=async_device_device_info_fn,
+        object_fn=lambda api, obj_id: api.devices[obj_id],
+        discovery_fn=async_device_speedtest_discovery_fn,
+        supported_fn=async_device_supported_fn,
+        unique_id_fn=lambda hub, obj_id: f"speedtest_upload-{obj_id}",
+        value_fn=partial(async_device_speedtest_value_fn, "xput_upload"),
+        value_changed_fn=async_speedtest_value_changed_fn,
+    ),
+    UnifiSensorEntityDescription[Devices, Device](
+        key="Speedtest ping",
+        translation_key="speedtest_ping",
+        entity_registry_enabled_default=False,
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfTime.MILLISECONDS,
+        api_handler_fn=lambda api: api.devices,
+        available_fn=async_device_available_fn,
+        device_info_fn=async_device_device_info_fn,
+        object_fn=lambda api, obj_id: api.devices[obj_id],
+        discovery_fn=async_device_speedtest_discovery_fn,
+        supported_fn=async_device_supported_fn,
+        unique_id_fn=lambda hub, obj_id: f"speedtest_ping-{obj_id}",
+        value_fn=partial(async_device_speedtest_value_fn, "latency"),
+        value_changed_fn=async_speedtest_value_changed_fn,
     ),
 )
 

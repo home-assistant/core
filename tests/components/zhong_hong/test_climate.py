@@ -9,17 +9,12 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from zhong_hong_hvac.protocol import StatusFanMode, StatusOperation, StatusSwitch
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_FAN_MODE,
-    ATTR_FAN_MODES,
     DOMAIN as CLIMATE_DOMAIN,
     FAN_HIGH,
     FAN_LOW,
     FAN_MIDDLE,
-    SERVICE_SET_FAN_MODE,
-    SERVICE_SET_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
@@ -31,14 +26,7 @@ from homeassistant.components.zhong_hong.const import (
     FAN_MEDIUM_LOW,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_TEMPERATURE,
-    STATE_OFF,
-    STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
-    TargetKey,
-)
+from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE, STATE_UNKNOWN, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -87,9 +75,9 @@ async def test_push_updates_the_entity(
 
     state = hass.states.get(ENTITY_ID)
     assert state.state == HVACMode.COOL
-    assert state.attributes[ATTR_TEMPERATURE] == 26
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 25
-    assert state.attributes[ATTR_FAN_MODE] == FAN_LOW
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 26
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 25
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == FAN_LOW
 
 
 async def test_push_of_a_switched_off_device(
@@ -229,10 +217,18 @@ async def test_turn_on_success(
 @pytest.mark.parametrize(
     ("service", "service_data", "command"),
     [
-        (SERVICE_TURN_ON, {}, "turn-on"),
-        (SERVICE_TURN_OFF, {}, "turn-off"),
-        (SERVICE_SET_TEMPERATURE, {ATTR_TEMPERATURE: 25}, "temperature"),
-        (SERVICE_SET_FAN_MODE, {ATTR_FAN_MODE: FAN_LOW}, "fan"),
+        (ClimateService.TURN_ON, {}, "turn-on"),
+        (ClimateService.TURN_OFF, {}, "turn-off"),
+        (
+            ClimateService.SET_TEMPERATURE,
+            {ClimateServiceArgument.TEMPERATURE: 25},
+            "temperature",
+        ),
+        (
+            ClimateService.SET_FAN_MODE,
+            {ClimateServiceArgument.FAN_MODE: FAN_LOW},
+            "fan",
+        ),
     ],
 )
 async def test_command_send_failure_raises(
@@ -251,7 +247,7 @@ async def test_command_send_failure_raises(
         await hass.services.async_call(
             CLIMATE_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: ENTITY_ID} | service_data,
+            {TargetKey.ENTITY_ID: ENTITY_ID} | service_data,
             blocking=True,
         )
 
@@ -390,10 +386,10 @@ async def test_fan_modes_are_mapped(
     await hass.async_block_till_done()
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_FAN_MODE] == FAN_MEDIUM_HIGH
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == FAN_MEDIUM_HIGH
     # The two intermediate speeds used to reach the user under the names the
     # protocol uses on the wire, because they had no mapping.
-    assert state.attributes[ATTR_FAN_MODES] == ALL_FAN_MODES
+    assert state.attributes[ClimateEntityCapabilityAttribute.FAN_MODES] == ALL_FAN_MODES
 
 
 async def test_device_address_is_used_for_the_entity(
@@ -616,7 +612,7 @@ async def test_every_fan_mode_has_a_name(
         f"component.{DOMAIN}.entity.climate.{entry.translation_key}"
         ".state_attributes.fan_mode.state."
     )
-    fan_modes = state.attributes[ATTR_FAN_MODES]
+    fan_modes = state.attributes[ClimateEntityCapabilityAttribute.FAN_MODES]
 
     assert fan_modes == ALL_FAN_MODES
 

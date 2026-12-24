@@ -1,20 +1,44 @@
 {
   "config": {
     "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "wrong_controller": "The URL points to a different Touchline controller than the one that is set up. To add that controller, set it up as a new device instead."
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
+    "flow_title": "{host}",
     "step": {
-      "user": {
+      "discovery_confirm": {
+        "description": "Do you want to set up the Roth Touchline controller at {host}?"
+      },
+      "manual": {
         "data": {
           "host": "[%key:common::config_flow::data::host%]"
         },
         "data_description": {
-          "host": "The URL of your Roth Touchline controller, for example `http://192.168.1.1`."
+          "host": "The IP address or URL of your Roth Touchline controller, for example `192.168.1.1` or `http://192.168.1.1`."
         }
+      },
+      "reconfigure": {
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]"
+        },
+        "data_description": {
+          "host": "[%key:component::touchline::config::step::manual::data_description::host%]"
+        },
+        "description": "Enter the new URL of your Roth Touchline controller."
+      },
+      "user": {
+        "data": {
+          "device": "Controller"
+        },
+        "data_description": {
+          "device": "Controllers that are already set up are not listed."
+        },
+        "description": "Select a controller found on your network, or enter its URL manually."
       }
     }
   },
@@ -34,11 +58,27 @@
     }
   },
   "exceptions": {
+    "cannot_connect": {
+      "message": "The Touchline controller at {url} cannot be reached."
+    },
+    "communication_error": {
+      "message": "An error occurred while communicating with the Touchline controller at {url}."
+    },
     "error_set_preset": {
       "message": "An error occurred while setting the preset mode."
     },
     "error_set_temperature": {
       "message": "An error occurred while setting the temperature."
+    },
+    "missing_device_id": {
+      "message": "The Touchline controller at {url} returned no ID for thermostat {index}."
+    }
+  },
+  "selector": {
+    "device": {
+      "options": {
+        "manual": "Enter the URL manually"
+      }
     }
   }
 }

@@ -15,11 +15,10 @@ from homeassistant.components.nws.const import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_LATITUDE,
-    ATTR_LONGITUDE,
     CONF_API_KEY,
     CONF_LATITUDE,
     CONF_LONGITUDE,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -70,7 +69,7 @@ async def test_setup_with_location_entity(
     hass.states.async_set(
         entity.entity_id,
         "home",
-        {ATTR_LATITUDE: 40.0, ATTR_LONGITUDE: -80.0},
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
     )
 
     config_entry = MockConfigEntry(
@@ -98,7 +97,7 @@ async def test_setup_with_location_entity_auto_station(
     hass.states.async_set(
         entity.entity_id,
         "home",
-        {ATTR_LATITUDE: 40.0, ATTR_LONGITUDE: -80.0},
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
     )
 
     config_entry = MockConfigEntry(
@@ -186,7 +185,7 @@ async def test_location_change_updates_coordinates(
     hass.states.async_set(
         entity.entity_id,
         "home",
-        {ATTR_LATITUDE: 40.0, ATTR_LONGITUDE: -80.0},
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
     )
 
     config_entry = MockConfigEntry(
@@ -203,7 +202,7 @@ async def test_location_change_updates_coordinates(
     hass.states.async_set(
         entity.entity_id,
         "away",
-        {ATTR_LATITUDE: 41.0, ATTR_LONGITUDE: -81.0},
+        {EntityStateAttribute.LATITUDE: 41.0, EntityStateAttribute.LONGITUDE: -81.0},
     )
     await hass.async_block_till_done()
 
@@ -231,7 +230,7 @@ async def test_location_change_does_not_log_coordinates(
     hass.states.async_set(
         entity.entity_id,
         "home",
-        {ATTR_LATITUDE: 40.0, ATTR_LONGITUDE: -80.0},
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
     )
 
     config_entry = MockConfigEntry(
@@ -246,7 +245,7 @@ async def test_location_change_does_not_log_coordinates(
     hass.states.async_set(
         entity.entity_id,
         "away",
-        {ATTR_LATITUDE: 41.0, ATTR_LONGITUDE: -81.0},
+        {EntityStateAttribute.LATITUDE: 41.0, EntityStateAttribute.LONGITUDE: -81.0},
     )
     await hass.async_block_till_done()
 
@@ -263,7 +262,7 @@ async def test_location_change_resets_api_success_time(
     hass.states.async_set(
         entity.entity_id,
         "home",
-        {ATTR_LATITUDE: 40.0, ATTR_LONGITUDE: -80.0},
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
     )
 
     config_entry = MockConfigEntry(
@@ -283,7 +282,7 @@ async def test_location_change_resets_api_success_time(
     hass.states.async_set(
         entity.entity_id,
         "away",
-        {ATTR_LATITUDE: 41.0, ATTR_LONGITUDE: -81.0},
+        {EntityStateAttribute.LATITUDE: 41.0, EntityStateAttribute.LONGITUDE: -81.0},
     )
     await hass.async_block_till_done()
 
@@ -310,7 +309,7 @@ async def test_no_update_without_significant_move(
     hass.states.async_set(
         entity.entity_id,
         "home",
-        {ATTR_LATITUDE: 40.0, ATTR_LONGITUDE: -80.0},
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
     )
 
     config_entry = MockConfigEntry(
@@ -324,7 +323,10 @@ async def test_no_update_without_significant_move(
     hass.states.async_set(
         entity.entity_id,
         "away",
-        {ATTR_LATITUDE: new_lat, ATTR_LONGITUDE: new_lon},
+        {
+            EntityStateAttribute.LATITUDE: new_lat,
+            EntityStateAttribute.LONGITUDE: new_lon,
+        },
     )
     update_observation = mock_simple_nws.return_value.update_observation
     observation_calls = update_observation.call_count
@@ -346,7 +348,7 @@ async def test_listener_filters_jitter(
     hass.states.async_set(
         entity.entity_id,
         "home",
-        {ATTR_LATITUDE: 40.0, ATTR_LONGITUDE: -80.0},
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
     )
 
     config_entry = MockConfigEntry(
@@ -363,7 +365,10 @@ async def test_listener_filters_jitter(
     hass.states.async_set(
         entity.entity_id,
         "home",
-        {ATTR_LATITUDE: 40.0001, ATTR_LONGITUDE: -80.0001},
+        {
+            EntityStateAttribute.LATITUDE: 40.0001,
+            EntityStateAttribute.LONGITUDE: -80.0001,
+        },
     )
     await hass.async_block_till_done()
 
@@ -379,7 +384,7 @@ async def test_location_entity_becomes_unavailable_no_update(
     hass.states.async_set(
         entity.entity_id,
         "home",
-        {ATTR_LATITUDE: 40.0, ATTR_LONGITUDE: -80.0},
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
     )
 
     config_entry = MockConfigEntry(
@@ -407,7 +412,7 @@ async def _setup_tracked_entity(
     hass.states.async_set(
         entry.entity_id,
         "home",
-        {ATTR_LATITUDE: 40.0, ATTR_LONGITUDE: -80.0},
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
     )
 
     config_entry = MockConfigEntry(
@@ -462,7 +467,7 @@ async def test_unload_with_location_entity(
     hass.states.async_set(
         entity.entity_id,
         "home",
-        {ATTR_LATITUDE: 40.0, ATTR_LONGITUDE: -80.0},
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
     )
 
     config_entry = MockConfigEntry(

@@ -7,8 +7,8 @@ from aioswitcher.device import ShutterDirection
 import pytest
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
     DOMAIN as COVER_DOMAIN,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
     CoverState,
@@ -129,7 +129,7 @@ async def test_cover(
         mock_control_device.assert_called_once_with(77, cover_id)
         state = hass.states.get(entity_id)
         assert state.state == CoverState.OPEN
-        assert state.attributes[ATTR_CURRENT_POSITION] == 77
+        assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 77
 
     # Test open
     with patch(
@@ -198,7 +198,7 @@ async def test_cover(
 
     state = hass.states.get(entity_id)
     assert state.state == CoverState.CLOSED
-    assert state.attributes[ATTR_CURRENT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
 
 
 @pytest.mark.parametrize(

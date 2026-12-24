@@ -11,31 +11,21 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.deconz.const import CONF_ALLOW_DECONZ_GROUPS
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_FLASH,
-    ATTR_HS_COLOR,
-    ATTR_SUPPORTED_COLOR_MODES,
-    ATTR_TRANSITION,
-    ATTR_XY_COLOR,
     DOMAIN as LIGHT_DOMAIN,
     EFFECT_COLORLOOP,
     FLASH_LONG,
     FLASH_SHORT,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     ColorMode,
+    LightEntityCapabilityAttribute,
     LightEntityFeature,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
     STATE_OFF,
     STATE_ON,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -347,10 +337,10 @@ async def test_light_state_change(
         (  # Turn on light with hue and sat
             {
                 "light_on": True,
-                "service": SERVICE_TURN_ON,
+                "service": LightService.TURN_ON,
                 "call": {
-                    ATTR_ENTITY_ID: "light.hue_go",
-                    ATTR_HS_COLOR: (20, 30),
+                    TargetKey.ENTITY_ID: "light.hue_go",
+                    LightServiceArgument.HS_COLOR: (20, 30),
                 },
             },
             {
@@ -361,10 +351,10 @@ async def test_light_state_change(
         (  # Turn on light with XY color
             {
                 "light_on": True,
-                "service": SERVICE_TURN_ON,
+                "service": LightService.TURN_ON,
                 "call": {
-                    ATTR_ENTITY_ID: "light.hue_go",
-                    ATTR_XY_COLOR: (0.411, 0.351),
+                    TargetKey.ENTITY_ID: "light.hue_go",
+                    LightServiceArgument.XY_COLOR: (0.411, 0.351),
                 },
             },
             {
@@ -375,10 +365,10 @@ async def test_light_state_change(
         (  # Turn on light without transition time
             {
                 "light_on": True,
-                "service": SERVICE_TURN_ON,
+                "service": LightService.TURN_ON,
                 "call": {
-                    ATTR_ENTITY_ID: "light.hue_go",
-                    ATTR_TRANSITION: 0,
+                    TargetKey.ENTITY_ID: "light.hue_go",
+                    LightServiceArgument.TRANSITION: 0,
                 },
             },
             {
@@ -389,14 +379,14 @@ async def test_light_state_change(
         (  # Turn on light with short color loop
             {
                 "light_on": False,
-                "service": SERVICE_TURN_ON,
+                "service": LightService.TURN_ON,
                 "call": {
-                    ATTR_ENTITY_ID: "light.hue_go",
-                    ATTR_BRIGHTNESS: 200,
-                    ATTR_COLOR_TEMP_KELVIN: 5000,
-                    ATTR_TRANSITION: 5,
-                    ATTR_FLASH: FLASH_SHORT,
-                    ATTR_EFFECT: EFFECT_COLORLOOP,
+                    TargetKey.ENTITY_ID: "light.hue_go",
+                    LightServiceArgument.BRIGHTNESS: 200,
+                    LightServiceArgument.COLOR_TEMP_KELVIN: 5000,
+                    LightServiceArgument.TRANSITION: 5,
+                    LightServiceArgument.FLASH: FLASH_SHORT,
+                    LightServiceArgument.EFFECT: EFFECT_COLORLOOP,
                 },
             },
             {
@@ -410,12 +400,12 @@ async def test_light_state_change(
         (  # Turn on light disabling color loop with long flashing
             {
                 "light_on": False,
-                "service": SERVICE_TURN_ON,
+                "service": LightService.TURN_ON,
                 "call": {
-                    ATTR_ENTITY_ID: "light.hue_go",
-                    ATTR_XY_COLOR: (0.411, 0.351),
-                    ATTR_FLASH: FLASH_LONG,
-                    ATTR_EFFECT: "none",
+                    TargetKey.ENTITY_ID: "light.hue_go",
+                    LightServiceArgument.XY_COLOR: (0.411, 0.351),
+                    LightServiceArgument.FLASH: FLASH_LONG,
+                    LightServiceArgument.EFFECT: "none",
                 },
             },
             {
@@ -427,11 +417,11 @@ async def test_light_state_change(
         (  # Turn off light with short flashing
             {
                 "light_on": True,
-                "service": SERVICE_TURN_OFF,
+                "service": LightService.TURN_OFF,
                 "call": {
-                    ATTR_ENTITY_ID: "light.hue_go",
-                    ATTR_TRANSITION: 5,
-                    ATTR_FLASH: FLASH_SHORT,
+                    TargetKey.ENTITY_ID: "light.hue_go",
+                    LightServiceArgument.TRANSITION: 5,
+                    LightServiceArgument.FLASH: FLASH_SHORT,
                 },
             },
             {
@@ -443,11 +433,11 @@ async def test_light_state_change(
         (  # Turn off light without transition time
             {
                 "light_on": True,
-                "service": SERVICE_TURN_OFF,
+                "service": LightService.TURN_OFF,
                 "call": {
-                    ATTR_ENTITY_ID: "light.hue_go",
-                    ATTR_TRANSITION: 0,
-                    ATTR_FLASH: FLASH_SHORT,
+                    TargetKey.ENTITY_ID: "light.hue_go",
+                    LightServiceArgument.TRANSITION: 0,
+                    LightServiceArgument.FLASH: FLASH_SHORT,
                 },
             },
             {
@@ -459,19 +449,22 @@ async def test_light_state_change(
         (  # Turn off light with long flashing
             {
                 "light_on": True,
-                "service": SERVICE_TURN_OFF,
-                "call": {ATTR_ENTITY_ID: "light.hue_go", ATTR_FLASH: FLASH_LONG},
+                "service": LightService.TURN_OFF,
+                "call": {
+                    TargetKey.ENTITY_ID: "light.hue_go",
+                    LightServiceArgument.FLASH: FLASH_LONG,
+                },
             },
             {"alert": "lselect"},
         ),
         (  # Turn off light when light is already off is not supported
             {
                 "light_on": False,
-                "service": SERVICE_TURN_OFF,
+                "service": LightService.TURN_OFF,
                 "call": {
-                    ATTR_ENTITY_ID: "light.hue_go",
-                    ATTR_TRANSITION: 5,
-                    ATTR_FLASH: FLASH_SHORT,
+                    TargetKey.ENTITY_ID: "light.hue_go",
+                    LightServiceArgument.TRANSITION: 5,
+                    LightServiceArgument.FLASH: FLASH_SHORT,
                 },
             },
             {},
@@ -802,14 +795,14 @@ async def test_groups(
             {
                 "lights": ["1", "2", "3"],
                 "group_on": False,
-                "service": SERVICE_TURN_ON,
+                "service": LightService.TURN_ON,
                 "call": {
-                    ATTR_ENTITY_ID: "light.group",
-                    ATTR_BRIGHTNESS: 200,
-                    ATTR_COLOR_TEMP_KELVIN: 5000,
-                    ATTR_TRANSITION: 5,
-                    ATTR_FLASH: FLASH_SHORT,
-                    ATTR_EFFECT: EFFECT_COLORLOOP,
+                    TargetKey.ENTITY_ID: "light.group",
+                    LightServiceArgument.BRIGHTNESS: 200,
+                    LightServiceArgument.COLOR_TEMP_KELVIN: 5000,
+                    LightServiceArgument.TRANSITION: 5,
+                    LightServiceArgument.FLASH: FLASH_SHORT,
+                    LightServiceArgument.EFFECT: EFFECT_COLORLOOP,
                 },
             },
             {
@@ -824,10 +817,10 @@ async def test_groups(
             {
                 "lights": ["1", "2", "3"],
                 "group_on": False,
-                "service": SERVICE_TURN_ON,
+                "service": LightService.TURN_ON,
                 "call": {
-                    ATTR_ENTITY_ID: "light.group",
-                    ATTR_HS_COLOR: (250, 50),
+                    TargetKey.ENTITY_ID: "light.group",
+                    LightServiceArgument.HS_COLOR: (250, 50),
                 },
             },
             {
@@ -839,10 +832,10 @@ async def test_groups(
             {
                 "lights": ["3", "2", "1"],
                 "group_on": False,
-                "service": SERVICE_TURN_ON,
+                "service": LightService.TURN_ON,
                 "call": {
-                    ATTR_ENTITY_ID: "light.group",
-                    ATTR_HS_COLOR: (250, 50),
+                    TargetKey.ENTITY_ID: "light.group",
+                    LightServiceArgument.HS_COLOR: (250, 50),
                 },
             },
             {
@@ -1072,16 +1065,23 @@ async def test_non_color_light_reports_color(
     report color temp in color space.
     """
     assert len(hass.states.async_all()) == 3
-    assert hass.states.get("light.group").attributes[ATTR_SUPPORTED_COLOR_MODES] == [
+    assert hass.states.get("light.group").attributes[
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ] == [
         ColorMode.COLOR_TEMP,
         ColorMode.HS,
         ColorMode.XY,
     ]
     assert (
-        hass.states.get("light.group").attributes[ATTR_COLOR_MODE]
+        hass.states.get("light.group").attributes[LightEntityStateAttribute.COLOR_MODE]
         == ColorMode.COLOR_TEMP
     )
-    assert hass.states.get("light.group").attributes[ATTR_COLOR_TEMP_KELVIN] == 4000
+    assert (
+        hass.states.get("light.group").attributes[
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN
+        ]
+        == 4000
+    )
 
     # Updating a scene will return a faulty color value
     # for a non-color light causing an exception in hs_color
@@ -1099,9 +1099,9 @@ async def test_non_color_light_reports_color(
     }
     await light_ws_data(event_changed_light)
     group = hass.states.get("light.group")
-    assert group.attributes[ATTR_COLOR_MODE] == ColorMode.XY
-    assert group.attributes[ATTR_HS_COLOR] == (40.571, 41.176)
-    assert group.attributes.get(ATTR_COLOR_TEMP_KELVIN) is None
+    assert group.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.XY
+    assert group.attributes[LightEntityStateAttribute.HS_COLOR] == (40.571, 41.176)
+    assert group.attributes.get(LightEntityStateAttribute.COLOR_TEMP_KELVIN) is None
 
 
 @pytest.mark.parametrize(
@@ -1161,9 +1161,12 @@ async def test_verify_group_supported_features(hass: HomeAssistant) -> None:
 
     group_state = hass.states.get("light.group")
     assert group_state.state == STATE_ON
-    assert group_state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
     assert (
-        group_state.attributes[ATTR_SUPPORTED_FEATURES]
+        group_state.attributes[LightEntityStateAttribute.COLOR_MODE]
+        == ColorMode.COLOR_TEMP
+    )
+    assert (
+        group_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         == LightEntityFeature.TRANSITION
         | LightEntityFeature.FLASH
         | LightEntityFeature.EFFECT
@@ -1278,7 +1281,7 @@ async def test_verify_group_color_mode_fallback(
     """Test that group supported features reflect what included lights support."""
     group_state = hass.states.get("light.opbergruimte")
     assert group_state.state == STATE_OFF
-    assert group_state.attributes[ATTR_COLOR_MODE] is None
+    assert group_state.attributes[LightEntityStateAttribute.COLOR_MODE] is None
 
     await mock_websocket_data(
         {
@@ -1303,7 +1306,10 @@ async def test_verify_group_color_mode_fallback(
     )
     group_state = hass.states.get("light.opbergruimte")
     assert group_state.state == STATE_ON
-    assert group_state.attributes[ATTR_COLOR_MODE] is ColorMode.BRIGHTNESS
+    assert (
+        group_state.attributes[LightEntityStateAttribute.COLOR_MODE]
+        is ColorMode.BRIGHTNESS
+    )
 
 
 @pytest.mark.parametrize(
@@ -1355,6 +1361,11 @@ async def test_group_color_modes_include_unreachable_lights(
 ) -> None:
     """Test that a light unreachable during setup still contributes its color modes."""
     group_state = hass.states.get("light.group")
-    assert group_state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.COLOR_TEMP]
-    assert group_state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
-    assert group_state.attributes[ATTR_BRIGHTNESS] == 255
+    assert group_state.attributes[
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ] == [ColorMode.COLOR_TEMP]
+    assert (
+        group_state.attributes[LightEntityStateAttribute.COLOR_MODE]
+        == ColorMode.COLOR_TEMP
+    )
+    assert group_state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 255

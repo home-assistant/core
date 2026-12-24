@@ -1,14 +1,8 @@
 """The tests for the litejet component."""
 
 from homeassistant.components import switch
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNAVAILABLE,
-)
+from homeassistant.components.switch import SwitchService
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
 
 from . import async_init_integration
@@ -30,12 +24,18 @@ async def test_on_off(hass: HomeAssistant, mock_litejet) -> None:
     assert not switch.is_on(hass, ENTITY_SWITCH)
 
     await hass.services.async_call(
-        switch.DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_SWITCH}, blocking=True
+        switch.DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_SWITCH},
+        blocking=True,
     )
     mock_litejet.press_switch.assert_called_with(ENTITY_SWITCH_NUMBER)
 
     await hass.services.async_call(
-        switch.DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: ENTITY_SWITCH}, blocking=True
+        switch.DOMAIN,
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ENTITY_SWITCH},
+        blocking=True,
     )
     mock_litejet.release_switch.assert_called_with(ENTITY_SWITCH_NUMBER)
 

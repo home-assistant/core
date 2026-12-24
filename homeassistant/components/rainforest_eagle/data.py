@@ -30,7 +30,9 @@ class InvalidAuth(RainforestError):
     """Error to indicate bad auth."""
 
 
-async def async_get_type(hass, cloud_id, install_code, host):
+async def async_get_type(
+    hass, cloud_id, install_code, host, required_hardware_address: str | None = None
+):
     """Try API call 'get_network_info' to see if target is Eagle-100 or Eagle-200."""
     hub = aioeagle.EagleHub(
         aiohttp_client.async_get_clientsession(hass), cloud_id, install_code, host=host
@@ -46,23 +48,18 @@ async def async_get_type(hass, cloud_id, install_code, host):
         meters = None
 
     if meters is not None:
-        if meters:
-            # If there is at least one meter, use the first
-            # one with a connection status of "Connected"
-            hardware_address = next(
-                (
-                    m.hardware_address
-                    for m in meters
-                    if getattr(m, "connection_status", None) == "Connected"
-                ),
-                None,
-            )
-        else:
-            # If there are no meters (empty list, since None
-            # was already checked for), set the hardware
-            # address to None
-            hardware_address = None
-
+        hardware_address = next(
+            (
+                meter.hardware_address
+                for meter in meters
+                if getattr(meter, "connection_status", None) == "Connected"
+                and (
+                    required_hardware_address is None
+                    or meter.hardware_address == required_hardware_address
+                )
+            ),
+            None,
+        )
         return TYPE_EAGLE_200, hardware_address
 
     reader = Eagle100Reader(cloud_id, install_code, host)

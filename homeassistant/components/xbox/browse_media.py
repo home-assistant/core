@@ -118,6 +118,7 @@ async def build_item_response(
             media_content_id=c_type,
             media_content_type=TYPE_MAP[c_type].type,
             title=f"{c_type}s",
+            thumbnail="/api/brands/integration/xbox/logo.png",
             can_play=False,
             can_expand=True,
             children_media_class=TYPE_MAP[c_type].cls,

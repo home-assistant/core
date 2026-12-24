@@ -3,6 +3,7 @@
 from typing import Any
 from unittest.mock import MagicMock
 
+from chip.clusters import Objects as clusters
 from matter_server.client.models.node import MatterNode
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -12,7 +13,9 @@ from homeassistant.components.matter.helpers import (
     endpoint_requires_child_device,
     get_child_device_owner,
     get_device_id,
+    get_entity_child_device_owner,
     get_node_from_device_entry,
+    write_error_status,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
@@ -131,6 +134,57 @@ def test_get_child_device_owner(
     assert owner is node.endpoints.get(expected_owner_id)
 
 
+@pytest.mark.parametrize(
+    ("endpoint_id", "primary_attribute", "expected_owner_id"),
+    [
+        pytest.param(
+            1,
+            clusters.OnOff.Attributes.OnOff,
+            1,
+            id="relay_switch_splits_with_its_endpoint",
+        ),
+        pytest.param(
+            1,
+            clusters.ElectricalPowerMeasurement.Attributes.ActivePower,
+            None,
+            id="node_topology_power_stays_on_node_device",
+        ),
+        pytest.param(
+            1,
+            clusters.ElectricalEnergyMeasurement.Attributes.CumulativeEnergyImported,
+            None,
+            id="node_topology_energy_stays_on_node_device",
+        ),
+        pytest.param(
+            2,
+            clusters.OnOff.Attributes.OnOff,
+            2,
+            id="sibling_relay_without_electrical_sensor_splits_normally",
+        ),
+    ],
+)
+def test_get_entity_child_device_owner_node_topology(
+    endpoint_id: int,
+    primary_attribute: type[clusters.ClusterAttributeDescriptor],
+    expected_owner_id: int | None,
+) -> None:
+    """Test the Power Topology Node Topology feature keeps entities off a split.
+
+    A multi-relay module (WAGO Home Relay 6A Wi-Fi) has a single Electrical
+    Sensor endpoint, reporting Node Topology, for the whole module's power and
+    energy; that endpoint also hosts one of the module's relays. Splitting that
+    relay into its own child device must not also move its power and energy
+    readings there, since they cover the whole module, not just that relay.
+    """
+    node = create_node_from_fixture("wago_home_relay_6a")
+
+    owner = get_entity_child_device_owner(
+        node.endpoints[endpoint_id], primary_attribute
+    )
+
+    assert owner is node.endpoints.get(expected_owner_id)
+
+
 @pytest.mark.parametrize("node_fixture", ["device_diagnostics"])
 async def test_get_device_id(
     hass: HomeAssistant,
@@ -178,3 +232,53 @@ async def test_get_node_from_device_entry(
         node_from_device_entry = get_node_from_device_entry(hass, device_entry)
 
     assert "Matter server information is not available" in str(runtime_error.value)
+
+
+SUCCESS = clusters.Globals.Enums.status.kSuccess
+CONSTRAINT_ERROR = clusters.Globals.Enums.status.kConstraintError
+BUSY = clusters.Globals.Enums.status.kBusy
+
+
+def _write_result(attribute_id: int, status: int) -> dict:
+    """Return one path's result, as the Matter Server answers a write."""
+    return {
+        "Path": {"EndpointId": 1, "ClusterId": 513, "AttributeId": attribute_id},
+        "Status": status,
+    }
+
+
+@pytest.mark.parametrize(
+    ("result", "expected"),
+    [
+        pytest.param(None, None, id="no_result"),
+        pytest.param([], None, id="empty"),
+        pytest.param([_write_result(19, SUCCESS)], None, id="success"),
+        pytest.param(
+            [_write_result(19, SUCCESS), _write_result(20, SUCCESS)],
+            None,
+            id="all_success",
+        ),
+        pytest.param(
+            [_write_result(19, CONSTRAINT_ERROR)], CONSTRAINT_ERROR, id="failure"
+        ),
+        pytest.param(
+            [_write_result(19, SUCCESS), _write_result(20, CONSTRAINT_ERROR)],
+            CONSTRAINT_ERROR,
+            id="success_then_failure",
+        ),
+        pytest.param(
+            [_write_result(19, CONSTRAINT_ERROR), _write_result(20, SUCCESS)],
+            CONSTRAINT_ERROR,
+            id="failure_then_success",
+        ),
+        pytest.param(
+            [_write_result(19, BUSY), _write_result(20, CONSTRAINT_ERROR)],
+            BUSY,
+            id="first_failure_wins",
+        ),
+        pytest.param([{"Path": {}}, "unexpected"], None, id="no_status"),
+    ],
+)
+def test_write_error_status(result: object, expected: int | None) -> None:
+    """Test the first unsuccessful status of a write response is returned."""
+    assert write_error_status(result) == expected

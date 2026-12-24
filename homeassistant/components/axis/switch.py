@@ -1,5 +1,6 @@
 """Support for Axis switches."""
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, override
 
@@ -15,13 +16,16 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import AxisConfigEntry
-from .entity import AxisEventDescription, AxisEventEntity
+from .entity import AxisEventDescription, AxisEventEntity, event_id_is_int
 from .hub import AxisHub
 
 
 @dataclass(frozen=True, kw_only=True)
 class AxisSwitchDescription(AxisEventDescription, SwitchEntityDescription):
     """Axis switch entity description."""
+
+    turn_on_fn: Callable[[AxisHub, str], Awaitable[object]]
+    turn_off_fn: Callable[[AxisHub, str], Awaitable[object]]
 
 
 ENTITY_DESCRIPTIONS = (
@@ -32,6 +36,16 @@ ENTITY_DESCRIPTIONS = (
         event_topic=EventTopic.RELAY,
         supported_fn=lambda hub, event: isinstance(int(event.id), int),
         name_fn=lambda hub, event: hub.api.vapix.ports[event.id].name,
+        turn_on_fn=lambda hub, port: hub.api.vapix.ports.close(port),
+        turn_off_fn=lambda hub, port: hub.api.vapix.ports.open(port),
+    ),
+    AxisSwitchDescription(
+        key="Virtual input state control",
+        entity_registry_enabled_default=False,
+        event_topic=EventTopic.VIRTUAL_INPUT,
+        supported_fn=lambda hub, event: event_id_is_int(event.id),
+        turn_on_fn=lambda hub, port: hub.api.vapix.virtual_input.activate(int(port)),
+        turn_off_fn=lambda hub, port: hub.api.vapix.virtual_input.deactivate(int(port)),
     ),
 )
 
@@ -70,9 +84,9 @@ class AxisSwitch(AxisEventEntity, SwitchEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on switch."""
-        await self.hub.api.vapix.ports.close(self._event_id)
+        await self.entity_description.turn_on_fn(self.hub, self._event_id)
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off switch."""
-        await self.hub.api.vapix.ports.open(self._event_id)
+        await self.entity_description.turn_off_fn(self.hub, self._event_id)

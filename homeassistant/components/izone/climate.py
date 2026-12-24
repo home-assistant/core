@@ -18,24 +18,19 @@ from homeassistant.components.climate import (
     PRESET_NONE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import (
-    ATTR_TEMPERATURE,
-    PRECISION_HALVES,
-    PRECISION_TENTHS,
-    UnitOfTemperature,
-)
+from homeassistant.const import PRECISION_HALVES, PRECISION_TENTHS, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.temperature import display_temp as show_temp
 
 from .const import DOMAIN
 from .coordinator import IZoneConfigEntry, IZoneCoordinator
-from .entity import IZoneCoordinatorEntity, zone_device_info
+from .entity import IZoneCoordinatorEntity, controller_device_info, zone_device_info
 from .services import IZoneService, async_create_deprecated_airflow_issue
 
 _LOGGER = logging.getLogger(__name__)
@@ -83,7 +78,6 @@ class ControllerDevice(IZoneCoordinatorEntity, ClimateEntity):
 
     _attr_precision = PRECISION_TENTHS
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
-    _attr_has_entity_name = True
     _attr_name = None
     _attr_target_temperature_step = 0.5
 
@@ -116,12 +110,7 @@ class ControllerDevice(IZoneCoordinatorEntity, ClimateEntity):
             self._fan_to_pizone[_IZONE_FAN_TO_HA[fan]] = fan
 
         self._attr_unique_id = controller.device_uid
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, controller.device_uid)},
-            manufacturer="IZone",
-            model=controller.sys_type,
-            name=f"iZone Controller {controller.device_uid}",
-        )
+        self._attr_device_info = controller_device_info(controller)
 
         # Create the zones
         self.zones = {}
@@ -366,9 +355,12 @@ class ControllerDevice(IZoneCoordinatorEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        if (temp := kwargs.get(ATTR_TEMPERATURE)) is not None:
-            temp = _normalize_setpoint(temp)
-            await self._async_run_and_update(self.controller.set_temp_setpoint(temp))
+        temp = _normalize_setpoint(kwargs[ClimateServiceArgument.TEMPERATURE])
+        hvac_mode: HVACMode | None = kwargs.get(ClimateServiceArgument.HVAC_MODE)
+        if hvac_mode is not None:
+            self._valid_mode_or_raise("hvac", hvac_mode, self.hvac_modes)
+            await self.async_set_hvac_mode(hvac_mode)
+        await self._async_run_and_update(self.controller.set_temp_setpoint(temp))
 
     @override
     async def async_set_fan_mode(self, fan_mode: str) -> None:
@@ -418,7 +410,6 @@ class ZoneDevice(IZoneCoordinatorEntity, ClimateEntity):
     """Representation of iZone Zone."""
 
     _attr_precision = PRECISION_TENTHS
-    _attr_has_entity_name = True
     _attr_name = None
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_target_temperature_step = 0.5
@@ -502,12 +493,12 @@ class ZoneDevice(IZoneCoordinatorEntity, ClimateEntity):
         return self.controller.temp_max
 
     @property
-    def airflow_min(self):
+    def airflow_min(self) -> int:
         """Return the minimum air flow."""
         return self._zone.airflow_min
 
     @property
-    def airflow_max(self):
+    def airflow_max(self) -> int:
         """Return the maximum air flow."""
         return self._zone.airflow_max
 
@@ -524,7 +515,8 @@ class ZoneDevice(IZoneCoordinatorEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        if (temp := kwargs.get(ATTR_TEMPERATURE)) is not None:
+        # Any hvac_mode is ignored: a zone only has a target temperature in auto.
+        if (temp := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is not None:
             temp = _normalize_setpoint(temp)
             await self._async_run_and_update(self._zone.set_temp_setpoint(temp))
 
@@ -548,7 +540,7 @@ class ZoneDevice(IZoneCoordinatorEntity, ClimateEntity):
         await self._async_run_and_update(self._zone.set_mode(Zone.Mode.CLOSE))
 
     @property
-    def zone_index(self):
+    def zone_index(self) -> int:
         """Return the zone index for matching to CtrlZone."""
         return self._zone.index
 

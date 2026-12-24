@@ -1,15 +1,19 @@
 """deCONZ lock platform tests."""
 
 from collections.abc import Callable
+from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import snapshot_platform
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockService, LockState
-from homeassistant.const import TargetKey
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
-from .conftest import WebsocketDataType
+from .conftest import ConfigEntryFactoryType, WebsocketDataType
 
 
 @pytest.mark.parametrize(
@@ -30,15 +34,18 @@ from .conftest import WebsocketDataType
         }
     ],
 )
-@pytest.mark.usefixtures("config_entry_setup")
 async def test_lock_from_light(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    config_entry_factory: ConfigEntryFactoryType,
     mock_put_request: Callable[[str, str], AiohttpClientMocker],
     light_ws_data: WebsocketDataType,
 ) -> None:
     """Test that all supported lock entities based on lights are created."""
-    assert len(hass.states.async_all()) == 1
-    assert hass.states.get("lock.door_lock").state == LockState.UNLOCKED
+    with patch("homeassistant.components.deconz.PLATFORMS", [Platform.LOCK]):
+        config_entry = await config_entry_factory()
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
     await light_ws_data({"state": {"on": True}})
     assert hass.states.get("lock.door_lock").state == LockState.LOCKED
@@ -94,15 +101,18 @@ async def test_lock_from_light(
         }
     ],
 )
-@pytest.mark.usefixtures("config_entry_setup")
 async def test_lock_from_sensor(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    config_entry_factory: ConfigEntryFactoryType,
     mock_put_request: Callable[[str, str], AiohttpClientMocker],
     sensor_ws_data: WebsocketDataType,
 ) -> None:
     """Test that all supported lock entities based on sensors are created."""
-    assert len(hass.states.async_all()) == 2
-    assert hass.states.get("lock.door_lock").state == LockState.UNLOCKED
+    with patch("homeassistant.components.deconz.PLATFORMS", [Platform.LOCK]):
+        config_entry = await config_entry_factory()
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
     await sensor_ws_data({"state": {"lockstate": "locked"}})
     assert hass.states.get("lock.door_lock").state == LockState.LOCKED

@@ -1104,5 +1104,35 @@
         }
       ]
     }
+  },
+  {
+    "raw": {
+      "commands": [
+        {
+          "ids": ["camera.front_door"],
+          "status": "SUCCESS",
+          "states": {
+            "online": true,
+            "cameraStreamProtocol": "webrtc",
+            "cameraStreamSignalingUrl": "https://example.com/api/google_assistant/camera_stream/token",
+            "cameraStreamIceServers": "[{\"urls\":\"stun:stun.example.com\"},{\"urls\":[\"turn:turn.example.com\"],\"username\":\"user\",\"credential\":\"pass\"}]"
+          }
+        }
+      ]
+    },
+    "redacted": {
+      "commands": [
+        {
+          "ids": ["camera.front_door"],
+          "status": "SUCCESS",
+          "states": {
+            "online": true,
+            "cameraStreamProtocol": "webrtc",
+            "cameraStreamSignalingUrl": "https://example.com/api/google_assistant/camera_stream/**REDACTED**",
+            "cameraStreamIceServers": "[{\"urls\":\"stun:stun.example.com\"},{\"urls\":[\"turn:turn.example.com\"],\"username\":\"**REDACTED**\",\"credential\":\"**REDACTED**\"}]"
+          }
+        }
+      ]
+    }
   }
 ]

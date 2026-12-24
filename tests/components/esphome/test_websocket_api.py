@@ -516,16 +516,70 @@ WIZARD = {
         {
             "title": "Bluetooth",
             "description": "Choose whether this device offers Bluetooth.",
-            "entities": [{"key": 3, "description": "Proxies Bluetooth devices."}],
+            "entities": [
+                {
+                    "key": 3,
+                    "platform": "switch",
+                    "description": "Proxies Bluetooth devices.",
+                    "role": "ble.enabled",
+                }
+            ],
         },
         {
             "title": "Sendspin",
             "description": "Choose how this device works with Sendspin.",
             "entities": [
-                {"key": 2, "description": "Lets Sendspin servers play audio."},
-                {"key": 99, "description": "Not exposed by the device."},
+                {
+                    "key": 2,
+                    "platform": "switch",
+                    "description": "Lets Sendspin servers play audio.",
+                    "role": "sendspin.enabled",
+                },
+                {
+                    "key": 99,
+                    "platform": "switch",
+                    "description": "Not exposed by the device.",
+                    "role": "sendspin.unpaired_access",
+                },
             ],
         },
+    ]
+}
+# Firmware built with ESPHome before 2026.11.0 names no platform or role
+WIZARD_LEGACY = {
+    "pages": [
+        {
+            **page,
+            "entities": [
+                {k: v for k, v in entity.items() if k in ("key", "description")}
+                for entity in page["entities"]
+            ],
+        }
+        for page in WIZARD["pages"]
+    ]
+}
+# Firmware built with ESPHome 2026.11 has no role for the Bluetooth switch
+WIZARD_NO_BLUETOOTH_ROLE = {
+    "pages": [
+        {
+            **WIZARD["pages"][0],
+            "entities": [
+                {k: v for k, v in entity.items() if k != "role"}
+                for entity in WIZARD["pages"][0]["entities"]
+            ],
+        },
+        WIZARD["pages"][1],
+    ]
+}
+WIZARD_UNKNOWN_PLATFORMS = {
+    "pages": [
+        {
+            "title": "Audio",
+            "entities": [
+                {"key": 2, "description": "Names no platform."},
+                {"key": 3, "platform": "new", "description": "Platform is new."},
+            ],
+        }
     ]
 }
 WIZARD_SWITCHES = [
@@ -540,6 +594,7 @@ WIZARD_PAGES = [
             {
                 "entity_id": "switch.test_bluetooth",
                 "description": "Proxies Bluetooth devices.",
+                "role": "ble.enabled",
             }
         ],
     },
@@ -550,17 +605,27 @@ WIZARD_PAGES = [
             {
                 "entity_id": "switch.test_sendspin",
                 "description": "Lets Sendspin servers play audio.",
+                "role": "sendspin.enabled",
             },
-            {"entity_id": None, "description": "Not exposed by the device."},
+            {
+                "entity_id": None,
+                "description": "Not exposed by the device.",
+                "role": "sendspin.unpaired_access",
+            },
         ],
     },
+]
+WIZARD_KEY_ON_TWO_PLATFORMS = [
+    *WIZARD_SWITCHES,
+    BinarySensorInfo(object_id="bluetooth", key=3, name="Bluetooth"),
 ]
 
 
 @pytest.mark.parametrize(
-    ("device_wizard", "entity_info", "expected_pages", "stored"),
+    ("esphome_version", "device_wizard", "entity_info", "expected_pages", "stored"),
     [
         pytest.param(
+            "2026.12.0",
             {"return_value": DeviceWizard.from_dict(WIZARD)},
             WIZARD_SWITCHES,
             WIZARD_PAGES,
@@ -568,24 +633,70 @@ WIZARD_PAGES = [
             id="wizard",
         ),
         pytest.param(
+            "2026.12.0",
             {"return_value": DeviceWizard.from_dict(WIZARD)},
-            [
-                *WIZARD_SWITCHES,
-                BinarySensorInfo(object_id="bluetooth", key=3, name="Bluetooth"),
-            ],
-            [
-                {
-                    **WIZARD_PAGES[0],
-                    "entities": [
-                        {"entity_id": None, "description": "Proxies Bluetooth devices."}
-                    ],
-                },
-                WIZARD_PAGES[1],
-            ],
+            WIZARD_KEY_ON_TWO_PLATFORMS,
+            WIZARD_PAGES,
             True,
             id="key_on_two_platforms",
         ),
         pytest.param(
+            "2026.10.2",
+            {"return_value": DeviceWizard.from_dict(WIZARD_LEGACY)},
+            WIZARD_KEY_ON_TWO_PLATFORMS,
+            WIZARD_PAGES,
+            True,
+            id="legacy_switch_pages",
+        ),
+        pytest.param(
+            "2026.11.2",
+            {"return_value": DeviceWizard.from_dict(WIZARD_NO_BLUETOOTH_ROLE)},
+            WIZARD_SWITCHES,
+            WIZARD_PAGES,
+            True,
+            id="legacy_bluetooth_role",
+        ),
+        pytest.param(
+            "2026.12.0b1",
+            {"return_value": DeviceWizard.from_dict(WIZARD_NO_BLUETOOTH_ROLE)},
+            WIZARD_SWITCHES,
+            [
+                {
+                    **WIZARD_PAGES[0],
+                    "entities": [{**WIZARD_PAGES[0]["entities"][0], "role": ""}],
+                },
+                WIZARD_PAGES[1],
+            ],
+            True,
+            id="no_role_on_newer_firmware",
+        ),
+        pytest.param(
+            "2026.10.2",
+            {"return_value": DeviceWizard.from_dict(WIZARD_UNKNOWN_PLATFORMS)},
+            WIZARD_SWITCHES,
+            [
+                {
+                    "title": "Audio",
+                    "description": "",
+                    "entities": [
+                        {
+                            "entity_id": None,
+                            "description": "Names no platform.",
+                            "role": "",
+                        },
+                        {
+                            "entity_id": None,
+                            "description": "Platform is new.",
+                            "role": "",
+                        },
+                    ],
+                }
+            ],
+            True,
+            id="unknown_platforms",
+        ),
+        pytest.param(
+            "2026.12.0",
             {"side_effect": UnsupportedWizardVersionError(2)},
             WIZARD_SWITCHES,
             [],
@@ -601,6 +712,7 @@ async def test_get_device_wizard(
     mock_esphome_device: MockESPHomeDeviceType,
     hass_ws_client: WebSocketGenerator,
     hass_storage: dict[str, Any],
+    esphome_version: str,
     device_wizard: dict[str, Any],
     entity_info: list[EntityInfo],
     expected_pages: list[dict[str, Any]],
@@ -611,6 +723,7 @@ async def test_get_device_wizard(
     device = await mock_esphome_device(
         mock_client=mock_client,
         entity_info=entity_info,
+        device_info={"esphome_version": esphome_version},
         device_capabilities={"wizard": {"configured": True}},
     )
 
@@ -733,7 +846,10 @@ async def test_get_device_wizard_restored(
     )
     entry.add_to_hass(hass)
     device_info = DeviceInfo(
-        name="test", friendly_name="Test", mac_address="11:22:33:44:55:AA"
+        name="test",
+        friendly_name="Test",
+        mac_address="11:22:33:44:55:AA",
+        esphome_version="2026.12.0",
     )
     storage_key = f"{DOMAIN}.{entry.entry_id}"
     hass_storage[storage_key] = {

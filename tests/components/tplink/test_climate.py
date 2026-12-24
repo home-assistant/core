@@ -9,11 +9,8 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_HUMIDITY,
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_HVAC_ACTION,
-    ATTR_TEMPERATURE,
     DOMAIN as CLIMATE_DOMAIN,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
@@ -89,9 +86,11 @@ async def test_climate(
     assert entity.unique_id == f"{DEVICE_ID}_climate"
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_HVAC_ACTION] is HVACAction.HEATING
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 20.2
-    assert state.attributes[ATTR_TEMPERATURE] == 22.2
+    assert (
+        state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] is HVACAction.HEATING
+    )
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 20.2
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22.2
 
 
 async def test_states(
@@ -153,7 +152,10 @@ async def test_current_humidity(
     )
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes.get(ATTR_CURRENT_HUMIDITY) == expected_humidity
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.CURRENT_HUMIDITY)
+        == expected_humidity
+    )
 
 
 async def test_set_temperature(
@@ -278,7 +280,7 @@ async def test_unknown_mode(
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=30))
     await hass.async_block_till_done()
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.OFF
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.OFF
     assert "Unknown thermostat state, defaulting to OFF" in caplog.text
 
     # Second update, make sure the warning is not logged again
@@ -286,7 +288,7 @@ async def test_unknown_mode(
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=30))
     await hass.async_block_till_done()
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.OFF
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.OFF
     assert "Unknown thermostat state, defaulting to OFF" not in caplog.text
 
 

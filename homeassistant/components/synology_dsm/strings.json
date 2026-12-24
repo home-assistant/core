@@ -299,11 +299,13 @@
         "data": {
           "backup_path": "[%key:common::config_flow::data::path%]",
           "backup_share": "[%key:component::synology_dsm::config::step::backup_share::data::backup_share%]",
+          "monitor_external_usb": "Monitor external USB drives",
           "snap_profile_type": "Quality level of camera snapshots (0:high 1:medium 2:low)"
         },
         "data_description": {
           "backup_path": "[%key:component::synology_dsm::config::step::backup_share::data_description::backup_path%]",
           "backup_share": "[%key:component::synology_dsm::config::step::backup_share::data_description::backup_share%]",
+          "monitor_external_usb": "Create sensors for external USB drives connected to the NAS. Turn this off to let external USB drives hibernate, as querying them wakes them up.",
           "snap_profile_type": "The quality of the snapshots taken from Surveillance Station cameras."
         }
       }

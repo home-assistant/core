@@ -27,30 +27,14 @@ from pythonxbox.api.provider.smartglass.models import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_PLAY_MEDIA,
     MediaPlayerService,
+    MediaPlayerServiceArgument,
     MediaType,
 )
 from homeassistant.components.xbox import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import (
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_UP,
-    STATE_UNAVAILABLE,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -259,27 +243,40 @@ async def test_browse_media(
 @pytest.mark.parametrize(
     ("service", "service_args", "call_method", "call_args"),
     [
-        (SERVICE_TURN_ON, {}, "wake_up", ()),
-        (SERVICE_TURN_OFF, {}, "turn_off", ()),
-        (SERVICE_VOLUME_MUTE, {ATTR_MEDIA_VOLUME_MUTED: False}, "unmute", ()),
-        (SERVICE_VOLUME_MUTE, {ATTR_MEDIA_VOLUME_MUTED: True}, "mute", ()),
-        (SERVICE_VOLUME_UP, {}, "volume", (VolumeDirection.Up,)),
-        (SERVICE_VOLUME_DOWN, {}, "volume", (VolumeDirection.Down,)),
-        (SERVICE_MEDIA_PLAY, {}, "play", ()),
-        (SERVICE_MEDIA_PAUSE, {}, "pause", ()),
-        (SERVICE_MEDIA_PREVIOUS_TRACK, {}, "previous", ()),
-        (SERVICE_MEDIA_NEXT_TRACK, {}, "next", ()),
+        (MediaPlayerService.TURN_ON, {}, "wake_up", ()),
+        (MediaPlayerService.TURN_OFF, {}, "turn_off", ()),
         (
-            SERVICE_PLAY_MEDIA,
-            {ATTR_MEDIA_CONTENT_TYPE: MediaType.APP, ATTR_MEDIA_CONTENT_ID: "Home"},
+            MediaPlayerService.VOLUME_MUTE,
+            {MediaPlayerServiceArgument.IS_VOLUME_MUTED: False},
+            "unmute",
+            (),
+        ),
+        (
+            MediaPlayerService.VOLUME_MUTE,
+            {MediaPlayerServiceArgument.IS_VOLUME_MUTED: True},
+            "mute",
+            (),
+        ),
+        (MediaPlayerService.VOLUME_UP, {}, "volume", (VolumeDirection.Up,)),
+        (MediaPlayerService.VOLUME_DOWN, {}, "volume", (VolumeDirection.Down,)),
+        (MediaPlayerService.MEDIA_PLAY, {}, "play", ()),
+        (MediaPlayerService.MEDIA_PAUSE, {}, "pause", ()),
+        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, {}, "previous", ()),
+        (MediaPlayerService.MEDIA_NEXT_TRACK, {}, "next", ()),
+        (
+            MediaPlayerService.PLAY_MEDIA,
+            {
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.APP,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "Home",
+            },
             "go_home",
             (),
         ),
         (
-            SERVICE_PLAY_MEDIA,
+            MediaPlayerService.PLAY_MEDIA,
             {
-                ATTR_MEDIA_CONTENT_TYPE: MediaType.APP,
-                ATTR_MEDIA_CONTENT_ID: "327370029",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.APP,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "327370029",
             },
             "launch_app",
             ("327370029",),
@@ -325,26 +322,37 @@ async def test_media_player_actions(
 @pytest.mark.parametrize(
     ("service", "service_args", "call_method"),
     [
-        (SERVICE_TURN_ON, {}, "wake_up"),
-        (SERVICE_TURN_OFF, {}, "turn_off"),
-        (SERVICE_VOLUME_MUTE, {ATTR_MEDIA_VOLUME_MUTED: False}, "unmute"),
-        (SERVICE_VOLUME_MUTE, {ATTR_MEDIA_VOLUME_MUTED: True}, "mute"),
-        (SERVICE_VOLUME_UP, {}, "volume"),
-        (SERVICE_VOLUME_DOWN, {}, "volume"),
-        (SERVICE_MEDIA_PLAY, {}, "play"),
-        (SERVICE_MEDIA_PAUSE, {}, "pause"),
-        (SERVICE_MEDIA_PREVIOUS_TRACK, {}, "previous"),
-        (SERVICE_MEDIA_NEXT_TRACK, {}, "next"),
+        (MediaPlayerService.TURN_ON, {}, "wake_up"),
+        (MediaPlayerService.TURN_OFF, {}, "turn_off"),
         (
-            SERVICE_PLAY_MEDIA,
-            {ATTR_MEDIA_CONTENT_TYPE: MediaType.APP, ATTR_MEDIA_CONTENT_ID: "Home"},
+            MediaPlayerService.VOLUME_MUTE,
+            {MediaPlayerServiceArgument.IS_VOLUME_MUTED: False},
+            "unmute",
+        ),
+        (
+            MediaPlayerService.VOLUME_MUTE,
+            {MediaPlayerServiceArgument.IS_VOLUME_MUTED: True},
+            "mute",
+        ),
+        (MediaPlayerService.VOLUME_UP, {}, "volume"),
+        (MediaPlayerService.VOLUME_DOWN, {}, "volume"),
+        (MediaPlayerService.MEDIA_PLAY, {}, "play"),
+        (MediaPlayerService.MEDIA_PAUSE, {}, "pause"),
+        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, {}, "previous"),
+        (MediaPlayerService.MEDIA_NEXT_TRACK, {}, "next"),
+        (
+            MediaPlayerService.PLAY_MEDIA,
+            {
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.APP,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "Home",
+            },
             "go_home",
         ),
         (
-            SERVICE_PLAY_MEDIA,
+            MediaPlayerService.PLAY_MEDIA,
             {
-                ATTR_MEDIA_CONTENT_TYPE: MediaType.APP,
-                ATTR_MEDIA_CONTENT_ID: "327370029",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.APP,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "327370029",
             },
             "launch_app",
         ),

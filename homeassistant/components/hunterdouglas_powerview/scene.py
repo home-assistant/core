@@ -59,7 +59,7 @@ def async_remove_stale_scenes(
             entity_registry.async_remove(entity_entry.entity_id)
 
 
-class PowerViewScene(HDEntity, Scene):
+class PowerViewScene(HDEntity[PowerviewShadeUpdateCoordinator], Scene):
     """Representation of a Powerview scene."""
 
     _attr_icon = "mdi:blinds"
@@ -72,7 +72,7 @@ class PowerViewScene(HDEntity, Scene):
         scene: PvScene,
     ) -> None:
         """Initialize the scene."""
-        super().__init__(coordinator, device_info, room_name, scene.id)
+        super().__init__(coordinator, device_info, coordinator.hub.url, scene.id)
         self._scene: PvScene = scene
         self._attr_name = scene.name
         self._attr_extra_state_attributes = {STATE_ATTRIBUTE_ROOM_NAME: room_name}

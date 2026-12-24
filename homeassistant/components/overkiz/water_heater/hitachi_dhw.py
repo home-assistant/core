@@ -9,14 +9,9 @@ from homeassistant.components.water_heater import (
     STATE_HIGH_DEMAND,
     WaterHeaterEntity,
     WaterHeaterEntityFeature,
+    WaterHeaterServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_TEMPERATURE,
-    PRECISION_WHOLE,
-    STATE_OFF,
-    STATE_ON,
-    UnitOfTemperature,
-)
+from homeassistant.const import PRECISION_WHOLE, STATE_OFF, STATE_ON, UnitOfTemperature
 
 from ..entity import OverkizEntity
 
@@ -72,7 +67,7 @@ class HitachiDHW(OverkizEntity, WaterHeaterEntity):
         """Set new target temperature."""
         await self.executor.async_execute_command(
             OverkizCommand.SET_CONTROL_DHW_SETTING_TEMPERATURE,
-            int(kwargs[ATTR_TEMPERATURE]),
+            int(kwargs[WaterHeaterServiceArgument.TEMPERATURE]),
         )
 
     @property

@@ -34,7 +34,7 @@ async def test_full_flow(
     aioclient_mock: AiohttpClientMocker,
 ) -> None:
     """Check full flow."""
-    assert await setup.async_setup_component(hass, "neato", {})
+    assert await setup.async_setup_component(hass, "application_credentials", {})
     await async_import_client_credential(
         hass, DOMAIN, ClientCredential(CLIENT_ID, CLIENT_SECRET)
     )
@@ -105,7 +105,7 @@ async def test_reauth(
     aioclient_mock: AiohttpClientMocker,
 ) -> None:
     """Test initialization of the reauth flow."""
-    assert await setup.async_setup_component(hass, "neato", {})
+    assert await setup.async_setup_component(hass, "application_credentials", {})
     await async_import_client_credential(
         hass, DOMAIN, ClientCredential(CLIENT_ID, CLIENT_SECRET)
     )

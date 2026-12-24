@@ -1,35 +1,26 @@
 """Binary sensor tests for the Goalzero integration."""
 
-from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from unittest.mock import patch
 
-from homeassistant.components.binary_sensor import BinarySensorDeviceClass
-from homeassistant.components.goalzero.const import DEFAULT_NAME
-from homeassistant.const import ATTR_DEVICE_CLASS, STATE_OFF, STATE_ON
+from pytest_homeassistant.common import snapshot_platform
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from syrupy.assertion import SnapshotAssertion
+
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 from . import async_init_integration
 
 
 async def test_binary_sensors(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test we get sensor data."""
-    await async_init_integration(hass, aioclient_mock)
+    with patch("homeassistant.components.goalzero.PLATFORMS", [Platform.BINARY_SENSOR]):
+        entry = await async_init_integration(hass, aioclient_mock)
 
-    state = hass.states.get(f"binary_sensor.{DEFAULT_NAME}_backlight")
-    assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_DEVICE_CLASS) is None
-    state = hass.states.get(f"binary_sensor.{DEFAULT_NAME}_app_online")
-    assert state.state == STATE_OFF
-    assert (
-        state.attributes.get(ATTR_DEVICE_CLASS) == BinarySensorDeviceClass.CONNECTIVITY
-    )
-    state = hass.states.get(f"binary_sensor.{DEFAULT_NAME}_charging")
-    assert state.state == STATE_OFF
-    assert (
-        state.attributes.get(ATTR_DEVICE_CLASS)
-        == BinarySensorDeviceClass.BATTERY_CHARGING
-    )
-    state = hass.states.get(f"binary_sensor.{DEFAULT_NAME}_input_detected")
-    assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == BinarySensorDeviceClass.POWER
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)

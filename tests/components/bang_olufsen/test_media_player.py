@@ -3,7 +3,7 @@
 from contextlib import AbstractContextManager, nullcontext as does_not_raise
 from unittest.mock import AsyncMock, patch
 
-from mozart_api.exceptions import NotFoundException
+from mozart_api.exceptions import BadRequestException, NotFoundException
 from mozart_api.models import (
     BeolinkLeader,
     BeolinkSelf,
@@ -27,27 +27,12 @@ from homeassistant.components.bang_olufsen.const import (
     DOMAIN,
     BeoMediaType,
     BeoSource,
+    WebsocketSubNotification,
 )
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_ALBUM_ARTIST,
-    ATTR_MEDIA_ALBUM_NAME,
-    ATTR_MEDIA_CHANNEL,
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_DURATION,
-    ATTR_MEDIA_POSITION,
-    ATTR_MEDIA_POSITION_UPDATED_AT,
-    ATTR_MEDIA_REPEAT,
-    ATTR_MEDIA_SHUFFLE,
-    ATTR_MEDIA_TITLE,
-    ATTR_MEDIA_TRACK,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
-    ATTR_SOUND_MODE,
-    ATTR_SOUND_MODE_LIST,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerEntityCapabilityAttribute,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
@@ -71,6 +56,7 @@ from .const import (
     TEST_DEEZER_PLAYLIST,
     TEST_DEEZER_TRACK,
     TEST_FALLBACK_SOURCES,
+    TEST_FRIENDLY_NAME,
     TEST_FRIENDLY_NAME_2,
     TEST_JID_1,
     TEST_JID_2,
@@ -125,9 +111,15 @@ async def test_initialization(
     # Check state (The initial state in this test does not contain all that much.
     # States are tested using simulated WebSocket events.)
     assert (states := hass.states.get(TEST_MEDIA_PLAYER_ENTITY_ID))
-    assert states.attributes[ATTR_INPUT_SOURCE_LIST] == TEST_SOURCES
-    assert states.attributes[ATTR_MEDIA_POSITION_UPDATED_AT]
-    assert states.attributes[ATTR_SOUND_MODE_LIST] == TEST_SOUND_MODES
+    assert (
+        states.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST]
+        == TEST_SOURCES
+    )
+    assert states.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT]
+    assert (
+        states.attributes[MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST]
+        == TEST_SOUND_MODES
+    )
 
     # Check API calls
     mock_mozart_client.get_softwareupdate_status.assert_called_once()
@@ -153,7 +145,10 @@ async def test_async_update_sources_audio_only(
     await mock_websocket_connection(hass, mock_mozart_client)
 
     assert (states := hass.states.get(TEST_MEDIA_PLAYER_ENTITY_ID))
-    assert states.attributes[ATTR_INPUT_SOURCE_LIST] == TEST_AUDIO_SOURCES
+    assert (
+        states.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST]
+        == TEST_AUDIO_SOURCES
+    )
 
 
 async def test_async_update_sources_outdated_api(
@@ -170,7 +165,7 @@ async def test_async_update_sources_outdated_api(
 
     assert (states := hass.states.get(TEST_MEDIA_PLAYER_ENTITY_ID))
     assert (
-        states.attributes[ATTR_INPUT_SOURCE_LIST]
+        states.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST]
         == TEST_FALLBACK_SOURCES + TEST_VIDEO_SOURCES
     )
 
@@ -190,7 +185,11 @@ async def test_async_update_sources_remote(
     assert mock_mozart_client.get_remote_menu.call_count == 1
 
     # Send the remote menu Websocket event
-    await notification_callback(WebsocketNotificationTag(value="remoteMenuChanged"))
+    await notification_callback(
+        WebsocketNotificationTag(
+            value=WebsocketSubNotification.REMOTE_MENU_CHANGED.value
+        )
+    )
 
     assert mock_mozart_client.get_available_sources.call_count == 2
     assert mock_mozart_client.get_remote_menu.call_count == 2
@@ -226,7 +225,9 @@ async def test_async_update_sources_availability(
 
     assert mock_mozart_client.get_available_sources.call_count == 2
     assert (states := hass.states.get(TEST_MEDIA_PLAYER_ENTITY_ID))
-    assert states.attributes[ATTR_INPUT_SOURCE_LIST] == [TEST_SOURCE.name]
+    assert states.attributes[
+        MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST
+    ] == [TEST_SOURCE.name]
 
 
 async def test_async_update_playback_metadata(
@@ -240,35 +241,54 @@ async def test_async_update_playback_metadata(
     )
 
     assert (states := hass.states.get(TEST_MEDIA_PLAYER_ENTITY_ID))
-    assert ATTR_MEDIA_DURATION not in states.attributes
-    assert ATTR_MEDIA_TITLE not in states.attributes
-    assert ATTR_MEDIA_ALBUM_NAME not in states.attributes
-    assert ATTR_MEDIA_ALBUM_ARTIST not in states.attributes
-    assert ATTR_MEDIA_TRACK not in states.attributes
-    assert ATTR_MEDIA_CHANNEL not in states.attributes
-    assert ATTR_MEDIA_CONTENT_ID not in states.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_DURATION not in states.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_TITLE not in states.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME not in states.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_ALBUM_ARTIST not in states.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_TRACK not in states.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_CHANNEL not in states.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID not in states.attributes
 
     # Send the WebSocket event dispatch
     playback_metadata_callback(TEST_PLAYBACK_METADATA)
 
     assert (states := hass.states.get(TEST_MEDIA_PLAYER_ENTITY_ID))
     assert (
-        states.attributes[ATTR_MEDIA_DURATION]
+        states.attributes[MediaPlayerEntityStateAttribute.MEDIA_DURATION]
         == TEST_PLAYBACK_METADATA.total_duration_seconds
     )
-    assert states.attributes[ATTR_MEDIA_TITLE] == TEST_PLAYBACK_METADATA.title
-    assert states.attributes[ATTR_MEDIA_ALBUM_NAME] == TEST_PLAYBACK_METADATA.album_name
     assert (
-        states.attributes[ATTR_MEDIA_ALBUM_ARTIST] == TEST_PLAYBACK_METADATA.artist_name
+        states.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE]
+        == TEST_PLAYBACK_METADATA.title
     )
-    assert states.attributes[ATTR_MEDIA_TRACK] == TEST_PLAYBACK_METADATA.track
-    assert states.attributes[ATTR_MEDIA_CHANNEL] == TEST_PLAYBACK_METADATA.organization
-    assert states.attributes[ATTR_MEDIA_CHANNEL] == TEST_PLAYBACK_METADATA.organization
     assert (
-        states.attributes[ATTR_MEDIA_CONTENT_ID]
+        states.attributes[MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME]
+        == TEST_PLAYBACK_METADATA.album_name
+    )
+    assert (
+        states.attributes[MediaPlayerEntityStateAttribute.MEDIA_ALBUM_ARTIST]
+        == TEST_PLAYBACK_METADATA.artist_name
+    )
+    assert (
+        states.attributes[MediaPlayerEntityStateAttribute.MEDIA_TRACK]
+        == TEST_PLAYBACK_METADATA.track
+    )
+    assert (
+        states.attributes[MediaPlayerEntityStateAttribute.MEDIA_CHANNEL]
+        == TEST_PLAYBACK_METADATA.organization
+    )
+    assert (
+        states.attributes[MediaPlayerEntityStateAttribute.MEDIA_CHANNEL]
+        == TEST_PLAYBACK_METADATA.organization
+    )
+    assert (
+        states.attributes[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID]
         == TEST_PLAYBACK_METADATA.source_internal_id
     )
-    assert states.attributes[ATTR_MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+    assert (
+        states.attributes[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE]
+        == MediaType.MUSIC
+    )
 
 
 async def test_async_update_playback_error(
@@ -289,7 +309,7 @@ async def test_async_update_playback_error(
     assert (
         "Exception in _async_update_playback_error when"
         " dispatching"
-        " 'bang_olufsen_11111111_playback_error':"
+        " 'bang_olufsen_11111111_WebSocketEventPlaybackError':"
         " (PlaybackError(error='Test error', item=None),)" in caplog.text
     )
 
@@ -305,15 +325,22 @@ async def test_async_update_playback_progress(
     )
 
     assert (states := hass.states.get(TEST_MEDIA_PLAYER_ENTITY_ID))
-    assert ATTR_MEDIA_POSITION not in states.attributes
-    old_updated_at = states.attributes[ATTR_MEDIA_POSITION_UPDATED_AT]
+    assert MediaPlayerEntityStateAttribute.MEDIA_POSITION not in states.attributes
+    old_updated_at = states.attributes[
+        MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT
+    ]
     assert old_updated_at
 
     playback_progress_callback(TEST_PLAYBACK_PROGRESS)
 
     assert (states := hass.states.get(TEST_MEDIA_PLAYER_ENTITY_ID))
-    assert states.attributes[ATTR_MEDIA_POSITION] == TEST_PLAYBACK_PROGRESS.progress
-    new_updated_at = states.attributes[ATTR_MEDIA_POSITION_UPDATED_AT]
+    assert (
+        states.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION]
+        == TEST_PLAYBACK_PROGRESS.progress
+    )
+    new_updated_at = states.attributes[
+        MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT
+    ]
     assert new_updated_at
     assert old_updated_at != new_updated_at
 
@@ -404,8 +431,11 @@ async def test_async_update_source_change(
     )
 
     assert (states := hass.states.get(TEST_MEDIA_PLAYER_ENTITY_ID))
-    assert ATTR_INPUT_SOURCE not in states.attributes
-    assert states.attributes[ATTR_MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+    assert MediaPlayerEntityStateAttribute.INPUT_SOURCE not in states.attributes
+    assert (
+        states.attributes[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE]
+        == MediaType.MUSIC
+    )
 
     # Simulate progress attribute being available
     playback_progress_callback(TEST_PLAYBACK_PROGRESS)
@@ -415,10 +445,17 @@ async def test_async_update_source_change(
     source_change_callback(source)
 
     assert (states := hass.states.get(TEST_MEDIA_PLAYER_ENTITY_ID))
-    assert states.attributes[ATTR_INPUT_SOURCE] == source.name
-    assert states.attributes[ATTR_MEDIA_CONTENT_TYPE] == content_type
-    assert states.attributes[ATTR_MEDIA_POSITION] == progress
-    assert (ATTR_MEDIA_CONTENT_ID in states.attributes) == content_id_available
+    assert (
+        states.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == source.name
+    )
+    assert (
+        states.attributes[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE]
+        == content_type
+    )
+    assert states.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == progress
+    assert (
+        MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID in states.attributes
+    ) == content_id_available
 
 
 async def test_async_update_source_change_video(
@@ -435,18 +472,27 @@ async def test_async_update_source_change_video(
     )
 
     assert (states := hass.states.get(TEST_MEDIA_PLAYER_ENTITY_ID))
-    assert ATTR_INPUT_SOURCE not in states.attributes
-    assert states.attributes[ATTR_MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+    assert MediaPlayerEntityStateAttribute.INPUT_SOURCE not in states.attributes
+    assert (
+        states.attributes[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE]
+        == MediaType.MUSIC
+    )
 
     # Simulate metadata and source change
     playback_metadata_callback(TEST_PLAYBACK_METADATA_VIDEO)
     source_change_callback(Source(id="tv", name="TV"))
 
     assert (states := hass.states.get(TEST_MEDIA_PLAYER_ENTITY_ID))
-    assert states.attributes[ATTR_INPUT_SOURCE] == TEST_PLAYBACK_METADATA_VIDEO.title
-    assert states.attributes[ATTR_MEDIA_CONTENT_TYPE] == BeoMediaType.TV
     assert (
-        states.attributes[ATTR_MEDIA_CONTENT_ID]
+        states.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE]
+        == TEST_PLAYBACK_METADATA_VIDEO.title
+    )
+    assert (
+        states.attributes[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE]
+        == BeoMediaType.TV
+    )
+    assert (
+        states.attributes[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID]
         == TEST_PLAYBACK_METADATA_VIDEO.source_internal_id
     )
 
@@ -487,7 +533,7 @@ async def test_async_set_volume_level(
     volume_callback = mock_mozart_client.get_volume_notifications.call_args[0][0]
 
     assert (states := hass.states.get(TEST_MEDIA_PLAYER_ENTITY_ID))
-    assert ATTR_MEDIA_VOLUME_LEVEL not in states.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL not in states.attributes
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
@@ -504,7 +550,8 @@ async def test_async_set_volume_level(
 
     assert (states := hass.states.get(TEST_MEDIA_PLAYER_ENTITY_ID))
     assert (
-        states.attributes[ATTR_MEDIA_VOLUME_LEVEL] == TEST_VOLUME_HOME_ASSISTANT_FORMAT
+        states.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL]
+        == TEST_VOLUME_HOME_ASSISTANT_FORMAT
     )
 
     mock_mozart_client.set_current_volume_level.assert_called_once_with(
@@ -532,7 +579,9 @@ async def test_async_update_beolink_line_in(
 
     # Set source
     source_change_callback(BeoSource.LINE_IN)
-    await beolink_callback(WebsocketNotificationTag(value="beolinkListeners"))
+    await beolink_callback(
+        WebsocketNotificationTag(value=WebsocketSubNotification.BEOLINK_LISTENERS.value)
+    )
 
     assert (states := hass.states.get(TEST_MEDIA_PLAYER_ENTITY_ID))
     assert states.attributes["group_members"] == []
@@ -540,6 +589,32 @@ async def test_async_update_beolink_line_in(
     # Called twice during _initialize and once during WebSocket connection
     assert mock_mozart_client.get_beolink_listeners.call_count == 3
     assert mock_mozart_client.get_beolink_peers.call_count == 3
+
+
+async def test_async_update_beolink_not_enabled(
+    hass: HomeAssistant,
+    mock_mozart_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test _async_update_beolink on a device with Beolink disabled.
+
+    The device then rejects the requests for its Beolink peers and listeners.
+    """
+    mock_mozart_client.get_beolink_peers.side_effect = BadRequestException(status=400)
+    mock_mozart_client.get_beolink_listeners.side_effect = BadRequestException(
+        status=400
+    )
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await mock_websocket_connection(hass, mock_mozart_client)
+
+    beolink_callback = mock_mozart_client.get_notification_notifications.call_args[0][0]
+    await beolink_callback(WebsocketNotificationTag(value="beolinkListeners"))
+
+    assert (states := hass.states.get(TEST_MEDIA_PLAYER_ENTITY_ID))
+    assert states.attributes["group_members"] == []
+    assert states.attributes["beolink"] == {"self": {TEST_FRIENDLY_NAME: TEST_JID_1}}
 
 
 async def test_async_update_beolink_listener(
@@ -651,7 +726,9 @@ async def test_async_update_name_and_beolink(
         mock_mozart_client.get_notification_notifications.call_args[0][0]
     )
     # Trigger callback
-    await configuration_callback(WebsocketNotificationTag(value="configuration"))
+    await configuration_callback(
+        WebsocketNotificationTag(value=WebsocketSubNotification.CONFIGURATION.value)
+    )
 
     await hass.async_block_till_done()
 
@@ -678,7 +755,7 @@ async def test_async_mute_volume(
     volume_callback = mock_mozart_client.get_volume_notifications.call_args[0][0]
 
     assert (states := hass.states.get(TEST_MEDIA_PLAYER_ENTITY_ID))
-    assert ATTR_MEDIA_VOLUME_MUTED not in states.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED not in states.attributes
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
@@ -695,7 +772,7 @@ async def test_async_mute_volume(
 
     assert (states := hass.states.get(TEST_MEDIA_PLAYER_ENTITY_ID))
     assert (
-        states.attributes[ATTR_MEDIA_VOLUME_MUTED]
+        states.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED]
         == TEST_VOLUME_MUTED_HOME_ASSISTANT_FORMAT
     )
 
@@ -903,7 +980,10 @@ async def test_async_select_sound_mode(
 ) -> None:
     """Test async_select_sound_mode."""
     assert (states := hass.states.get(TEST_MEDIA_PLAYER_ENTITY_ID))
-    assert states.attributes[ATTR_SOUND_MODE] == TEST_ACTIVE_SOUND_MODE_NAME
+    assert (
+        states.attributes[MediaPlayerEntityStateAttribute.SOUND_MODE]
+        == TEST_ACTIVE_SOUND_MODE_NAME
+    )
 
     active_listening_mode_callback = (
         mock_mozart_client.get_active_listening_mode_notifications.call_args[0][0]
@@ -922,7 +1002,10 @@ async def test_async_select_sound_mode(
     active_listening_mode_callback(TEST_LISTENING_MODE_REF)
 
     assert (states := hass.states.get(TEST_MEDIA_PLAYER_ENTITY_ID))
-    assert states.attributes[ATTR_SOUND_MODE] == TEST_ACTIVE_SOUND_MODE_NAME_2
+    assert (
+        states.attributes[MediaPlayerEntityStateAttribute.SOUND_MODE]
+        == TEST_ACTIVE_SOUND_MODE_NAME_2
+    )
 
     mock_mozart_client.activate_listening_mode.assert_called_once_with(
         id=TEST_SOUND_MODE_2
@@ -1717,7 +1800,10 @@ async def test_async_set_repeat(
 ) -> None:
     """Test async_set_repeat."""
     assert (states := hass.states.get(TEST_MEDIA_PLAYER_ENTITY_ID))
-    assert states.attributes[ATTR_MEDIA_REPEAT] == RepeatMode.OFF
+    assert (
+        states.attributes[MediaPlayerEntityStateAttribute.MEDIA_REPEAT]
+        == RepeatMode.OFF
+    )
 
     # Set the return value of the repeat endpoint to match service call
     mock_mozart_client.get_settings_queue.return_value = PlayQueueSettings(
@@ -1739,7 +1825,7 @@ async def test_async_set_repeat(
 
     # Test the BEO_REPEAT_TO_HA dict by checking property value
     assert (states := hass.states.get(TEST_MEDIA_PLAYER_ENTITY_ID))
-    assert states.attributes[ATTR_MEDIA_REPEAT] == repeat
+    assert states.attributes[MediaPlayerEntityStateAttribute.MEDIA_REPEAT] == repeat
 
 
 @pytest.mark.parametrize(
@@ -1759,7 +1845,7 @@ async def test_async_set_shuffle(
 ) -> None:
     """Test async_set_shuffle."""
     assert (states := hass.states.get(TEST_MEDIA_PLAYER_ENTITY_ID))
-    assert states.attributes[ATTR_MEDIA_SHUFFLE] is False
+    assert states.attributes[MediaPlayerEntityStateAttribute.MEDIA_SHUFFLE] is False
 
     # Set the return value of the shuffle endpoint to match service call
     mock_mozart_client.get_settings_queue.return_value = PlayQueueSettings(
@@ -1780,4 +1866,4 @@ async def test_async_set_shuffle(
     )
 
     assert (states := hass.states.get(TEST_MEDIA_PLAYER_ENTITY_ID))
-    assert states.attributes[ATTR_MEDIA_SHUFFLE] == shuffle
+    assert states.attributes[MediaPlayerEntityStateAttribute.MEDIA_SHUFFLE] == shuffle

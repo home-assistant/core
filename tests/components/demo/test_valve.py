@@ -13,8 +13,8 @@ from pytest_homeassistant.common import (
 
 from homeassistant.components.demo import DOMAIN, valve as demo_valve
 from homeassistant.components.valve import (
-    ATTR_CURRENT_POSITION,
     DOMAIN as VALVE_DOMAIN,
+    ValveEntityStateAttribute,
     ValveService,
     ValveServiceArgument,
     ValveState,
@@ -101,7 +101,7 @@ async def test_set_valve_position(hass: HomeAssistant) -> None:
     """Test moving the valve to a specific position."""
     state = hass.states.get(BACK_GARDEN)
     assert state is not None
-    assert state.attributes[ATTR_CURRENT_POSITION] == 70
+    assert state.attributes[ValveEntityStateAttribute.CURRENT_POSITION] == 70
 
     # close to 10%
     await hass.services.async_call(
@@ -121,7 +121,7 @@ async def test_set_valve_position(hass: HomeAssistant) -> None:
 
     state = hass.states.get(BACK_GARDEN)
     assert state is not None
-    assert state.attributes[ATTR_CURRENT_POSITION] == 10
+    assert state.attributes[ValveEntityStateAttribute.CURRENT_POSITION] == 10
     assert state.state == ValveState.OPEN
 
     # open to 80%
@@ -142,7 +142,7 @@ async def test_set_valve_position(hass: HomeAssistant) -> None:
 
     state = hass.states.get(BACK_GARDEN)
     assert state is not None
-    assert state.attributes[ATTR_CURRENT_POSITION] == 80
+    assert state.attributes[ValveEntityStateAttribute.CURRENT_POSITION] == 80
     assert state.state == ValveState.OPEN
 
     # test valve is at requested position

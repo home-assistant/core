@@ -10,12 +10,7 @@ from syrupy.assertion import SnapshotAssertion
 from yalexs.manager.activity import INITIAL_LOCK_RESYNC_TIME
 
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockService, LockState
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_OPEN,
-    STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
-)
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceNotSupported
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -122,7 +117,7 @@ async def test_one_lock_operation(
     assert lock_state.attributes["friendly_name"] == "online_with_doorsense Name"
 
     data = {
-        ATTR_ENTITY_ID: "lock.online_with_doorsense_name_online_with_doorsense_name"
+        TargetKey.ENTITY_ID: "lock.online_with_doorsense_name_online_with_doorsense_name"
     }
     await hass.services.async_call(LOCK_DOMAIN, LockService.UNLOCK, data, blocking=True)
 
@@ -161,7 +156,9 @@ async def test_open_lock_operation(hass: HomeAssistant) -> None:
         == LockState.LOCKED
     )
 
-    data = {ATTR_ENTITY_ID: "lock.online_with_unlatch_name_online_with_unlatch_name"}
+    data = {
+        TargetKey.ENTITY_ID: "lock.online_with_unlatch_name_online_with_unlatch_name"
+    }
     await hass.services.async_call(LOCK_DOMAIN, LockService.OPEN, data, blocking=True)
 
     assert (
@@ -187,7 +184,9 @@ async def test_open_lock_operation_socketio_connected(
         == LockState.LOCKED
     )
 
-    data = {ATTR_ENTITY_ID: "lock.online_with_unlatch_name_online_with_unlatch_name"}
+    data = {
+        TargetKey.ENTITY_ID: "lock.online_with_unlatch_name_online_with_unlatch_name"
+    }
     await hass.services.async_call(LOCK_DOMAIN, LockService.OPEN, data, blocking=True)
 
     listener = list(socketio._listeners)[0]
@@ -230,7 +229,7 @@ async def test_one_lock_operation_socketio_connected(
     assert lock_state.attributes["friendly_name"] == "online_with_doorsense Name"
 
     data = {
-        ATTR_ENTITY_ID: "lock.online_with_doorsense_name_online_with_doorsense_name"
+        TargetKey.ENTITY_ID: "lock.online_with_doorsense_name_online_with_doorsense_name"
     }
     await hass.services.async_call(LOCK_DOMAIN, LockService.UNLOCK, data, blocking=True)
 
@@ -324,7 +323,7 @@ async def test_lock_jammed(hass: HomeAssistant) -> None:
     assert lock_state.attributes["friendly_name"] == "online_with_doorsense Name"
 
     data = {
-        ATTR_ENTITY_ID: "lock.online_with_doorsense_name_online_with_doorsense_name"
+        TargetKey.ENTITY_ID: "lock.online_with_doorsense_name_online_with_doorsense_name"
     }
     await hass.services.async_call(LOCK_DOMAIN, LockService.UNLOCK, data, blocking=True)
 
@@ -359,7 +358,7 @@ async def test_lock_throws_exception_on_unknown_status_code(
     assert lock_state.attributes["friendly_name"] == "online_with_doorsense Name"
 
     data = {
-        ATTR_ENTITY_ID: "lock.online_with_doorsense_name_online_with_doorsense_name"
+        TargetKey.ENTITY_ID: "lock.online_with_doorsense_name_online_with_doorsense_name"
     }
     with pytest.raises(ClientResponseError):
         await hass.services.async_call(
@@ -519,11 +518,11 @@ async def test_open_throws_hass_service_not_supported_error(
     mocked_lock_detail = await _mock_operative_yale_lock_detail(hass)
     await _create_yale_with_devices(hass, [mocked_lock_detail])
     entity_id = "lock.a6697750d607098bae8d6baa11ef8063_name_a6697750d607098bae8d6baa11ef8063_name"
-    data = {ATTR_ENTITY_ID: entity_id}
+    data = {TargetKey.ENTITY_ID: entity_id}
     with pytest.raises(
         ServiceNotSupported,
         match=(
-            f"Entity {entity_id} does not support action {LOCK_DOMAIN}.{SERVICE_OPEN}"
+            f"Entity {entity_id} does not support action {LOCK_DOMAIN}.{LockService.OPEN}"
         ),
     ):
         await hass.services.async_call(

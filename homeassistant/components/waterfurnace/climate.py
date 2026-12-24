@@ -5,15 +5,13 @@ from typing import Any, override
 from waterfurnace.waterfurnace import WFException
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -180,12 +178,12 @@ class WaterFurnaceClimate(WaterFurnaceEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set target temperature(s)."""
-        if (hvac_mode := kwargs.get(ATTR_HVAC_MODE)) is not None:
+        if (hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE)) is not None:
             await self.async_set_hvac_mode(hvac_mode)
 
-        low = kwargs.get(ATTR_TARGET_TEMP_LOW)
-        high = kwargs.get(ATTR_TARGET_TEMP_HIGH)
-        temp = kwargs.get(ATTR_TEMPERATURE)
+        low = kwargs.get(ClimateServiceArgument.TARGET_TEMP_LOW)
+        high = kwargs.get(ClimateServiceArgument.TARGET_TEMP_HIGH)
+        temp = kwargs.get(ClimateServiceArgument.TEMPERATURE)
         current_mode = hvac_mode if hvac_mode is not None else self.hvac_mode
         try:
             await self.hass.async_add_executor_job(

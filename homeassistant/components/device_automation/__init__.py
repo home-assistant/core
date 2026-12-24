@@ -231,7 +231,7 @@ async def _async_get_device_automations_from_domain(
     automation_type: DeviceAutomationType,
     device_ids: Iterable[str],
     return_exceptions: bool,
-) -> list[list[dict[str, Any]] | Exception]:
+) -> list[list[dict[str, Any]] | BaseException]:
     """List device automations."""
     try:
         platform = await async_get_device_automation_platform(
@@ -302,7 +302,7 @@ async def async_get_device_automations(
                 device_results, InvalidDeviceAutomationConfig
             ):
                 continue
-            if isinstance(device_results, Exception):
+            if isinstance(device_results, BaseException):
                 logging.getLogger(__name__).error(
                     "Unexpected error fetching device %ss",
                     automation_type.name.lower(),
@@ -377,7 +377,7 @@ def async_validate_entity_schema(
             registry, config[CONF_ENTITY_ID]
         )
 
-    return config
+    return config  # type: ignore[no-any-return]
 
 
 def handle_device_errors(
@@ -396,6 +396,16 @@ def handle_device_errors(
         except DeviceNotFound:
             connection.send_error(
                 msg["id"], websocket_api.ERR_NOT_FOUND, "Device not found"
+            )
+        except InvalidDeviceAutomationConfig as err:
+            # Raised when listing fails, which is not a config validation error
+            connection.send_error(
+                msg["id"],
+                websocket_api.ERR_HOME_ASSISTANT_ERROR,
+                str(err) or "Unknown error",
+                translation_key=err.translation_key,
+                translation_domain=err.translation_domain,
+                translation_placeholders=err.translation_placeholders,
             )
 
     return with_error_handling

@@ -20,7 +20,9 @@ from . import (
 
 
 def _patch_setup():
-    return patch("homeassistant.components.goalzero.async_setup_entry")
+    return patch(
+        "homeassistant.components.goalzero.async_setup_entry", return_value=None
+    )
 
 
 async def test_flow_user(hass: HomeAssistant) -> None:

@@ -2,6 +2,7 @@
 
 import copy
 from datetime import timedelta
+import logging
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
@@ -41,7 +42,6 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from . import (
@@ -73,18 +73,26 @@ from .const import (
     MODEL,
 )
 
+CHILD_1_TEMPERATURE = "sensor.child_1_temperature"
+CHILD_2_TEMPERATURE = "sensor.child_2_temperature"
+HUB_LED = "switch.hub_led"
+COORDINATOR_LOGGER = "homeassistant.components.tplink.coordinator"
+
 
 async def test_configuring_tplink_causes_discovery(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test that specifying empty config does discovery."""
+    """Test that setting up the integration does discovery."""
+    mock_config_entry.add_to_hass(hass)
     with (
         patch("homeassistant.components.tplink.Discover.discover") as discover,
-        patch("homeassistant.components.tplink.Discover.discover_single"),
-        patch("homeassistant.components.tplink.Device.connect"),
+        _patch_single_discovery(),
+        _patch_connect(),
     ):
         discover.return_value = {MagicMock(): MagicMock()}
-        await async_setup_component(hass, tplink.DOMAIN, {tplink.DOMAIN: {}})
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
         # call_count will differ based on number of broadcast addresses
         call_count = len(discover.mock_calls)
@@ -114,6 +122,38 @@ async def test_config_entry_reload(hass: HomeAssistant) -> None:
         await hass.config_entries.async_unload(already_migrated_config_entry.entry_id)
         await hass.async_block_till_done()
         assert already_migrated_config_entry.state is ConfigEntryState.NOT_LOADED
+
+
+@pytest.mark.parametrize(
+    ("modules", "expected_interval"),
+    [
+        pytest.param([], tplink.UPDATE_INTERVAL, id="mains_powered"),
+        pytest.param(["Battery"], tplink.UPDATE_INTERVAL_BATTERY_POWERED, id="battery"),
+    ],
+)
+async def test_update_interval_battery_camera(
+    hass: HomeAssistant, modules: list[str], expected_interval: timedelta
+) -> None:
+    """Test battery-powered cameras are polled less often to save battery."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_HOST: IP_ADDRESS}, unique_id=MAC_ADDRESS
+    )
+    config_entry.add_to_hass(hass)
+    device = _mocked_device()
+    device.modules = {module: MagicMock() for module in modules}
+    with _patch_discovery(device=device), _patch_connect(device=device):
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    coordinator = config_entry.runtime_data.parent_coordinator
+    assert coordinator.update_interval == expected_interval
+
+    device.update.reset_mock()
+    async_fire_time_changed(hass, dt_util.utcnow() + tplink.UPDATE_INTERVAL * 3)
+    await hass.async_block_till_done()
+    expected_calls = 1 if expected_interval == tplink.UPDATE_INTERVAL else 0
+    assert device.update.call_count == expected_calls
 
 
 async def test_config_entry_retry(hass: HomeAssistant) -> None:
@@ -429,6 +469,121 @@ async def test_update_attrs_fails_on_update(
     state = hass.states.get(entity_id)
     assert state.state == STATE_UNAVAILABLE
     assert f"Unable to read data for {IP_ADDRESS} {entity_id}:" not in caplog.text
+
+
+@pytest.fixture
+async def hub_with_children(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connect: AsyncMock,
+    entity_registry_enabled_by_default: None,
+    mock_discovery: AsyncMock,
+) -> tuple[Device, list[Device]]:
+    """Set up a hub with two child sensors."""
+    children = [
+        _mocked_device(
+            alias=f"child {index}",
+            features=["temperature"],
+            device_type=DeviceType.Sensor,
+            device_id=f"child{index}",
+        )
+        for index in (1, 2)
+    ]
+    hub = _mocked_device(
+        alias="hub",
+        children=children,
+        features=["led"],
+        device_type=DeviceType.Hub,
+        device_id="hub_parent",
+    )
+    with override_side_effect(mock_connect["connect"], lambda *_, **__: hub):
+        mock_config_entry.add_to_hass(hass)
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert {state.entity_id for state in hass.states.async_all()} == {
+        CHILD_1_TEMPERATURE,
+        CHILD_2_TEMPERATURE,
+        HUB_LED,
+    }
+    assert not any(s.state == STATE_UNAVAILABLE for s in hass.states.async_all())
+
+    return hub, children
+
+
+async def test_hub_child_offline(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    hub_with_children: tuple[Device, list[Device]],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test only the entities of a child the hub reports offline are unavailable."""
+    _, children = hub_with_children
+    offline_log = (COORDINATOR_LOGGER, logging.INFO, "child 1 (child1) is unavailable")
+    online_log = (
+        COORDINATOR_LOGGER,
+        logging.INFO,
+        "child 1 (child1) is available again",
+    )
+
+    children[0].is_available = False
+
+    freezer.tick(tplink.UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert {
+        s.entity_id for s in hass.states.async_all() if s.state == STATE_UNAVAILABLE
+    } == {CHILD_1_TEMPERATURE}
+    assert caplog.record_tuples.count(offline_log) == 1
+
+    freezer.tick(tplink.UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert caplog.record_tuples.count(offline_log) == 1
+
+    children[0].is_available = True
+
+    freezer.tick(tplink.UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert not any(s.state == STATE_UNAVAILABLE for s in hass.states.async_all())
+    assert caplog.record_tuples.count(online_log) == 1
+
+    freezer.tick(tplink.UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert caplog.record_tuples.count(online_log) == 1
+
+
+async def test_hub_unreachable(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    hub_with_children: tuple[Device, list[Device]],
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the entities of all children are unavailable with the hub."""
+    hub, _ = hub_with_children
+
+    hub.update.side_effect = KasaException
+    freezer.tick(tplink.UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert (
+        mock_config_entry.runtime_data.parent_coordinator.last_update_success is False
+    )
+    assert all(s.state == STATE_UNAVAILABLE for s in hass.states.async_all())
+
+    hub.update.side_effect = None
+    freezer.tick(tplink.UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert not any(s.state == STATE_UNAVAILABLE for s in hass.states.async_all())
 
 
 async def test_feature_no_category(

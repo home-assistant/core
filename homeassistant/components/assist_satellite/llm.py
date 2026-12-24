@@ -1,12 +1,10 @@
 """LLM tools for the assist_satellite integration."""
 
-import asyncio
 from typing import Any, override
 
 import probatio
 
 from homeassistant.components.llm import LLMTools
-from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, intent
 from homeassistant.helpers.llm import (
@@ -18,12 +16,8 @@ from homeassistant.helpers.llm import (
     ToolResult,
 )
 
-from .const import DOMAIN, AssistSatelliteService, AssistSatelliteServiceArgument
-from .intent import async_get_broadcast_entity_ids
-
-# Long enough to report errors that happen before playback starts, such as a
-# busy satellite. The rest of the broadcast runs in the background.
-ANNOUNCE_ERROR_TIMEOUT = 0.1
+from .const import DOMAIN
+from .intent import async_broadcast, async_get_broadcast_entity_ids
 
 
 class BroadcastTool(Tool):
@@ -88,20 +82,12 @@ class BroadcastTool(Tool):
                 raise intent.MatchFailedError(result=result, constraints=constraints)
             states = result.states
 
-        announce_task = hass.async_create_task(
-            hass.services.async_call(
-                DOMAIN,
-                AssistSatelliteService.ANNOUNCE,
-                {AssistSatelliteServiceArgument.MESSAGE: args["message"]},
-                blocking=True,
-                context=llm_context.context,
-                target={TargetKey.ENTITY_ID: [state.entity_id for state in states]},
-            ),
-            f"{DOMAIN}_broadcast",
+        await async_broadcast(
+            hass,
+            args["message"],
+            [state.entity_id for state in states],
+            llm_context.context,
         )
-        done, _ = await asyncio.wait({announce_task}, timeout=ANNOUNCE_ERROR_TIMEOUT)
-        if done:
-            announce_task.result()
         return ToolResult(data={"satellites": [state.name for state in states]})
 
 

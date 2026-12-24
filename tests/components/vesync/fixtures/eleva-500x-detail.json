@@ -1,0 +1,26 @@
+{
+  "code": 0,
+  "msg": "request success",
+  "traceId": "1234",
+  "result": {
+    "code": 0,
+    "result": {
+      "powerSwitch": 1,
+      "filterLifePercent": 96,
+      "workMode": "manual",
+      "manualSpeedLevel": 1,
+      "fanSpeedLevel": 1,
+      "AQLevel": 1,
+      "PM25": 1,
+      "AQI": 150,
+      "screenState": 1,
+      "childLockSwitch": 0,
+      "screenSwitch": 1,
+      "lightDetectionSwitch": 1,
+      "environmentLightState": 1,
+      "timerRemain": 0,
+      "scheduleCount": 0,
+      "errorCode": 0
+    }
+  }
+}

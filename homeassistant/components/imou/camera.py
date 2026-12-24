@@ -13,6 +13,7 @@ from homeassistant.components.camera import (
     CameraEntityDescription,
     CameraEntityFeature,
 )
+from homeassistant.const import CONF_VERIFY_SSL
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_point_in_utc_time
@@ -31,11 +32,12 @@ PARALLEL_UPDATES = 0
 CAMERA_STREAM_RESOLUTION_SD = "SD"
 
 # Defaults for pyimouapi ImouHaDeviceManager APIs (async_get_device_stream / async_get_device_image).
-PYIMOUAPI_LIVE_PROTOCOL = "https"
+# Cloud HTTPS HLS fails ffmpeg peer checks; request the HTTP playlist instead.
+PYIMOUAPI_LIVE_PROTOCOL = "http"
 PYIMOUAPI_SNAPSHOT_WAIT_SECONDS = 3
 
-# An established pull keeps the cloud ticket valid. About 10s after the last
-# viewer, drop the cached Stream so the next open fetches a new URL.
+# A short-lived RTSP ticket is dropped about 10s after the last viewer so the
+# next open fetches a new URL. HLS addresses do not expire and stay cached.
 STREAM_IDLE_CHECK = timedelta(seconds=10)
 # Matches homeassistant.components.stream.const.OUTPUT_STARTUP_TIMEOUT (60).
 _STREAM_OUTPUT_STARTUP_TIMEOUT = 60
@@ -103,6 +105,8 @@ class ImouCamera(ImouEntity, Camera):
         """Initialize the camera entity."""
         Camera.__init__(self)
         super().__init__(coordinator, description, device)
+        # Segment hosts may still present a certificate ffmpeg rejects.
+        self.stream_options[CONF_VERIFY_SSL] = False
         self._idle_unsub: Callable[[], None] | None = None
         self._idle_output_reschedules = 0
 
@@ -115,14 +119,17 @@ class ImouCamera(ImouEntity, Camera):
     @override
     @async_wrap_imou_command("get_stream_failed")
     async def stream_source(self) -> str | None:
-        """Return a live stream URL and watch for the last viewer leaving."""
+        """Return the live URL. Only a shared RTSP ticket is aged out."""
         url = await self.coordinator.device_manager.async_get_device_stream(
             self.device,
             self.entity_description.resolution,
             PYIMOUAPI_LIVE_PROTOCOL,
         )
-        self._idle_output_reschedules = 0
-        self._schedule_idle_check()
+        if url is not None and url.startswith("rtsp://"):
+            self._idle_output_reschedules = 0
+            self._schedule_idle_check()
+        else:
+            self._cancel_idle_check()
         return url
 
     def _schedule_idle_check(self) -> None:

@@ -58,6 +58,7 @@ _CHARGING_STATE_MAP = {
     ChargingState.CONSERVING: "conserving",
     ChargingState.DISCHARGING: "discharging",
     ChargingState.CHARGING_INTERRUPTED: "charging_interrupted",
+    ChargingState.CHARGING_ERROR: "charging_error",
 }
 
 _CHARGE_TYPE_MAP = {
@@ -278,6 +279,7 @@ SENSOR_TYPES: tuple[SkodaSensorEntityDescription, ...] = (
         key="fuel_level",
         translation_key="fuel_level",
         native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:gas-station",
         required_capabilities=frozenset({VehicleCapability.FUEL_STATUS}),
         is_supported_fn=_fuel_level_supported,
@@ -288,6 +290,7 @@ SENSOR_TYPES: tuple[SkodaSensorEntityDescription, ...] = (
         translation_key="battery_percentage",
         native_unit_of_measurement=PERCENTAGE,
         device_class=SensorDeviceClass.BATTERY,
+        state_class=SensorStateClass.MEASUREMENT,
         required_capabilities=frozenset({VehicleCapability.CHARGING}),
         value_fn=_battery_percentage_value,
     ),
@@ -296,6 +299,7 @@ SENSOR_TYPES: tuple[SkodaSensorEntityDescription, ...] = (
         translation_key="total_range",
         native_unit_of_measurement=UnitOfLength.KILOMETERS,
         device_class=SensorDeviceClass.DISTANCE,
+        state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:car-traction-control",
         required_capabilities=frozenset({VehicleCapability.FUEL_STATUS}),
         value_fn=_total_range_value,
@@ -305,6 +309,7 @@ SENSOR_TYPES: tuple[SkodaSensorEntityDescription, ...] = (
         translation_key="electric_range",
         native_unit_of_measurement=UnitOfLength.KILOMETERS,
         device_class=SensorDeviceClass.DISTANCE,
+        state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:car-traction-control",
         required_capabilities=frozenset({VehicleCapability.CHARGING}),
         value_fn=_electric_range_value,
@@ -338,6 +343,7 @@ SENSOR_TYPES: tuple[SkodaSensorEntityDescription, ...] = (
             "conserving",
             "discharging",
             "charging_interrupted",
+            "charging_error",
         ],
         icon="mdi:battery-charging",
         required_capabilities=frozenset({VehicleCapability.CHARGING}),

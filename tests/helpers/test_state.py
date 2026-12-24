@@ -6,11 +6,10 @@ from unittest.mock import patch
 import pytest
 from pytest_homeassistant.common import async_mock_service
 
+from homeassistant.components.light import LightService
 from homeassistant.components.lock import LockState
 from homeassistant.components.sun import STATE_ABOVE_HORIZON, STATE_BELOW_HORIZON
 from homeassistant.const import (
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_CLOSED,
     STATE_HOME,
     STATE_NOT_HOME,
@@ -57,7 +56,7 @@ async def test_call_to_component(hass: HomeAssistant) -> None:
 
 async def test_reproduce_with_no_entity(hass: HomeAssistant) -> None:
     """Test reproduce_state with no entity."""
-    calls = async_mock_service(hass, "light", SERVICE_TURN_ON)
+    calls = async_mock_service(hass, "light", LightService.TURN_ON)
 
     await state.async_reproduce_state(hass, State("light.test", "on"))
 
@@ -68,8 +67,8 @@ async def test_reproduce_with_no_entity(hass: HomeAssistant) -> None:
 
 
 async def test_reproduce_turn_on(hass: HomeAssistant) -> None:
-    """Test reproduce_state with SERVICE_TURN_ON."""
-    calls = async_mock_service(hass, "light", SERVICE_TURN_ON)
+    """Test reproduce_state with LightService.TURN_ON."""
+    calls = async_mock_service(hass, "light", LightService.TURN_ON)
 
     hass.states.async_set("light.test", "off")
 
@@ -80,13 +79,13 @@ async def test_reproduce_turn_on(hass: HomeAssistant) -> None:
     assert len(calls) > 0
     last_call = calls[-1]
     assert last_call.domain == "light"
-    assert last_call.service == SERVICE_TURN_ON
+    assert last_call.service == LightService.TURN_ON
     assert last_call.data.get("entity_id") == "light.test"
 
 
 async def test_reproduce_turn_off(hass: HomeAssistant) -> None:
-    """Test reproduce_state with SERVICE_TURN_OFF."""
-    calls = async_mock_service(hass, "light", SERVICE_TURN_OFF)
+    """Test reproduce_state with LightService.TURN_OFF."""
+    calls = async_mock_service(hass, "light", LightService.TURN_OFF)
 
     hass.states.async_set("light.test", "on")
 
@@ -97,13 +96,13 @@ async def test_reproduce_turn_off(hass: HomeAssistant) -> None:
     assert len(calls) > 0
     last_call = calls[-1]
     assert last_call.domain == "light"
-    assert last_call.service == SERVICE_TURN_OFF
+    assert last_call.service == LightService.TURN_OFF
     assert last_call.data.get("entity_id") == "light.test"
 
 
 async def test_reproduce_complex_data(hass: HomeAssistant) -> None:
     """Test reproduce_state with complex service data."""
-    calls = async_mock_service(hass, "light", SERVICE_TURN_ON)
+    calls = async_mock_service(hass, "light", LightService.TURN_ON)
 
     hass.states.async_set("light.test", "off")
 
@@ -118,13 +117,13 @@ async def test_reproduce_complex_data(hass: HomeAssistant) -> None:
     assert len(calls) > 0
     last_call = calls[-1]
     assert last_call.domain == "light"
-    assert last_call.service == SERVICE_TURN_ON
+    assert last_call.service == LightService.TURN_ON
     assert last_call.data.get("rgb_color") == complex_data
 
 
 async def test_reproduce_bad_state(hass: HomeAssistant) -> None:
     """Test reproduce_state with bad state."""
-    calls = async_mock_service(hass, "light", SERVICE_TURN_ON)
+    calls = async_mock_service(hass, "light", LightService.TURN_ON)
 
     hass.states.async_set("light.test", "off")
 

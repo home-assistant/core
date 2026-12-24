@@ -4,10 +4,19 @@ from dataclasses import dataclass
 from datetime import datetime
 import logging
 import os
+import re
 from typing import TYPE_CHECKING, Any, NamedTuple, override
 
 from psutil import Process
-from psutil._ntuples import sbattery, sdiskusage, shwtemp, snetio, snicaddr, sswap
+from psutil._ntuples import (
+    sbattery,
+    sdiskpart,
+    sdiskusage,
+    shwtemp,
+    snetio,
+    snicaddr,
+    sswap,
+)
 import psutil_home_assistant as ha_psutil
 
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
@@ -17,12 +26,15 @@ from homeassistant.helpers.update_coordinator import TimestampDataUpdateCoordina
 from homeassistant.util import dt as dt_util
 
 from .const import CONF_PROCESS, PROCESS_ERRORS
-from .util import get_all_pressure_info, read_fan_speed
+from .util import get_all_pressure_info, is_disk_mount, read_fan_speed
 
 if TYPE_CHECKING:
     from . import SystemMonitorConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
+
+# Docker names the bridge of each network after the network ID
+DOCKER_BRIDGE = re.compile(r"br-[0-9a-f]{12}")
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -33,11 +45,13 @@ class SensorData:
     battery: sbattery | None
     boot_time: datetime
     cpu_percent: float | None
+    disk_mounts: set[str]
     disk_usage: dict[str, sdiskusage]
     fan_speed: dict[str, int]
     io_counters: dict[str, snetio]
     load: tuple[float, float, float]
     memory: VirtualMemory
+    network_interfaces: set[str]
     pressure: dict[str, Any]
     process_fds: dict[str, int]
     processes: list[Process]
@@ -67,11 +81,13 @@ class SensorData:
             "battery": str(self.battery),
             "boot_time": str(self.boot_time),
             "cpu_percent": str(self.cpu_percent),
+            "disk_mounts": sorted(self.disk_mounts),
             "disk_usage": disk_usage,
             "fan_speed": fan_speed,
             "io_counters": io_counters,
             "load": str(self.load),
             "memory": str(self.memory),
+            "network_interfaces": sorted(self.network_interfaces),
             "pressure": self.pressure,
             "process_fds": self.process_fds,
             "processes": str(self.processes),
@@ -118,6 +134,10 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
         self._psutil = psutil_wrapper.psutil
         self._arguments = arguments
         self.boot_time: datetime | None = None
+        self.battery_missing = False
+
+        self._disk_partitions: set[sdiskpart] = set()
+        self._disk_mounts: set[sdiskpart] = set()
 
         self._initial_update: bool = True
         self.update_subscribers: dict[tuple[str, str], set[str]] = (
@@ -165,16 +185,21 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
             _LOGGER.debug("cpu_percent: %s", cpu_percent)
 
         self._initial_update = False
+        # Throughput is a rate over time: when the network counters did not
+        # change, the listeners still have to run so the rate drops to 0
+        self.always_update = bool(self.update_subscribers[("io_counters", "")])
         return SensorData(
             addresses=_data["addresses"],
             battery=_data["battery"],
             boot_time=_data["boot_time"],
             cpu_percent=cpu_percent,
+            disk_mounts=_data["disk_mounts"],
             disk_usage=_data["disks"],
             fan_speed=_data["fan_speed"],
             io_counters=_data["io_counters"],
             load=load,
             memory=_data["memory"],
+            network_interfaces=_data["network_interfaces"],
             pressure=_data["pressure"],
             process_fds=_data["process_fds"],
             processes=_data["processes"],
@@ -182,11 +207,28 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
             temperatures=_data["temperatures"],
         )
 
+    def _update_disk_mounts(self) -> set[str]:
+        """Update disk mounts and return the mount points.
+
+        Only new partitions are checked, so a mount that does not respond
+        is not accessed on every update. A partition that is mounted again
+        with another device or file system type counts as new.
+        """
+        partitions = set(self._psutil.disk_partitions(all=True))
+        for part in partitions - self._disk_partitions:
+            if is_disk_mount(self._psutil, part):
+                self._disk_mounts.add(part)
+        self._disk_partitions = partitions
+        self._disk_mounts &= partitions
+        _LOGGER.debug("disk mounts: %s", self._disk_mounts)
+        return {part.mountpoint for part in self._disk_mounts}
+
     def update_data(self) -> dict[str, Any]:
         """To be extended by data update coordinators."""
+        disk_mounts = self._update_disk_mounts()
         disks: dict[str, sdiskusage] = {}
-        for argument in self._arguments:
-            if self.update_subscribers[("disks", argument)] or self._initial_update:
+        for argument in {*self._arguments, *disk_mounts}:
+            if self.update_subscribers.get(("disks", argument)) or self._initial_update:
                 try:
                     usage: sdiskusage = self._psutil.disk_usage(argument)
                     _LOGGER.debug("sdiskusagefor %s: %s", argument, usage)
@@ -212,15 +254,26 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
                 memory.total, memory.available, memory.percent, memory.used, memory.free
             )
 
-        io_counters: dict[str, snetio] | None = None
-        if self.update_subscribers[("io_counters", "")] or self._initial_update:
-            io_counters = self._psutil.net_io_counters(pernic=True)
-            _LOGGER.debug("io_counters: %s", io_counters)
+        # Always read, to find network interfaces that come and go
+        addresses: dict[str, list[snicaddr]] = self._psutil.net_if_addrs()
+        _LOGGER.debug("ip_addresses: %s", addresses)
+        # Don't load docker virtual network interfaces and bridges
+        network_interfaces = {
+            interface
+            for interface in addresses
+            if not interface.startswith("veth")
+            and not DOCKER_BRIDGE.fullmatch(interface)
+        }
 
-        addresses: dict[str, list[snicaddr]] | None = None
-        if self.update_subscribers[("addresses", "")] or self._initial_update:
-            addresses = self._psutil.net_if_addrs()
-            _LOGGER.debug("ip_addresses: %s", addresses)
+        io_counters: dict[str, snetio] = {}
+        # Entities of a new network interface are created from this update
+        if (
+            self.update_subscribers[("io_counters", "")]
+            or self._initial_update
+            or network_interfaces - self.data.network_interfaces
+        ):
+            io_counters = self._psutil.net_io_counters(pernic=True) or {}
+            _LOGGER.debug("io_counters: %s", io_counters)
 
         if self._initial_update:
             # Boot time only needs to refresh on first pass
@@ -287,10 +340,14 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
             try:
                 battery = self._psutil.sensors_battery()
                 _LOGGER.debug("battery: %s", battery)
-            except (FileNotFoundError, PermissionError) as err:
+                self.battery_missing = battery is None
+            except PermissionError as err:
                 _LOGGER.debug("OS error when accessing battery sensors: %s", err)
-            except AttributeError:
-                _LOGGER.debug("OS does not provide battery sensors")
+            except (FileNotFoundError, AttributeError) as err:
+                # Without the power supply class in the kernel, or without battery
+                # support in psutil, no battery can appear
+                _LOGGER.debug("OS does not provide battery sensors: %s", err)
+                self.battery_missing = True
 
         pressure: dict[str, Any] = {}
         if self.update_subscribers[("pressure", "")] or self._initial_update:
@@ -301,10 +358,12 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
             "addresses": addresses,
             "battery": battery,
             "boot_time": self.boot_time,
+            "disk_mounts": disk_mounts,
             "disks": disks,
             "fan_speed": fan_speed,
             "io_counters": io_counters,
             "memory": memory,
+            "network_interfaces": network_interfaces,
             "pressure": pressure,
             "process_fds": process_fds,
             "processes": selected_processes,

@@ -9,12 +9,11 @@ from pylibrespot_java import LibrespotJavaAPI
 
 from homeassistant.components import media_source
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_ANNOUNCE,
-    ATTR_MEDIA_ENQUEUE,
     BrowseMedia,
     MediaPlayerEnqueue,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
     MediaType,
     async_process_play_media_url,
@@ -806,16 +805,16 @@ class ForkedDaapdMaster(MediaPlayerEntity):
             _LOGGER.warning("Media type '%s' not supported", media_type)
             return
 
-        if kwargs.get(ATTR_MEDIA_ANNOUNCE):
+        if kwargs.get(MediaPlayerServiceArgument.ANNOUNCE):
             await self._async_announce(media_id)
             return
 
-        # if kwargs[ATTR_MEDIA_ENQUEUE] is None, we assume MediaPlayerEnqueue.REPLACE
-        # if kwargs[ATTR_MEDIA_ENQUEUE] is True, we assume MediaPlayerEnqueue.ADD
-        # kwargs[ATTR_MEDIA_ENQUEUE] is assumed to never be False
+        # if the enqueue field is None, we assume MediaPlayerEnqueue.REPLACE
+        # if the enqueue field is True, we assume MediaPlayerEnqueue.ADD
+        # the enqueue field is assumed to never be False
         # See https://github.com/home-assistant/architecture/issues/765
         enqueue: bool | MediaPlayerEnqueue = kwargs.get(
-            ATTR_MEDIA_ENQUEUE, MediaPlayerEnqueue.REPLACE
+            MediaPlayerServiceArgument.ENQUEUE, MediaPlayerEnqueue.REPLACE
         )
         if enqueue in {True, MediaPlayerEnqueue.ADD, MediaPlayerEnqueue.REPLACE}:
             await self.api.add_to_queue(

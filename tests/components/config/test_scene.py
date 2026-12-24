@@ -148,6 +148,118 @@ async def test_update_scene_with_error(
 
 
 @pytest.mark.parametrize("scene_config", [{}])
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        pytest.param(
+            {
+                "platform": "homeassistant",
+                "states": [{"name": "Lights off", "entities": {}}],
+            },
+            "Message malformed: key not allowed at 'platform'",
+            id="platform_config",
+        ),
+        pytest.param(
+            {"platform": "homeassistant", "states": []},
+            "Message malformed: key not allowed at 'platform'",
+            id="platform_config_without_scenes",
+        ),
+        pytest.param(
+            {"platform": "hue"},
+            "Message malformed: key not allowed at 'platform'",
+            id="other_platform",
+        ),
+        pytest.param(
+            {"platform": "homeassistant", "name": "Lights off", "entities": {}},
+            "Message malformed: key not allowed at 'platform'",
+            id="scene_with_platform",
+        ),
+        pytest.param(
+            [{"name": "Lights off", "entities": {}}],
+            "Message malformed: expected a mapping",
+            id="list_of_scenes",
+        ),
+        pytest.param(
+            [{"id": "light_off", "name": "Lights off", "entities": {}}],
+            "Message malformed: expected a mapping",
+            id="list_of_scenes_with_id",
+        ),
+        pytest.param([], "Message malformed: expected a mapping", id="empty_list"),
+        pytest.param("Lights off", "Message malformed: expected a mapping", id="str"),
+        pytest.param(5, "Message malformed: expected a mapping", id="int"),
+        pytest.param(None, "Message malformed: expected a mapping", id="null"),
+    ],
+)
+@pytest.mark.usefixtures("setup_scene")
+async def test_update_scene_not_a_single_scene(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    hass_config_store: dict[str, Any],
+    body: Any,
+    message: str,
+) -> None:
+    """Test a config which is not a single scene is rejected."""
+    with patch.object(config, "SECTIONS", [scene]):
+        await async_setup_component(hass, DOMAIN, {})
+
+    client = await hass_client()
+
+    orig_data = [{"id": "light_on"}]
+    hass_config_store["scenes.yaml"] = orig_data
+
+    resp = await client.post(
+        "/api/config/scene/config/light_off", data=json.dumps(body)
+    )
+    await hass.async_block_till_done()
+
+    assert resp.status == HTTPStatus.BAD_REQUEST
+    assert await resp.json() == {"message": message}
+    assert hass_config_store["scenes.yaml"] == [{"id": "light_on"}]
+
+
+@pytest.mark.parametrize("scene_config", [{}])
+@pytest.mark.usefixtures("setup_scene")
+async def test_get_and_update_scene_round_trip(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    hass_config_store: dict[str, Any],
+) -> None:
+    """Test a stored scene can be fetched and stored again unchanged."""
+    with patch.object(config, "SECTIONS", [scene]):
+        await async_setup_component(hass, DOMAIN, {})
+
+    client = await hass_client()
+
+    stored_scene = {
+        "id": "light_off",
+        "name": "Lights off",
+        "entities": {
+            "light.bedroom": {"state": "on", "brightness": 100},
+            "light.kitchen": "off",
+        },
+        "icon": "mdi:lightbulb-off",
+        "metadata": {"light.bedroom": {"entity_only": True}},
+    }
+    hass_config_store["scenes.yaml"] = [{"id": "light_on"}, stored_scene]
+
+    resp = await client.get("/api/config/scene/config/light_off")
+    assert resp.status == HTTPStatus.OK
+    fetched_scene = await resp.json()
+    assert fetched_scene == stored_scene
+
+    resp = await client.post(
+        "/api/config/scene/config/light_off", data=json.dumps(fetched_scene)
+    )
+    await hass.async_block_till_done()
+
+    assert resp.status == HTTPStatus.OK
+    assert await resp.json() == {"result": "ok"}
+    assert hass_config_store["scenes.yaml"] == [{"id": "light_on"}, stored_scene]
+    assert list(hass_config_store["scenes.yaml"][1]) == list(stored_scene)
+    assert sorted(hass.states.async_entity_ids("scene")) == ["scene.lights_off"]
+
+
+@pytest.mark.parametrize("scene_config", [{}])
 @pytest.mark.usefixtures("setup_scene")
 async def test_bad_formatted_scene(
     hass: HomeAssistant,

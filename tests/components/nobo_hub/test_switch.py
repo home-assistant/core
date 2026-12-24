@@ -8,12 +8,8 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.nobo_hub.const import DOMAIN
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, Platform
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -44,8 +40,8 @@ async def test_switch_entities(
 @pytest.mark.parametrize(
     ("service", "expected_override_allowed"),
     [
-        (SERVICE_TURN_ON, nobo.API.OVERRIDE_NOT_ALLOWED),
-        (SERVICE_TURN_OFF, nobo.API.OVERRIDE_ALLOWED),
+        (SwitchService.TURN_ON, nobo.API.OVERRIDE_NOT_ALLOWED),
+        (SwitchService.TURN_OFF, nobo.API.OVERRIDE_ALLOWED),
     ],
     ids=["turn_on_disables", "turn_off_enables"],
 )
@@ -60,7 +56,7 @@ async def test_switch_updates_zone(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: SWITCH_ENTITY},
+        {TargetKey.ENTITY_ID: SWITCH_ENTITY},
         blocking=True,
     )
     mock_nobo_hub.async_update_zone.assert_called_once_with(
@@ -68,7 +64,7 @@ async def test_switch_updates_zone(
     )
 
 
-@pytest.mark.parametrize("service", [SERVICE_TURN_ON, SERVICE_TURN_OFF])
+@pytest.mark.parametrize("service", [SwitchService.TURN_ON, SwitchService.TURN_OFF])
 @pytest.mark.usefixtures("init_integration")
 async def test_switch_wraps_library_error(
     hass: HomeAssistant,
@@ -81,7 +77,7 @@ async def test_switch_wraps_library_error(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: SWITCH_ENTITY},
+            {TargetKey.ENTITY_ID: SWITCH_ENTITY},
             blocking=True,
         )
     assert exc_info.value.translation_domain == DOMAIN

@@ -15,10 +15,11 @@ from homeassistant.components.climate import (
     ClimateEntityDescription,
     ClimateEntityFeature,
     ClimateEntityStateAttribute,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -149,8 +150,8 @@ class ScreenLogicClimate(ScreenLogicPushEntity, ClimateEntity, RestoreEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Change the setpoint of the heater."""
-        if (temperature := kwargs.get(ATTR_TEMPERATURE)) is None:
-            raise ValueError(f"Expected attribute {ATTR_TEMPERATURE}")
+        if (temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
+            raise ValueError(f"Expected attribute {ClimateServiceArgument.TEMPERATURE}")
 
         try:
             await self.gateway.async_set_heat_temp(

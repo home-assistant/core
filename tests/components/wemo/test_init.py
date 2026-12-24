@@ -7,7 +7,7 @@ from unittest.mock import create_autospec, patch
 from pytest_homeassistant.common import async_fire_time_changed
 import pywemo
 
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.wemo import (
     CONF_DISCOVERY,
     CONF_STATIC,
@@ -131,7 +131,7 @@ async def test_reload_config_entry(
         entity_entries = list(entity_registry.entities.values())
         assert len(entity_entries) == 1
         await entity_test_helpers.test_turn_off_state(
-            hass, entity_entries[0], SWITCH_DOMAIN
+            hass, entity_entries[0], SWITCH_DOMAIN, SwitchService.TURN_OFF
         )
 
         entries = hass.config_entries.async_entries(DOMAIN)

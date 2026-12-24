@@ -6,6 +6,7 @@
     },
     "error": {
       "cannot_connect": "Failed to connect: {error}",
+      "device_in_use": "This connection is already in use with different Modbus link settings. All devices on one connection must use the same settings.",
       "inverter_silent": "The adapter is reachable, but the inverter behind it did not answer. A PV inverter switches off without sunlight, so try again in daylight. Otherwise, check the unit ID and the adapter's serial settings.",
       "unrecognized_inverter": "The device answered, but neither its serial number nor its register masks identify a known Sofar model."
     },
@@ -546,6 +547,11 @@
         }
       }
     },
+    "number": {
+      "battery_priority_cutoff_soc": {
+        "name": "Battery priority cut-off state of charge"
+      }
+    },
     "select": {
       "charger_use_mode": {
         "name": "Charger use mode",
@@ -1076,6 +1082,14 @@
       "voltage_phase_l2n": {
         "name": "Voltage phase L2N"
       }
+    },
+    "switch": {
+      "battery_priority": {
+        "name": "Battery priority"
+      },
+      "grid_charging": {
+        "name": "Grid charging"
+      }
     }
   },
   "exceptions": {
@@ -1152,8 +1166,8 @@
           "name": "Charge cut-off state of charge"
         },
         "config_entry_id": {
-          "description": "The Sofar inverter to send this to.",
-          "name": "Inverter"
+          "description": "[%key:component::sofar::services::set_active_power_limit::fields::config_entry_id::description%]",
+          "name": "[%key:component::sofar::services::set_active_power_limit::fields::config_entry_id::name%]"
         },
         "off_grid_discharge_cutoff_soc": {
           "description": "The charge level at which the battery stops discharging during a grid outage. 10 to 30%, at most the on-grid cut-off.",
@@ -1174,8 +1188,8 @@
       "description": "Limits how much power the inverter exports to the grid.",
       "fields": {
         "config_entry_id": {
-          "description": "The Sofar inverter to send this to.",
-          "name": "Inverter"
+          "description": "[%key:component::sofar::services::set_active_power_limit::fields::config_entry_id::description%]",
+          "name": "[%key:component::sofar::services::set_active_power_limit::fields::config_entry_id::name%]"
         },
         "max_power": {
           "description": "The export ceiling in watts. The inverter only accepts multiples of 100 W.",
@@ -1200,8 +1214,8 @@
           "name": "Minimum battery power"
         },
         "config_entry_id": {
-          "description": "The Sofar inverter to send this to.",
-          "name": "Inverter"
+          "description": "[%key:component::sofar::services::set_active_power_limit::fields::config_entry_id::description%]",
+          "name": "[%key:component::sofar::services::set_active_power_limit::fields::config_entry_id::name%]"
         },
         "grid_power": {
           "description": "The power to draw from the grid, or to export when negative.",
@@ -1218,8 +1232,8 @@
           "name": "Timeout action"
         },
         "config_entry_id": {
-          "description": "The Sofar inverter to send this to.",
-          "name": "Inverter"
+          "description": "[%key:component::sofar::services::set_active_power_limit::fields::config_entry_id::description%]",
+          "name": "[%key:component::sofar::services::set_active_power_limit::fields::config_entry_id::name%]"
         },
         "timeout": {
           "description": "How long a passive-mode command holds, in seconds.",

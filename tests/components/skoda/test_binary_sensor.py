@@ -14,6 +14,8 @@ from pytest_homeassistant.common import (
 from skoda_public_api.models.enums import (
     AirConditioningState,
     AuxiliaryHeatingState,
+    LockState,
+    MovementState,
     PlugConnectionState,
 )
 from skoda_public_api.models.vehicle import VehicleResponse
@@ -35,6 +37,7 @@ def platforms() -> Generator[None]:
         yield
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.parametrize(
     "vehicle_fixture", ["vehicle_electric.json", "vehicle_hybrid.json"]
 )
@@ -100,13 +103,16 @@ async def test_lock_prefers_reliable_lock_status(
     assert state.state == expected_state
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.parametrize(
     ("entity_id", "initial_state"),
     [
         ("binary_sensor.enyaq_coupe_doors", STATE_OFF),
         ("binary_sensor.enyaq_coupe_charging_cable", STATE_ON),
+        ("binary_sensor.enyaq_coupe_charging_cable_lock", STATE_OFF),
         ("binary_sensor.enyaq_coupe_air_conditioning", STATE_OFF),
         ("binary_sensor.enyaq_coupe_auxiliary_heating", STATE_OFF),
+        ("binary_sensor.enyaq_coupe_moving", STATE_OFF),
     ],
 )
 async def test_binary_sensor_unknown_when_data_missing(
@@ -160,6 +166,56 @@ async def test_charging_cable_state(
     assert state.state == expected_state
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    ("lock_state", "expected_state"),
+    [
+        (LockState.UNLOCKED, STATE_ON),
+        (LockState.LOCKED, STATE_OFF),
+        (LockState.UNKNOWN, STATE_UNKNOWN),
+        (None, STATE_UNKNOWN),
+    ],
+)
+async def test_charging_cable_lock_state(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_skoda_client: AsyncMock,
+    lock_state: LockState | None,
+    expected_state: str,
+) -> None:
+    """Test the charging cable lock sensor follows the plug lock state."""
+    vehicle = mock_skoda_client.get_vehicle.return_value.vehicle
+    vehicle.charging.status.plug_lock_state = lock_state
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert (state := hass.states.get("binary_sensor.enyaq_coupe_charging_cable_lock"))
+    assert state.state == expected_state
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    "entity_id",
+    [
+        "binary_sensor.enyaq_coupe_charging_cable",
+        "binary_sensor.enyaq_coupe_charging_cable_lock",
+    ],
+)
+async def test_charging_cable_sensors_without_charging_status(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_skoda_client: AsyncMock,
+    entity_id: str,
+) -> None:
+    """Test the charging cable sensors are unknown without a charging status."""
+    mock_skoda_client.get_vehicle.return_value.vehicle.charging.status = None
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert (state := hass.states.get(entity_id))
+    assert state.state == STATE_UNKNOWN
+
+
 @pytest.mark.parametrize(
     ("air_conditioning_state", "expected_state"),
     [
@@ -209,4 +265,29 @@ async def test_auxiliary_heating_state(
     await setup_integration(hass, mock_config_entry)
 
     assert (state := hass.states.get("binary_sensor.enyaq_coupe_auxiliary_heating"))
+    assert state.state == expected_state
+
+
+@pytest.mark.parametrize(
+    ("movement_state", "expected_state"),
+    [
+        pytest.param(MovementState.IN_MOTION, STATE_ON, id="in_motion"),
+        pytest.param(MovementState.PARKED, STATE_OFF, id="parked"),
+        pytest.param(MovementState.UNKNOWN, STATE_UNKNOWN, id="unknown"),
+    ],
+)
+async def test_moving_state(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_skoda_client: AsyncMock,
+    movement_state: MovementState,
+    expected_state: str,
+) -> None:
+    """Test the moving sensor follows the parking position state."""
+    vehicle = mock_skoda_client.get_vehicle.return_value.vehicle
+    vehicle.parking_position.state = movement_state
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert (state := hass.states.get("binary_sensor.enyaq_coupe_moving"))
     assert state.state == expected_state

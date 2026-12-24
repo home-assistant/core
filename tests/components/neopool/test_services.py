@@ -19,7 +19,6 @@ from homeassistant.exceptions import (
     Unauthorized,
 )
 from homeassistant.helpers import device_registry as dr
-from homeassistant.setup import async_setup_component
 import homeassistant.util.dt as dt_util
 
 from . import setup_integration
@@ -118,14 +117,14 @@ async def test_explicit_device_id_must_be_loaded(
     assert exc_info.value.translation_key == "device_not_found"
 
 
+@pytest.mark.usefixtures("mock_neopool_client")
 async def test_no_loaded_entry_raises(
     hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Calling the service before any entry is loaded raises."""
-    # async_setup is invoked by HA before any entry, so the service is
-    # registered globally, but no LOADED entry exists yet.
-
-    assert await async_setup_component(hass, DOMAIN, {})
+    """Calling the service when no entry is loaded raises."""
+    await setup_integration(hass, mock_config_entry)
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     with pytest.raises(ServiceValidationError) as exc_info:

@@ -3,7 +3,7 @@
 from collections.abc import Iterable
 from typing import Any, override
 
-from homeassistant.components.remote import ATTR_NUM_REPEATS, RemoteEntity
+from homeassistant.components.remote import RemoteEntity, RemoteServiceArgument
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -48,7 +48,7 @@ class SamsungTVRemote(SamsungTVEntity, RemoteEntity):
             LOGGER.debug("TV is powering off, not sending keys: %s", command)
             return
 
-        num_repeats = kwargs[ATTR_NUM_REPEATS]
+        num_repeats = kwargs[RemoteServiceArgument.NUM_REPEATS]
         command_list = list(command)
 
         for _ in range(num_repeats):

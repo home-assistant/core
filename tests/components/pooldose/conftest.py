@@ -73,6 +73,7 @@ def mock_config_entry(device_info: dict[str, Any]) -> MockConfigEntry:
         data={CONF_HOST: "192.168.1.100"},
         unique_id=device_info["SERIAL_NUMBER"],
         entry_id="01JG00V55WEVTJ0CJHM0GAD7PC",
+        minor_version=2,
     )
 
 

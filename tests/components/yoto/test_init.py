@@ -156,6 +156,28 @@ async def test_status_push_skipped_when_mqtt_disconnected(
     mock_yoto_client.request_player_status.assert_not_called()
 
 
+async def test_periodic_poll_runs_during_mqtt_events(
+    hass: HomeAssistant,
+    mock_yoto_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Steady MQTT traffic does not postpone the config poll."""
+    await setup_integration(hass, mock_config_entry)
+    mqtt_event = mock_yoto_client.connect_events.call_args.args[1]
+    mock_yoto_client.refresh.reset_mock()
+
+    # The periodic status push makes the player emit an event every minute.
+    for _ in range(int(SCAN_INTERVAL / STATUS_PUSH_INTERVAL)):
+        freezer.tick(STATUS_PUSH_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        mqtt_event(mock_yoto_client.players[PLAYER_ID])
+        await hass.async_block_till_done()
+
+    mock_yoto_client.refresh.assert_called_once()
+
+
 async def test_periodic_poll_refreshes_players(
     hass: HomeAssistant,
     mock_yoto_client: MagicMock,

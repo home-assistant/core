@@ -141,6 +141,63 @@ def platforms() -> list[Platform]:
 
 
 @pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
+@pytest.mark.parametrize(
+    ("entity_key", "event_key", "updates"),
+    [
+        pytest.param(
+            EventKey.BSH_COMMON_STATUS_DOOR_STATE,
+            EventKey.BSH_COMMON_STATUS_DOOR_STATE,
+            ((BSH_DOOR_STATE_CLOSED, "closed"), (BSH_DOOR_STATE_OPEN, "open")),
+            id="status",
+        )
+    ],
+)
+async def test_entity_is_created_when_data_first_arrives(
+    hass: HomeAssistant,
+    client: MagicMock,
+    appliance: HomeAppliance,
+    entity_registry: er.EntityRegistry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    entity_key: EventKey,
+    event_key: EventKey,
+    updates: tuple[tuple[str, str], ...],
+) -> None:
+    """Test entity creation when its status is missing during setup."""
+    status_response: ArrayOfStatus = client.get_status.return_value
+    client.get_status.return_value = ArrayOfStatus(
+        [
+            status
+            for status in status_response.status
+            if status.key.value != entity_key.value
+        ]
+    )
+    assert await integration_setup(client)
+
+    unique_id = f"{appliance.ha_id}-{entity_key.value}"
+    assert (
+        entity_registry.async_get_entity_id(Platform.SENSOR, DOMAIN, unique_id) is None
+    )
+
+    for event_value, expected_state in updates:
+        await client.add_events(
+            [
+                create_event_message(
+                    appliance.ha_id,
+                    EventType.STATUS,
+                    {event_key: event_value},
+                )
+            ]
+        )
+        await hass.async_block_till_done()
+
+        entity_id = entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, unique_id
+        )
+        assert entity_id
+        assert hass.states.is_state(entity_id, expected_state)
+
+
+@pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
 async def test_paired_depaired_devices_flow(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -728,6 +785,79 @@ async def test_sensors_states(
     )
     await hass.async_block_till_done()
     assert hass.states.is_state(entity_id, expected)
+
+
+@pytest.mark.parametrize(
+    ("appliance", "status_keys", "door_state_entity_id", "expected_disabled_by"),
+    [
+        pytest.param(
+            ApplianceType.REFRIGERATOR,
+            [
+                StatusKey.BSH_COMMON_DOOR_STATE,
+                StatusKey.REFRIGERATION_COMMON_DOOR_REFRIGERATOR,
+            ],
+            "sensor.refrigerator_door",
+            er.RegistryEntryDisabler.INTEGRATION,
+            id="refrigerator_with_compartment_door",
+        ),
+        pytest.param(
+            ApplianceType.FRIDGE_FREEZER,
+            [
+                StatusKey.BSH_COMMON_DOOR_STATE,
+                StatusKey.REFRIGERATION_COMMON_DOOR_FREEZER,
+            ],
+            "sensor.fridgefreezer_door",
+            er.RegistryEntryDisabler.INTEGRATION,
+            id="fridge_freezer_with_compartment_door",
+        ),
+        pytest.param(
+            ApplianceType.REFRIGERATOR,
+            [StatusKey.BSH_COMMON_DOOR_STATE],
+            "sensor.refrigerator_door",
+            None,
+            id="refrigerator_without_compartment_door",
+        ),
+        pytest.param(
+            ApplianceType.DISHWASHER,
+            [
+                StatusKey.BSH_COMMON_DOOR_STATE,
+                StatusKey.REFRIGERATION_COMMON_DOOR_REFRIGERATOR,
+            ],
+            "sensor.dishwasher_door",
+            None,
+            id="not_a_refrigeration_appliance",
+        ),
+    ],
+    indirect=["appliance"],
+)
+async def test_door_state_sensor_with_compartment_doors(
+    hass: HomeAssistant,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    status_keys: list[StatusKey],
+    entity_registry: er.EntityRegistry,
+    door_state_entity_id: str,
+    expected_disabled_by: er.RegistryEntryDisabler | None,
+) -> None:
+    """Test the generic door sensor is disabled by default next to compartment doors."""
+    client.get_status = AsyncMock(
+        return_value=ArrayOfStatus(
+            [
+                Status(key=key, raw_key=key.value, value=BSH_DOOR_STATE_CLOSED)
+                for key in status_keys
+            ]
+        )
+    )
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    entry = entity_registry.async_get(door_state_entity_id)
+    assert entry
+    assert entry.disabled_by is expected_disabled_by
+    assert (hass.states.get(door_state_entity_id) is None) is (
+        expected_disabled_by is not None
+    )
 
 
 @pytest.mark.parametrize(

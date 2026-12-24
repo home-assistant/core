@@ -17,8 +17,6 @@ from jwt.warnings import InsecureKeyLengthWarning
 from pywebpush import WebPushException, webpush_async
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_TARGET,
     ATTR_TITLE_DEFAULT,
     NotifyEntity,
     NotifyEntityFeature,
@@ -32,8 +30,10 @@ from homeassistant.helpers.json import save_json
 from homeassistant.util.json import load_json_object
 
 from .const import (
+    ATTR_DATA,
     ATTR_REQUIRE_INTERACTION,
     ATTR_TAG,
+    ATTR_TARGET,
     ATTR_TIMESTAMP,
     ATTR_VAPID_EMAIL,
     ATTR_VAPID_PRV_KEY,
@@ -107,7 +107,9 @@ class HTML5NotifyEntity(HTML5Entity, NotifyEntity):
     _key = "device"
 
     @override
-    async def async_send_message(self, message: str, title: str | None = None) -> None:
+    async def async_send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a message to a device via notify.send_message action."""
         await self._webpush(
             title=title or ATTR_TITLE_DEFAULT,
@@ -180,9 +182,9 @@ class HTML5NotifyEntity(HTML5Entity, NotifyEntity):
                     await self.hass.async_add_executor_job(
                         save_json, self.json_path, self.registrations
                     )
-                except HomeAssistantError:
+                except HomeAssistantError as err:
                     self.registrations[self.target] = reg
-                    _LOGGER.error("Error saving registration")
+                    _LOGGER.error("Error saving registration: %s", err)
 
                 self.async_write_ha_state()
                 raise HomeAssistantError(

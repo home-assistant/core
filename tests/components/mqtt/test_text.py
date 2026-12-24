@@ -44,7 +44,7 @@ from homeassistant.components.text import (
     TextService,
     TextServiceArgument,
 )
-from homeassistant.const import ATTR_ASSUMED_STATE, STATE_UNKNOWN, TargetKey
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -90,7 +90,7 @@ async def test_controlling_state_via_topic(
     state = hass.states.get("text.test")
     assert state.state == STATE_UNKNOWN
     assert state.attributes[TextEntityCapabilityAttribute.MODE] == "password"
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "state-topic", "some state")
 
@@ -134,7 +134,7 @@ async def test_forced_text_length(
 
     state = hass.states.get("text.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "state-topic", "12345")
     state = hass.states.get("text.test")
@@ -374,7 +374,7 @@ async def test_sending_mqtt_commands_and_optimistic(
 
     state = hass.states.get("text.test")
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await async_set_value(hass, "text.test", "some other state")
     await hass.async_block_till_done()
@@ -420,7 +420,7 @@ async def test_set_text_validation(
 
     state = hass.states.get("text.test")
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     # text too long
     with pytest.raises(ServiceValidationError):

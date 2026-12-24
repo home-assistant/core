@@ -162,7 +162,7 @@ async def _async_reload_config(call: ServiceCall) -> None:
     # Check the schema before continuing reload
     await async_check_config_schema(hass, config_yaml)
 
-    # Reload handlers re-create issues of items which are still invalid
+    # Reload handlers re-create the issues of manually configured items
     with async_refresh_mqtt_issues(hass):
         mqtt_data.config = new_config
 

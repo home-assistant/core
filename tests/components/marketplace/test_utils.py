@@ -13,10 +13,7 @@ from homeassistant.components.marketplace.exceptions import MarketplaceError
 from homeassistant.components.marketplace.profiles import Endpoint
 from homeassistant.components.marketplace.repositories.base import Repository
 from homeassistant.components.marketplace.utils import filters, path, regex, version
-from homeassistant.components.marketplace.utils.decorator import (
-    concurrent,
-    return_none_on_exception,
-)
+from homeassistant.components.marketplace.utils.decorator import concurrent
 from homeassistant.components.marketplace.utils.tree import (
     tree_entry_directory,
     tree_entry_filename,
@@ -315,40 +312,6 @@ async def test_concurrent_limits_running_calls() -> None:
 
     assert peak == 2
     assert not sleep_mock.called
-
-
-async def test_return_none_on_exception_async_function() -> None:
-    """Test an asynchronous function."""
-
-    @return_none_on_exception
-    async def returns_value() -> str:
-        return "test_value"
-
-    @return_none_on_exception
-    async def raises() -> str:
-        raise ValueError("Test exception")
-
-    assert await returns_value() == "test_value"
-    assert await raises() is None
-
-
-async def test_return_none_on_exception_methods() -> None:
-    """Test a method, with and without its optional argument."""
-
-    class Example:
-        """Example class with a decorated method."""
-
-        @return_none_on_exception
-        async def async_method(self, arg1: str, arg2: str | None = None) -> str:
-            """Return the joined arguments, or raise without the second one."""
-            if arg2 is None:
-                raise ValueError("Test exception")
-            return f"{arg1}_{arg2}"
-
-    example = Example()
-
-    assert await example.async_method("test", "value") == "test_value"
-    assert await example.async_method("test") is None
 
 
 def test_repository_file_enum() -> None:

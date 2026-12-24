@@ -57,7 +57,7 @@ class OrphanedConfigEntryFlow(RepairsFlow):
     def __init__(self, data: dict[str, str]) -> None:
         """Initialize."""
         self.entry_id = data["entry_id"]
-        self.description_placeholders = data
+        self.description_placeholders = {"domain": data["domain"]}
 
     async def async_step_init(
         self, user_input: dict[str, str] | None = None

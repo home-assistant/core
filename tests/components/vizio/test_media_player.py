@@ -18,26 +18,11 @@ from vizaio import AppConfig, RemoteKey, VizioConnectionError, VizioNotFoundErro
 from vizaio.apps import BUNDLED_APPS, UNKNOWN_APP, is_app_input
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
-    ATTR_SOUND_MODE,
     DOMAIN as MP_DOMAIN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_SELECT_SOUND_MODE,
-    SERVICE_SELECT_SOURCE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_SET,
-    SERVICE_VOLUME_UP,
     MediaPlayerDeviceClass,
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
 )
@@ -51,7 +36,6 @@ from homeassistant.components.vizio.const import (
 from homeassistant.components.vizio.services import VizioService
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_EXCLUDE,
     CONF_INCLUDE,
     STATE_OFF,
@@ -132,8 +116,8 @@ def _assert_sources_and_volume(
     attr: dict[str, Any], vizio_device_class: MediaPlayerDeviceClass
 ) -> None:
     """Assert source list, source, and volume level based on device class."""
-    assert attr[ATTR_INPUT_SOURCE_LIST] == INPUT_LIST
-    assert attr[ATTR_INPUT_SOURCE] == CURRENT_INPUT
+    assert attr[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == INPUT_LIST
+    assert attr[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == CURRENT_INPUT
     assert (
         attr["volume_level"]
         == float(int(MAX_VOLUME[vizio_device_class] / 2))
@@ -210,7 +194,7 @@ async def _test_setup_tv(
         )
         if ha_power_state == STATE_ON:
             _assert_sources_and_volume(attr, MediaPlayerDeviceClass.TV)
-            assert attr[ATTR_SOUND_MODE] == CURRENT_EQ
+            assert attr[MediaPlayerEntityStateAttribute.SOUND_MODE] == CURRENT_EQ
 
 
 async def _test_setup_speaker(
@@ -272,7 +256,7 @@ def _assert_source_list_with_apps(
     """Assert source list matches list_to_test after removing app inputs."""
     list_to_test = [item for item in list_to_test if not is_app_input(item)]
 
-    assert attr[ATTR_INPUT_SOURCE_LIST] == list_to_test
+    assert attr[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == list_to_test
 
 
 async def _test_service(
@@ -285,7 +269,7 @@ async def _test_service(
     **kwargs,
 ) -> None:
     """Test generic Vizio media player entity service."""
-    service_data = {ATTR_ENTITY_ID: ENTITY_ID}
+    service_data = {TargetKey.ENTITY_ID: ENTITY_ID}
     if additional_service_data:
         service_data.update(additional_service_data)
 
@@ -322,7 +306,7 @@ async def test_tv_without_volume_in_audio_settings(
         # Unset attributes are omitted from the state entirely.
         assert attr.get("volume_level") is None
         assert attr.get("is_volume_muted") is None
-        assert attr[ATTR_SOUND_MODE] == CURRENT_EQ
+        assert attr[MediaPlayerEntityStateAttribute.SOUND_MODE] == CURRENT_EQ
 
 
 @pytest.mark.usefixtures("vizio_connect", "vizio_update")
@@ -453,38 +437,43 @@ async def test_services(
     """Test all Vizio media player entity services."""
     await _test_setup_tv(hass, mock_tv_config_entry, True)
 
-    await _test_service(hass, MP_DOMAIN, "power_on", SERVICE_TURN_ON, None)
-    await _test_service(hass, MP_DOMAIN, "power_off", SERVICE_TURN_OFF, None)
+    await _test_service(hass, MP_DOMAIN, "power_on", MediaPlayerService.TURN_ON, None)
+    await _test_service(hass, MP_DOMAIN, "power_off", MediaPlayerService.TURN_OFF, None)
     await _test_service(
         hass,
         MP_DOMAIN,
         "mute",
-        SERVICE_VOLUME_MUTE,
-        {ATTR_MEDIA_VOLUME_MUTED: True},
+        MediaPlayerService.VOLUME_MUTE,
+        {MediaPlayerServiceArgument.IS_VOLUME_MUTED: True},
     )
     await _test_service(
         hass,
         MP_DOMAIN,
         "unmute",
-        SERVICE_VOLUME_MUTE,
-        {ATTR_MEDIA_VOLUME_MUTED: False},
+        MediaPlayerService.VOLUME_MUTE,
+        {MediaPlayerServiceArgument.IS_VOLUME_MUTED: False},
     )
     await _test_service(
         hass,
         MP_DOMAIN,
         "set_input",
-        SERVICE_SELECT_SOURCE,
-        {ATTR_INPUT_SOURCE: "USB"},
+        MediaPlayerService.SELECT_SOURCE,
+        {MediaPlayerServiceArgument.SOURCE: "USB"},
         "USB",
     )
     await _test_service(
-        hass, MP_DOMAIN, "volume_up", SERVICE_VOLUME_UP, None, steps=DEFAULT_VOLUME_STEP
+        hass,
+        MP_DOMAIN,
+        "volume_up",
+        MediaPlayerService.VOLUME_UP,
+        None,
+        steps=DEFAULT_VOLUME_STEP,
     )
     await _test_service(
         hass,
         MP_DOMAIN,
         "volume_down",
-        SERVICE_VOLUME_DOWN,
+        MediaPlayerService.VOLUME_DOWN,
         None,
         steps=DEFAULT_VOLUME_STEP,
     )
@@ -492,34 +481,39 @@ async def test_services(
         hass,
         MP_DOMAIN,
         "set_volume",
-        SERVICE_VOLUME_SET,
-        {ATTR_MEDIA_VOLUME_LEVEL: 1},
+        MediaPlayerService.VOLUME_SET,
+        {MediaPlayerServiceArgument.VOLUME_LEVEL: 1},
         100,  # TV max volume is 100
     )
     await _test_service(
         hass,
         MP_DOMAIN,
         "set_volume",
-        SERVICE_VOLUME_SET,
-        {ATTR_MEDIA_VOLUME_LEVEL: 0.35},
+        MediaPlayerService.VOLUME_SET,
+        {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.35},
         35,  # Absolute set does not depend on the previously known level
     )
     await _test_service(
         hass,
         MP_DOMAIN,
         "set_volume",
-        SERVICE_VOLUME_SET,
-        {ATTR_MEDIA_VOLUME_LEVEL: 0},
+        MediaPlayerService.VOLUME_SET,
+        {MediaPlayerServiceArgument.VOLUME_LEVEL: 0},
         0,
-    )
-    await _test_service(
-        hass, MP_DOMAIN, "send_key", SERVICE_MEDIA_NEXT_TRACK, None, RemoteKey.CH_UP
     )
     await _test_service(
         hass,
         MP_DOMAIN,
         "send_key",
-        SERVICE_MEDIA_PREVIOUS_TRACK,
+        MediaPlayerService.MEDIA_NEXT_TRACK,
+        None,
+        RemoteKey.CH_UP,
+    )
+    await _test_service(
+        hass,
+        MP_DOMAIN,
+        "send_key",
+        MediaPlayerService.MEDIA_PREVIOUS_TRACK,
         None,
         RemoteKey.CH_DOWN,
     )
@@ -527,8 +521,8 @@ async def test_services(
         hass,
         MP_DOMAIN,
         "set_setting",
-        SERVICE_SELECT_SOUND_MODE,
-        {ATTR_SOUND_MODE: "Music"},
+        MediaPlayerService.SELECT_SOUND_MODE,
+        {MediaPlayerServiceArgument.SOUND_MODE: "Music"},
         "audio",
         "eq",
         "Music",
@@ -556,10 +550,15 @@ async def test_services(
         "Music",
     )
     await _test_service(
-        hass, MP_DOMAIN, "send_key", SERVICE_MEDIA_PLAY, None, RemoteKey.PLAY
+        hass, MP_DOMAIN, "send_key", MediaPlayerService.MEDIA_PLAY, None, RemoteKey.PLAY
     )
     await _test_service(
-        hass, MP_DOMAIN, "send_key", SERVICE_MEDIA_PAUSE, None, RemoteKey.PAUSE
+        hass,
+        MP_DOMAIN,
+        "send_key",
+        MediaPlayerService.MEDIA_PAUSE,
+        None,
+        RemoteKey.PAUSE,
     )
 
 
@@ -578,7 +577,12 @@ async def test_options_update(
     assert config_entry.options == {CONF_VOLUME_STEP: VOLUME_STEP}
     await hass.async_block_till_done()
     await _test_service(
-        hass, MP_DOMAIN, "volume_up", SERVICE_VOLUME_UP, None, steps=VOLUME_STEP
+        hass,
+        MP_DOMAIN,
+        "volume_up",
+        MediaPlayerService.VOLUME_UP,
+        None,
+        steps=VOLUME_STEP,
     )
 
 
@@ -644,8 +648,10 @@ async def test_setup_with_apps(
     ):
         attr = hass.states.get(ENTITY_ID).attributes
         _assert_source_list_with_apps(list(INPUT_LIST_WITH_APPS + APP_NAME_LIST), attr)
-        assert CURRENT_APP in attr[ATTR_INPUT_SOURCE_LIST]
-        assert attr[ATTR_INPUT_SOURCE] == CURRENT_APP
+        assert (
+            CURRENT_APP in attr[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST]
+        )
+        assert attr[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == CURRENT_APP
         assert attr["app_name"] == CURRENT_APP
         assert "app_id" not in attr
 
@@ -653,8 +659,8 @@ async def test_setup_with_apps(
         hass,
         MP_DOMAIN,
         "launch_app",
-        SERVICE_SELECT_SOURCE,
-        {ATTR_INPUT_SOURCE: CURRENT_APP},
+        MediaPlayerService.SELECT_SOURCE,
+        {MediaPlayerServiceArgument.SOURCE: CURRENT_APP},
         CURRENT_APP,
     )
 
@@ -676,8 +682,10 @@ async def test_setup_with_apps_include(
     ):
         attr = hass.states.get(ENTITY_ID).attributes
         _assert_source_list_with_apps([*INPUT_LIST_WITH_APPS, CURRENT_APP], attr)
-        assert CURRENT_APP in attr[ATTR_INPUT_SOURCE_LIST]
-        assert attr[ATTR_INPUT_SOURCE] == CURRENT_APP
+        assert (
+            CURRENT_APP in attr[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST]
+        )
+        assert attr[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == CURRENT_APP
         assert attr["app_name"] == CURRENT_APP
         assert "app_id" not in attr
 
@@ -699,8 +707,10 @@ async def test_setup_with_apps_exclude(
     ):
         attr = hass.states.get(ENTITY_ID).attributes
         _assert_source_list_with_apps([*INPUT_LIST_WITH_APPS, CURRENT_APP], attr)
-        assert CURRENT_APP in attr[ATTR_INPUT_SOURCE_LIST]
-        assert attr[ATTR_INPUT_SOURCE] == CURRENT_APP
+        assert (
+            CURRENT_APP in attr[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST]
+        )
+        assert attr[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == CURRENT_APP
         assert attr["app_name"] == CURRENT_APP
         assert "app_id" not in attr
 
@@ -720,7 +730,12 @@ async def test_setup_with_apps_additional_apps_config(
         CUSTOM_CONFIG_OBJ,
     ):
         attr = hass.states.get(ENTITY_ID).attributes
-        assert attr[ATTR_INPUT_SOURCE_LIST].count(CURRENT_APP) == 1
+        assert (
+            attr[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST].count(
+                CURRENT_APP
+            )
+            == 1
+        )
         _assert_source_list_with_apps(
             list(
                 INPUT_LIST_WITH_APPS
@@ -735,8 +750,14 @@ async def test_setup_with_apps_additional_apps_config(
             ),
             attr,
         )
-        assert ADDITIONAL_APP_CONFIG["name"] in attr[ATTR_INPUT_SOURCE_LIST]
-        assert attr[ATTR_INPUT_SOURCE] == ADDITIONAL_APP_CONFIG["name"]
+        assert (
+            ADDITIONAL_APP_CONFIG["name"]
+            in attr[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST]
+        )
+        assert (
+            attr[MediaPlayerEntityStateAttribute.INPUT_SOURCE]
+            == ADDITIONAL_APP_CONFIG["name"]
+        )
         assert attr["app_name"] == ADDITIONAL_APP_CONFIG["name"]
         assert "app_id" not in attr
 
@@ -744,16 +765,16 @@ async def test_setup_with_apps_additional_apps_config(
         hass,
         MP_DOMAIN,
         "launch_app",
-        SERVICE_SELECT_SOURCE,
-        {ATTR_INPUT_SOURCE: "Netflix"},
+        MediaPlayerService.SELECT_SOURCE,
+        {MediaPlayerServiceArgument.SOURCE: "Netflix"},
         "Netflix",
     )
     await _test_service(
         hass,
         MP_DOMAIN,
         "launch_app_config",
-        SERVICE_SELECT_SOURCE,
-        {ATTR_INPUT_SOURCE: CURRENT_APP},
+        MediaPlayerService.SELECT_SOURCE,
+        {MediaPlayerServiceArgument.SOURCE: CURRENT_APP},
         CUSTOM_CONFIG_OBJ,
     )
 
@@ -790,7 +811,7 @@ async def test_setup_with_unknown_app_config(
     ):
         attr = hass.states.get(ENTITY_ID).attributes
         _assert_source_list_with_apps(list(INPUT_LIST_WITH_APPS + APP_NAME_LIST), attr)
-        assert attr[ATTR_INPUT_SOURCE] == UNKNOWN_APP
+        assert attr[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == UNKNOWN_APP
         assert attr["app_name"] == UNKNOWN_APP
         assert attr["app_id"] == UNKNOWN_APP_CONFIG
 
@@ -805,7 +826,7 @@ async def test_setup_with_no_running_app(
     async with _cm_for_test_setup_tv_with_apps(hass, mock_tv_config_entry, None):
         attr = hass.states.get(ENTITY_ID).attributes
         _assert_source_list_with_apps(list(INPUT_LIST_WITH_APPS + APP_NAME_LIST), attr)
-        assert attr[ATTR_INPUT_SOURCE] == "CAST"
+        assert attr[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "CAST"
         assert "app_id" not in attr
         assert "app_name" not in attr
 
@@ -841,7 +862,9 @@ async def test_apps_update(
         async with _cm_for_test_setup_tv_with_apps(hass, mock_tv_config_entry, None):
             # Check source list, remove TV inputs, and verify that the integration is
             # using the default bundled apps list
-            sources = hass.states.get(ENTITY_ID).attributes[ATTR_INPUT_SOURCE_LIST]
+            sources = hass.states.get(ENTITY_ID).attributes[
+                MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST
+            ]
             apps = list(set(sources) - set(INPUT_LIST))
             assert len(apps) == len(BUNDLED_APPS)
 
@@ -856,7 +879,9 @@ async def test_apps_update(
                 # Check source list, remove TV inputs, and verify that
                 # the integration is
                 # now using the APP_RECORDS list
-                sources = hass.states.get(ENTITY_ID).attributes[ATTR_INPUT_SOURCE_LIST]
+                sources = hass.states.get(ENTITY_ID).attributes[
+                    MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST
+                ]
                 apps = list(set(sources) - set(INPUT_LIST))
                 assert len(apps) == len(APP_RECORDS)
 
@@ -898,7 +923,7 @@ async def test_vizio_update_with_apps_on_input(
     ):
         await setup_integration(hass, config_entry)
     attr = _get_attr_and_assert_base_attr(hass, MediaPlayerDeviceClass.TV, STATE_ON)
-    assert attr[ATTR_INPUT_SOURCE] == CURRENT_INPUT
+    assert attr[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == CURRENT_INPUT
     assert attr.get("app_name") == expected_app_name
     assert "app_id" not in attr
 
@@ -914,8 +939,8 @@ async def test_coordinator_update_on_to_off(
     attr = _get_attr_and_assert_base_attr(
         hass, MediaPlayerDeviceClass.SPEAKER, STATE_ON
     )
-    assert attr[ATTR_MEDIA_VOLUME_LEVEL] is not None
-    assert ATTR_SOUND_MODE in attr
+    assert attr[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] is not None
+    assert MediaPlayerEntityStateAttribute.SOUND_MODE in attr
 
     # Device turns off
     with patch(
@@ -928,9 +953,9 @@ async def test_coordinator_update_on_to_off(
 
         assert hass.states.get(ENTITY_ID).state == STATE_OFF
         attr = hass.states.get(ENTITY_ID).attributes
-        assert attr.get(ATTR_MEDIA_VOLUME_LEVEL) is None
-        assert attr.get(ATTR_MEDIA_VOLUME_MUTED) is None
-        assert attr.get(ATTR_SOUND_MODE) is None
+        assert attr.get(MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL) is None
+        assert attr.get(MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED) is None
+        assert attr.get(MediaPlayerEntityStateAttribute.SOUND_MODE) is None
 
 
 @pytest.mark.usefixtures("vizio_connect", "vizio_update")
@@ -950,8 +975,8 @@ async def test_coordinator_update_off_to_on(
 
     assert hass.states.get(ENTITY_ID).state == STATE_ON
     attr = hass.states.get(ENTITY_ID).attributes
-    assert attr[ATTR_MEDIA_VOLUME_LEVEL] is not None
-    assert ATTR_SOUND_MODE in attr
+    assert attr[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] is not None
+    assert MediaPlayerEntityStateAttribute.SOUND_MODE in attr
 
 
 @pytest.mark.usefixtures("vizio_connect", "vizio_update")
@@ -965,7 +990,7 @@ async def test_sound_mode_feature_toggling(
     attr = _get_attr_and_assert_base_attr(
         hass, MediaPlayerDeviceClass.SPEAKER, STATE_ON
     )
-    assert ATTR_SOUND_MODE in attr
+    assert MediaPlayerEntityStateAttribute.SOUND_MODE in attr
     state = hass.states.get(ENTITY_ID)
     assert (
         state.attributes["supported_features"]

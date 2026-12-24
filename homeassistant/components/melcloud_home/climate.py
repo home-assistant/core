@@ -15,10 +15,11 @@ from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityDescription,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -196,7 +197,9 @@ class ATAClimateEntity(MelCloudHomeATAUnitEntity, ClimateEntity):
                 HVACMode.FAN_ONLY,
             ]
 
-        modes = [HVACMode.OFF, HVACMode.HEAT]
+        modes = [HVACMode.OFF]
+        if self.unit.capabilities.has_heat_operation_mode is not False:
+            modes.append(HVACMode.HEAT)
         if self.unit.capabilities.has_cool_operation_mode is not False:
             modes.append(HVACMode.COOL)
         if self.unit.capabilities.has_auto_operation_mode is not False:
@@ -219,6 +222,8 @@ class ATAClimateEntity(MelCloudHomeATAUnitEntity, ClimateEntity):
             else len(ATA_FAN_SPEED_TO_HA) - 1
         )
         all_speeds = list(ATA_FAN_SPEED_TO_HA.values())
+        if capabilities is not None and capabilities.has_automatic_fan_speed is False:
+            return all_speeds[1 : number + 1]
         return [all_speeds[0], *all_speeds[1 : number + 1]]
 
     @property
@@ -325,7 +330,8 @@ class ATAClimateEntity(MelCloudHomeATAUnitEntity, ClimateEntity):
         await perform_action(
             self.coordinator,
             self.coordinator.client.control_ata_unit(
-                self._unit_id, set_temperature=kwargs[ATTR_TEMPERATURE]
+                self._unit_id,
+                set_temperature=kwargs[ClimateServiceArgument.TEMPERATURE],
             ),
         )
 
@@ -539,7 +545,7 @@ class ATWZoneClimateEntity(MelCloudHomeATWZoneEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the target temperature."""
-        temperature = kwargs[ATTR_TEMPERATURE]
+        temperature = kwargs[ClimateServiceArgument.TEMPERATURE]
         if self.zone_number == 1:
             await perform_action(
                 self.coordinator,

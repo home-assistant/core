@@ -4,6 +4,8 @@ from datetime import timedelta
 
 DOMAIN = "picnic"
 
+CONF_PICNIC_DEVICE_ID = "picnic_device_id"
+
 ATTR_PRODUCT_IDENTIFIERS = "product_identifiers"
 
 COUNTRY_CODES = ["NL", "DE", "BE", "FR"]
@@ -19,6 +21,8 @@ DEFAULT_UPDATE_INTERVAL = timedelta(minutes=30)
 DELIVERY_UPDATE_INTERVAL = timedelta(minutes=1)
 DELIVERY_WINDOW_LEAD_TIME = timedelta(minutes=30)
 DELIVERY_WINDOW_LAG_TIME = timedelta(hours=2)
+# Constant for retry time on transient errors
+RETRY_AFTER_ERROR = 120
 
 SENSOR_CART_ITEMS_COUNT = "cart_items_count"
 SENSOR_CART_TOTAL_PRICE = "cart_total_price"

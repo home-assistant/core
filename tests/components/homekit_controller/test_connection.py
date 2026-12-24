@@ -15,7 +15,7 @@ import attr
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, load_fixture
 
-from homeassistant.components.climate import ATTR_CURRENT_TEMPERATURE
+from homeassistant.components.climate import ClimateEntityStateAttribute
 from homeassistant.components.homekit_controller.connection import (
     IDENTIFIER_SERVICE_ID,
     MAX_CHARACTERISTICS_PER_REQUEST,
@@ -640,7 +640,7 @@ async def test_poll_all_on_startup_refreshes_stale_values(
     # fixture value (21.8°C)
     state = hass.states.get("climate.homew")
     assert state is not None
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 22.5
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 22.5
 
 
 async def test_characteristic_polling_batching(

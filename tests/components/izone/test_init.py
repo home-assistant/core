@@ -15,11 +15,12 @@ from pizone import (
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from homeassistant.components.izone.const import DOMAIN
+from homeassistant.components.izone.const import DISCOVERY_IDLE_SECONDS, DOMAIN
 from homeassistant.components.izone.coordinator import UPDATE_INTERVAL
 from homeassistant.config_entries import (
     SOURCE_IGNORE,
     SOURCE_INTEGRATION_DISCOVERY,
+    SOURCE_USER,
     ConfigEntryDisabler,
     ConfigEntryState,
 )
@@ -37,7 +38,7 @@ from homeassistant.setup import async_setup_component
 
 from .conftest import create_mock_controller, create_mock_zone
 
-EXCLUDE_ISSUE_ID = "yaml_exclude_unused"
+YAML_ISSUE_ID = "deprecated_yaml"
 LEGACY_ISSUE_ID = "legacy_entry_removed"
 
 
@@ -538,26 +539,43 @@ async def test_legacy_repair_kept_when_unlisted_controller_set_up(
 
 @pytest.mark.usefixtures("mock_create_discovery")
 @pytest.mark.parametrize(
-    ("config", "issue_expected"),
+    ("config", "translation_key"),
     [
-        pytest.param({DOMAIN: {CONF_EXCLUDE: ["000000002"]}}, True, id="exclude"),
-        pytest.param({DOMAIN: {CONF_EXCLUDE: []}}, False, id="empty_exclude"),
-        pytest.param({DOMAIN: {}}, False, id="no_exclude"),
-        pytest.param({}, False, id="no_yaml"),
+        pytest.param(
+            {DOMAIN: {CONF_EXCLUDE: ["000000002"]}},
+            "deprecated_yaml_exclude",
+            id="exclude",
+        ),
+        pytest.param(
+            {DOMAIN: {CONF_EXCLUDE: []}}, "deprecated_yaml", id="empty_exclude"
+        ),
+        pytest.param({DOMAIN: {}}, "deprecated_yaml", id="no_exclude"),
     ],
 )
-async def test_yaml_exclude_raises_issue(
+async def test_yaml_raises_deprecation_issue(
     hass: HomeAssistant,
     issue_registry: ir.IssueRegistry,
     config: ConfigType,
-    issue_expected: bool,
+    translation_key: str,
 ) -> None:
-    """A non-empty YAML exclude raises a repair saying it has no effect."""
+    """Any izone: YAML section raises the deprecation repair; exclude adds a note."""
     await _async_setup_yaml(hass, config)
 
-    assert (
-        issue_registry.async_get_issue(DOMAIN, EXCLUDE_ISSUE_ID) is not None
-    ) is issue_expected
+    issue = issue_registry.async_get_issue(DOMAIN, YAML_ISSUE_ID)
+    assert issue is not None
+    assert issue.breaks_in_ha_version == "2027.7.0"
+    assert issue.translation_key == translation_key
+
+
+@pytest.mark.usefixtures("mock_create_discovery")
+async def test_no_yaml_raises_no_deprecation_issue(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Without an izone: YAML section there is no deprecation repair."""
+    await _async_setup_yaml(hass, {})
+
+    assert issue_registry.async_get_issue(DOMAIN, YAML_ISSUE_ID) is None
 
 
 @pytest.mark.usefixtures("mock_create_discovery")
@@ -586,7 +604,7 @@ async def test_setup_removes_ignored_legacy_entry(
 
     assert hass.config_entries.async_get_entry(ignored.entry_id) is None
     assert hass.config_entries.async_get_entry(kept.entry_id) is kept
-    assert issue_registry.async_get_issue(DOMAIN, EXCLUDE_ISSUE_ID)
+    assert issue_registry.async_get_issue(DOMAIN, YAML_ISSUE_ID)
 
 
 @pytest.mark.usefixtures("mock_create_discovery", "mock_controller")
@@ -670,7 +688,30 @@ async def test_setup_without_host_finds_it_by_uid(
             ),
             "cannot_connect",
             {"host": "192.0.2.1"},
-            id="verify_error",
+            id="no_reply",
+        ),
+        pytest.param(
+            AsyncMock(
+                side_effect=EndpointVerifyError(
+                    "192.0.2.1", VerifyFailure.UNREADABLE, uid="000000001"
+                )
+            ),
+            "unreadable_reply",
+            {"host": "192.0.2.1"},
+            id="unreadable",
+        ),
+        pytest.param(
+            AsyncMock(
+                side_effect=EndpointVerifyError(
+                    "192.0.2.1",
+                    VerifyFailure.OTHER_UID,
+                    uid="000000001",
+                    answered_uid="000000002",
+                )
+            ),
+            "other_controller",
+            {"host": "192.0.2.1", "answered_uid": "000000002"},
+            id="other_uid",
         ),
         pytest.param(
             AsyncMock(side_effect=OSError("bind failed")),
@@ -722,6 +763,36 @@ async def test_setup_without_host_lookup_failure_retries(
             "cannot_connect",
             {"host": "192.0.2.1"},
             id="connection-error",
+        ),
+        pytest.param(
+            EndpointVerifyError("izone.example", VerifyFailure.UNRESOLVED),
+            ConfigEntryState.SETUP_RETRY,
+            "host_unresolved",
+            {"host": "izone.example"},
+            id="unresolved",
+        ),
+        pytest.param(
+            EndpointVerifyError("192.0.2.1", VerifyFailure.NO_REPLY),
+            ConfigEntryState.SETUP_RETRY,
+            "cannot_connect",
+            {"host": "192.0.2.1"},
+            id="no-reply",
+        ),
+        pytest.param(
+            EndpointVerifyError("192.0.2.1", VerifyFailure.UNREADABLE),
+            ConfigEntryState.SETUP_RETRY,
+            "unreadable_reply",
+            {"host": "192.0.2.1"},
+            id="unreadable",
+        ),
+        pytest.param(
+            EndpointVerifyError(
+                "192.0.2.1", VerifyFailure.OTHER_UID, answered_uid="000000002"
+            ),
+            ConfigEntryState.SETUP_RETRY,
+            "other_controller",
+            {"host": "192.0.2.1", "answered_uid": "000000002"},
+            id="other-uid",
         ),
         pytest.param(
             UnpairedBridgeError("unpaired"),
@@ -859,14 +930,27 @@ async def test_setup_cancelled_closes_controller(
     mock_controller.close.assert_awaited()
 
 
+@pytest.mark.parametrize(
+    ("stored_host", "expected_host"),
+    [
+        pytest.param("192.0.2.1", "192.0.2.99", id="ip-updated"),
+        pytest.param("192.0.2.99", "192.0.2.99", id="same-ip"),
+        pytest.param("izone.example", "izone.example", id="hostname-kept"),
+    ],
+)
+@pytest.mark.usefixtures("mock_create_discovery")
 async def test_address_changed_updates_config_entry_host(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    mock_create_discovery: AsyncMock,
     mock_discovery_service: Mock,
+    stored_host: str,
+    expected_host: str,
 ) -> None:
-    """Library address-change callback persists the new host on the entry."""
+    """Library address-change callback updates a stored IP but keeps a hostname."""
     mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, data={CONF_HOST: stored_host}
+    )
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
@@ -876,28 +960,7 @@ async def test_address_changed_updates_config_entry_host(
     on_address_changed(ControllerEndpoint(uid="000000001", host="192.0.2.99"))
     await hass.async_block_till_done()
 
-    assert mock_config_entry.data[CONF_HOST] == "192.0.2.99"
-
-
-async def test_address_changed_same_host_is_ignored(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_create_discovery: AsyncMock,
-    mock_discovery_service: Mock,
-) -> None:
-    """Address callback with an unchanged host does not rewrite entry data."""
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    original = dict(mock_config_entry.data)
-    on_address_changed = mock_discovery_service.create_controller.await_args.kwargs[
-        "on_address_changed"
-    ]
-    on_address_changed(ControllerEndpoint(uid="000000001", host="192.0.2.1"))
-    await hass.async_block_till_done()
-
-    assert dict(mock_config_entry.data) == original
+    assert mock_config_entry.data == {CONF_HOST: expected_host}
 
 
 async def test_last_unload_stops_shared_discovery(
@@ -948,6 +1011,28 @@ async def test_last_unload_stops_shared_discovery(
     mock_discovery_service.close.assert_not_awaited()
 
     assert await hass.config_entries.async_unload(second.entry_id)
+    await hass.async_block_till_done()
+    mock_discovery_service.close.assert_awaited_once()
+
+
+async def test_last_unload_keeps_discovery_for_open_flow(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    init_integration: MockConfigEntry,
+    mock_discovery_service: Mock,
+) -> None:
+    """Unloading the last entry during a Search leaves discovery to the flow."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    assert await hass.config_entries.async_unload(init_integration.entry_id)
+    await hass.async_block_till_done()
+    mock_discovery_service.close.assert_not_awaited()
+
+    hass.config_entries.flow.async_abort(result["flow_id"])
+    freezer.tick(DISCOVERY_IDLE_SECONDS + 1)
+    async_fire_time_changed(hass)
     await hass.async_block_till_done()
     mock_discovery_service.close.assert_awaited_once()
 

@@ -11,14 +11,14 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import (
-    ProxmoxCoordinator,
     ProxmoxNodeData,
+    ProxmoxStatusCoordinator,
     node_device_info,
     proxmox_base_url,
 )
 
 
-class ProxmoxCoordinatorEntity(CoordinatorEntity[ProxmoxCoordinator]):
+class ProxmoxCoordinatorEntity(CoordinatorEntity[ProxmoxStatusCoordinator]):
     """Base class for Proxmox entities."""
 
     _attr_has_entity_name = True
@@ -29,7 +29,7 @@ class ProxmoxNodeEntity(ProxmoxCoordinatorEntity):
 
     def __init__(
         self,
-        coordinator: ProxmoxCoordinator,
+        coordinator: ProxmoxStatusCoordinator,
         entity_description: EntityDescription,
         node_data: ProxmoxNodeData,
     ) -> None:
@@ -59,7 +59,7 @@ class ProxmoxStorageEntity(ProxmoxCoordinatorEntity):
 
     def __init__(
         self,
-        coordinator: ProxmoxCoordinator,
+        coordinator: ProxmoxStatusCoordinator,
         entity_description: EntityDescription,
         storage_data: NodeStorageResource,
         node_data: ProxmoxNodeData,
@@ -108,6 +108,7 @@ class ProxmoxStorageEntity(ProxmoxCoordinatorEntity):
         return (
             super().available
             and self._node_name in self.coordinator.data
+            and self._node_name not in self.coordinator.failed_nodes
             and self.device_id in self.coordinator.data[self._node_name].storages
         )
 
@@ -122,7 +123,7 @@ class ProxmoxVMEntity(ProxmoxCoordinatorEntity):
 
     def __init__(
         self,
-        coordinator: ProxmoxCoordinator,
+        coordinator: ProxmoxStatusCoordinator,
         entity_description: EntityDescription,
         vm_data: QemuResource,
         node_data: ProxmoxNodeData,
@@ -131,7 +132,6 @@ class ProxmoxVMEntity(ProxmoxCoordinatorEntity):
         super().__init__(coordinator)
         self.entity_description = entity_description
         self._vm_data = vm_data
-        self._node_name = node_data.node.node
         self.device_id = vm_data.vmid
         self.device_name = vm_data.name
 
@@ -166,9 +166,16 @@ class ProxmoxVMEntity(ProxmoxCoordinatorEntity):
         """Return if the device is available."""
         return (
             super().available
+            and self.device_id in self.coordinator.guest_nodes
             and self._node_name in self.coordinator.data
+            and self._node_name not in self.coordinator.failed_nodes
             and self.device_id in self.coordinator.data[self._node_name].vms
         )
+
+    @property
+    def _node_name(self) -> str:
+        """Return the node the VM runs on."""
+        return self.coordinator.guest_nodes[self.device_id]
 
     @property
     def vm_data(self) -> QemuResource:
@@ -181,7 +188,7 @@ class ProxmoxContainerEntity(ProxmoxCoordinatorEntity):
 
     def __init__(
         self,
-        coordinator: ProxmoxCoordinator,
+        coordinator: ProxmoxStatusCoordinator,
         entity_description: EntityDescription,
         container_data: ContainerResource,
         node_data: ProxmoxNodeData,
@@ -190,7 +197,6 @@ class ProxmoxContainerEntity(ProxmoxCoordinatorEntity):
         super().__init__(coordinator)
         self.entity_description = entity_description
         self._container_data = container_data
-        self._node_name = node_data.node.node
         self.device_id = container_data.vmid
         self.device_name = container_data.name
 
@@ -228,9 +234,16 @@ class ProxmoxContainerEntity(ProxmoxCoordinatorEntity):
         """Return if the device is available."""
         return (
             super().available
+            and self.device_id in self.coordinator.guest_nodes
             and self._node_name in self.coordinator.data
+            and self._node_name not in self.coordinator.failed_nodes
             and self.device_id in self.coordinator.data[self._node_name].containers
         )
+
+    @property
+    def _node_name(self) -> str:
+        """Return the node the container runs on."""
+        return self.coordinator.guest_nodes[self.device_id]
 
     @property
     def container_data(self) -> ContainerResource:

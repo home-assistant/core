@@ -1,6 +1,7 @@
 """Provides functionality to interact with image processing services."""
 
 from datetime import timedelta
+from functools import partial
 import logging
 
 import probatio
@@ -8,23 +9,27 @@ import probatio
 from homeassistant.const import CONF_ENTITY_ID, CONF_NAME, CONF_SOURCE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.deprecation import (
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
+    _DEPRECATED_ATTR_FACES as _DEPRECATED_ATTR_FACES,
+    _DEPRECATED_ATTR_TOTAL_FACES as _DEPRECATED_ATTR_TOTAL_FACES,
+    _DEPRECATED_SERVICE_SCAN as _DEPRECATED_SERVICE_SCAN,
     ATTR_AGE,
     ATTR_CONFIDENCE,
-    ATTR_FACES,
     ATTR_GENDER,
     ATTR_GLASSES,
     ATTR_MOTION,
-    ATTR_TOTAL_FACES,
     CONF_CONFIDENCE,
     DATA_COMPONENT,
     DEFAULT_CONFIDENCE,
     DOMAIN,
     EVENT_DETECT_FACE,
-    SERVICE_SCAN,
     ImageProcessingDeviceClass,
     ImageProcessingEntityStateAttribute,
     ImageProcessingService,
@@ -97,3 +102,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async_setup_services(hass)
 
     return True
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

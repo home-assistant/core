@@ -36,6 +36,8 @@ class ZwaveJSData:
     old_server_log_level: LogLevel | None = None
     # Serializes routing table reads, which require the radio to be off
     network_neighbors_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    # IDs of the nodes whose update entity also offers beta firmware
+    beta_firmware_node_ids: set[int] = field(default_factory=set)
 
 
 type ZwaveJSConfigEntry = ConfigEntry[ZwaveJSData]
@@ -159,10 +161,14 @@ class ZWaveValueDiscoverySchema(DataclassMustHaveAtLeastOne):
     any_available_states: set[tuple[int, str]] | None = None
     # [optional] the value's states map must include ANY of these keys
     any_available_states_keys: set[int] | None = None
+    # [optional] the value's states map must NOT include ANY of these keys
+    not_available_states_keys: set[int] | None = None
     # [optional] the value's cc specific map must include ALL of these key/value pairs
     all_available_cc_specific: set[tuple[Any, Any]] | None = None
     # [optional] the value's cc specific map must include ANY of these key/value pairs
     any_available_cc_specific: set[tuple[Any, Any]] | None = None
+    # [optional] the value's cc specific map must NOT include ANY of these key/value pairs
+    not_any_available_cc_specific: set[tuple[Any, Any]] | None = None
     # [optional] the value's value must match this value
     value: Any | None = None
     # [optional] the value's metadata_stateful must match this value
