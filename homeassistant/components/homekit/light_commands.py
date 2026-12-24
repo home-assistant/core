@@ -3,6 +3,7 @@
 import asyncio
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from functools import partial
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from homeassistant.components.light import LightService
@@ -32,6 +33,10 @@ POWER_CONFIRM_TIMEOUT = 15
 
 # Twice the polling interval of lights: an early curve point relights the light.
 CURVE_HOLD_AFTER_OFF = 60
+
+# How long a reloading bridge has to come back for its queue. A bridge that is
+# disabled does not, and must not send an old request once it is enabled again.
+UNLOADED_QUEUE_LIFETIME = 60
 
 
 @dataclass
@@ -145,6 +150,9 @@ class LightCommandSlot:
         """Create the slot of a light."""
         self._hass = hass
         self._senders: dict[str, _Sender] = {}
+        # Set while no bridge is loaded: the last one, and the end of the wait.
+        self.unloaded_entry_id: str | None = None
+        self._cancel_forget: CALLBACK_TYPE | None = None
         # Calls of plain accessories, which are sent without waiting.
         self._outside: dict[asyncio.Task[bool], _SentCall] = {}
         self._active: asyncio.Task[bool] | None = None
@@ -312,6 +320,19 @@ class LightCommandSlot:
     ) -> None:
         """Send the commands of a bridge through its new accessory from now on."""
         self._senders[entry_id] = _Sender(run, discard_curve, stop_curve)
+        self.unloaded_entry_id = None
+        if self._cancel_forget:
+            self._cancel_forget()
+            self._cancel_forget = None
+        if self._active is None and self._waiting is not None:
+            # The accessory is still being created.
+            self._hass.loop.call_soon(self._resume)
+
+    @callback
+    def _resume(self) -> None:
+        """Send what waited while no bridge was loaded."""
+        if self._active is None:
+            self._release()
 
     def is_attached(self, entry_id: str) -> bool:
         """Whether the bridge exposes the light."""
@@ -321,21 +342,38 @@ class LightCommandSlot:
     def detach(self, entry_id: str) -> bool:
         """Forget a bridge and return whether another one still has the light.
 
-        That one sends what waits. Without one it is dropped, but the call in
-        flight is not cancelled.
+        That one sends what waits. Without one it is kept for a replacement.
         """
         self.drop_curve(entry_id)
         del self._senders[entry_id]
         if self._senders:
             return True
-        self.discard_unsent()
+        self.unloaded_entry_id = entry_id
         return False
 
     @callback
-    def discard_unsent(self) -> None:
-        """Forget what was not sent. The call in flight is not cancelled."""
+    def forget_later(self, forget: Callable[[], None]) -> None:
+        """Give a replacement some time to take over."""
+
+        @callback
+        def async_forget(_now: datetime) -> None:
+            self._cancel_forget = None
+            forget()
+
+        self._cancel_forget = async_call_later(
+            self._hass,
+            UNLOADED_QUEUE_LIFETIME,
+            HassJob(async_forget, cancel_on_shutdown=True),
+        )
+
+    @callback
+    def close(self) -> None:
+        """Send nothing more. The call in flight is not cancelled."""
         self._waiting = None
         self._sent_since_abandon = None
+        if self._cancel_forget:
+            self._cancel_forget()
+            self._cancel_forget = None
 
     def _run(self, command: LightCommand) -> Coroutine[Any, Any, bool]:
         """Send the command through its bridge, or another if that one is gone."""
@@ -358,7 +396,7 @@ class LightCommandSlot:
         """Send the command now, or keep it until the call in flight is done."""
         if self._active is None and self._outside:
             self._wait_for_outside_calls()
-        if self._active is None:
+        if self._active is None and self._waiting is None and self._senders:
             self._start(command)
             return
         self._waiting = self._merge(self._waiting, command)
@@ -473,7 +511,7 @@ class LightCommandSlot:
         if intent is None or not overwrote_newer:
             return
         intent = replace(intent, char_values=dict(intent.char_values), repeat=True)
-        if self._active is None:
+        if self._active is None and self._waiting is None:
             self.submit(intent)
             return
         # What waits is newer than what is repeated.
@@ -490,7 +528,7 @@ class LightCommandSlot:
         """Free the slot for the next command, the one waiting first."""
         self._active = None
         self._active_calls = {}
-        if self._waiting is None:
+        if self._waiting is None or not self._senders:
             return
         if self._outside:
             self._wait_for_outside_calls()
@@ -601,10 +639,24 @@ def async_get_light_command_slot(
 def async_drop_light_commands(
     hass: HomeAssistant, entry_id: str, *, keep_in_use: bool
 ) -> None:
-    """Forget the light command queues of a config entry."""
+    """Take a config entry off the light command queues.
+
+    Those left without a bridge are forgotten, the ones in use only after a
+    while if the entry may be reloading.
+    """
     slots: dict[str, LightCommandSlot] = hass.data.get(DATA_LIGHT_COMMANDS, {})
+
+    @callback
+    def async_forget(entity_id: str) -> None:
+        slots.pop(entity_id).close()
+
     for entity_id, slot in list(slots.items()):
-        if not slot.is_attached(entry_id) or (keep_in_use and slot.in_use):
+        if slot.is_attached(entry_id):
+            if slot.detach(entry_id):
+                continue
+        elif slot.unloaded_entry_id != entry_id:
             continue
-        if not slot.detach(entry_id):
-            del slots[entity_id]
+        if keep_in_use and slot.in_use:
+            slot.forget_later(partial(async_forget, entity_id))
+        else:
+            async_forget(entity_id)

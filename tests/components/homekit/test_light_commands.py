@@ -1,6 +1,7 @@
 """Test the queue that sends the commands of a light one at a time."""
 
 import asyncio
+from dataclasses import replace
 from datetime import timedelta
 from unittest.mock import Mock
 
@@ -12,12 +13,14 @@ from homeassistant.components.homekit.const import (
     CHAR_BRIGHTNESS,
     CHAR_COLOR_TEMPERATURE,
     CHAR_HUE,
+    DATA_LIGHT_COMMANDS,
 )
 from homeassistant.components.homekit.light_commands import (
     CURVE_HOLD_AFTER_OFF,
     LIGHT_CALL_ABANDON_TIMEOUT,
     LIGHT_COMMAND_WAIT_TIMEOUT,
     POWER_CONFIRM_TIMEOUT,
+    UNLOADED_QUEUE_LIFETIME,
     LightCommand,
     LightCommandSlot,
     async_drop_light_commands,
@@ -548,6 +551,153 @@ async def test_removing_an_entry_leaves_what_waits_to_the_other_bridge(
     assert light.sent == [_brightness(10)]
     assert other.sent == [_brightness(20)]
     await other.finish_all()
+
+
+def _expose(hass: HomeAssistant, entry_id: str, light: _SlowLight) -> LightCommandSlot:
+    """Expose the light through a bridge."""
+    return async_get_light_command_slot(
+        hass,
+        entry_id,
+        "light.demo",
+        light.run,
+        light.discard_curve,
+        lambda: None,
+        adaptive=True,
+    )
+
+
+async def test_an_unloaded_bridge_sends_nothing_more(
+    hass: HomeAssistant, light: _SlowLight
+) -> None:
+    """Disabling a bridge unloads it, and nothing may take its place."""
+    slot = _expose(hass, "entry", light)
+    slot.submit(_brightness(10))
+    slot.submit(_brightness(20))
+    async_drop_light_commands(hass, "entry", keep_in_use=True)
+    await light.finish_all()
+
+    assert light.sent == [_brightness(10)]
+
+
+async def test_an_unloaded_bridge_repeats_nothing(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, light: _SlowLight
+) -> None:
+    """A late call is only corrected by a bridge that is loaded."""
+    slot = _expose(hass, "entry", light)
+    slot.submit(_brightness(10))
+    slot.submit(_brightness(20))
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+    async_drop_light_commands(hass, "entry", keep_in_use=True)
+    await light.finish(1)
+    await light.finish_all()
+
+    assert light.sent == [_brightness(10), _brightness(20)]
+
+
+async def test_a_reloaded_bridge_sends_what_waited_while_it_was_unloaded(
+    hass: HomeAssistant, light: _SlowLight
+) -> None:
+    """The call it waited for may return before the replacement is there."""
+    replacement = _SlowLight()
+    slot = _expose(hass, "entry", light)
+    slot.submit(_brightness(10))
+    slot.submit(_brightness(20))
+    async_drop_light_commands(hass, "entry", keep_in_use=True)
+    await light.finish_all()
+
+    _expose(hass, "entry", replacement)
+    # The accessory asks for its queue before it is ready to send.
+    assert not replacement.sent
+    await _settle()
+
+    assert light.sent == [_brightness(10)]
+    assert replacement.sent == [_brightness(20)]
+    await replacement.finish_all()
+
+
+async def test_a_request_made_right_after_a_reload_replaces_what_waited(
+    hass: HomeAssistant, light: _SlowLight
+) -> None:
+    """The older request does not go out next to the new one."""
+    replacement = _SlowLight()
+    slot = _expose(hass, "entry", light)
+    slot.submit(_brightness(10))
+    slot.submit(_brightness(20))
+    async_drop_light_commands(hass, "entry", keep_in_use=True)
+    await light.finish_all()
+
+    _expose(hass, "entry", replacement).submit(_turn_off())
+    await _settle()
+
+    assert replacement.sent == [_turn_off()]
+    await replacement.finish_all()
+
+
+async def test_a_bridge_unloaded_without_the_light_is_not_used_again(
+    hass: HomeAssistant, light: _SlowLight
+) -> None:
+    """Its stopped accessory does not send for the bridge removed after it."""
+    other = _SlowLight()
+    _expose(hass, "entry", light)
+    slot = _expose(hass, "other", other)
+    slot.submit(replace(_brightness(10), entry_id="other"))
+    async_drop_light_commands(hass, "entry", keep_in_use=True)
+    slot.submit(replace(_brightness(20), entry_id="other"))
+    async_drop_light_commands(hass, "other", keep_in_use=False)
+    await other.finish_all()
+
+    assert len(other.sent) == 1
+    assert not light.sent
+
+
+async def test_a_queue_nobody_takes_over_is_forgotten(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, light: _SlowLight
+) -> None:
+    """A bridge enabled again much later does not send an old request."""
+    replacement = _SlowLight()
+    slot = _expose(hass, "entry", light)
+    slot.submit(_brightness(10))
+    slot.submit(_brightness(20))
+    async_drop_light_commands(hass, "entry", keep_in_use=True)
+    await light.finish_all()
+    await _pass_time(hass, freezer, UNLOADED_QUEUE_LIFETIME)
+
+    assert not hass.data[DATA_LIGHT_COMMANDS]
+    assert _expose(hass, "entry", replacement) is not slot
+    await _settle()
+    assert not replacement.sent
+
+
+async def test_a_queue_taken_over_is_not_forgotten(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, light: _SlowLight
+) -> None:
+    """A second reload counts the time again."""
+    slot = _expose(hass, "entry", light)
+    slot.submit(_brightness(10))
+    async_drop_light_commands(hass, "entry", keep_in_use=True)
+    await _pass_time(hass, freezer, UNLOADED_QUEUE_LIFETIME - 1)
+    assert _expose(hass, "entry", light) is slot
+    slot.submit(_brightness(20))
+    async_drop_light_commands(hass, "entry", keep_in_use=True)
+    await _pass_time(hass, freezer, 2)
+
+    assert _expose(hass, "entry", light) is slot
+    await light.finish_all()
+
+
+async def test_removing_an_unloaded_entry_forgets_its_queue(
+    hass: HomeAssistant, light: _SlowLight
+) -> None:
+    """An entry is unloaded before it is removed."""
+    _expose(hass, "entry", light).submit(_brightness(10))
+    async_drop_light_commands(hass, "entry", keep_in_use=True)
+    async_drop_light_commands(hass, "other", keep_in_use=False)
+    assert hass.data[DATA_LIGHT_COMMANDS]
+
+    async_drop_light_commands(hass, "entry", keep_in_use=False)
+
+    assert not hass.data[DATA_LIGHT_COMMANDS]
+    await light.finish_all()
 
 
 async def test_a_late_call_sent_around_the_queue_does_not_have_the_last_word(
