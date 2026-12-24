@@ -267,6 +267,14 @@ def _match_request_host_port(url: yarl.URL) -> bool:
     return url.host == req_host and _get_url_port(url) == req_port
 
 
+def _parse_configured_url(url: str) -> yarl.URL | None:
+    """Parse a configured URL, returning None if it is malformed."""
+    try:
+        return yarl.URL(url)
+    except ValueError:
+        return None
+
+
 def _get_internal_url(
     hass: HomeAssistant,
     *,
@@ -276,8 +284,9 @@ def _get_internal_url(
     require_standard_port: bool = False,
 ) -> str:
     """Get internal URL of this instance."""
-    if hass.config.internal_url:
-        internal_url = yarl.URL(hass.config.internal_url)
+    if hass.config.internal_url and (
+        internal_url := _parse_configured_url(hass.config.internal_url)
+    ):
         if (
             (not require_current_request or _match_request_host_port(internal_url))
             and (not require_ssl or internal_url.scheme == "https")
@@ -323,8 +332,9 @@ def _get_external_url(
         with suppress(NoURLAvailableError):
             return _get_cloud_url(hass)
 
-    if hass.config.external_url:
-        external_url = yarl.URL(hass.config.external_url)
+    if hass.config.external_url and (
+        external_url := _parse_configured_url(hass.config.external_url)
+    ):
         if (
             (allow_ip or not is_ip_address(str(external_url.host)))
             and (not require_current_request or _match_request_host_port(external_url))
