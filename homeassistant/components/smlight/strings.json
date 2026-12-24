@@ -88,26 +88,11 @@
       "radio_router_reconnect": {
         "name": "Radio {radio} reconnect router"
       },
-      "reconnect_zigbee_router": {
-        "name": "Reconnect Zigbee router"
-      },
       "shared_radio_flash_mode": {
         "name": "Radio flash mode"
       },
       "shared_radio_restart": {
         "name": "Radio restart"
-      },
-      "z_wave_flash_mode": {
-        "name": "Z-Wave flash mode"
-      },
-      "z_wave_restart": {
-        "name": "Z-Wave restart"
-      },
-      "zigbee_flash_mode": {
-        "name": "Zigbee flash mode"
-      },
-      "zigbee_restart": {
-        "name": "Zigbee restart"
       }
     },
     "light": {
@@ -164,12 +149,6 @@
       },
       "ram_usage": {
         "name": "RAM usage"
-      },
-      "socket_uptime": {
-        "name": "Zigbee uptime"
-      },
-      "zigbee_temperature": {
-        "name": "Zigbee chip temp"
       }
     },
     "switch": {
