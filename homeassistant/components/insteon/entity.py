@@ -1,5 +1,7 @@
 """Insteon base entity."""
 
+import asyncio
+from collections import defaultdict
 from collections.abc import Callable
 import functools
 import logging
@@ -18,6 +20,7 @@ from homeassistant.helpers.dispatcher import (
     async_dispatcher_send,
 )
 from homeassistant.helpers.entity import Entity
+from homeassistant.util.hass_dict import HassKey
 
 from .const import (
     DOMAIN,
@@ -31,6 +34,10 @@ from .const import (
 from .utils import find_property, print_aldb_to_log
 
 _LOGGER = logging.getLogger(__name__)
+
+DATA_WRITE_LOCKS: HassKey[defaultdict[str, asyncio.Lock]] = HassKey(
+    f"{DOMAIN}_write_locks"
+)
 
 
 class InsteonEntity(Entity):
@@ -282,20 +289,43 @@ class InsteonPropertyEntity(Entity):
         await self._insteon_device.async_read_config(read_aldb=False)
 
     async def _async_write(self, value: bool | float) -> None:
-        """Write the value of the property to the device."""
-        self._prop.new_value = value
-        if not self._prop.is_dirty:
-            return
-        result = await self._insteon_device.async_write_config()
-        if result not in (ResponseStatus.SUCCESS, ResponseStatus.RUN_ON_WAKE):
-            self._prop.new_value = None
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="write_failed",
-                translation_placeholders={
-                    "property": self.property_name,
-                    "address": str(self._insteon_device.address),
-                    "result": str(result),
-                },
-            )
+        """Write the value of the property to the device.
+
+        pyinsteon writes every changed property of a device at once. Changes of
+        other properties, made in the Insteon panel and not written yet, are set
+        aside during the write so that only this property is written.
+        """
+        device = self._insteon_device
+        locks = self.hass.data.setdefault(DATA_WRITE_LOCKS, defaultdict(asyncio.Lock))
+        async with locks[device.address.id]:
+            pending = [
+                (prop, prop.new_value)
+                for prop in (
+                    *device.operating_flags.values(),
+                    *device.properties.values(),
+                )
+                if prop.is_dirty
+            ]
+            for prop, _ in pending:
+                prop.new_value = None
+            try:
+                self._prop.new_value = value
+                if not self._prop.is_dirty:
+                    return
+                result = await device.async_write_config()
+                if result not in (ResponseStatus.SUCCESS, ResponseStatus.RUN_ON_WAKE):
+                    self._prop.new_value = None
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="write_failed",
+                        translation_placeholders={
+                            "property": self.property_name,
+                            "address": str(device.address),
+                            "result": str(result),
+                        },
+                    )
+            finally:
+                for prop, new_value in pending:
+                    if not prop.is_dirty:
+                        prop.new_value = new_value
         async_dispatcher_send(self.hass, SIGNAL_SAVE_DEVICES)

@@ -1,11 +1,11 @@
 """Tests for the Insteon switches."""
 
-from asyncio import Event
+from asyncio import Event, sleep
 from collections.abc import Generator
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-from pyinsteon.config import LED_OFF
+from pyinsteon.config import LED_DIMMING, LED_OFF
 from pyinsteon.constants import ResponseStatus
 from pyinsteon.managers import scene_manager, scene_state_manager
 from pyinsteon.managers.scene_state_manager import SceneStateManager
@@ -440,6 +440,83 @@ async def test_led_switch_write_failure(
     assert device.operating_flags[LED_OFF].is_dirty is False
     assert hass.states.get(LED_SWITCH).state == STATE_ON
     property_devices.async_save.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_led_switch_overlapping_requests(
+    hass: HomeAssistant, property_devices: MockDevices
+) -> None:
+    """Test a request made during a write is carried out after that write."""
+    device = property_devices[KEYPADLINC_ADDRESS]
+    flag = device.operating_flags[LED_OFF]
+    write_started = Event()
+    finish_write = Event()
+
+    async def write_config() -> ResponseStatus:
+        # The device gets the value the flag has when the write starts.
+        new_value = flag.new_value
+        write_started.set()
+        await finish_write.wait()
+        with publish_to_property_subscribers():
+            flag.set_value(new_value)
+        return ResponseStatus.SUCCESS
+
+    device.async_write_config = AsyncMock(side_effect=write_config)
+
+    turn_off = hass.async_create_task(
+        hass.services.async_call(
+            SWITCH_DOMAIN,
+            SwitchService.TURN_OFF,
+            {TargetKey.ENTITY_ID: LED_SWITCH},
+            blocking=True,
+        )
+    )
+    await write_started.wait()
+    turn_on = hass.async_create_task(
+        hass.services.async_call(
+            SWITCH_DOMAIN,
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: LED_SWITCH},
+            blocking=True,
+        )
+    )
+    # Give the second request time to run while the first write is not finished.
+    for _ in range(10):
+        await sleep(0)
+    second_request_waits = not turn_on.done()
+
+    finish_write.set()
+    await turn_off
+    await turn_on
+    await hass.async_block_till_done()
+
+    assert second_request_waits
+    assert flag.value is False
+    assert hass.states.get(LED_SWITCH).state == STATE_ON
+    assert device.async_write_config.await_count == 2
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_led_switch_keeps_pending_panel_changes(
+    hass: HomeAssistant, property_devices: MockDevices
+) -> None:
+    """Test a change made in the Insteon panel is not written with the LED."""
+    device = property_devices[KEYPADLINC_ADDRESS]
+    led_dimming = device.properties[LED_DIMMING]
+    current_value = led_dimming.value
+    led_dimming.new_value = current_value + 10
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: LED_SWITCH},
+        blocking=True,
+    )
+
+    assert device.operating_flags[LED_OFF].value is True
+    assert led_dimming.value == current_value
+    assert led_dimming.new_value == current_value + 10
+    device.async_write_config.assert_awaited_once()
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
