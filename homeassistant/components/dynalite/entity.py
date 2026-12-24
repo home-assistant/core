@@ -12,7 +12,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .bridge import DynaliteBridge, DynaliteConfigEntry
-from .const import DOMAIN, LOGGER
+from .const import LOGGER
 from .devices import NETWORK_IDENTIFIER, area_identifier
 
 
@@ -48,9 +48,7 @@ class DynaliteBase(RestoreEntity, ABC):
         self._unsub_dispatchers: list[Callable[[], None]] = []
         # None if the entity stands for its whole area, which names it
         self._attr_name = device.item_name
-        # The library's ID is only unique within one Dynet network
-        key = device.unique_id.removeprefix(f"{DOMAIN}_")
-        self._attr_unique_id = f"{bridge.entry_id}_{key}"
+        self._attr_unique_id = bridge.entity_unique_id(device.unique_id)
 
     @property
     @override

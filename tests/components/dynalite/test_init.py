@@ -3,11 +3,21 @@
 from typing import Any
 from unittest.mock import call, patch
 
+from dynalite_devices_lib.const import (
+    CONF_ACTION,
+    CONF_ACTION_CMD,
+    CONF_AREA as dyn_CONF_AREA,
+    CONF_CHANNEL,
+    CONF_TRGT_LEVEL,
+    EVENT_CHANNEL,
+)
+from dynalite_devices_lib.event import DynetEvent
 from probatio import MultipleInvalid
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import WebSocketGenerator
 
+from homeassistant.components.cover import CoverEntityFeature
 from homeassistant.components.dynalite import const as dynalite
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, Platform
@@ -394,6 +404,191 @@ async def test_remove_device_after_config_change(
         # Later saves reconfigure in place again
         assert entry.state is ConfigEntryState.LOADED
         assert entry.runtime_data is bridge
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "removed", "added"),
+    [
+        pytest.param(
+            {"template": "room"},
+            {"channel": {"1": {}}},
+            [(Platform.SWITCH, "room_switch")],
+            [(Platform.LIGHT, "channel_1")],
+            id="room_to_channel",
+        ),
+        pytest.param(
+            {"template": "room"},
+            {"template": "time_cover"},
+            [(Platform.SWITCH, "room_switch")],
+            [(Platform.COVER, "time_cover")],
+            id="room_to_cover",
+        ),
+        pytest.param(
+            {"channel": {"1": {}, "2": {}}},
+            {"channel": {"2": {}}},
+            [(Platform.LIGHT, "channel_1")],
+            [],
+            id="channel_removed",
+        ),
+        pytest.param(
+            {"channel": {"1": {"type": "light"}}},
+            {"channel": {"1": {"type": "switch"}}},
+            [(Platform.LIGHT, "channel_1")],
+            [(Platform.SWITCH, "channel_1")],
+            id="channel_type_changed",
+        ),
+    ],
+)
+async def test_config_change_removes_entities(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    before: dict[str, Any],
+    after: dict[str, Any],
+    removed: list[tuple[Platform, str]],
+    added: list[tuple[Platform, str]],
+) -> None:
+    """Test entities go when the config no longer has them, and can come back."""
+
+    def config(area: dict[str, Any]) -> dict[str, Any]:
+        return {
+            CONF_HOST: "1.2.3.4",
+            "area": {"4": {"name": "Hall", "nodefault": True, **area}},
+        }
+
+    def entity_id(platform: Platform, key: str) -> str | None:
+        return entity_registry.async_get_entity_id(
+            platform, dynalite.DOMAIN, f"{entry.entry_id}_area_4_{key}"
+        )
+
+    entry = MockConfigEntry(domain=dynalite.DOMAIN, data=config(before))
+    entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.dynalite.bridge.DynaliteDevices.async_setup",
+        return_value=True,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    bridge = entry.runtime_data
+    device = device_registry.async_get_child_device_by_identifier(
+        (dynalite.DOMAIN, "area_4"), entry.entry_id
+    )
+    assert device
+    old_entity_ids = {}
+    for platform, key in removed:
+        old_entity_id = entity_id(platform, key)
+        assert old_entity_id
+        assert hass.states.get(old_entity_id)
+        entity_registry.async_update_entity(old_entity_id, name="Mine")
+        old_entity_ids[platform, key] = old_entity_id
+    for item in added:
+        assert not entity_id(*item)
+
+    hass.config_entries.async_update_entry(entry, data=config(after))
+    await hass.async_block_till_done()
+    assert entry.runtime_data is bridge
+    for item, old_entity_id in old_entity_ids.items():
+        assert not entity_id(*item)
+        assert not hass.states.get(old_entity_id)
+    for item in added:
+        new_entity_id = entity_id(*item)
+        assert new_entity_id
+        assert hass.states.get(new_entity_id)
+    # The area keeps its device
+    assert device_registry.async_get(device.id)
+
+    hass.config_entries.async_update_entry(entry, data=config(before))
+    await hass.async_block_till_done()
+    assert entry.runtime_data is bridge
+    for item, old_entity_id in old_entity_ids.items():
+        # With the entity ID and name it had
+        assert entity_id(*item) == old_entity_id
+        assert hass.states.get(old_entity_id)
+        assert entity_registry.async_get(old_entity_id).name == "Mine"
+    for item in added:
+        assert not entity_id(*item)
+
+
+async def test_config_change_replaces_cover(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test a cover that gets a tilt time is replaced, and stays the same entity."""
+
+    def config(tilt: float) -> dict[str, Any]:
+        return {
+            CONF_HOST: "1.2.3.4",
+            "area": {"4": {"name": "Blind", "template": "time_cover", "tilt": tilt}},
+        }
+
+    entry = MockConfigEntry(domain=dynalite.DOMAIN, data=config(0))
+    entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.dynalite.bridge.DynaliteDevices.async_setup",
+        return_value=True,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        unique_id = f"{entry.entry_id}_area_4_time_cover"
+        entity_id = entity_registry.async_get_entity_id(
+            Platform.COVER, dynalite.DOMAIN, unique_id
+        )
+        assert entity_id
+        old_entry = entity_registry.async_get(entity_id)
+        old_features = hass.states.get(entity_id).attributes["supported_features"]
+
+        hass.config_entries.async_update_entry(entry, data=config(2))
+        await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert entity_registry.async_get(entity_id).id == old_entry.id
+    assert hass.states.get(entity_id).attributes["supported_features"] & (
+        CoverEntityFeature.SET_TILT_POSITION
+    )
+    assert not old_features & CoverEntityFeature.SET_TILT_POSITION
+
+
+async def test_removed_channel_is_discovered_again(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test a channel dropped from the config returns when the bus uses it."""
+
+    def config(channels: dict[str, Any]) -> dict[str, Any]:
+        return {
+            CONF_HOST: "1.2.3.4",
+            "autodiscover": True,
+            "area": {"4": {"nodefault": True, "channel": channels}},
+        }
+
+    entry = MockConfigEntry(domain=dynalite.DOMAIN, data=config({"1": {}, "2": {}}))
+    entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.dynalite.bridge.DynaliteDevices.async_setup",
+        return_value=True,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    unique_id = f"{entry.entry_id}_area_4_channel_1"
+    entity_id = entity_registry.async_get_entity_id(
+        Platform.LIGHT, dynalite.DOMAIN, unique_id
+    )
+    assert entity_id
+
+    hass.config_entries.async_update_entry(entry, data=config({"2": {}}))
+    await hass.async_block_till_done()
+    assert not hass.states.get(entity_id)
+
+    entry.runtime_data.dynalite_devices.handle_event(
+        DynetEvent(
+            event_type=EVENT_CHANNEL,
+            data={
+                dyn_CONF_AREA: 4,
+                CONF_CHANNEL: 1,
+                CONF_ACTION: CONF_ACTION_CMD,
+                CONF_TRGT_LEVEL: 1,
+            },
+        )
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id)
 
 
 async def test_rename_in_config(
