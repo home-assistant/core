@@ -360,6 +360,7 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSwitchEntityDescription, ...] = (
         translation_key="network_internet_access",
         device_class=SwitchDeviceClass.SWITCH,
         entity_category=EntityCategory.CONFIG,
+        entity_registry_enabled_default=False,
         api_handler_fn=lambda api: api.networks,
         control_fn=async_network_internet_access_control_fn,
         device_info_fn=async_unifi_network_device_info_fn,

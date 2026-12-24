@@ -1454,9 +1454,23 @@ NETWORK_VPN = {
 }
 
 
+@pytest.mark.parametrize("network_payload", [[NETWORK_CHILDREN]])
+@pytest.mark.usefixtures("config_entry_setup")
+async def test_network_internet_access_switch_disabled_by_default(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """The network internet access switch is created disabled."""
+    entity_id = "switch.unifi_network_children_internet_access"
+    assert hass.states.get(entity_id) is None
+    entry = entity_registry.async_get(entity_id)
+    assert entry is not None
+    assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+
+
 @pytest.mark.parametrize(
     "network_payload", [[NETWORK_CHILDREN, NETWORK_WAN, NETWORK_VPN]]
 )
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_network_internet_access_switches(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
