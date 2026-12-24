@@ -1,15 +1,33 @@
 """The OpenWrt (ubus) integration."""
 
+from homeassistant.config_entries import SIGNAL_CONFIG_ENTRY_CHANGED, ConfigEntryChange
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.device_registry import AnyDeviceEntry
-from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.typing import ConfigType
 
-from .const import SIGNAL_CLIENTS_UPDATED
+from .const import DOMAIN
 from .coordinator import UbusConfigEntry, UbusDataUpdateCoordinator, async_get_ubus_data
 
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
 PLATFORMS = [Platform.DEVICE_TRACKER]
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Set up the OpenWrt (ubus) integration."""
+    data = async_get_ubus_data(hass)
+
+    @callback
+    def _async_entry_changed(change: ConfigEntryChange, entry: UbusConfigEntry) -> None:
+        """Recheck the clients when an entry is added, removed or changes state."""
+        if entry.domain == DOMAIN:
+            data.async_update()
+
+    async_dispatcher_connect(hass, SIGNAL_CONFIG_ENTRY_CHANGED, _async_entry_changed)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None:
@@ -23,21 +41,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None
     @callback
     def _async_remove_coordinator() -> None:
         del data.coordinators[entry.entry_id]
-        # The entity registry keeps the trackers of the entry owned by it.
+        # Its trackers stay in the entity registry, which keeps other entries
+        # from creating them while it is not loaded.
         for mac in [m for m, owner in data.owners.items() if owner == entry.entry_id]:
             del data.owners[mac]
-        async_dispatcher_send(hass, SIGNAL_CLIENTS_UPDATED)
 
-    @callback
-    def _async_clients_updated() -> None:
-        async_dispatcher_send(hass, SIGNAL_CLIENTS_UPDATED)
-
-    # Registered first, so it runs after the platform stopped listening.
     entry.async_on_unload(_async_remove_coordinator)
-    entry.async_on_unload(coordinator.async_add_listener(_async_clients_updated))
+    entry.async_on_unload(coordinator.async_add_listener(data.async_update))
+    data.async_update()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    # Other entries may own trackers of clients only this entry sees.
-    async_dispatcher_send(hass, SIGNAL_CLIENTS_UPDATED)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None:

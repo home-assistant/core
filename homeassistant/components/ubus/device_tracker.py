@@ -1,7 +1,7 @@
 """Support for OpenWrt (ubus) routers as a device tracker."""
 
 import asyncio
-from typing import TYPE_CHECKING, override
+from typing import override
 
 import probatio
 
@@ -11,7 +11,7 @@ from homeassistant.components.device_tracker import (
     AsyncSeeCallback,
     ScannerEntity,
 )
-from homeassistant.config_entries import SOURCE_IMPORT
+from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntryState
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
@@ -140,6 +140,9 @@ async def async_setup_entry(
 
     @callback
     def _async_update_devices() -> None:
+        # The platform is reset before the unload callbacks stop this listener.
+        if config_entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS:
+            return
         clients = data.clients
         new_macs = [mac for mac in clients if _is_new_tracker(mac)]
         data.owners.update(dict.fromkeys(new_macs, entry_id))
@@ -161,34 +164,19 @@ async def async_setup_entry(
                 device_registry.async_update_device(device_entry.id, name=name)
 
     @callback
-    def _async_device_removed(
-        event: Event[dr.EventDeviceRegistryUpdatedData],
+    def _async_tracker_removed(
+        event: Event[er.EventEntityRegistryUpdatedData],
     ) -> None:
-        """Track a client again if it reconnects after its device was removed."""
-        if TYPE_CHECKING:
-            assert event.data["action"] == "remove"
-        connections = set(event.data["device"]["connections"])
+        """Let any entry track a client again once its tracker was deleted."""
         for mac in [
             mac
             for mac, owner in data.owners.items()
             if owner == entry_id
-            and (dr.CONNECTION_NETWORK_MAC, dr.format_mac(mac)) in connections
+            and not entity_registry.async_get_entity_id(
+                DEVICE_TRACKER_DOMAIN, DOMAIN, mac
+            )
         ]:
             del data.owners[mac]
-
-    async def _async_take_over() -> None:
-        _async_update_devices()
-
-    @callback
-    def _async_tracker_removed(
-        event: Event[er.EventEntityRegistryUpdatedData],
-    ) -> None:
-        """Take over a client once a removed entry's tracker left the registry."""
-        # Deferred, so the device registry has orphaned the removed entry's
-        # devices and restores them for the new tracker.
-        config_entry.async_create_task(
-            hass, _async_take_over(), "ubus take over clients", eager_start=False
-        )
 
     @callback
     def _is_tracker_removed(event_data: er.EventEntityRegistryUpdatedData) -> bool:
@@ -197,22 +185,8 @@ async def async_setup_entry(
             and split_entity_id(event_data["entity_id"])[0] == DEVICE_TRACKER_DOMAIN
         )
 
-    @callback
-    def _is_own_device_removed(event_data: dr.EventDeviceRegistryUpdatedData) -> bool:
-        return (
-            event_data["action"] == "remove"
-            and event_data["device"]["config_entry_id"] == entry_id
-        )
-
     config_entry.async_on_unload(
         async_dispatcher_connect(hass, SIGNAL_CLIENTS_UPDATED, _async_update_devices)
-    )
-    config_entry.async_on_unload(
-        hass.bus.async_listen(
-            dr.EVENT_DEVICE_REGISTRY_UPDATED,
-            _async_device_removed,
-            event_filter=_is_own_device_removed,
-        )
     )
     config_entry.async_on_unload(
         hass.bus.async_listen(
@@ -267,7 +241,9 @@ class UbusScannerEntity(ScannerEntity):
     @override
     def available(self) -> bool:
         """Return whether the client is seen, or every router can be asked."""
-        return self._mac in self._data.clients or self._data.complete
+        return super().available and (
+            self._mac in self._data.clients or self._data.complete
+        )
 
     @property
     @override

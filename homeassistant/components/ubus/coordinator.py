@@ -20,11 +20,18 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
-from .const import CONF_DHCP_SOFTWARE, DEFAULT_SSL, DEFAULT_VERIFY_SSL, DOMAIN
+from .const import (
+    CONF_DHCP_SOFTWARE,
+    DEFAULT_SSL,
+    DEFAULT_VERIFY_SSL,
+    DOMAIN,
+    SIGNAL_CLIENTS_UPDATED,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -42,21 +49,14 @@ class UbusData:
     coordinators: dict[str, UbusDataUpdateCoordinator] = field(default_factory=dict)
     # MAC address -> ID of the entry which created its tracker.
     owners: dict[str, str] = field(default_factory=dict)
+    # MAC address -> hostname of the clients connected to any loaded entry.
+    clients: dict[str, str | None] = field(default_factory=dict)
+    # Whether every enabled entry is loaded and has current data.
+    complete: bool = True
 
-    @property
-    def complete(self) -> bool:
-        """Return whether every enabled entry is loaded and has current data."""
-        return all(
-            (coordinator := self.coordinators.get(entry.entry_id)) is not None
-            and coordinator.last_update_success
-            for entry in self.hass.config_entries.async_entries(
-                DOMAIN, include_ignore=False, include_disabled=False
-            )
-        )
-
-    @property
-    def clients(self) -> dict[str, str | None]:
-        """Return the clients connected to any loaded entry, with a hostname."""
+    @callback
+    def async_update(self) -> None:
+        """Merge the clients of all loaded entries and notify the trackers."""
         clients: dict[str, str | None] = {}
         for coordinator in self.coordinators.values():
             if not coordinator.last_update_success:
@@ -64,7 +64,15 @@ class UbusData:
             for mac, name in coordinator.data.items():
                 if name or mac not in clients:
                     clients[mac] = name
-        return clients
+        self.clients = clients
+        self.complete = all(
+            (entry_coordinator := self.coordinators.get(entry.entry_id)) is not None
+            and entry_coordinator.last_update_success
+            for entry in self.hass.config_entries.async_entries(
+                DOMAIN, include_ignore=False, include_disabled=False
+            )
+        )
+        async_dispatcher_send(self.hass, SIGNAL_CLIENTS_UPDATED)
 
 
 DATA_UBUS: HassKey[UbusData] = HassKey(DOMAIN)
