@@ -98,6 +98,7 @@ class InsteonLedSwitch(InsteonPropertyEntity, SwitchEntity):
     """
 
     property_name = LED_OFF
+    property_group = 0
     _attr_translation_key = "led"
 
     @property

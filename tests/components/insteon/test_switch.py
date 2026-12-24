@@ -3,10 +3,11 @@
 from asyncio import Event, sleep
 from collections.abc import Generator
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, PropertyMock, patch
 
-from pyinsteon.config import LED_DIMMING, LED_OFF
+from pyinsteon.config import KEY_BEEP_ON, LED_DIMMING, LED_OFF
 from pyinsteon.constants import ResponseStatus
+from pyinsteon.device_types.device_base import Device
 from pyinsteon.managers import scene_manager, scene_state_manager
 from pyinsteon.managers.scene_state_manager import SceneStateManager
 import pytest
@@ -313,6 +314,21 @@ def platforms() -> list[Platform]:
     return [Platform.SWITCH]
 
 
+def _read_sets(device: Device, name: str, value: bool) -> None:
+    """Let a read of the operating flags find a value on the device.
+
+    pyinsteon gives the value it reads to the flag, which drops a change of the
+    flag that is not written yet.
+    """
+
+    async def read_op_flags(group: int | None = None) -> ResponseStatus:
+        with publish_to_property_subscribers():
+            device.operating_flags[name].set_value(value)
+        return ResponseStatus.SUCCESS
+
+    device.async_read_op_flags = AsyncMock(side_effect=read_op_flags)
+
+
 async def test_led_switch_disabled_by_default(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
@@ -404,10 +420,12 @@ async def test_led_switch_turn_off_and_on(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_led_switch_unchanged_does_not_write(
+async def test_led_switch_unchanged_reads_before_writing(
     hass: HomeAssistant, property_devices: MockDevices
 ) -> None:
-    """Test turning on an LED that is already on writes nothing."""
+    """Test turning on an LED that is on reads the flag and writes nothing."""
+    device = property_devices[KEYPADLINC_ADDRESS]
+
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
@@ -415,7 +433,52 @@ async def test_led_switch_unchanged_does_not_write(
         blocking=True,
     )
 
-    property_devices[KEYPADLINC_ADDRESS].async_write_config.assert_not_awaited()
+    device.async_read_op_flags.assert_awaited_once_with(group=0)
+    device.async_write_config.assert_not_awaited()
+    assert hass.states.get(LED_SWITCH).state == STATE_ON
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_led_switch_writes_when_known_value_is_stale(
+    hass: HomeAssistant, property_devices: MockDevices
+) -> None:
+    """Test turning on an LED that is off on the device, but known as on."""
+    device = property_devices[KEYPADLINC_ADDRESS]
+    flag = device.operating_flags[LED_OFF]
+    _read_sets(device, LED_OFF, True)
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: LED_SWITCH},
+        blocking=True,
+    )
+
+    device.async_read_op_flags.assert_awaited_once_with(group=0)
+    device.async_write_config.assert_awaited_once()
+    assert flag.value is False
+    assert hass.states.get(LED_SWITCH).state == STATE_ON
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_led_switch_read_failure_before_writing(
+    hass: HomeAssistant, property_devices: MockDevices
+) -> None:
+    """Test a failed read of an LED that is known as on raises."""
+    device = property_devices[KEYPADLINC_ADDRESS]
+    device.async_read_op_flags = AsyncMock(return_value=ResponseStatus.FAILURE)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: LED_SWITCH},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "read_failed"
+    device.async_write_config.assert_not_awaited()
     property_devices.async_save.assert_not_awaited()
 
 
@@ -532,13 +595,14 @@ async def test_led_switch_follows_device(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_led_switch_update_reads_device(
+async def test_led_switch_update_reads_flag(
     hass: HomeAssistant, property_devices: MockDevices
 ) -> None:
-    """Test updating the entity reads the configuration of the device."""
+    """Test updating the entity reads only the operating flags with the LED flag."""
     assert await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
     device = property_devices[KEYPADLINC_ADDRESS]
     device.async_read_config.reset_mock()
+    _read_sets(device, LED_OFF, True)
 
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
@@ -547,4 +611,78 @@ async def test_led_switch_update_reads_device(
         blocking=True,
     )
 
-    device.async_read_config.assert_awaited_once_with(read_aldb=False)
+    device.async_read_op_flags.assert_awaited_once_with(group=0)
+    device.async_read_config.assert_not_awaited()
+    assert hass.states.get(LED_SWITCH).state == STATE_OFF
+    property_devices.async_save.assert_awaited_once()
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_led_switch_update_failure(
+    hass: HomeAssistant,
+    property_devices: MockDevices,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a failed read is reported and leaves the state unchanged."""
+    assert await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
+    device = property_devices[KEYPADLINC_ADDRESS]
+    device.async_read_op_flags = AsyncMock(return_value=ResponseStatus.FAILURE)
+
+    await hass.services.async_call(
+        HOMEASSISTANT_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {TargetKey.ENTITY_ID: LED_SWITCH},
+        blocking=True,
+    )
+
+    assert f"Update for {LED_SWITCH} fails" in caplog.text
+    assert "did not answer the read of led_off" in caplog.text
+    assert hass.states.get(LED_SWITCH).state == STATE_ON
+    property_devices.async_save.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_led_switch_update_keeps_pending_panel_changes(
+    hass: HomeAssistant, property_devices: MockDevices
+) -> None:
+    """Test a change made in the Insteon panel is still there after a read."""
+    assert await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
+    device = property_devices[KEYPADLINC_ADDRESS]
+    key_beep = device.operating_flags[KEY_BEEP_ON]
+    current_value = key_beep.value
+    key_beep.new_value = not current_value
+    _read_sets(device, KEY_BEEP_ON, current_value)
+
+    await hass.services.async_call(
+        HOMEASSISTANT_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {TargetKey.ENTITY_ID: LED_SWITCH},
+        blocking=True,
+    )
+
+    device.async_read_op_flags.assert_awaited_once_with(group=0)
+    assert key_beep.value is current_value
+    assert key_beep.new_value is (not current_value)
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_led_switch_update_battery_device(
+    hass: HomeAssistant, property_devices: MockDevices
+) -> None:
+    """Test a battery device is asked for all of its operating flags."""
+    assert await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
+    device = property_devices[KEYPADLINC_ADDRESS]
+    device.async_read_op_flags = AsyncMock(return_value=ResponseStatus.RUN_ON_WAKE)
+
+    with patch.object(
+        type(device), "is_battery", new_callable=PropertyMock, return_value=True
+    ):
+        await hass.services.async_call(
+            HOMEASSISTANT_DOMAIN,
+            HomeAssistantService.UPDATE_ENTITY,
+            {TargetKey.ENTITY_ID: LED_SWITCH},
+            blocking=True,
+        )
+
+    device.async_read_op_flags.assert_awaited_once_with()
+    assert hass.states.get(LED_SWITCH).state == STATE_ON
