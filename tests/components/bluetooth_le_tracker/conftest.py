@@ -3,7 +3,11 @@
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.bluetooth_le_tracker.const import DOMAIN, SUBENTRY_DEVICE
+from homeassistant.components.bluetooth_le_tracker.const import (
+    CONF_TRACK_BATTERY,
+    DOMAIN,
+    SUBENTRY_DEVICE,
+)
 from homeassistant.components.device_tracker.const import CONF_TRACK_NEW
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.helpers.service_info.bluetooth import BluetoothServiceInfo
@@ -38,7 +42,7 @@ def mock_config_entry() -> MockConfigEntry:
                 "subentry_type": SUBENTRY_DEVICE,
                 "title": "Test device",
                 "unique_id": ADDRESS,
-                "data": {CONF_ADDRESS: ADDRESS},
+                "data": {CONF_ADDRESS: ADDRESS, CONF_TRACK_BATTERY: False},
             }
         ],
     )

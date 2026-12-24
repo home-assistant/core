@@ -4,6 +4,7 @@ import re
 from typing import Any, override
 from uuid import UUID
 
+from bleak.uuids import normalize_uuid_str
 import probatio
 
 from homeassistant.components import bluetooth
@@ -26,11 +27,15 @@ from homeassistant.helpers.selector import (
     SelectSelectorMode,
 )
 
-from .const import DOMAIN, SUBENTRY_DEVICE
+from .const import BATTERY_SERVICE_UUID, CONF_TRACK_BATTERY, DOMAIN, SUBENTRY_DEVICE
 
 
 def _scanner_schema() -> probatio.Schema:
     return probatio.Schema({probatio.Required(CONF_TRACK_NEW, default=False): bool})
+
+
+def _battery_schema() -> dict:
+    return {probatio.Required(CONF_TRACK_BATTERY, default=False): bool}
 
 
 def _normalize_address(address: str) -> str | None:
@@ -102,6 +107,17 @@ class BluetoothLEDeviceFlow(ConfigSubentryFlow):
         self._address: str
         self._name: str
 
+    @callback
+    def _async_advertises_battery(self, address: str) -> bool:
+        """Check the device's last advertisement for the battery service."""
+        info = bluetooth.async_last_service_info(self.hass, address, connectable=False)
+        if info is None:
+            return False
+        advertised = (*info.service_uuids, *info.service_data)
+        return any(
+            normalize_uuid_str(uuid) == str(BATTERY_SERVICE_UUID) for uuid in advertised
+        )
+
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
@@ -121,7 +137,9 @@ class BluetoothLEDeviceFlow(ConfigSubentryFlow):
                     return self.async_abort(reason="already_configured")
                 self._address = address
                 self._name = (devices.get(address) or address).strip("\x00") or address
-                return self._async_create_device()
+                if not self._async_advertises_battery(address):
+                    return self._async_create_device({})
+                return await self.async_step_battery()
             errors[CONF_ADDRESS] = "invalid_address"
 
         options = [
@@ -145,8 +163,18 @@ class BluetoothLEDeviceFlow(ConfigSubentryFlow):
             errors=errors,
         )
 
+    async def async_step_battery(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Configure battery tracking for the selected device."""
+        if user_input is not None:
+            return self._async_create_device(user_input)
+        return self.async_show_form(
+            step_id="battery", data_schema=probatio.Schema(_battery_schema())
+        )
+
     @callback
-    def _async_create_device(self) -> SubentryFlowResult:
+    def _async_create_device(self, user_input: dict[str, Any]) -> SubentryFlowResult:
         if any(
             subentry.unique_id == self._address
             for subentry in self._get_entry().get_subentries_of_type(SUBENTRY_DEVICE)
@@ -155,5 +183,41 @@ class BluetoothLEDeviceFlow(ConfigSubentryFlow):
         return self.async_create_entry(
             title=self._name,
             unique_id=self._address,
-            data={CONF_ADDRESS: self._address},
+            data={
+                CONF_ADDRESS: self._address,
+                CONF_TRACK_BATTERY: user_input.get(CONF_TRACK_BATTERY, False),
+            },
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Update the battery options of a device."""
+        subentry = self._get_reconfigure_subentry()
+        if not self._async_advertises_battery(subentry.data[CONF_ADDRESS]):
+            return await self.async_step_reconfigure_unadvertised(user_input)
+        return self._async_reconfigure_battery(user_input, "reconfigure")
+
+    async def async_step_reconfigure_unadvertised(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Update battery options without a battery service advertisement."""
+        return self._async_reconfigure_battery(user_input, "reconfigure_unadvertised")
+
+    @callback
+    def _async_reconfigure_battery(
+        self, user_input: dict[str, Any] | None, step_id: str
+    ) -> SubentryFlowResult:
+        subentry = self._get_reconfigure_subentry()
+        if user_input is not None:
+            return self.async_update_and_abort(
+                self._get_entry(),
+                subentry,
+                data_updates=user_input,
+            )
+        return self.async_show_form(
+            step_id=step_id,
+            data_schema=self.add_suggested_values_to_schema(
+                probatio.Schema(_battery_schema()), subentry.data
+            ),
         )

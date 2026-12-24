@@ -2,8 +2,9 @@
 
 from datetime import timedelta
 import time
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
+from bleak import BleakError
 from freezegun import freeze_time
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.components.bluetooth import (
@@ -19,7 +20,12 @@ from homeassistant.components.bluetooth import (
     BluetoothServiceInfoBleak,
 )
 from homeassistant.components.bluetooth_le_tracker import DEFAULT_SCAN_INTERVAL
-from homeassistant.components.bluetooth_le_tracker.const import DOMAIN, SUBENTRY_DEVICE
+from homeassistant.components.bluetooth_le_tracker.const import (
+    CONF_TRACK_BATTERY,
+    DOMAIN,
+    SUBENTRY_DEVICE,
+)
+from homeassistant.components.device_tracker import ATTR_BATTERY
 from homeassistant.components.device_tracker.const import CONF_TRACK_NEW
 from homeassistant.const import STATE_HOME, STATE_NOT_HOME, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
@@ -64,6 +70,57 @@ async def test_presence_and_unload(
     assert hass.states.get(TRACKER).state == STATE_NOT_HOME
     assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
     assert hass.states.get(TRACKER).state == STATE_UNAVAILABLE
+
+
+async def test_battery_attribute(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Expose a successful battery read on the tracker."""
+    mock_config_entry.add_to_hass(hass)
+    subentry = next(iter(mock_config_entry.subentries.values()))
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        subentry,
+        data={**subentry.data, CONF_TRACK_BATTERY: True},
+    )
+    inject_bluetooth_service_info(hass, SERVICE_INFO)
+    client = MagicMock()
+    client.__aenter__ = AsyncMock(return_value=client)
+    client.__aexit__ = AsyncMock(return_value=None)
+    client.read_gatt_char = AsyncMock(return_value=b"\x32")
+    with patch(
+        "homeassistant.components.bluetooth_le_tracker.device_tracker.BleakClient",
+        return_value=client,
+    ):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(TRACKER).attributes[ATTR_BATTERY] == 50
+    client.read_gatt_char.assert_awaited_once()
+
+
+async def test_battery_attribute_read_error(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Omit the battery attribute when the read fails."""
+    mock_config_entry.add_to_hass(hass)
+    subentry = next(iter(mock_config_entry.subentries.values()))
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        subentry,
+        data={**subentry.data, CONF_TRACK_BATTERY: True},
+    )
+    inject_bluetooth_service_info(hass, SERVICE_INFO)
+    client = MagicMock()
+    client.__aenter__ = AsyncMock(return_value=client)
+    client.__aexit__ = AsyncMock(return_value=None)
+    client.read_gatt_char = AsyncMock(side_effect=BleakError("unavailable"))
+    with patch(
+        "homeassistant.components.bluetooth_le_tracker.device_tracker.BleakClient",
+        return_value=client,
+    ):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert ATTR_BATTERY not in hass.states.get(TRACKER).attributes
 
 
 async def test_automatic_discovery_disabled(hass: HomeAssistant) -> None:
