@@ -70,7 +70,11 @@ from .const import (
     PROP_MIN_VALUE,
     SERV_LIGHTBULB,
 )
-from .light_commands import LightCommand, async_get_light_command_slot
+from .light_commands import (
+    LightCommand,
+    async_get_light_command_slot,
+    async_light_is_going_off,
+)
 from .util import get_min_max
 
 if TYPE_CHECKING:
@@ -398,7 +402,7 @@ class Light(HomeAccessory):
             if not self._pending_events and self._event_timer:
                 self._event_timer()
                 self._event_timer = None
-        self._light_commands.drop_curve()
+        self._light_commands.drop_curve(self.driver.entry_id)
 
     @override
     @callback
@@ -545,6 +549,7 @@ class Light(HomeAccessory):
             self._async_dispatch(
                 LightCommand(
                     service,
+                    self.driver.entry_id,
                     description=", ".join(events),
                     sets_colour=CHAR_COLOR_TEMPERATURE in char_values,
                     turn_off_token=turn_off_token,
@@ -555,6 +560,7 @@ class Light(HomeAccessory):
         self._async_dispatch(
             LightCommand(
                 service,
+                self.driver.entry_id,
                 dict(char_values),
                 curve=curve,
                 sets_colour=CHAR_COLOR_TEMPERATURE in char_values,
@@ -587,7 +593,7 @@ class Light(HomeAccessory):
         )
 
     def _has_a_member_off(self) -> bool:
-        """Whether the light is a group with a light that is off in it."""
+        """Whether the light is a group with a light that is off, or going off."""
         pending = [self.entity_id]
         checked: set[str] = set()
         while pending:
@@ -597,7 +603,9 @@ class Light(HomeAccessory):
             checked.add(entity_id)
             if (state := self.hass.states.get(entity_id)) is None:
                 continue
-            if state.state == STATE_OFF:
+            if state.state == STATE_OFF or async_light_is_going_off(
+                self.hass, entity_id
+            ):
                 return True
             # Light groups list their members in one attribute, the groups of
             # an integration, such as ZHA or MQTT, in another.
@@ -613,8 +621,11 @@ class Light(HomeAccessory):
             self._light_commands.submit(command)
             return
         self._light_commands.record(command)
-        self.hass.async_create_task(
-            self._async_run_light_command(command), eager_start=True
+        self._light_commands.track(
+            self.hass.async_create_task(
+                self._async_run_light_command(command), eager_start=True
+            ),
+            command.service,
         )
 
     async def _async_run_light_command(self, command: LightCommand) -> bool:

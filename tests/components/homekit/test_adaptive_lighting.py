@@ -2359,10 +2359,31 @@ async def test_a_command_waiting_in_the_old_accessory_is_sent_by_the_new_one(
     assert LightServiceArgument.COLOR_TEMP_KELVIN not in landed[1].data
 
 
-async def test_two_bridges_with_the_same_light_do_not_wait_for_each_other(
-    hass: HomeAssistant, hk_driver: HomeDriver, run_driver: HomeDriver
+async def _add_to_a_bridge(
+    hass: HomeAssistant, driver: HomeDriver, config: dict[str, Any]
+) -> Light:
+    """Expose the light, as it is reported now, through one more bridge."""
+    acc = Light(hass, driver, "Light", "light.demo", 1, config)
+    driver.add_accessory(acc)
+    acc.run()
+    await asyncio.sleep(0)
+    return acc
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        pytest.param({CONF_ADAPTIVE_LIGHTING: True}, id="adaptive"),
+        pytest.param({}, id="plain"),
+    ],
+)
+async def test_an_off_waits_for_the_call_another_bridge_has_in_flight(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    run_driver: HomeDriver,
+    config: dict[str, Any],
 ) -> None:
-    """The commands of a light are ordered inside one bridge, not across bridges."""
+    """The commands of a light are ordered whichever bridge they come from."""
     first = await _setup_light(hass, hk_driver)
     curve_gate = asyncio.Event()
     landed = await _start_a_slow_curve_write(hass, first, [curve_gate])
@@ -2372,12 +2393,7 @@ async def test_two_bridges_with_the_same_light_do_not_wait_for_each_other(
         landed_before_off.append(len(landed))
 
     hass.services.async_register(LIGHT_DOMAIN, "turn_off", turn_off)
-    second = Light(
-        hass, run_driver, "Light", "light.demo", 1, {CONF_ADAPTIVE_LIGHTING: True}
-    )
-    run_driver.add_accessory(second)
-    second.run()
-    await asyncio.sleep(0)
+    second = await _add_to_a_bridge(hass, run_driver, config)
 
     await _send_chars(run_driver, second, {"on": 0})
     _fire_light_coalesce(hass)
@@ -2385,7 +2401,105 @@ async def test_two_bridges_with_the_same_light_do_not_wait_for_each_other(
     curve_gate.set()
     await hass.async_block_till_done()
 
-    assert landed_before_off == [0]
+    assert landed_before_off == [1]
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        pytest.param({CONF_ADAPTIVE_LIGHTING: True}, id="adaptive"),
+        pytest.param({}, id="plain"),
+    ],
+)
+async def test_an_off_of_another_bridge_holds_the_curve(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    run_driver: HomeDriver,
+    config: dict[str, Any],
+) -> None:
+    """The curve of one bridge does not undo the Off sent through the other."""
+    first = await _setup_light(hass, hk_driver)
+    second = await _add_to_a_bridge(hass, run_driver, config)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
+    await _write_chars(hass, run_driver, second, {"on": 0})
+
+    first.async_set_adaptive_color_temperature(400)
+    await _wait_for_light_coalesce(hass)
+
+    assert not call_turn_on
+
+
+async def test_each_bridge_sends_its_command_with_its_own_settings(
+    hass: HomeAssistant, hk_driver: HomeDriver, run_driver: HomeDriver
+) -> None:
+    """A colour that waited for another bridge keeps the calibration of its own."""
+    hass.states.async_set(
+        "light.demo",
+        STATE_ON,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.COLOR_TEMP,
+                ColorMode.RGB,
+            ],
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+        },
+    )
+    first = await _add_to_a_bridge(hass, hk_driver, {CONF_ADAPTIVE_LIGHTING: True})
+    first_gate = asyncio.Event()
+    second_gate = asyncio.Event()
+    second_gate.set()
+    landed = await _start_a_slow_curve_write(hass, first, [first_gate, second_gate])
+    second = await _add_to_a_bridge(
+        hass,
+        run_driver,
+        {
+            CONF_ADAPTIVE_LIGHTING: True,
+            CONF_RGB_BELOW_KELVIN: 3000,
+            CONF_WARM_RGB_COLOR: (255, 130, 30),
+        },
+    )
+
+    await _send_chars(run_driver, second, {"color_temp": 500})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    first_gate.set()
+    await hass.async_block_till_done()
+
+    assert LightServiceArgument.COLOR_TEMP_KELVIN in landed[0].data
+    assert LightServiceArgument.RGB_COLOR in landed[1].data
+
+
+async def test_an_off_waits_for_the_calls_sent_before_the_option_was_on(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A reload that enables the option does not lose sight of an older call."""
+    old = await _setup_plain_light(hass, hk_driver)
+    gate = asyncio.Event()
+    landed: list[ServiceCall] = []
+    landed_before_off: list[int] = []
+
+    async def turn_on(call: ServiceCall) -> None:
+        await gate.wait()
+        landed.append(call)
+
+    async def turn_off(call: ServiceCall) -> None:
+        landed_before_off.append(len(landed))
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", turn_on)
+    hass.services.async_register(LIGHT_DOMAIN, "turn_off", turn_off)
+    await _send_chars(hk_driver, old, {"brightness": 30})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    new = await _reload_light(hass, hk_driver, old)
+
+    await _send_chars(hk_driver, new, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    gate.set()
+    await hass.async_block_till_done()
+
+    assert landed_before_off == [1]
 
 
 async def test_a_command_of_the_person_keeps_waiting_past_the_timeout(
@@ -3502,9 +3616,9 @@ async def test_unloading_the_entry_drops_the_slots_with_nothing_to_carry(
     async def add_light() -> None:
         await _setup_light(hass, hk_driver)
 
-    entry = await _setup_and_unload_bridge_entry(hass, hk_driver, add_light)
+    await _setup_and_unload_bridge_entry(hass, hk_driver, add_light)
 
-    assert (entry.entry_id, "light.demo") not in hass.data[DATA_LIGHT_COMMANDS]
+    assert "light.demo" not in hass.data[DATA_LIGHT_COMMANDS]
 
 
 @pytest.mark.usefixtures("mock_async_zeroconf")
@@ -3517,12 +3631,12 @@ async def test_unloading_keeps_an_unconfirmed_off_until_the_entry_is_removed(
         await _switch_off_and_collect_the_accessory(hass, hk_driver)
 
     entry = await _setup_and_unload_bridge_entry(hass, hk_driver, switch_off)
-    assert hass.data[DATA_LIGHT_COMMANDS][entry.entry_id, "light.demo"].pending_turn_off
+    assert hass.data[DATA_LIGHT_COMMANDS]["light.demo"].pending_turn_off
 
     assert await hass.config_entries.async_remove(entry.entry_id)
     await hass.async_block_till_done()
 
-    assert (entry.entry_id, "light.demo") not in hass.data[DATA_LIGHT_COMMANDS]
+    assert "light.demo" not in hass.data[DATA_LIGHT_COMMANDS]
 
 
 async def _abandon_a_hung_turn_on(
@@ -4086,6 +4200,26 @@ async def test_the_curve_does_not_switch_on_a_member_of_an_integration_group(
     call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
 
     await _write_a_curve_point(hass, acc)
+
+    assert not call_turn_on
+
+
+async def test_the_curve_of_a_group_waits_for_a_member_that_is_going_off(
+    hass: HomeAssistant, hk_driver: HomeDriver, run_driver: HomeDriver
+) -> None:
+    """A member still reads on until it confirms the Off sent through HomeKit."""
+    group = await _setup_light(hass, hk_driver)
+    _report_a_group(hass, "light.kitchen", STATE_ON, [])
+    _report_a_group(hass, "light.demo", STATE_ON, ["light.kitchen"])
+    member = Light(hass, run_driver, "Light", "light.kitchen", 1, {})
+    run_driver.add_accessory(member)
+    member.run()
+    await asyncio.sleep(0)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
+    await _write_chars(hass, run_driver, member, {"on": 0})
+
+    await _write_a_curve_point(hass, group)
 
     assert not call_turn_on
 

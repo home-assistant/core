@@ -19,7 +19,7 @@ from .const import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Coroutine
+    from collections.abc import Callable, Coroutine, Iterable
 
 # How long a curve point waits behind the call in flight.
 LIGHT_COMMAND_WAIT_TIMEOUT = 10
@@ -39,6 +39,8 @@ class LightCommand:
     """What a coalesced batch of characteristic writes asks of the light."""
 
     service: str
+    # The bridge that sends it, or its colour when two requests were merged.
+    entry_id: str
     # Kept as written: the service data is built when the command is sent.
     char_values: dict[str, Any] = field(default_factory=dict)
     # Whether the colour temperature in char_values is the curve's.
@@ -108,23 +110,34 @@ class _ExpiringFlag:
         self._cancel = None
 
 
+@dataclass
+class _Sender:
+    """How the accessory of one bridge sends commands to the light."""
+
+    run: Callable[[LightCommand], Coroutine[Any, Any, bool]]
+    discard_curve: Callable[[], None]
+
+
+async def _wait_for_calls(calls: Iterable[asyncio.Task[bool]]) -> bool:
+    """Return once all the calls have."""
+    await asyncio.wait(calls)
+    return True
+
+
 class LightCommandSlot:
     """Send the commands for one light one at a time.
 
     A call in flight is never cancelled. One waiting place keeps the newest
-    intent, so a slow light builds up no backlog.
+    intent, so a slow light builds up no backlog. The bridges that expose the
+    light share the slot, and each command is sent by the one it came from.
     """
 
-    def __init__(
-        self,
-        hass: HomeAssistant,
-        run: Callable[[LightCommand], Coroutine[Any, Any, bool]],
-        discard_curve: Callable[[], None],
-    ) -> None:
+    def __init__(self, hass: HomeAssistant) -> None:
         """Create the slot of a light."""
         self._hass = hass
-        self._run = run
-        self._discard_curve = discard_curve
+        self._senders: dict[str, _Sender] = {}
+        # Calls of plain accessories, which are sent without waiting.
+        self._outside: dict[asyncio.Task[bool], str] = {}
         self._active: asyncio.Task[bool] | None = None
         # Unconfirmed power requests live here to survive a reload. The tokens
         # tell a request from a newer one when its call ends.
@@ -153,6 +166,7 @@ class LightCommandSlot:
         """Whether a replacement accessory would miss something without this slot."""
         return bool(
             self.busy
+            or self._outside
             or self._abandoned
             or self.turn_on_unconfirmed
             or self.turn_off_blocks_colour
@@ -279,32 +293,79 @@ class LightCommandSlot:
     @callback
     def attach(
         self,
+        entry_id: str,
         run: Callable[[LightCommand], Coroutine[Any, Any, bool]],
         discard_curve: Callable[[], None],
     ) -> None:
-        """Hand the slot to the replacement accessory, which sends what waits."""
-        self._run = run
-        self._discard_curve = discard_curve
+        """Send the commands of a bridge through its new accessory from now on."""
+        self._senders[entry_id] = _Sender(run, discard_curve)
+
+    def is_attached(self, entry_id: str) -> bool:
+        """Whether the bridge exposes the light."""
+        return entry_id in self._senders
 
     @callback
-    def discard_unsent(self) -> None:
-        """Forget what was not sent. The call in flight is not cancelled."""
+    def detach(self, entry_id: str) -> bool:
+        """Forget a bridge and return whether another one still has the light.
+
+        That one sends what waits. Without one it is dropped, but the call in
+        flight is not cancelled.
+        """
+        self.drop_curve(entry_id)
+        del self._senders[entry_id]
+        if self._senders:
+            return True
         self._waiting = None
         self._sent_since_abandon = None
+        return False
+
+    def _run(self, command: LightCommand) -> Coroutine[Any, Any, bool]:
+        """Send the command through its bridge, or another if that one is gone."""
+        sender = self._senders.get(command.entry_id)
+        return (sender or next(iter(self._senders.values()))).run(command)
+
+    def _discard_curve(self) -> None:
+        """Let the curves send again a point that did not reach the light."""
+        for sender in self._senders.values():
+            sender.discard_curve()
 
     @callback
     def submit(self, command: LightCommand) -> None:
         """Send the command now, or keep it until the call in flight is done."""
+        if self._active is None and self._outside:
+            self._wait_for_outside_calls()
         if self._active is None:
             self._start(command)
             return
         self._waiting = self._merge(self._waiting, command)
 
     @callback
-    def drop_curve(self) -> None:
-        """Forget the curve's temperature that still waits for its turn."""
+    def track(self, call: asyncio.Task[bool], service: str) -> None:
+        """Remember a call sent without waiting for the others."""
+        if call.done():
+            return
+        self._outside[call] = service
+        call.add_done_callback(lambda done: self._outside.pop(done, None))
+
+    def _wait_for_outside_calls(self) -> None:
+        """Hold the slot until the calls sent without waiting have returned."""
+        calls, self._outside = self._outside, {}
+        self._occupy(
+            self._hass.async_create_task(_wait_for_calls(calls), eager_start=True),
+            LightService.TURN_OFF
+            if LightService.TURN_OFF in calls.values()
+            else LightService.TURN_ON,
+        )
+
+    @callback
+    def drop_curve(self, entry_id: str | None = None) -> None:
+        """Forget the temperature of the curve, or of one bridge's, that waits."""
         waiting = self._waiting
-        if waiting is None or not waiting.curve:
+        if (
+            waiting is None
+            or not waiting.curve
+            or entry_id not in (None, waiting.entry_id)
+        ):
             return
         self._discard_curve()
         if waiting.curve_only:
@@ -333,10 +394,13 @@ class LightCommandSlot:
             command = person
         self.record(command)
         task = self._hass.async_create_task(self._run(command), eager_start=True)
-        if task.done():
-            return
+        if not task.done():
+            self._occupy(task, command.service)
+
+    def _occupy(self, task: asyncio.Task[bool], service: str) -> None:
+        """Hold the slot until the task ends or takes too long."""
         self._active = task
-        self._active_service = command.service
+        self._active_service = service
         self._active_request = self._requests
         self._abandon_timer = async_call_later(
             self._hass, LIGHT_CALL_ABANDON_TIMEOUT, self._async_abandon_call
@@ -432,7 +496,10 @@ class LightCommandSlot:
             if command.curve_only:
                 return waiting
             command = LightCommand(
-                command.service, person, turn_on_token=command.turn_on_token
+                command.service,
+                command.entry_id,
+                person,
+                turn_on_token=command.turn_on_token,
             )
         elif waiting.curve and person.keys() & (COLOR_ONLY_CHARS | {CHAR_BRIGHTNESS}):
             # The person replaced what the point was computed for.
@@ -450,9 +517,14 @@ class LightCommandSlot:
             char_values.pop(CHAR_HUE, None)
             char_values.pop(CHAR_SATURATION, None)
             curve = command.curve
+        # The colour depends on the settings of the bridge it came from.
+        keeps_colour = bool(char_values.keys() & COLOR_ONLY_CHARS) and not (
+            command.char_values.keys() & COLOR_ONLY_CHARS
+        )
         char_values.update(command.char_values)
         return LightCommand(
             command.service,
+            waiting.entry_id if keeps_colour else command.entry_id,
             char_values,
             curve=curve and CHAR_COLOR_TEMPERATURE in char_values,
             sets_colour=CHAR_COLOR_TEMPERATURE in char_values,
@@ -477,22 +549,23 @@ def async_get_light_command_slot(
     adaptive: bool,
 ) -> LightCommandSlot:
     """Return the queue of a light for a new accessory."""
-    # Only the queue of an adaptive light outlives its accessory, for a call
-    # that may still be in flight when the replacement is created.
-    slots: dict[tuple[str, str], LightCommandSlot] = hass.data.setdefault(
-        DATA_LIGHT_COMMANDS, {}
-    )
-    slot_key = (entry_id, entity_id)
-    if (slot := slots.get(slot_key)) is None:
-        slot = LightCommandSlot(hass, run, discard_curve)
-        if adaptive:
-            slots[slot_key] = slot
-        return slot
+    # It outlives the accessory, for a call that may still be in flight when
+    # the replacement is created.
+    slots: dict[str, LightCommandSlot] = hass.data.setdefault(DATA_LIGHT_COMMANDS, {})
+    if (slot := slots.get(entity_id)) is None:
+        slot = slots[entity_id] = LightCommandSlot(hass)
     if not adaptive:
         # No curve runs here, so its point left behind is not sent.
-        slot.drop_curve()
-    slot.attach(run, discard_curve)
+        slot.drop_curve(entry_id)
+    slot.attach(entry_id, run, discard_curve)
     return slot
+
+
+@callback
+def async_light_is_going_off(hass: HomeAssistant, entity_id: str) -> bool:
+    """Whether a turn-off sent through HomeKit still holds back the curve."""
+    slot: LightCommandSlot | None = hass.data[DATA_LIGHT_COMMANDS].get(entity_id)
+    return slot is not None and slot.turn_off_blocks_curve
 
 
 @callback
@@ -500,9 +573,9 @@ def async_drop_light_commands(
     hass: HomeAssistant, entry_id: str, *, keep_in_use: bool
 ) -> None:
     """Forget the light command queues of a config entry."""
-    slots = hass.data.get(DATA_LIGHT_COMMANDS, {})
-    for key, slot in list(slots.items()):
-        if key[0] == entry_id and not (keep_in_use and slot.in_use):
-            # The call in flight still holds the slot and would send the rest.
-            slot.discard_unsent()
-            del slots[key]
+    slots: dict[str, LightCommandSlot] = hass.data.get(DATA_LIGHT_COMMANDS, {})
+    for entity_id, slot in list(slots.items()):
+        if not slot.is_attached(entry_id) or (keep_in_use and slot.in_use):
+            continue
+        if not slot.detach(entry_id):
+            del slots[entity_id]
