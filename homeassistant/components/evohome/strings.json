@@ -48,13 +48,13 @@
   "entity": {
     "button": {
       "clear_dhw_override": {
-        "name": "[%key:component::evohome::entity::button::reset_system_mode::name%]"
+        "name": "[%key:component::evohome::entity::button::clear_zone_override::name%]"
       },
       "clear_zone_override": {
-        "name": "[%key:component::evohome::entity::button::reset_system_mode::name%]"
+        "name": "Clear override"
       },
       "reset_system_mode": {
-        "name": "Reset"
+        "name": "Reset system"
       }
     }
   },

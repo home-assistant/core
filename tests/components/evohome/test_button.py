@@ -98,7 +98,7 @@ async def test_registered_entity_id_is_kept(
     assert entry is not None
     assert entry.device_id is not None
     assert hass.states.get("button.reset_my_home") is not None
-    assert hass.states.get("button.my_home_reset") is None
+    assert hass.states.get("button.my_home_reset_system") is None
 
 
 @pytest.mark.parametrize("install", ["default"])

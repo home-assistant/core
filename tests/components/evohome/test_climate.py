@@ -553,8 +553,8 @@ async def test_zone_rename(
     assert state is not None
     assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == friendly_name
 
-    state = hass.states.get("button.main_room_reset")
+    state = hass.states.get("button.main_room_clear_override")
     assert state is not None
     assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == (
-        f"{friendly_name} Reset"
+        f"{friendly_name} Clear override"
     )
