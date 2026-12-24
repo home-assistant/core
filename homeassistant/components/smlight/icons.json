@@ -7,13 +7,7 @@
       "radio_router_reconnect": {
         "default": "mdi:connection"
       },
-      "reconnect_zigbee_router": {
-        "default": "mdi:connection"
-      },
       "shared_radio_flash_mode": {
-        "default": "mdi:memory-arrow-down"
-      },
-      "zigbee_flash_mode": {
         "default": "mdi:memory-arrow-down"
       }
     },
@@ -26,9 +20,6 @@
       },
       "radio_type": {
         "default": "mdi:radio-tower"
-      },
-      "zigbee_type": {
-        "default": "mdi:zigbee"
       }
     },
     "switch": {
