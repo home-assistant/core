@@ -97,11 +97,9 @@ COLOR_MODES_WITH_WHITES = {ColorMode.RGBW, ColorMode.RGBWW, ColorMode.WHITE}
 
 
 class _LightServiceDelegate(ServiceDelegate):  # type: ignore[misc]
-    """Run the light's grouped writes through the service delegate API.
+    """Forward grouped writes to the light, after the delegate it wraps.
 
-    Runs the delegate the service came with, so a manual colour write stops
-    adaptive lighting, then forwards the values by characteristic name to
-    ``_set_chars``.
+    The wrapped one stops adaptive lighting on a manual colour write.
     """
 
     def __init__(
@@ -324,14 +322,9 @@ class Light(HomeAccessory):
         self, event: Event[EventStateChangedData]
     ) -> None:
         """Rebuild the accessory when an opted-in light reports its colour modes."""
-        # A light that was unavailable at startup has no colour modes, so the
-        # controller was never created, and the base class skips reloads when
-        # the old state is unavailable. Recreate it once the modes appear.
         new_state = event.data["new_state"]
-        # Only a change the entity reports after the request acknowledges it.
-        # The snapshot a replacement accessory loads is not one: the request
-        # may still be on its way. Neither is an attribute update of a light
-        # that was already on.
+        # Only a change confirms a power request. The state a replacement
+        # accessory loads, or an attribute update, may be older than it.
         if new_state and new_state.state in (STATE_ON, STATE_OFF):
             old_state = event.data["old_state"]
             if new_state.state == STATE_OFF:
@@ -340,9 +333,10 @@ class Light(HomeAccessory):
             elif old_state is None or old_state.state != STATE_ON:
                 self._light_commands.forget_turn_on()
         if new_state and new_state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            # The base class does not compare across an unavailable spell. A light
+            # unavailable at startup had no colour modes, and one that comes back
+            # with another range would still be written to in the old one.
             if self._adaptive_lighting_enabled:
-                # The base class does not compare across an unavailable spell,
-                # and the controller would keep writing to the old range.
                 outdated = self._reload_values(new_state.attributes) != self._built_with
             else:
                 outdated = self._supports_adaptive_lighting(
@@ -451,11 +445,8 @@ class Light(HomeAccessory):
 
     def _set_chars(self, char_values: dict[str, Any]) -> None:
         _LOGGER.debug("Light _set_chars: %s", char_values)
-        # The adaptive lighting characteristics share the light service, so a
-        # schedule written by the Home app arrives here too. The controller has
-        # already handled it through its own setter and it says nothing about
-        # brightness or colour; left in, it falls through to the SERVICE_TURN_ON
-        # default below and switches the light on by itself.
+        # A schedule shares the light service, so it arrives here too. Left in,
+        # it would switch the light on.
         char_values = {
             char: value
             for char, value in char_values.items()
@@ -492,8 +483,6 @@ class Light(HomeAccessory):
         _LOGGER.debug("Coalesced _set_chars: %s", self._pending_events)
         char_values = self._pending_events
         self._pending_events = {}
-        # The temperature in the batch is the curve's unless a person's colour
-        # replaced it.
         curve = (
             self._curve_temperature_pending and CHAR_COLOR_TEMPERATURE in char_values
         )
@@ -504,11 +493,8 @@ class Light(HomeAccessory):
         state = self.hass.states.get(self.entity_id)
         entity_on = state is not None and state.state == STATE_ON
 
-        # Adaptive lighting writes colour to accessories that are off, and a
-        # write without CHAR_ON would fall through to the SERVICE_TURN_ON
-        # default below and switch the light on by itself. A colour only write
-        # is never a request to turn a light on, unless we just asked for On
-        # and the state has not caught up yet.
+        # The Home app writes the colour of adaptive lighting to lights that are
+        # off too. On its own it is not a request to turn one on.
         if self.adaptive_lighting and self._colour_write_would_switch_on_the_light(
             char_values, curve=curve
         ):
@@ -548,10 +534,8 @@ class Light(HomeAccessory):
             events.append(f"brightness at {char_values[CHAR_BRIGHTNESS]}%")
 
         if service == LightService.TURN_OFF:
-            # Suppress colour writes until the entity confirms the off: a slow
-            # entity still reports on and the next write would call
-            # light.turn_on and undo the request. An entity that reads off may
-            # still be on its way on, after a turn-on it has not reported.
+            # A slow entity still reports on after the Off, and one that reads
+            # off may still be on its way on.
             turn_off_token = self._light_commands.request_turn_off(
                 confirmable=state is None
                 or state.state != STATE_OFF
@@ -674,8 +658,7 @@ class Light(HomeAccessory):
             if self._colour_write_would_switch_on_the_light(
                 char_values, curve=command.curve
             ):
-                # The light went off while the colour waited for its turn, and
-                # a colour on its own is never a request to turn it back on.
+                # The light went off while the colour waited for its turn.
                 _LOGGER.debug(
                     "%s: dropping colour only write %s, the light is off",
                     self.entity_id,
@@ -850,8 +833,6 @@ class Light(HomeAccessory):
         state = new_state.state
         attributes = new_state.attributes
         if state != STATE_ON:
-            # The light is off: a point of the curve still waiting would switch
-            # it on.
             self._light_commands.drop_curve()
         color_mode = attributes.get(LightEntityStateAttribute.COLOR_MODE)
         self.char_on.set_value(int(state == STATE_ON))

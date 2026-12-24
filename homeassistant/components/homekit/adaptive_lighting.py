@@ -1,11 +1,10 @@
 """Apple Adaptive Lighting glue between Home Assistant and HAP-python.
 
 The wire protocol, the TLV8 codec, the curve maths and the update loop
-live in ``pyhap.adaptive_lighting`` (HAP-python). This module keeps the
-Home Assistant facing surface unchanged: it wraps the library
-controller, feeds it the state of the light entity and exposes the
-helpers the callers already use. Schedules persist inside
-``driver.accessory_state``, which the bridge already writes to disk.
+live in ``pyhap.adaptive_lighting`` (HAP-python). This module feeds the
+library controller the state of the light entity and writes its colours
+to the light. Schedules persist inside ``driver.accessory_state``, which
+the bridge writes to disk.
 """
 
 from collections.abc import Callable
@@ -119,11 +118,8 @@ class AdaptiveLightingController:
     def _apply_temperature(self, mireds: int) -> None:
         """Write the curve's colour temperature to the light, if it is on.
 
-        Writing colour to a light that is off would turn it on, so the
-        value is dropped instead. The applied marker is also forgotten:
-        the library records the mireds before calling this, and without
-        the reset the next tick would deduplicate the write away and the
-        bulb would keep its old colour.
+        The library records the point as applied before calling this, so a
+        dropped one has to be discarded or it would never be sent again.
         """
         state = self.hass.states.get(self.entity_id)
         if state is None or state.state != STATE_ON or self.accessory.turn_off_pending:
