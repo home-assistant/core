@@ -34,7 +34,6 @@ from homeassistant.exceptions import (
     HomeAssistantError,
     ServiceValidationError,
 )
-from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailed,
@@ -42,7 +41,7 @@ from homeassistant.helpers.update_coordinator import (
 )
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, MANUFACTURER, SCHEDULE_MAX_AGE
+from .const import DOMAIN, SCHEDULE_MAX_AGE
 from .helpers import as_camel_case
 
 # any other reason gets "api_request_failed"
@@ -287,7 +286,6 @@ class EvoLocationCoordinator(DataUpdateCoordinator[EvoLocStatusT]):
     """Coordinator for an evohome location (its status and schedules)."""
 
     config_entry: EvoConfigEntry
-    device_id: str  # of the controller, set by _async_setup
 
     def __init__(
         self,
@@ -326,10 +324,7 @@ class EvoLocationCoordinator(DataUpdateCoordinator[EvoLocStatusT]):
 
     @override
     async def _async_setup(self) -> None:
-        """Set up the coordinator (log the config, register the controller's device).
-
-        The device must exist before any entity, so its children can be linked to it.
-        """
+        """Set up the coordinator (log the location's configuration)."""
 
         if self.logger.isEnabledFor(logging.DEBUG):
             loc_info = {
@@ -354,15 +349,6 @@ class EvoLocationCoordinator(DataUpdateCoordinator[EvoLocStatusT]):
                 SZ_GATEWAYS: [{SZ_GATEWAY_INFO: gwy_info}],
             }
             self.logger.debug("Config = %s", [config])
-
-        device = dr.async_get(self.hass).async_get_or_create(
-            config_entry_id=self.config_entry.entry_id,
-            identifiers={(DOMAIN, self.tcs.id)},
-            manufacturer=MANUFACTURER,
-            model=as_camel_case(self.tcs.model),
-            name=self.tcs.name,
-        )
-        self.device_id = device.id
 
     async def call_client_api[_T](
         self,

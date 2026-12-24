@@ -16,6 +16,7 @@ from evohomeasync2.const import (
 )
 
 from homeassistant.core import callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -64,12 +65,18 @@ def evo_device_info(
 ) -> DeviceInfo:
     """Return the device info of a controller (TCS), or of one of its children.
 
-    The coordinator registers the controller's device, and its zones and DHW are
+    The controller's device is registered at setup, and its zones and DHW are
     children of it, as in the TCC model.
     """
 
     if isinstance(evo_device, evo.ControlSystem):
         return DeviceInfo(identifiers={(DOMAIN, evo_device.id)})
+
+    via_device_id = dr.async_get_device_id_by_identifier(
+        coordinator.hass,
+        (DOMAIN, coordinator.tcs.id),
+        config_entry_id=coordinator.config_entry.entry_id,
+    )
 
     if isinstance(evo_device, evo.Zone):
         return DeviceInfo(
@@ -77,7 +84,7 @@ def evo_device_info(
             manufacturer=MANUFACTURER,
             model=as_camel_case(evo_device.model),
             name=evo_device.name,
-            via_device_id=coordinator.device_id,
+            via_device_id=via_device_id,
         )
 
     return DeviceInfo(
@@ -85,7 +92,7 @@ def evo_device_info(
         manufacturer=MANUFACTURER,
         model=evo_device.type,
         name=evo_device.name,
-        via_device_id=coordinator.device_id,
+        via_device_id=via_device_id,
     )
 
 

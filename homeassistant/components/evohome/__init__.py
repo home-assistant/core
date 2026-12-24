@@ -23,7 +23,11 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import ConfigEntryError
-from homeassistant.helpers import config_validation as cv, issue_registry as ir
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    issue_registry as ir,
+)
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
@@ -31,6 +35,7 @@ from homeassistant.helpers.typing import ConfigType
 from .const import (
     CONF_LOCATION_IDX,
     DOMAIN,
+    MANUFACTURER,
     SCAN_INTERVAL_DEFAULT,
     SCAN_INTERVAL_MINIMUM,
     STORAGE_KEY,
@@ -42,6 +47,7 @@ from .coordinator import (
     EvoData,
     EvoLocationCoordinator,
 )
+from .helpers import as_camel_case
 from .services import async_setup_services
 from .storage import TokenManager
 
@@ -155,6 +161,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: EvoConfigEntry) -> None:
         if location.tcs is None:
             _LOGGER.debug("Ignoring location %s, as it has no TCS", location.id)
             continue
+
+        # the controller's device must exist before its zones/DHW are linked to it
+        dr.async_get(hass).async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={(DOMAIN, location.tcs.id)},
+            manufacturer=MANUFACTURER,
+            model=as_camel_case(location.tcs.model),
+            name=location.tcs.name,
+        )
 
         location_coord = EvoLocationCoordinator(
             hass,
