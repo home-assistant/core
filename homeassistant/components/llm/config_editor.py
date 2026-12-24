@@ -136,7 +136,9 @@ async def async_create_config(
         return ToolResult(data={f"{domain}_id": key, "warning": str(err)})
 
     entity_id = registry.async_get_entity_id(domain, platform, key)
-    if entity_id is None or hass.states.get(entity_id) is None:
+    if entity_id is None or (
+        hass.states.get(entity_id) is None and not _is_disabled(registry, entity_id)
+    ):
         return ToolResult(
             data={
                 f"{domain}_id": key,
@@ -177,10 +179,18 @@ async def async_update_config(
     return _save_result(editor, entity_id)
 
 
+def _is_disabled(registry: er.EntityRegistry, entity_id: str) -> bool:
+    """Disabled entities have no state after a successful reload."""
+    entry = registry.async_get(entity_id)
+    return entry is not None and entry.disabled
+
+
 def _save_result(editor: ConfigEditor[Any], entity_id: str) -> ToolResult:
     """Report when a saved entity is missing or unavailable after reload."""
     result = ToolResult(data={"entity_id": entity_id})
     if (state := editor.hass.states.get(entity_id)) is None:
+        if _is_disabled(er.async_get(editor.hass), entity_id):
+            return result
         result.data["warning"] = (
             f"Saved to {editor.path}, but {entity_id} has not loaded."
         )

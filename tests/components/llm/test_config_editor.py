@@ -45,6 +45,35 @@ async def test_create_without_reload(editor: IdBasedConfigEditor) -> None:
     assert await editor.async_get("new") == {"id": "new", "name": "Moon"}
 
 
+@pytest.mark.parametrize("disabled", [False, True])
+async def test_save_without_state(
+    editor: IdBasedConfigEditor, entity_registry: er.EntityRegistry, disabled: bool
+) -> None:
+    """Only disabled entities are expected to have no state after a save."""
+    entry = entity_registry.async_get_or_create(
+        "scene",
+        "homeassistant",
+        "moon",
+        disabled_by=er.RegistryEntryDisabler.USER if disabled else None,
+    )
+    created = await async_create_config(
+        editor, "scene", "homeassistant", "moon", {"name": "Moon"}
+    )
+    updated = await async_update_config(
+        editor,
+        "homeassistant",
+        entry.entity_id,
+        {"name": "Sun"},
+        config_hash({"id": "moon", "name": "Moon"}),
+    )
+    if disabled:
+        assert created.data == {"scene_id": "moon", "entity_id": entry.entity_id}
+        assert updated.data == {"entity_id": entry.entity_id}
+    else:
+        assert "has not loaded" in created.data["warning"]
+        assert "has not loaded" in updated.data["warning"]
+
+
 async def test_other_platform(
     editor: IdBasedConfigEditor, entity_registry: er.EntityRegistry
 ) -> None:
