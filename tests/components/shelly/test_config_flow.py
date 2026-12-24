@@ -2676,12 +2676,22 @@ async def test_zeroconf_sleeping_device_error(hass: HomeAssistant) -> None:
     assert result["reason"] == "cannot_connect"
 
 
+@pytest.mark.parametrize(
+    "failing_method",
+    [
+        pytest.param("initialize", id="initialize"),
+        pytest.param("script_getcode", id="script_events"),
+    ],
+)
 async def test_options_flow_abort_setup_retry(
-    hass: HomeAssistant, mock_rpc_device: Mock, monkeypatch: pytest.MonkeyPatch
+    hass: HomeAssistant,
+    mock_rpc_device: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+    failing_method: str,
 ) -> None:
     """Test ble options abort if device is in setup retry."""
     monkeypatch.setattr(
-        mock_rpc_device, "initialize", AsyncMock(side_effect=DeviceConnectionError)
+        mock_rpc_device, failing_method, AsyncMock(side_effect=DeviceConnectionError)
     )
     entry = await init_integration(hass, 2)
 
