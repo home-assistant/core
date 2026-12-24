@@ -8444,56 +8444,6 @@
     'state': 'off',
   })
 # ---
-# name: test_device[st1820_gen3][binary_sensor.test_name_boolean_c1c2_relay_status-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': None,
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('shelly', '123456789ABC')]>,
-    'disabled_by': None,
-    'domain': 'binary_sensor',
-    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'binary_sensor.test_name_boolean_c1c2_relay_status',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Restart required',
-    'options': dict({
-    }),
-    'original_device_class': <BinarySensorDeviceClass.PROBLEM: 'problem'>,
-    'original_icon': None,
-    'original_name': 'Restart required',
-    'platform': 'shelly',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'restart_required',
-    'unique_id': '123456789ABC-sys-restart',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_device[st1820_gen3][binary_sensor.test_name_boolean_c1c2_relay_status-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test name Relay state',
-    }),
-    'context': <ANY>,
-    'entity_id': 'binary_sensor.test_name_boolean_c1c2_relay_status',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'off',
-  })
-# ---
 # name: test_device[st1820_gen3][button.test_name_restart-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
