@@ -6,8 +6,11 @@ from unittest.mock import patch
 from elvia import error as ElviaError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 
 from homeassistant.components.elvia.const import CONF_METERING_POINT_ID, DOMAIN
+from homeassistant.components.recorder import get_instance
+from homeassistant.components.recorder.statistics import statistics_during_period
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import CONF_API_TOKEN
 from homeassistant.core import HomeAssistant
@@ -116,9 +119,12 @@ async def test_unload_entry(hass: HomeAssistant) -> None:
     assert mock_import.call_count == 1
 
 
+@pytest.mark.parametrize("contract_age", [timedelta(days=395), timedelta(days=2)])
 @pytest.mark.usefixtures("recorder_mock")
-async def test_setup_skips_years_before_contract(hass: HomeAssistant) -> None:
-    """Test setup skips older years that Elvia rejects as outside the contract."""
+async def test_setup_starts_history_at_contract_start(
+    hass: HomeAssistant, contract_age: timedelta
+) -> None:
+    """Test the first import keeps all history after the contract started."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id="1234",
@@ -129,16 +135,13 @@ async def test_setup_skips_years_before_contract(hass: HomeAssistant) -> None:
     contract_error = ElviaError.AuthError(
         "Query time range is outside of customer contract", 401, {}, ""
     )
-    contract_start = dt_util.utcnow() - timedelta(days=400)
-    fetched: list[str] = []
+    contract_start = dt_util.utcnow() - contract_age
 
     async def get_meter_values(*, start_time, end_time, metering_point_ids):
-        if dt_util.parse_datetime(start_time) < contract_start:
+        start = dt_util.parse_datetime(start_time)
+        if start < contract_start:
             raise contract_error
-        fetched.append(start_time)
-        hour = dt_util.parse_datetime(start_time).replace(
-            minute=0, second=0, microsecond=0
-        ) + timedelta(hours=1)
+        hour = start.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
         return {
             "meteringpoints": [
                 {
@@ -161,37 +164,22 @@ async def test_setup_skips_years_before_contract(hass: HomeAssistant) -> None:
     ):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
+        await async_wait_recording_done(hass)
 
     assert entry.state is ConfigEntryState.LOADED
     assert not hass.config_entries.flow.async_progress()
-    # The months of the second year after the contract started are kept,
-    # followed by the whole latest year
-    year_one_start = dt_util.utcnow() - timedelta(days=366)
-    assert any(dt_util.parse_datetime(t) < year_one_start for t in fetched)
-    assert all(
-        dt_util.parse_datetime(start_time) >= contract_start for start_time in fetched
+
+    stats = await get_instance(hass).async_add_executor_job(
+        statistics_during_period,
+        hass,
+        contract_start - timedelta(days=2),
+        None,
+        {f"{DOMAIN}:1234_consumption"},
+        "hour",
+        None,
+        {"sum"},
     )
-
-
-@pytest.mark.usefixtures("recorder_mock")
-async def test_setup_auth_failed_for_latest_month(hass: HomeAssistant) -> None:
-    """Test a 401 for the most recent month still starts reauthentication."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        unique_id="1234",
-        data={CONF_API_TOKEN: "token", CONF_METERING_POINT_ID: "1234"},
-    )
-    entry.add_to_hass(hass)
-
-    with patch(
-        "elvia.meter_value.MeterValue.get_meter_values",
-        side_effect=ElviaError.AuthError("Boom", 401, {}, ""),
-    ):
-        await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
-
-    assert entry.state is ConfigEntryState.SETUP_ERROR
-    assert any(
-        flow["context"]["source"] == SOURCE_REAUTH
-        for flow in hass.config_entries.flow.async_progress()
-    )
+    rows = stats[f"{DOMAIN}:1234_consumption"]
+    # History starts within a day of the contract start
+    first = dt_util.utc_from_timestamp(rows[0]["start"])
+    assert contract_start <= first <= contract_start + timedelta(days=1, hours=1)

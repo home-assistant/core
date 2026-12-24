@@ -1,6 +1,7 @@
 """Importer for the Elvia integration."""
 
 from datetime import datetime, timedelta
+import math
 from typing import TYPE_CHECKING, cast
 
 from elvia import Elvia, error as ElviaError
@@ -64,29 +65,48 @@ class ElviaImporter:
         until: datetime,
         raise_on_latest: bool,
     ) -> list[MeterValueTimeSeries]:
-        """Fetch a window, keeping the months after the contract started.
+        """Fetch a window, starting it at the contract start if needed.
 
-        Elvia answers 401 for periods before the customer contract started,
-        so a window that starts before the contract is fetched again month by
-        month. A 401 for the most recent month is a real authentication
-        failure when raise_on_latest is set.
+        Elvia answers 401 for periods before the customer contract started
+        and does not expose the contract start date, so when the window is
+        rejected the first accepted day is found with one-day probes, and the
+        window is fetched again from that day. If even the last day is
+        rejected, the token is invalid when raise_on_latest is set, otherwise
+        the window predates the contract and has no data.
         """
         try:
             return await self._fetch_hourly_data(since=since, until=until)
         except ElviaError.AuthError:
             pass
-        data: list[MeterValueTimeSeries] = []
-        start = since
-        while start < until:
-            end = min(start + timedelta(days=30), until)
+
+        async def accepted(day: int) -> bool:
+            start = since + timedelta(days=day)
             try:
-                data.extend(await self._fetch_hourly_data(since=start, until=end))
+                await self._fetch_hourly_data(
+                    since=start, until=min(start + timedelta(days=1), until)
+                )
             except ElviaError.AuthError:
-                if raise_on_latest and end == until:
-                    raise
-                LOGGER.debug("No access to data from %s, skipping", start)
-            start = end
-        return data
+                return False
+            return True
+
+        days = math.ceil((until - since) / timedelta(days=1))
+        if not await accepted(days - 1):
+            if raise_on_latest:
+                raise ElviaError.AuthError(
+                    "No access to the most recent meter values", 401, {}, ""
+                )
+            LOGGER.debug("No access to data from %s, skipping", since)
+            return []
+        low, high = 0, days - 1
+        while low < high:
+            middle = (low + high) // 2
+            if await accepted(middle):
+                high = middle
+            else:
+                low = middle + 1
+        start = since + timedelta(days=low)
+        LOGGER.debug("No access to data before %s, starting there", start)
+        return await self._fetch_hourly_data(since=start, until=until)
 
     async def import_meter_values(self) -> None:
         """Import meter values."""
