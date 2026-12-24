@@ -276,7 +276,7 @@ aioelectricitymaps==1.2.1
 aioemonitor==1.0.5
 
 # homeassistant.components.engie_be
-aioengiebelgium==0.18.1
+aioengiebelgium==0.18.3
 
 # homeassistant.components.esphome
 aioesphomeapi==46.34.0
@@ -3133,7 +3133,7 @@ satel-integra==1.8.0
 screenlogicpy==0.10.2
 
 # homeassistant.components.backup
-securetar==2026.12.1
+securetar==2026.12.2
 
 # homeassistant.components.sendgrid
 sendgrid==6.8.2
