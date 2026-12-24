@@ -1671,7 +1671,7 @@ async def test_flash_keeps_restore_brightness(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": entity_id, "brightness_pct": 100, "flash": "short"},
+        {"entity_id": entity_id, "flash": "short"},
         blocking=True,
     )
     mock_bridge_v2.mock_requests.clear()
