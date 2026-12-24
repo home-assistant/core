@@ -41,19 +41,17 @@ async def async_setup_entry(
     @callback
     def _async_update_device() -> None:
         """Keep the device model and firmware version current."""
-        if not coordinator.last_update_success:
-            return
-        device = device_registry.async_get_device_by_identifier(
-            (DOMAIN, entry.entry_id), entry.entry_id
-        )
-        if device is None:
-            return
-        current = coordinator.data
-        device_registry.async_update_device(
-            device.id,
-            model_id=current.system.model_id,
-            sw_version=current.software.software_version,
-        )
+        if coordinator.last_update_success and (
+            device := device_registry.async_get_device_by_identifier(
+                (DOMAIN, entry.entry_id), entry.entry_id
+            )
+        ):
+            current = coordinator.data
+            device_registry.async_update_device(
+                device.id,
+                model_id=current.system.model_id,
+                sw_version=current.software.software_version,
+            )
 
     entry.async_on_unload(coordinator.async_add_listener(_async_update_device))
 
