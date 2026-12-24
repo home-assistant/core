@@ -74,7 +74,7 @@ def evo_device_info(
 
     via_device_id = dr.async_get_device_id_by_identifier(
         coordinator.hass,
-        (DOMAIN, coordinator.tcs.id),
+        (DOMAIN, evo_device.tcs.id),
         config_entry_id=coordinator.config_entry.entry_id,
     )
 
