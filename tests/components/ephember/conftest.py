@@ -58,12 +58,13 @@ def mock_ember() -> Generator[MagicMock]:
         patch("homeassistant.components.ephember.config_flow.EphEmber", new=mock_class),
     ):
         ember = mock_class.return_value
-        # Point 5 current temp, 6 target temp, 7 mode, 10 boiler state
+        # Point 5 current temp, 6 target temp, 7 mode, 8 boost hours,
+        # 10 boiler state
         homes = [
             {
                 "zones": [
-                    _zone("zone1", "Radiators", 2, {5: 200, 6: 205, 7: 2, 10: 2}),
-                    _zone("zone2", "Hot Water", 4, {5: 250, 6: 600, 7: 3, 10: 1}),
+                    _zone("zone1", "Radiators", 2, {5: 200, 6: 205, 7: 2, 8: 0, 10: 2}),
+                    _zone("zone2", "Hot Water", 4, {5: 250, 6: 600, 7: 3, 8: 1, 10: 1}),
                 ]
             }
         ]

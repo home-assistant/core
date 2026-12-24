@@ -18,8 +18,8 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.todo import (
     DOMAIN as TODO_DOMAIN,
     TodoItemStatus,
+    TodoService,
     TodoServiceArgument,
-    TodoServices,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_TOKEN, Platform, TargetKey
@@ -73,7 +73,7 @@ async def test_update_ingredient(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         service_data={
             TodoServiceArgument.ITEM: "unique_id_mehl",
             TodoServiceArgument.STATUS: TodoItemStatus.COMPLETED,
@@ -113,7 +113,7 @@ async def test_update_ingredient_exception(
     ):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.UPDATE_ITEM,
+            TodoService.UPDATE_ITEM,
             service_data={
                 TodoServiceArgument.ITEM: "unique_id_mehl",
                 TodoServiceArgument.STATUS: TodoItemStatus.COMPLETED,
@@ -136,7 +136,7 @@ async def test_add_additional_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         service_data={TodoServiceArgument.ITEM: "Äpfel"},
         target={TargetKey.ENTITY_ID: "todo.cookidoo_additional_purchases"},
         blocking=True,
@@ -164,7 +164,7 @@ async def test_add_additional_item_exception(
     ):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.ADD_ITEM,
+            TodoService.ADD_ITEM,
             service_data={TodoServiceArgument.ITEM: "Äpfel"},
             target={TargetKey.ENTITY_ID: "todo.cookidoo_additional_purchases"},
             blocking=True,
@@ -184,7 +184,7 @@ async def test_update_additional_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         service_data={
             TodoServiceArgument.ITEM: "unique_id_tomaten",
             TodoServiceArgument.RENAME: "Peperoni",
@@ -234,7 +234,7 @@ async def test_update_additional_item_exception(
     ):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.UPDATE_ITEM,
+            TodoService.UPDATE_ITEM,
             service_data={
                 TodoServiceArgument.ITEM: "unique_id_tomaten",
                 TodoServiceArgument.RENAME: "Peperoni",
@@ -258,7 +258,7 @@ async def test_delete_additional_items(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.REMOVE_ITEM,
+        TodoService.REMOVE_ITEM,
         service_data={TodoServiceArgument.ITEM: "unique_id_tomaten"},
         target={TargetKey.ENTITY_ID: "todo.cookidoo_additional_purchases"},
         blocking=True,
@@ -286,7 +286,7 @@ async def test_delete_additional_items_exception(
     ):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.REMOVE_ITEM,
+            TodoService.REMOVE_ITEM,
             service_data={TodoServiceArgument.ITEM: "unique_id_tomaten"},
             target={TargetKey.ENTITY_ID: "todo.cookidoo_additional_purchases"},
             blocking=True,
@@ -312,7 +312,7 @@ async def test_failed_action_persists_rotated_tokens(
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.REMOVE_ITEM,
+            TodoService.REMOVE_ITEM,
             service_data={TodoServiceArgument.ITEM: "unique_id_tomaten"},
             target={TargetKey.ENTITY_ID: "todo.cookidoo_additional_purchases"},
             blocking=True,

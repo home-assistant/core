@@ -34,6 +34,7 @@ def mock_config_entry() -> MockConfigEntry:
     """Return the default mocked config entry."""
     return MockConfigEntry(
         domain=DOMAIN,
+        version=2,
         title="Test Computer",
         data={
             CONF_HOST: "127.0.0.1",

@@ -508,7 +508,10 @@ def _inject_config_changed(
         pytest.param("cover:0", {"in_locked"}, 0, id="cover_state_key"),
         pytest.param("cover:0", {"name"}, 1, id="cover_other_key"),
         pytest.param(
-            "thermostat:0", {"enable", "target_C"}, 0, id="thermostat_state_keys"
+            "thermostat:0",
+            {"enable", "target_C", "target_F"},
+            0,
+            id="thermostat_state_keys",
         ),
         pytest.param("thermostat:0", {"type"}, 1, id="thermostat_other_key"),
     ],

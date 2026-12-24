@@ -43,7 +43,10 @@ class PalazzettiDataUpdateCoordinator(DataUpdateCoordinator[None]):
     @override
     async def _async_setup(self) -> None:
         try:
-            if not await self.client.connect() or not await self.client.update_state():
+            if (
+                not await self.client.connect()
+                or not await self.client.update_telemetry()
+            ):
                 raise UpdateFailed(
                     translation_domain=DOMAIN,
                     translation_key="cannot_connect",
@@ -58,7 +61,7 @@ class PalazzettiDataUpdateCoordinator(DataUpdateCoordinator[None]):
     async def _async_update_data(self) -> None:
         """Fetch data from Palazzetti."""
         try:
-            if not await self.client.update_state():
+            if not await self.client.update_telemetry():
                 raise UpdateFailed(
                     translation_domain=DOMAIN,
                     translation_key="cannot_connect",

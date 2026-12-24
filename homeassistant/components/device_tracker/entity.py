@@ -10,7 +10,6 @@ from propcache.api import cached_property
 from homeassistant.components import zone
 from homeassistant.components.zone import ZoneEntityStateAttribute
 from homeassistant.const import (
-    ATTR_BATTERY_LEVEL,
     STATE_HOME,
     STATE_NOT_HOME,
     EntityCategory,
@@ -139,7 +138,7 @@ class BaseTrackerEntity(Entity):
         }
 
         if self.battery_level is not None:
-            attr[ATTR_BATTERY_LEVEL] = self.battery_level
+            attr["battery_level"] = self.battery_level
 
         return attr
 

@@ -12,11 +12,13 @@ from python_qube_heatpump import (
 )
 
 from homeassistant.components import zeroconf
-from homeassistant.components.modbus import async_get_temporary_unit
+from homeassistant.components.modbus import (
+    ModbusDeviceInUseError,
+    async_get_temporary_unit,
+)
 from homeassistant.config_entries import SOURCE_IGNORE, ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.selector import TextSelector
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
@@ -36,9 +38,8 @@ async def _async_validate_device(hass: HomeAssistant, host: str) -> str | None:
                 return None
             # A failed request drops the link; an error reply leaves it up
             return "not_qube_device" if client.is_connected else "cannot_connect"
-    except HomeAssistantError:
-        # The device is already in use over different link settings
-        return "cannot_connect"
+    except ModbusDeviceInUseError:
+        return "device_in_use"
 
 
 def _host_key(host: str) -> str:

@@ -268,7 +268,8 @@ async def test_async_step_reauth_exception(
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id="UID",
-        data={CONF_EMAIL: "aseko@example.com"},
+        data={CONF_EMAIL: "aseko@example.com", CONF_PASSWORD: ""},
+        version=2,
     )
     mock_entry.add_to_hass(hass)
 

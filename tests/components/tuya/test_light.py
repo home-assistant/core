@@ -44,6 +44,22 @@ async def test_platform_setup_and_discovery(
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
 
+@pytest.mark.parametrize("mock_device_code", ["jg_z3srxdwcicg3bla4"])
+async def test_wine_cooler_light(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the light of a wine cooler re-categorized as kt by a quirk."""
+    # The kt category is only provided by a quirk
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+
 @pytest.mark.parametrize(
     ("mock_device_code", "entity_id", "service", "service_data", "expected_commands"),
     [
@@ -116,6 +132,20 @@ async def test_platform_setup_and_discovery(
         (
             "dj_mki13ie507rlry4r",
             "light.garage_light",
+            LightService.TURN_OFF,
+            {},
+            [{"code": "switch_led", "value": False}],
+        ),
+        (
+            "jg_z3srxdwcicg3bla4",
+            "light.evol_beer_wine_jc_115_light",
+            LightService.TURN_ON,
+            {},
+            [{"code": "switch_led", "value": True}],
+        ),
+        (
+            "jg_z3srxdwcicg3bla4",
+            "light.evol_beer_wine_jc_115_light",
             LightService.TURN_OFF,
             {},
             [{"code": "switch_led", "value": False}],

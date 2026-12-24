@@ -6,6 +6,8 @@ Classic API (username/password):
 - Authenticates via api.login(), which returns a dict with a "success" key.
 - Auth failure is signalled by success=False and msg="502" (LOGIN_INVALID_AUTH_CODE).
 - A failed login does NOT raise an exception — the return value must be checked.
+  Rate limiting is the exception: a msg="507" response raises
+  GrowattRateLimitError, on login and on any other call.
 - The coordinator calls api.login() on every update cycle to maintain the session.
 
 Open API V1 (API token):
@@ -21,6 +23,7 @@ Error handling pattern for reauth:
   → raise ConfigEntryAuthFailed
 - V1 API: catch GrowattV1ApiError with error_code == GrowattV1ApiErrorCode.NO_PRIVILEGE
   → raise ConfigEntryAuthFailed
+- Rate limit → ConfigEntryNotReady (setup) or UpdateFailed (coordinator)
 - All other errors → ConfigEntryError (setup) or UpdateFailed (coordinator)
 """
 
@@ -44,6 +47,7 @@ from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util import dt as dt_util
 
 from .const import (
     AUTH_API_TOKEN,
@@ -57,6 +61,7 @@ from .const import (
     DOMAIN,
     LOGIN_INVALID_AUTH_CODE,
     PLATFORMS,
+    RATE_LIMIT_RETRY_AFTER,
     SUPPORTED_DEVICE_TYPES,
     V1_DEVICE_TYPES,
 )
@@ -171,6 +176,8 @@ async def async_migrate_entry(
                     plant_info = await hass.async_add_executor_job(
                         api.plant_list, login_response["user"]["id"]
                     )
+                except growattServer.GrowattRateLimitError as ex:
+                    raise _rate_limit_not_ready() from ex
                 except (ConfigEntryError, RequestException, JSONDecodeError) as ex:
                     raise ConfigEntryNotReady(
                         translation_domain=DOMAIN,
@@ -210,6 +217,15 @@ async def async_migrate_entry(
         _LOGGER.debug("Migration completed to version %s.%s", config_entry.version, 1)
 
 
+def _rate_limit_not_ready() -> ConfigEntryNotReady:
+    """Return the error that delays setup after a Classic API rate limit."""
+    return ConfigEntryNotReady(
+        translation_domain=DOMAIN,
+        translation_key="rate_limit_exceeded",
+        retry_after=RATE_LIMIT_RETRY_AFTER.total_seconds(),
+    )
+
+
 async def _create_api_and_login(
     hass: HomeAssistant, username: str, password: str, url: str
 ) -> tuple[growattServer.GrowattApi, dict]:
@@ -241,6 +257,8 @@ def _login_classic_api(
             translation_key="communication_error",
             translation_placeholders={"error": str(ex)},
         ) from ex
+    except growattServer.GrowattRateLimitError as ex:
+        raise _rate_limit_not_ready() from ex
 
     if not login_response.get("success"):
         msg = login_response.get("msg", "Unknown error")
@@ -367,6 +385,8 @@ async def async_setup_entry(
                 translation_key="communication_error",
                 translation_placeholders={"error": str(ex)},
             ) from ex
+        except growattServer.GrowattRateLimitError as ex:
+            raise _rate_limit_not_ready() from ex
     else:
         raise ConfigEntryError(
             translation_domain=DOMAIN,
@@ -409,6 +429,13 @@ async def async_setup_entry(
         current_plant_id = config_entry.data[CONF_PLANT_ID]
 
         total_coordinator = config_entry.runtime_data.total_coordinator
+        # A forced refresh would bypass the rate limit retry delay
+        if (
+            rate_limited_until := total_coordinator.rate_limited_until
+        ) and dt_util.utcnow() < rate_limited_until:
+            _LOGGER.debug("Rate limited, skipping device scan")
+            return
+
         # Signal the coordinator to also fetch the device list on its next
         # _sync_update_data run, then force an immediate refresh.  This keeps
         # the device_list call in the same executor thread as the existing

@@ -2,8 +2,9 @@
 
 import asyncio
 from collections import deque
-from collections.abc import AsyncGenerator, AsyncIterable, Callable
+from collections.abc import AsyncGenerator, AsyncIterable, Callable, Coroutine
 from dataclasses import asdict, dataclass, field
+from functools import partial
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -19,8 +20,7 @@ from homeassistant.components import (
     wake_word,
 )
 from homeassistant.const import EntityStateAttribute
-from homeassistant.core import callback
-from homeassistant.exceptions import Unauthorized
+from homeassistant.core import CALLBACK_TYPE, callback
 from homeassistant.helpers import (
     chat_session,
     device_registry as dr,
@@ -29,17 +29,23 @@ from homeassistant.helpers import (
 )
 
 from .audio_enhancer import EnhancedAudioChunk
-from .audio_input import AudioInput
-from .const import ACKNOWLEDGE_PATH, SAMPLE_RATE, SAMPLE_WIDTH, SAMPLES_PER_CHUNK
+from .audio_input import AudioInput, validate_audio_input
+from .const import (
+    ACKNOWLEDGE_PATH,
+    PAUSE_PROMPT_PATH,
+    SAMPLE_RATE,
+    SAMPLE_WIDTH,
+    SAMPLES_PER_CHUNK,
+)
 from .controller import PipelineController
 from .conversation_helpers import (
     PipelineConversationData,
     async_get_intent_agent,
     async_get_pipeline_conversation_data,
+    convert_intent_errors,
     intent_input_language,
 )
 from .error import (
-    IntentRecognitionError,
     PipelineRunValidationError,
     SpeechToTextError,
     WakeWordDetectionAborted,
@@ -59,7 +65,7 @@ from .vad import VoiceActivityTimeout, VoiceCommandSegmenter
 if TYPE_CHECKING:
     from hassil.recognize import RecognizeResult
 
-    from .run import _PipelineProcessorRequest
+    from .run import PipelineInput
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -95,6 +101,10 @@ class _DefaultPipelineProcessor:
     _invalidated: bool = field(init=False, default=False)
     _stt_last_timestamp_ms: int | None = field(init=False, default=None)
     _sent_stt_vad_end: bool = field(init=False, default=False)
+    _stt_read_to_end: bool = field(init=False, default=False)
+    """Speech-to-text read the audio to where the command ended."""
+    _paused: asyncio.Event = field(init=False, default_factory=asyncio.Event)
+    """Nobody spoke after the wake word, so the command is asked for."""
     intent_agent: conversation.AgentInfo | None = field(init=False, default=None)
 
     def __post_init__(self) -> None:
@@ -129,7 +139,8 @@ class _DefaultPipelineProcessor:
             self.tts_stream.delete()
             self.tts_stream = None
 
-    async def prepare_wake_word_detection(self) -> None:
+    @callback
+    def prepare_wake_word_detection(self) -> None:
         """Prepare wake-word-detection."""
         entity_id = (
             self.host.pipeline.wake_word_entity
@@ -303,7 +314,8 @@ class _DefaultPipelineProcessor:
                         code="wake-word-timeout", message="Wake word was not detected"
                     )
 
-    async def prepare_speech_to_text(self, metadata: stt.SpeechMetadata) -> None:
+    @callback
+    def prepare_speech_to_text(self, metadata: stt.SpeechMetadata) -> None:
         """Prepare speech-to-text."""
         # pipeline.stt_engine can't be None or this function is not called
         stt_provider = stt.async_get_speech_to_text_engine(
@@ -335,8 +347,11 @@ class _DefaultPipelineProcessor:
         self,
         metadata: stt.SpeechMetadata,
         stream: AsyncIterable[EnhancedAudioChunk],
-    ) -> str:
-        """Run speech-to-text portion of pipeline. Returns the spoken text."""
+    ) -> str | None:
+        """Run speech-to-text portion of pipeline.
+
+        Returns the spoken text, or None when nobody spoke after the wake word.
+        """
         # Create a background task to prepare the conversation agents
         if self.intent_agent:
             self.host.hass.async_create_background_task(
@@ -386,6 +401,20 @@ class _DefaultPipelineProcessor:
             else:
                 command_timeout_ms = RUN_COMMAND_TIMEOUT_MS
 
+        if stt_vad is None:
+            # Nothing reads the speech probability of the audio from here on
+            self._audio_input.stop_vad()
+
+        remove_pause_listener: CALLBACK_TYPE | None = None
+        if (run is not None) and self._can_ask_for_command():
+            # Heard when the app says so: speech-to-text that is still
+            # connecting reads no audio, so the stream would not notice
+            remove_pause_listener = run.async_on_speech_waiting(
+                partial(self._async_ask_if_paused, run)
+            )
+            # The app may have said so already
+            self._async_ask_if_paused(run)
+
         try:
             # Transcribe audio stream
             process_audio_stream = (
@@ -393,17 +422,17 @@ class _DefaultPipelineProcessor:
                 if isinstance(self.stt_provider, stt.Provider)
                 else self.stt_provider.internal_async_process_audio_stream
             )
-            result = await process_audio_stream(
-                metadata,
-                self._speech_to_text_stream(
-                    audio_stream=stream,
-                    stt_vad=stt_vad,
-                    run=run,
-                    command_timeout_ms=command_timeout_ms,
-                ),
+            result = await self._unless_paused(
+                process_audio_stream(
+                    metadata,
+                    self._speech_to_text_stream(
+                        audio_stream=stream,
+                        stt_vad=stt_vad,
+                        run=run,
+                        command_timeout_ms=command_timeout_ms,
+                    ),
+                )
             )
-        except asyncio.CancelledError, TimeoutError:
-            raise  # expected
         except hass_nabucasa.auth.Unauthenticated as src_error:
             raise SpeechToTextError(
                 code="cloud-auth-failed",
@@ -415,6 +444,17 @@ class _DefaultPipelineProcessor:
                 code="stt-stream-failed",
                 message="Unexpected error during speech-to-text",
             ) from src_error
+        finally:
+            if remove_pause_listener is not None:
+                remove_pause_listener()
+
+        if result is None:
+            # Nobody spoke after the wake word; the end of speech went out
+            # with the pause
+            self.host.process_event(
+                PipelineEvent(PipelineEventType.STT_END, {"stt_output": {"text": ""}})
+            )
+            return None
 
         _LOGGER.debug("speech-to-text result %s", result)
 
@@ -428,12 +468,25 @@ class _DefaultPipelineProcessor:
                 self._async_stt_vad_end(self._stt_last_timestamp_ms or 0)
 
         if result.result != stt.SpeechResultState.SUCCESS:
+            if (
+                (run is not None)
+                and (run.speech_started_ms is None)
+                and self._stt_read_to_end
+            ):
+                # Nobody spoke, which some providers fail on: nothing was
+                # said, as after a question nobody answers. The run need not
+                # have said so yet; a busy app may still be catching up when
+                # the command's cap ends the audio. A provider that gave up
+                # before that, as one that cannot be reached does, failed.
+                raise SpeechToTextError(
+                    code="stt-no-text-recognized", message="Nobody spoke"
+                )
             raise SpeechToTextError(
                 code="stt-stream-failed",
                 message="speech-to-text failed",
             )
 
-        if not result.text:
+        if not result.text or not result.text.strip():
             raise SpeechToTextError(
                 code="stt-no-text-recognized", message="No text recognized"
             )
@@ -474,6 +527,10 @@ class _DefaultPipelineProcessor:
             if run is not None:
                 if first_timestamp_ms is None:
                     first_timestamp_ms = chunk.timestamp_ms
+
+                # The command was asked for; it is heard in a run of its own
+                if self._paused.is_set():
+                    break
 
                 if (not sent_vad_start) and (run.speech_started_ms is not None):
                     self._async_stt_vad_start(run.speech_started_ms)
@@ -519,6 +576,98 @@ class _DefaultPipelineProcessor:
             self._stt_last_timestamp_ms = chunk.timestamp_ms
             yield chunk.audio
 
+        self._stt_read_to_end = True
+
+    async def _unless_paused(
+        self, transcribe: Coroutine[Any, Any, stt.SpeechResult]
+    ) -> stt.SpeechResult | None:
+        """Return the provider's transcript, unless nobody spoke.
+
+        None once the run says nobody spoke after the wake word: a transcript
+        of the silence is not waited for.
+        """
+        provider = asyncio.create_task(transcribe)
+        paused = asyncio.create_task(self._paused.wait())
+        try:
+            await asyncio.wait((provider, paused), return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            paused.cancel()
+            if not provider.done():
+                provider.cancel()
+            # Wait for the provider to stop, collecting its own failure. A run
+            # cancelled meanwhile is still cancelled.
+            await asyncio.gather(provider, return_exceptions=True)
+        if self._paused.is_set():
+            return None
+        return provider.result()
+
+    @callback
+    def _async_ask_if_paused(self, run: voice_support.AudioRun) -> None:
+        """Ask for the command if nobody has spoken since the wake word.
+
+        Decided once. Once the command has begun or ended, there is nothing
+        to ask.
+        """
+        if (
+            self._paused.is_set()
+            or (run.speech_waiting_ms is None)
+            or (run.speech_started_ms is not None)
+            or self._sent_stt_vad_end
+        ):
+            return
+        _LOGGER.debug(
+            "Nobody spoke after the wake word; asking at %s ms",
+            run.speech_waiting_ms,
+        )
+        self._async_stt_vad_end(run.speech_waiting_ms)
+        self._paused.set()
+
+    @callback
+    def _can_ask_for_command(self) -> bool:
+        """Return if the run can ask for the command after a pause.
+
+        The sound that asks is sent as the run's reply, which needs
+        text-to-speech.
+        """
+        return self.tts_stream is not None
+
+    async def _async_ask_for_command(self, conversation_id: str) -> None:
+        """Say the assistant is listening, and listen again for the command.
+
+        The satellite hears the command in a run of its own, as after a
+        question it asked.
+        """
+        if TYPE_CHECKING:
+            assert self.intent_agent is not None
+        self.host.process_event(
+            PipelineEvent(
+                PipelineEventType.INTENT_START,
+                {
+                    "engine": self.intent_agent.id,
+                    "language": intent_input_language(self.host.pipeline),
+                    "intent_input": "",
+                    "conversation_id": conversation_id,
+                    "device_id": self.host.device_id,
+                    "satellite_id": self.host.satellite_id,
+                    "prefer_local_intents": self.host.pipeline.prefer_local_intents,
+                },
+            )
+        )
+        response = intent.IntentResponse(language=self.host.language)
+        result = conversation.ConversationResult(
+            response=response,
+            conversation_id=conversation_id,
+            continue_conversation=True,
+        )
+        self.host.process_event(
+            PipelineEvent(
+                PipelineEventType.INTENT_END,
+                {"processed_locally": True, "intent_output": result.as_dict()},
+            )
+        )
+        # A sound, the same in every language, instead of speech
+        await self.text_to_speech("", override_media_path=PAUSE_PROMPT_PATH)
+
     @callback
     def _async_stt_vad_start(self, timestamp_ms: int) -> None:
         """Send STT_VAD_START."""
@@ -534,7 +683,8 @@ class _DefaultPipelineProcessor:
             PipelineEvent(PipelineEventType.STT_VAD_END, {"timestamp": timestamp_ms})
         )
 
-    async def prepare_recognize_intent(self, session: chat_session.ChatSession) -> None:
+    @callback
+    def prepare_recognize_intent(self, session: chat_session.ChatSession) -> None:
         """Prepare recognizing an intent."""
         self._conversation_data = async_get_pipeline_conversation_data(
             self.host.hass, session
@@ -556,7 +706,7 @@ class _DefaultPipelineProcessor:
             await conversation.async_prepare_intents(self.host.hass, language)
         await conversation.async_prepare_agent(self.host.hass, agent_id, language)
 
-    async def recognize_intent(  # noqa: C901
+    async def recognize_intent(
         self,
         intent_input: str,
         conversation_id: str,
@@ -586,7 +736,7 @@ class _DefaultPipelineProcessor:
             )
         )
 
-        try:
+        with convert_intent_errors():
             if self.tts_stream and self.tts_stream.supports_streaming_input:
                 tts_input_stream: asyncio.Queue[str | None] | None = asyncio.Queue()
             else:
@@ -783,17 +933,23 @@ class _DefaultPipelineProcessor:
 
                 else:
                     # Fall back to pipeline conversation agent
-                    conversation_result = await conversation.async_converse(
-                        hass=self.host.hass,
-                        text=user_input.text,
-                        conversation_id=user_input.conversation_id,
-                        device_id=user_input.device_id,
-                        satellite_id=user_input.satellite_id,
-                        context=user_input.context,
-                        language=user_input.language,
-                        agent_id=user_input.agent_id,
-                        extra_system_prompt=user_input.extra_system_prompt,
-                    )
+                    try:
+                        conversation_result = await conversation.async_converse(
+                            hass=self.host.hass,
+                            text=user_input.text,
+                            conversation_id=user_input.conversation_id,
+                            device_id=user_input.device_id,
+                            satellite_id=user_input.satellite_id,
+                            context=user_input.context,
+                            language=user_input.language,
+                            agent_id=user_input.agent_id,
+                            extra_system_prompt=user_input.extra_system_prompt,
+                        )
+                    finally:
+                        # Text-to-speech waits for the end of a streamed response,
+                        # also when the agent fails or the run is cancelled
+                        if tts_input_stream and self._streamed_response_text:
+                            tts_input_stream.put_nowait(None)
                     speech = conversation_result.response.speech.get("plain", {}).get(
                         "speech", ""
                     )
@@ -805,8 +961,6 @@ class _DefaultPipelineProcessor:
                                 content=speech,
                             )
                         )
-                    if tts_input_stream and self._streamed_response_text:
-                        tts_input_stream.put_nowait(None)
 
                 if agent_id == conversation.HOME_ASSISTANT_AGENT:
                     # Check if all targeted entities were in the same area as
@@ -820,23 +974,6 @@ class _DefaultPipelineProcessor:
                             self.host.device_id,
                         )
                     )
-
-        except conversation.ConversationBusyError as src_error:
-            raise IntentRecognitionError(
-                code="intent-busy",
-                message=str(src_error),
-            ) from src_error
-        except Unauthorized as src_error:
-            raise IntentRecognitionError(
-                code="intent-unauthorized",
-                message="Not allowed to continue this conversation",
-            ) from src_error
-        except Exception as src_error:
-            _LOGGER.exception("Unexpected error during intent recognition")
-            raise IntentRecognitionError(
-                code="intent-failed",
-                message="Unexpected error during intent recognition",
-            ) from src_error
 
         _LOGGER.debug("conversation result %s", conversation_result)
 
@@ -918,7 +1055,8 @@ class _DefaultPipelineProcessor:
 
         return True
 
-    async def prepare_text_to_speech(self) -> None:
+    @callback
+    def prepare_text_to_speech(self) -> None:
         """Prepare text-to-speech."""
         # pipeline.tts_engine can't be None or this function is not called
         self.tts_stream = async_create_tts_stream(
@@ -943,14 +1081,14 @@ class _DefaultPipelineProcessor:
             override_media_path=override_media_path,
         )
 
-    async def async_execute(self, request: _PipelineProcessorRequest) -> None:
+    async def async_execute(self, request: PipelineInput) -> None:
         """Run the configured default pipeline stages."""
         try:
             await self._async_execute(request)
         finally:
             await self._audio_input.async_close_run()
 
-    async def _async_execute(self, request: _PipelineProcessorRequest) -> None:
+    async def _async_execute(self, request: PipelineInput) -> None:
         """Run the stages."""
         current_stage: PipelineStage | None = self.host.start_stage
         stt_audio_buffer: list[EnhancedAudioChunk] = []
@@ -1007,6 +1145,11 @@ class _DefaultPipelineProcessor:
             )
             # The run ends with the command
             await self._audio_input.async_close_run()
+            if intent_input is None:
+                # Nobody spoke after the wake word
+                if self.host.end_stage != PipelineStage.STT:
+                    await self._async_ask_for_command(request.session.conversation_id)
+                return
             current_stage = PipelineStage.INTENT
 
         if self.host.end_stage != PipelineStage.STT:
@@ -1042,27 +1185,14 @@ class _DefaultPipelineProcessor:
                         assert tts_input is not None
                         await self.text_to_speech(tts_input)
 
-    async def async_validate(self, request: _PipelineProcessorRequest) -> None:
+    async def async_validate(self, request: PipelineInput) -> None:
         """Validate pipeline input and prepare the default stages."""
         if self.host.start_stage in (PipelineStage.WAKE_WORD, PipelineStage.STT):
             if self.host.pipeline.stt_engine is None:
                 raise PipelineRunValidationError(
                     "the pipeline does not support speech-to-text"
                 )
-            if request.stt_metadata is None:
-                raise PipelineRunValidationError(
-                    "stt_metadata is required for speech-to-text"
-                )
-            if request.stt_stream is None:
-                raise PipelineRunValidationError(
-                    "stt_stream is required for speech-to-text"
-                )
-            if (request.wake_word_audio_ms is not None) and (
-                request.wake_word_phrase is None
-            ):
-                raise PipelineRunValidationError(
-                    "wake_word_phrase is required with wake_word_audio_ms"
-                )
+            validate_audio_input(request)
         elif self.host.start_stage == PipelineStage.INTENT:
             if request.intent_input is None:
                 raise PipelineRunValidationError(
@@ -1082,14 +1212,12 @@ class _DefaultPipelineProcessor:
         start_stage_index = PIPELINE_STAGE_ORDER.index(self.host.start_stage)
         end_stage_index = PIPELINE_STAGE_ORDER.index(self.host.end_stage)
 
-        prepare_tasks = []
-
         if (
             start_stage_index
             <= PIPELINE_STAGE_ORDER.index(PipelineStage.WAKE_WORD)
             <= end_stage_index
         ):
-            prepare_tasks.append(self.prepare_wake_word_detection())
+            self.prepare_wake_word_detection()
 
         if (
             start_stage_index
@@ -1097,26 +1225,23 @@ class _DefaultPipelineProcessor:
             <= end_stage_index
         ):
             assert request.stt_metadata is not None
-            prepare_tasks.append(self.prepare_speech_to_text(request.stt_metadata))
+            self.prepare_speech_to_text(request.stt_metadata)
 
         if (
             start_stage_index
             <= PIPELINE_STAGE_ORDER.index(PipelineStage.INTENT)
             <= end_stage_index
         ):
-            prepare_tasks.append(self.prepare_recognize_intent(request.session))
+            self.prepare_recognize_intent(request.session)
 
-        if prepare_tasks:
-            await asyncio.gather(*prepare_tasks)
-
-        # Do TTS prepare separately so we don't create a ResultStream if the
-        # pipeline is invalid.
+        # Prepare text-to-speech last, so an invalid pipeline does not
+        # create a ResultStream.
         if (
             start_stage_index
             <= PIPELINE_STAGE_ORDER.index(PipelineStage.TTS)
             <= end_stage_index
         ):
-            await self.prepare_text_to_speech()
+            self.prepare_text_to_speech()
 
         if self._intent_agent_only:
             # The run takes the follow-up once it is valid

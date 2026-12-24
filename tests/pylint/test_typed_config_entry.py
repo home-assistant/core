@@ -5,9 +5,7 @@ from pathlib import Path
 import astroid
 from astroid import nodes
 from pylint.testutils import UnittestLinter
-from pylint_home_assistant.checkers.typed_config_entry import (
-    HassTypedConfigEntryChecker,
-)
+from pylint_homeassistant.checkers.typed_config_entry import HassTypedConfigEntryChecker
 import pytest
 
 from . import assert_no_messages, walk_checker

@@ -464,7 +464,7 @@ async def test_device_tracker_update_empty_data(
 
     async def mock_empty_walk(*args: Any, **kwargs: Any) -> AsyncIterator[Any]:
         return
-        yield  # pylint: disable=unreachable
+        yield
 
     mock_walk.side_effect = mock_empty_walk
 

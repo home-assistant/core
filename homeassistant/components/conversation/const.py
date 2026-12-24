@@ -13,13 +13,6 @@ if TYPE_CHECKING:
 DOMAIN: Final = "conversation"
 HOME_ASSISTANT_AGENT = "conversation.home_assistant"
 
-ATTR_TEXT = "text"
-ATTR_LANGUAGE = "language"
-ATTR_AGENT_ID = "agent_id"
-ATTR_CONVERSATION_ID = "conversation_id"
-
-SERVICE_PROCESS = "process"
-
 DATA_COMPONENT: HassKey[EntityComponent[ConversationEntity]] = HassKey(DOMAIN)
 
 

@@ -8,17 +8,18 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.components import conversation, stt, tts
 from homeassistant.core import callback
-from homeassistant.exceptions import HomeAssistantError, Unauthorized
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import chat_session, intent
 
 from .audio_enhancer import EnhancedAudioChunk
-from .audio_input import AudioInput
+from .audio_input import AudioInput, validate_audio_input
 from .const import SAMPLE_CHANNELS, SAMPLE_RATE, SAMPLE_WIDTH
 from .controller import PipelineController
 from .conversation_helpers import (
     PipelineConversationData,
     async_get_intent_agent,
     async_get_pipeline_conversation_data,
+    convert_intent_errors,
     intent_input_language,
 )
 from .error import (
@@ -36,7 +37,7 @@ from .response_audio import (
 )
 
 if TYPE_CHECKING:
-    from .run import _PipelineProcessorRequest
+    from .run import PipelineInput
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -134,7 +135,7 @@ class _AgentPipelineProcessor:
             self.response_audio.delete()
             self.response_audio = None
 
-    async def async_validate(self, request: _PipelineProcessorRequest) -> None:
+    async def async_validate(self, request: PipelineInput) -> None:
         """Validate the run input and prepare the response audio."""
         self._conversation_data = async_get_pipeline_conversation_data(
             self.host.hass, request.session
@@ -149,20 +150,7 @@ class _AgentPipelineProcessor:
                 raise PipelineRunValidationError(
                     "the pipeline does not support speech-to-text"
                 )
-            if request.stt_metadata is None:
-                raise PipelineRunValidationError(
-                    "stt_metadata is required for speech-to-text"
-                )
-            if request.stt_stream is None:
-                raise PipelineRunValidationError(
-                    "stt_stream is required for speech-to-text"
-                )
-            if (request.wake_word_audio_ms is not None) and (
-                request.wake_word_phrase is None
-            ):
-                raise PipelineRunValidationError(
-                    "wake_word_phrase is required with wake_word_audio_ms"
-                )
+            validate_audio_input(request)
         elif request.intent_input is None:
             raise PipelineRunValidationError(
                 "intent_input is required for intent recognition"
@@ -202,14 +190,14 @@ class _AgentPipelineProcessor:
                 message=f"Response audio does not support options {options}: {err}",
             ) from err
 
-    async def async_execute(self, request: _PipelineProcessorRequest) -> None:
+    async def async_execute(self, request: PipelineInput) -> None:
         """Run the stages of the run."""
         try:
             await self._async_run_stages(request)
         finally:
             await self._audio_input.async_close_run()
 
-    async def _async_run_stages(self, request: _PipelineProcessorRequest) -> None:
+    async def _async_run_stages(self, request: PipelineInput) -> None:
         """Run the stages."""
         if self.host.start_stage == PipelineStage.STT:
             if TYPE_CHECKING:
@@ -430,6 +418,7 @@ class _AgentPipelineProcessor:
 
         try:
             with (
+                convert_intent_errors(),
                 chat_session.async_get_chat_session(
                     self.host.hass,
                     user_input.conversation_id,
@@ -485,22 +474,6 @@ class _AgentPipelineProcessor:
                             content=speech,
                         )
                     )
-        except conversation.ConversationBusyError as src_error:
-            raise IntentRecognitionError(
-                code="intent-busy",
-                message=str(src_error),
-            ) from src_error
-        except Unauthorized as src_error:
-            raise IntentRecognitionError(
-                code="intent-unauthorized",
-                message="Not allowed to continue this conversation",
-            ) from src_error
-        except Exception as src_error:
-            _LOGGER.exception("Unexpected error during intent recognition")
-            raise IntentRecognitionError(
-                code="intent-failed",
-                message="Unexpected error during intent recognition",
-            ) from src_error
         finally:
             # For an agent that returns or fails while the input is open
             self._async_end_agent_audio_input()

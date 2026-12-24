@@ -2,18 +2,23 @@
 
 from unittest.mock import AsyncMock
 
+from aiohttp import ClientError
+from freezegun.api import FrozenDateTimeFactory
 from pynintendoauth.exceptions import (
     HttpException,
     InvalidOAuthConfigurationException,
     InvalidSessionTokenException,
 )
+from pynintendoparental.device import Device
 from pynintendoparental.exceptions import NoDevicesFoundException
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
+from homeassistant.components.nintendo_parental_controls.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import setup_integration
 
@@ -73,7 +78,7 @@ async def test_update_errors(
     expected_log_message: str | None,
 ) -> None:
     """Test handling of update errors."""
-    mock_nintendo_client.update.side_effect = exception
+    mock_nintendo_client.discover_devices.side_effect = exception
 
     await setup_integration(hass, mock_config_entry)
 
@@ -92,3 +97,281 @@ async def test_update_errors(
     # If there's an expected log message, check that it was logged
     if expected_log_message:
         assert expected_log_message in caplog.text
+
+
+@pytest.mark.parametrize(
+    "exception",
+    [
+        HttpException(status_code=500, error_code="unknown", message="Unknown error"),
+        TimeoutError(),
+        ClientError(),
+    ],
+)
+async def test_device_update_failure(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_nintendo_client: AsyncMock,
+    mock_nintendo_device: AsyncMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+    exception: Exception,
+) -> None:
+    """Test entities are unavailable when their device fails to update."""
+    await setup_integration(hass, mock_config_entry)
+    entity_ids = [
+        entry.entity_id
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, mock_config_entry.entry_id
+        )
+    ]
+    assert entity_ids
+    for entity_id in entity_ids:
+        assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
+
+    mock_nintendo_device.update.side_effect = exception
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    for entity_id in entity_ids:
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+    assert mock_config_entry.runtime_data.last_update_success
+    assert (
+        "Updating Nintendo device Home Assistant Test failed, marking it unavailable"
+        in caplog.text
+    )
+
+    mock_nintendo_device.update.side_effect = None
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    for entity_id in entity_ids:
+        assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
+    assert "Nintendo device Home Assistant Test is available again" in caplog.text
+
+
+async def test_device_update_failure_on_setup(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_nintendo_client: AsyncMock,
+    mock_nintendo_device: AsyncMock,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test entities start unavailable when their device fails to update on setup."""
+    # Without a first update, extra is still the device list's entry.
+    mock_nintendo_device.extra = {
+        "deviceId": "testdevid",
+        "device": mock_nintendo_device.extra,
+    }
+    mock_nintendo_device.update.side_effect = HttpException(
+        status_code=500, error_code="unknown", message="Unknown error"
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    entity_ids = [
+        entry.entity_id
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, mock_config_entry.entry_id
+        )
+    ]
+    assert entity_ids
+    for entity_id in entity_ids:
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, mock_nintendo_device.device_id), mock_config_entry.entry_id
+    )
+    assert device_entry
+    assert device_entry.serial_number == "SN12345678"
+    assert device_entry.sw_version == "99.99.99"
+
+
+async def test_device_registry_updated_after_update(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_nintendo_client: AsyncMock,
+    mock_nintendo_device: AsyncMock,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test device details are written once updates succeed and when they change."""
+    details = mock_nintendo_device.extra
+    # The device list's entry for this console has no firmware or serial.
+    mock_nintendo_device.extra = {"deviceId": "testdevid", "device": {}}
+    mock_nintendo_device.update.side_effect = HttpException(
+        status_code=500, error_code="unknown", message="Unknown error"
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, mock_nintendo_device.device_id), mock_config_entry.entry_id
+    )
+    assert device_entry
+    assert device_entry.sw_version is None
+    assert device_entry.serial_number is None
+
+    async def _update() -> None:
+        mock_nintendo_device.extra = details
+
+    mock_nintendo_device.update.side_effect = _update
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, mock_nintendo_device.device_id), mock_config_entry.entry_id
+    )
+    assert device_entry
+    assert device_entry.sw_version == "99.99.99"
+    assert device_entry.serial_number == "SN12345678"
+
+    details["firmwareVersion"] = {"displayedVersion": "100.0.0"}
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, mock_nintendo_device.device_id), mock_config_entry.entry_id
+    )
+    assert device_entry
+    assert device_entry.sw_version == "100.0.0"
+    assert device_entry.serial_number == "SN12345678"
+
+
+async def test_device_update_invalid_session_token(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_nintendo_client: AsyncMock,
+    mock_nintendo_device: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a token rejected while updating a device fails the whole update."""
+    await setup_integration(hass, mock_config_entry)
+
+    mock_nintendo_device.update.side_effect = InvalidSessionTokenException(
+        status_code=401, message="invalid_token"
+    )
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert not mock_config_entry.runtime_data.last_update_success
+    assert "Session token invalid, will renew on next update" in caplog.text
+
+
+def _second_device(device: Device) -> Device:
+    """Return a second console like the first, with its own id and name."""
+    second = AsyncMock(spec=Device)
+    for attr in (
+        "extra",
+        "limit_time",
+        "today_playing_time",
+        "today_time_remaining",
+        "bedtime_end",
+        "bedtime_alarm",
+        "timer_mode",
+        "extra_playing_time",
+        "last_sync",
+        "forced_termination_mode",
+        "model",
+        "generation",
+        "applications",
+        "players",
+        "get_player",
+    ):
+        setattr(second, attr, getattr(device, attr))
+    second.device_id = "testdevid2"
+    second.name = "Second Test"
+    return second
+
+
+def _states_for_device(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    device_id: str,
+) -> list[str]:
+    """Return the states of one console's entities."""
+    device_registry = dr.async_get(hass)
+    entity_registry = er.async_get(hass)
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, device_id), entry.entry_id
+    )
+    assert device_entry
+    entries = er.async_entries_for_device(entity_registry, device_entry.id)
+    assert entries
+    return [hass.states.get(entry.entity_id).state for entry in entries]
+
+
+async def test_device_update_failure_isolated(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_nintendo_client: AsyncMock,
+    mock_nintendo_device: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test one console failing leaves the other console's entities available."""
+    second = _second_device(mock_nintendo_device)
+    mock_nintendo_client.devices[second.device_id] = second
+    await setup_integration(hass, mock_config_entry)
+
+    for device_id in (mock_nintendo_device.device_id, second.device_id):
+        states = _states_for_device(hass, mock_config_entry, device_id)
+        assert STATE_UNAVAILABLE not in states
+
+    second.update.side_effect = TimeoutError()
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    states = _states_for_device(hass, mock_config_entry, mock_nintendo_device.device_id)
+    assert STATE_UNAVAILABLE not in states
+    states = _states_for_device(hass, mock_config_entry, second.device_id)
+    assert set(states) == {STATE_UNAVAILABLE}
+
+    second.update.side_effect = None
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    for device_id in (mock_nintendo_device.device_id, second.device_id):
+        states = _states_for_device(hass, mock_config_entry, device_id)
+        assert STATE_UNAVAILABLE not in states
+
+
+async def test_device_failure_kept_when_poll_aborts(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_nintendo_client: AsyncMock,
+    mock_nintendo_device: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a failure is kept when a later console's token error aborts the poll."""
+    second = _second_device(mock_nintendo_device)
+    mock_nintendo_client.devices[second.device_id] = second
+    await setup_integration(hass, mock_config_entry)
+
+    mock_nintendo_device.update.side_effect = TimeoutError()
+    second.update.side_effect = InvalidSessionTokenException(
+        status_code=401, message="invalid_token"
+    )
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert not mock_config_entry.runtime_data.last_update_success
+
+    second.update.side_effect = None
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert mock_config_entry.runtime_data.last_update_success
+    assert not mock_config_entry.runtime_data.device_available(
+        mock_nintendo_device.device_id
+    )
+    assert caplog.text.count("Updating Nintendo device Home Assistant Test failed") == 1

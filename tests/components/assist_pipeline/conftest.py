@@ -23,10 +23,8 @@ from homeassistant.components.assist_pipeline.const import (
     SAMPLE_RATE,
     SAMPLE_WIDTH,
 )
-from homeassistant.components.assist_pipeline.pipeline import (
-    PipelineData,
-    PipelineStorageCollection,
-)
+from homeassistant.components.assist_pipeline.pipeline import PipelineStorageCollection
+from homeassistant.components.assist_pipeline.runtime import PipelineData
 from homeassistant.config_entries import ConfigEntry, ConfigFlow
 from homeassistant.const import MATCH_ALL, Platform
 from homeassistant.core import HomeAssistant

@@ -1,6 +1,7 @@
 """Component to interface with various media players."""
 
 import datetime as dt
+from functools import partial
 from http import HTTPStatus
 import logging
 from typing import Any
@@ -15,31 +16,20 @@ from homeassistant.components.http import KEY_AUTHENTICATED, HomeAssistantView
 from homeassistant.components.websocket_api import ERR_NOT_SUPPORTED, ERR_UNKNOWN_ERROR
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    ATTR_ENTITY_PICTURE,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PLAY_PAUSE,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_SEEK,
-    SERVICE_MEDIA_STOP,
-    SERVICE_REPEAT_SET,
-    SERVICE_SHUFFLE_SET,
-    SERVICE_TOGGLE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_SET,
-    SERVICE_VOLUME_UP,
     STATE_IDLE,
     STATE_OFF,
     STATE_PLAYING,
     STATE_STANDBY,
+    EntityStateAttribute,
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 
@@ -50,40 +40,48 @@ from .browse_media import (
     async_process_play_media_url,
 )
 from .const import (
-    ATTR_APP_ID,
-    ATTR_APP_NAME,
-    ATTR_ENTITY_PICTURE_LOCAL,
-    ATTR_GROUP_MEMBERS,
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA,
-    ATTR_MEDIA_ALBUM_ARTIST,
-    ATTR_MEDIA_ALBUM_NAME,
-    ATTR_MEDIA_ANNOUNCE,
-    ATTR_MEDIA_ARTIST,
-    ATTR_MEDIA_CHANNEL,
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_DURATION,
-    ATTR_MEDIA_ENQUEUE,
-    ATTR_MEDIA_EPISODE,
-    ATTR_MEDIA_EXTRA,
-    ATTR_MEDIA_FILTER_CLASSES,
-    ATTR_MEDIA_PLAYLIST,
-    ATTR_MEDIA_POSITION,
-    ATTR_MEDIA_POSITION_UPDATED_AT,
-    ATTR_MEDIA_REPEAT,
-    ATTR_MEDIA_SEARCH_QUERY,
-    ATTR_MEDIA_SEASON,
-    ATTR_MEDIA_SEEK_POSITION,
-    ATTR_MEDIA_SERIES_TITLE,
-    ATTR_MEDIA_SHUFFLE,
-    ATTR_MEDIA_TITLE,
-    ATTR_MEDIA_TRACK,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
-    ATTR_SOUND_MODE,
-    ATTR_SOUND_MODE_LIST,
+    _DEPRECATED_ATTR_APP_ID as _DEPRECATED_ATTR_APP_ID,
+    _DEPRECATED_ATTR_APP_NAME as _DEPRECATED_ATTR_APP_NAME,
+    _DEPRECATED_ATTR_ENTITY_PICTURE_LOCAL as _DEPRECATED_ATTR_ENTITY_PICTURE_LOCAL,
+    _DEPRECATED_ATTR_GROUP_MEMBERS as _DEPRECATED_ATTR_GROUP_MEMBERS,
+    _DEPRECATED_ATTR_INPUT_SOURCE as _DEPRECATED_ATTR_INPUT_SOURCE,
+    _DEPRECATED_ATTR_INPUT_SOURCE_LIST as _DEPRECATED_ATTR_INPUT_SOURCE_LIST,
+    _DEPRECATED_ATTR_MEDIA as _DEPRECATED_ATTR_MEDIA,
+    _DEPRECATED_ATTR_MEDIA_ALBUM_ARTIST as _DEPRECATED_ATTR_MEDIA_ALBUM_ARTIST,
+    _DEPRECATED_ATTR_MEDIA_ALBUM_NAME as _DEPRECATED_ATTR_MEDIA_ALBUM_NAME,
+    _DEPRECATED_ATTR_MEDIA_ANNOUNCE as _DEPRECATED_ATTR_MEDIA_ANNOUNCE,
+    _DEPRECATED_ATTR_MEDIA_ARTIST as _DEPRECATED_ATTR_MEDIA_ARTIST,
+    _DEPRECATED_ATTR_MEDIA_CHANNEL as _DEPRECATED_ATTR_MEDIA_CHANNEL,
+    _DEPRECATED_ATTR_MEDIA_CONTENT_ID as _DEPRECATED_ATTR_MEDIA_CONTENT_ID,
+    _DEPRECATED_ATTR_MEDIA_CONTENT_TYPE as _DEPRECATED_ATTR_MEDIA_CONTENT_TYPE,
+    _DEPRECATED_ATTR_MEDIA_DURATION as _DEPRECATED_ATTR_MEDIA_DURATION,
+    _DEPRECATED_ATTR_MEDIA_ENQUEUE as _DEPRECATED_ATTR_MEDIA_ENQUEUE,
+    _DEPRECATED_ATTR_MEDIA_EPISODE as _DEPRECATED_ATTR_MEDIA_EPISODE,
+    _DEPRECATED_ATTR_MEDIA_EXTRA as _DEPRECATED_ATTR_MEDIA_EXTRA,
+    _DEPRECATED_ATTR_MEDIA_FILTER_CLASSES as _DEPRECATED_ATTR_MEDIA_FILTER_CLASSES,
+    _DEPRECATED_ATTR_MEDIA_PLAYLIST as _DEPRECATED_ATTR_MEDIA_PLAYLIST,
+    _DEPRECATED_ATTR_MEDIA_POSITION as _DEPRECATED_ATTR_MEDIA_POSITION,
+    _DEPRECATED_ATTR_MEDIA_POSITION_UPDATED_AT as _DEPRECATED_ATTR_MEDIA_POSITION_UPDATED_AT,
+    _DEPRECATED_ATTR_MEDIA_REPEAT as _DEPRECATED_ATTR_MEDIA_REPEAT,
+    _DEPRECATED_ATTR_MEDIA_SEARCH_QUERY as _DEPRECATED_ATTR_MEDIA_SEARCH_QUERY,
+    _DEPRECATED_ATTR_MEDIA_SEASON as _DEPRECATED_ATTR_MEDIA_SEASON,
+    _DEPRECATED_ATTR_MEDIA_SEEK_POSITION as _DEPRECATED_ATTR_MEDIA_SEEK_POSITION,
+    _DEPRECATED_ATTR_MEDIA_SERIES_TITLE as _DEPRECATED_ATTR_MEDIA_SERIES_TITLE,
+    _DEPRECATED_ATTR_MEDIA_SHUFFLE as _DEPRECATED_ATTR_MEDIA_SHUFFLE,
+    _DEPRECATED_ATTR_MEDIA_TITLE as _DEPRECATED_ATTR_MEDIA_TITLE,
+    _DEPRECATED_ATTR_MEDIA_TRACK as _DEPRECATED_ATTR_MEDIA_TRACK,
+    _DEPRECATED_ATTR_MEDIA_VOLUME_LEVEL as _DEPRECATED_ATTR_MEDIA_VOLUME_LEVEL,
+    _DEPRECATED_ATTR_MEDIA_VOLUME_MUTED as _DEPRECATED_ATTR_MEDIA_VOLUME_MUTED,
+    _DEPRECATED_ATTR_SOUND_MODE as _DEPRECATED_ATTR_SOUND_MODE,
+    _DEPRECATED_ATTR_SOUND_MODE_LIST as _DEPRECATED_ATTR_SOUND_MODE_LIST,
+    _DEPRECATED_SERVICE_BROWSE_MEDIA as _DEPRECATED_SERVICE_BROWSE_MEDIA,
+    _DEPRECATED_SERVICE_CLEAR_PLAYLIST as _DEPRECATED_SERVICE_CLEAR_PLAYLIST,
+    _DEPRECATED_SERVICE_JOIN as _DEPRECATED_SERVICE_JOIN,
+    _DEPRECATED_SERVICE_PLAY_MEDIA as _DEPRECATED_SERVICE_PLAY_MEDIA,
+    _DEPRECATED_SERVICE_SEARCH_MEDIA as _DEPRECATED_SERVICE_SEARCH_MEDIA,
+    _DEPRECATED_SERVICE_SELECT_SOUND_MODE as _DEPRECATED_SERVICE_SELECT_SOUND_MODE,
+    _DEPRECATED_SERVICE_SELECT_SOURCE as _DEPRECATED_SERVICE_SELECT_SOURCE,
+    _DEPRECATED_SERVICE_UNJOIN as _DEPRECATED_SERVICE_UNJOIN,
     CONTENT_AUTH_EXPIRY_TIME,
     DATA_COMPONENT,
     DEVICE_CLASSES_SCHEMA,
@@ -91,14 +89,6 @@ from .const import (
     INTENT_MEDIA_SEARCH_AND_PLAY,
     MEDIA_PLAYER_PLAY_MEDIA_SCHEMA,
     REPEAT_MODES,
-    SERVICE_BROWSE_MEDIA,
-    SERVICE_CLEAR_PLAYLIST,
-    SERVICE_JOIN,
-    SERVICE_PLAY_MEDIA,
-    SERVICE_SEARCH_MEDIA,
-    SERVICE_SELECT_SOUND_MODE,
-    SERVICE_SELECT_SOURCE,
-    SERVICE_UNJOIN,
     MediaClass,
     MediaPlayerDeviceClass,
     MediaPlayerEnqueue,
@@ -114,6 +104,58 @@ from .const import (
 from .entity import MediaPlayerEntity, MediaPlayerEntityDescription, async_fetch_image
 from .errors import BrowseError, SearchError
 from .services import async_setup_services
+
+_DEPRECATED_ATTR_ENTITY_PICTURE = DeprecatedConstantEnum(
+    EntityStateAttribute.ENTITY_PICTURE, "2028.2.0"
+)
+_DEPRECATED_SERVICE_MEDIA_NEXT_TRACK = DeprecatedConstantEnum(
+    MediaPlayerService.MEDIA_NEXT_TRACK, "2028.2.0"
+)
+_DEPRECATED_SERVICE_MEDIA_PAUSE = DeprecatedConstantEnum(
+    MediaPlayerService.MEDIA_PAUSE, "2028.2.0"
+)
+_DEPRECATED_SERVICE_MEDIA_PLAY = DeprecatedConstantEnum(
+    MediaPlayerService.MEDIA_PLAY, "2028.2.0"
+)
+_DEPRECATED_SERVICE_MEDIA_PLAY_PAUSE = DeprecatedConstantEnum(
+    MediaPlayerService.MEDIA_PLAY_PAUSE, "2028.2.0"
+)
+_DEPRECATED_SERVICE_MEDIA_PREVIOUS_TRACK = DeprecatedConstantEnum(
+    MediaPlayerService.MEDIA_PREVIOUS_TRACK, "2028.2.0"
+)
+_DEPRECATED_SERVICE_MEDIA_SEEK = DeprecatedConstantEnum(
+    MediaPlayerService.MEDIA_SEEK, "2028.2.0"
+)
+_DEPRECATED_SERVICE_MEDIA_STOP = DeprecatedConstantEnum(
+    MediaPlayerService.MEDIA_STOP, "2028.2.0"
+)
+_DEPRECATED_SERVICE_REPEAT_SET = DeprecatedConstantEnum(
+    MediaPlayerService.REPEAT_SET, "2028.2.0"
+)
+_DEPRECATED_SERVICE_SHUFFLE_SET = DeprecatedConstantEnum(
+    MediaPlayerService.SHUFFLE_SET, "2028.2.0"
+)
+_DEPRECATED_SERVICE_TOGGLE = DeprecatedConstantEnum(
+    MediaPlayerService.TOGGLE, "2028.2.0"
+)
+_DEPRECATED_SERVICE_TURN_OFF = DeprecatedConstantEnum(
+    MediaPlayerService.TURN_OFF, "2028.2.0"
+)
+_DEPRECATED_SERVICE_TURN_ON = DeprecatedConstantEnum(
+    MediaPlayerService.TURN_ON, "2028.2.0"
+)
+_DEPRECATED_SERVICE_VOLUME_DOWN = DeprecatedConstantEnum(
+    MediaPlayerService.VOLUME_DOWN, "2028.2.0"
+)
+_DEPRECATED_SERVICE_VOLUME_MUTE = DeprecatedConstantEnum(
+    MediaPlayerService.VOLUME_MUTE, "2028.2.0"
+)
+_DEPRECATED_SERVICE_VOLUME_SET = DeprecatedConstantEnum(
+    MediaPlayerService.VOLUME_SET, "2028.2.0"
+)
+_DEPRECATED_SERVICE_VOLUME_UP = DeprecatedConstantEnum(
+    MediaPlayerService.VOLUME_UP, "2028.2.0"
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -341,12 +383,12 @@ class MediaPlayerImageView(HomeAssistantView):
         probatio.Required("type"): "media_player/browse_media",
         probatio.Required("entity_id"): cv.entity_id,
         probatio.Inclusive(
-            ATTR_MEDIA_CONTENT_TYPE,
+            "media_content_type",
             "media_ids",
             "media_content_type and media_content_id must be provided together",
         ): str,
         probatio.Inclusive(
-            ATTR_MEDIA_CONTENT_ID,
+            "media_content_id",
             "media_ids",
             "media_content_type and media_content_id must be provided together",
         ): str,
@@ -377,8 +419,8 @@ async def websocket_browse_media(
         )
         return
 
-    media_content_type = msg.get(ATTR_MEDIA_CONTENT_TYPE)
-    media_content_id = msg.get(ATTR_MEDIA_CONTENT_ID)
+    media_content_type = msg.get("media_content_type")
+    media_content_id = msg.get("media_content_id")
 
     player.async_set_context(connection.context(msg))
     try:
@@ -418,17 +460,17 @@ async def websocket_browse_media(
         probatio.Required("type"): "media_player/search_media",
         probatio.Required("entity_id"): cv.entity_id,
         probatio.Inclusive(
-            ATTR_MEDIA_CONTENT_TYPE,
+            "media_content_type",
             "media_ids",
             "media_content_type and media_content_id must be provided together",
         ): str,
         probatio.Inclusive(
-            ATTR_MEDIA_CONTENT_ID,
+            "media_content_id",
             "media_ids",
             "media_content_type and media_content_id must be provided together",
         ): str,
-        probatio.Required(ATTR_MEDIA_SEARCH_QUERY): str,
-        probatio.Optional(ATTR_MEDIA_FILTER_CLASSES): probatio.All(
+        probatio.Required("search_query"): str,
+        probatio.Optional("media_filter_classes"): probatio.All(
             probatio.EnsureList(),
             [probatio.In([m.value for m in MediaClass])],
             lambda x: {MediaClass(item) for item in x},
@@ -460,10 +502,10 @@ async def websocket_search_media(
         )
         return
 
-    media_content_type = msg.get(ATTR_MEDIA_CONTENT_TYPE)
-    media_content_id = msg.get(ATTR_MEDIA_CONTENT_ID)
-    query = str(msg.get(ATTR_MEDIA_SEARCH_QUERY))
-    media_filter_classes = msg.get(ATTR_MEDIA_FILTER_CLASSES, [])
+    media_content_type = msg.get("media_content_type")
+    media_content_id = msg.get("media_content_id")
+    query = str(msg.get("search_query"))
+    media_filter_classes = msg.get("media_filter_classes", [])
 
     player.async_set_context(connection.context(msg))
     try:
@@ -481,3 +523,9 @@ async def websocket_search_media(
 
     result = payload.as_dict()
     connection.send_result(msg["id"], result)
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

@@ -19,7 +19,7 @@
           "host": "[%key:common::config_flow::data::host%]"
         },
         "data_description": {
-          "host": "The hostname or IP address of your Google Wifi device."
+          "host": "[%key:component::google_wifi::config::step::user::data_description::host%]"
         }
       },
       "user": {

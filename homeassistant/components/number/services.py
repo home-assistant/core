@@ -28,15 +28,12 @@ async def _async_set_value(entity: NumberEntity, service_call: ServiceCall) -> N
             },
         )
 
-    try:
-        native_value = entity.convert_to_native_value(value)
-        # Clamp to the native range
-        native_value = min(
-            max(native_value, entity.native_min_value), entity.native_max_value
-        )
-        await entity.async_set_native_value(native_value)
-    except NotImplementedError:
-        await entity.async_set_value(value)
+    native_value = entity.convert_to_native_value(value)
+    # Clamp to the native range
+    native_value = min(
+        max(native_value, entity.native_min_value), entity.native_max_value
+    )
+    await entity.async_set_native_value(native_value)
 
 
 @callback

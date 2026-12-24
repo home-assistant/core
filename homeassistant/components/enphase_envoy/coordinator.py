@@ -412,7 +412,8 @@ class EnphaseUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch all device and sensor data from api."""
         envoy = self.envoy
-        for tries in range(2):
+        tries = 0
+        while True:
             try:
                 if not self._setup_complete:
                     _LOGGER.debug(
@@ -444,6 +445,7 @@ class EnphaseUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         self.config_entry.state,
                     )
                     self._setup_complete = False
+                    tries += 1
                     continue
                 raise ConfigEntryAuthFailed(
                     translation_domain=DOMAIN,
@@ -492,8 +494,6 @@ class EnphaseUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # break link between previous raw data and library raw data to prevent
             # library action functions modifying raw data and changes not being recognized
             return deepcopy(envoy_data.raw)
-
-        raise RuntimeError("Unreachable code in _async_update_data")  # pragma: no cover
 
     @callback
     def async_cancel_token_refresh(self) -> None:

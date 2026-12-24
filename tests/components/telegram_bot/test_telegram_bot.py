@@ -38,7 +38,7 @@ from telegram import (
     Message,
     Update,
 )
-from telegram.constants import ChatAction, ChatType, InputMediaType
+from telegram.constants import ChatAction, ChatType, InputMediaType, ParseMode
 from telegram.error import (
     InvalidToken,
     NetworkError,
@@ -1232,12 +1232,20 @@ async def test_send_message_no_chat_id_error(
     assert err.value.translation_placeholders == {"bot_name": "Mock Title"}
 
 
+@pytest.mark.parametrize(
+    "target",
+    [
+        pytest.param(CommonServiceArgument.CONFIG_ENTRY_ID, id="config_entry_id"),
+        pytest.param(CommonServiceArgument.ENTITY_ID, id="entity_id"),
+    ],
+)
 async def test_send_message_config_entry_error(
     hass: HomeAssistant,
     mock_broadcast_config_entry: MockConfigEntry,
     mock_external_calls: None,
+    target: str,
 ) -> None:
-    """Test send message config entry error."""
+    """Test send message to a bot that is not loaded, by entry or notify entity."""
     mock_broadcast_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_broadcast_config_entry.entry_id)
     await hass.async_block_till_done()
@@ -1245,12 +1253,16 @@ async def test_send_message_config_entry_error(
     await hass.config_entries.async_unload(mock_broadcast_config_entry.entry_id)
     await hass.async_block_till_done()
 
+    target_values = {
+        CommonServiceArgument.CONFIG_ENTRY_ID: mock_broadcast_config_entry.entry_id,
+        CommonServiceArgument.ENTITY_ID: "notify.mock_chat_2",
+    }
     with pytest.raises(ServiceValidationError) as err:
         await hass.services.async_call(
             DOMAIN,
             TelegramBotService.SEND_MESSAGE,
             {
-                CommonServiceArgument.CONFIG_ENTRY_ID: mock_broadcast_config_entry.entry_id,
+                target: target_values[target],
                 TelegramBotServiceArgument.MESSAGE: "mock message",
             },
             blocking=True,
@@ -2816,6 +2828,162 @@ async def test_notify_entity_send_message(
                 TelegramBotServiceResponse.CHAT_ID: 654321,
                 TelegramBotServiceResponse.MESSAGE_ID: 12345,
                 TelegramBotServiceResponse.ENTITY_ID: "notify.mock_chat_2",
+            }
+        ]
+    }
+
+
+@pytest.mark.parametrize(
+    ("service_input", "expected_thread_id"),
+    [
+        pytest.param({}, 987, id="thread from notify entity subentry"),
+        pytest.param(
+            {TelegramBotServiceArgument.MESSAGE_THREAD_ID: 555},
+            555,
+            id="explicit thread id wins",
+        ),
+    ],
+)
+async def test_send_message_to_notify_entity_with_message_thread(
+    hass: HomeAssistant,
+    webhook_bot_with_message_thread: None,
+    service_input: dict[str, Any],
+    expected_thread_id: int,
+) -> None:
+    """Test send message to a thread notify entity applies its thread id."""
+    with patch(
+        "homeassistant.components.telegram_bot.bot.Bot.send_message",
+        AsyncMock(
+            return_value=Message(
+                message_id=12345,
+                date=dt_util.utcnow(),
+                chat=Chat(id=12345678, type=ChatType.SUPERGROUP),
+            )
+        ),
+    ) as mock_send_message:
+        await hass.services.async_call(
+            DOMAIN,
+            TelegramBotService.SEND_MESSAGE,
+            {
+                CommonServiceArgument.ENTITY_ID: "notify.mock_chat_987",
+                TelegramBotServiceArgument.MESSAGE: "test_message",
+                **service_input,
+            },
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+
+        mock_send_message.assert_called_once_with(
+            12345678,
+            "test_message",
+            parse_mode=ParseMode.MARKDOWN,
+            disable_web_page_preview=None,
+            disable_notification=False,
+            reply_to_message_id=None,
+            reply_markup=None,
+            message_thread_id=expected_thread_id,
+        )
+
+
+@pytest.mark.parametrize(
+    (
+        "broadcast_bot_with_message_threads",
+        "service_input",
+        "expected_entity_id",
+        "expected_thread_id",
+    ),
+    [
+        pytest.param(
+            (987, None, 555),
+            {},
+            "notify.mock_chat",
+            None,
+            id="no thread requested takes the chat subentry",
+        ),
+        pytest.param(
+            (987, None, 555),
+            {TelegramBotServiceArgument.MESSAGE_THREAD_ID: 555},
+            "notify.mock_chat_555",
+            555,
+            id="thread takes the matching thread subentry",
+        ),
+        pytest.param(
+            (987, None, 555),
+            {TelegramBotServiceArgument.MESSAGE_THREAD_ID: 42},
+            "notify.mock_chat",
+            42,
+            id="unknown thread takes the chat subentry",
+        ),
+        pytest.param(
+            (987, 555),
+            {},
+            "notify.mock_chat_987",
+            None,
+            id="no thread requested sends to the General topic",
+        ),
+        pytest.param(
+            (987, 555),
+            {TelegramBotServiceArgument.MESSAGE_THREAD_ID: 555},
+            "notify.mock_chat_555",
+            555,
+            id="thread takes the matching thread-only subentry",
+        ),
+        pytest.param(
+            (987, 555),
+            {TelegramBotServiceArgument.MESSAGE_THREAD_ID: 42},
+            "notify.mock_chat_987",
+            42,
+            id="unknown thread takes the first thread subentry",
+        ),
+    ],
+    indirect=["broadcast_bot_with_message_threads"],
+)
+async def test_send_message_to_chat_with_message_threads(
+    hass: HomeAssistant,
+    broadcast_bot_with_message_threads: None,
+    service_input: dict[str, Any],
+    expected_entity_id: str,
+    expected_thread_id: int | None,
+) -> None:
+    """Test send message to a chat with message thread subentries."""
+    with patch(
+        "homeassistant.components.telegram_bot.bot.Bot.send_message",
+        AsyncMock(
+            return_value=Message(
+                message_id=12345,
+                date=dt_util.utcnow(),
+                chat=Chat(id=12345678, type=ChatType.SUPERGROUP),
+            )
+        ),
+    ) as mock_send_message:
+        response = await hass.services.async_call(
+            DOMAIN,
+            TelegramBotService.SEND_MESSAGE,
+            {
+                TelegramBotServiceArgument.CHAT_ID: 12345678,
+                TelegramBotServiceArgument.MESSAGE: "test_message",
+                **service_input,
+            },
+            blocking=True,
+            return_response=True,
+        )
+
+    mock_send_message.assert_called_once_with(
+        12345678,
+        "test_message",
+        parse_mode=ParseMode.MARKDOWN,
+        disable_web_page_preview=None,
+        disable_notification=False,
+        reply_to_message_id=None,
+        reply_markup=None,
+        message_thread_id=expected_thread_id,
+    )
+    assert response == {
+        TelegramBotServiceResponse.CHATS: [
+            {
+                TelegramBotServiceResponse.CHAT_ID: 12345678,
+                TelegramBotServiceResponse.MESSAGE_ID: 12345,
+                TelegramBotServiceResponse.ENTITY_ID: expected_entity_id,
             }
         ]
     }

@@ -1,6 +1,7 @@
 """Provides functionality to notify people."""
 
 from datetime import timedelta
+from functools import partial
 import logging
 
 import probatio
@@ -10,21 +11,25 @@ from homeassistant.const import CONF_NAME, CONF_PLATFORM
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.deprecation import (
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
-    ATTR_DATA,
-    ATTR_MESSAGE,
+    _DEPRECATED_ATTR_DATA as _DEPRECATED_ATTR_DATA,
+    _DEPRECATED_ATTR_MESSAGE as _DEPRECATED_ATTR_MESSAGE,
+    _DEPRECATED_ATTR_TARGET as _DEPRECATED_ATTR_TARGET,
+    _DEPRECATED_ATTR_TITLE as _DEPRECATED_ATTR_TITLE,
+    _DEPRECATED_SERVICE_NOTIFY as _DEPRECATED_SERVICE_NOTIFY,
+    _DEPRECATED_SERVICE_PERSISTENT_NOTIFICATION as _DEPRECATED_SERVICE_PERSISTENT_NOTIFICATION,
+    _DEPRECATED_SERVICE_SEND_MESSAGE as _DEPRECATED_SERVICE_SEND_MESSAGE,
     ATTR_RECIPIENTS,
-    ATTR_TARGET,
-    ATTR_TITLE,
     DATA_COMPONENT,
     DOMAIN,
     NOTIFY_SERVICE_SCHEMA,
-    SERVICE_NOTIFY,
-    SERVICE_PERSISTENT_NOTIFICATION,
-    SERVICE_SEND_MESSAGE,
     NotifyEntityFeature,
     NotifyService,
     NotifyServiceArgument,
@@ -120,3 +125,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Unload a config entry."""
     await hass.data[DATA_COMPONENT].async_unload_entry(entry)
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

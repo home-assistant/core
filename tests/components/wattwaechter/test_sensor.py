@@ -1,7 +1,5 @@
 """Tests for the WattWächter sensor platform."""
 
-from __future__ import annotations
-
 from dataclasses import replace
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch

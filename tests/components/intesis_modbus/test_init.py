@@ -8,11 +8,12 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.intesis_modbus.const import DOMAIN
+from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_TYPE, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
 
 from . import (
     INITIALISING_REGISTERS,
@@ -118,7 +119,7 @@ async def test_connection_in_use_with_other_settings_is_setup_error(
         "existing_params": "19200 8E1",
         "params": "9600 8N2",
     }
-    mock_get_unit.side_effect = HomeAssistantError(
+    mock_get_unit.side_effect = ModbusDeviceInUseError(
         translation_domain="modbus",
         translation_key="device_in_use",
         translation_placeholders=placeholders,
@@ -130,6 +131,23 @@ async def test_connection_in_use_with_other_settings_is_setup_error(
     assert mock_config_entry.error_reason_translation_placeholders == placeholders
     assert mock_config_entry.reason is not None
     assert "/dev/ttyUSB0" in mock_config_entry.reason
+
+
+async def test_unrelated_error_is_not_reported_as_connection_in_use(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_get_unit: MagicMock,
+) -> None:
+    """Only the dedicated error is reported as a connection in use."""
+    mock_get_unit.side_effect = HomeAssistantError("other")
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert mock_config_entry.error_reason_translation_key is None
+    assert not issue_registry.async_get_issue(
+        DOMAIN, f"device_in_use_{mock_config_entry.entry_id}"
+    )
 
 
 async def test_entry_from_before_the_connection_type_is_migrated(
