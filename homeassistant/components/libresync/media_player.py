@@ -319,13 +319,17 @@ class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity, RestoreEntity):
     async def async_mute_volume(self, mute: bool) -> None:
         """Mute by setting the volume to zero, or restore the saved volume."""
         if mute:
+            if self.is_volume_muted:
+                # Zeroing a hub muted by its remote would leave it silent after
+                # the remote unmutes it.
+                return
             if (volume := self.snapshot.volume) is None:
                 raise ServiceValidationError(
                     translation_domain=DOMAIN, translation_key="volume_unknown"
                 )
             await self._client.async_set_volume(0)
             # Not recorded if the volume changed again in the meantime.
-            if self._muted_volume is None and self.snapshot.volume == 0:
+            if self.snapshot.volume == 0:
                 self._muted_volume = volume
             # Written here: a hub already at zero pushes nothing.
             self.async_write_ha_state()

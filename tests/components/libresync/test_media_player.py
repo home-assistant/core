@@ -402,8 +402,9 @@ async def test_mute_simulated(hass: HomeAssistant, mock_client: MagicMock) -> No
     mock_client.async_set_volume.assert_awaited_once_with(0)
     assert muted_shown(hass) is True
 
-    # Muting again keeps the volume saved the first time.
+    # Muting again sends nothing, and keeps the volume saved the first time.
     await mute(hass, True)
+    mock_client.async_set_volume.assert_awaited_once_with(0)
     mock_client.async_set_volume.reset_mock()
     await mute(hass, False)
     mock_client.async_set_volume.assert_awaited_once_with(STATE.volume)
@@ -488,6 +489,20 @@ async def test_unmute_when_muted_by_device(
         await mute(hass, False)
     assert err.value.translation_key == "muted_by_device"
     mock_client.async_set_volume.assert_not_awaited()
+
+
+async def test_mute_when_muted_by_device(
+    hass: HomeAssistant, mock_client: MagicMock
+) -> None:
+    """Test muting a hub muted by its remote leaves its volume alone."""
+    push(mock_client, STATE.evolve(muted=True))
+    await hass.async_block_till_done()
+    await mute(hass, True)
+    mock_client.async_set_volume.assert_not_awaited()
+
+    push(mock_client, STATE)
+    await hass.async_block_till_done()
+    assert muted_shown(hass) is False
 
 
 async def test_mute_refused_while_volume_unknown(
@@ -595,6 +610,26 @@ async def test_mute_decided_on_first_volume_report_after_reload(
     push(mock_client, STATE.evolve(volume=reported))
     await hass.async_block_till_done()
     assert muted_shown(hass) is muted
+
+
+@pytest.mark.usefixtures("hub_volume")
+async def test_mute_kept_across_reload_before_volume_report(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_client: MagicMock
+) -> None:
+    """Test a saved volume survives a second reload before the hub reports one."""
+    await mute(hass, True)
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    mock_client.state = STATE.evolve(volume=None)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    push(mock_client, STATE.evolve(volume=0))
+    await hass.async_block_till_done()
+    mock_client.async_set_volume.reset_mock()
+    await mute(hass, False)
+    mock_client.async_set_volume.assert_awaited_once_with(STATE.volume)
 
 
 @pytest.mark.usefixtures("hub_volume")
