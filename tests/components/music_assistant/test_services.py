@@ -3,6 +3,7 @@
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call
 
+from music_assistant_client.exceptions import InvalidServerVersion
 from music_assistant_client.helpers import LinkedUser
 from music_assistant_models.auth import AuthProviderType
 from music_assistant_models.enums import MediaType
@@ -424,3 +425,46 @@ async def test_add_to_playlist_action_provider_playlist(
         )
     assert err.value.translation_key == "playlist_not_in_library"
     music_assistant_client.send_command.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("error", "translation_key", "translation_placeholders"),
+    [
+        pytest.param(
+            InvalidServerVersion("Command requires schema 101"),
+            "server_too_old",
+            None,
+            id="older_server",
+        ),
+        pytest.param(
+            UserNotFoundError("A user with user id or name john is not available."),
+            "invalid_username",
+            {"username": "john"},
+            id="unknown_username",
+        ),
+    ],
+)
+async def test_add_to_playlist_action_errors(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    error: Exception,
+    translation_key: str,
+    translation_placeholders: dict[str, str] | None,
+) -> None:
+    """Test add_to_playlist raises translated errors for a given username."""
+    entry = await setup_integration_from_fixtures(hass, music_assistant_client)
+    music_assistant_client.send_command.side_effect = error
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            MusicAssistantService.ADD_TO_PLAYLIST,
+            {
+                CommonServiceArgument.CONFIG_ENTRY_ID: entry.entry_id,
+                MusicAssistantServiceArgument.PLAYLIST: "library://playlist/12",
+                MusicAssistantServiceArgument.MEDIA_ID: ["spotify://track/1234"],
+                MusicAssistantServiceArgument.USERNAME: "john",
+            },
+            blocking=True,
+        )
+    assert err.value.translation_key == translation_key
+    assert err.value.translation_placeholders == translation_placeholders
