@@ -326,19 +326,10 @@ class EvoLocationCoordinator(DataUpdateCoordinator[EvoLocStatusT]):
 
     @override
     async def _async_setup(self) -> None:
-        """Set up the coordinator (register the controller's device, log the config).
+        """Set up the coordinator (log the config, register the controller's device).
 
         The device must exist before any entity, so its children can be linked to it.
         """
-
-        device = dr.async_get(self.hass).async_get_or_create(
-            config_entry_id=self.config_entry.entry_id,
-            identifiers={(DOMAIN, self.tcs.id)},
-            manufacturer=MANUFACTURER,
-            model=as_camel_case(self.tcs.model),
-            name=self.loc.name,
-        )
-        self.device_id = device.id
 
         if self.logger.isEnabledFor(logging.DEBUG):
             loc_info = {
@@ -363,6 +354,15 @@ class EvoLocationCoordinator(DataUpdateCoordinator[EvoLocStatusT]):
                 SZ_GATEWAYS: [{SZ_GATEWAY_INFO: gwy_info}],
             }
             self.logger.debug("Config = %s", [config])
+
+        device = dr.async_get(self.hass).async_get_or_create(
+            config_entry_id=self.config_entry.entry_id,
+            identifiers={(DOMAIN, self.tcs.id)},
+            manufacturer=MANUFACTURER,
+            model=as_camel_case(self.tcs.model),
+            name=self.loc.name,
+        )
+        self.device_id = device.id
 
     async def call_client_api[_T](
         self,
