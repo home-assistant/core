@@ -79,18 +79,16 @@ def evo_device_info(
     )
 
     if isinstance(evo_device, evo.Zone):
-        return DeviceInfo(
-            identifiers={(DOMAIN, unique_zone_id(evo_device))},
-            manufacturer=MANUFACTURER,
-            model=as_camel_case(evo_device.model),
-            name=evo_device.name,
-            via_device_id=via_device_id,
-        )
+        identifier = unique_zone_id(evo_device)
+        model = as_camel_case(evo_device.model)
+    else:
+        identifier = evo_device.id
+        model = evo_device.type
 
     return DeviceInfo(
-        identifiers={(DOMAIN, evo_device.id)},
+        identifiers={(DOMAIN, identifier)},
         manufacturer=MANUFACTURER,
-        model=evo_device.type,
+        model=model,
         name=evo_device.name,
         via_device_id=via_device_id,
     )
