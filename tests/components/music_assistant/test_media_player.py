@@ -2660,3 +2660,182 @@ async def test_media_player_clear_sleep_timer_action(
     assert music_assistant_client.send_command.call_args == call(
         "players/sleep_timer/clear", player_id="00:00:00:00:00:01", **expected_kwargs
     )
+
+
+@pytest.mark.parametrize(
+    ("schema_version", "extra_data", "expected_user", "expected_schema"),
+    [
+        pytest.param(
+            101,
+            {MusicAssistantServiceArgument.USERNAME: "john"},
+            "john",
+            101,
+            id="given_user",
+        ),
+        pytest.param(
+            101,
+            {},
+            {"provider": "homeassistant", "user_id": "ha_user_1", "required": False},
+            101,
+            id="calling_user",
+        ),
+        pytest.param(
+            100,
+            {MusicAssistantServiceArgument.USERNAME: "john"},
+            "john",
+            101,
+            id="given_user_older_server",
+        ),
+        pytest.param(100, {}, None, None, id="older_server"),
+    ],
+)
+async def test_media_player_move_queue_item_action(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    schema_version: int,
+    extra_data: dict[str, Any],
+    expected_user: str | dict[str, Any] | None,
+    expected_schema: int | None,
+) -> None:
+    """Test move_queue_item runs on the active queue as a user where the server supports it."""
+    music_assistant_client.server_info.schema_version = schema_version
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    MockUser(id="ha_user_1", is_owner=True).add_to_hass(hass)
+    await hass.services.async_call(
+        DOMAIN,
+        MusicAssistantService.MOVE_QUEUE_ITEM,
+        {
+            TargetKey.ENTITY_ID: "media_player.test_group_player_1",
+            MusicAssistantServiceArgument.QUEUE_ITEM_ID: "queue_item_1",
+            MusicAssistantServiceArgument.SHIFT: -1,
+        }
+        | extra_data,
+        blocking=True,
+        context=Context(user_id="ha_user_1"),
+    )
+    sent = music_assistant_client.send_command.call_args
+    assert sent.args == ("player_queues/move_item",)
+    assert sent.kwargs["queue_id"] == "test_group_player_1"
+    assert sent.kwargs["queue_item_id"] == "queue_item_1"
+    assert sent.kwargs["pos_shift"] == -1
+    assert sent.kwargs.get("user") == expected_user
+    assert sent.kwargs["require_schema"] == expected_schema
+
+
+@pytest.mark.parametrize(
+    ("position_data", "expected_pos_shifts"),
+    [
+        pytest.param({MusicAssistantServiceArgument.SHIFT: 2}, [2], id="shift"),
+        pytest.param(
+            {MusicAssistantServiceArgument.PLAY_NEXT: True}, [0], id="play_next"
+        ),
+        pytest.param({MusicAssistantServiceArgument.SHIFT: 0}, [], id="zero_shift"),
+        pytest.param(
+            {MusicAssistantServiceArgument.PLAY_NEXT: False}, [], id="no_play_next"
+        ),
+    ],
+)
+async def test_media_player_move_queue_item_action_position(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    position_data: dict[str, Any],
+    expected_pos_shifts: list[int],
+) -> None:
+    """Test move_queue_item moves by the shift, to play next, or leaves the item."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    music_assistant_client.send_command.reset_mock()
+    await hass.services.async_call(
+        DOMAIN,
+        MusicAssistantService.MOVE_QUEUE_ITEM,
+        {
+            TargetKey.ENTITY_ID: "media_player.test_group_player_1",
+            MusicAssistantServiceArgument.QUEUE_ITEM_ID: "queue_item_1",
+        }
+        | position_data,
+        blocking=True,
+    )
+    sent_pos_shifts = [
+        sent.kwargs["pos_shift"]
+        for sent in music_assistant_client.send_command.call_args_list
+        if sent.args == ("player_queues/move_item",)
+    ]
+    assert sent_pos_shifts == expected_pos_shifts
+
+
+@pytest.mark.parametrize(
+    "position_data",
+    [
+        pytest.param({}, id="neither"),
+        pytest.param(
+            {
+                MusicAssistantServiceArgument.SHIFT: 1,
+                MusicAssistantServiceArgument.PLAY_NEXT: True,
+            },
+            id="both",
+        ),
+    ],
+)
+async def test_media_player_move_queue_item_action_invalid_position(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    position_data: dict[str, Any],
+) -> None:
+    """Test move_queue_item needs exactly one of shift and play next."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    with pytest.raises(probatio.Invalid):
+        await hass.services.async_call(
+            DOMAIN,
+            MusicAssistantService.MOVE_QUEUE_ITEM,
+            {
+                TargetKey.ENTITY_ID: "media_player.test_group_player_1",
+                MusicAssistantServiceArgument.QUEUE_ITEM_ID: "queue_item_1",
+            }
+            | position_data,
+            blocking=True,
+        )
+
+
+async def test_media_player_move_queue_item_action_older_server(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+) -> None:
+    """Test move_queue_item as a given user on a server that can't act as a user."""
+    music_assistant_client.server_info.schema_version = 100
+    music_assistant_client.send_command.side_effect = InvalidServerVersion(
+        "Command requires schema 101"
+    )
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            MusicAssistantService.MOVE_QUEUE_ITEM,
+            {
+                TargetKey.ENTITY_ID: "media_player.test_group_player_1",
+                MusicAssistantServiceArgument.QUEUE_ITEM_ID: "queue_item_1",
+                MusicAssistantServiceArgument.SHIFT: -1,
+                MusicAssistantServiceArgument.USERNAME: "john",
+            },
+            blocking=True,
+        )
+    assert err.value.translation_key == "server_too_old"
+
+
+async def test_media_player_move_queue_item_action_no_active_queue(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+) -> None:
+    """Test move_queue_item raises a translated error when the player has no active queue."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    music_assistant_client.player_queues._queues.pop("test_group_player_1")
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            MusicAssistantService.MOVE_QUEUE_ITEM,
+            {
+                TargetKey.ENTITY_ID: "media_player.test_group_player_1",
+                MusicAssistantServiceArgument.QUEUE_ITEM_ID: "queue_item_1",
+                MusicAssistantServiceArgument.SHIFT: -1,
+            },
+            blocking=True,
+        )
+    assert err.value.translation_key == "no_active_queue"
