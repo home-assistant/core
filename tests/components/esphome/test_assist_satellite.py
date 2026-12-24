@@ -1064,9 +1064,10 @@ async def test_tts_format_from_media_player(
         mock_pipeline_from_audio_stream.assert_called_once()
         kwargs = mock_pipeline_from_audio_stream.call_args_list[0].kwargs
 
-        # Should be ANNOUNCEMENT format from media player
+        # Should be ANNOUNCEMENT format from media player, with the gain for speech
         assert kwargs.get("tts_audio_output") == {
             TextToSpeechCommonOption.PREFERRED_FORMAT: "mp3",
+            TextToSpeechCommonOption.PREFERRED_GAIN: 6,
             TextToSpeechCommonOption.PREFERRED_SAMPLE_RATE: 22050,
             TextToSpeechCommonOption.PREFERRED_SAMPLE_CHANNELS: 1,
             TextToSpeechCommonOption.PREFERRED_SAMPLE_BYTES: 2,
@@ -1077,7 +1078,14 @@ async def test_tts_format_from_media_player(
     ("sample_rate", "num_channels", "sample_bytes", "tts_audio_output"),
     [
         pytest.param(
-            0, 0, 0, {TextToSpeechCommonOption.PREFERRED_FORMAT: "mp3"}, id="codec_only"
+            0,
+            0,
+            0,
+            {
+                TextToSpeechCommonOption.PREFERRED_FORMAT: "mp3",
+                TextToSpeechCommonOption.PREFERRED_GAIN: 6,
+            },
+            id="codec_only",
         ),
         pytest.param(
             48000,
@@ -1085,6 +1093,7 @@ async def test_tts_format_from_media_player(
             0,
             {
                 TextToSpeechCommonOption.PREFERRED_FORMAT: "mp3",
+                TextToSpeechCommonOption.PREFERRED_GAIN: 6,
                 TextToSpeechCommonOption.PREFERRED_SAMPLE_RATE: 48000,
             },
             id="rate_only",
@@ -1095,6 +1104,7 @@ async def test_tts_format_from_media_player(
             2,
             {
                 TextToSpeechCommonOption.PREFERRED_FORMAT: "mp3",
+                TextToSpeechCommonOption.PREFERRED_GAIN: 6,
                 TextToSpeechCommonOption.PREFERRED_SAMPLE_CHANNELS: 1,
                 TextToSpeechCommonOption.PREFERRED_SAMPLE_BYTES: 2,
             },

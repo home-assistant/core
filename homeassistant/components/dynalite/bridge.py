@@ -31,7 +31,7 @@ class DynaliteBridge:
         """Initialize the system based on host parameter."""
         self.hass = hass
         self.async_add_devices: dict[str, Callable] = {}
-        self.waiting_devices: dict[str, list[str]] = {}
+        self.waiting_devices: dict[str, list[DynaliteBaseDevice]] = {}
         self.host = config[CONF_HOST]
         # Config saved when a device was removed; the next change to it reloads
         self.config_at_device_removal: Mapping[str, Any] | None = None

@@ -256,6 +256,7 @@ async def test_pipeline(
         # voip can only stream WAV
         assert tts_audio_output == {
             TextToSpeechCommonOption.PREFERRED_FORMAT: "wav",
+            TextToSpeechCommonOption.PREFERRED_GAIN: 6,
             TextToSpeechCommonOption.PREFERRED_SAMPLE_RATE: 16000,
             TextToSpeechCommonOption.PREFERRED_SAMPLE_CHANNELS: 1,
             TextToSpeechCommonOption.PREFERRED_SAMPLE_BYTES: 2,

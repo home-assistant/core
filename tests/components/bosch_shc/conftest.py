@@ -50,6 +50,7 @@ from boschshcpy import (
     SHCThermostatGen2,
     SHCTwinguard,
     SHCUniversalSwitch,
+    SHCWaterAlarmSystem,
     ShutterContactService,
     ShutterControlService,
     SilentModeService,
@@ -170,6 +171,7 @@ def mock_session(device_buckets: dict[str, Any]) -> Generator[MagicMock]:
     session.information.version = "2.0"
     session.device_helper = SimpleNamespace(**device_buckets)
     session.intrusion_system = intrusion_system_device()
+    session.water_alarm_system = None
     with patch("homeassistant.components.bosch_shc.SHCSession", return_value=session):
         yield session
 
@@ -505,6 +507,9 @@ def climate_control_device(
     has_demand: bool = False,
     ventilation_mode: bool = False,
     setpoint_temperature_offset_active: bool = False,
+    next_setpoint_temperature: float | None = None,
+    next_setpoint_temperature_change: str | None = None,
+    next_operation_mode: RoomClimateControlService.OperationMode | None = None,
 ) -> SHCClimateControl:
     """Build a minimal device double for the climate_controls bucket."""
     device = create_autospec(SHCClimateControl, instance=True, spec_set=True)
@@ -531,6 +536,9 @@ def climate_control_device(
     device.has_demand = has_demand
     device.ventilation_mode = ventilation_mode
     device.setpoint_temperature_offset_active = setpoint_temperature_offset_active
+    device.next_setpoint_temperature = next_setpoint_temperature
+    device.next_setpoint_temperature_change = next_setpoint_temperature_change
+    device.next_operation_mode = next_operation_mode
     return device
 
 
@@ -691,6 +699,15 @@ def intrusion_system_device(
     device.alarm_state = alarm_state
     device.active_configuration_profile = profile
     return device
+
+
+def water_alarm_system_device(api: MagicMock | None = None) -> SHCWaterAlarmSystem:
+    """Build session.water_alarm_system on a mocked API, without a MAC."""
+    return SHCWaterAlarmSystem(
+        api=api or MagicMock(),
+        raw_domain_state={"available": True, "state": "ALARM_OFF"},
+        root_device_id=None,
+    )
 
 
 def micromodule_dimmer_device(
