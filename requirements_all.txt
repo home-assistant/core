@@ -552,7 +552,7 @@ airgradient==0.11.0
 airly==1.1.0
 
 # homeassistant.components.airos
-airos==0.8.2
+airos==0.8.3
 
 # homeassistant.components.airpatrol
 airpatrol==0.1.0
@@ -946,10 +946,10 @@ dwdwfsapi==1.2.1
 dynalite-devices==0.1.49
 
 # homeassistant.components.dynalite
-dynalite-panel==0.0.4
+dynalite-panel==0.0.6
 
 # homeassistant.components.e3dc
-e3dc-ess-modbus==0.3.0
+e3dc-ess-modbus==0.4.0
 
 # homeassistant.components.rainforest_eagle
 eagle100==0.1.1
@@ -1063,7 +1063,7 @@ eurotronic-cometblue-ha==2.0.0
 # evdev==2.0.0
 
 # homeassistant.components.evohome
-evohome-async==3.4.0
+evohome-async==3.5.2
 
 # homeassistant.components.bryant_evolution
 evolutionhttp==0.0.19
@@ -1072,7 +1072,7 @@ evolutionhttp==0.0.19
 faadelays==2023.9.1
 
 # homeassistant.components.fastdotcom
-fastdotcom==0.0.7
+fastdotcom==0.1.2
 
 # homeassistant.components.feedreader
 feedparser==6.0.12
@@ -1226,7 +1226,7 @@ google-cloud-speech==2.40.0
 google-cloud-texttospeech==2.37.0
 
 # homeassistant.components.google_generative_ai_conversation
-google-genai==2.25.0
+google-genai==3.12.0
 
 # homeassistant.components.google_health
 google-health-api==1.1.0
@@ -1575,7 +1575,7 @@ led-ble==1.1.13
 lektricowifi==0.2
 
 # homeassistant.components.letpot
-letpot==0.7.0
+letpot==0.7.2
 
 # homeassistant.components.lg_tv_rs232
 lg-rs232-tv==1.3.2
@@ -2152,7 +2152,7 @@ pyaehw4a1==0.3.9
 pyaftership==21.11.0
 
 # homeassistant.components.airnow
-pyairnow==1.4.1
+pyairnow==1.4.2
 
 # homeassistant.components.airobot
 pyairobotrest==0.4.0
@@ -2922,7 +2922,7 @@ python-swisscom-internet-box==0.2.0
 python-tado==0.18.17
 
 # homeassistant.components.technove
-python-technove==2.1.3
+python-technove==2.1.4
 
 # homeassistant.components.telegram_bot
 python-telegram-bot[socks]==22.7
@@ -3133,7 +3133,7 @@ satel-integra==1.8.0
 screenlogicpy==0.10.2
 
 # homeassistant.components.backup
-securetar==2026.10.0
+securetar==2026.12.1
 
 # homeassistant.components.sendgrid
 sendgrid==6.8.2

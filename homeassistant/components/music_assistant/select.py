@@ -4,9 +4,7 @@ from collections import Counter
 from typing import TYPE_CHECKING, Final, override
 
 from music_assistant_client.client import MusicAssistantClient
-from music_assistant_models.dsp import DSPConfig, DSPConfigPreset
 from music_assistant_models.enums import EventType, PlayerType
-from music_assistant_models.errors import MusicAssistantError
 from music_assistant_models.event import MassEvent
 from music_assistant_models.player import PlayerOption, PlayerOptionType
 
@@ -16,7 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import MusicAssistantConfigEntry, PlatformHandlers
-from .const import LOGGER, PLAYER_SETTINGS_SCHEMA_VERSION
+from .const import PLAYER_SETTINGS_SCHEMA_VERSION
 from .entity import MusicAssistantEntity, MusicAssistantPlayerOptionEntity
 from .helpers import catch_musicassistant_error
 
@@ -175,46 +173,20 @@ class MusicAssistantDspPresetSelect(MusicAssistantEntity, SelectEntity):
         entity_registry_enabled_default=False,
     )
 
-    def __init__(self, mass: MusicAssistantClient, player_id: str) -> None:
-        """Initialize MusicAssistantDspPresetSelect."""
-        super().__init__(mass, player_id)
-        self._dsp_presets: list[DSPConfigPreset] = []
-        self._dsp_config: DSPConfig | None = None
-
     @override
     async def async_added_to_hass(self) -> None:
-        """Follow the presets and the player's DSP config, then load them."""
-        # subscribe first, so a change while loading is not missed
+        """Register callbacks, also for the presets and the player's DSP config."""
+        await super().async_added_to_hass()
         self.async_on_remove(
             self.mass.subscribe(
-                self._on_dsp_config_updated,
+                self._on_dsp_updated,
                 EventType.PLAYER_DSP_CONFIG_UPDATED,
                 self.player_id,
             )
         )
         self.async_on_remove(
-            self.mass.subscribe(
-                self._on_dsp_presets_updated, EventType.DSP_PRESETS_UPDATED
-            )
+            self.mass.subscribe(self._on_dsp_updated, EventType.DSP_PRESETS_UPDATED)
         )
-        # an update that arrived while loading is newer than the response,
-        # and a failed request leaves the entity unavailable until the next one
-        presets_before = self._dsp_presets
-        try:
-            presets = await self.mass.config.get_dsp_preset()
-        except MusicAssistantError as err:
-            LOGGER.debug("Loading the DSP presets failed: %s", err)
-        else:
-            if self._dsp_presets is presets_before:
-                self._dsp_presets = presets
-        try:
-            config = await self.mass.config.get_player_dsp_config(self.player_id)
-        except MusicAssistantError as err:
-            LOGGER.debug("Loading the DSP config of %s failed: %s", self.player_id, err)
-        else:
-            if self._dsp_config is None:
-                self._dsp_config = config
-        await super().async_added_to_hass()
 
     @property
     @override
@@ -222,16 +194,17 @@ class MusicAssistantDspPresetSelect(MusicAssistantEntity, SelectEntity):
         """Return if the player's DSP config is known and there are presets."""
         return (
             super().available
-            and bool(self._dsp_presets)
-            and self._dsp_config is not None
+            and bool(self.mass.config.dsp_presets)
+            and self.mass.config.player_dsp_config(self.player_id) is not None
         )
 
     @property
     def _preset_ids_by_label(self) -> dict[str, str | None]:
+        presets = self.mass.config.dsp_presets or []
         # preset names are not unique, the id tells presets with the same name apart
-        name_counts = Counter(preset.name for preset in self._dsp_presets)
+        name_counts = Counter(preset.name for preset in presets)
         preset_ids_by_label: dict[str, str | None] = {}
-        for preset in self._dsp_presets:
+        for preset in presets:
             label = (
                 preset.name
                 if name_counts[preset.name] == 1
@@ -253,13 +226,13 @@ class MusicAssistantDspPresetSelect(MusicAssistantEntity, SelectEntity):
     @override
     def current_option(self) -> str | None:
         """Return the preset of the player's DSP settings, also while DSP is off."""
-        if self._dsp_config is None:
+        if (config := self.mass.config.player_dsp_config(self.player_id)) is None:
             return None
         return next(
             (
                 label
                 for label, preset_id in self._preset_ids_by_label.items()
-                if preset_id == self._dsp_config.preset_id
+                if preset_id == config.preset_id
             ),
             None,
         )
@@ -274,10 +247,5 @@ class MusicAssistantDspPresetSelect(MusicAssistantEntity, SelectEntity):
             assert preset_id is not None
         await self.mass.config.apply_dsp_preset(self.player_id, preset_id)
 
-    def _on_dsp_config_updated(self, event: MassEvent) -> None:
-        self._dsp_config = DSPConfig.from_dict(event.data)
-        self.async_write_ha_state()
-
-    def _on_dsp_presets_updated(self, event: MassEvent) -> None:
-        self._dsp_presets = [DSPConfigPreset.from_dict(preset) for preset in event.data]
+    def _on_dsp_updated(self, event: MassEvent) -> None:
         self.async_write_ha_state()

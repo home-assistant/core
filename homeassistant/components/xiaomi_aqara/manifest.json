@@ -2,7 +2,7 @@
   "domain": "xiaomi_aqara",
   "name": "Xiaomi Gateway (Aqara)",
   "categories": ["hubs_protocols.smart_home_hubs"],
-  "codeowners": ["@danielhiversen", "@syssi"],
+  "codeowners": ["@Danielhiversen", "@syssi"],
   "config_flow": true,
   "connectivity": ["zigbee"],
   "documentation": "https://www.home-assistant.io/integrations/xiaomi_aqara",
