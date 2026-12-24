@@ -1,8 +1,6 @@
 """Config flow for Bluetooth LE Tracker."""
 
-import re
 from typing import Any, override
-from uuid import UUID
 
 from bleak.uuids import normalize_uuid_str
 import probatio
@@ -19,7 +17,6 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import callback
-from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.selector import (
     SelectOptionDict,
     SelectSelector,
@@ -27,7 +24,14 @@ from homeassistant.helpers.selector import (
     SelectSelectorMode,
 )
 
-from .const import BATTERY_SERVICE_UUID, CONF_TRACK_BATTERY, DOMAIN, SUBENTRY_DEVICE
+from .const import (
+    BATTERY_SERVICE_UUID,
+    CONF_EXCLUDED_ADDRESSES,
+    CONF_TRACK_BATTERY,
+    DOMAIN,
+    SUBENTRY_DEVICE,
+)
+from .helpers import normalize_address
 
 
 def _scanner_schema() -> probatio.Schema:
@@ -36,16 +40,6 @@ def _scanner_schema() -> probatio.Schema:
 
 def _battery_schema() -> dict:
     return {probatio.Required(CONF_TRACK_BATTERY, default=False): bool}
-
-
-def _normalize_address(address: str) -> str | None:
-    address = address.strip()
-    if re.fullmatch(r"(?:[0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}", address):
-        return format_mac(address.replace("-", ":")).upper()
-    try:
-        return str(UUID(address)).upper()
-    except ValueError:
-        return None
 
 
 class BluetoothLETrackerConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -90,6 +84,10 @@ class BluetoothLETrackerOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Update scanner options."""
         if user_input is not None:
+            if excluded_addresses := self.config_entry.options.get(
+                CONF_EXCLUDED_ADDRESSES
+            ):
+                user_input[CONF_EXCLUDED_ADDRESSES] = excluded_addresses
             return self.async_create_entry(data=user_input)
         return self.async_show_form(
             step_id="init",
@@ -106,6 +104,7 @@ class BluetoothLEDeviceFlow(ConfigSubentryFlow):
         """Initialize the device flow."""
         self._address: str
         self._name: str
+        self._unique_id: str
 
     @callback
     def _async_advertises_battery(self, address: str) -> bool:
@@ -123,29 +122,36 @@ class BluetoothLEDeviceFlow(ConfigSubentryFlow):
     ) -> SubentryFlowResult:
         """Select a device or enter its address."""
         devices = {
-            _normalize_address(info.address) or info.address: info.name
+            normalize_address(info.address) or info.address: (info.address, info.name)
             for info in bluetooth.async_discovered_service_info(self.hass, False)
         }
         configured = {
-            subentry.unique_id
+            normalize_address(subentry.unique_id) or subentry.unique_id
             for subentry in self._get_entry().get_subentries_of_type(SUBENTRY_DEVICE)
         }
         errors: dict[str, str] = {}
         if user_input is not None:
-            if address := _normalize_address(user_input[CONF_ADDRESS]):
-                if address in configured:
+            if unique_id := normalize_address(user_input[CONF_ADDRESS]):
+                if unique_id in configured:
                     return self.async_abort(reason="already_configured")
-                self._address = address
-                self._name = (devices.get(address) or address).strip("\x00") or address
-                if not self._async_advertises_battery(address):
+                discovered_address, discovered_name = devices.get(
+                    unique_id, (user_input[CONF_ADDRESS], user_input[CONF_ADDRESS])
+                )
+                self._unique_id = unique_id
+                self._address = discovered_address
+                self._name = discovered_name.strip("\x00") or discovered_address
+                if not self._async_advertises_battery(discovered_address):
                     return self._async_create_device({})
                 return await self.async_step_battery()
             errors[CONF_ADDRESS] = "invalid_address"
 
         options = [
-            SelectOptionDict(value=address, label=f"{name or address} ({address})")
-            for address, name in sorted(devices.items())
-            if address not in configured
+            SelectOptionDict(
+                value=unique_id,
+                label=f"{name or address} ({address})",
+            )
+            for unique_id, (address, name) in sorted(devices.items())
+            if unique_id not in configured
         ]
         return self.async_show_form(
             step_id="user",
@@ -176,13 +182,14 @@ class BluetoothLEDeviceFlow(ConfigSubentryFlow):
     @callback
     def _async_create_device(self, user_input: dict[str, Any]) -> SubentryFlowResult:
         if any(
-            subentry.unique_id == self._address
+            (normalize_address(subentry.unique_id) or subentry.unique_id)
+            == self._unique_id
             for subentry in self._get_entry().get_subentries_of_type(SUBENTRY_DEVICE)
         ):
             return self.async_abort(reason="already_configured")
         return self.async_create_entry(
             title=self._name,
-            unique_id=self._address,
+            unique_id=self._unique_id,
             data={
                 CONF_ADDRESS: self._address,
                 CONF_TRACK_BATTERY: user_input.get(CONF_TRACK_BATTERY, False),

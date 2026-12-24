@@ -15,7 +15,7 @@ from homeassistant.components.bluetooth_le_tracker.const import (
 )
 from homeassistant.components.device_tracker.legacy import CONF_TRACK_NEW
 from homeassistant.config_entries import SOURCE_USER, ConfigSubentry
-from homeassistant.const import CONF_ADDRESS
+from homeassistant.const import CONF_ADDRESS, STATE_HOME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.bluetooth import BluetoothServiceInfo
@@ -47,10 +47,22 @@ async def test_scanner_flow(hass: HomeAssistant) -> None:
 
 
 async def test_add_device(hass: HomeAssistant) -> None:
-    """Add a discovered device."""
+    """Add a discovered device using the scanner address for Bluetooth lookups."""
     entry = MockConfigEntry(domain=DOMAIN, data={}, options={CONF_TRACK_NEW: False})
     entry.add_to_hass(hass)
-    inject_bluetooth_service_info(hass, SERVICE_INFO)
+    address = ADDRESS.lower()
+    inject_bluetooth_service_info(
+        hass,
+        BluetoothServiceInfo(
+            name="Test device",
+            address=address,
+            rssi=-60,
+            manufacturer_data={},
+            service_data={},
+            service_uuids=[],
+            source="local",
+        ),
+    )
     assert await hass.config_entries.async_setup(entry.entry_id)
     result = await hass.config_entries.subentries.async_init(
         (entry.entry_id, SUBENTRY_DEVICE), context={"source": SOURCE_USER}
@@ -61,8 +73,10 @@ async def test_add_device(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["unique_id"] == ADDRESS
     assert result["title"] == "Test device"
+    await hass.async_block_till_done()
     subentry = next(iter(entry.subentries.values()))
-    assert subentry.data == {CONF_ADDRESS: ADDRESS, CONF_TRACK_BATTERY: False}
+    assert subentry.data == {CONF_ADDRESS: address, CONF_TRACK_BATTERY: False}
+    assert hass.states.get("device_tracker.test_device").state == STATE_HOME
 
 
 async def test_add_device_without_advertisement(hass: HomeAssistant) -> None:

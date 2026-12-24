@@ -302,7 +302,7 @@ class BluetoothLETracker(BaseScannerEntity):
         self._cancel_battery_timer: CALLBACK_TYPE | None = None
         self._attr_name = subentry.title
         self._attr_extra_state_attributes = {}
-        self._attr_unique_id = self._address
+        self._attr_unique_id = subentry.unique_id
         self._connected = False
 
     @property

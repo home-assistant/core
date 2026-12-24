@@ -14,11 +14,13 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 
 from .const import (
+    CONF_EXCLUDED_ADDRESSES,
     CONF_TRACK_BATTERY,
     MIN_SEEN_NEW,
     SIGNAL_DEVICE_ADDED,
     SUBENTRY_DEVICE,
 )
+from .helpers import normalize_address
 
 PLATFORMS = [Platform.DEVICE_TRACKER]
 DEFAULT_SCAN_INTERVAL = 12
@@ -29,12 +31,41 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     pending_internal_updates = 0
+    configured_addresses = {
+        normalize_address(subentry.unique_id) or subentry.unique_id
+        for subentry in entry.get_subentries_of_type(SUBENTRY_DEVICE)
+    }
 
     async def _async_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
         nonlocal pending_internal_updates
+        nonlocal configured_addresses
+        current_addresses = {
+            normalize_address(subentry.unique_id) or subentry.unique_id
+            for subentry in entry.get_subentries_of_type(SUBENTRY_DEVICE)
+        }
+        removed_addresses = configured_addresses - current_addresses
+        added_addresses = current_addresses - configured_addresses
+        configured_addresses = current_addresses
         if pending_internal_updates:
             pending_internal_updates -= 1
             return
+        excluded_addresses = {
+            normalize_address(address) or address
+            for address in entry.options.get(CONF_EXCLUDED_ADDRESSES, [])
+        }
+        if removed_addresses:
+            excluded_addresses.update(removed_addresses)
+        if added_addresses:
+            excluded_addresses.difference_update(added_addresses)
+        if excluded_addresses != set(entry.options.get(CONF_EXCLUDED_ADDRESSES, [])):
+            pending_internal_updates += 1
+            hass.config_entries.async_update_entry(
+                entry,
+                options={
+                    **entry.options,
+                    CONF_EXCLUDED_ADDRESSES: sorted(excluded_addresses),
+                },
+            )
         await hass.config_entries.async_reload(entry.entry_id)
 
     entry.async_on_unload(entry.add_update_listener(_async_updated))
@@ -43,29 +74,34 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         return
 
     seen: LRU[str, tuple[float, int, str]] = LRU(2048)
+    excluded_addresses = {
+        normalize_address(address) or address
+        for address in entry.options.get(CONF_EXCLUDED_ADDRESSES, [])
+    }
 
     @callback
     def _async_scan(now: datetime | None = None) -> None:
         nonlocal pending_internal_updates
         configured = {
-            subentry.unique_id
+            normalize_address(subentry.unique_id) or subentry.unique_id
             for subentry in entry.get_subentries_of_type(SUBENTRY_DEVICE)
         }
         for info in bluetooth.async_discovered_service_info(hass, False):
             address = info.address
-            if address in configured:
+            unique_id = normalize_address(address) or address
+            if unique_id in configured or unique_id in excluded_addresses:
                 continue
-            previous_time, count, previous_name = seen.get(address, (-1, 0, ""))
+            previous_time, count, previous_name = seen.get(unique_id, (-1, 0, ""))
             if info.time == previous_time:
                 continue
             count += 1
             name = (info.name or previous_name).strip("\x00")
-            seen[address] = (info.time, count, name)
+            seen[unique_id] = (info.time, count, name)
             if count < MIN_SEEN_NEW:
                 continue
             subentry = ConfigSubentry(
                 subentry_type=SUBENTRY_DEVICE,
-                unique_id=address,
+                unique_id=unique_id,
                 title=name or address,
                 data=MappingProxyType(
                     {
@@ -76,7 +112,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
             )
             pending_internal_updates += 1
             hass.config_entries.async_add_subentry(entry, subentry)
-            configured.add(address)
+            configured.add(unique_id)
             async_dispatcher_send(hass, SIGNAL_DEVICE_ADDED, subentry)
 
     entry.async_on_unload(

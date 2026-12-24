@@ -1,5 +1,6 @@
 """Tests for config-entry based Bluetooth LE trackers."""
 
+import asyncio
 from datetime import timedelta
 import time
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -22,6 +23,7 @@ from homeassistant.components.bluetooth import (
 )
 from homeassistant.components.bluetooth_le_tracker import DEFAULT_SCAN_INTERVAL
 from homeassistant.components.bluetooth_le_tracker.const import (
+    CONF_EXCLUDED_ADDRESSES,
     CONF_TRACK_BATTERY,
     DOMAIN,
     SUBENTRY_DEVICE,
@@ -30,8 +32,15 @@ from homeassistant.components.bluetooth_le_tracker.device_tracker import (
     DEFAULT_TRACK_BATTERY_INTERVAL,
 )
 from homeassistant.components.device_tracker.legacy import ATTR_BATTERY, CONF_TRACK_NEW
-from homeassistant.const import STATE_HOME, STATE_NOT_HOME, STATE_UNAVAILABLE
+from homeassistant.config_entries import SOURCE_USER
+from homeassistant.const import (
+    CONF_ADDRESS,
+    STATE_HOME,
+    STATE_NOT_HOME,
+    STATE_UNAVAILABLE,
+)
 from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
@@ -147,6 +156,54 @@ async def test_battery_attribute_read_error(
     assert ATTR_BATTERY not in hass.states.get(TRACKER).attributes
 
 
+async def test_battery_read_cancelled_on_unload(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Cancel an in-flight battery read and its pending timer on unload."""
+    mock_config_entry.add_to_hass(hass)
+    subentry = next(iter(mock_config_entry.subentries.values()))
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        subentry,
+        data={**subentry.data, CONF_TRACK_BATTERY: True},
+    )
+    inject_bluetooth_service_info(hass, SERVICE_INFO)
+    read_started = asyncio.Event()
+    read_cancelled = asyncio.Event()
+
+    async def _read_battery(*_args: object) -> bytes:
+        read_started.set()
+        try:
+            await asyncio.Future[None]()
+        except asyncio.CancelledError:
+            read_cancelled.set()
+            raise
+
+    client = MagicMock()
+    client.__aenter__ = AsyncMock(return_value=client)
+    client.__aexit__ = AsyncMock(return_value=None)
+    client.read_gatt_char = AsyncMock(side_effect=_read_battery)
+    cancel_timer = MagicMock()
+    with (
+        patch(
+            "homeassistant.components.bluetooth_le_tracker.device_tracker.BleakClient",
+            return_value=client,
+        ),
+        patch(
+            "homeassistant.components.bluetooth_le_tracker.device_tracker.async_call_later",
+            return_value=cancel_timer,
+        ),
+    ):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        async with asyncio.timeout(1):
+            await read_started.wait()
+        assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+        async with asyncio.timeout(1):
+            await read_cancelled.wait()
+
+    cancel_timer.assert_called_once_with()
+
+
 async def test_automatic_discovery_disabled(hass: HomeAssistant) -> None:
     """Do not add nearby devices when automatic discovery is disabled."""
     entry = MockConfigEntry(domain=DOMAIN, data={}, options={CONF_TRACK_NEW: False})
@@ -166,13 +223,13 @@ async def test_automatic_discovery(
     entry.add_to_hass(hass)
     info = BluetoothServiceInfoBleak(
         name="Test device",
-        address=ADDRESS,
+        address=ADDRESS.lower(),
         rssi=-60,
         manufacturer_data={},
         service_data={},
         service_uuids=[],
         source="local",
-        device=generate_ble_device(ADDRESS, None),
+        device=generate_ble_device(ADDRESS.lower(), None),
         advertisement=generate_advertisement_data(local_name="Test device"),
         time=1,
         connectable=False,
@@ -205,6 +262,8 @@ async def test_automatic_discovery(
             await hass.async_block_till_done()
         assert len(entry.get_subentries_of_type(SUBENTRY_DEVICE)) == 1
         subentry = next(iter(entry.subentries.values()))
+        assert subentry.unique_id == ADDRESS
+        assert subentry.data[CONF_ADDRESS] == ADDRESS.lower()
         assert entity_registry.async_get(TRACKER).unique_id == ADDRESS
         assert (
             entity_registry.async_get(TRACKER).config_subentry_id
@@ -214,3 +273,47 @@ async def test_automatic_discovery(
         await hass.async_block_till_done()
         assert len(entry.subentries) == 1
         assert entity_registry.async_get(TRACKER).unique_id == ADDRESS
+
+
+async def test_automatic_discovery_exclusion(hass: HomeAssistant) -> None:
+    """Persist a removed device as an automatic discovery exclusion."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        options={CONF_TRACK_NEW: True},
+        subentries_data=[
+            {
+                "subentry_type": SUBENTRY_DEVICE,
+                "title": "Test device",
+                "unique_id": ADDRESS,
+                "data": {CONF_ADDRESS: ADDRESS, CONF_TRACK_BATTERY: False},
+            }
+        ],
+    )
+    entry.add_to_hass(hass)
+    inject_bluetooth_service_info(hass, SERVICE_INFO)
+    with patch(
+        "homeassistant.components.bluetooth.async_discovered_service_info",
+        return_value=[SERVICE_INFO],
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        subentry = next(iter(entry.subentries.values()))
+        assert hass.config_entries.async_remove_subentry(entry, subentry.subentry_id)
+        await hass.async_block_till_done()
+        assert entry.options[CONF_EXCLUDED_ADDRESSES] == [ADDRESS]
+        assert not entry.subentries
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=5))
+        await hass.async_block_till_done()
+        assert not entry.subentries
+
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, SUBENTRY_DEVICE), context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ADDRESS: ADDRESS.lower()}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options[CONF_EXCLUDED_ADDRESSES] == []
+    assert next(iter(entry.subentries.values())).unique_id == ADDRESS
