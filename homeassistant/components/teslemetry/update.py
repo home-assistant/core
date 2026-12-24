@@ -144,6 +144,8 @@ class TeslemetryStreamingUpdateEntity(
     _download_percentage: int = 0
     _install_percentage: int = 0
     _scheduled: bool = False
+    _scheduled_start: int | None = None
+    _cleared_start: int | None = None
     _pending_cleared: bool = False
 
     def __init__(
@@ -242,7 +244,9 @@ class TeslemetryStreamingUpdateEntity(
     ) -> None:
         """Handle software update scheduled start time."""
 
-        self._scheduled = value is not None
+        self._scheduled_start = value
+        # The stream can repeat the schedule of an update that has ended.
+        self._scheduled = value is not None and value != self._cleared_start
         self._async_update_progress()
         self.async_write_ha_state()
 
@@ -257,6 +261,7 @@ class TeslemetryStreamingUpdateEntity(
             # The vehicle may never reset these, and the next update must not
             # inherit them.
             self._scheduled = False
+            self._cleared_start = self._scheduled_start
             self._download_percentage = 0
             self._install_percentage = 0
         self._async_update_progress()

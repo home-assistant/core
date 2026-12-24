@@ -452,10 +452,28 @@ async def test_update_streaming_pending_version_cleared(
     assert state.attributes["in_progress"] is False
 
 
-async def test_update_streaming_new_version_after_clear_not_in_progress(
+@pytest.mark.parametrize(
+    ("events_after_clear", "expected_in_progress"),
+    [
+        pytest.param([], False, id="nothing_scheduled"),
+        pytest.param(
+            [{Signal.SOFTWARE_UPDATE_SCHEDULED_START_TIME: 1735689600}],
+            False,
+            id="old_schedule_repeated",
+        ),
+        pytest.param(
+            [{Signal.SOFTWARE_UPDATE_SCHEDULED_START_TIME: 1735776000}],
+            True,
+            id="new_schedule",
+        ),
+    ],
+)
+async def test_update_streaming_new_version_after_clear(
     hass: HomeAssistant,
     mock_vehicle_data: AsyncMock,
     mock_add_listener: AsyncMock,
+    events_after_clear: list[dict[Signal, Any]],
+    expected_in_progress: bool,
 ) -> None:
     """Test a new version does not inherit the previous update's progress."""
 
@@ -471,6 +489,7 @@ async def test_update_streaming_new_version_after_clear_not_in_progress(
             Signal.VERSION: "2026.26.1",
         },
         {Signal.SOFTWARE_UPDATE_VERSION: " "},
+        *events_after_clear,
         {Signal.VERSION: "2026.32.1"},
         {Signal.SOFTWARE_UPDATE_VERSION: "2026.38.1"},
     ):
@@ -486,7 +505,7 @@ async def test_update_streaming_new_version_after_clear_not_in_progress(
     state = hass.states.get("update.test_update")
     assert state.state == STATE_ON
     assert state.attributes["latest_version"] == "2026.38.1"
-    assert state.attributes["in_progress"] is False
+    assert state.attributes["in_progress"] is expected_in_progress
     assert state.attributes["update_percentage"] is None
 
 
