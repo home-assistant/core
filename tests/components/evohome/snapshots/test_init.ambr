@@ -38,11 +38,11 @@
 # ---
 # name: test_setup_multiple_locations[sys_006]
   list([
-    'button.domestic_hot_water_reset',
-    'button.domestic_hot_water_reset_2',
     'button.main_room_reset',
     'button.main_room_reset_2',
+    'button.my_home_1_dhw_reset',
     'button.my_home_1_reset',
+    'button.my_home_2_dhw_reset',
     'button.my_home_2_reset',
     'climate.main_room',
     'climate.main_room_2',

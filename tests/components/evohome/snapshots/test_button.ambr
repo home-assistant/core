@@ -25,19 +25,6 @@
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[botched][button.domestic_hot_water_reset-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Domestic Hot Water Reset',
-    }),
-    'context': <ANY>,
-    'entity_id': 'button.domestic_hot_water_reset',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'unknown',
-  })
-# ---
 # name: test_setup_platform[botched][button.front_room_reset-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
@@ -103,6 +90,19 @@
     'state': 'unknown',
   })
 # ---
+# name: test_setup_platform[botched][button.my_home_dhw_reset-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'My Home DHW Reset',
+    }),
+    'context': <ANY>,
+    'entity_id': 'button.my_home_dhw_reset',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
+  })
+# ---
 # name: test_setup_platform[botched][button.my_home_reset-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
@@ -136,19 +136,6 @@
     }),
     'context': <ANY>,
     'entity_id': 'button.dead_zone_reset',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'unknown',
-  })
-# ---
-# name: test_setup_platform[default][button.domestic_hot_water_reset-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Domestic Hot Water Reset',
-    }),
-    'context': <ANY>,
-    'entity_id': 'button.domestic_hot_water_reset',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -214,6 +201,19 @@
     }),
     'context': <ANY>,
     'entity_id': 'button.main_room_reset',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
+  })
+# ---
+# name: test_setup_platform[default][button.my_home_dhw_reset-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'My Home DHW Reset',
+    }),
+    'context': <ANY>,
+    'entity_id': 'button.my_home_dhw_reset',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -649,32 +649,6 @@
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[sys_006][button.domestic_hot_water_reset-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Domestic Hot Water Reset',
-    }),
-    'context': <ANY>,
-    'entity_id': 'button.domestic_hot_water_reset',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'unknown',
-  })
-# ---
-# name: test_setup_platform[sys_006][button.domestic_hot_water_reset_2-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Domestic Hot Water Reset',
-    }),
-    'context': <ANY>,
-    'entity_id': 'button.domestic_hot_water_reset_2',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'unknown',
-  })
-# ---
 # name: test_setup_platform[sys_006][button.main_room_reset-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
@@ -701,6 +675,19 @@
     'state': 'unknown',
   })
 # ---
+# name: test_setup_platform[sys_006][button.my_home_1_dhw_reset-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'My Home 1 DHW Reset',
+    }),
+    'context': <ANY>,
+    'entity_id': 'button.my_home_1_dhw_reset',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
+  })
+# ---
 # name: test_setup_platform[sys_006][button.my_home_1_reset-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
@@ -708,6 +695,19 @@
     }),
     'context': <ANY>,
     'entity_id': 'button.my_home_1_reset',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
+  })
+# ---
+# name: test_setup_platform[sys_006][button.my_home_2_dhw_reset-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'My Home 2 DHW Reset',
+    }),
+    'context': <ANY>,
+    'entity_id': 'button.my_home_2_dhw_reset',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

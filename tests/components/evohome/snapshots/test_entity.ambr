@@ -52,7 +52,7 @@
     '3933910': dict({
       'manufacturer': 'Honeywell',
       'model': 'DomesticHotWater',
-      'name': 'Domestic Hot Water',
+      'name': 'My Home DHW',
       'via_device': '3432522',
     }),
   })
@@ -116,7 +116,7 @@
     '3933910': dict({
       'manufacturer': 'Honeywell',
       'model': 'DomesticHotWater',
-      'name': 'Domestic Hot Water',
+      'name': 'My Home DHW',
       'via_device': '3432522',
     }),
   })
@@ -348,7 +348,7 @@
     '0001005': dict({
       'manufacturer': 'Honeywell',
       'model': 'DomesticHotWater',
-      'name': 'Domestic Hot Water',
+      'name': 'My Home 1 DHW',
       'via_device': '0001003',
     }),
     '0002003': dict({
@@ -366,7 +366,7 @@
     '0002005': dict({
       'manufacturer': 'Honeywell',
       'model': 'DomesticHotWater',
-      'name': 'Domestic Hot Water',
+      'name': 'My Home 2 DHW',
       'via_device': '0002003',
     }),
   })
