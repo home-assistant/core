@@ -2903,6 +2903,7 @@ class ConfigEntries:
                 and await async_get_component_setup_result(self.hass, entry.domain)
                 is not None
             ):
+                entry._async_delete_stale_reauth_issue(self.hass)  # noqa: SLF001
                 success = entry.state is ConfigEntryState.LOADED
             else:
                 success = await self.async_reload(entry_id)

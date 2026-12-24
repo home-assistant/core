@@ -61,7 +61,12 @@ from homeassistant.config_entries import (
     SubentryFlowResult,
 )
 from homeassistant.const import ATTR_RESTORED
-from homeassistant.core import Context, HomeAssistant, callback
+from homeassistant.core import (
+    DOMAIN as HOMEASSISTANT_DOMAIN,
+    Context,
+    HomeAssistant,
+    callback,
+)
 from homeassistant.exceptions import (
     ConfigEntryError,
     DependencyError,
@@ -686,7 +691,7 @@ async def test_enable_retry_after_component_setup_failure(
 
 
 async def test_enable_during_component_setup(
-    hass: HomeAssistant, llm_api: llm.APIInstance
+    hass: HomeAssistant, llm_api: llm.APIInstance, issue_registry: ir.IssueRegistry
 ) -> None:
     """Enabling an entry while its integration starts must not unload it."""
     started = asyncio.Event()
@@ -709,6 +714,18 @@ async def test_enable_during_component_setup(
         domain=TEST_DOMAIN, entry_id=ENTRY_ID, disabled_by=ConfigEntryDisabler.USER
     )
     entry.add_to_hass(hass)
+    issue_id = f"config_entry_reauth_{entry.domain}_{entry.entry_id}"
+    ir.async_create_issue(
+        hass,
+        HOMEASSISTANT_DOMAIN,
+        issue_id,
+        config_entry_id=entry.entry_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key="config_entry_reauth",
+        translation_placeholders={"name": entry.title},
+    )
+    issue_registry.async_ignore(HOMEASSISTANT_DOMAIN, issue_id, True)
     enable = llm.ToolInput(
         "config__set_config_entry_enabled",
         {"entry_id": f"{TEST_DOMAIN}:1001", "enabled": True},
@@ -723,6 +740,7 @@ async def test_enable_during_component_setup(
     assert entry.state is ConfigEntryState.LOADED
     assert result.data["result"]["require_restart"] is False
     setup_entry.assert_awaited_once()
+    assert issue_registry.async_get_issue(HOMEASSISTANT_DOMAIN, issue_id) is None
 
 
 async def test_enable_retry_after_cancelled_setup(
@@ -817,6 +835,28 @@ async def test_overlapping_disable(
     assert result.data["result"]["require_restart"] is fails
     assert await second == result
     unload_entry.assert_awaited_once()
+
+
+async def test_disable_retry_after_cancelled_unload(
+    hass: HomeAssistant, llm_api: llm.APIInstance, mock_config_entry: MockConfigEntry
+) -> None:
+    """A cancelled unload leaves a disabled entry that cannot be reloaded."""
+    mock_integration(
+        hass,
+        MockModule(
+            mock_config_entry.domain,
+            async_unload_entry=AsyncMock(side_effect=asyncio.CancelledError),
+        ),
+    )
+    hass.config.components.add(mock_config_entry.domain)
+    disable = llm.ToolInput(
+        "config__set_config_entry_enabled",
+        {"entry_id": SHORT_ENTRY_ID, "enabled": False},
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await llm_api.async_call_tool(disable)
+    result = await llm_api.async_call_tool(disable)
+    assert result.data["result"]["require_restart"] is True
 
 
 async def test_config_entry_disable_requires_restart(
