@@ -193,6 +193,26 @@ async def test_outage_logged_once(
     assert {record.levelno for record in records} == {logging.INFO}
 
 
+async def test_outage_not_logged_on_unload(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_client: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the disconnection on unload is not logged as an outage."""
+
+    async def disconnect() -> None:
+        push(mock_client, STATE.evolve(available=False))
+
+    mock_client.async_disconnect.side_effect = disconnect
+    await setup_integration(hass, mock_config_entry)
+    caplog.set_level(logging.INFO, logger="homeassistant.components.libresync")
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    mock_client.async_disconnect.assert_awaited_once()
+    assert "is unavailable" not in caplog.text
+
+
 async def test_outage_not_logged_when_stopping(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
