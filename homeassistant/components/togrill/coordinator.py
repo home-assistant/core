@@ -218,14 +218,20 @@ class ToGrillCoordinator(DataUpdateCoordinator[dict[tuple[int, int | None], Pack
             return {}
 
         try:
-            await client.request(PacketA0Notify)
-            await client.request(PacketA1Notify)
-            for probe in range(1, self.config_entry.data[CONF_PROBE_COUNT] + 1):
-                await client.write(PacketA8Write(probe=probe))
-            if self.config_entry.data.get(CONF_HAS_AMBIENT):
-                await client.write(PacketA8Write(probe=0))
+            async with asyncio.timeout(10):
+                await client.request(PacketA0Notify)
+                await client.request(PacketA1Notify)
+                for probe in range(1, self.config_entry.data[CONF_PROBE_COUNT] + 1):
+                    await client.write(PacketA8Write(probe=probe))
+                if self.config_entry.data.get(CONF_HAS_AMBIENT):
+                    await client.write(PacketA8Write(probe=0))
         except BleakError as exc:
             raise DeviceFailed(f"Device failed {exc}") from exc
+        except TimeoutError as exc:
+            # The connection no longer answers, start over with a new one
+            self.client = None
+            await client.disconnect()
+            raise DeviceFailed("Device did not respond") from exc
         return self.data
 
     @callback

@@ -1,5 +1,6 @@
 """Test sensors for ToGrill integration."""
 
+import asyncio
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock, patch
@@ -7,7 +8,11 @@ from unittest.mock import Mock, patch
 from freezegun import freeze_time
 from habluetooth import BluetoothServiceInfoBleak
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from pytest_homeassistant.components.bluetooth import inject_bluetooth_service_info
 from syrupy.assertion import SnapshotAssertion
 from togrill_bluetooth.estimator import Estimate, Phase
@@ -18,7 +23,8 @@ from togrill_bluetooth.packets import (
     PacketA8Notify,
 )
 
-from homeassistant.const import STATE_UNKNOWN, Platform
+from homeassistant.components.togrill.coordinator import SCAN_INTERVAL
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -146,6 +152,49 @@ async def test_device_disconnected(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "unavailable"
+
+
+async def test_device_not_responding(
+    hass: HomeAssistant,
+    mock_entry: MockConfigEntry,
+    mock_client: Mock,
+    mock_client_class: Mock,
+) -> None:
+    """Test that a device that stops responding is connected to again."""
+    inject_bluetooth_service_info(hass, TOGRILL_SERVICE_INFO)
+
+    await setup_entry(hass, mock_entry, [Platform.SENSOR])
+
+    entity_id = "sensor.pro_05_battery"
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "0"
+
+    async def _no_response(*args: object) -> None:
+        await asyncio.Event().wait()
+
+    mock_client.write.side_effect = _no_response
+
+    async_fire_time_changed(hass, dt_util.utcnow() + SCAN_INTERVAL)
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+    mock_client.disconnect.assert_awaited_once()
+
+    mock_client.write.side_effect = None
+
+    async_fire_time_changed(hass, dt_util.utcnow() + SCAN_INTERVAL)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "0"
+    assert mock_client_class.connect.await_count == 2
 
 
 async def test_device_discovered(
