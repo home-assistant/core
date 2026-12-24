@@ -110,9 +110,13 @@ class SonyProjector(SwitchEntity):
     @override
     def turn_on(self, **kwargs: Any) -> None:
         """Turn the projector on."""
+        _LOGGER.debug("Powering on projector '%s'", self.entity_id)
         self._set_power(on=True)
+        _LOGGER.debug("Powered on successfully")
 
     @override
     def turn_off(self, **kwargs: Any) -> None:
         """Turn the projector off."""
-        self._set_power(False)
+        _LOGGER.debug("Powering off projector '%s'", self.entity_id)
+        self._set_power(on=False)
+        _LOGGER.debug("Powered off successfully")
