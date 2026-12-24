@@ -1,11 +1,11 @@
 """Music Assistant Switch platform."""
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Final, override
 
 from music_assistant_client.client import MusicAssistantClient
-from music_assistant_models.enums import EventType
+from music_assistant_models.enums import EventType, PlayerType
 from music_assistant_models.event import MassEvent
 from music_assistant_models.player import PlayerOption, PlayerOptionType
 from music_assistant_models.player_queue import PlayerQueue
@@ -16,6 +16,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import MusicAssistantConfigEntry, PlatformHandlers
+from .const import PLAYER_SETTINGS_SCHEMA_VERSION
 from .entity import MusicAssistantEntity, MusicAssistantPlayerOptionEntity
 from .helpers import catch_musicassistant_error
 
@@ -26,9 +27,8 @@ class MusicAssistantQueueSwitchDescription(SwitchEntityDescription):
 
     is_on_fn: Callable[[PlayerQueue], bool]
     set_fn: Callable[[MusicAssistantClient, str, bool], Awaitable[None]]
+    available_fn: Callable[[PlayerQueue], bool] = lambda _: True
 
-
-PLAYER_SETTINGS_SCHEMA_VERSION: Final = 101
 
 QUEUE_SWITCHES: Final = (
     MusicAssistantQueueSwitchDescription(
@@ -38,6 +38,7 @@ QUEUE_SWITCHES: Final = (
         set_fn=lambda mass, queue_id, enabled: mass.player_queues.crossfade(
             queue_id, enabled
         ),
+        available_fn=lambda queue: queue.crossfade_available,
     ),
     MusicAssistantQueueSwitchDescription(
         key="queue_autoplay",
@@ -87,17 +88,21 @@ async def async_setup_entry(
 
     def add_player(player_id: str) -> None:
         """Handle add player."""
-        if mass.players.get(player_id) is None:
+        if (player := mass.players.get(player_id)) is None:
             return
         if TYPE_CHECKING:
             assert mass.server_info is not None
         # older servers lack the commands, so their players keep only the option switches;
         # the queue itself may still be missing, the server adds it after the player
         if mass.server_info.schema_version >= PLAYER_SETTINGS_SCHEMA_VERSION:
-            async_add_entities(
+            entities: list[SwitchEntity] = [
                 MusicAssistantQueueSwitch(mass, player_id, description)
                 for description in QUEUE_SWITCHES
-            )
+            ]
+            # a group applies the DSP of each member, it has none of its own
+            if player.type is not PlayerType.GROUP:
+                entities.append(MusicAssistantDspSwitch(mass, player_id))
+            async_add_entities(entities)
         add_player_options(player_id)
 
     def add_player_options(player_id: str) -> None:
@@ -185,6 +190,70 @@ class MusicAssistantPlayerConfigSwitch(MusicAssistantPlayerOptionEntity, SwitchE
         )
 
 
+class MusicAssistantDspSwitch(MusicAssistantEntity, SwitchEntity):
+    """Switch the DSP of a player on or off."""
+
+    entity_description = SwitchEntityDescription(
+        key="dsp",
+        translation_key="dsp",
+        entity_category=EntityCategory.CONFIG,
+        entity_registry_enabled_default=False,
+    )
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Register callbacks, also for the player's DSP config."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.mass.subscribe(
+                self._on_dsp_config_updated,
+                EventType.PLAYER_DSP_CONFIG_UPDATED,
+                self.player_id,
+            )
+        )
+
+    def _on_dsp_config_updated(self, event: MassEvent) -> None:
+        self.async_write_ha_state()
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the player and its DSP config are available."""
+        return (
+            super().available
+            and self.mass.config.player_dsp_config(self.player_id) is not None
+        )
+
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        """Return if the player's DSP is on."""
+        if (config := self.mass.config.player_dsp_config(self.player_id)) is None:
+            return None
+        return config.enabled
+
+    @catch_musicassistant_error
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Turn the DSP on with its last settings."""
+        await self._set_enabled(True)
+
+    @catch_musicassistant_error
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Turn the DSP off, keeping its settings."""
+        await self._set_enabled(False)
+
+    async def _set_enabled(self, enabled: bool) -> None:
+        config = self.mass.config.player_dsp_config(self.player_id)
+        if TYPE_CHECKING:
+            # the switch is unavailable without a DSP config, so no action reaches it
+            assert config is not None
+        await self.mass.config.save_player_dsp_config(
+            self.player_id, replace(config, enabled=enabled)
+        )
+
+
 class MusicAssistantQueueSwitch(MusicAssistantEntity, SwitchEntity):
     """Switch for a setting of the player's own queue."""
 
@@ -217,10 +286,11 @@ class MusicAssistantQueueSwitch(MusicAssistantEntity, SwitchEntity):
     @property
     @override
     def available(self) -> bool:
-        """Return if the player and its queue are available."""
+        """Return if the player, its queue and the queue setting are available."""
         return (
             super().available
-            and self.mass.player_queues.get(self.player_id) is not None
+            and (queue := self.mass.player_queues.get(self.player_id)) is not None
+            and self.entity_description.available_fn(queue)
         )
 
     @property

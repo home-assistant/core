@@ -7,11 +7,13 @@ import probatio
 from pyipp import (
     IPP,
     IPPConnectionError,
+    IPPConnectionTLSError,
     IPPConnectionUpgradeRequired,
     IPPError,
     IPPParseError,
     IPPResponseError,
     IPPVersionNotSupportedError,
+    Printer,
 )
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
@@ -28,8 +30,8 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
-from .const import CONF_BASE_PATH, CONF_SERIAL, DOMAIN, REQUEST_TIMEOUT
-from .coordinator import IPPConfigEntry
+from .const import CONF_BASE_PATH, CONF_LEGACY_TLS, CONF_SERIAL, DOMAIN, REQUEST_TIMEOUT
+from .coordinator import IPPConfigEntry, ipp_ssl_context
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -44,25 +46,98 @@ DATA_SCHEMA = probatio.Schema(
 )
 
 
-async def validate_input(hass: HomeAssistant, data: dict) -> dict[str, Any]:
-    """Validate the user input allows us to connect.
+# OpenSSL reasons with a more specific message than "tls_error".
+_TLS_ERROR_KEYS = (
+    ("CERTIFICATE_VERIFY_FAILED", "tls_certificate"),
+    ("WRONG_VERSION_NUMBER", "tls_not_offered"),
+    ("RECORD_LAYER_FAILURE", "tls_not_offered"),
+    ("PACKET_LENGTH_TOO_LONG", "tls_not_offered"),
+    ("HANDSHAKE_FAILURE", "tls_unsupported"),
+    ("PROTOCOL_VERSION", "tls_unsupported"),
+    ("INSUFFICIENT_SECURITY", "tls_unsupported"),
+    ("NO_PROTOCOLS_AVAILABLE", "tls_unsupported"),
+    ("UNSUPPORTED_PROTOCOL", "tls_unsupported"),
+    ("NO_CIPHERS_AVAILABLE", "tls_unsupported"),
+)
 
-    Data has the keys from DATA_SCHEMA with values provided by the user.
-    """
-    session = async_get_clientsession(hass)
+
+# Failures the older cipher suites can fix. The intermediate profile does not
+# allow older TLS versions, and insufficient_security means the printer wants
+# stronger suites, so neither is among them.
+_LEGACY_CIPHER_REASONS = ("HANDSHAKE_FAILURE", "NO_CIPHERS_AVAILABLE")
+
+
+def _legacy_ciphers_may_help(reason: str) -> bool:
+    """Return whether the older cipher suites may fix a failed handshake."""
+    return any(code in reason for code in _LEGACY_CIPHER_REASONS)
+
+
+def _tls_reason_key(reason: str) -> str:
+    """Return the translation key for an OpenSSL failure reason."""
+    for code, key in _TLS_ERROR_KEYS:
+        if code in reason:
+            return key
+    return "tls_error"
+
+
+def _tls_error_key(err: IPPConnectionTLSError, verify_ssl: bool = False) -> str:
+    """Return the translation key for a failed TLS handshake."""
+    _LOGGER.debug("TLS connection to printer failed: %s", err.reason, exc_info=err)
+    if verify_ssl and _legacy_ciphers_may_help(err.reason):
+        # The older cipher suites are only tried without verification
+        return "tls_unsupported_verify_ssl"
+    return _tls_reason_key(err.reason)
+
+
+async def _async_get_printer(
+    hass: HomeAssistant, data: dict, legacy_tls: bool
+) -> Printer:
+    """Connect to the printer and return its attributes."""
     ipp = IPP(
         host=data[CONF_HOST],
         port=data[CONF_PORT],
         base_path=data[CONF_BASE_PATH],
         tls=data[CONF_SSL],
         verify_ssl=data[CONF_VERIFY_SSL],
-        session=session,
+        ssl_context=ipp_ssl_context(data[CONF_VERIFY_SSL], legacy_tls),
+        session=async_get_clientsession(hass),
         request_timeout=REQUEST_TIMEOUT,
     )
+    return await ipp.printer()
 
-    printer = await ipp.printer()
 
-    return {CONF_SERIAL: printer.info.serial, CONF_UUID: printer.info.uuid}
+async def validate_input(hass: HomeAssistant, data: dict) -> dict[str, Any]:
+    """Validate the user input allows us to connect.
+
+    Data has the keys from DATA_SCHEMA with values provided by the user. A
+    printer that rejects the TLS handshake is tried again with the older cipher
+    suites of the intermediate profile, but only without certificate
+    verification. With it, a forged handshake failure could otherwise make us
+    store a weaker profile for a printer that does not need it.
+    """
+    legacy_tls = False
+    try:
+        printer = await _async_get_printer(hass, data, legacy_tls)
+    except IPPConnectionTLSError as err:
+        if data[CONF_VERIFY_SSL] or not _legacy_ciphers_may_help(err.reason):
+            raise
+        _LOGGER.debug(
+            "Printer rejected the TLS handshake (%s), retrying with older cipher"
+            " suites",
+            err.reason,
+        )
+        legacy_tls = True
+        printer = await _async_get_printer(hass, data, legacy_tls)
+
+    return {
+        CONF_SERIAL: printer.info.serial,
+        CONF_UUID: printer.info.uuid,
+        CONF_LEGACY_TLS: legacy_tls,
+    }
+
+
+# Connection settings a stored entry must share with the validated endpoint
+_CONNECTION_KEYS = (CONF_PORT, CONF_BASE_PATH, CONF_SSL, CONF_VERIFY_SSL)
 
 
 class IPPFlowHandler(ConfigFlow, domain=DOMAIN):
@@ -86,6 +161,10 @@ class IPPFlowHandler(ConfigFlow, domain=DOMAIN):
             info = await validate_input(self.hass, user_input)
         except IPPConnectionUpgradeRequired:
             return self._show_setup_form({"base": "connection_upgrade"})
+        except IPPConnectionTLSError as err:
+            return self._show_setup_form(
+                {"base": _tls_error_key(err, user_input[CONF_VERIFY_SSL])}
+            )
         except IPPConnectionError, IPPResponseError:
             _LOGGER.debug("IPP Connection/Response Error", exc_info=True)
             return self._show_setup_form({"base": "cannot_connect"})
@@ -98,6 +177,7 @@ class IPPFlowHandler(ConfigFlow, domain=DOMAIN):
             _LOGGER.debug("IPP Error", exc_info=True)
             return self.async_abort(reason="ipp_error")
 
+        user_input[CONF_LEGACY_TLS] = info[CONF_LEGACY_TLS]
         unique_id = user_input[CONF_UUID] = info[CONF_UUID]
 
         if not unique_id and info[CONF_SERIAL]:
@@ -110,7 +190,12 @@ class IPPFlowHandler(ConfigFlow, domain=DOMAIN):
             _LOGGER.debug("Unable to determine unique id from IPP response")
 
         await self.async_set_unique_id(unique_id)
-        self._abort_if_unique_id_configured(updates={CONF_HOST: user_input[CONF_HOST]})
+        self._abort_if_unique_id_configured(
+            updates={
+                CONF_HOST: user_input[CONF_HOST],
+                **self._legacy_tls_update(user_input),
+            }
+        )
 
         return self.async_create_entry(title=user_input[CONF_HOST], data=user_input)
 
@@ -155,6 +240,8 @@ class IPPFlowHandler(ConfigFlow, domain=DOMAIN):
             info = await validate_input(self.hass, self.discovery_info)
         except IPPConnectionUpgradeRequired:
             return self.async_abort(reason="connection_upgrade")
+        except IPPConnectionTLSError as err:
+            return self.async_abort(reason=_tls_error_key(err))
         except IPPConnectionError, IPPResponseError:
             _LOGGER.debug("IPP Connection/Response Error", exc_info=True)
             return self.async_abort(reason="cannot_connect")
@@ -166,6 +253,8 @@ class IPPFlowHandler(ConfigFlow, domain=DOMAIN):
         except IPPError:
             _LOGGER.debug("IPP Error", exc_info=True)
             return self.async_abort(reason="ipp_error")
+
+        self.discovery_info[CONF_LEGACY_TLS] = info[CONF_LEGACY_TLS]
 
         if not unique_id and info[CONF_UUID]:
             _LOGGER.debug(
@@ -198,6 +287,7 @@ class IPPFlowHandler(ConfigFlow, domain=DOMAIN):
             updates={
                 CONF_HOST: self.discovery_info[CONF_HOST],
                 CONF_NAME: self.discovery_info[CONF_NAME],
+                **self._legacy_tls_update(self.discovery_info),
             },
         )
 
@@ -229,6 +319,8 @@ class IPPFlowHandler(ConfigFlow, domain=DOMAIN):
                 info = await validate_input(self.hass, user_input)
             except IPPConnectionUpgradeRequired:
                 errors["base"] = "connection_upgrade"
+            except IPPConnectionTLSError as err:
+                errors["base"] = _tls_error_key(err, user_input[CONF_VERIFY_SSL])
             except IPPConnectionError, IPPResponseError:
                 _LOGGER.debug("IPP Connection/Response Error", exc_info=True)
                 errors["base"] = "cannot_connect"
@@ -242,7 +334,11 @@ class IPPFlowHandler(ConfigFlow, domain=DOMAIN):
                     return self.async_abort(reason="different_device")
                 return self.async_update_reload_and_abort(
                     reconfigure_entry,
-                    data_updates={**user_input, CONF_UUID: info[CONF_UUID]},
+                    data_updates={
+                        **user_input,
+                        CONF_UUID: info[CONF_UUID],
+                        CONF_LEGACY_TLS: info[CONF_LEGACY_TLS],
+                    },
                 )
 
         return self.async_show_form(
@@ -252,6 +348,23 @@ class IPPFlowHandler(ConfigFlow, domain=DOMAIN):
             ),
             errors=errors,
         )
+
+    def _legacy_tls_update(self, data: dict[str, Any]) -> dict[str, bool]:
+        """Return the update that keeps a configured printer reachable.
+
+        Only applies to an entry with the connection settings that were
+        validated, and only ever turns the older cipher suites on.
+        """
+        if not data.get(CONF_LEGACY_TLS) or self.unique_id is None:
+            return {}
+        entry = self.hass.config_entries.async_entry_for_domain_unique_id(
+            DOMAIN, self.unique_id
+        )
+        if entry is None or any(
+            entry.data.get(key) != data[key] for key in _CONNECTION_KEYS
+        ):
+            return {}
+        return {CONF_LEGACY_TLS: True}
 
     def _is_same_printer(self, entry: IPPConfigEntry, info: dict[str, Any]) -> bool:
         """Return whether the printer info belongs to the config entry."""

@@ -9,22 +9,28 @@ from datetime import datetime, timedelta
 from functools import partial
 import itertools
 import logging
-from typing import Any, Literal, NamedTuple, TypedDict, cast, overload, override
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Literal,
+    NamedTuple,
+    TypedDict,
+    cast,
+    overload,
+    override,
+)
 
 import async_interrupt
 import probatio
 from propcache.api import cached_property
 
 from homeassistant import exceptions
-from homeassistant.components import scene
 from homeassistant.components.device_automation import action as device_action
 from homeassistant.components.logger import LOGSEVERITY
+from homeassistant.components.scene import DOMAIN as SCENE_DOMAIN, SceneService
 from homeassistant.const import (
-    ATTR_AREA_ID,
     ATTR_DEVICE_ID,
     ATTR_ENTITY_ID,
-    ATTR_FLOOR_ID,
-    ATTR_LABEL_ID,
     CONF_ALIAS,
     CONF_CHOOSE,
     CONF_CONDITION,
@@ -38,6 +44,7 @@ from homeassistant.const import (
     CONF_DOMAIN,
     CONF_ELSE,
     CONF_ENABLED,
+    CONF_ENTITY_ID,
     CONF_ERROR,
     CONF_EVENT,
     CONF_EVENT_DATA,
@@ -46,6 +53,8 @@ from homeassistant.const import (
     CONF_FOR_EACH,
     CONF_IF,
     CONF_MODE,
+    CONF_ON_COMPLETE,
+    CONF_ON_TIMEOUT,
     CONF_PARALLEL,
     CONF_REPEAT,
     CONF_RESPONSE_VARIABLE,
@@ -66,7 +75,6 @@ from homeassistant.const import (
     CONF_WAIT_TEMPLATE,
     CONF_WHILE,
     EVENT_HOMEASSISTANT_STOP,
-    SERVICE_TURN_ON,
     TargetKey,
 )
 from homeassistant.core import (
@@ -119,6 +127,7 @@ from .validation_errors import (
     ValidationErrorInfo,
     ValidationErrors,
     iter_validation_errors,
+    unexpected_validation_error,
 )
 
 SCRIPT_MODE_PARALLEL = "parallel"
@@ -334,7 +343,6 @@ STATIC_VALIDATION_ACTION_TYPES = (
     cv.SCRIPT_ACTION_SET_CONVERSATION_RESPONSE,
     cv.SCRIPT_ACTION_STOP,
     cv.SCRIPT_ACTION_VARIABLES,
-    cv.SCRIPT_ACTION_WAIT_TEMPLATE,
 )
 
 REPEAT_WARN_ITERATIONS = 5000
@@ -377,7 +385,15 @@ _NESTED_BLOCKS: dict[str, _Layout] = {
         }
     },
     cv.SCRIPT_ACTION_SEQUENCE: {CONF_SEQUENCE: _Block("actions")},
-    cv.SCRIPT_ACTION_WAIT_FOR_TRIGGER: {CONF_WAIT_FOR_TRIGGER: _Block("triggers")},
+    cv.SCRIPT_ACTION_WAIT_FOR_TRIGGER: {
+        CONF_WAIT_FOR_TRIGGER: _Block("triggers"),
+        CONF_ON_COMPLETE: _Block("actions", optional=True),
+        CONF_ON_TIMEOUT: _Block("actions", optional=True),
+    },
+    cv.SCRIPT_ACTION_WAIT_TEMPLATE: {
+        CONF_ON_COMPLETE: _Block("actions", optional=True),
+        CONF_ON_TIMEOUT: _Block("actions", optional=True),
+    },
 }
 
 
@@ -397,11 +413,12 @@ async def _async_validate_nested_blocks(
     config: ConfigType,
     layout: _Layout,
     path: tuple[str | int, ...] = (),
-) -> None:
-    """Validate the blocks in config in place, following layout.
+) -> ConfigType:
+    """Return a copy of config with its blocks validated, following layout.
 
     The path of config in the action is prepended to validation errors.
     """
+    config = copy(config)
     for key, nested in layout.items():
         if isinstance(nested, _Block):
             if nested.optional and key not in config:
@@ -414,12 +431,17 @@ async def _async_validate_nested_blocks(
                 err.prepend([*path, key])
                 raise
         elif isinstance(nested, list):
-            for index, item in enumerate(config[key]):
+            config[key] = [
                 await _async_validate_nested_blocks(
                     hass, item, nested[0], (*path, key, index)
                 )
+                for index, item in enumerate(config[key])
+            ]
         else:
-            await _async_validate_nested_blocks(hass, config[key], nested, (*path, key))
+            config[key] = await _async_validate_nested_blocks(
+                hass, config[key], nested, (*path, key)
+            )
+    return config
 
 
 async def async_validate_actions_config(
@@ -458,8 +480,7 @@ async def async_validate_action_config(
 
     # Only the nested blocks are validated: _async_collect_platform_errors
     # relies on an action with nested blocks having no errors of its own
-    await _async_validate_nested_blocks(hass, config, layout)
-    return config
+    return await _async_validate_nested_blocks(hass, config, layout)
 
 
 _BLOCK_SCHEMAS: dict[_BlockKind, Callable[[Any], list[Any]]] = {
@@ -595,6 +616,15 @@ async def _async_collect_platform_errors(
             await _ITEM_VALIDATORS[item_kind](hass, validated)
         except (probatio.Invalid, exceptions.HomeAssistantError) as err:
             errors.extend(iter_validation_errors(err, path))
+        except Exception as err:
+            # A bug in the validator of an integration, logged here as each
+            # item is validated once
+            _LOGGER.exception(
+                "Unexpected error validating %s: %s", item_kind.removesuffix("s"), item
+            )
+            errors.extend(
+                iter_validation_errors(unexpected_validation_error(err), path)
+            )
     return errors
 
 
@@ -621,7 +651,8 @@ async def async_validate_block_collect_errors(
     Raises ValidationErrors if the block is not valid. The path of each error
     is its path in the submitted block. The errors of the schema come first,
     followed by the errors of the platforms for the items which pass their
-    own schema.
+    own schema. An exception of a platform which is not a validation error is
+    collected as the error of its item, and is logged with its traceback.
     """
     validated: list[Any] | None = None
     schema_errors: list[ValidationErrorInfo] = []
@@ -636,6 +667,12 @@ async def async_validate_block_collect_errors(
             return await _async_validate_block(hass, kind, validated)
         except (probatio.Invalid, exceptions.HomeAssistantError) as err:
             fail_fast_errors = list(iter_validation_errors(err))
+        except Exception as err:  # noqa: BLE001
+            # A bug in the validator of an integration, located and logged by
+            # the walk below
+            fail_fast_errors = list(
+                iter_validation_errors(unexpected_validation_error(err))
+            )
 
     # Not awaited in an except block: each error would be chained in a cycle
     platform_errors = await _async_collect_platform_errors(hass, kind, submitted)
@@ -1040,8 +1077,9 @@ class _ScriptRun:
         )
         # The enabled option was already rendered with the run variables when
         # this step started, don't let the condition render it again.
-        cond = await self._async_get_condition(
-            {key: value for key, value in self._action.items() if key != CONF_ENABLED}
+        cond = await self._script._async_get_condition(  # noqa: SLF001
+            {key: value for key, value in self._action.items() if key != CONF_ENABLED},
+            cache_key=id(self._action),
         )
         try:
             trace_element = trace_stack_top(trace_stack_cv)
@@ -1375,8 +1413,8 @@ class _ScriptRun:
         self._step_log("activate scene")
         trace_set_result(scene=self._action[CONF_SCENE])
         await self._hass.services.async_call(
-            scene.DOMAIN,
-            SERVICE_TURN_ON,
+            SCENE_DOMAIN,
+            SceneService.TURN_ON,
             {TargetKey.ENTITY_ID: self._action[CONF_SCENE]},
             blocking=True,
             context=self._context,
@@ -1532,6 +1570,7 @@ class _ScriptRun:
         if timeout == 0:
             self._changed()
             self._async_handle_timeout()
+            await self._async_run_wait_branch(CONF_ON_TIMEOUT)
             return
 
         futures, timeout_handle, timeout_future = self._async_futures_with_timeout(
@@ -1564,11 +1603,35 @@ class _ScriptRun:
             variables=variables,
         )
         if not remove_triggers:
+            if timeout_handle:
+                timeout_handle.cancel()
+            self._log("No triggers attached, skipping wait for trigger")
+            trace_update_result(triggers_attached=False)
             return
         self._changed()
         await self._async_wait_with_optional_timeout(
             futures, timeout_handle, timeout_future, remove_triggers
         )
+        if self._stop.done():
+            return
+        await self._async_run_wait_branch(
+            CONF_ON_COMPLETE if done.done() else CONF_ON_TIMEOUT
+        )
+
+    async def _async_run_wait_branch(
+        self, branch: Literal["on_complete", "on_timeout"]
+    ) -> None:
+        """Run the on_complete or on_timeout actions of a wait."""
+        if branch not in self._action:
+            return
+        wait_data = await self._script._async_get_wait_branch_data(  # noqa: SLF001
+            self._step
+        )
+        script = wait_data[branch]
+        if TYPE_CHECKING:
+            assert script is not None
+        with trace_path(branch):
+            await self._async_run_script(script)
 
     async def _async_step_wait_template(self) -> None:
         """Handle a wait template."""
@@ -1586,11 +1649,13 @@ class _ScriptRun:
         if condition.async_template(self._hass, wait_template, self._variables, False):
             self._variables["wait"]["completed"] = True
             self._changed()
+            await self._async_run_wait_branch(CONF_ON_COMPLETE)
             return
 
         if timeout == 0:
             self._changed()
             self._async_handle_timeout()
+            await self._async_run_wait_branch(CONF_ON_TIMEOUT)
             return
 
         futures, timeout_handle, timeout_future = self._async_futures_with_timeout(
@@ -1614,6 +1679,11 @@ class _ScriptRun:
         self._changed()
         await self._async_wait_with_optional_timeout(
             futures, timeout_handle, timeout_future, unsub
+        )
+        if self._stop.done():
+            return
+        await self._async_run_wait_branch(
+            CONF_ON_COMPLETE if done.done() else CONF_ON_TIMEOUT
         )
 
     ## Conversation actions ##
@@ -1744,6 +1814,19 @@ class _IfData(TypedDict):
     if_else: Script | None
 
 
+class _WaitBranchData(TypedDict):
+    on_complete: Script | None
+    on_timeout: Script | None
+
+
+_WAIT_ACTIONS = (cv.SCRIPT_ACTION_WAIT_FOR_TRIGGER, cv.SCRIPT_ACTION_WAIT_TEMPLATE)
+
+
+def _wait_branch_actions(step: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return the on_complete and on_timeout actions of a wait."""
+    return [*step.get(CONF_ON_COMPLETE, []), *step.get(CONF_ON_TIMEOUT, [])]
+
+
 @dataclass
 class ScriptRunResult:
     """Container with the result of a script run."""
@@ -1817,10 +1900,11 @@ class Script:
         self._max_exceeded = max_exceeded
         if script_mode == SCRIPT_MODE_QUEUED:
             self._queue_lck = asyncio.Lock()
-        self._condition_cache: dict[frozenset[tuple[str, str]], ConditionChecker] = {}
+        self._condition_cache: dict[int, ConditionChecker] = {}
         self._repeat_script: dict[int, Script] = {}
         self._choose_data: dict[int, _ChooseData] = {}
         self._if_data: dict[int, _IfData] = {}
+        self._wait_branch_data: dict[int, _WaitBranchData] = {}
         self._parallel_scripts: dict[int, list[Script]] = {}
         self._sequence_scripts: dict[int, Script] = {}
         self._unloaded = False
@@ -1873,6 +1957,11 @@ class Script:
             if_data["if_then"].update_logger(self._logger)
             if if_data["if_else"] is not None:
                 if_data["if_else"].update_logger(self._logger)
+        for wait_data in self._wait_branch_data.values():
+            if wait_data["on_complete"] is not None:
+                wait_data["on_complete"].update_logger(self._logger)
+            if wait_data["on_timeout"] is not None:
+                wait_data["on_timeout"].update_logger(self._logger)
 
     def _changed(self) -> None:
         if self._change_listener_job:
@@ -1903,26 +1992,32 @@ class Script:
     def referenced_labels(self) -> set[str]:
         """Return a set of referenced labels."""
         referenced_labels: set[str] = set()
-        Script._find_referenced_target(ATTR_LABEL_ID, referenced_labels, self.sequence)
+        Script._find_referenced_target(
+            TargetKey.LABEL_ID, referenced_labels, self.sequence
+        )
         return referenced_labels
 
     @cached_property
     def referenced_floors(self) -> set[str]:
         """Return a set of referenced fooors."""
         referenced_floors: set[str] = set()
-        Script._find_referenced_target(ATTR_FLOOR_ID, referenced_floors, self.sequence)
+        Script._find_referenced_target(
+            TargetKey.FLOOR_ID, referenced_floors, self.sequence
+        )
         return referenced_floors
 
     @cached_property
     def referenced_areas(self) -> set[str]:
         """Return a set of referenced areas."""
         referenced_areas: set[str] = set()
-        Script._find_referenced_target(ATTR_AREA_ID, referenced_areas, self.sequence)
+        Script._find_referenced_target(
+            TargetKey.AREA_ID, referenced_areas, self.sequence
+        )
         return referenced_areas
 
     @staticmethod
     def _find_referenced_target(
-        target: Literal["area_id", "floor_id", "label_id"],
+        target: Literal[TargetKey.AREA_ID, TargetKey.FLOOR_ID, TargetKey.LABEL_ID],
         referenced: set[str],
         sequence: Sequence[dict[str, Any]],
     ) -> None:
@@ -1941,11 +2036,14 @@ class Script:
             elif action == cv.SCRIPT_ACTION_CHECK_CONDITION:
                 referenced |= condition.async_extract_targets(step, target)
 
-            elif action == cv.SCRIPT_ACTION_WAIT_FOR_TRIGGER:
-                for trigger in step[CONF_WAIT_FOR_TRIGGER]:
+            elif action in _WAIT_ACTIONS:
+                for trigger in step.get(CONF_WAIT_FOR_TRIGGER, []):
                     referenced |= set(
                         trigger_helper.async_extract_targets(trigger, target)
                     )
+                Script._find_referenced_target(
+                    target, referenced, _wait_branch_actions(step)
+                )
 
             elif action == cv.SCRIPT_ACTION_CHOOSE:
                 for choice in step[CONF_CHOOSE]:
@@ -2009,9 +2107,10 @@ class Script:
             elif action == cv.SCRIPT_ACTION_CHECK_CONDITION:
                 referenced |= condition.async_extract_devices(step)
 
-            elif action == cv.SCRIPT_ACTION_WAIT_FOR_TRIGGER:
-                for trigger in step[CONF_WAIT_FOR_TRIGGER]:
+            elif action in _WAIT_ACTIONS:
+                for trigger in step.get(CONF_WAIT_FOR_TRIGGER, []):
                     referenced |= set(trigger_helper.async_extract_devices(trigger))
+                Script._find_referenced_devices(referenced, _wait_branch_actions(step))
 
             elif action == cv.SCRIPT_ACTION_DEVICE_AUTOMATION:
                 referenced.add(step[CONF_DEVICE_ID])
@@ -2079,16 +2178,17 @@ class Script:
             elif action == cv.SCRIPT_ACTION_CHECK_CONDITION:
                 referenced |= condition.async_extract_entities(step)
 
-            elif action == cv.SCRIPT_ACTION_WAIT_FOR_TRIGGER:
-                for trigger in step[CONF_WAIT_FOR_TRIGGER]:
+            elif action in _WAIT_ACTIONS:
+                for trigger in step.get(CONF_WAIT_FOR_TRIGGER, []):
                     referenced |= set(trigger_helper.async_extract_entities(trigger))
+                Script._find_referenced_entities(referenced, _wait_branch_actions(step))
 
             elif action == cv.SCRIPT_ACTION_DEVICE_AUTOMATION:
                 # Only extract the entity if it has been resolved to an entity
                 # id during validation; unvalidated configs hold an entity
                 # registry id.
                 if isinstance(
-                    entity_id := step.get(ATTR_ENTITY_ID), str
+                    entity_id := step.get(CONF_ENTITY_ID), str
                 ) and valid_entity_id(entity_id):
                     referenced.add(entity_id)
 
@@ -2329,6 +2429,13 @@ class Script:
                 if_data["if_else"]._async_unload()  # noqa: SLF001
         self._if_data.clear()
 
+        for wait_data in self._wait_branch_data.values():
+            if wait_data["on_complete"] is not None:
+                wait_data["on_complete"]._async_unload()  # noqa: SLF001
+            if wait_data["on_timeout"] is not None:
+                wait_data["on_timeout"]._async_unload()  # noqa: SLF001
+        self._wait_branch_data.clear()
+
         for scripts in self._parallel_scripts.values():
             for sub_script in scripts:
                 sub_script._async_unload()  # noqa: SLF001
@@ -2338,11 +2445,14 @@ class Script:
             sub_script._async_unload()  # noqa: SLF001
         self._sequence_scripts.clear()
 
-    async def _async_get_condition(self, config: ConfigType) -> ConditionChecker:
-        config_cache_key = frozenset((k, str(v)) for k, v in config.items())
-        if not (cond := self._condition_cache.get(config_cache_key)):
+    async def _async_get_condition(
+        self, config: ConfigType, *, cache_key: int | None = None
+    ) -> ConditionChecker:
+        if cache_key is None:
+            cache_key = id(config)
+        if not (cond := self._condition_cache.get(cache_key)):
             cond = await condition.async_from_config(self._hass, config)
-            self._condition_cache[config_cache_key] = cond
+            self._condition_cache[cache_key] = cond
         return cond
 
     def _prep_repeat_script(self, step: int) -> Script:
@@ -2472,6 +2582,46 @@ class Script:
             if_data = await self._async_prep_if_data(step)
             self._if_data[step] = if_data
         return if_data
+
+    async def _async_prep_wait_branch_data(self, step: int) -> _WaitBranchData:
+        """Prepare the on_complete and on_timeout scripts of a wait."""
+        action = self.sequence[step]
+        default_name = (
+            "Wait for trigger"
+            if cv.determine_script_action(action) == cv.SCRIPT_ACTION_WAIT_FOR_TRIGGER
+            else "Wait template"
+        )
+        step_name = action.get(CONF_ALIAS, f"{default_name} at step {step + 1}")
+
+        def prep_branch(branch: str) -> Script | None:
+            if branch not in action:
+                return None
+            sub_script = Script(
+                self._hass,
+                action[branch],
+                f"{self.name}: {step_name}: {branch}",
+                self.domain,
+                running_description=self.running_description,
+                script_mode=SCRIPT_MODE_PARALLEL,
+                max_runs=self.max_runs,
+                logger=self._logger,
+                top_level=False,
+            )
+            sub_script.change_listener = partial(
+                self._chain_change_listener, sub_script
+            )
+            return sub_script
+
+        return _WaitBranchData(
+            on_complete=prep_branch(CONF_ON_COMPLETE),
+            on_timeout=prep_branch(CONF_ON_TIMEOUT),
+        )
+
+    async def _async_get_wait_branch_data(self, step: int) -> _WaitBranchData:
+        if not (wait_data := self._wait_branch_data.get(step)):
+            wait_data = await self._async_prep_wait_branch_data(step)
+            self._wait_branch_data[step] = wait_data
+        return wait_data
 
     async def _async_prep_parallel_scripts(self, step: int) -> list[Script]:
         action = self.sequence[step]

@@ -2,7 +2,7 @@
   "domain": "velbus",
   "name": "Velbus",
   "categories": ["hubs_protocols.building_automation"],
-  "codeowners": ["@Cereal2nd", "@brefra"],
+  "codeowners": ["@cereal2nd", "@brefra"],
   "config_flow": true,
   "connectivity": ["network", "serial"],
   "dependencies": ["usb", "file_upload"],
@@ -16,8 +16,8 @@
     "velbus-protocol",
     "velbus-handler"
   ],
-  "quality_scale": "silver",
-  "requirements": ["velbus-aio==2026.11.4"],
+  "quality_scale": "platinum",
+  "requirements": ["velbus-aio==2026.12.2"],
   "usb": [
     {
       "pid": "0B1B",

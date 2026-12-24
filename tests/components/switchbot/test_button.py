@@ -29,7 +29,6 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.setup import async_setup_component
 
 from . import (
     AIR_PURIFIER_JP_SERVICE_INFO,
@@ -107,7 +106,6 @@ async def test_meter_pro_sync_datetime_button(
     device_class: str,
 ) -> None:
     """Test pressing the sync datetime button on Meter Pro and Meter Pro CO2."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, service_info)
 
     entry = mock_entry_factory(sensor_type)
@@ -170,7 +168,6 @@ async def test_meter_pro_co2_sync_datetime_button_with_timezone(
     expected_utc_offset_minutes: int,
 ) -> None:
     """Test sync datetime button with non-UTC timezone."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, WOMETERTHPC_SERVICE_INFO)
 
     entry = mock_entry_factory("meter_pro_co2")

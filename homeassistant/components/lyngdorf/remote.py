@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any, override
 
 from lyngdorf import LyngdorfReceiver, LyngdorfUnsupportedError, Remote
 
-from homeassistant.components.remote import ATTR_NUM_REPEATS, RemoteEntity
+from homeassistant.components.remote import RemoteEntity, RemoteServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -65,24 +65,26 @@ class LyngdorfRemote(LyngdorfEntity, RemoteEntity):
     @property
     def is_on(self) -> bool | None:
         """Return whether the device is on."""
-        return self._receiver.power_on
+        return self._receiver.power.value
 
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the device on."""
-        await self._receiver.set_power(True)
+        await self._receiver.power.set(True)
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the device off."""
-        await self._receiver.set_power(False)
+        await self._receiver.power.set(False)
 
     @override
     async def async_send_command(self, command: Iterable[str], **kwargs: Any) -> None:
         """Send a sequence of remote keys to the device."""
         # delay_secs is dropped: the library already paces its own writes.
         try:
-            await self._remote.send(command, num_repeats=kwargs[ATTR_NUM_REPEATS])
+            await self._remote.send(
+                command, num_repeats=kwargs[RemoteServiceArgument.NUM_REPEATS]
+            )
         except LyngdorfUnsupportedError as err:
             # The member value is what a caller sends: DIGIT_0 is "0", not "digit_0".
             keys = sorted(key.value for key in self._remote.keys)

@@ -4,6 +4,7 @@
       "already_configured": "[%key:common::config_flow::abort::already_configured_account%]",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "missing_configuration": "[%key:common::config_flow::abort::oauth2_missing_configuration%]",
+      "no_gateway_pin": "The discovered gateway did not announce its PIN.",
       "no_gateways": "No gateways were found for your account.",
       "reauth_wrong_account": "You can only reauthenticate this entry with the same Overkiz account and hub",
       "reconfigure_wrong_account": "You can only reconfigure this entry with the same Overkiz account and hub"
@@ -92,6 +93,9 @@
   },
   "entity": {
     "button": {
+      "close_tilt_one_step": {
+        "name": "Close tilt one step"
+      },
       "go_to_alias_favorite1": {
         "name": "My position"
       },
@@ -103,6 +107,9 @@
       },
       "go_to_alias_ventilation": {
         "name": "Ventilation position"
+      },
+      "open_tilt_one_step": {
+        "name": "Open tilt one step"
       }
     },
     "climate": {

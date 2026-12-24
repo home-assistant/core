@@ -53,6 +53,24 @@ def key_format_fixture() -> KeyFormat:
     return KeyFormat.PASCAL_CASE
 
 
+@pytest.fixture(name="api_version")
+def api_version_fixture() -> str | None:
+    """Return the REST API version the mocked OTBR reports, None if it has none."""
+    return "0.6.0"
+
+
+@pytest.fixture(autouse=True)
+def mock_api_version(
+    aioclient_mock: AiohttpClientMocker, api_version: str | None
+) -> None:
+    """Mock the REST API version endpoint."""
+    url = re.compile(r".*/\.well-known/thread/br-rest$")
+    if api_version is None:
+        aioclient_mock.get(url, status=HTTPStatus.NOT_FOUND)
+        return
+    aioclient_mock.get(url, json={"api": {"version": api_version}})
+
+
 @pytest.fixture(autouse=True)
 def mock_api_actions(
     aioclient_mock: AiohttpClientMocker, key_format: KeyFormat
