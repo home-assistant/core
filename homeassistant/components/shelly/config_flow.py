@@ -1454,6 +1454,8 @@ class OptionsFlowHandler(OptionsFlowWithReload):
             return self.async_abort(reason="no_scripts_support")
         if self.config_entry.runtime_data.rpc_zigbee_firmware:
             return self.async_abort(reason="zigbee_firmware")
+        if (coordinator := self.config_entry.runtime_data.rpc) is None:
+            return self.async_abort(reason="cannot_connect")
 
         errors: dict[str, str] = {}
         if user_input is not None:
@@ -1502,9 +1504,10 @@ class OptionsFlowHandler(OptionsFlowWithReload):
                             ): SelectSelector(
                                 SelectSelectorConfig(
                                     options=self._async_ble_address_options(
+                                        coordinator.bluetooth_source,
                                         current_filter.get(
                                             CONF_BLE_ALLOWED_ADDRESSES, []
-                                        )
+                                        ),
                                     ),
                                     multiple=True,
                                     custom_value=True,
@@ -1536,7 +1539,9 @@ class OptionsFlowHandler(OptionsFlowWithReload):
         )
 
     @callback
-    def _async_ble_address_options(self, selected: list[str]) -> list[SelectOptionDict]:
+    def _async_ble_address_options(
+        self, source: str, selected: list[str]
+    ) -> list[SelectOptionDict]:
         """Return the Bluetooth devices this Shelly currently hears.
 
         Addresses that are already selected are always included, so a
@@ -1545,10 +1550,7 @@ class OptionsFlowHandler(OptionsFlowWithReload):
         names: dict[str, str] = dict.fromkeys(selected, "")
         # Use this scanner's own cache: the global discovery list keeps only
         # one source per address and would hide devices another adapter hears.
-        coordinator = self.config_entry.runtime_data.rpc
-        if TYPE_CHECKING:
-            assert coordinator is not None
-        if scanner := async_scanner_by_source(self.hass, coordinator.bluetooth_source):
+        if scanner := async_scanner_by_source(self.hass, source):
             for address, (
                 device,
                 advertisement,
