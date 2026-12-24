@@ -718,7 +718,7 @@ async def test_merge_once_only_lists(hass: HomeAssistant) -> None:
 
 
 async def test_merge_keeps_falsy_list_items(hass: HomeAssistant) -> None:
-    """Test only empty items are dropped from lists inside a package."""
+    """Test values are kept and empty entries, like an empty include, are dropped."""
     packages = {
         "pack_1": {
             "script": {
@@ -727,7 +727,8 @@ async def test_merge_keeps_falsy_list_items(hass: HomeAssistant) -> None:
                         "levels": [0, 0.0, 25],
                         "flags": [True, False],
                         "names": ["", "a", None],
-                    }
+                    },
+                    "sequence": [{}, [], None, {"event": "test_event"}],
                 }
             }
         },
@@ -743,6 +744,7 @@ async def test_merge_keeps_falsy_list_items(hass: HomeAssistant) -> None:
         "flags": [True, False],
         "names": ["", "a"],
     }
+    assert config["script"]["demo"]["sequence"] == [{"event": "test_event"}]
     assert config["api"] == {"list_1": [0, 1, 0, 2]}
 
 

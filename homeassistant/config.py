@@ -691,7 +691,7 @@ def _recursive_merge(conf: dict[str, Any], package: dict[str, Any]) -> str | Non
                 item
                 for item in probatio.EnsureList()(conf.get(key))
                 + probatio.EnsureList()(pack_conf)
-                if item is not None
+                if item not in (None, {}, [])
             ]
 
         else:
