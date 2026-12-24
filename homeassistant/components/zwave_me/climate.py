@@ -7,9 +7,9 @@ from zwave_me_ws import ZWaveMeData
 from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -52,7 +52,7 @@ class ZWaveMeClimate(ZWaveMeEntity, ClimateEntity):
     @override
     def set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        if (temperature := kwargs.get(ATTR_TEMPERATURE)) is None:
+        if (temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
             return
 
         self.controller.zwave_api.send_command(

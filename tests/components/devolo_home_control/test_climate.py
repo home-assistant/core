@@ -7,12 +7,13 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.components.devolo_home_control.const import DOMAIN
-from homeassistant.const import ATTR_TEMPERATURE, STATE_UNAVAILABLE, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -44,7 +45,7 @@ async def test_climate(
     await hass.async_block_till_done()
     state = hass.states.get(f"{CLIMATE_DOMAIN}.test_test")
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_TEMPERATURE] == 21.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21.0
 
     # Test setting temperature
     with patch(

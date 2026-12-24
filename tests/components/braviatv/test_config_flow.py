@@ -27,7 +27,7 @@ from homeassistant.config_entries import (
     ConfigEntryDisabler,
 )
 from homeassistant.const import CONF_CLIENT_ID, CONF_HOST, CONF_MAC, CONF_PIN
-from homeassistant.core import HomeAssistant
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import instance_id
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
@@ -443,6 +443,7 @@ async def test_reauth_successful_psk(
         domain=DOMAIN,
         title="BRAVIA TV-Model",
         unique_id="very_unique_string",
+        minor_version=2,
         data={
             CONF_HOST: "bravia-host",
             CONF_MAC: "AA:BB:CC:DD:EE:FF",
@@ -638,6 +639,7 @@ def reconfigure_entry(hass: HomeAssistant) -> MockConfigEntry:
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id="very_unique_string",
+        minor_version=2,
         data={
             CONF_HOST: "bravia-host",
             CONF_PIN: "1234",
@@ -677,6 +679,7 @@ async def test_reconfigure(
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id="very_unique_string",
+        minor_version=2,
         data={
             CONF_HOST: "bravia-host",
             CONF_PIN: "1234",
@@ -786,42 +789,47 @@ async def test_reconfigure_unique_id_mismatch(
     mock_braviatv_client.set_wol_mode.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    ("entry_mac", "mac", "reason", "host"),
-    [
-        pytest.param(
-            "AA:BB:CC:DD:EE:FF",
-            "AA:BB:CC:DD:EE:FF",
-            "reconfigure_successful",
-            "10.0.0.2",
-            id="same_tv",
-        ),
-        pytest.param(
-            "AA:BB:CC:DD:EE:FF",
-            "11:22:33:44:55:66",
-            "unique_id_mismatch",
-            "bravia-host",
-            id="other_tv",
-        ),
-        pytest.param("", "", "unique_id_mismatch", "bravia-host", id="no_mac"),
-    ],
-)
-async def test_reconfigure_entry_without_unique_id(
-    hass: HomeAssistant,
-    mock_braviatv_client: AsyncMock,
-    entry_mac: str,
-    mac: str,
-    reason: str,
-    host: str,
+async def test_reconfigure_entry_without_unique_id_or_mac(
+    hass: HomeAssistant, mock_braviatv_client: AsyncMock
 ) -> None:
-    """Test reconfiguring a legacy entry without unique ID compares the MAC address."""
+    """Test reconfiguring an entry without unique ID or MAC can't verify the TV."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="",
+        minor_version=2,
+        data={
+            CONF_HOST: "bravia-host",
+            CONF_PIN: "1234",
+            CONF_MAC: "",
+            CONF_USE_PSK: True,
+            CONF_USE_SSL: False,
+        },
+        title="TV-Model",
+    )
+    config_entry.add_to_hass(hass)
+
+    result = await config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_HOST: "10.0.0.2"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "unique_id_mismatch"
+    assert config_entry.data[CONF_HOST] == "bravia-host"
+    mock_braviatv_client.set_wol_mode.assert_not_called()
+
+
+async def test_reconfigure_disabled_entry_without_unique_id_aborts(
+    hass: HomeAssistant,
+) -> None:
+    """Test reconfiguring a disabled legacy entry without unique ID aborts."""
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id="",
         data={
             CONF_HOST: "bravia-host",
             CONF_PIN: "1234",
-            CONF_MAC: entry_mac,
+            CONF_MAC: "AA:BB:CC:DD:EE:FF",
             CONF_USE_PSK: True,
         },
         disabled_by=ConfigEntryDisabler.USER,
@@ -830,16 +838,9 @@ async def test_reconfigure_entry_without_unique_id(
     config_entry.add_to_hass(hass)
 
     result = await config_entry.start_reconfigure_flow(hass)
-    mock_braviatv_client.get_system_info.return_value = BRAVIA_SYSTEM_INFO | {
-        "cid": "",
-        "macAddr": mac,
-    }
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], user_input={CONF_HOST: "10.0.0.2"}
-    )
 
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == reason
-    assert config_entry.data[CONF_HOST] == host
-    # The migration sets the unique ID once the entry is enabled
+    assert result["reason"] == "entry_disabled"
+    assert result["translation_domain"] == HOMEASSISTANT_DOMAIN
+    assert config_entry.data[CONF_HOST] == "bravia-host"
     assert config_entry.unique_id == ""

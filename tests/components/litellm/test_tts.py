@@ -14,18 +14,21 @@ from pytest_homeassistant.typing import ClientSessionGenerator
 from homeassistant.components import tts
 from homeassistant.components.litellm.const import CONF_TTS_VOICE, DOMAIN
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_CONTENT_ID,
     DOMAIN as MP_DOMAIN,
-    SERVICE_PLAY_MEDIA,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
 )
-from homeassistant.components.tts import TextToSpeechCommonOption
+from homeassistant.components.tts import (
+    TextToSpeechCommonOption,
+    TextToSpeechServiceArgument,
+)
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigSubentryData
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_API_KEY,
     CONF_MODEL,
     CONF_URL,
     STATE_UNAVAILABLE,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.core_config import async_process_ha_core_config
@@ -60,7 +63,7 @@ async def setup_internal_url(hass: HomeAssistant) -> None:
 @pytest.fixture
 async def calls(hass: HomeAssistant) -> list[ServiceCall]:
     """Mock media player calls."""
-    return async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    return async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
 
 @pytest.fixture
@@ -97,15 +100,15 @@ async def _speak(
         tts.DOMAIN,
         "speak",
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
-            tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-            tts.ATTR_MESSAGE: MESSAGE,
-            tts.ATTR_OPTIONS: options,
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: MESSAGE,
+            TextToSpeechServiceArgument.OPTIONS: options,
         },
         blocking=True,
     )
     return await retrieve_media(
-        hass, hass_client, calls[-1].data[ATTR_MEDIA_CONTENT_ID]
+        hass, hass_client, calls[-1].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID]
     )
 
 

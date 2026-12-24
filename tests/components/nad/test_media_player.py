@@ -6,13 +6,14 @@ import probatio
 import pytest
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_SELECT_SOURCE,
+    MediaPlayerEntityCapabilityAttribute,
+    MediaPlayerEntityStateAttribute,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
 )
 from homeassistant.components.nad.media_player import SOURCE_DICT_SCHEMA
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -88,15 +89,22 @@ async def test_source_selection_and_update(
         await hass.async_block_till_done()
 
         state = hass.states.get(ENTITY_ID)
-        assert state.attributes[ATTR_INPUT_SOURCE_LIST] == sorted(sources.values())
-        assert ATTR_INPUT_SOURCE not in state.attributes
+        assert state.attributes[
+            MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST
+        ] == sorted(sources.values())
+        assert MediaPlayerEntityStateAttribute.INPUT_SOURCE not in state.attributes
 
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_SELECT_SOURCE,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_INPUT_SOURCE: label},
+            MediaPlayerService.SELECT_SOURCE,
+            {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.SOURCE: label},
             blocking=True,
         )
 
     receiver.main_source.assert_any_call("=", source)
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_INPUT_SOURCE] == label
+    assert (
+        hass.states.get(ENTITY_ID).attributes[
+            MediaPlayerEntityStateAttribute.INPUT_SOURCE
+        ]
+        == label
+    )

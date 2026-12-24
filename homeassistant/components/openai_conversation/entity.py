@@ -108,7 +108,6 @@ from .const import (
     RECOMMENDED_VERBOSITY,
     RECOMMENDED_WEB_SEARCH_CONTEXT_SIZE,
     RECOMMENDED_WEB_SEARCH_INLINE_CITATIONS,
-    UNSUPPORTED_EXTENDED_CACHE_RETENTION_MODELS,
 )
 from .schema import adjust_schema
 
@@ -290,10 +289,7 @@ async def _transform_stream(  # noqa: C901 - This is complex, but better to have
     last_summary_index = None
     last_role: Literal["assistant", "tool_result"] | None = None
 
-    # Non-reasoning models don't follow our request to remove citations, so we remove
-    # them manually here. They always follow the same pattern: the citation is always
-    # in parentheses in Markdown format, the citation is always in a single delta event,
-    # and sometimes the closing parenthesis is split into a separate delta event.
+    # A Markdown citation's closing parenthesis can arrive in a separate delta.
     remove_parentheses: bool = False
     citation_regexp = re.compile(r"\(\[([^\]]+)\]\((https?:\/\/[^\)]+)\)")
 
@@ -552,11 +548,9 @@ class OpenAIBaseLLMEntity(Entity):
         )
 
         reasoning: Reasoning = {}
-        if model_args["model"].startswith(("o", "gpt-5", "gpt-6")):
-            reasoning["effort"] = (
-                options.get(CONF_REASONING_EFFORT, RECOMMENDED_REASONING_EFFORT)
-                if not model_args["model"].startswith("gpt-5-pro")
-                else "high"  # GPT-5 pro only supports reasoning.effort: high
+        if model_args["model"].startswith(("gpt-5", "gpt-6")):
+            reasoning["effort"] = options.get(
+                CONF_REASONING_EFFORT, RECOMMENDED_REASONING_EFFORT
             )
 
             reasoning_summary = options.get(
@@ -568,14 +562,18 @@ class OpenAIBaseLLMEntity(Entity):
             if options.get(CONF_PRO_MODE, RECOMMENDED_PRO_MODE):
                 reasoning["mode"] = "pro"
 
-        if model_args["model"].startswith(("gpt-5", "gpt-6")):
+            model_args["reasoning"] = reasoning
             model_args["text"] = {
                 "verbosity": options.get(CONF_VERBOSITY, RECOMMENDED_VERBOSITY)
             }
 
-        if not model_args["model"].startswith(
-            tuple(UNSUPPORTED_EXTENDED_CACHE_RETENTION_MODELS)
-        ):
+        if not reasoning or reasoning.get("effort") == "none":
+            model_args["top_p"] = options.get(CONF_TOP_P, RECOMMENDED_TOP_P)
+            model_args["temperature"] = options.get(
+                CONF_TEMPERATURE, RECOMMENDED_TEMPERATURE
+            )
+
+        if not model_args["model"].startswith(("gpt-4o", "gpt-4.1-mini")):
             if model_args["model"].startswith(("gpt-5.6", "gpt-6")):
                 model_args["prompt_cache_options"] = {"ttl": "30m"}
             else:
@@ -621,9 +619,7 @@ class OpenAIBaseLLMEntity(Entity):
                     )
                 )
 
-                if not model_args["model"].startswith("o"):
-                    # o-series models handle this correctly with just a prompt
-                    remove_citations = True
+                remove_citations = True
 
             tools.append(web_search)
 
@@ -645,38 +641,17 @@ class OpenAIBaseLLMEntity(Entity):
                 model=image_model,
                 output_format="png",
             )
-            complexity = None
             if image_model.startswith("gpt-image-2.6"):
                 match reasoning.get("effort"):
-                    case "none" | "minimal":
-                        complexity = "low"
+                    case "none":
+                        image_tool["complexity"] = "low"
                     case "xhigh" | "max":
-                        complexity = "high"
-            else:
-                # Older image models reject inherited complexity.
-                # More details: https://community.openai.com/t/responses-api-with-gpt-image-2-gives-complexity-low-is-not-supported-after-gpt-image-2-6-launch-with-temporary-hack/1412952/8
-                reasoning.pop("effort", None)
-            if complexity is not None:
-                image_tool["complexity"] = complexity  # type: ignore[typeddict-unknown-key]
-            if image_model in ("gpt-image-1", "gpt-image-1.5"):
-                image_tool["input_fidelity"] = "high"
+                        image_tool["complexity"] = "high"
             tools.append(image_tool)
             # Keep image state on OpenAI so follow-up prompts can continue by
             # conversation ID without resending the generated image data.
             model_args["store"] = True
             model_args["tool_choice"] = ToolChoiceTypesParam(type="image_generation")
-
-        if reasoning:
-            model_args["reasoning"] = reasoning
-
-        if (
-            not model_args["model"].startswith(("gpt-5", "gpt-6"))
-            or reasoning.get("effort") == "none"
-        ):
-            model_args["top_p"] = options.get(CONF_TOP_P, RECOMMENDED_TOP_P)
-            model_args["temperature"] = options.get(
-                CONF_TEMPERATURE, RECOMMENDED_TEMPERATURE
-            )
 
         if tools:
             model_args["tools"] = tools
@@ -734,6 +709,15 @@ class OpenAIBaseLLMEntity(Entity):
                         " continuing with default tier"
                     )
                     model_args["service_tier"] = "default"
+                    continue
+                if (
+                    model_args["service_tier"] == "ultrafast"
+                    and err.code == "rate_limit_exceeded"
+                ):
+                    LOGGER.info(
+                        "Ultrafast tier rate limited, retrying with priority tier"
+                    )
+                    model_args["service_tier"] = "priority"
                     continue
                 # pylint: disable-next=home-assistant-log-and-raise
                 LOGGER.error("Rate limited by OpenAI: %s", err)

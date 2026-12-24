@@ -6,6 +6,7 @@ from modbus_connection import ModbusConnectionError
 from modbus_connection.mock import MockModbusConnection, MockModbusUnit
 from pytest_homeassistant.common import MockConfigEntry
 
+from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -20,7 +21,7 @@ async def test_setup_entry_translates_shared_connection_error(
 
     with patch(
         "homeassistant.components.aerosmart.async_get_unit",
-        side_effect=HomeAssistantError("incompatible shared connection"),
+        side_effect=ModbusDeviceInUseError("incompatible shared connection"),
     ):
         await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
@@ -30,6 +31,24 @@ async def test_setup_entry_translates_shared_connection_error(
     assert mock_config_entry.error_reason_translation_placeholders == {
         "error": "incompatible shared connection"
     }
+
+
+async def test_setup_entry_does_not_translate_an_unrelated_error(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Only a shared Modbus link conflict becomes a translated setup error."""
+    mock_config_entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.aerosmart.async_get_unit",
+        side_effect=HomeAssistantError("other"),
+    ):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert mock_config_entry.error_reason_translation_key is None
 
 
 async def test_setup_entry_retries_after_connect_failure(

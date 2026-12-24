@@ -15,8 +15,15 @@ from homeassistant.const import CONF_API_KEY, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
 pytestmark = pytest.mark.usefixtures("mock_setup_entry")
+
+DHCP_SERVICE_INFO = DhcpServiceInfo(
+    hostname="hydrawise-6090",
+    ip="192.168.1.50",
+    macaddress="aabbccddeeff",
+)
 
 
 async def test_form(
@@ -180,6 +187,62 @@ async def test_form_already_configured(
     assert result["reason"] == "already_configured"
 
 
+@pytest.mark.usefixtures("mock_auth")
+async def test_dhcp_discovery(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_pydrawise: AsyncMock,
+    user: User,
+) -> None:
+    """Test a controller found by DHCP leads to the user step."""
+    mock_pydrawise.get_user.return_value = user
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_DHCP},
+        data=DHCP_SERVICE_INFO,
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert result["errors"] == {}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_USERNAME: "asdf@asdf.com",
+            CONF_PASSWORD: "__password__",
+            CONF_API_KEY: "__api-key__",
+        },
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "asdf@asdf.com"
+    assert result["data"] == {
+        CONF_USERNAME: "asdf@asdf.com",
+        CONF_PASSWORD: "__password__",
+        CONF_API_KEY: "__api-key__",
+    }
+    assert result["result"].unique_id == f"hydrawise-{user.customer_id}"
+    assert len(mock_setup_entry.mock_calls) == 1
+
+
+async def test_dhcp_discovery_already_configured(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test DHCP discovery aborts when an account is already configured."""
+    mock_config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_DHCP},
+        data=DHCP_SERVICE_INFO,
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
 async def test_reauth(
     hass: HomeAssistant,
     user: User,
@@ -195,6 +258,7 @@ async def test_reauth(
             CONF_PASSWORD: "bad-password",
             CONF_API_KEY: "__api-key__",
         },
+        minor_version=2,
         unique_id="hydrawise-12345",
     )
     mock_config_entry.add_to_hass(hass)
@@ -241,6 +305,7 @@ async def test_reauth_wrong_account(
             CONF_PASSWORD: "bad-password",
             CONF_API_KEY: "__api-key__",
         },
+        minor_version=2,
         unique_id="hydrawise-67890",
     )
     mock_config_entry.add_to_hass(hass)
@@ -277,6 +342,8 @@ async def test_reauth_legacy_entry(
         version=1,
     )
     mock_config_entry.add_to_hass(hass)
+    # Nothing migrates legacy entries, so set up first like at startup.
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
 
     result = await mock_config_entry.start_reauth_flow(hass)
     assert result["step_id"] == "reauth_confirm"
@@ -313,6 +380,7 @@ async def test_reauth_fails(
             CONF_PASSWORD: "bad-password",
             CONF_API_KEY: "__api-key__",
         },
+        minor_version=2,
         unique_id="hydrawise-12345",
     )
     mock_config_entry.add_to_hass(hass)
@@ -361,6 +429,7 @@ async def test_reconfigure(
             CONF_PASSWORD: "__password__",
             CONF_API_KEY: "__api-key__",
         },
+        minor_version=2,
         unique_id=f"hydrawise-{user.customer_id}",
     )
     mock_config_entry.add_to_hass(hass)
@@ -404,6 +473,7 @@ async def test_reconfigure_wrong_account(
             CONF_PASSWORD: "__password__",
             CONF_API_KEY: "__api-key__",
         },
+        minor_version=2,
         unique_id="hydrawise-67890",
     )
     mock_config_entry.add_to_hass(hass)
@@ -439,6 +509,7 @@ async def test_reconfigure_error(
             CONF_PASSWORD: "__password__",
             CONF_API_KEY: "__api-key__",
         },
+        minor_version=2,
         unique_id=f"hydrawise-{user.customer_id}",
     )
     mock_config_entry.add_to_hass(hass)
@@ -479,6 +550,8 @@ async def test_reconfigure_legacy_entry(
         version=1,
     )
     mock_config_entry.add_to_hass(hass)
+    # Nothing migrates legacy entries, so set up first like at startup.
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
     mock_pydrawise.get_user.return_value = user
 
     result = await mock_config_entry.start_reconfigure_flow(hass)

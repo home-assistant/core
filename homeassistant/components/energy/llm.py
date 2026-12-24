@@ -1,6 +1,8 @@
 """LLM tools for the energy integration."""
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, cast, override
+import uuid
 
 import probatio
 
@@ -20,41 +22,42 @@ from homeassistant.util.json import JsonObjectType, json_loads_object
 
 from .const import BATTERY_DIRECTIONS, DOMAIN
 from .data import (
-    DEVICE_CONSUMPTION_SCHEMA,
-    ENERGY_SOURCE_SCHEMA,
     EnergyManager,
     EnergyPreferences,
     EnergyPreferencesUpdate,
+    FixedCostType,
     async_get_manager,
+    source_id_prefix,
+)
+from .resources import (
+    DEVICE_CONSUMPTION_SCHEMA,
+    ENERGY_RESOURCES,
+    ENERGY_SOURCE_SCHEMA,
+    FIXED_COST_RESOURCES,
+    FIXED_COSTS_SCHEMA,
+    ElectricityResource,
+    EnergyResource,
 )
 from .validate import async_validate
 
-_SOURCE_KEYS = {
-    "grid": "grid_sources",
-    "solar": "solar_sources",
-    "battery": "battery_sources",
-    "gas": "gas_sources",
-    "water": "water_sources",
-    "home": "home_sources",
-}
-_DEVICE_KEYS = (
-    "device_consumption",
-    "device_consumption_water",
-    "device_consumption_gas",
+_METER_RESOURCES = tuple(
+    resource
+    for resource in ENERGY_RESOURCES.values()
+    if not isinstance(resource, ElectricityResource)
 )
 
 # The tool parameters only declare the fields, so every LLM can fill them in.
-# The schemas of data.py validate the values in async_call.
+# The energy schemas validate the values in async_call.
 _STR_OR_NONE = probatio.Any(None, str)
 _FLOAT_OR_NONE = probatio.Any(None, probatio.Coerce(float))
 
-_POWER_CONFIG: VolDictType = {
+_RATE_CONFIG: VolDictType = {
     probatio.Optional("stat_rate"): str,
     probatio.Optional("stat_rate_inverted"): str,
     probatio.Optional("stat_rate_from"): str,
     probatio.Optional("stat_rate_to"): str,
 }
-_POWER_CONFIG_DESCRIPTION = (
+_RATE_CONFIG_DESCRIPTION = (
     "Power sensors, used instead of stat_rate: one sensor in stat_rate, one with "
     "the opposite sign in stat_rate_inverted, or one per direction in "
     "stat_rate_from and stat_rate_to."
@@ -77,8 +80,8 @@ _GRID_SOURCE: VolDictType = {
     probatio.Optional("entity_energy_price_export"): _STR_OR_NONE,
     probatio.Optional("number_energy_price_export"): _FLOAT_OR_NONE,
     probatio.Optional("stat_rate"): str,
-    probatio.Optional("power_config", description=_POWER_CONFIG_DESCRIPTION): (
-        _POWER_CONFIG
+    probatio.Optional("rate_config", description=_RATE_CONFIG_DESCRIPTION): (
+        _RATE_CONFIG
     ),
     probatio.Optional("name"): str,
 }
@@ -93,8 +96,8 @@ _BATTERY_SOURCE: VolDictType = {
     probatio.Optional("stat_energy_to"): str,
     **{probatio.Optional(energy_key): str for energy_key, _ in BATTERY_DIRECTIONS},
     probatio.Optional("stat_rate"): str,
-    probatio.Optional("power_config", description=_POWER_CONFIG_DESCRIPTION): {
-        **_POWER_CONFIG,
+    probatio.Optional("rate_config", description=_RATE_CONFIG_DESCRIPTION): {
+        **_RATE_CONFIG,
         **{probatio.Optional(power_key): str for _, power_key in BATTERY_DIRECTIONS},
     },
     probatio.Optional("stat_soc"): str,
@@ -113,10 +116,39 @@ _HOME_SOURCE: VolDictType = {
     probatio.Optional("stat_rate"): str,
     probatio.Optional("name"): str,
 }
-_DEVICE_DESCRIPTION = (
-    "devices. stat_consumption is the meter of the device, included_in_stat the "
-    "stat_consumption of a device whose meter also measures this device."
-)
+
+
+def _meter_description(resource: EnergyResource) -> str:
+    """Return the description of the meter sources of a resource."""
+    name = resource.key
+    unit = ""
+    price = ""
+    if len(resource.usage_unit_classes) == 1 and not (
+        resource.default_price_unit_from_system
+    ):
+        spec = resource.usage_unit_classes[0]
+        unit = f", in {spec.unit_class} units"
+        price = f" The price is per {spec.default_metric}."
+    return (
+        f"{name.capitalize()} meters. stat_energy_from is the meter of the used "
+        f"{name}{unit}. {_COSTS_DESCRIPTION}{price}"
+    )
+
+
+def _one_of(values: tuple[str, ...]) -> str:
+    """Return the values as a list of alternatives."""
+    return f"{', '.join(values[:-1])} or {values[-1]}"
+
+
+_FIXED_COST_FIELDS = ("resource", "name", "number_amount", "entity_amount", "period")
+_FIXED_COST: VolDictType = {
+    probatio.Optional("id"): _STR_OR_NONE,
+    probatio.Required("resource"): str,
+    probatio.Required("name"): str,
+    probatio.Optional("number_amount"): _FLOAT_OR_NONE,
+    probatio.Optional("entity_amount"): _STR_OR_NONE,
+    probatio.Required("period"): str,
+}
 
 _PARAMETERS = probatio.Schema(
     {
@@ -149,20 +181,12 @@ _PARAMETERS = probatio.Schema(
                 "with the usable capacity."
             ),
         ): [_BATTERY_SOURCE],
-        probatio.Optional(
-            "gas_sources",
-            description=(
-                "Gas meters. stat_energy_from is the meter of the used gas. "
-                f"{_COSTS_DESCRIPTION}"
-            ),
-        ): [_METER_SOURCE],
-        probatio.Optional(
-            "water_sources",
-            description=(
-                "Water meters. stat_energy_from is the meter of the used water. "
-                f"{_COSTS_DESCRIPTION}"
-            ),
-        ): [_METER_SOURCE],
+        **{
+            probatio.Optional(
+                f"{resource.key}_sources", description=_meter_description(resource)
+            ): [_METER_SOURCE]
+            for resource in _METER_RESOURCES
+        },
         probatio.Optional(
             "home_sources",
             description=(
@@ -170,39 +194,101 @@ _PARAMETERS = probatio.Schema(
             ),
         ): [_HOME_SOURCE],
         probatio.Optional(
-            "device_consumption", description=f"Electricity {_DEVICE_DESCRIPTION}"
+            "devices",
+            description=(
+                "Devices that track their consumption. resource is "
+                f"{_one_of(tuple(ENERGY_RESOURCES))}. stat_consumption is the "
+                "meter of the device, included_in_stat the stat_consumption of a "
+                "device whose meter also measures this device."
+            ),
         ): [DEVICE_CONSUMPTION_SCHEMA],
         probatio.Optional(
-            "device_consumption_water", description=f"Water {_DEVICE_DESCRIPTION}"
-        ): [DEVICE_CONSUMPTION_SCHEMA],
-        probatio.Optional(
-            "device_consumption_gas", description=f"Gas {_DEVICE_DESCRIPTION}"
-        ): [DEVICE_CONSUMPTION_SCHEMA],
+            "fixed_costs",
+            description=(
+                "Fixed costs, like standing charges, that are charged at the start "
+                f"of each period. resource is {_one_of(FIXED_COST_RESOURCES)}, and "
+                "period is "
+                "day, month or year. The amount per period, in the currency of Home "
+                "Assistant, is the number in number_amount or the state of the "
+                "entity in entity_amount. id identifies an existing fixed cost: "
+                "send it back to change that fixed cost and keep its history. "
+                "Without id, a fixed cost takes the id of the current one with the "
+                "same resource and name when it is clear which one that is. Send a new "
+                "id to start a fixed cost with a new history."
+            ),
+        ): [_FIXED_COST],
     }
 )
+
+
+def _source_key(source: Mapping[str, Any]) -> str:
+    """Return the key of the list of a source in the tool parameters."""
+    return f"{source_id_prefix(source)}_sources"
+
+
+def _source_keys() -> dict[tuple[str, str], str]:
+    """Return the key of the list of each resource and source type."""
+    return {
+        (resource.key, source_type): _source_key(
+            {"resource": resource.key, "type": source_type}
+        )
+        for resource in ENERGY_RESOURCES.values()
+        for source_type in resource.source_schemas()
+    }
 
 
 def _split_by_type(
     preferences: EnergyPreferences, values: list[Any]
 ) -> dict[str, list[Any]]:
     """Return the values of the energy sources, in the same order, per source type."""
-    split: dict[str, list[Any]] = {key: [] for key in _SOURCE_KEYS.values()}
-    for source, value in zip(preferences["energy_sources"], values, strict=True):
-        split[_SOURCE_KEYS[source["type"]]].append(value)
+    split: dict[str, list[Any]] = {key: [] for key in _source_keys().values()}
+    for source, value in zip(preferences["sources"], values, strict=True):
+        split.setdefault(_source_key(source), []).append(value)
     return split
+
+
+def _with_ids(
+    current: list[FixedCostType], fixed_costs: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Return the fixed costs, each with an ID.
+
+    A fixed cost without an ID reuses the ID of a current fixed cost that is the
+    same, or else of the only one with the same resource and name, so a repeated call
+    keeps the sensors. Otherwise it gets a new ID.
+    """
+    given = {fixed_cost.get("id") for fixed_cost in fixed_costs}
+    unclaimed = [existing for existing in current if existing["id"] not in given]
+    ids = [fixed_cost.get("id") for fixed_cost in fixed_costs]
+    for fields, unique in ((_FIXED_COST_FIELDS, False), (("resource", "name"), True)):
+        for index, fixed_cost in enumerate(fixed_costs):
+            if ids[index]:
+                continue
+            matches = [
+                existing
+                for existing in unclaimed
+                if all(existing.get(field) == fixed_cost.get(field) for field in fields)
+            ]
+            if matches and not (unique and len(matches) > 1):
+                unclaimed.remove(matches[0])
+                ids[index] = matches[0]["id"]
+    return [
+        {**fixed_cost, "id": fixed_cost_id or str(uuid.uuid4())}
+        for fixed_cost, fixed_cost_id in zip(fixed_costs, ids, strict=True)
+    ]
 
 
 def _format_preferences(preferences: EnergyPreferences) -> JsonObjectType:
     """Return the preferences with the energy sources per type, without the type."""
     sources = [
-        {key: value for key, value in source.items() if key != "type"}
-        for source in preferences["energy_sources"]
+        {key: value for key, value in source.items() if key not in ("resource", "type")}
+        for source in preferences["sources"]
     ]
     return cast(
         JsonObjectType,
         {
             **_split_by_type(preferences, sources),
-            **{key: preferences.get(key, []) for key in _DEVICE_KEYS},
+            "devices": preferences["devices"],
+            "fixed_costs": preferences["fixed_costs"],
         },
     )
 
@@ -214,8 +300,9 @@ class GetPreferencesTool(Tool):
     title = "Get energy preferences"
     description = (
         "Get the energy preferences that the energy dashboard uses: the grid, "
-        "solar, battery, gas, water and home energy sources, and the devices that "
-        "track their electricity, water and gas consumption."
+        "solar, battery, gas, water, heat and home energy sources, the devices "
+        "that track their electricity, water, gas and heat consumption, and the "
+        "fixed costs, like standing charges, of the grid, gas, water and heat."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
@@ -238,12 +325,13 @@ class UpdatePreferencesTool(Tool):
     name = "energy__update_preferences"
     title = "Update energy preferences"
     description = (
-        "Update the energy preferences that the energy dashboard uses. Each given "
-        "list replaces the complete current list, so get the preferences first and "
-        "send all items of a list, also the items that do not change. Lists that "
-        "are not given stay the same. Fields that start with stat_ hold statistic "
-        "IDs, usually the entity IDs of sensors. stat_rate is a power or flow rate "
-        "sensor. Returns the new preferences and the validation issues of each item."
+        "Update the energy preferences that the energy dashboard uses: the energy "
+        "sources, the devices and the fixed costs. Each given list replaces the "
+        "complete current list, so get the preferences first and send all items of "
+        "a list, also the items that do not change. Lists that are not given stay "
+        "the same. Fields that start with stat_ hold statistic IDs, usually the "
+        "entity IDs of sensors. stat_rate is a power or flow rate sensor. Returns "
+        "the new preferences and the validation issues of each item."
     )
     annotations = ToolAnnotations(
         read_only=False, destructive=True, idempotent=True, open_world=False
@@ -260,16 +348,25 @@ class UpdatePreferencesTool(Tool):
         manager = await async_get_manager(hass)
         current = manager.data or EnergyManager.default_preferences()
 
-        update: dict[str, Any] = {key: args[key] for key in _DEVICE_KEYS if key in args}
-        if any(key in args for key in _SOURCE_KEYS.values()):
+        update: dict[str, Any] = {}
+        if "devices" in args:
+            update["devices"] = args["devices"]
+        source_keys = _source_keys()
+        if any(key in args for key in source_keys.values()):
             lists = {**_format_preferences(current), **args}
             sources = [
-                {"type": source_type, **item}
-                for source_type, key in _SOURCE_KEYS.items()
+                {"resource": resource, "type": source_type, **item}
+                for (resource, source_type), key in source_keys.items()
                 for item in lists[key]
             ]
             try:
-                update["energy_sources"] = ENERGY_SOURCE_SCHEMA(sources)
+                update["sources"] = ENERGY_SOURCE_SCHEMA(sources)
+            except probatio.Invalid as err:
+                return ToolResult(data={"error": str(err)}, error=True)
+        if "fixed_costs" in args:
+            fixed_costs = _with_ids(current["fixed_costs"], args["fixed_costs"])
+            try:
+                update["fixed_costs"] = FIXED_COSTS_SCHEMA(fixed_costs)
             except probatio.Invalid as err:
                 return ToolResult(data={"error": str(err)}, error=True)
 
@@ -283,12 +380,12 @@ class UpdatePreferencesTool(Tool):
         validation = json_loads_object(
             json_dumps((await async_validate(hass)).as_dict())
         )
-        energy_validation = cast(list[Any], validation.pop("energy_sources"))
+        source_validation = cast(list[Any], validation.pop("sources"))
         return ToolResult(
             data={
                 "preferences": _format_preferences(preferences),
                 "validation": {
-                    **_split_by_type(preferences, energy_validation),
+                    **_split_by_type(preferences, source_validation),
                     **validation,
                 },
             }

@@ -3,20 +3,23 @@
 from enum import StrEnum
 import logging
 
+from aiohttp import ClientError
 import probatio
+from pynintendoauth.exceptions import HttpException
 from pynintendoparental.const import DAYS_OF_WEEK
 from pynintendoparental.device import Device
 from pynintendoparental.enum import SafeLaunchSetting
 from pynintendoparental.exceptions import (
     BedtimeOutOfRangeError,
     ExtraPlayingTimeActiveError,
+    ExtraPlayingTimeRequestError,
     InvalidDeviceStateError,
 )
 from pynintendoparental.player import Player
 
 from homeassistant.const import CommonServiceArgument
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import (
     config_validation as cv,
     entity_registry as er,
@@ -42,6 +45,7 @@ class NintendoParentalService(StrEnum):
     """Store keys for Nintendo Parental services."""
 
     ADD_BONUS_TIME = "add_bonus_time"
+    CANCEL_BONUS_TIME = "cancel_bonus_time"
     UPDATE_PIN_CODE = "update_pin_code"
     PLAYER_USAGE_REPORT = "player_usage_report"
     DEVICE_USAGE_REPORT = "device_usage_report"
@@ -64,11 +68,12 @@ def async_setup_services(
     hass: HomeAssistant,
 ):
     """Set up the Nintendo Parental services."""
-    hass.services.async_register(
-        domain=DOMAIN,
-        service=NintendoParentalService.ADD_BONUS_TIME,
-        service_func=async_add_bonus_time,
-        schema=probatio.Schema(
+    service.async_register_admin_service(
+        hass,
+        DOMAIN,
+        NintendoParentalService.ADD_BONUS_TIME,
+        async_add_bonus_time,
+        probatio.Schema(
             {
                 probatio.Required(CommonServiceArgument.DEVICE_ID): cv.string,
                 probatio.Required(
@@ -120,6 +125,17 @@ def async_setup_services(
                 probatio.Optional(
                     NintendoParentalServiceArgument.MAX_PLAY_TIME
                 ): probatio.All(int, probatio.Range(min=0, max=360)),
+            }
+        ),
+    )
+    service.async_register_admin_service(
+        hass,
+        DOMAIN,
+        NintendoParentalService.CANCEL_BONUS_TIME,
+        async_cancel_bonus_time,
+        probatio.Schema(
+            {
+                probatio.Required(CommonServiceArgument.DEVICE_ID): cv.string,
             }
         ),
     )
@@ -200,7 +216,32 @@ async def async_add_bonus_time(call: ServiceCall) -> None:
     device_id: str = data[CommonServiceArgument.DEVICE_ID]
     bonus_time: int = data[NintendoParentalServiceArgument.BONUS_TIME]
     device = _get_nintendo_device(call.hass, device_id)
-    return await device.add_extra_time(bonus_time)
+    try:
+        await device.add_extra_time(bonus_time)
+    except ExtraPlayingTimeRequestError as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="add_bonus_time_failed",
+            translation_placeholders={"status": err.status},
+        ) from err
+
+
+async def async_cancel_bonus_time(call: ServiceCall) -> None:
+    """Cancel bonus time on a device."""
+    device_id: str = call.data[CommonServiceArgument.DEVICE_ID]
+    device = _get_nintendo_device(call.hass, device_id)
+    try:
+        await device.cancel_extra_time()
+    except (
+        ExtraPlayingTimeRequestError,
+        HttpException,
+        ClientError,
+        TimeoutError,
+    ) as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="cancel_bonus_time_failed",
+        ) from err
 
 
 async def async_update_pin_code(call: ServiceCall) -> None:

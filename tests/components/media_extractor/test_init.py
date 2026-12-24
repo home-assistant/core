@@ -2,7 +2,6 @@
 
 import os
 import os.path
-from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -17,7 +16,6 @@ from homeassistant.components.media_extractor.services import (
 )
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.setup import async_setup_component
 
 from . import YOUTUBE_EMPTY_PLAYLIST, YOUTUBE_PLAYLIST, YOUTUBE_VIDEO, MockYoutubeDL
 from .const import NO_FORMATS_RESPONSE, SOUNDCLOUD_TRACK
@@ -49,11 +47,11 @@ async def test_extract_media_service(
     hass: HomeAssistant,
     mock_youtube_dl: MockYoutubeDL,
     snapshot: SnapshotAssertion,
-    empty_media_extractor_config: dict[str, Any],
+    mock_config_entry: MockConfigEntry,
     url: str,
 ) -> None:
     """Test play media service is registered."""
-    await async_setup_component(hass, DOMAIN, empty_media_extractor_config)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     assert (
@@ -71,11 +69,11 @@ async def test_extract_media_service(
 async def test_extracting_playlist_no_entries(
     hass: HomeAssistant,
     mock_youtube_dl: MockYoutubeDL,
-    empty_media_extractor_config: dict[str, Any],
+    mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test extracting a playlist without entries."""
 
-    await async_setup_component(hass, DOMAIN, empty_media_extractor_config)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     with pytest.raises(
         HomeAssistantError, match="The playlist does not contain any media"
@@ -103,12 +101,12 @@ async def test_play_media_service(
     mock_youtube_dl: MockYoutubeDL,
     service_calls: list[ServiceCall],
     snapshot: SnapshotAssertion,
-    empty_media_extractor_config: dict[str, Any],
+    mock_config_entry: MockConfigEntry,
     media_content_id: str,
     media_content_type: str,
 ) -> None:
     """Test play media service is registered."""
-    await async_setup_component(hass, DOMAIN, empty_media_extractor_config)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     await hass.services.async_call(
@@ -128,7 +126,7 @@ async def test_play_media_service(
 
 async def test_download_error(
     hass: HomeAssistant,
-    empty_media_extractor_config: dict[str, Any],
+    mock_config_entry: MockConfigEntry,
     service_calls: list[ServiceCall],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -138,7 +136,7 @@ async def test_download_error(
         "homeassistant.components.media_extractor.services.YoutubeDL.extract_info",
         side_effect=DownloadError("Message"),
     ):
-        await async_setup_component(hass, DOMAIN, empty_media_extractor_config)
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
 
         await hass.services.async_call(
@@ -159,13 +157,13 @@ async def test_download_error(
 async def test_no_target_entity(
     hass: HomeAssistant,
     mock_youtube_dl: MockYoutubeDL,
-    empty_media_extractor_config: dict[str, Any],
+    mock_config_entry: MockConfigEntry,
     service_calls: list[ServiceCall],
     snapshot: SnapshotAssertion,
 ) -> None:
     """Test having no target entity."""
 
-    await async_setup_component(hass, DOMAIN, empty_media_extractor_config)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     await hass.services.async_call(
@@ -186,13 +184,13 @@ async def test_no_target_entity(
 async def test_playlist(
     hass: HomeAssistant,
     mock_youtube_dl: MockYoutubeDL,
-    empty_media_extractor_config: dict[str, Any],
+    mock_config_entry: MockConfigEntry,
     service_calls: list[ServiceCall],
     snapshot: SnapshotAssertion,
 ) -> None:
     """Test extracting a playlist."""
 
-    await async_setup_component(hass, DOMAIN, empty_media_extractor_config)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     await hass.services.async_call(
@@ -213,13 +211,13 @@ async def test_playlist(
 async def test_playlist_no_entries(
     hass: HomeAssistant,
     mock_youtube_dl: MockYoutubeDL,
-    empty_media_extractor_config: dict[str, Any],
+    mock_config_entry: MockConfigEntry,
     service_calls: list[ServiceCall],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test extracting a playlist without entries."""
 
-    await async_setup_component(hass, DOMAIN, empty_media_extractor_config)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     await hass.services.async_call(
@@ -241,7 +239,7 @@ async def test_playlist_no_entries(
 
 async def test_query_error(
     hass: HomeAssistant,
-    empty_media_extractor_config: dict[str, Any],
+    mock_config_entry: MockConfigEntry,
     service_calls: list[ServiceCall],
 ) -> None:
     """Test handling error with query."""
@@ -258,7 +256,7 @@ async def test_query_error(
             side_effect=DownloadError("Message"),
         ),
     ):
-        await async_setup_component(hass, DOMAIN, empty_media_extractor_config)
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
 
         await hass.services.async_call(
@@ -278,12 +276,12 @@ async def test_query_error(
 async def test_cookiefile_detection(
     hass: HomeAssistant,
     mock_youtube_dl: MockYoutubeDL,
-    empty_media_extractor_config: dict[str, Any],
+    mock_config_entry: MockConfigEntry,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test cookie file detection."""
 
-    await async_setup_component(hass, DOMAIN, empty_media_extractor_config)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     cookies_dir = os.path.join(hass.config.config_dir, "media_extractor")

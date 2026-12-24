@@ -14,13 +14,8 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.comelit.const import SCAN_INTERVAL
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TOGGLE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, Platform
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -51,9 +46,9 @@ async def test_all_entities(
 @pytest.mark.parametrize(
     ("service", "status"),
     [
-        (SERVICE_TURN_OFF, STATE_OFF),
-        (SERVICE_TURN_ON, STATE_ON),
-        (SERVICE_TOGGLE, STATE_ON),
+        (SwitchService.TURN_OFF, STATE_OFF),
+        (SwitchService.TURN_ON, STATE_ON),
+        (SwitchService.TOGGLE, STATE_ON),
     ],
 )
 async def test_switch_set_state(
@@ -74,7 +69,7 @@ async def test_switch_set_state(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     mock_serial_bridge.set_device_status.assert_called()

@@ -7,16 +7,16 @@ from pymystrom.exceptions import MyStromConnectionError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from homeassistant.components.light import SCAN_INTERVAL
+from homeassistant.components.light import SCAN_INTERVAL, LightService
 from homeassistant.components.mystrom.const import DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_OFF, SERVICE_TURN_ON
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from .test_init import init_integration
 
 
-@pytest.mark.parametrize("service", [SERVICE_TURN_ON, SERVICE_TURN_OFF])
+@pytest.mark.parametrize("service", [LightService.TURN_ON, LightService.TURN_OFF])
 async def test_light_action_raises_when_bulb_unreachable(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
@@ -38,7 +38,7 @@ async def test_light_action_raises_when_bulb_unreachable(
         await hass.services.async_call(
             "light",
             service,
-            {ATTR_ENTITY_ID: "light.mystrom_device"},
+            {TargetKey.ENTITY_ID: "light.mystrom_device"},
             blocking=True,
         )
 

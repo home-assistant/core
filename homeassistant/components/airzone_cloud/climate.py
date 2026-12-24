@@ -39,19 +39,17 @@ from aioairzone_cloud.const import (
 )
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     FAN_AUTO,
     FAN_HIGH,
     FAN_LOW,
     FAN_MEDIUM,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -321,27 +319,30 @@ class AirzoneDeviceClimate(AirzoneClimate):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        hvac_mode = kwargs.get(ATTR_HVAC_MODE)
+        hvac_mode = kwargs.get(ClimateServiceArgument.HVAC_MODE)
         if hvac_mode is not None:
             await self.async_set_hvac_mode(hvac_mode)
 
         params: dict[str, Any] = {}
-        if ATTR_TEMPERATURE in kwargs:
+        if ClimateServiceArgument.TEMPERATURE in kwargs:
             params[API_SETPOINT] = {
-                API_VALUE: kwargs[ATTR_TEMPERATURE],
+                API_VALUE: kwargs[ClimateServiceArgument.TEMPERATURE],
                 API_OPTS: {
                     API_UNITS: TemperatureUnit.CELSIUS.value,
                 },
             }
-        if ATTR_TARGET_TEMP_LOW in kwargs and ATTR_TARGET_TEMP_HIGH in kwargs:
+        if (
+            ClimateServiceArgument.TARGET_TEMP_LOW in kwargs
+            and ClimateServiceArgument.TARGET_TEMP_HIGH in kwargs
+        ):
             params[API_SP_AIR_COOL] = {
-                API_VALUE: kwargs[ATTR_TARGET_TEMP_HIGH],
+                API_VALUE: kwargs[ClimateServiceArgument.TARGET_TEMP_HIGH],
                 API_OPTS: {
                     API_UNITS: TemperatureUnit.CELSIUS.value,
                 },
             }
             params[API_SP_AIR_HEAT] = {
-                API_VALUE: kwargs[ATTR_TARGET_TEMP_LOW],
+                API_VALUE: kwargs[ClimateServiceArgument.TARGET_TEMP_LOW],
                 API_OPTS: {
                     API_UNITS: TemperatureUnit.CELSIUS.value,
                 },
@@ -381,14 +382,14 @@ class AirzoneDeviceGroupClimate(AirzoneClimate):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        hvac_mode = kwargs.get(ATTR_HVAC_MODE)
+        hvac_mode = kwargs.get(ClimateServiceArgument.HVAC_MODE)
         if hvac_mode is not None:
             await self.async_set_hvac_mode(hvac_mode)
 
         params: dict[str, Any] = {}
-        if ATTR_TEMPERATURE in kwargs:
+        if ClimateServiceArgument.TEMPERATURE in kwargs:
             params[API_PARAMS] = {
-                API_SETPOINT: kwargs[ATTR_TEMPERATURE],
+                API_SETPOINT: kwargs[ClimateServiceArgument.TEMPERATURE],
             }
             params[API_OPTS] = {
                 API_UNITS: TemperatureUnit.CELSIUS.value,

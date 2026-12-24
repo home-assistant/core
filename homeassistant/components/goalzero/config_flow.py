@@ -50,13 +50,7 @@ class GoalZeroFlowHandler(ConfigFlow, domain=DOMAIN):
                 data={CONF_HOST: self._discovered_ip},
             )
 
-        return self.async_show_form(
-            step_id="confirm_discovery",
-            description_placeholders={
-                "host": self._discovered_ip,
-                "name": DEFAULT_NAME,
-            },
-        )
+        return self.async_show_form(step_id="confirm_discovery")
 
     @override
     async def async_step_user(

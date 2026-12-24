@@ -17,8 +17,16 @@ from homeassistant.components.nightscout.coordinator import (
     SCAN_INTERVAL,
     STATUS_SCAN_INTERVAL,
 )
-from homeassistant.components.sensor import ATTR_STATE_CLASS, SensorStateClass
-from homeassistant.const import ATTR_DATE, ATTR_ICON, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.components.sensor import (
+    SensorEntityCapabilityAttribute,
+    SensorStateClass,
+)
+from homeassistant.const import (
+    ATTR_DATE,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    EntityStateAttribute,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -104,8 +112,11 @@ async def test_sensor_attributes(hass: HomeAssistant) -> None:
     assert attr[ATTR_DELTA] == reading.delta  # pylint: disable=maybe-no-member
     assert attr[ATTR_DEVICE] == reading.device  # pylint: disable=maybe-no-member
     assert attr[ATTR_DIRECTION] == reading.direction  # pylint: disable=maybe-no-member
-    assert attr[ATTR_ICON] == "mdi:arrow-bottom-right"
-    assert attr[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert attr[EntityStateAttribute.ICON] == "mdi:arrow-bottom-right"
+    assert (
+        attr[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
 
 async def test_glucose_sensors(hass: HomeAssistant) -> None:

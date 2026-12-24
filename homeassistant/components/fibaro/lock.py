@@ -22,8 +22,7 @@ async def async_setup_entry(
         [
             FibaroLock(device, controller)
             for device in controller.fibaro_devices[Platform.LOCK]
-        ],
-        True,
+        ]
     )
 
 
@@ -34,16 +33,14 @@ class FibaroLock(FibaroEntity, LockEntity):
     def lock(self, **kwargs: Any) -> None:
         """Lock the device."""
         self.action("secure")
-        self._attr_is_locked = True
 
     @override
     def unlock(self, **kwargs: Any) -> None:
         """Unlock the device."""
         self.action("unsecure")  # codespell:ignore unsecure
-        self._attr_is_locked = False
 
     @override
-    def update(self) -> None:
+    def _async_update_data(self) -> None:
         """Update device state."""
-        super().update()
+        super()._async_update_data()
         self._attr_is_locked = self.current_binary_state

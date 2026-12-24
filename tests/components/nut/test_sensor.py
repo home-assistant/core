@@ -9,14 +9,12 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from homeassistant.components.nut.const import DOMAIN
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_HOST,
     CONF_PORT,
     CONF_RESOURCES,
     PERCENTAGE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     UnitOfElectricCurrent,
     UnitOfElectricPotential,
@@ -58,9 +56,9 @@ async def test_ups_devices(
     assert state.state == "100"
 
     expected_attributes = {
-        ATTR_DEVICE_CLASS: "battery",
-        ATTR_FRIENDLY_NAME: "Ups1 Battery charge",
-        ATTR_UNIT_OF_MEASUREMENT: PERCENTAGE,
+        EntityStateAttribute.DEVICE_CLASS: "battery",
+        EntityStateAttribute.FRIENDLY_NAME: "Ups1 Battery charge",
+        EntityStateAttribute.UNIT_OF_MEASUREMENT: PERCENTAGE,
     }
     # Only test for a subset of attributes in case
     # HA changes the implementation and a new one appears
@@ -93,9 +91,9 @@ async def test_ups_devices_with_unique_ids(
     assert state.state == "100"
 
     expected_attributes = {
-        ATTR_DEVICE_CLASS: "battery",
-        ATTR_FRIENDLY_NAME: "Ups1 Battery charge",
-        ATTR_UNIT_OF_MEASUREMENT: PERCENTAGE,
+        EntityStateAttribute.DEVICE_CLASS: "battery",
+        EntityStateAttribute.FRIENDLY_NAME: "Ups1 Battery charge",
+        EntityStateAttribute.UNIT_OF_MEASUREMENT: PERCENTAGE,
     }
     # Only test for a subset of attributes in case
     # HA changes the implementation and a new one appears
@@ -130,10 +128,10 @@ async def test_pdu_devices_with_unique_ids(
         device_id="sensor.device_location_ups1_input_voltage",
         state_value="122.91",
         expected_attributes={
-            ATTR_DEVICE_CLASS: SensorDeviceClass.VOLTAGE,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.VOLTAGE,
             "state_class": SensorStateClass.MEASUREMENT,
-            ATTR_FRIENDLY_NAME: "Ups1 Input voltage",
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfElectricPotential.VOLT,
+            EntityStateAttribute.FRIENDLY_NAME: "Ups1 Input voltage",
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfElectricPotential.VOLT,
         },
     )
 
@@ -144,8 +142,8 @@ async def test_pdu_devices_with_unique_ids(
         device_id="sensor.device_location_ups1_ambient_humidity_status",
         state_value="good",
         expected_attributes={
-            ATTR_DEVICE_CLASS: SensorDeviceClass.ENUM,
-            ATTR_FRIENDLY_NAME: "Ups1 Ambient humidity status",
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.ENUM,
+            EntityStateAttribute.FRIENDLY_NAME: "Ups1 Ambient humidity status",
         },
     )
 
@@ -156,8 +154,8 @@ async def test_pdu_devices_with_unique_ids(
         device_id="sensor.device_location_ups1_ambient_temperature_status",
         state_value="good",
         expected_attributes={
-            ATTR_DEVICE_CLASS: SensorDeviceClass.ENUM,
-            ATTR_FRIENDLY_NAME: "Ups1 Ambient temperature status",
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.ENUM,
+            EntityStateAttribute.FRIENDLY_NAME: "Ups1 Ambient temperature status",
         },
     )
 
@@ -421,9 +419,9 @@ async def test_pdu_dynamic_outlets(
         device_id="sensor.device_location_ups1_outlet_a1_current",
         state_value="0",
         expected_attributes={
-            ATTR_DEVICE_CLASS: SensorDeviceClass.CURRENT,
-            ATTR_FRIENDLY_NAME: "Ups1 Outlet A1 current",
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfElectricCurrent.AMPERE,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.CURRENT,
+            EntityStateAttribute.FRIENDLY_NAME: "Ups1 Outlet A1 current",
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfElectricCurrent.AMPERE,
         },
     )
 
@@ -434,9 +432,9 @@ async def test_pdu_dynamic_outlets(
         device_id="sensor.device_location_ups1_outlet_a24_current",
         state_value="0.19",
         expected_attributes={
-            ATTR_DEVICE_CLASS: SensorDeviceClass.CURRENT,
-            ATTR_FRIENDLY_NAME: "Ups1 Outlet A24 current",
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfElectricCurrent.AMPERE,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.CURRENT,
+            EntityStateAttribute.FRIENDLY_NAME: "Ups1 Outlet A24 current",
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfElectricCurrent.AMPERE,
         },
     )
 

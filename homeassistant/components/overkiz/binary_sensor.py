@@ -81,7 +81,9 @@ BINARY_SENSOR_DESCRIPTIONS: list[OverkizBinarySensorDescription] = [
         key=OverkizState.CORE_CONTACT,
         name="Contact",
         device_class=BinarySensorDeviceClass.DOOR,
-        value_fn=lambda state: state == OverkizCommandParam.OPEN,
+        value_fn=lambda state: (
+            state in (OverkizCommandParam.OPEN, OverkizCommandParam.OPENED)
+        ),
     ),
     # Siren/SirenStatus
     OverkizBinarySensorDescription(

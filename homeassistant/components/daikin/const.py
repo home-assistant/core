@@ -10,6 +10,8 @@ ATTR_TARGET_HUMIDITY = "target_humidity"
 ATTR_HUMIDITY = "humidity"
 
 ATTR_COMPRESSOR_FREQUENCY = "compressor_frequency"
+ATTR_HEAT_EXCHANGER_TEMPERATURE = "heat_exchanger_temperature"
+ATTR_FAN_SPEED = "fan_speed"
 
 ATTR_ENERGY_TODAY = "energy_today"
 ATTR_COOL_ENERGY = "cool_energy"

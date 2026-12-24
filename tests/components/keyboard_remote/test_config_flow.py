@@ -27,7 +27,7 @@ from homeassistant.components.keyboard_remote.const import (
     DOMAIN,
 )
 from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER, ConfigFlowResult
-from homeassistant.core import HomeAssistant
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
 from .conftest import (
@@ -102,6 +102,28 @@ async def test_user_step_creates_entry(
         CONF_DEVICE_NAME: FAKE_DEVICE_NAME,
     }
     assert result["options"] == DEFAULT_OPTIONS
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_user_step_offers_read_only_device(
+    hass: HomeAssistant, fake_input: FakeInput
+) -> None:
+    """Test the user step offers a device that can only be read."""
+    fake_input.add(
+        FAKE_DEVICE_REAL_PATH, FAKE_DEVICE_NAME, link=FAKE_DEVICE_PATH, read_only=True
+    )
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert _offered(result) == [
+        {
+            "value": FAKE_DEVICE_PATH,
+            "label": f"{FAKE_DEVICE_NAME} ({FAKE_BY_ID_BASENAME})",
+        }
+    ]
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
@@ -689,6 +711,7 @@ def _legacy_import_entry(unique_id: str, data: dict[str, str]) -> MockConfigEntr
         unique_id=unique_id,
         title=data[CONF_DEVICE_NAME],
         data=data,
+        minor_version=2,
     )
 
 
@@ -959,44 +982,31 @@ async def test_options_flow_requires_a_key_type(
     assert result["data"][CONF_KEY_TYPES] == ["key_down"]
 
 
-@pytest.mark.usefixtures("mock_setup_entry")
-async def test_options_flow_defaults_to_exclusive_before_migration(
+async def test_options_flow_unmigrated_entry_aborts(
     hass: HomeAssistant,
 ) -> None:
-    """Test the options form of an entry not migrated yet defaults to exclusive.
-
-    An entry disabled since before the option existed is never set up, so it is
-    never migrated and its options hold no exclusive value to suggest.
-    """
+    """Test the options flow of an entry not migrated yet aborts."""
+    options = {
+        CONF_KEY_TYPES: DEFAULT_KEY_TYPES,
+        CONF_EMULATE_KEY_HOLD: DEFAULT_EMULATE_KEY_HOLD,
+        CONF_EMULATE_KEY_HOLD_DELAY: DEFAULT_EMULATE_KEY_HOLD_DELAY,
+        CONF_EMULATE_KEY_HOLD_REPEAT: DEFAULT_EMULATE_KEY_HOLD_REPEAT,
+    }
     entry = MockConfigEntry(
         domain=DOMAIN,
         minor_version=1,
         data={CONF_DEVICE_PATH: FAKE_DEVICE_PATH, CONF_DEVICE_NAME: FAKE_DEVICE_NAME},
-        options={
-            CONF_KEY_TYPES: DEFAULT_KEY_TYPES,
-            CONF_EMULATE_KEY_HOLD: DEFAULT_EMULATE_KEY_HOLD,
-            CONF_EMULATE_KEY_HOLD_DELAY: DEFAULT_EMULATE_KEY_HOLD_DELAY,
-            CONF_EMULATE_KEY_HOLD_REPEAT: DEFAULT_EMULATE_KEY_HOLD_REPEAT,
-        },
+        options=options,
     )
     entry.add_to_hass(hass)
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
 
-    assert result["type"] is FlowResultType.FORM
-    exclusive = next(
-        key for key in result["data_schema"].schema if key == CONF_EXCLUSIVE
-    )
-    assert exclusive.default() is DEFAULT_EXCLUSIVE
-    assert "suggested_value" not in (exclusive.description or {})
-
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], user_input=dict(entry.options)
-    )
-    await hass.async_block_till_done()
-
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"] == {**entry.options, CONF_EXCLUSIVE: DEFAULT_EXCLUSIVE}
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "entry_not_migrated"
+    assert result["translation_domain"] == HOMEASSISTANT_DOMAIN
+    assert entry.minor_version == 1
+    assert entry.options == options
 
 
 @pytest.mark.parametrize(
@@ -1017,7 +1027,7 @@ async def test_options_flow_shows_device(
     expected_device: str,
 ) -> None:
     """Test the options flow names the device, by name if it has no path."""
-    entry = MockConfigEntry(domain=DOMAIN, data=data, options={})
+    entry = MockConfigEntry(domain=DOMAIN, minor_version=2, data=data, options={})
     entry.add_to_hass(hass)
 
     result = await hass.config_entries.options.async_init(entry.entry_id)

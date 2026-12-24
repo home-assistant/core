@@ -145,7 +145,7 @@ class HERETravelTimeSensor(
             self._attr_native_value = self.coordinator.data.get(  # type: ignore[assignment]
                 self.entity_description.key
             )
-            self.async_write_ha_state()
+        super()._handle_coordinator_update()
 
     @property
     @override

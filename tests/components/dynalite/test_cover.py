@@ -6,19 +6,18 @@ from unittest.mock import Mock
 from dynalite_devices_lib.cover import DynaliteTimeCoverWithTiltDevice
 from dynalite_devices_lib.dynalitebase import DynaliteBaseDevice
 import pytest
-from pytest_homeassistant.common import mock_restore_cache
+from pytest_homeassistant.common import mock_restore_cache, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
-    ATTR_CURRENT_TILT_POSITION,
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     CoverDeviceClass,
+    CoverEntityStateAttribute,
+    CoverServiceArgument,
     CoverState,
 )
-from homeassistant.const import ATTR_DEVICE_CLASS, ATTR_FRIENDLY_NAME
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 
 from .common import (
     ATTR_ARGS,
@@ -26,6 +25,7 @@ from .common import (
     ATTR_SERVICE,
     create_entity_from_device,
     create_mock_device,
+    get_entry_id_from_hass,
     run_service_tests,
 )
 
@@ -49,20 +49,17 @@ def mock_device() -> Mock:
     return mock_dev
 
 
-async def test_cover_setup(hass: HomeAssistant, mock_device: Mock) -> None:
+async def test_cover_setup(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    mock_device: Mock,
+) -> None:
     """Test a successful setup."""
     await create_entity_from_device(hass, mock_device)
-    entity_state = hass.states.get("cover.name")
-    assert entity_state.attributes[ATTR_FRIENDLY_NAME] == mock_device.name
-    assert (
-        entity_state.attributes[ATTR_CURRENT_POSITION]
-        == mock_device.current_cover_position
+    await snapshot_platform(
+        hass, entity_registry, snapshot, await get_entry_id_from_hass(hass)
     )
-    assert (
-        entity_state.attributes[ATTR_CURRENT_TILT_POSITION]
-        == mock_device.current_cover_tilt_position
-    )
-    assert entity_state.attributes[ATTR_DEVICE_CLASS] == mock_device.device_class
     await run_service_tests(
         hass,
         mock_device,
@@ -74,7 +71,7 @@ async def test_cover_setup(hass: HomeAssistant, mock_device: Mock) -> None:
             {
                 ATTR_SERVICE: "set_cover_position",
                 ATTR_METHOD: "async_set_cover_position",
-                ATTR_ARGS: {ATTR_POSITION: 50},
+                ATTR_ARGS: {CoverServiceArgument.POSITION: 50},
             },
             {ATTR_SERVICE: "open_cover_tilt", ATTR_METHOD: "async_open_cover_tilt"},
             {ATTR_SERVICE: "close_cover_tilt", ATTR_METHOD: "async_close_cover_tilt"},
@@ -82,7 +79,7 @@ async def test_cover_setup(hass: HomeAssistant, mock_device: Mock) -> None:
             {
                 ATTR_SERVICE: "set_cover_tilt_position",
                 ATTR_METHOD: "async_set_cover_tilt_position",
-                ATTR_ARGS: {ATTR_TILT_POSITION: 50},
+                ATTR_ARGS: {CoverServiceArgument.TILT_POSITION: 50},
             },
         ],
     )
@@ -140,7 +137,13 @@ async def test_cover_restore_state(hass: HomeAssistant, mock_device: Mock) -> No
     """Test restore from cache."""
     mock_restore_cache(
         hass,
-        [State("cover.name", CoverState.OPEN, attributes={ATTR_CURRENT_POSITION: 77})],
+        [
+            State(
+                "cover.name",
+                CoverState.OPEN,
+                attributes={CoverEntityStateAttribute.CURRENT_POSITION: 77},
+            )
+        ],
     )
     await create_entity_from_device(hass, mock_device)
     mock_device.init_level.assert_called_once_with(77)

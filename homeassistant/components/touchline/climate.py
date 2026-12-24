@@ -10,10 +10,12 @@ from homeassistant.components.climate import (
     PRESET_SLEEP,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
+    HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
-from homeassistant.core import HomeAssistant
+from homeassistant.const import UnitOfTemperature
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -60,10 +62,20 @@ async def async_setup_entry(
     controller_device_id = dr.async_get_device_id_by_identifier(
         hass, (DOMAIN, entry.unique_id), config_entry_id=entry.entry_id
     )
-    async_add_entities(
-        Touchline(coordinator, room_id, controller_device_id)
-        for room_id in coordinator.data
-    )
+    known_room_ids: set[str] = set()
+
+    @callback
+    def _async_add_new_thermostats() -> None:
+        """Add entities for thermostats paired since the last update."""
+        if new_room_ids := coordinator.data.keys() - known_room_ids:
+            known_room_ids.update(new_room_ids)
+            async_add_entities(
+                Touchline(coordinator, room_id, controller_device_id)
+                for room_id in new_room_ids
+            )
+
+    _async_add_new_thermostats()
+    entry.async_on_unload(coordinator.async_add_listener(_async_add_new_thermostats))
 
 
 class Touchline(CoordinatorEntity[TouchlineCoordinator], ClimateEntity):
@@ -117,6 +129,14 @@ class Touchline(CoordinatorEntity[TouchlineCoordinator], ClimateEntity):
 
     @property
     @override
+    def hvac_action(self) -> HVACAction | None:
+        """Return whether the thermostat is calling for heat."""
+        if (heating := self._room.heating) is None:
+            return None
+        return HVACAction.HEATING if heating else HVACAction.IDLE
+
+    @property
+    @override
     def native_target_temperature(self) -> float | None:
         """Return the target temperature."""
         return self._room.target_temperature
@@ -162,7 +182,7 @@ class Touchline(CoordinatorEntity[TouchlineCoordinator], ClimateEntity):
         try:
             success = (
                 await self.coordinator.controller.set_room_target_temperature_async(
-                    self._room.index, kwargs[ATTR_TEMPERATURE]
+                    self._room.index, kwargs[ClimateServiceArgument.TEMPERATURE]
                 )
             )
         except TouchlineError as err:

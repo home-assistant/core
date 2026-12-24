@@ -11,12 +11,7 @@ from subarulink import SubaruException
 from subarulink.const import LATITUDE, LONGITUDE, TIMESTAMP, VEHICLE_STATUS
 
 from homeassistant.components.subaru.const import FETCH_INTERVAL
-from homeassistant.const import (
-    ATTR_LATITUDE,
-    ATTR_LONGITUDE,
-    STATE_NOT_HOME,
-    STATE_UNAVAILABLE,
-)
+from homeassistant.const import STATE_NOT_HOME, STATE_UNAVAILABLE, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -34,9 +29,13 @@ async def test_device_tracker(
     assert entry
     actual = hass.states.get(DEVICE_ID)
     assert (
-        actual.attributes.get(ATTR_LONGITUDE) == EXPECTED_STATE_EV_IMPERIAL[LONGITUDE]
+        actual.attributes.get(EntityStateAttribute.LONGITUDE)
+        == EXPECTED_STATE_EV_IMPERIAL[LONGITUDE]
     )
-    assert actual.attributes.get(ATTR_LATITUDE) == EXPECTED_STATE_EV_IMPERIAL[LATITUDE]
+    assert (
+        actual.attributes.get(EntityStateAttribute.LATITUDE)
+        == EXPECTED_STATE_EV_IMPERIAL[LATITUDE]
+    )
 
 
 async def test_device_tracker_none_data(hass: HomeAssistant, ev_entry) -> None:
@@ -50,8 +49,8 @@ async def test_device_tracker_none_data(hass: HomeAssistant, ev_entry) -> None:
         await hass.async_block_till_done()
 
     actual = hass.states.get(DEVICE_ID)
-    assert not actual.attributes.get(ATTR_LATITUDE)
-    assert not actual.attributes.get(ATTR_LONGITUDE)
+    assert not actual.attributes.get(EntityStateAttribute.LATITUDE)
+    assert not actual.attributes.get(EntityStateAttribute.LONGITUDE)
 
 
 async def test_device_tracker_missing_data(hass: HomeAssistant, ev_entry) -> None:
@@ -65,8 +64,8 @@ async def test_device_tracker_missing_data(hass: HomeAssistant, ev_entry) -> Non
         await hass.async_block_till_done()
 
     actual = hass.states.get(DEVICE_ID)
-    assert not actual.attributes.get(ATTR_LATITUDE)
-    assert not actual.attributes.get(ATTR_LONGITUDE)
+    assert not actual.attributes.get(EntityStateAttribute.LATITUDE)
+    assert not actual.attributes.get(EntityStateAttribute.LONGITUDE)
 
 
 @pytest.mark.usefixtures("ev_entry")

@@ -10,5 +10,5 @@
   "iot_class": "cloud_push",
   "loggers": ["letpot"],
   "quality_scale": "silver",
-  "requirements": ["letpot==0.7.0"]
+  "requirements": ["letpot==0.7.2"]
 }

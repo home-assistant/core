@@ -24,7 +24,11 @@ from homeassistant.components.shelly.const import (
     ENTRY_RELOAD_COOLDOWN,
     MOTION_MODELS,
 )
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.components.switch import (
+    DOMAIN as SWITCH_DOMAIN,
+    SwitchDeviceClass,
+    SwitchService,
+)
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
     STATE_OFF,
@@ -32,6 +36,7 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityCategory,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -395,6 +400,65 @@ async def test_block_device_app_type_light(
     # Switch entity should be removed and light entity created
     assert hass.states.get(switch_entity_id) is None
     assert hass.states.get(light_entity_id)
+
+
+@pytest.mark.parametrize(
+    ("appliance_type", "device_class"),
+    [
+        pytest.param("Socket", SwitchDeviceClass.OUTLET, id="socket"),
+        pytest.param("Outlet", SwitchDeviceClass.OUTLET, id="outlet"),
+        pytest.param("General", None, id="general"),
+    ],
+)
+async def test_block_relay_device_class(
+    hass: HomeAssistant,
+    mock_block_device: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+    appliance_type: str,
+    device_class: SwitchDeviceClass | None,
+) -> None:
+    """Test block relay device class follows the appliance type."""
+    monkeypatch.setitem(
+        mock_block_device.settings["relays"][RELAY_BLOCK_ID],
+        "appliance_type",
+        appliance_type,
+    )
+    await init_integration(hass, 1)
+
+    assert (state := hass.states.get("switch.test_name_channel_1"))
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == device_class
+
+
+@pytest.mark.parametrize(
+    ("consumption_types", "device_class"),
+    [
+        pytest.param(["socket"], SwitchDeviceClass.OUTLET, id="socket"),
+        pytest.param(["outlet"], SwitchDeviceClass.OUTLET, id="outlet"),
+        pytest.param(["Sockets"], SwitchDeviceClass.OUTLET, id="plural_mixed_case"),
+        pytest.param(["OUTLETS"], SwitchDeviceClass.OUTLET, id="plural_upper_case"),
+        pytest.param([""], None, id="general"),
+        pytest.param([], None, id="missing_channel"),
+    ],
+)
+async def test_rpc_relay_device_class(
+    hass: HomeAssistant,
+    mock_rpc_device: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+    consumption_types: list[str],
+    device_class: SwitchDeviceClass | None,
+) -> None:
+    """Test RPC relay device class follows the consumption type."""
+    monkeypatch.delitem(mock_rpc_device.status, "cover:0")
+    monkeypatch.setitem(mock_rpc_device.status["sys"], "relay_in_thermostat", False)
+    monkeypatch.setitem(
+        mock_rpc_device.config["sys"]["ui_data"],
+        "consumption_types",
+        consumption_types,
+    )
+    await init_integration(hass, 2)
+
+    assert (state := hass.states.get("switch.test_name_test_switch_0"))
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == device_class
 
 
 async def test_rpc_device_services(

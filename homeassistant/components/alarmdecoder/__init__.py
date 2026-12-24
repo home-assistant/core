@@ -7,7 +7,7 @@ import threading
 
 from adext import AdExt
 from alarmdecoder.devices import SerialDevice, SocketDevice
-from alarmdecoder.util import NoDeviceError
+from alarmdecoder.util import CommError, NoDeviceError
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
@@ -119,9 +119,12 @@ async def async_setup_entry(
         while True:
             try:
                 await hass.async_add_executor_job(open_controller)
-            except NoDeviceError:
+            except (CommError, NoDeviceError) as err:
+                # CommError: the connect succeeded but the first write failed.
                 _LOGGER.debug(
-                    "Failed to connect. Retrying in %s seconds", RECONNECT_DELAY
+                    "Failed to connect (%s). Retrying in %s seconds",
+                    err,
+                    RECONNECT_DELAY,
                 )
                 await asyncio.sleep(RECONNECT_DELAY)
             else:
@@ -190,7 +193,7 @@ async def async_setup_entry(
         async with asyncio.timeout(INIT_TIMEOUT):
             await hass.async_add_executor_job(open_controller)
             await controller.is_init()
-    except NoDeviceError as err:
+    except (CommError, NoDeviceError) as err:
         raise ConfigEntryNotReady(f"Can't connect to the AlarmDecoder: {err}") from err
     except TimeoutError as err:
         raise ConfigEntryNotReady(

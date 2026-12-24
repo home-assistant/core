@@ -11,10 +11,11 @@ from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components import tts
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_CONTENT_ID,
     DOMAIN as MP_DOMAIN,
-    SERVICE_PLAY_MEDIA,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
 )
+from homeassistant.components.tts import TextToSpeechServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -57,7 +58,7 @@ async def test_service_say(
     hass_client: ClientSessionGenerator,
 ) -> None:
     """Test service call say."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     url_param = {
         "text": "HomeAssistant",
@@ -79,12 +80,19 @@ async def test_service_say(
     await hass.services.async_call(
         tts.DOMAIN,
         "yandextts_say",
-        {"entity_id": "media_player.something", tts.ATTR_MESSAGE: "HomeAssistant"},
+        {
+            "entity_id": "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: "HomeAssistant",
+        },
         blocking=True,
     )
     assert len(calls) == 1
     assert (
-        await retrieve_media(hass, hass_client, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+        await retrieve_media(
+            hass,
+            hass_client,
+            calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
+        )
         == HTTPStatus.OK
     )
 
@@ -97,7 +105,7 @@ async def test_service_say_russian_config(
     hass_client: ClientSessionGenerator,
 ) -> None:
     """Test service call say."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     url_param = {
         "text": "HomeAssistant",
@@ -125,13 +133,20 @@ async def test_service_say_russian_config(
     await hass.services.async_call(
         tts.DOMAIN,
         "yandextts_say",
-        {"entity_id": "media_player.something", tts.ATTR_MESSAGE: "HomeAssistant"},
+        {
+            "entity_id": "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: "HomeAssistant",
+        },
         blocking=True,
     )
 
     assert len(calls) == 1
     assert (
-        await retrieve_media(hass, hass_client, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+        await retrieve_media(
+            hass,
+            hass_client,
+            calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
+        )
         == HTTPStatus.OK
     )
 
@@ -144,7 +159,7 @@ async def test_service_say_russian_service(
     hass_client: ClientSessionGenerator,
 ) -> None:
     """Test service call say."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     url_param = {
         "text": "HomeAssistant",
@@ -168,14 +183,18 @@ async def test_service_say_russian_service(
         "yandextts_say",
         {
             "entity_id": "media_player.something",
-            tts.ATTR_MESSAGE: "HomeAssistant",
-            tts.ATTR_LANGUAGE: "ru-RU",
+            TextToSpeechServiceArgument.MESSAGE: "HomeAssistant",
+            TextToSpeechServiceArgument.LANGUAGE: "ru-RU",
         },
         blocking=True,
     )
     assert len(calls) == 1
     assert (
-        await retrieve_media(hass, hass_client, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+        await retrieve_media(
+            hass,
+            hass_client,
+            calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
+        )
         == HTTPStatus.OK
     )
 
@@ -188,7 +207,7 @@ async def test_service_say_timeout(
     hass_client: ClientSessionGenerator,
 ) -> None:
     """Test service call say."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     url_param = {
         "text": "HomeAssistant",
@@ -215,14 +234,21 @@ async def test_service_say_timeout(
     await hass.services.async_call(
         tts.DOMAIN,
         "yandextts_say",
-        {"entity_id": "media_player.something", tts.ATTR_MESSAGE: "HomeAssistant"},
+        {
+            "entity_id": "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: "HomeAssistant",
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
 
     assert len(calls) == 1
     assert (
-        await retrieve_media(hass, hass_client, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+        await retrieve_media(
+            hass,
+            hass_client,
+            calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
+        )
         == HTTPStatus.INTERNAL_SERVER_ERROR
     )
 
@@ -235,7 +261,7 @@ async def test_service_say_http_error(
     hass_client: ClientSessionGenerator,
 ) -> None:
     """Test service call say."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     url_param = {
         "text": "HomeAssistant",
@@ -262,13 +288,20 @@ async def test_service_say_http_error(
     await hass.services.async_call(
         tts.DOMAIN,
         "yandextts_say",
-        {"entity_id": "media_player.something", tts.ATTR_MESSAGE: "HomeAssistant"},
+        {
+            "entity_id": "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: "HomeAssistant",
+        },
         blocking=True,
     )
 
     assert len(calls) == 1
     assert (
-        await retrieve_media(hass, hass_client, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+        await retrieve_media(
+            hass,
+            hass_client,
+            calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
+        )
         == HTTPStatus.INTERNAL_SERVER_ERROR
     )
 
@@ -279,7 +312,7 @@ async def test_service_say_specified_speaker(
     hass_client: ClientSessionGenerator,
 ) -> None:
     """Test service call say."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     url_param = {
         "text": "HomeAssistant",
@@ -307,12 +340,19 @@ async def test_service_say_specified_speaker(
     await hass.services.async_call(
         tts.DOMAIN,
         "yandextts_say",
-        {"entity_id": "media_player.something", tts.ATTR_MESSAGE: "HomeAssistant"},
+        {
+            "entity_id": "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: "HomeAssistant",
+        },
         blocking=True,
     )
     assert len(calls) == 1
     assert (
-        await retrieve_media(hass, hass_client, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+        await retrieve_media(
+            hass,
+            hass_client,
+            calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
+        )
         == HTTPStatus.OK
     )
 
@@ -325,7 +365,7 @@ async def test_service_say_specified_emotion(
     hass_client: ClientSessionGenerator,
 ) -> None:
     """Test service call say."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     url_param = {
         "text": "HomeAssistant",
@@ -353,12 +393,19 @@ async def test_service_say_specified_emotion(
     await hass.services.async_call(
         tts.DOMAIN,
         "yandextts_say",
-        {"entity_id": "media_player.something", tts.ATTR_MESSAGE: "HomeAssistant"},
+        {
+            "entity_id": "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: "HomeAssistant",
+        },
         blocking=True,
     )
     assert len(calls) == 1
     assert (
-        await retrieve_media(hass, hass_client, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+        await retrieve_media(
+            hass,
+            hass_client,
+            calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
+        )
         == HTTPStatus.OK
     )
 
@@ -371,7 +418,7 @@ async def test_service_say_specified_low_speed(
     hass_client: ClientSessionGenerator,
 ) -> None:
     """Test service call say."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     url_param = {
         "text": "HomeAssistant",
@@ -395,12 +442,19 @@ async def test_service_say_specified_low_speed(
     await hass.services.async_call(
         tts.DOMAIN,
         "yandextts_say",
-        {"entity_id": "media_player.something", tts.ATTR_MESSAGE: "HomeAssistant"},
+        {
+            "entity_id": "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: "HomeAssistant",
+        },
         blocking=True,
     )
     assert len(calls) == 1
     assert (
-        await retrieve_media(hass, hass_client, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+        await retrieve_media(
+            hass,
+            hass_client,
+            calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
+        )
         == HTTPStatus.OK
     )
 
@@ -413,7 +467,7 @@ async def test_service_say_specified_speed(
     hass_client: ClientSessionGenerator,
 ) -> None:
     """Test service call say."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     url_param = {
         "text": "HomeAssistant",
@@ -435,12 +489,19 @@ async def test_service_say_specified_speed(
     await hass.services.async_call(
         tts.DOMAIN,
         "yandextts_say",
-        {"entity_id": "media_player.something", tts.ATTR_MESSAGE: "HomeAssistant"},
+        {
+            "entity_id": "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: "HomeAssistant",
+        },
         blocking=True,
     )
     assert len(calls) == 1
     assert (
-        await retrieve_media(hass, hass_client, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+        await retrieve_media(
+            hass,
+            hass_client,
+            calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
+        )
         == HTTPStatus.OK
     )
 
@@ -453,7 +514,7 @@ async def test_service_say_specified_options(
     hass_client: ClientSessionGenerator,
 ) -> None:
     """Test service call say with options."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     url_param = {
         "text": "HomeAssistant",
@@ -476,14 +537,18 @@ async def test_service_say_specified_options(
         "yandextts_say",
         {
             "entity_id": "media_player.something",
-            tts.ATTR_MESSAGE: "HomeAssistant",
+            TextToSpeechServiceArgument.MESSAGE: "HomeAssistant",
             "options": {"emotion": "evil", "speed": 2},
         },
         blocking=True,
     )
     assert len(calls) == 1
     assert (
-        await retrieve_media(hass, hass_client, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+        await retrieve_media(
+            hass,
+            hass_client,
+            calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
+        )
         == HTTPStatus.OK
     )
 

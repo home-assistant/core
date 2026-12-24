@@ -15,13 +15,11 @@ from homeassistant.components.husqvarna_automower_ble.lawn_mower import (
 )
 from homeassistant.components.lawn_mower import (
     DOMAIN as LAWN_MOWER_DOMAIN,
-    SERVICE_DOCK,
-    SERVICE_PAUSE,
-    SERVICE_START_MOWING,
     LawnMowerActivity,
+    LawnMowerService,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE
+from homeassistant.const import STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -42,9 +40,9 @@ def _available_despite_dropped_connection() -> AbstractContextManager[PropertyMo
 
 
 SERVICES = [
-    pytest.param(SERVICE_START_MOWING, "mower_resume", id="start_mowing"),
-    pytest.param(SERVICE_DOCK, "mower_park", id="dock"),
-    pytest.param(SERVICE_PAUSE, "mower_pause", id="pause"),
+    pytest.param(LawnMowerService.START_MOWING, "mower_resume", id="start_mowing"),
+    pytest.param(LawnMowerService.DOCK, "mower_park", id="dock"),
+    pytest.param(LawnMowerService.PAUSE, "mower_pause", id="pause"),
 ]
 
 
@@ -79,7 +77,7 @@ async def test_service_reconnects(
         ),
     ):
         await hass.services.async_call(
-            LAWN_MOWER_DOMAIN, service, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+            LAWN_MOWER_DOMAIN, service, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
         )
 
     mock_automower_client.connect.assert_awaited_once()
@@ -133,7 +131,7 @@ async def test_service_reconnect_failed(
         ) as exc_info,
     ):
         await hass.services.async_call(
-            LAWN_MOWER_DOMAIN, service, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+            LAWN_MOWER_DOMAIN, service, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
         )
 
     assert type(exc_info.value.__cause__) is cause

@@ -6,12 +6,10 @@ from unittest.mock import MagicMock, call
 from mysensors.sensor import Sensor
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_RGB_COLOR,
-    ATTR_RGBW_COLOR,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
+    LightServiceArgument,
 )
-from homeassistant.const import ATTR_BATTERY_LEVEL
 from homeassistant.core import HomeAssistant
 
 
@@ -28,7 +26,7 @@ async def test_dimmer_node(
 
     assert state
     assert state.state == "off"
-    assert state.attributes[ATTR_BATTERY_LEVEL] == 0
+    assert state.attributes["battery_level"] == 0
 
     # Test turn on
     await hass.services.async_call(
@@ -49,7 +47,7 @@ async def test_dimmer_node(
 
     assert state
     assert state.state == "on"
-    assert state.attributes[ATTR_BRIGHTNESS] == 255
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 255
 
     transport_write.reset_mock()
 
@@ -72,7 +70,7 @@ async def test_dimmer_node(
 
     assert state
     assert state.state == "on"
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
 
     transport_write.reset_mock()
 
@@ -109,7 +107,7 @@ async def test_rgb_node(
 
     assert state
     assert state.state == "off"
-    assert state.attributes[ATTR_BATTERY_LEVEL] == 0
+    assert state.attributes["battery_level"] == 0
 
     # Test turn on
     await hass.services.async_call(
@@ -131,8 +129,8 @@ async def test_rgb_node(
 
     assert state
     assert state.state == "on"
-    assert state.attributes[ATTR_BRIGHTNESS] == 255
-    assert state.attributes[ATTR_RGB_COLOR] == (255, 255, 255)
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 255
+    assert state.attributes[LightEntityStateAttribute.RGB_COLOR] == (255, 255, 255)
 
     transport_write.reset_mock()
 
@@ -156,8 +154,8 @@ async def test_rgb_node(
 
     assert state
     assert state.state == "on"
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
-    assert state.attributes[ATTR_RGB_COLOR] == (255, 255, 255)
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert state.attributes[LightEntityStateAttribute.RGB_COLOR] == (255, 255, 255)
 
     transport_write.reset_mock()
 
@@ -186,7 +184,7 @@ async def test_rgb_node(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {"entity_id": entity_id, ATTR_RGB_COLOR: (255, 0, 0)},
+        {"entity_id": entity_id, LightServiceArgument.RGB_COLOR: (255, 0, 0)},
         blocking=True,
     )
 
@@ -203,8 +201,8 @@ async def test_rgb_node(
 
     assert state
     assert state.state == "on"
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
-    assert state.attributes[ATTR_RGB_COLOR] == (255, 0, 0)
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert state.attributes[LightEntityStateAttribute.RGB_COLOR] == (255, 0, 0)
 
 
 async def test_rgbw_node(
@@ -220,7 +218,7 @@ async def test_rgbw_node(
 
     assert state
     assert state.state == "off"
-    assert state.attributes[ATTR_BATTERY_LEVEL] == 0
+    assert state.attributes["battery_level"] == 0
 
     # Test turn on
     await hass.services.async_call(
@@ -242,8 +240,13 @@ async def test_rgbw_node(
 
     assert state
     assert state.state == "on"
-    assert state.attributes[ATTR_BRIGHTNESS] == 255
-    assert state.attributes[ATTR_RGBW_COLOR] == (255, 255, 255, 255)
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 255
+    assert state.attributes[LightEntityStateAttribute.RGBW_COLOR] == (
+        255,
+        255,
+        255,
+        255,
+    )
 
     transport_write.reset_mock()
 
@@ -267,8 +270,13 @@ async def test_rgbw_node(
 
     assert state
     assert state.state == "on"
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
-    assert state.attributes[ATTR_RGBW_COLOR] == (255, 255, 255, 255)
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert state.attributes[LightEntityStateAttribute.RGBW_COLOR] == (
+        255,
+        255,
+        255,
+        255,
+    )
 
     transport_write.reset_mock()
 
@@ -297,7 +305,7 @@ async def test_rgbw_node(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         "turn_on",
-        {"entity_id": entity_id, ATTR_RGBW_COLOR: (255, 0, 0, 0)},
+        {"entity_id": entity_id, LightServiceArgument.RGBW_COLOR: (255, 0, 0, 0)},
         blocking=True,
     )
 
@@ -314,5 +322,5 @@ async def test_rgbw_node(
 
     assert state
     assert state.state == "on"
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
-    assert state.attributes[ATTR_RGBW_COLOR] == (255, 0, 0, 0)
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert state.attributes[LightEntityStateAttribute.RGBW_COLOR] == (255, 0, 0, 0)

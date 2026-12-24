@@ -5,22 +5,25 @@ from homeassistant.components.mobile_app.logbook import (
     IOS_EVENT_ZONE_ENTERED,
     IOS_EVENT_ZONE_EXITED,
 )
-from homeassistant.const import ATTR_FRIENDLY_NAME, ATTR_ICON
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
-from tests.components.logbook.common import MockRow, mock_humanify
+from tests.components.logbook.common import MockRow, mock_humanify, mock_recorder_loaded
 
 
 async def test_humanify_ios_events(hass: HomeAssistant) -> None:
     """Test humanifying ios events."""
-    hass.config.components.add("recorder")
+    mock_recorder_loaded(hass)
     assert await async_setup_component(hass, "logbook", {})
     await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
     hass.states.async_set(
         "zone.bad_place",
         "0",
-        {ATTR_FRIENDLY_NAME: "passport control", ATTR_ICON: "mdi:airplane-marker"},
+        {
+            EntityStateAttribute.FRIENDLY_NAME: "passport control",
+            EntityStateAttribute.ICON: "mdi:airplane-marker",
+        },
     )
     await hass.async_block_till_done()
 

@@ -18,9 +18,6 @@ from homeassistant.components.smartthings.const import DOMAIN, MAIN, MANAGE_PLAN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -57,8 +54,8 @@ async def test_all_entities(
 @pytest.mark.parametrize(
     ("action", "command"),
     [
-        (SERVICE_TURN_ON, Command.ON),
-        (SERVICE_TURN_OFF, Command.OFF),
+        (SwitchService.TURN_ON, Command.ON),
+        (SwitchService.TURN_OFF, Command.OFF),
     ],
 )
 async def test_switch_turn_on_off(
@@ -74,7 +71,7 @@ async def test_switch_turn_on_off(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         action,
-        {ATTR_ENTITY_ID: "switch.theater_2nd_floor_hallway"},
+        {TargetKey.ENTITY_ID: "switch.theater_2nd_floor_hallway"},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -95,8 +92,8 @@ async def test_command_quota_exceeded(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: "switch.theater_2nd_floor_hallway"},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: "switch.theater_2nd_floor_hallway"},
             blocking=True,
         )
 
@@ -120,8 +117,8 @@ async def test_command_forbidden(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: "switch.theater_2nd_floor_hallway"},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: "switch.theater_2nd_floor_hallway"},
             blocking=True,
         )
 
@@ -138,8 +135,8 @@ async def test_command_forbidden(
 @pytest.mark.parametrize(
     ("action", "argument"),
     [
-        (SERVICE_TURN_ON, "on"),
-        (SERVICE_TURN_OFF, "off"),
+        (SwitchService.TURN_ON, "on"),
+        (SwitchService.TURN_OFF, "off"),
     ],
 )
 async def test_command_switch_turn_on_off(
@@ -155,7 +152,7 @@ async def test_command_switch_turn_on_off(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         action,
-        {ATTR_ENTITY_ID: "switch.theater_dryer_wrinkle_prevent"},
+        {TargetKey.ENTITY_ID: "switch.theater_dryer_wrinkle_prevent"},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -171,8 +168,8 @@ async def test_command_switch_turn_on_off(
 @pytest.mark.parametrize(
     ("action", "argument"),
     [
-        (SERVICE_TURN_ON, True),
-        (SERVICE_TURN_OFF, False),
+        (SwitchService.TURN_ON, True),
+        (SwitchService.TURN_OFF, False),
     ],
 )
 async def test_dishwasher_washing_option_switch_turn_on_off(
@@ -194,7 +191,7 @@ async def test_dishwasher_washing_option_switch_turn_on_off(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         action,
-        {ATTR_ENTITY_ID: "switch.dishwasher_1_speed_booster"},
+        {TargetKey.ENTITY_ID: "switch.dishwasher_1_speed_booster"},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -210,8 +207,8 @@ async def test_dishwasher_washing_option_switch_turn_on_off(
 @pytest.mark.parametrize(
     ("action", "command"),
     [
-        (SERVICE_TURN_ON, Command.ACTIVATE),
-        (SERVICE_TURN_OFF, Command.DEACTIVATE),
+        (SwitchService.TURN_ON, Command.ACTIVATE),
+        (SwitchService.TURN_OFF, Command.DEACTIVATE),
     ],
 )
 async def test_custom_commands(
@@ -227,7 +224,7 @@ async def test_custom_commands(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         action,
-        {ATTR_ENTITY_ID: "switch.theater_refrigerator_power_cool"},
+        {TargetKey.ENTITY_ID: "switch.theater_refrigerator_power_cool"},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -242,8 +239,8 @@ async def test_custom_commands(
 @pytest.mark.parametrize(
     ("action", "argument"),
     [
-        (SERVICE_TURN_ON, "on"),
-        (SERVICE_TURN_OFF, "off"),
+        (SwitchService.TURN_ON, "on"),
+        (SwitchService.TURN_OFF, "off"),
     ],
 )
 async def test_ac_purify_switch(
@@ -259,7 +256,7 @@ async def test_ac_purify_switch(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         action,
-        {ATTR_ENTITY_ID: "switch.theater_ac_office_granit_purify"},
+        {TargetKey.ENTITY_ID: "switch.theater_ac_office_granit_purify"},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(

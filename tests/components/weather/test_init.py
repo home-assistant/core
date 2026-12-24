@@ -1,11 +1,17 @@
 """The test for weather entity."""
 
 from datetime import datetime
+from types import ModuleType
 
 import pytest
+from pytest_homeassistant.common import (
+    import_and_test_deprecated_constant,
+    import_and_test_deprecated_constant_enum,
+)
 from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components import weather
 from homeassistant.components.weather import (
     ATTR_CONDITION_SUNNY,
     DOMAIN,
@@ -782,3 +788,149 @@ async def test_units_when_unavailable(
     assert {key: state.attributes[key] for key in set_options} == set_options
     # The entity registry restores the capabilities before the entity is added
     assert entity_registry.async_get(entity0.entity_id).capabilities == set_options
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(weather, id="weather"),
+        pytest.param(weather.const, id="weather.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(
+            WeatherEntityStateAttribute.APPARENT_TEMPERATURE,
+            "ATTR_WEATHER_",
+            id="ATTR_WEATHER_APPARENT_TEMPERATURE",
+        ),
+        pytest.param(
+            WeatherEntityStateAttribute.CLOUD_COVERAGE,
+            "ATTR_WEATHER_",
+            id="ATTR_WEATHER_CLOUD_COVERAGE",
+        ),
+        pytest.param(
+            WeatherEntityStateAttribute.DEW_POINT,
+            "ATTR_WEATHER_",
+            id="ATTR_WEATHER_DEW_POINT",
+        ),
+        pytest.param(
+            WeatherEntityStateAttribute.HUMIDITY,
+            "ATTR_WEATHER_",
+            id="ATTR_WEATHER_HUMIDITY",
+        ),
+        pytest.param(
+            WeatherEntityStateAttribute.OZONE,
+            "ATTR_WEATHER_",
+            id="ATTR_WEATHER_OZONE",
+        ),
+        pytest.param(
+            WeatherEntityCapabilityAttribute.PRECIPITATION_UNIT,
+            "ATTR_WEATHER_",
+            id="ATTR_WEATHER_PRECIPITATION_UNIT",
+        ),
+        pytest.param(
+            WeatherEntityStateAttribute.PRESSURE,
+            "ATTR_WEATHER_",
+            id="ATTR_WEATHER_PRESSURE",
+        ),
+        pytest.param(
+            WeatherEntityCapabilityAttribute.PRESSURE_UNIT,
+            "ATTR_WEATHER_",
+            id="ATTR_WEATHER_PRESSURE_UNIT",
+        ),
+        pytest.param(
+            WeatherEntityStateAttribute.TEMPERATURE,
+            "ATTR_WEATHER_",
+            id="ATTR_WEATHER_TEMPERATURE",
+        ),
+        pytest.param(
+            WeatherEntityCapabilityAttribute.TEMPERATURE_UNIT,
+            "ATTR_WEATHER_",
+            id="ATTR_WEATHER_TEMPERATURE_UNIT",
+        ),
+        pytest.param(
+            WeatherEntityStateAttribute.UV_INDEX,
+            "ATTR_WEATHER_",
+            id="ATTR_WEATHER_UV_INDEX",
+        ),
+        pytest.param(
+            WeatherEntityStateAttribute.VISIBILITY,
+            "ATTR_WEATHER_",
+            id="ATTR_WEATHER_VISIBILITY",
+        ),
+        pytest.param(
+            WeatherEntityCapabilityAttribute.VISIBILITY_UNIT,
+            "ATTR_WEATHER_",
+            id="ATTR_WEATHER_VISIBILITY_UNIT",
+        ),
+        pytest.param(
+            WeatherEntityStateAttribute.WIND_BEARING,
+            "ATTR_WEATHER_",
+            id="ATTR_WEATHER_WIND_BEARING",
+        ),
+        pytest.param(
+            WeatherEntityStateAttribute.WIND_GUST_SPEED,
+            "ATTR_WEATHER_",
+            id="ATTR_WEATHER_WIND_GUST_SPEED",
+        ),
+        pytest.param(
+            WeatherEntityStateAttribute.WIND_SPEED,
+            "ATTR_WEATHER_",
+            id="ATTR_WEATHER_WIND_SPEED",
+        ),
+        pytest.param(
+            WeatherEntityCapabilityAttribute.WIND_SPEED_UNIT,
+            "ATTR_WEATHER_",
+            id="ATTR_WEATHER_WIND_SPEED_UNIT",
+        ),
+        pytest.param(
+            WeatherService.GET_FORECASTS, "SERVICE_", id="SERVICE_GET_FORECASTS"
+        ),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: WeatherEntityCapabilityAttribute
+    | WeatherEntityStateAttribute
+    | WeatherService,
+    constant_prefix: str,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, constant_prefix, "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(weather, id="weather"),
+        pytest.param(weather.const, id="weather.const"),
+    ],
+)
+def test_deprecated_unit_conversions(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+) -> None:
+    """Test the deprecated UNIT_CONVERSIONS."""
+    import_and_test_deprecated_constant(
+        caplog,
+        module,
+        "UNIT_CONVERSIONS",
+        "the converters in homeassistant.util.unit_conversion",
+        {
+            WeatherEntityCapabilityAttribute.PRESSURE_UNIT: PressureConverter.convert,
+            WeatherEntityCapabilityAttribute.TEMPERATURE_UNIT: (
+                TemperatureConverter.convert
+            ),
+            WeatherEntityCapabilityAttribute.VISIBILITY_UNIT: DistanceConverter.convert,
+            WeatherEntityCapabilityAttribute.PRECIPITATION_UNIT: (
+                DistanceConverter.convert
+            ),
+            WeatherEntityCapabilityAttribute.WIND_SPEED_UNIT: SpeedConverter.convert,
+        },
+        "2028.2.0",
+    )

@@ -21,12 +21,10 @@ from slixmpp.plugins.xep_0363.http_upload import (
 from slixmpp.xmlstream.xmlstream import NotConnectedError
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_TARGET,
-    ATTR_TITLE,
     ATTR_TITLE_DEFAULT,
     PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
 from homeassistant.const import (
     CONF_PASSWORD,
@@ -105,10 +103,10 @@ class XmppNotificationService(BaseNotificationService):
     @override
     async def async_send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send a message to a user."""
-        title = kwargs.get(ATTR_TITLE, ATTR_TITLE_DEFAULT)
+        title = kwargs.get(NotifyServiceArgument.TITLE, ATTR_TITLE_DEFAULT)
         text = f"{title}: {message}" if title else message
-        targets = kwargs.get(ATTR_TARGET, self._recipients)
-        data = kwargs.get(ATTR_DATA)
+        targets = kwargs.get(NotifyServiceArgument.TARGET, self._recipients)
+        data = kwargs.get(NotifyServiceArgument.DATA)
         timeout = data.get(ATTR_TIMEOUT, XEP_0363_TIMEOUT) if data else None
 
         await async_send_message(

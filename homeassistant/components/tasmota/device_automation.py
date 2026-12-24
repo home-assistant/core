@@ -4,7 +4,6 @@ from hatasmota.const import AUTOMATION_TYPE_TRIGGER
 from hatasmota.models import DiscoveryHashType
 from hatasmota.trigger import TasmotaTrigger
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.device_registry import (
     EVENT_DEVICE_REGISTRY_UPDATED,
@@ -14,6 +13,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from . import device_trigger
 from .const import DATA_REMOVE_DISCOVER_COMPONENT, DATA_UNSUB
+from .coordinator import TasmotaConfigEntry
 from .discovery import TASMOTA_DISCOVERY_ENTITY_NEW
 
 
@@ -22,7 +22,9 @@ async def async_remove_automations(hass: HomeAssistant, device_id: str) -> None:
     await device_trigger.async_remove_triggers(hass, device_id)
 
 
-async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> None:
+async def async_setup_entry(
+    hass: HomeAssistant, config_entry: TasmotaConfigEntry
+) -> None:
     """Set up Tasmota device automation dynamically through discovery."""
 
     async def async_device_removed(

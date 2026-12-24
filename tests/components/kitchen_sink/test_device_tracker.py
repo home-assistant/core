@@ -6,18 +6,20 @@ from unittest.mock import patch
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.device_tracker import ATTR_SOURCE_TYPE, SourceType
+from homeassistant.components.device_tracker import (
+    DeviceTrackerEntityStateAttribute,
+    SourceType,
+    TrackerEntityStateAttribute,
+)
 from homeassistant.components.kitchen_sink import DOMAIN
 from homeassistant.components.kitchen_sink.services import (
     KitchenSinkService,
     KitchenSinkServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_GPS_ACCURACY,
-    ATTR_LATITUDE,
-    ATTR_LONGITUDE,
     STATE_HOME,
     STATE_NOT_HOME,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -57,7 +59,10 @@ async def test_set_tracker_location(hass: HomeAssistant) -> None:
     """Test the set_tracker_location service updates tracker attributes."""
     state = hass.states.get(TRACKER_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_SOURCE_TYPE] == SourceType.GPS
+    assert (
+        state.attributes[DeviceTrackerEntityStateAttribute.SOURCE_TYPE]
+        == SourceType.GPS
+    )
 
     await hass.services.async_call(
         DOMAIN,
@@ -72,9 +77,9 @@ async def test_set_tracker_location(hass: HomeAssistant) -> None:
     )
 
     state = hass.states.get(TRACKER_ENTITY_ID)
-    assert state.attributes[ATTR_LATITUDE] == 12.34
-    assert state.attributes[ATTR_LONGITUDE] == 56.78
-    assert state.attributes[ATTR_GPS_ACCURACY] == 42
+    assert state.attributes[EntityStateAttribute.LATITUDE] == 12.34
+    assert state.attributes[EntityStateAttribute.LONGITUDE] == 56.78
+    assert state.attributes[TrackerEntityStateAttribute.GPS_ACCURACY] == 42
     assert state.state == STATE_NOT_HOME
 
 
@@ -83,7 +88,10 @@ async def test_set_scanner_connected(hass: HomeAssistant) -> None:
     state = hass.states.get(SCANNER_ENTITY_ID)
     assert state is not None
     assert state.state == STATE_HOME
-    assert state.attributes[ATTR_SOURCE_TYPE] == SourceType.ROUTER
+    assert (
+        state.attributes[DeviceTrackerEntityStateAttribute.SOURCE_TYPE]
+        == SourceType.ROUTER
+    )
 
     await hass.services.async_call(
         DOMAIN,

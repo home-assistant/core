@@ -16,7 +16,6 @@ from homeassistant.components.thread import discovery
 from homeassistant.config_entries import SOURCE_HASSIO, SOURCE_USER, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
-from homeassistant.setup import async_setup_component
 
 from . import (
     BASE_URL,
@@ -304,7 +303,7 @@ async def test_border_agent_id_not_supported(
     assert config_entry.reason == "The OTBR does not support Border Agent ID"
     issue = issue_registry.async_get_issue(
         domain=otbr.DOMAIN,
-        issue_id=f"get_get_border_agent_id_unsupported_{config_entry.entry_id}",
+        issue_id=f"get_border_agent_id_unsupported_{config_entry.entry_id}",
     )
     assert issue
     assert issue.config_entry_id == config_entry.entry_id
@@ -313,7 +312,7 @@ async def test_border_agent_id_not_supported(
     await hass.async_block_till_done()
     assert not issue_registry.async_get_issue(
         domain=otbr.DOMAIN,
-        issue_id=f"get_get_border_agent_id_unsupported_{config_entry.entry_id}",
+        issue_id=f"get_border_agent_id_unsupported_{config_entry.entry_id}",
     )
 
 
@@ -387,6 +386,6 @@ async def test_update_unique_id(
         unique_id=unique_id,
     )
     config_entry.add_to_hass(hass)
-    assert await async_setup_component(hass, otbr.DOMAIN, {})
+    await hass.config_entries.async_setup(config_entry.entry_id)
     config_entry = hass.config_entries.async_get_entry(config_entry.entry_id)
     assert config_entry.unique_id == updated_unique_id

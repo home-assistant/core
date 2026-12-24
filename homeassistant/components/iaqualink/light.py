@@ -5,11 +5,10 @@ from typing import Any, override
 from iaqualink.device import AqualinkLight
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_EFFECT,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -68,13 +67,13 @@ class HassAqualinkLight(AqualinkEntity[AqualinkLight], LightEntity):
         them.
         """
         # For now I'm assuming lights support either effects or brightness.
-        if effect_name := kwargs.get(ATTR_EFFECT):
+        if effect_name := kwargs.get(LightServiceArgument.EFFECT):
             await await_or_reraise(
                 self.hass,
                 self.coordinator.config_entry,
                 self.dev.set_effect_by_name(effect_name),
             )
-        elif brightness := kwargs.get(ATTR_BRIGHTNESS):
+        elif brightness := kwargs.get(LightServiceArgument.BRIGHTNESS):
             # Aqualink supports percentages in 25% increments.
             pct = round(brightness * 4.0 / 255) * 25
             await await_or_reraise(

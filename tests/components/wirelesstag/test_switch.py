@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from homeassistant.const import SERVICE_TURN_OFF, SERVICE_TURN_ON
+from homeassistant.components.switch import SwitchService
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -40,8 +40,8 @@ def _mock_water_tag() -> MagicMock:
 @pytest.mark.parametrize(
     ("service", "expected_method"),
     [
-        (SERVICE_TURN_ON, "arm_humidity"),
-        (SERVICE_TURN_OFF, "disarm_humidity"),
+        (SwitchService.TURN_ON, "arm_humidity"),
+        (SwitchService.TURN_OFF, "disarm_humidity"),
     ],
 )
 async def test_moisture_switch_uses_cap_sensor_endpoint(

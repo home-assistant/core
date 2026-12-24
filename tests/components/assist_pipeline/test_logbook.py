@@ -9,14 +9,14 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
 
-from tests.components.logbook.common import MockRow, mock_humanify
+from tests.components.logbook.common import MockRow, mock_humanify, mock_recorder_loaded
 
 
 async def test_recording_event(
     hass: HomeAssistant, init_components, device_registry: dr.DeviceRegistry
 ) -> None:
     """Test recording event."""
-    hass.config.components.add("recorder")
+    mock_recorder_loaded(hass)
     assert await async_setup_component(hass, "logbook", {})
     await hass.async_block_till_done()
 
@@ -51,7 +51,7 @@ async def test_recording_event_child_device(
     hass: HomeAssistant, device_registry: dr.DeviceRegistry
 ) -> None:
     """Test recording event fired for a child device."""
-    hass.config.components.add("recorder")
+    mock_recorder_loaded(hass)
     assert await async_setup_component(hass, "logbook", {})
     await hass.async_block_till_done()
 
@@ -89,7 +89,7 @@ async def test_recording_event_child_device(
 @pytest.mark.usefixtures("init_components")
 async def test_recording_event_unknown_device(hass: HomeAssistant) -> None:
     """Test recording event for an unknown device does not raise."""
-    hass.config.components.add("recorder")
+    mock_recorder_loaded(hass)
     assert await async_setup_component(hass, "logbook", {})
     await hass.async_block_till_done()
 

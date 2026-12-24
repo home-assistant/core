@@ -45,13 +45,17 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
     Platform,
 )
-from homeassistant.core import Event, HomeAssistant
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryNotReady,
     OAuth2TokenRequestBaseError,
 )
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.config_entry_oauth2_flow import (
     OAuth2Session,
@@ -59,6 +63,7 @@ from homeassistant.helpers.config_entry_oauth2_flow import (
 )
 from homeassistant.helpers.entity_registry import RegistryEntry, async_migrate_entries
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import Undefined
 
 from .const import (
@@ -68,6 +73,7 @@ from .const import (
     CONF_SUBSCRIPTION_ID,
     DOMAIN,
     EVENT_BUTTON,
+    HUB_MANUFACTURERS,
     MAIN,
     MANAGE_PLANS_URL,
     OLD_DATA,
@@ -363,13 +369,39 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmartThingsConfigEntry) 
         subscription_task=subscription_task,
     )
 
-    # Events are deprecated and will be removed in 2025.10
+    @callback
+    def update_button_event_issue(_hass: HomeAssistant) -> None:
+        """Raise an issue while something listens to the deprecated button event."""
+        issue_id = f"deprecated_button_event_{entry.entry_id}"
+        if hass.bus.async_listeners().get(EVENT_BUTTON):
+            ir.async_create_issue(
+                hass,
+                DOMAIN,
+                issue_id,
+                breaks_in_ha_version="2027.7.0",
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="deprecated_button_event",
+                config_entry_id=entry.entry_id,
+            )
+        else:
+            ir.async_delete_issue(hass, DOMAIN, issue_id)
+
+    # Automations arm their triggers before Home Assistant has started
+    if any(
+        Capability.BUTTON in capabilities
+        for device in entry.runtime_data.devices.values()
+        for capabilities in device.status.values()
+    ):
+        entry.async_on_unload(async_at_started(hass, update_button_event_issue))
+
     def handle_button_press(event: DeviceEvent) -> None:
         """Handle a button press."""
         if (
             event.capability is Capability.BUTTON
             and event.attribute is Attribute.BUTTON
         ):
+            update_button_event_issue(hass)
             hass.bus.async_fire(
                 EVENT_BUTTON,
                 {
@@ -635,6 +667,9 @@ def create_devices(
         if device.device.hub is not None:
             device_info.sw_version = device.device.hub.firmware_version
             device_info.model = device.device.hub.hardware_type
+            device_info.manufacturer = HUB_MANUFACTURERS.get(
+                device.device.hub.hardware_type
+            )
             if device.device.hub.mac_address:
                 connections.add(
                     (dr.CONNECTION_NETWORK_MAC, device.device.hub.mac_address)

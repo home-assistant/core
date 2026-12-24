@@ -4,22 +4,13 @@ from unittest.mock import Mock, PropertyMock
 
 from dynalite_devices_lib.light import DynaliteChannelLightDevice
 import pytest
-from pytest_homeassistant.common import mock_restore_cache
+from pytest_homeassistant.common import mock_restore_cache, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_SUPPORTED_COLOR_MODES,
-    ColorMode,
-)
-from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
-    ATTR_SUPPORTED_FEATURES,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNAVAILABLE,
-)
+from homeassistant.components.light import ColorMode, LightEntityStateAttribute
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, State
+from homeassistant.helpers import entity_registry as er
 
 from .common import (
     ATTR_METHOD,
@@ -49,14 +40,17 @@ def mock_device():
     return mock_dev
 
 
-async def test_light_setup(hass: HomeAssistant, mock_device) -> None:
+async def test_light_setup(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    mock_device,
+) -> None:
     """Test a successful setup."""
     await create_entity_from_device(hass, mock_device)
-    entity_state = hass.states.get("light.name")
-    assert entity_state.attributes[ATTR_FRIENDLY_NAME] == mock_device.name
-    assert entity_state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.BRIGHTNESS]
-    assert entity_state.attributes[ATTR_SUPPORTED_FEATURES] == 0
-    assert entity_state.state == STATE_OFF
+    await snapshot_platform(
+        hass, entity_registry, snapshot, await get_entry_id_from_hass(hass)
+    )
     await run_service_tests(
         hass,
         mock_device,
@@ -92,14 +86,23 @@ async def test_light_restore_state(hass: HomeAssistant, mock_device) -> None:
     """Test restore from cache."""
     mock_restore_cache(
         hass,
-        [State("light.name", STATE_ON, attributes={ATTR_BRIGHTNESS: 77})],
+        [
+            State(
+                "light.name",
+                STATE_ON,
+                attributes={LightEntityStateAttribute.BRIGHTNESS: 77},
+            )
+        ],
     )
     await create_entity_from_device(hass, mock_device)
     mock_device.init_level.assert_called_once_with(77)
     entity_state = hass.states.get("light.name")
     assert entity_state.state == STATE_ON
-    assert entity_state.attributes[ATTR_BRIGHTNESS] == 77
-    assert entity_state.attributes[ATTR_COLOR_MODE] == ColorMode.BRIGHTNESS
+    assert entity_state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 77
+    assert (
+        entity_state.attributes[LightEntityStateAttribute.COLOR_MODE]
+        == ColorMode.BRIGHTNESS
+    )
 
 
 async def test_light_restore_state_bad_cache(hass: HomeAssistant, mock_device) -> None:

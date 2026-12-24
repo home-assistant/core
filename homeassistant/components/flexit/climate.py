@@ -11,12 +11,12 @@ from homeassistant.components.climate import (
     PLATFORM_SCHEMA as CLIMATE_PLATFORM_SCHEMA,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
 from homeassistant.components.modbus import ModbusHub, get_hub
 from homeassistant.const import (
-    ATTR_TEMPERATURE,
     CONF_NAME,
     CONF_SLAVE,
     DEVICE_DEFAULT_NAME,
@@ -96,7 +96,6 @@ async def async_setup_platform(
         issue_domain=DOMAIN,
         severity=ir.IssueSeverity.WARNING,
         translation_key="deprecated_yaml_no_import",
-        translation_placeholders={"domain": DOMAIN, "integration_title": "Flexit"},
     )
     modbus_slave = config.get(CONF_SLAVE)
     name = config.get(CONF_NAME)
@@ -202,7 +201,9 @@ class Flexit(ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        if (target_temperature := kwargs.get(ATTR_TEMPERATURE)) is None:
+        if (
+            target_temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)
+        ) is None:
             _LOGGER.error("Received invalid temperature")
             return
 
@@ -298,7 +299,7 @@ class FlexitClimate(FlexitEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        target_temperature = kwargs[ATTR_TEMPERATURE]
+        target_temperature = kwargs[ClimateServiceArgument.TEMPERATURE]
         try:
             await self.coordinator.device.async_set_target_temperature(
                 target_temperature

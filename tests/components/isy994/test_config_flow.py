@@ -774,6 +774,7 @@ async def test_reauth(hass: HomeAssistant) -> None:
             CONF_VERIFY_SSL: False,
         },
         unique_id=MOCK_UUID,
+        minor_version=2,
     )
     entry.add_to_hass(hass)
 
@@ -851,7 +852,7 @@ async def test_reauth(hass: HomeAssistant) -> None:
 
 async def test_options_flow(hass: HomeAssistant) -> None:
     """Test option flow."""
-    entry = MockConfigEntry(domain=DOMAIN)
+    entry = MockConfigEntry(domain=DOMAIN, minor_version=2)
     entry.add_to_hass(hass)
 
     result = await hass.config_entries.options.async_init(entry.entry_id)

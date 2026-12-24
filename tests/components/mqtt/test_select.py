@@ -45,13 +45,12 @@ from homeassistant.components import select
 from homeassistant.components.mqtt.const import DOMAIN
 from homeassistant.components.mqtt.select import MQTT_SELECT_ATTRIBUTES_BLOCKED
 from homeassistant.components.select import (
-    ATTR_OPTION,
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
     SelectService,
     SelectServiceArgument,
 )
-from homeassistant.const import ATTR_ASSUMED_STATE, STATE_UNKNOWN, TargetKey
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers.typing import ConfigType
 
@@ -190,7 +189,7 @@ async def test_run_select_service_optimistic(
 
     state = hass.states.get("select.test_select")
     assert state.state == "milk"
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await hass.services.async_call(
         SELECT_DOMAIN,
@@ -236,7 +235,7 @@ async def test_run_select_service_optimistic_with_command_template(
 
     state = hass.states.get("select.test_select")
     assert state.state == "milk"
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await hass.services.async_call(
         SELECT_DOMAIN,
@@ -602,8 +601,8 @@ async def test_entity_debug_info_message(
         mqtt_mock_entry,
         select.DOMAIN,
         DEFAULT_CONFIG,
-        select.SERVICE_SELECT_OPTION,
-        service_parameters={ATTR_OPTION: "beer"},
+        SelectService.SELECT_OPTION,
+        service_parameters={SelectServiceArgument.OPTION: "beer"},
         command_payload="beer",
         state_payload="milk",
     )
@@ -639,7 +638,7 @@ async def test_options_attributes(
     await mqtt_mock_entry()
 
     state = hass.states.get("select.test_select")
-    assert state.attributes.get(ATTR_OPTIONS) == options
+    assert state.attributes.get(SelectEntityCapabilityAttribute.OPTIONS) == options
 
 
 @pytest.mark.parametrize(
@@ -679,7 +678,7 @@ async def test_mqtt_payload_not_an_option_warning(
     ("service", "topic", "parameters", "payload", "template"),
     [
         (
-            select.SERVICE_SELECT_OPTION,
+            SelectService.SELECT_OPTION,
             "command_topic",
             {"option": "beer"},
             "beer",

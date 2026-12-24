@@ -2,6 +2,7 @@
 
 from contextlib import suppress
 from dataclasses import dataclass
+from functools import partial
 import logging
 import os
 from typing import Any
@@ -13,6 +14,10 @@ from homeassistant.const import CONF_FILENAME, CONF_ICON, CONF_MODE, CONF_RESOUR
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import collection, config_validation as cv
+from homeassistant.helpers.deprecation import (
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.translation import async_get_translations
 from homeassistant.helpers.typing import ConfigType
@@ -20,6 +25,7 @@ from homeassistant.util import slugify
 
 from . import dashboard, resources, websocket
 from .const import (
+    _DEPRECATED_SERVICE_RELOAD_RESOURCES as _DEPRECATED_SERVICE_RELOAD_RESOURCES,
     CONF_ALLOW_SINGLE_WORD,
     CONF_REQUIRE_ADMIN,
     CONF_RESOURCE_MODE,
@@ -35,7 +41,6 @@ from .const import (
     RESOURCE_CREATE_FIELDS,
     RESOURCE_SCHEMA,
     RESOURCE_UPDATE_FIELDS,
-    SERVICE_RELOAD_RESOURCES,
     STORAGE_DASHBOARD_CREATE_FIELDS,
     STORAGE_DASHBOARD_UPDATE_FIELDS,
     LovelaceService,
@@ -393,3 +398,9 @@ async def _async_migrate_default_config(
             "core", {**(core_data or {}), "default_panel": DOMAIN}
         )
         _LOGGER.info("Set default panel to 'lovelace' during migration")
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

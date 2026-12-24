@@ -19,12 +19,12 @@ from homeassistant.components.unifi.const import (
     DOMAIN,
 )
 from homeassistant.components.unifi.errors import AuthenticationRequired, CannotConnect
-from homeassistant.components.update import ATTR_INSTALLED_VERSION
+from homeassistant.components.update import UpdateEntityStateAttribute
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
     CONF_HOST,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -553,9 +553,12 @@ async def test_outlet_child_device_name(
     assert sensor_id is not None
     assert entity_registry.async_get(switch_id).device_id == child.id
     assert entity_registry.async_get(sensor_id).device_id == child.id
-    assert hass.states.get(switch_id).attributes[ATTR_FRIENDLY_NAME] == expected_name
     assert (
-        hass.states.get(sensor_id).attributes[ATTR_FRIENDLY_NAME]
+        hass.states.get(switch_id).attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == expected_name
+    )
+    assert (
+        hass.states.get(sensor_id).attributes[EntityStateAttribute.FRIENDLY_NAME]
         == f"{expected_name} Outlet power"
     )
 
@@ -981,7 +984,9 @@ async def test_entity_not_added_retried(
     await hass.async_block_till_done()
 
     assert (
-        hass.states.get(entity_id).attributes[ATTR_INSTALLED_VERSION]
+        hass.states.get(entity_id).attributes[
+            UpdateEntityStateAttribute.INSTALLED_VERSION
+        ]
         == ADOPTED_PENDING_DEVICE["version"]
     )
 

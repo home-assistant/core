@@ -2,6 +2,7 @@
 
 from unittest.mock import MagicMock
 
+from PySrDaliGateway.exceptions import DaliGatewayError
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -10,8 +11,10 @@ from pytest_homeassistant.common import (
 )
 
 from homeassistant.components.scene import DOMAIN as SCENE_DOMAIN, SceneService
+from homeassistant.components.sunricher_dali.const import DOMAIN
 from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import trigger_availability_callback
@@ -82,6 +85,30 @@ async def test_activate_scenes(
     )
     assert mock_scenes[0].activate.call_count == 2
     mock_scenes[1].activate.assert_called_once()
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_activate_scene_error(
+    hass: HomeAssistant,
+    mock_scenes: list[MagicMock],
+) -> None:
+    """Test activating a scene raises HomeAssistantError on gateway failure."""
+    mock_scenes[0].activate.side_effect = DaliGatewayError("Gateway error")
+
+    with pytest.raises(
+        HomeAssistantError, match="Failed to send command to the DALI gateway"
+    ) as exc_info:
+        await hass.services.async_call(
+            SCENE_DOMAIN,
+            SceneService.TURN_ON,
+            {TargetKey.ENTITY_ID: TEST_SCENE_1_ENTITY_ID},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "command_failed"
+    assert isinstance(exc_info.value.__cause__, DaliGatewayError)
+    mock_scenes[0].activate.assert_called_once()
 
 
 async def test_scene_availability(

@@ -8,7 +8,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import GeniusHubConfigEntry
-from .const import GeniusHubServiceArgument
+from .const import DEFAULT_OVERRIDE_DURATION, GeniusHubServiceArgument
 from .entity import GeniusZone
 
 GH_ON_OFF_ZONE = "on / off"
@@ -63,6 +63,6 @@ class GeniusSwitch(GeniusZone, SwitchEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Set the zone to override/on ({'setpoint': true}) for x seconds."""
         duration: timedelta = kwargs.get(
-            GeniusHubServiceArgument.DURATION, timedelta(hours=1)
+            GeniusHubServiceArgument.DURATION, DEFAULT_OVERRIDE_DURATION
         )
         await self._zone.set_override(1, int(duration.total_seconds()))

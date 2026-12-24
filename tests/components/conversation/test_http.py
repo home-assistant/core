@@ -27,7 +27,7 @@ from homeassistant.components.conversation.const import HOME_ASSISTANT_AGENT
 from homeassistant.components.conversation.models import ConversationResult
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
-from homeassistant.const import ATTR_FRIENDLY_NAME
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
@@ -654,7 +654,9 @@ async def test_ws_hass_agent_debug_out_of_range(
         "light", "demo", "1234", original_name="test light"
     )
     hass.states.async_set(
-        test_light.entity_id, "off", attributes={ATTR_FRIENDLY_NAME: "test light"}
+        test_light.entity_id,
+        "off",
+        attributes={EntityStateAttribute.FRIENDLY_NAME: "test light"},
     )
 
     client = await hass_ws_client(hass)

@@ -13,16 +13,15 @@ from aioairzone.exceptions import AirzoneError
 import pytest
 
 from homeassistant.components.water_heater import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP,
     DOMAIN as WATER_HEATER_DOMAIN,
     STATE_ECO,
     STATE_PERFORMANCE,
+    WaterHeaterCapabilityAttribute,
     WaterHeaterService,
     WaterHeaterServiceArgument,
+    WaterHeaterStateAttribute,
 )
-from homeassistant.const import ATTR_TEMPERATURE, STATE_OFF, TargetKey
+from homeassistant.const import STATE_OFF, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -36,10 +35,10 @@ async def test_airzone_create_water_heater(hass: HomeAssistant) -> None:
 
     state = hass.states.get("water_heater.airzone_dhw")
     assert state.state == STATE_ECO
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 43
-    assert state.attributes[ATTR_MAX_TEMP] == 75
-    assert state.attributes[ATTR_MIN_TEMP] == 30
-    assert state.attributes[ATTR_TEMPERATURE] == 45
+    assert state.attributes[WaterHeaterStateAttribute.CURRENT_TEMPERATURE] == 43
+    assert state.attributes[WaterHeaterCapabilityAttribute.MAX_TEMP] == 75
+    assert state.attributes[WaterHeaterCapabilityAttribute.MIN_TEMP] == 30
+    assert state.attributes[WaterHeaterStateAttribute.TARGET_TEMPERATURE] == 45
 
 
 async def test_airzone_water_heater_turn_on_off(hass: HomeAssistant) -> None:
@@ -196,7 +195,7 @@ async def test_airzone_water_heater_set_temp(hass: HomeAssistant) -> None:
         )
 
     state = hass.states.get("water_heater.airzone_dhw")
-    assert state.attributes[ATTR_TEMPERATURE] == 35
+    assert state.attributes[WaterHeaterStateAttribute.TARGET_TEMPERATURE] == 35
 
 
 async def test_airzone_water_heater_set_temp_error(hass: HomeAssistant) -> None:
@@ -222,4 +221,4 @@ async def test_airzone_water_heater_set_temp_error(hass: HomeAssistant) -> None:
         )
 
     state = hass.states.get("water_heater.airzone_dhw")
-    assert state.attributes[ATTR_TEMPERATURE] == 45
+    assert state.attributes[WaterHeaterStateAttribute.TARGET_TEMPERATURE] == 45

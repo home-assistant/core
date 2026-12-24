@@ -68,6 +68,8 @@ async def test_diagnostics_empty_data(
     mock_google_health_client.daily_oxygen_saturation.list.return_value = empty_list
     mock_google_health_client.daily_respiratory_rate.list.return_value = empty_list
     mock_google_health_client.daily_vo2_max.list.return_value = empty_list
+    mock_google_health_client.heart_rate.list.return_value = empty_list
+    mock_google_health_client.heart_rate.today.return_value = None
 
     mock_google_health_client.sleep.list.return_value = ListDataPointResult(
         _ListDataPointsModel(data_points=[])

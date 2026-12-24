@@ -1,6 +1,6 @@
 """Define test fixtures for RainMachine."""
 
-from collections.abc import AsyncGenerator
+from collections.abc import Generator
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -14,7 +14,6 @@ from pytest_homeassistant.common import (
 from homeassistant.components.rainmachine.const import DOMAIN
 from homeassistant.const import CONF_IP_ADDRESS, CONF_PASSWORD, CONF_PORT, CONF_SSL
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 
 
 @pytest.fixture(name="client")
@@ -34,9 +33,18 @@ def config_fixture() -> dict[str, Any]:
     }
 
 
+@pytest.fixture(name="config_entry_version")
+def config_entry_version_fixture() -> int:
+    """Define a config entry version fixture."""
+    return 2
+
+
 @pytest.fixture(name="config_entry")
 def config_entry_fixture(
-    hass: HomeAssistant, config: dict[str, Any], controller_mac: str
+    hass: HomeAssistant,
+    config: dict[str, Any],
+    controller_mac: str,
+    config_entry_version: int,
 ) -> MockConfigEntry:
     """Define a config entry fixture."""
     entry = MockConfigEntry(
@@ -44,6 +52,7 @@ def config_entry_fixture(
         unique_id=controller_mac,
         data=config,
         entry_id="81bd010ed0a63b705f6da8407cb26d4b",
+        version=config_entry_version,
     )
     entry.add_to_hass(hass)
     return entry
@@ -150,11 +159,9 @@ def data_zones_fixture():
     return zones
 
 
-@pytest.fixture(name="setup_rainmachine")
-async def setup_rainmachine_fixture(
-    hass: HomeAssistant, client: AsyncMock, config: dict[str, Any]
-) -> AsyncGenerator[None]:
-    """Define a fixture to set up RainMachine."""
+@pytest.fixture(name="patch_rainmachine")
+def patch_rainmachine_fixture(client: AsyncMock) -> Generator[None]:
+    """Patch the RainMachine library."""
     with (
         patch("homeassistant.components.rainmachine.Client", return_value=client),
         patch(
@@ -166,6 +173,13 @@ async def setup_rainmachine_fixture(
             [],
         ),
     ):
-        assert await async_setup_component(hass, DOMAIN, config)
-        await hass.async_block_till_done()
         yield
+
+
+@pytest.fixture(name="setup_rainmachine")
+async def setup_rainmachine_fixture(
+    hass: HomeAssistant, config_entry: MockConfigEntry, patch_rainmachine: None
+) -> None:
+    """Define a fixture to set up RainMachine."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()

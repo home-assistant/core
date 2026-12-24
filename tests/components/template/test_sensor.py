@@ -24,15 +24,13 @@ from homeassistant.components.sensor import (
 from homeassistant.components.template import DOMAIN
 from homeassistant.components.template.const import SENSOR_DEPRECATED_ATTRIBUTES
 from homeassistant.const import (
-    ATTR_ENTITY_PICTURE,
-    ATTR_FRIENDLY_NAME,
-    ATTR_ICON,
     EVENT_COMPONENT_LOADED,
     EVENT_HOMEASSISTANT_START,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import Context, CoreState, HomeAssistant, callback
 from homeassistant.helpers import (
@@ -856,7 +854,7 @@ async def test_this_variable_early_hass_running(
 
 @pytest.mark.parametrize(
     ("count", "config", "state_template"),
-    [(1, {}, "{{ ((states.sensor.test_template_sensor.state or 0) | int) + 1 }}")],
+    [(1, {}, "{{ (states.sensor.test_template_sensor.state | int(0)) + 1 }}")],
 )
 @pytest.mark.parametrize(
     "style",
@@ -883,36 +881,36 @@ async def test_self_referencing_sensor_loop(
         (
             {
                 "state": (
-                    "{{ ((states.sensor.test_template_sensor.state or 0) | int) + 1 }}"
+                    "{{ (states.sensor.test_template_sensor.state | int(0)) + 1 }}"
                 ),
                 "icon": (
-                    "{% if ((states.sensor.test_template_sensor"
-                    ".state or 0) | int) >= 1 %}mdi:greater"
+                    "{% if (states.sensor.test_template_sensor"
+                    ".state | int(0)) >= 1 %}mdi:greater"
                     "{% else %}mdi:less{% endif %}"
                 ),
             },
-            ((ATTR_ICON, "mdi:greater"),),
+            ((EntityStateAttribute.ICON, "mdi:greater"),),
             3,
         ),
         (
             {
                 "state": (
-                    "{{ ((states.sensor.test_template_sensor.state or 0) | int) + 1 }}"
+                    "{{ (states.sensor.test_template_sensor.state | int(0)) + 1 }}"
                 ),
                 "icon": (
-                    "{% if ((states.sensor.test_template_sensor"
-                    ".state or 0) | int) > 3 %}mdi:greater"
+                    "{% if (states.sensor.test_template_sensor"
+                    ".state | int(0)) > 3 %}mdi:greater"
                     "{% else %}mdi:less{% endif %}"
                 ),
                 "picture": (
-                    "{% if ((states.sensor.test_template_sensor"
-                    ".state or 0) | int) >= 1 %}bigpic"
+                    "{% if (states.sensor.test_template_sensor"
+                    ".state | int(0)) >= 1 %}bigpic"
                     "{% else %}smallpic{% endif %}"
                 ),
             },
             (
-                (ATTR_ICON, "mdi:less"),
-                (ATTR_ENTITY_PICTURE, "bigpic"),
+                (EntityStateAttribute.ICON, "mdi:less"),
+                (EntityStateAttribute.ENTITY_PICTURE, "bigpic"),
             ),
             4,
         ),
@@ -932,8 +930,9 @@ async def test_self_referencing_sensor_loop(
                 ),
             },
             (
-                (ATTR_ENTITY_PICTURE, "3"),
-                (ATTR_FRIENDLY_NAME, "3"),
+                # Rendered once when the entity is created, before the loop starts
+                (EntityStateAttribute.ENTITY_PICTURE, "4"),
+                (EntityStateAttribute.FRIENDLY_NAME, "4"),
             ),
             1,
         ),
@@ -1040,11 +1039,11 @@ async def test_self_referencing_icon_with_no_loop(
 
     state = hass.states.get("sensor.heartworm_risk")
     assert state.state == "extreme"
-    assert state.attributes[ATTR_ICON] == "mdi:hazard-lights"
+    assert state.attributes[EntityStateAttribute.ICON] == "mdi:hazard-lights"
 
     await hass.async_block_till_done()
     assert state.state == "extreme"
-    assert state.attributes[ATTR_ICON] == "mdi:hazard-lights"
+    assert state.attributes[EntityStateAttribute.ICON] == "mdi:hazard-lights"
     assert "Template loop detected" not in caplog.text
 
 
@@ -1576,6 +1575,9 @@ async def test_entity_restore_bad_states(
         STATE_UNKNOWN,
     )
 
+    await hass.async_start()
+    await hass.async_block_till_done()
+
     next_state = "2"
     await async_trigger(hass, TEST_STATE_SENSOR, next_state)
     await async_trigger(hass, TEST_ATTRIBUTE_ENTITY_ID, next_state)
@@ -1644,6 +1646,9 @@ async def test_restore_state(
         {**restored_attributes, **RESTORE_STATE_SAVED_ATTRIBUTES},
     )
     assert "plus_two" not in state.attributes
+
+    await hass.async_start()
+    await hass.async_block_till_done()
 
     next_state = "2"
     await async_trigger(hass, TEST_STATE_SENSOR, next_state)

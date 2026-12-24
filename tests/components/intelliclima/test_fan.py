@@ -12,9 +12,8 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.fan import (
-    ATTR_PERCENTAGE,
-    ATTR_PRESET_MODE,
     DOMAIN as FAN_DOMAIN,
+    FanEntityStateAttribute,
     FanService,
     FanServiceArgument,
 )
@@ -161,7 +160,7 @@ async def test_fan_set_percentage_zero_turns_off(
         ({}, FanMode.inward, FanSpeed.medium),
         # percentage=0, preset_mode=None -> default 25%
         # (FanSpeed.sleep), previous mode (inward)
-        ({ATTR_PERCENTAGE: 0}, FanMode.inward, FanSpeed.sleep),
+        ({FanServiceArgument.PERCENTAGE: 0}, FanMode.inward, FanSpeed.sleep),
     ],
 )
 async def test_fan_turn_on_defaulting_behavior(
@@ -275,8 +274,8 @@ async def test_fan_running_state(
 
     assert (fan_state := hass.states.get(entity_id))
     assert fan_state.state == state
-    assert fan_state.attributes.get(ATTR_PERCENTAGE) == percentage
-    assert fan_state.attributes.get(ATTR_PRESET_MODE) == preset_mode
+    assert fan_state.attributes.get(FanEntityStateAttribute.PERCENTAGE) == percentage
+    assert fan_state.attributes.get(FanEntityStateAttribute.PRESET_MODE) == preset_mode
 
 
 async def test_fan_turn_on_during_boost_keeps_commanded_speed(
@@ -381,8 +380,14 @@ async def test_mixed_account_refresh(
     await async_poll(hass, freezer)
 
     mock_cloud_interface.get_all_device_status.assert_awaited_once()
-    assert hass.states.get(FAN_ENTITY_ID).attributes[ATTR_PERCENTAGE] == 75
-    assert hass.states.get("fan.test_vmc_3").attributes[ATTR_PERCENTAGE] == 100
+    assert (
+        hass.states.get(FAN_ENTITY_ID).attributes[FanEntityStateAttribute.PERCENTAGE]
+        == 75
+    )
+    assert (
+        hass.states.get("fan.test_vmc_3").attributes[FanEntityStateAttribute.PERCENTAGE]
+        == 100
+    )
 
 
 async def test_device_disappears_from_mixed_account(

@@ -252,6 +252,7 @@ def mock_entry() -> MockConfigEntry:
             CONF_STT_MODEL: "stt_model1",
             CONF_STT_AUTO_LANGUAGE: False,
         },
+        minor_version=2,
     )
     entry.models = {
         "model1": "model1",

@@ -10,13 +10,8 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import switch
 from homeassistant.components.homewizard.const import UPDATE_INTERVAL
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_ON,
-    STATE_UNAVAILABLE,
-)
+from homeassistant.components.switch import SwitchService
+from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -123,8 +118,8 @@ async def test_switch_entities(
     # Turn power_on on
     await hass.services.async_call(
         switch.DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: entity_id},
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 
@@ -134,8 +129,8 @@ async def test_switch_entities(
     # Turn power_on off
     await hass.services.async_call(
         switch.DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: entity_id},
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 
@@ -151,8 +146,8 @@ async def test_switch_entities(
     ):
         await hass.services.async_call(
             switch.DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: entity_id},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -162,8 +157,8 @@ async def test_switch_entities(
     ):
         await hass.services.async_call(
             switch.DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: entity_id},
+            SwitchService.TURN_OFF,
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -176,8 +171,8 @@ async def test_switch_entities(
     ):
         await hass.services.async_call(
             switch.DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: entity_id},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -187,8 +182,8 @@ async def test_switch_entities(
     ):
         await hass.services.async_call(
             switch.DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: entity_id},
+            SwitchService.TURN_OFF,
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -248,16 +243,16 @@ async def test_switch_entities_v2(
 
     await hass.services.async_call(
         switch.DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: entity_id},
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     mock_homewizardenergy_v2.system.assert_called_with(**{parameter: True})
 
     await hass.services.async_call(
         switch.DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: entity_id},
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     mock_homewizardenergy_v2.system.assert_called_with(**{parameter: False})

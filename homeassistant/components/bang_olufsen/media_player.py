@@ -10,7 +10,8 @@ from uuid import UUID
 
 from aiohttp import ClientConnectorError
 from mozart_api import __version__ as MOZART_API_VERSION
-from mozart_api.exceptions import ApiException, NotFoundException
+from mozart_api.const import WebSocketEventTypes
+from mozart_api.exceptions import ApiException, BadRequestException, NotFoundException
 from mozart_api.models import (
     Action,
     Art,
@@ -36,15 +37,16 @@ from mozart_api.models import (
     VolumeMute,
     VolumeState,
 )
-from mozart_api.mozart_client import MozartClient, get_highest_resolution_artwork
+from mozart_api.mozart_client import MozartClient
+from mozart_api.util import get_highest_resolution_artwork
 
 from homeassistant.components import media_source
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_EXTRA,
     BrowseMedia,
     MediaPlayerDeviceClass,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
     MediaType,
     RepeatMode,
@@ -74,7 +76,7 @@ from .const import (
     BeoAttribute,
     BeoMediaType,
     BeoSource,
-    WebsocketNotification,
+    WebsocketSubNotification,
 )
 from .entity import BeoEntity
 from .util import get_serial_number_from_jid
@@ -169,21 +171,21 @@ class BeoMediaPlayer(BeoEntity, MediaPlayerEntity):
 
         signal_handlers: dict[str, Callable] = {
             CONNECTION_STATUS: self._async_update_connection_state,
-            WebsocketNotification.ACTIVE_LISTENING_MODE: self._async_update_sound_modes,
-            WebsocketNotification.BEOLINK: self._async_update_beolink,
-            WebsocketNotification.CONFIGURATION: self._async_update_name_and_beolink,
-            WebsocketNotification.PLAYBACK_ERROR: self._async_update_playback_error,
-            WebsocketNotification.PLAYBACK_METADATA: (
+            WebSocketEventTypes.ACTIVE_LISTENING_MODE: self._async_update_sound_modes,
+            WebsocketSubNotification.BEOLINK: self._async_update_beolink,
+            WebsocketSubNotification.CONFIGURATION: self._async_update_name_and_beolink,
+            WebSocketEventTypes.PLAYBACK_ERROR: self._async_update_playback_error,
+            WebSocketEventTypes.PLAYBACK_METADATA: (
                 self._async_update_playback_metadata_and_beolink
             ),
-            WebsocketNotification.PLAYBACK_PROGRESS: (
+            WebSocketEventTypes.PLAYBACK_PROGRESS: (
                 self._async_update_playback_progress
             ),
-            WebsocketNotification.PLAYBACK_SOURCE: self._async_update_sources,
-            WebsocketNotification.PLAYBACK_STATE: self._async_update_playback_state,
-            WebsocketNotification.REMOTE_MENU_CHANGED: self._async_update_sources,
-            WebsocketNotification.SOURCE_CHANGE: self._async_update_source_change,
-            WebsocketNotification.VOLUME: self._async_update_volume,
+            WebSocketEventTypes.PLAYBACK_SOURCE: self._async_update_sources,
+            WebSocketEventTypes.PLAYBACK_STATE: self._async_update_playback_state,
+            WebsocketSubNotification.REMOTE_MENU_CHANGED: self._async_update_sources,
+            WebSocketEventTypes.SOURCE_CHANGE: self._async_update_source_change,
+            WebSocketEventTypes.VOLUME: self._async_update_volume,
         }
 
         for signal, signal_handler in signal_handlers.items():
@@ -408,7 +410,11 @@ class BeoMediaPlayer(BeoEntity, MediaPlayerEntity):
         }
 
         # Add Beolink peers
-        peers = await self._client.get_beolink_peers()
+        try:
+            peers = await self._client.get_beolink_peers()
+        except BadRequestException:
+            # The device rejects the request when Beolink is disabled
+            peers = []
 
         if len(peers) > 0:
             self._beolink_attributes[BeoAttribute.BEOLINK][
@@ -446,7 +452,11 @@ class BeoMediaPlayer(BeoEntity, MediaPlayerEntity):
 
         # If not listener, check if leader.
         else:
-            beolink_listeners = await self._client.get_beolink_listeners()
+            try:
+                beolink_listeners = await self._client.get_beolink_listeners()
+            except BadRequestException:
+                # The device rejects the request when Beolink is disabled
+                beolink_listeners = []
             beolink_listeners_attribute = {}
 
             # Check if the device is a leader.
@@ -836,7 +846,7 @@ class BeoMediaPlayer(BeoEntity, MediaPlayerEntity):
                 )
 
         if announce:
-            extra = kwargs.get(ATTR_MEDIA_EXTRA, {})
+            extra = kwargs.get(MediaPlayerServiceArgument.EXTRA, {})
 
             absolute_volume = extra.get("overlay_absolute_volume", None)
             offset_volume = extra.get("overlay_offset_volume", None)
@@ -903,8 +913,8 @@ class BeoMediaPlayer(BeoEntity, MediaPlayerEntity):
                 if media_id == "flow" and media_type == BeoMediaType.DEEZER:
                     deezer_id = None
 
-                    if "id" in kwargs[ATTR_MEDIA_EXTRA]:
-                        deezer_id = kwargs[ATTR_MEDIA_EXTRA]["id"]
+                    if "id" in kwargs[MediaPlayerServiceArgument.EXTRA]:
+                        deezer_id = kwargs[MediaPlayerServiceArgument.EXTRA]["id"]
 
                     await self._client.start_deezer_flow(
                         user_flow=UserFlow(user_id=deezer_id)
@@ -913,8 +923,10 @@ class BeoMediaPlayer(BeoEntity, MediaPlayerEntity):
                 # Play a playlist or album.
                 elif any(match in media_id for match in ("playlist", "album")):
                     start_from = 0
-                    if "start_from" in kwargs[ATTR_MEDIA_EXTRA]:
-                        start_from = kwargs[ATTR_MEDIA_EXTRA]["start_from"]
+                    if "start_from" in kwargs[MediaPlayerServiceArgument.EXTRA]:
+                        start_from = kwargs[MediaPlayerServiceArgument.EXTRA][
+                            "start_from"
+                        ]
 
                     await self._client.add_to_queue(
                         play_queue_item=PlayQueueItem(

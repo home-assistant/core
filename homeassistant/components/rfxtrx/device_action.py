@@ -84,7 +84,7 @@ async def async_validate_action_config(
             f"Subtype {sub_type} not found in device commands {commands}"
         )
 
-    return config
+    return config  # type: ignore[no-any-return]
 
 
 async def async_call_action_from_config(
@@ -94,8 +94,6 @@ async def async_call_action_from_config(
     context: Context | None,
 ) -> None:
     """Execute a device action."""
-    config = ACTION_SCHEMA(config)
-
     entries: list[RfxtrxConfigEntry] = hass.config_entries.async_loaded_entries(DOMAIN)
     if not entries:
         raise HomeAssistantError("RFXtrx is not connected, cannot send command")

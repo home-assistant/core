@@ -10,7 +10,7 @@
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('smhi', '59.32624, 17.84197')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'image',
     'entity_category': None,
     'entity_id': 'image.test_radar',

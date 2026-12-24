@@ -9,11 +9,11 @@ from homeassistant.components.plant.const import ATTR_MAX_BRIGHTNESS_HISTORY
 from homeassistant.components.plant.entity import DailyHistory
 from homeassistant.components.recorder import Recorder
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
     LIGHT_LUX,
     STATE_OK,
     STATE_PROBLEM,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     UnitOfConductivity,
 )
 from homeassistant.core import HomeAssistant, State
@@ -86,7 +86,9 @@ async def test_initial_states(hass: HomeAssistant) -> None:
     hass.states.async_set(
         MOISTURE_ENTITY,
         5,
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfConductivity.MICROSIEMENS_PER_CM},
+        {
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfConductivity.MICROSIEMENS_PER_CM
+        },
     )
     plant_name = "some_plant"
     assert await async_setup_component(
@@ -109,7 +111,9 @@ async def test_update_states(hass: HomeAssistant) -> None:
     hass.states.async_set(
         MOISTURE_ENTITY,
         5,
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfConductivity.MICROSIEMENS_PER_CM},
+        {
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfConductivity.MICROSIEMENS_PER_CM
+        },
     )
     await hass.async_block_till_done()
     state = hass.states.get(f"plant.{plant_name}")
@@ -150,7 +154,9 @@ async def test_unavailable_state(hass: HomeAssistant) -> None:
     hass.states.async_set(
         MOISTURE_ENTITY,
         STATE_UNAVAILABLE,
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfConductivity.MICROSIEMENS_PER_CM},
+        {
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfConductivity.MICROSIEMENS_PER_CM
+        },
     )
     await hass.async_block_till_done()
     state = hass.states.get(f"plant.{plant_name}")
@@ -170,7 +176,9 @@ async def test_state_problem_if_unavailable(hass: HomeAssistant) -> None:
     hass.states.async_set(
         MOISTURE_ENTITY,
         42,
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfConductivity.MICROSIEMENS_PER_CM},
+        {
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfConductivity.MICROSIEMENS_PER_CM
+        },
     )
     await hass.async_block_till_done()
     state = hass.states.get(f"plant.{plant_name}")
@@ -179,7 +187,9 @@ async def test_state_problem_if_unavailable(hass: HomeAssistant) -> None:
     hass.states.async_set(
         MOISTURE_ENTITY,
         STATE_UNAVAILABLE,
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfConductivity.MICROSIEMENS_PER_CM},
+        {
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfConductivity.MICROSIEMENS_PER_CM
+        },
     )
     await hass.async_block_till_done()
     state = hass.states.get(f"plant.{plant_name}")
@@ -196,7 +206,7 @@ async def test_load_from_db(recorder_mock: Recorder, hass: HomeAssistant) -> Non
     plant_name = "wise_plant"
     for value in (20, 30, 10):
         hass.states.async_set(
-            BRIGHTNESS_ENTITY, value, {ATTR_UNIT_OF_MEASUREMENT: "Lux"}
+            BRIGHTNESS_ENTITY, value, {EntityStateAttribute.UNIT_OF_MEASUREMENT: "Lux"}
         )
         await hass.async_block_till_done()
     # wait for the recorder to really store the data
@@ -219,17 +229,23 @@ async def test_brightness_history(hass: HomeAssistant) -> None:
     assert await async_setup_component(
         hass, plant.DOMAIN, {plant.DOMAIN: {plant_name: GOOD_CONFIG}}
     )
-    hass.states.async_set(BRIGHTNESS_ENTITY, 100, {ATTR_UNIT_OF_MEASUREMENT: LIGHT_LUX})
+    hass.states.async_set(
+        BRIGHTNESS_ENTITY, 100, {EntityStateAttribute.UNIT_OF_MEASUREMENT: LIGHT_LUX}
+    )
     await hass.async_block_till_done()
     state = hass.states.get(f"plant.{plant_name}")
     assert state.state == STATE_PROBLEM
 
-    hass.states.async_set(BRIGHTNESS_ENTITY, 600, {ATTR_UNIT_OF_MEASUREMENT: LIGHT_LUX})
+    hass.states.async_set(
+        BRIGHTNESS_ENTITY, 600, {EntityStateAttribute.UNIT_OF_MEASUREMENT: LIGHT_LUX}
+    )
     await hass.async_block_till_done()
     state = hass.states.get(f"plant.{plant_name}")
     assert state.state == STATE_OK
 
-    hass.states.async_set(BRIGHTNESS_ENTITY, 100, {ATTR_UNIT_OF_MEASUREMENT: LIGHT_LUX})
+    hass.states.async_set(
+        BRIGHTNESS_ENTITY, 100, {EntityStateAttribute.UNIT_OF_MEASUREMENT: LIGHT_LUX}
+    )
     await hass.async_block_till_done()
     state = hass.states.get(f"plant.{plant_name}")
     assert state.state == STATE_OK

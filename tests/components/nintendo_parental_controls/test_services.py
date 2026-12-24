@@ -4,9 +4,12 @@ from datetime import time
 from typing import Any
 from unittest.mock import AsyncMock
 
+from pynintendoauth.exceptions import HttpException
+from pynintendoparental.enum import ExtraPlayingTimeStatus
 from pynintendoparental.exceptions import (
     BedtimeOutOfRangeError,
     ExtraPlayingTimeActiveError,
+    ExtraPlayingTimeRequestError,
     InvalidDeviceStateError,
 )
 import pytest
@@ -27,7 +30,11 @@ from homeassistant.components.nintendo_parental_controls.services import (
 )
 from homeassistant.const import CommonServiceArgument
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, Context, HomeAssistant
-from homeassistant.exceptions import ServiceValidationError, Unauthorized
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+)
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import setup_integration
@@ -57,6 +64,37 @@ async def test_add_bonus_time(
         blocking=True,
     )
     assert len(mock_nintendo_device.add_extra_time.mock_calls) == 1
+
+
+@pytest.mark.usefixtures("mock_nintendo_client")
+async def test_add_bonus_time_refused(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_nintendo_device: AsyncMock,
+) -> None:
+    """Test add bonus time raises when Nintendo refuses the request."""
+    mock_nintendo_device.add_extra_time.side_effect = ExtraPlayingTimeRequestError(
+        ExtraPlayingTimeStatus.OVERTIME_ERROR, {}
+    )
+    await setup_integration(hass, mock_config_entry)
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "testdevid"), mock_config_entry.entry_id
+    )
+    assert device_entry
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            NintendoParentalService.ADD_BONUS_TIME,
+            {
+                CommonServiceArgument.DEVICE_ID: device_entry.id,
+                NintendoParentalServiceArgument.BONUS_TIME: 15,
+            },
+            blocking=True,
+        )
+    assert err.value.translation_domain == DOMAIN
+    assert err.value.translation_key == "add_bonus_time_failed"
+    assert err.value.translation_placeholders == {"status": "OVERTIME_ERROR"}
 
 
 @pytest.mark.parametrize(
@@ -121,6 +159,13 @@ async def test_add_bonus_time(
             False,
             DOMAIN,
             "invalid_pin_length",
+        ),
+        (
+            NintendoParentalService.CANCEL_BONUS_TIME,
+            {CommonServiceArgument.DEVICE_ID: "invalid_device"},
+            False,
+            HOMEASSISTANT_DOMAIN,
+            "service_device_not_found",
         ),
         (
             NintendoParentalService.DEVICE_USAGE_REPORT,
@@ -245,6 +290,11 @@ async def test_update_pin_code(
     ("service", "payload", "func"),
     [
         (
+            NintendoParentalService.CANCEL_BONUS_TIME,
+            {},
+            "cancel_extra_time",
+        ),
+        (
             NintendoParentalService.UPDATE_PIN_CODE,
             {
                 NintendoParentalServiceArgument.PIN: "1234",
@@ -259,6 +309,13 @@ async def test_update_pin_code(
                 NintendoParentalServiceArgument.BEDTIME_END: "22:00",
             },
             "set_daily_restrictions",
+        ),
+        (
+            NintendoParentalService.ADD_BONUS_TIME,
+            {
+                NintendoParentalServiceArgument.BONUS_TIME: 15,
+            },
+            "add_extra_time",
         ),
     ],
 )
@@ -495,3 +552,65 @@ async def test_update_daily_restrictions_exceptions(
     assert err.value.translation_domain == DOMAIN
     assert err.value.translation_key == translation_key
     assert err.value.translation_placeholders == translation_placeholders
+
+
+async def test_cancel_bonus_time(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_nintendo_client: AsyncMock,
+    mock_nintendo_device: AsyncMock,
+) -> None:
+    """Test cancel bonus time service."""
+    mock_nintendo_device.extra_playing_time = None
+    await setup_integration(hass, mock_config_entry)
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "testdevid"), mock_config_entry.entry_id
+    )
+    assert device_entry
+    await hass.services.async_call(
+        DOMAIN,
+        NintendoParentalService.CANCEL_BONUS_TIME,
+        {CommonServiceArgument.DEVICE_ID: device_entry.id},
+        blocking=True,
+    )
+    mock_nintendo_device.cancel_extra_time.assert_awaited_once_with()
+
+
+@pytest.mark.parametrize(
+    "side_effect",
+    [
+        pytest.param(
+            ExtraPlayingTimeRequestError(ExtraPlayingTimeStatus.OVERTIME_ERROR, {}),
+            id="refused",
+        ),
+        pytest.param(
+            HttpException(status_code=500, message="Internal error"),
+            id="http_error",
+        ),
+    ],
+)
+async def test_cancel_bonus_time_failure(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_nintendo_client: AsyncMock,
+    mock_nintendo_device: AsyncMock,
+    side_effect: Exception,
+) -> None:
+    """Test cancel bonus time raises when the request fails."""
+    mock_nintendo_device.cancel_extra_time.side_effect = side_effect
+    await setup_integration(hass, mock_config_entry)
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "testdevid"), mock_config_entry.entry_id
+    )
+    assert device_entry
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            NintendoParentalService.CANCEL_BONUS_TIME,
+            {CommonServiceArgument.DEVICE_ID: device_entry.id},
+            blocking=True,
+        )
+    assert err.value.translation_domain == DOMAIN
+    assert err.value.translation_key == "cancel_bonus_time_failed"

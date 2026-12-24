@@ -33,13 +33,13 @@ from homeassistant.components.history_stats.sensor import (
 )
 from homeassistant.components.recorder import Recorder
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     CONF_ENTITY_ID,
     CONF_NAME,
     CONF_STATE,
     CONF_TYPE,
     SERVICE_RELOAD,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -2196,9 +2196,18 @@ async def test_device_classes(recorder_mock: Recorder, hass: HomeAssistant) -> N
         },
     )
     await hass.async_block_till_done()
-    assert hass.states.get("sensor.time").attributes[ATTR_DEVICE_CLASS] == "duration"
-    assert ATTR_DEVICE_CLASS not in hass.states.get("sensor.ratio").attributes
-    assert ATTR_DEVICE_CLASS not in hass.states.get("sensor.count").attributes
+    assert (
+        hass.states.get("sensor.time").attributes[EntityStateAttribute.DEVICE_CLASS]
+        == "duration"
+    )
+    assert (
+        EntityStateAttribute.DEVICE_CLASS
+        not in hass.states.get("sensor.ratio").attributes
+    )
+    assert (
+        EntityStateAttribute.DEVICE_CLASS
+        not in hass.states.get("sensor.count").attributes
+    )
 
 
 async def test_history_stats_handles_floored_timestamps(

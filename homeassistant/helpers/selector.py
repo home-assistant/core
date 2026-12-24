@@ -184,6 +184,10 @@ ENTITY_FILTER_SELECTOR_CONFIG_SCHEMA = probatio.Schema(
         probatio.Optional("supported_features"): [
             probatio.All(probatio.EnsureList(), [str], _validate_supported_features)
         ],
+        # Capability attributes of the entity
+        probatio.Optional("capabilities"): {
+            str: [probatio.All(probatio.EnsureList(), [str])]
+        },
         # Unit of measurement of the entity
         probatio.Optional(CONF_UNIT_OF_MEASUREMENT): probatio.All(
             probatio.EnsureList(), [str]
@@ -224,6 +228,7 @@ class EntityFilterSelectorConfig(TypedDict, total=False):
     domain: str | list[str]
     device_class: str | list[str]
     supported_features: list[str]
+    capabilities: dict[str, list[str | list[str]]]
     unit_of_measurement: str | list[str]
 
 
@@ -1515,6 +1520,8 @@ def validate_slider(data: Any) -> Any:
     if data["mode"] == "slider" and not has_min_max:
         raise probatio.Invalid("min and max are required in slider mode")
 
+    data.setdefault("step", 1.0 if data["mode"] == "slider" else "any")
+
     return data
 
 
@@ -1531,7 +1538,7 @@ class NumberSelector(Selector[NumberSelectorConfig]):
                 probatio.Optional("max"): probatio.Coerce(float),
                 # Controls slider steps, and up/down keyboard binding for the box
                 # user input is not rounded
-                probatio.Optional("step", default=1): probatio.Any(
+                probatio.Optional("step"): probatio.Any(
                     "any",
                     probatio.All(probatio.Coerce(float), probatio.Range(min=1e-3)),
                 ),
@@ -2538,8 +2545,8 @@ class UnitOfMeasurementSelector(Selector[UnitOfMeasurementSelectorConfig]):
             # If there is no device class or state class units limitation,
             # any (custom) unit is accepted
             unit = probatio.Any(None, str)(data)
-            return unit
+            return unit  # type: ignore[no-any-return]
 
         units_schema = probatio.In(valid_units_set)
         unit = units_schema(data)
-        return unit
+        return unit  # type: ignore[no-any-return]

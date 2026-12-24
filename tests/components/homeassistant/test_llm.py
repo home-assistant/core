@@ -1,5 +1,6 @@
 """Tests for the homeassistant LLM tools platform."""
 
+from enum import StrEnum
 from typing import Any
 from unittest.mock import patch
 
@@ -539,6 +540,42 @@ async def test_get_exposed_entities_includes_light_color_temperature(
     exposed = async_get_exposed_entities(hass, "conversation", include_state=True)
 
     assert exposed[ENTITY_ID]["attributes"]["color_temp_kelvin"] == "2700"
+
+
+class MockFanMode(StrEnum):
+    """Fan mode reported as an enum member."""
+
+    HIGH = "high"
+
+
+async def test_get_exposed_entities_includes_climate_fan_modes(
+    hass: HomeAssistant,
+) -> None:
+    """Test that exposed climate entities include their fan mode and fan modes."""
+    entity_id = "climate.living_room"
+    hass.states.async_set(
+        entity_id,
+        "heat",
+        {
+            "friendly_name": "Living room AC",
+            "fan_mode": "high",
+            # Integrations may report enum members as fan modes
+            "fan_modes": ["auto", MockFanMode.HIGH, "silent"],
+        },
+    )
+    async_expose_entity(hass, "conversation", entity_id, True)
+
+    exposed = async_get_exposed_entities(hass, "conversation", include_state=True)
+
+    assert exposed[entity_id]["attributes"] == {
+        "fan_mode": "high",
+        "fan_modes": ["auto", "high", "silent"],
+    }
+
+    # Values must be plain strings to be serializable in the live context
+    assert all(
+        type(mode) is str for mode in exposed[entity_id]["attributes"]["fan_modes"]
+    )
 
 
 async def test_get_exposed_entities_timestamp_conversion(hass: HomeAssistant) -> None:

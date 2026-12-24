@@ -62,6 +62,12 @@ async def async_load_intents(
                     "Failed to validate actions for intent %s: %s", intent_type, exc
                 )
                 continue  # Skip this intent
+            except Exception:
+                # A bug in the validator of an integration
+                _LOGGER.exception(
+                    "Unexpected error validating actions for intent %s", intent_type
+                )
+                continue
 
             script_mode: str = conf.get(CONF_MODE, script.DEFAULT_SCRIPT_MODE)
             conf[CONF_ACTION] = script.Script(

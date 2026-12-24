@@ -12,6 +12,7 @@ from .coordinator import HpPrinterConfigEntry
 TO_REDACT = {
     CONF_HOST,
     "friendly_name",
+    "mac_address",
     # Job log entries: the print driver's user and document name.
     "name",
     "printer_id",

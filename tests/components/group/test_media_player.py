@@ -7,19 +7,14 @@ import pytest
 
 from homeassistant.components.group import DOMAIN
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_SHUFFLE,
-    ATTR_MEDIA_TRACK,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MEDIA_DOMAIN,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
 )
 from homeassistant.const import (
     ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
     STATE_BUFFERING,
     STATE_IDLE,
     STATE_OFF,
@@ -28,6 +23,7 @@ from homeassistant.const import (
     STATE_PLAYING,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -69,7 +65,7 @@ async def test_default_state(
     state = hass.states.get("media_player.media_group")
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
     assert state.attributes.get(ATTR_ENTITY_ID) == [
         "media_player.player_1",
         "media_player.player_2",
@@ -206,39 +202,44 @@ async def test_supported_features(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     hass.states.async_set(
-        "media_player.player_1", STATE_ON, {ATTR_SUPPORTED_FEATURES: 0}
+        "media_player.player_1", STATE_ON, {EntityStateAttribute.SUPPORTED_FEATURES: 0}
     )
     await hass.async_block_till_done()
     state = hass.states.get("media_player.media_group")
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     hass.states.async_set(
         "media_player.player_1",
         STATE_ON,
-        {ATTR_SUPPORTED_FEATURES: pause_play_stop},
+        {EntityStateAttribute.SUPPORTED_FEATURES: pause_play_stop},
     )
     await hass.async_block_till_done()
     state = hass.states.get("media_player.media_group")
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == pause_play_stop
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == pause_play_stop
 
     hass.states.async_set(
         "media_player.player_2",
         STATE_OFF,
-        {ATTR_SUPPORTED_FEATURES: play_media | volume},
+        {EntityStateAttribute.SUPPORTED_FEATURES: play_media | volume},
     )
     await hass.async_block_till_done()
     state = hass.states.get("media_player.media_group")
     assert (
-        state.attributes[ATTR_SUPPORTED_FEATURES]
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         == pause_play_stop | play_media | volume
     )
 
     hass.states.async_set(
-        "media_player.player_2", STATE_OFF, {ATTR_SUPPORTED_FEATURES: play_media}
+        "media_player.player_2",
+        STATE_OFF,
+        {EntityStateAttribute.SUPPORTED_FEATURES: play_media},
     )
     await hass.async_block_till_done()
     state = hass.states.get("media_player.media_group")
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == pause_play_stop | play_media
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        == pause_play_stop | play_media
+    )
 
 
 async def test_service_calls(hass: HomeAssistant, mock_media_seek: Mock) -> None:
@@ -311,7 +312,12 @@ async def test_service_calls(hass: HomeAssistant, mock_media_seek: Mock) -> None
     assert hass.states.get("media_player.living_room").state == STATE_PLAYING
 
     # ATTR_MEDIA_TRACK is not supported by bedroom and living_room players
-    assert hass.states.get("media_player.kitchen").attributes[ATTR_MEDIA_TRACK] == 1
+    assert (
+        hass.states.get("media_player.kitchen").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_TRACK
+        ]
+        == 1
+    )
     await hass.services.async_call(
         MEDIA_DOMAIN,
         MediaPlayerService.MEDIA_NEXT_TRACK,
@@ -319,7 +325,12 @@ async def test_service_calls(hass: HomeAssistant, mock_media_seek: Mock) -> None
         blocking=True,
     )
     await hass.async_block_till_done()
-    assert hass.states.get("media_player.kitchen").attributes[ATTR_MEDIA_TRACK] == 2
+    assert (
+        hass.states.get("media_player.kitchen").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_TRACK
+        ]
+        == 2
+    )
 
     await hass.services.async_call(
         MEDIA_DOMAIN,
@@ -328,7 +339,12 @@ async def test_service_calls(hass: HomeAssistant, mock_media_seek: Mock) -> None
         blocking=True,
     )
     await hass.async_block_till_done()
-    assert hass.states.get("media_player.kitchen").attributes[ATTR_MEDIA_TRACK] == 1
+    assert (
+        hass.states.get("media_player.kitchen").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_TRACK
+        ]
+        == 1
+    )
 
     await hass.services.async_call(
         MEDIA_DOMAIN,
@@ -341,17 +357,24 @@ async def test_service_calls(hass: HomeAssistant, mock_media_seek: Mock) -> None
     )
     await hass.async_block_till_done()
     assert (
-        hass.states.get("media_player.bedroom").attributes[ATTR_MEDIA_CONTENT_ID]
+        hass.states.get("media_player.bedroom").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID
+        ]
         == "some_id"
     )
     # media_player.kitchen is skipped because it always returns "bounzz-1"
     assert (
-        hass.states.get("media_player.living_room").attributes[ATTR_MEDIA_CONTENT_ID]
+        hass.states.get("media_player.living_room").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID
+        ]
         == "some_id"
     )
 
     state = hass.states.get("media_player.media_group")
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] & MediaPlayerEntityFeature.SEEK
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & MediaPlayerEntityFeature.SEEK
+    )
     assert not mock_media_seek.called
 
     await hass.services.async_call(
@@ -366,13 +389,21 @@ async def test_service_calls(hass: HomeAssistant, mock_media_seek: Mock) -> None
     assert mock_media_seek.called
 
     assert (
-        hass.states.get("media_player.bedroom").attributes[ATTR_MEDIA_VOLUME_LEVEL] == 1
+        hass.states.get("media_player.bedroom").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+        ]
+        == 1
     )
     assert (
-        hass.states.get("media_player.kitchen").attributes[ATTR_MEDIA_VOLUME_LEVEL] == 1
+        hass.states.get("media_player.kitchen").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+        ]
+        == 1
     )
     assert (
-        hass.states.get("media_player.living_room").attributes[ATTR_MEDIA_VOLUME_LEVEL]
+        hass.states.get("media_player.living_room").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+        ]
         == 1
     )
     await hass.services.async_call(
@@ -386,15 +417,21 @@ async def test_service_calls(hass: HomeAssistant, mock_media_seek: Mock) -> None
     )
     await hass.async_block_till_done()
     assert (
-        hass.states.get("media_player.bedroom").attributes[ATTR_MEDIA_VOLUME_LEVEL]
+        hass.states.get("media_player.bedroom").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+        ]
         == 0.5
     )
     assert (
-        hass.states.get("media_player.kitchen").attributes[ATTR_MEDIA_VOLUME_LEVEL]
+        hass.states.get("media_player.kitchen").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+        ]
         == 0.5
     )
     assert (
-        hass.states.get("media_player.living_room").attributes[ATTR_MEDIA_VOLUME_LEVEL]
+        hass.states.get("media_player.living_room").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+        ]
         == 0.5
     )
 
@@ -406,15 +443,21 @@ async def test_service_calls(hass: HomeAssistant, mock_media_seek: Mock) -> None
     )
     await hass.async_block_till_done()
     assert (
-        hass.states.get("media_player.bedroom").attributes[ATTR_MEDIA_VOLUME_LEVEL]
+        hass.states.get("media_player.bedroom").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+        ]
         == 0.6
     )
     assert (
-        hass.states.get("media_player.kitchen").attributes[ATTR_MEDIA_VOLUME_LEVEL]
+        hass.states.get("media_player.kitchen").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+        ]
         == 0.6
     )
     assert (
-        hass.states.get("media_player.living_room").attributes[ATTR_MEDIA_VOLUME_LEVEL]
+        hass.states.get("media_player.living_room").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+        ]
         == 0.6
     )
 
@@ -426,28 +469,40 @@ async def test_service_calls(hass: HomeAssistant, mock_media_seek: Mock) -> None
     )
     await hass.async_block_till_done()
     assert (
-        hass.states.get("media_player.bedroom").attributes[ATTR_MEDIA_VOLUME_LEVEL]
+        hass.states.get("media_player.bedroom").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+        ]
         == 0.5
     )
     assert (
-        hass.states.get("media_player.kitchen").attributes[ATTR_MEDIA_VOLUME_LEVEL]
+        hass.states.get("media_player.kitchen").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+        ]
         == 0.5
     )
     assert (
-        hass.states.get("media_player.living_room").attributes[ATTR_MEDIA_VOLUME_LEVEL]
+        hass.states.get("media_player.living_room").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+        ]
         == 0.5
     )
 
     assert (
-        hass.states.get("media_player.bedroom").attributes[ATTR_MEDIA_VOLUME_MUTED]
+        hass.states.get("media_player.bedroom").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED
+        ]
         is False
     )
     assert (
-        hass.states.get("media_player.kitchen").attributes[ATTR_MEDIA_VOLUME_MUTED]
+        hass.states.get("media_player.kitchen").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED
+        ]
         is False
     )
     assert (
-        hass.states.get("media_player.living_room").attributes[ATTR_MEDIA_VOLUME_MUTED]
+        hass.states.get("media_player.living_room").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED
+        ]
         is False
     )
     await hass.services.async_call(
@@ -461,26 +516,40 @@ async def test_service_calls(hass: HomeAssistant, mock_media_seek: Mock) -> None
     )
     await hass.async_block_till_done()
     assert (
-        hass.states.get("media_player.bedroom").attributes[ATTR_MEDIA_VOLUME_MUTED]
+        hass.states.get("media_player.bedroom").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED
+        ]
         is True
     )
     assert (
-        hass.states.get("media_player.kitchen").attributes[ATTR_MEDIA_VOLUME_MUTED]
+        hass.states.get("media_player.kitchen").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED
+        ]
         is True
     )
     assert (
-        hass.states.get("media_player.living_room").attributes[ATTR_MEDIA_VOLUME_MUTED]
+        hass.states.get("media_player.living_room").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED
+        ]
         is True
     )
 
     assert (
-        hass.states.get("media_player.bedroom").attributes[ATTR_MEDIA_SHUFFLE] is False
+        hass.states.get("media_player.bedroom").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_SHUFFLE
+        ]
+        is False
     )
     assert (
-        hass.states.get("media_player.kitchen").attributes[ATTR_MEDIA_SHUFFLE] is False
+        hass.states.get("media_player.kitchen").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_SHUFFLE
+        ]
+        is False
     )
     assert (
-        hass.states.get("media_player.living_room").attributes[ATTR_MEDIA_SHUFFLE]
+        hass.states.get("media_player.living_room").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_SHUFFLE
+        ]
         is False
     )
     await hass.services.async_call(
@@ -494,13 +563,21 @@ async def test_service_calls(hass: HomeAssistant, mock_media_seek: Mock) -> None
     )
     await hass.async_block_till_done()
     assert (
-        hass.states.get("media_player.bedroom").attributes[ATTR_MEDIA_SHUFFLE] is True
+        hass.states.get("media_player.bedroom").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_SHUFFLE
+        ]
+        is True
     )
     assert (
-        hass.states.get("media_player.kitchen").attributes[ATTR_MEDIA_SHUFFLE] is True
+        hass.states.get("media_player.kitchen").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_SHUFFLE
+        ]
+        is True
     )
     assert (
-        hass.states.get("media_player.living_room").attributes[ATTR_MEDIA_SHUFFLE]
+        hass.states.get("media_player.living_room").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_SHUFFLE
+        ]
         is True
     )
 

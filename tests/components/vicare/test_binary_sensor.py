@@ -19,8 +19,8 @@ from .conftest import Fixture, MockPyViCare
     "entity_id",
     [
         "burner",
-        "circulation_pump",
-        "frost_protection",
+        "heating_circuit_0_circulation_pump",
+        "heating_circuit_0_frost_protection",
     ],
 )
 async def test_binary_sensors(
@@ -49,7 +49,10 @@ async def test_all_entities(
         # a gateway; this lets the channel link to the main via via_device.
         Fixture({"type:fhtMain"}, "vicare/FHTMain.json", gateway_id="fht_gateway"),
         Fixture(
-            {"type:fhtChannel"}, "vicare/FHTChannel.json", gateway_id="fht_gateway"
+            {"type:fhtChannel"},
+            "vicare/FHTChannel.json",
+            gateway_id="fht_gateway",
+            device_id="zigbee-################-2",
         ),
         Fixture({"type:virtual;smartRoomControl"}, "vicare/RoomControl.json"),
     ]
