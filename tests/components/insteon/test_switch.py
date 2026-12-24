@@ -300,24 +300,32 @@ async def test_switch_command_failure_raises_home_assistant_error(
     """Test failed Insteon switch commands raise HomeAssistantError."""
     await _setup(hass)
     io_linc = devices["44.44.44"]
-    io_linc.async_on = AsyncMock(return_value=ResponseStatus.SUCCESS)
-    io_linc.async_off = AsyncMock(return_value=ResponseStatus.DEVICE_UNRESPONSIVE)
 
-    await hass.services.async_call(
-        SWITCH_DOMAIN,
-        SwitchService.TURN_ON,
-        {TargetKey.ENTITY_ID: "switch.device_44_44_44_44_44_44_relay"},
-        blocking=True,
-    )
-    io_linc.async_on.assert_awaited_once_with(group=1)
-
-    with pytest.raises(HomeAssistantError) as err:
+    with (
+        patch.object(
+            io_linc, "async_on", AsyncMock(return_value=ResponseStatus.SUCCESS)
+        ) as mock_on,
+        patch.object(
+            io_linc,
+            "async_off",
+            AsyncMock(return_value=ResponseStatus.DEVICE_UNRESPONSIVE),
+        ) as mock_off,
+    ):
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SwitchService.TURN_OFF,
+            SwitchService.TURN_ON,
             {TargetKey.ENTITY_ID: "switch.device_44_44_44_44_44_44_relay"},
             blocking=True,
         )
-    assert err.value.translation_domain == DOMAIN
-    assert err.value.translation_key == "command_failed"
-    io_linc.async_off.assert_awaited_once_with(group=1)
+        mock_on.assert_awaited_once_with(group=1)
+
+        with pytest.raises(HomeAssistantError) as err:
+            await hass.services.async_call(
+                SWITCH_DOMAIN,
+                SwitchService.TURN_OFF,
+                {TargetKey.ENTITY_ID: "switch.device_44_44_44_44_44_44_relay"},
+                blocking=True,
+            )
+        assert err.value.translation_domain == DOMAIN
+        assert err.value.translation_key == "command_failed"
+        mock_off.assert_awaited_once_with(group=1)

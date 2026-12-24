@@ -104,10 +104,14 @@ async def test_lock_unlock(
         )
         assert devices["55.55.55"].async_unlock.call_count == 1
 
-        devices["55.55.55"].async_lock = AsyncMock(
-            return_value=ResponseStatus.DEVICE_UNRESPONSIVE
-        )
-        with pytest.raises(HomeAssistantError) as err:
+        with (
+            patch.object(
+                devices["55.55.55"],
+                "async_lock",
+                AsyncMock(return_value=ResponseStatus.DEVICE_UNRESPONSIVE),
+            ),
+            pytest.raises(HomeAssistantError) as err,
+        ):
             await hass.services.async_call(
                 LOCK_DOMAIN, "lock", {"entity_id": lock.entity_id}, blocking=True
             )
