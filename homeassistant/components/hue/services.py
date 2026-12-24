@@ -199,7 +199,13 @@ async def _async_set_signal(
             },
         )
 
-    await asyncio.gather(*(light.async_set_signal(signaling) for light in lights))
+    results = await asyncio.gather(
+        *(light.async_set_signal(signaling) for light in lights),
+        return_exceptions=True,
+    )
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result from None
 
 
 async def hue_activate_scene_v1(

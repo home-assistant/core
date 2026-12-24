@@ -1712,6 +1712,43 @@ async def test_flash_multiple_targets(
     assert len(mock_bridge_v2.mock_requests) == 2
 
 
+async def test_flash_waits_for_all_requests_on_error(
+    hass: HomeAssistant,
+    mock_bridge_v2: Mock,
+    v2_resources_with_signaling: JsonArrayType,
+) -> None:
+    """Test an error is only raised after all requests have finished."""
+    await mock_bridge_v2.api.load_test_data(v2_resources_with_signaling)
+    await setup_platform(hass, mock_bridge_v2, Platform.LIGHT)
+    failed_request = hass.loop.create_future()
+    failed_request.set_exception(HomeAssistantError("Request failed"))
+    pending_request = hass.loop.create_future()
+
+    with patch.object(
+        mock_bridge_v2,
+        "async_request_call",
+        new=Mock(side_effect=[failed_request, pending_request]),
+    ) as mock_request_call:
+        flash = hass.async_create_task(
+            hass.services.async_call(
+                DOMAIN,
+                HueService.FLASH,
+                {
+                    TargetKey.ENTITY_ID: [COLOR_LIGHT_ENTITY_ID, ZONE_ENTITY_ID],
+                    "duration": 5,
+                },
+                blocking=True,
+            )
+        )
+        done, _ = await asyncio.wait([flash], timeout=0.1)
+        assert not done
+        assert mock_request_call.call_count == 2
+
+        pending_request.set_result(None)
+        with pytest.raises(HomeAssistantError, match="Request failed"):
+            await flash
+
+
 @pytest.mark.parametrize(
     ("service", "service_data", "translation_key", "translation_placeholders"),
     [
