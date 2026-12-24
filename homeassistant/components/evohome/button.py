@@ -11,7 +11,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .coordinator import EvoConfigEntry, EvoLocationCoordinator
-from .entity import evo_device_info, is_valid_zone, unique_zone_id
+from .entity import evo_device_info, is_valid_zone
+from .helpers import unique_zone_id
 
 
 async def async_setup_entry(

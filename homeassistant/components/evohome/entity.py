@@ -22,7 +22,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, MANUFACTURER, NEXT_SP_FROM, THIS_SP_FROM
 from .coordinator import EvoLocationCoordinator
-from .helpers import as_camel_case
+from .helpers import as_camel_case, unique_zone_id
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -46,17 +46,6 @@ def is_valid_zone(zone: evo.Zone) -> bool:
         zone.model == EvoZoneModelType.HEATING_ZONE
         or zone.type == EvoZoneType.THERMOSTAT
     )
-
-
-def unique_zone_id(evo_device: evo.Zone) -> str:
-    """Return a unique identifier for a zone-based entity.
-
-    Some systems assign the zone the same ID as its parent TCS; in that case
-    we append 'z' so the zone entity doesn't collide with the controller entity.
-    """
-    if evo_device.id == evo_device.tcs.id:
-        return f"{evo_device.id}z"
-    return evo_device.id
 
 
 def evo_device_info(

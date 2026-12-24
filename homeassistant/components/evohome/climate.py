@@ -26,16 +26,15 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.const import PRECISION_TENTHS, UnitOfTemperature
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, NEXT_SP_FROM, EvoService
 from .coordinator import EvoConfigEntry, EvoLocationCoordinator
-from .entity import EvoChild, EvoEntity, is_valid_zone, unique_zone_id
-from .helpers import as_snake_case
+from .entity import EvoChild, EvoEntity, is_valid_zone
+from .helpers import as_snake_case, unique_zone_id
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -190,16 +189,6 @@ class EvoZone(EvoChild, EvoClimateEntity):
         await self.coordinator.call_client_api(
             self._evo_device.set_temperature(temperature, until=until)
         )
-
-    @callback
-    @override
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator, including a zone's rename."""
-        if (device := self.device_entry) and device.name != self._evo_device.name:
-            dr.async_get(self.hass).async_update_device(
-                device.id, name=self._evo_device.name
-            )
-        super()._handle_coordinator_update()
 
     @property
     @override

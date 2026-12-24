@@ -558,3 +558,46 @@ async def test_zone_rename(
     assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == (
         f"{friendly_name} Clear override"
     )
+
+
+@pytest.mark.parametrize("install", ["minimal"])
+@pytest.mark.usefixtures("evohome")
+async def test_zone_rename_climate_disabled(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    install: str,
+) -> None:
+    """Test a zone renamed in TCC renames its device, even if its climate is disabled."""
+
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    entity_registry.async_update_entity(
+        "climate.main_room", disabled_by=er.RegistryEntryDisabler.USER
+    )
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get("climate.main_room") is None
+
+    status = deepcopy(location_status_fixture(install))
+    status["gateways"][0]["temperatureControlSystems"][0]["zones"][0]["name"] = "Lounge"  # type: ignore[index]
+
+    with patch(
+        "tests.components.evohome.conftest.location_status_fixture",
+        return_value=status,
+    ):
+        freezer.tick(SCAN_INTERVAL_DEFAULT)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "3432576"), entry.entry_id
+    )
+    assert device is not None
+    assert device.name == "Lounge"
+
+    state = hass.states.get("button.main_room_clear_override")
+    assert state is not None
+    assert (
+        state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "Lounge Clear override"
+    )
