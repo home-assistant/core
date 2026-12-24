@@ -1,6 +1,5 @@
 """Test sensors for ToGrill integration."""
 
-import asyncio
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock, patch
@@ -171,14 +170,9 @@ async def test_device_not_responding(
     assert state
     assert state.state == "0"
 
-    async def _no_response(*args: object) -> None:
-        await asyncio.Event().wait()
-
-    mock_client.write.side_effect = _no_response
+    mock_client.write.side_effect = TimeoutError
 
     async_fire_time_changed(hass, dt_util.utcnow() + SCAN_INTERVAL)
-    await hass.async_block_till_done()
-    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
     await hass.async_block_till_done()
 
     state = hass.states.get(entity_id)

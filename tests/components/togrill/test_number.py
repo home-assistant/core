@@ -395,6 +395,11 @@ async def test_set_number(
             id="bleak",
         ),
         pytest.param(
+            TimeoutError(),
+            "Communication failed with the device",
+            id="timeout",
+        ),
+        pytest.param(
             BaseError("Some error"),
             "Data was rejected by device",
             id="base",
