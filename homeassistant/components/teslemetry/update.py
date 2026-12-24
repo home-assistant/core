@@ -144,6 +144,7 @@ class TeslemetryStreamingUpdateEntity(
     _download_percentage: int = 0
     _install_percentage: int = 0
     _scheduled: bool = False
+    _pending_cleared: bool = False
 
     def __init__(
         self,
@@ -173,9 +174,12 @@ class TeslemetryStreamingUpdateEntity(
                     "supported_features", self._attr_supported_features
                 )
             )
-            # A restored in-progress flag with installed == latest is a missed
+            # A restored in-progress flag without a newer version is a missed
             # completion; restoring it would re-strand the entity every restart.
-            if not self._up_to_date:
+            if self._up_to_date:
+                self._pending_cleared = True
+                self._attr_latest_version = self._attr_installed_version
+            else:
                 self._attr_in_progress = state.attributes.get(
                     UpdateEntityStateAttribute.IN_PROGRESS, False
                 )
@@ -245,9 +249,13 @@ class TeslemetryStreamingUpdateEntity(
     def _async_handle_software_update_version(self, value: str | None) -> None:
         """Handle software update version."""
 
+        self._pending_cleared = not value or value == " "
         self._attr_latest_version = (
-            value if value and value != " " else self._attr_installed_version
+            self._attr_installed_version if self._pending_cleared else value
         )
+        # The schedule and percentages can outlive the pending version, so
+        # clearing it can be the only signal that the update ended.
+        self._async_update_progress()
         self.async_write_ha_state()
 
     def _async_handle_version(self, value: str | None) -> None:
@@ -255,6 +263,8 @@ class TeslemetryStreamingUpdateEntity(
 
         if value is not None:
             self._attr_installed_version = value.split(" ")[0]
+            if self._pending_cleared:
+                self._attr_latest_version = self._attr_installed_version
             # A new installed version can be the only signal that an offline
             # install finished, so re-evaluate any lingering scheduled flag.
             self._async_update_progress()
@@ -262,22 +272,30 @@ class TeslemetryStreamingUpdateEntity(
 
     @property
     def _up_to_date(self) -> bool:
-        """Return True when the installed version matches the known latest version."""
+        """Return True when no version newer than the installed one is pending."""
+        if self._pending_cleared:
+            return True
         return (
             self._attr_installed_version is not None
-            and self._attr_installed_version == self._attr_latest_version
+            and self._attr_latest_version is not None
+            and firmware_at_least(
+                self._attr_installed_version, self._attr_latest_version
+            )
         )
 
     def _async_update_progress(self) -> None:
         """Update the progress of the update."""
 
-        if 0 < self._download_percentage < 100:
+        if self._up_to_date:
+            self._attr_in_progress = False
+            self._attr_update_percentage = None
+        elif 0 < self._download_percentage < 100:
             self._attr_in_progress = True
             self._attr_update_percentage = self._download_percentage
         elif 10 < self._install_percentage < 100:
             self._attr_in_progress = True
             self._attr_update_percentage = self._install_percentage
-        elif self._scheduled and not self._up_to_date:
+        elif self._scheduled:
             self._attr_in_progress = True
             self._attr_update_percentage = None
         else:
