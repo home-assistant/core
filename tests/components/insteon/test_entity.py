@@ -22,6 +22,7 @@ from homeassistant.components.insteon import (
     services as insteon_services,
     utils as insteon_utils,
 )
+from homeassistant.components.insteon.climate import HUMIDITY_HIGH, HUMIDITY_LOW
 from homeassistant.components.insteon.entity import InsteonEntity
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform, TargetKey
 from homeassistant.core import HomeAssistant
@@ -180,7 +181,7 @@ async def test_climate_set_temperature_range_failures(hass: HomeAssistant) -> No
         assert err.value.translation_domain == DOMAIN
         assert err.value.translation_key == "command_failed"
         mock_heat.assert_awaited_once()
-        mock_cool.assert_not_awaited()
+        mock_cool.assert_awaited_once()
 
         with (
             patch.object(
@@ -205,6 +206,61 @@ async def test_climate_set_temperature_range_failures(hass: HomeAssistant) -> No
         assert err.value.translation_key == "command_failed"
         mock_heat.assert_awaited_once()
         mock_cool.assert_awaited_once()
+
+        thermostat.groups[HUMIDITY_LOW].set_value(40)
+        thermostat.groups[HUMIDITY_HIGH].set_value(60)
+        humidity_data = {
+            TargetKey.ENTITY_ID: "climate.device_66_66_66_66_66_66_group_1",
+            ClimateServiceArgument.HUMIDITY: 55,
+        }
+
+        with (
+            patch.object(
+                thermostat,
+                "async_set_humidity_low_set_point",
+                AsyncMock(return_value=ResponseStatus.DEVICE_UNRESPONSIVE),
+            ) as mock_low,
+            patch.object(
+                thermostat,
+                "async_set_humidity_high_set_point",
+                AsyncMock(return_value=ResponseStatus.SUCCESS),
+            ) as mock_high,
+            pytest.raises(HomeAssistantError) as err,
+        ):
+            await hass.services.async_call(
+                CLIMATE_DOMAIN,
+                ClimateService.SET_HUMIDITY,
+                humidity_data,
+                blocking=True,
+            )
+        assert err.value.translation_domain == DOMAIN
+        assert err.value.translation_key == "command_failed"
+        mock_low.assert_awaited_once()
+        mock_high.assert_awaited_once()
+
+        with (
+            patch.object(
+                thermostat,
+                "async_set_humidity_low_set_point",
+                AsyncMock(return_value=ResponseStatus.SUCCESS),
+            ) as mock_low,
+            patch.object(
+                thermostat,
+                "async_set_humidity_high_set_point",
+                AsyncMock(return_value=ResponseStatus.DEVICE_UNRESPONSIVE),
+            ) as mock_high,
+            pytest.raises(HomeAssistantError) as err,
+        ):
+            await hass.services.async_call(
+                CLIMATE_DOMAIN,
+                ClimateService.SET_HUMIDITY,
+                humidity_data,
+                blocking=True,
+            )
+        assert err.value.translation_domain == DOMAIN
+        assert err.value.translation_key == "command_failed"
+        mock_low.assert_awaited_once()
+        mock_high.assert_awaited_once()
     finally:
         hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
         await hass.async_block_till_done()
