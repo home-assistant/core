@@ -54,7 +54,7 @@ from . import (
     update_config,
 )
 from .api import get_feature_access
-from .const import FeatureAccess
+from .const import DOMAIN, FeatureAccess
 from .coordinator import CalendarQueryUpdateCoordinator, CalendarSyncUpdateCoordinator
 from .store import GoogleConfigEntry
 
@@ -492,13 +492,20 @@ class GoogleCalendarEntity(
         range_value: Range = Range.NONE
         if recurrence_range == Range.THIS_AND_FUTURE:
             range_value = Range.THIS_AND_FUTURE
-        await cast(
-            CalendarSyncUpdateCoordinator, self.coordinator
-        ).sync.store_service.async_delete_event(
-            ical_uuid=uid,
-            event_id=recurrence_id,
-            recurrence_range=range_value,
-        )
+        try:
+            await cast(
+                CalendarSyncUpdateCoordinator, self.coordinator
+            ).sync.store_service.async_delete_event(
+                ical_uuid=uid,
+                event_id=recurrence_id,
+                recurrence_range=range_value,
+            )
+        except ApiException as err:
+            _LOGGER.debug("Error deleting event: %s", err)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="delete_event_error",
+            ) from err
         await self.coordinator.async_refresh()
 
 

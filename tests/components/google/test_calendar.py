@@ -1011,6 +1011,60 @@ async def test_websocket_delete(
     assert aioclient_mock.mock_calls[0][0] == "delete"
 
 
+@pytest.mark.parametrize(
+    "response",
+    [
+        pytest.param(
+            {
+                "status": HTTPStatus.FORBIDDEN,
+                "json": {"error": {"code": 403, "message": "Forbidden"}},
+            },
+            id="forbidden",
+        ),
+        pytest.param({"exc": ClientError()}, id="connection_error"),
+    ],
+)
+async def test_websocket_delete_api_error(
+    ws_client: ClientFixture,
+    component_setup: ComponentSetup,
+    mock_events_list_items: ApiResult,
+    aioclient_mock: AiohttpClientMocker,
+    response: dict[str, Any],
+) -> None:
+    """Test websocket delete command when the API request fails."""
+    mock_events_list_items(
+        [
+            {
+                **TEST_EVENT,
+                "id": "event-id-1",
+                "iCalUID": "event-id-1@google.com",
+                "summary": "All Day Event",
+                "start": {"date": "2022-10-08"},
+                "end": {"date": "2022-10-09"},
+            },
+        ]
+    )
+    assert await component_setup()
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.delete(
+        f"{API_BASE_URL}/calendars/{CALENDAR_ID}/events/event-id-1", **response
+    )
+
+    client = await ws_client()
+    result = await client.cmd(
+        "delete",
+        {
+            "entity_id": TEST_ENTITY,
+            "uid": "event-id-1@google.com",
+        },
+    )
+    assert result["error"] == {
+        "code": "failed",
+        "message": "An error occurred while deleting the event",
+    }
+
+
 async def test_websocket_delete_recurring_event_instance(
     ws_client: ClientFixture,
     hass_client: ClientSessionGenerator,
