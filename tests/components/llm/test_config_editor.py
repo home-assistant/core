@@ -1,5 +1,6 @@
 """Tests for LLM configuration editing."""
 
+import asyncio
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -113,8 +114,14 @@ async def test_update_by_id(
     assert await editor.async_get("moon") == {"id": "moon", "name": "New moon"}
 
 
+@pytest.mark.parametrize(
+    "source", ["scene: !include custom.yaml", '"scene ": !include items.yaml']
+)
 async def test_unused_file(
-    editor: IdBasedConfigEditor, entity_registry: er.EntityRegistry, tmp_path: Path
+    editor: IdBasedConfigEditor,
+    entity_registry: er.EntityRegistry,
+    tmp_path: Path,
+    source: str,
 ) -> None:
     """A matching ID in a stale file does not make it editable."""
     entity_id = entity_registry.async_get_or_create(
@@ -122,7 +129,7 @@ async def test_unused_file(
     ).entity_id
     original = {"id": "moon", "name": "Moon"}
     await editor.async_save("moon", original)
-    (tmp_path / "configuration.yaml").write_text("scene: !include custom.yaml\n")
+    (tmp_path / "configuration.yaml").write_text(source)
     assert await async_get_stored_config(editor, entity_id, "homeassistant") is None
     with pytest.raises(HomeAssistantError, match="!include items.yaml"):
         await async_create_config(editor, "scene", "homeassistant", "sun", {})
@@ -142,6 +149,9 @@ async def test_unused_file(
     "yaml",
     [
         "- id: [",
+        "id: moon",
+        "- null",
+        "123",
         "- id: moon\n  name: !secret name",
         "- id: moon\n  variables: {1: one}",
     ],
@@ -172,3 +182,49 @@ async def test_scene_error_path(editor: IdBasedConfigEditor, tmp_path: Path) -> 
             editor, "scene", "homeassistant", "new", {"icon": "wrong_icon"}
         )
     assert "states[0]" not in str(exc.value)
+
+
+async def test_failed_reload(
+    editor: IdBasedConfigEditor, entity_registry: er.EntityRegistry
+) -> None:
+    """A failed reload must not prompt another creation."""
+    editor.post_write_hook = AsyncMock(side_effect=HomeAssistantError("Cannot reload"))
+    result = await async_create_config(
+        editor, "scene", "homeassistant", "moon", {"name": "Moon"}
+    )
+    assert result.data["scene_id"] == "moon"
+    assert "reload failed" in result.data["warning"]
+    stored = {"id": "moon", "name": "Moon"}
+    assert await editor.async_get("moon") == stored
+    entity_id = entity_registry.async_get_or_create(
+        "scene", "homeassistant", "moon"
+    ).entity_id
+    result = await async_update_config(
+        editor, "homeassistant", entity_id, {"name": "Sun"}, config_hash(stored)
+    )
+    assert "reload failed" in result.data["warning"]
+    assert await editor.async_get("moon") == {"id": "moon", "name": "Sun"}
+
+
+async def test_cancelled_tool(editor: IdBasedConfigEditor) -> None:
+    """Closing the conversation must not interrupt a pending reload."""
+    started = asyncio.Event()
+    finish = asyncio.Event()
+    applied = asyncio.Event()
+
+    async def reload(action: str, key: str) -> None:
+        started.set()
+        await finish.wait()
+        applied.set()
+
+    editor.post_write_hook = reload
+    task = editor.hass.async_create_task(
+        async_create_config(editor, "scene", "homeassistant", "moon", {"name": "Moon"})
+    )
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    finish.set()
+    await editor.hass.async_block_till_done()
+    assert applied.is_set()
