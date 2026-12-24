@@ -268,6 +268,35 @@ async def test_cook_phase(
     assert state.state == STATE_UNKNOWN
 
 
+async def test_cook_phase_collecting(
+    hass: HomeAssistant,
+    mock_entry: MockConfigEntry,
+    mock_client: Mock,
+) -> None:
+    """Test the cook phase while there is too little history for an estimate."""
+    inject_bluetooth_service_info(hass, TOGRILL_SERVICE_INFO)
+    await setup_entry(hass, mock_entry, [Platform.SENSOR])
+
+    mock_client.mocked_notify(
+        PacketA0Notify(
+            battery=100,
+            version_major=1,
+            version_minor=0,
+            function_type=0,
+            probe_count=2,
+            ambient=False,
+            alarm_interval=5,
+            alarm_sound=True,
+        )
+    )
+    mock_client.mocked_notify(PacketA1Notify([20.0, None]))
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.pro_05_probe_1_cook_phase")
+    assert state
+    assert state.state == "collecting"
+
+
 async def test_estimated_done(
     hass: HomeAssistant,
     mock_entry: MockConfigEntry,

@@ -7,6 +7,7 @@ from homeassistant.const import (
     LIGHT_LUX,
     PERCENTAGE,
     REVOLUTIONS_PER_MINUTE,
+    SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
     UnitOfElectricCurrent,
     UnitOfElectricPotential,
     UnitOfEnergy,
@@ -51,6 +52,7 @@ HOMEE_UNIT_TO_HA_UNIT = {
     "h": UnitOfTime.HOURS,
     "L": UnitOfVolume.LITERS,
     "mm": UnitOfPrecipitationDepth.MILLIMETERS,
+    "dBm": SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
 }
 OPEN_CLOSE_MAP = {
     0.0: "open",

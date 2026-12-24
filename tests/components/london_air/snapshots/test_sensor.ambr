@@ -55,7 +55,7 @@
     'options': dict({
     }),
     'original_device_class': None,
-    'original_icon': 'mdi:cloud-outline',
+    'original_icon': None,
     'original_name': 'Air Quality',
     'platform': 'london_air',
     'previous_unique_id': None,

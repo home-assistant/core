@@ -681,6 +681,37 @@ async def test_install_version_without_a_manifest(
     assert exc_info.value.translation_key == "version_without_repository_manifest"
 
 
+async def test_install_version_with_an_unreadable_manifest(
+    hass: HomeAssistant,
+    integration_update_entity: str,
+    response_mocker: MarketplaceResponses,
+) -> None:
+    """Test a hacs.json that can not be downloaded is not reported as missing."""
+    url = f"https://raw.githubusercontent.com/{REPOSITORY_INTEGRATION}/3.0.0/hacs.json"
+    response_mocker.add(
+        url, mocked_response(url, status=HTTPStatus.SERVICE_UNAVAILABLE), keep=True
+    )
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            UPDATE_DOMAIN,
+            UpdateService.INSTALL,
+            {
+                TargetKey.ENTITY_ID: integration_update_entity,
+                UpdateServiceArgument.VERSION: "3.0.0",
+            },
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == "version_repository_manifest_status"
+    assert exc_info.value.translation_placeholders == {
+        "repository": REPOSITORY_INTEGRATION,
+        "version": "3.0.0",
+        "url": url,
+        "status": "503",
+    }
+
+
 async def test_install_version_requiring_a_newer_core(
     hass: HomeAssistant,
     integration_update_entity: str,

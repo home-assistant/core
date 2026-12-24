@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from zwave_js_server.const import CommandClass
 from zwave_js_server.event import Event
 from zwave_js_server.model.node import Node
 
@@ -21,6 +22,7 @@ from homeassistant.components.number import (
     NumberServiceArgument,
 )
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.components.zwave_js.const import DOMAIN
 from homeassistant.components.zwave_js.discovery import (
     FirmwareVersionRange,
     ZWaveDiscoverySchema,
@@ -168,17 +170,34 @@ async def test_leviton_vrf01(
     assert not hass.states.get("light.fan")
 
 
+@pytest.mark.parametrize(
+    ("endpoint", "entity_id"),
+    [
+        (1, "switch.in_wall_dual_relay_switch"),
+        (2, "switch.in_wall_dual_relay_switch_2"),
+    ],
+)
 async def test_vision_security_zl7432(
-    hass: HomeAssistant, client, vision_security_zl7432, integration
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    vision_security_zl7432: Node,
+    integration: MockConfigEntry,
+    endpoint: int,
+    entity_id: str,
 ) -> None:
     """Test Vision Security ZL7432 is caught by the device specific discovery."""
-    for entity_id in (
-        "switch.in_wall_dual_relay_switch",
-        "switch.in_wall_dual_relay_switch_2",
-    ):
-        state = hass.states.get(entity_id)
-        assert state
-        assert state.attributes["assumed_state"]
+    unique_id = (
+        f"{client.driver.controller.home_id}.{vision_security_zl7432.node_id}"
+        f"-{CommandClass.SWITCH_BINARY}-{endpoint}-currentValue"
+    )
+    assert (
+        entity_registry.async_get_entity_id(SWITCH_DOMAIN, DOMAIN, unique_id)
+        == entity_id
+    )
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes[EntityStateAttribute.ASSUMED_STATE] is True
 
 
 async def test_lock_popp_electric_strike_lock_control(

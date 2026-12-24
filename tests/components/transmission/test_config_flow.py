@@ -12,7 +12,10 @@ from transmission_rpc.error import (
 
 from homeassistant import config_entries
 from homeassistant.components import transmission
-from homeassistant.components.transmission.const import DOMAIN
+from homeassistant.components.transmission.const import (
+    DOMAIN,
+    MIN_REQUIRED_TRANSMISSION_VERSION,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -187,6 +190,9 @@ async def test_flow_version_error(
 
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "transmission_version"}
+    assert result["description_placeholders"] == {
+        "min_version": str(MIN_REQUIRED_TRANSMISSION_VERSION),
+    }
 
     mock_transmission_client.return_value.server_version = "4.0.5 (a6fe2a64aa)"
     result = await hass.config_entries.flow.async_configure(
@@ -211,6 +217,7 @@ async def test_reauth_success(
     assert result["description_placeholders"] == {
         "username": "user",
         "name": "Transmission",
+        "min_version": str(MIN_REQUIRED_TRANSMISSION_VERSION),
     }
 
     with patch(
@@ -304,6 +311,7 @@ async def test_reauth_flow_errors(
     assert result["description_placeholders"] == {
         "username": "user",
         "name": "Mock Title",
+        "min_version": str(MIN_REQUIRED_TRANSMISSION_VERSION),
     }
 
     mock_transmission_client.side_effect = exception
@@ -362,6 +370,11 @@ async def test_reauth_version_error(
 
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "transmission_version"}
+    assert result["description_placeholders"] == {
+        "username": "user",
+        "name": "Transmission",
+        "min_version": str(MIN_REQUIRED_TRANSMISSION_VERSION),
+    }
 
     mock_transmission_client.return_value.server_version = "4.0.5 (a6fe2a64aa)"
     result = await hass.config_entries.flow.async_configure(

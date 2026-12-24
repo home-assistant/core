@@ -95,6 +95,7 @@ from .cover import (
     CLOSE_ACTION,
     CONF_OPEN_AND_CLOSE,
     CONF_POSITION,
+    CONF_SUPPORTED_SPEEDS,
     OPEN_ACTION,
     POSITION_ACTION,
     STOP_ACTION,
@@ -114,6 +115,7 @@ from .fan import (
     CONF_SPEED_COUNT,
     async_create_preview_fan,
 )
+from .helpers import async_validate_actions
 from .light import (
     CONF_HS_ACTION,
     CONF_LEVEL,
@@ -199,6 +201,9 @@ _SCHEMA_STATE: dict[probatio.Marker, Any] = {
 # (option, the option it requires, error when missing)
 # Option, the option it requires and the error when it is missing
 _REQUIRED_OPTIONS: dict[str, tuple[tuple[str, str, str], ...]] = {
+    Platform.CLIMATE: (
+        (CONF_TARGET_TEMPERATURE, SET_TEMPERATURE_ACTION, "set_temperature_required"),
+    ),
     Platform.LIGHT: (
         (CONF_HS, CONF_HS_ACTION, "hs_action_required"),
         (CONF_LEVEL, CONF_LEVEL_ACTION, "level_action_required"),
@@ -219,10 +224,48 @@ _REQUIRED_OPTIONS: dict[str, tuple[tuple[str, str, str], ...]] = {
         (CONF_SET_FAN_SPEED_ACTION, CONF_FAN_SPEED_LIST, "fan_speeds_required"),
         (CONF_FAN_SPEED_LIST, CONF_SET_FAN_SPEED_ACTION, "set_fan_speed_required"),
     ),
+    Platform.WATER_HEATER: (
+        (
+            CONF_WATER_HEATER_TARGET_TEMPERATURE,
+            SET_WATER_HEATER_TEMPERATURE_ACTION,
+            "set_temperature_required",
+        ),
+        (CONF_AWAY_MODE, TURN_AWAY_MODE_ON_ACTION, "away_mode_actions_required"),
+        (
+            TURN_AWAY_MODE_ON_ACTION,
+            TURN_AWAY_MODE_OFF_ACTION,
+            "away_mode_actions_required",
+        ),
+        (
+            TURN_AWAY_MODE_OFF_ACTION,
+            TURN_AWAY_MODE_ON_ACTION,
+            "away_mode_actions_required",
+        ),
+    ),
 }
 
+_ALARM_CONTROL_PANEL_ARM_SECTION = "arm_actions"
+_ALARM_CONTROL_PANEL_CODE_SECTION = "code_options"
+_BINARY_SENSOR_DELAY_SECTION = "delay_options"
 _CLIMATE_HVAC_MODE_SECTION = "hvac_mode_options"
 _CLIMATE_TEMPERATURE_SECTION = "temperature_options"
+_COVER_POSITION_SECTION = "position_options"
+_FAN_SPEED_SECTION = "speed_options"
+_LIGHT_BRIGHTNESS_SECTION = "brightness_options"
+_LIGHT_HS_SECTION = "hs_options"
+_LIGHT_COLOR_TEMPERATURE_SECTION = "color_temperature_options"
+_MEDIA_PLAYER_MUTE_SECTION = "mute_options"
+_MEDIA_PLAYER_PLAYBACK_SECTION = "playback_options"
+_MEDIA_PLAYER_SOURCE_SECTION = "source_options"
+_MEDIA_PLAYER_VOLUME_SECTION = "volume_options"
+_VACUUM_COMMAND_ACTIONS_SECTION = "command_actions"
+_VACUUM_FAN_SPEED_SECTION = "fan_speed_options"
+_UPDATE_INSTALL_SECTION = "install_options"
+_UPDATE_RELEASE_SECTION = "release_options"
+_WATER_HEATER_AWAY_MODE_SECTION = "away_mode_options"
+_WATER_HEATER_ON_OFF_SECTION = "on_off_actions"
+_WATER_HEATER_TEMPERATURE_SECTION = "temperature_options"
+_WEATHER_FORECAST_SECTION = "forecast_options"
 
 # Device class can only be chosen when the entity is created.
 _CONFIG_DEVICE_CLASS_DOMAINS = (
@@ -248,23 +291,35 @@ def generate_schema(
         schema |= {
             probatio.Optional(CONF_VALUE_TEMPLATE): selector.TemplateSelector(),
             probatio.Optional(CONF_DISARM_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_ARM_AWAY_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_ARM_CUSTOM_BYPASS_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_ARM_HOME_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_ARM_NIGHT_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_ARM_VACATION_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_TRIGGER_ACTION): selector.ActionSelector(),
-            probatio.Optional(
-                CONF_CODE_ARM_REQUIRED, default=True
-            ): selector.BooleanSelector(),
-            probatio.Optional(
-                CONF_CODE_FORMAT, default=TemplateCodeFormat.number.name
-            ): selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=[e.name for e in TemplateCodeFormat],
-                    mode=selector.SelectSelectorMode.DROPDOWN,
-                    translation_key="alarm_control_panel_code_format",
-                )
+            probatio.Optional(_ALARM_CONTROL_PANEL_ARM_SECTION): _section(
+                {
+                    probatio.Optional(CONF_ARM_AWAY_ACTION): selector.ActionSelector(),
+                    probatio.Optional(
+                        CONF_ARM_CUSTOM_BYPASS_ACTION
+                    ): selector.ActionSelector(),
+                    probatio.Optional(CONF_ARM_HOME_ACTION): selector.ActionSelector(),
+                    probatio.Optional(CONF_ARM_NIGHT_ACTION): selector.ActionSelector(),
+                    probatio.Optional(
+                        CONF_ARM_VACATION_ACTION
+                    ): selector.ActionSelector(),
+                    probatio.Optional(CONF_TRIGGER_ACTION): selector.ActionSelector(),
+                }
+            ),
+            probatio.Optional(_ALARM_CONTROL_PANEL_CODE_SECTION): _section(
+                {
+                    probatio.Optional(
+                        CONF_CODE_ARM_REQUIRED, default=True
+                    ): selector.BooleanSelector(),
+                    probatio.Optional(
+                        CONF_CODE_FORMAT, default=TemplateCodeFormat.number.name
+                    ): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=[e.name for e in TemplateCodeFormat],
+                            mode=selector.SelectSelectorMode.DROPDOWN,
+                            translation_key="alarm_control_panel_code_format",
+                        )
+                    ),
+                }
             ),
         }
 
@@ -273,13 +328,15 @@ def generate_schema(
             probatio.Optional(CONF_DEVICE_CLASS): selector.DeviceClassSelector(
                 selector.DeviceClassSelectorConfig(domain=Platform.BINARY_SENSOR),
             ),
-        }
-        additional_options |= {
-            probatio.Optional(CONF_DELAY_ON): selector.DurationSelector(
-                selector.DurationSelectorConfig(allow_negative=False)
-            ),
-            probatio.Optional(CONF_DELAY_OFF): selector.DurationSelector(
-                selector.DurationSelectorConfig(allow_negative=False)
+            probatio.Optional(_BINARY_SENSOR_DELAY_SECTION): _section(
+                {
+                    probatio.Optional(CONF_DELAY_ON): selector.DurationSelector(
+                        selector.DurationSelectorConfig(allow_negative=False)
+                    ),
+                    probatio.Optional(CONF_DELAY_OFF): selector.DurationSelector(
+                        selector.DurationSelectorConfig(allow_negative=False)
+                    ),
+                }
             ),
         }
 
@@ -344,8 +401,20 @@ def generate_schema(
                 CLOSE_ACTION, CONF_OPEN_AND_CLOSE
             ): selector.ActionSelector(),
             probatio.Optional(STOP_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_POSITION): selector.TemplateSelector(),
-            probatio.Optional(POSITION_ACTION): selector.ActionSelector(),
+            probatio.Optional(_COVER_POSITION_SECTION): _section(
+                {
+                    probatio.Optional(CONF_POSITION): selector.TemplateSelector(),
+                    probatio.Optional(POSITION_ACTION): selector.ActionSelector(),
+                    probatio.Optional(CONF_SUPPORTED_SPEEDS): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=[],
+                            multiple=True,
+                            custom_value=True,
+                            mode=selector.SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
+                }
+            ),
         }
 
     if domain == Platform.DEVICE_TRACKER:
@@ -369,12 +438,21 @@ def generate_schema(
             probatio.Optional(CONF_STATE): selector.TemplateSelector(),
             probatio.Required(CONF_ON_ACTION): selector.ActionSelector(),
             probatio.Required(CONF_OFF_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_PERCENTAGE): selector.TemplateSelector(),
-            probatio.Optional(CONF_SET_PERCENTAGE_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_SPEED_COUNT): selector.NumberSelector(
-                selector.NumberSelectorConfig(
-                    min=1, max=100, step=1, mode=selector.NumberSelectorMode.BOX
-                ),
+            probatio.Optional(_FAN_SPEED_SECTION): _section(
+                {
+                    probatio.Optional(CONF_PERCENTAGE): selector.TemplateSelector(),
+                    probatio.Optional(
+                        CONF_SET_PERCENTAGE_ACTION
+                    ): selector.ActionSelector(),
+                    probatio.Optional(CONF_SPEED_COUNT): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=1,
+                            max=100,
+                            step=1,
+                            mode=selector.NumberSelectorMode.BOX,
+                        ),
+                    ),
+                }
             ),
         }
 
@@ -391,21 +469,36 @@ def generate_schema(
             probatio.Optional(CONF_STATE): selector.TemplateSelector(),
             probatio.Required(CONF_TURN_ON): selector.ActionSelector(),
             probatio.Required(CONF_TURN_OFF): selector.ActionSelector(),
-            probatio.Optional(CONF_LEVEL): selector.TemplateSelector(),
-            probatio.Optional(CONF_LEVEL_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_HS): selector.TemplateSelector(),
-            probatio.Optional(CONF_HS_ACTION): selector.ActionSelector(),
+        }
+        color_temperature: dict[probatio.Marker, Any] = {
             probatio.Optional(CONF_TEMPERATURE_KELVIN): selector.TemplateSelector(),
         }
         # The deprecated temperature option is only shown to existing helpers
         if options and CONF_TEMPERATURE in options:
-            schema |= {
+            color_temperature |= {
                 probatio.Optional(CONF_TEMPERATURE): selector.TemplateSelector(
                     selector.TemplateSelectorConfig(read_only=True)
                 ),
             }
-        schema |= {
+        color_temperature |= {
             probatio.Optional(CONF_TEMPERATURE_ACTION): selector.ActionSelector(),
+        }
+        schema |= {
+            probatio.Optional(_LIGHT_BRIGHTNESS_SECTION): _section(
+                {
+                    probatio.Optional(CONF_LEVEL): selector.TemplateSelector(),
+                    probatio.Optional(CONF_LEVEL_ACTION): selector.ActionSelector(),
+                }
+            ),
+            probatio.Optional(_LIGHT_HS_SECTION): _section(
+                {
+                    probatio.Optional(CONF_HS): selector.TemplateSelector(),
+                    probatio.Optional(CONF_HS_ACTION): selector.ActionSelector(),
+                }
+            ),
+            probatio.Optional(_LIGHT_COLOR_TEMPERATURE_SECTION): _section(
+                color_temperature
+            ),
         }
 
     if domain == Platform.LOCK:
@@ -422,22 +515,56 @@ def generate_schema(
             probatio.Optional(CONF_STATE): selector.TemplateSelector(),
             probatio.Optional(CONF_TURN_ON): selector.ActionSelector(),
             probatio.Optional(CONF_TURN_OFF): selector.ActionSelector(),
-            probatio.Optional(CONF_VOLUME_LEVEL): selector.TemplateSelector(),
-            probatio.Optional(CONF_IS_VOLUME_MUTED): selector.TemplateSelector(),
-            probatio.Optional(CONF_VOLUME_SET_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_VOLUME_UP_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_VOLUME_DOWN_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_VOLUME_MUTE_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_MEDIA_PLAY_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_MEDIA_PAUSE_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_MEDIA_STOP_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_MEDIA_NEXT_TRACK_ACTION): selector.ActionSelector(),
-            probatio.Optional(
-                CONF_MEDIA_PREVIOUS_TRACK_ACTION
-            ): selector.ActionSelector(),
-            probatio.Optional(CONF_SOURCE): selector.TemplateSelector(),
-            probatio.Optional(CONF_SOURCE_LIST): selector.TemplateSelector(),
-            probatio.Optional(CONF_SELECT_SOURCE_ACTION): selector.ActionSelector(),
+            probatio.Optional(_MEDIA_PLAYER_VOLUME_SECTION): _section(
+                {
+                    probatio.Optional(CONF_VOLUME_LEVEL): selector.TemplateSelector(),
+                    probatio.Optional(
+                        CONF_VOLUME_SET_ACTION
+                    ): selector.ActionSelector(),
+                    probatio.Optional(CONF_VOLUME_UP_ACTION): selector.ActionSelector(),
+                    probatio.Optional(
+                        CONF_VOLUME_DOWN_ACTION
+                    ): selector.ActionSelector(),
+                }
+            ),
+            probatio.Optional(_MEDIA_PLAYER_MUTE_SECTION): _section(
+                {
+                    probatio.Optional(
+                        CONF_IS_VOLUME_MUTED
+                    ): selector.TemplateSelector(),
+                    probatio.Optional(
+                        CONF_VOLUME_MUTE_ACTION
+                    ): selector.ActionSelector(),
+                }
+            ),
+            probatio.Optional(_MEDIA_PLAYER_SOURCE_SECTION): _section(
+                {
+                    probatio.Optional(CONF_SOURCE): selector.TemplateSelector(),
+                    probatio.Optional(CONF_SOURCE_LIST): selector.TemplateSelector(),
+                    probatio.Optional(
+                        CONF_SELECT_SOURCE_ACTION
+                    ): selector.ActionSelector(),
+                }
+            ),
+            probatio.Optional(_MEDIA_PLAYER_PLAYBACK_SECTION): _section(
+                {
+                    probatio.Optional(
+                        CONF_MEDIA_PLAY_ACTION
+                    ): selector.ActionSelector(),
+                    probatio.Optional(
+                        CONF_MEDIA_PAUSE_ACTION
+                    ): selector.ActionSelector(),
+                    probatio.Optional(
+                        CONF_MEDIA_STOP_ACTION
+                    ): selector.ActionSelector(),
+                    probatio.Optional(
+                        CONF_MEDIA_NEXT_TRACK_ACTION
+                    ): selector.ActionSelector(),
+                    probatio.Optional(
+                        CONF_MEDIA_PREVIOUS_TRACK_ACTION
+                    ): selector.ActionSelector(),
+                }
+            ),
         }
 
     if domain == Platform.NUMBER:
@@ -511,35 +638,63 @@ def generate_schema(
         schema |= {
             probatio.Optional(CONF_INSTALLED_VERSION): selector.TemplateSelector(),
             probatio.Optional(CONF_LATEST_VERSION): selector.TemplateSelector(),
-            probatio.Optional(CONF_INSTALL): selector.ActionSelector(),
-            probatio.Optional(CONF_IN_PROGRESS): selector.TemplateSelector(),
-            probatio.Optional(CONF_RELEASE_SUMMARY): selector.TemplateSelector(),
-            probatio.Optional(CONF_RELEASE_URL): selector.TemplateSelector(),
-            probatio.Optional(CONF_TITLE): selector.TemplateSelector(),
-            probatio.Optional(CONF_UPDATE_PERCENTAGE): selector.TemplateSelector(),
-            probatio.Optional(CONF_BACKUP): selector.BooleanSelector(),
-            probatio.Optional(CONF_SPECIFIC_VERSION): selector.BooleanSelector(),
+            probatio.Optional(_UPDATE_INSTALL_SECTION): _section(
+                {
+                    probatio.Optional(CONF_INSTALL): selector.ActionSelector(),
+                    probatio.Optional(CONF_IN_PROGRESS): selector.TemplateSelector(),
+                    probatio.Optional(
+                        CONF_UPDATE_PERCENTAGE
+                    ): selector.TemplateSelector(),
+                    probatio.Optional(CONF_BACKUP): selector.BooleanSelector(),
+                    probatio.Optional(
+                        CONF_SPECIFIC_VERSION
+                    ): selector.BooleanSelector(),
+                }
+            ),
+            probatio.Optional(_UPDATE_RELEASE_SECTION): _section(
+                {
+                    probatio.Optional(CONF_TITLE): selector.TemplateSelector(),
+                    probatio.Optional(
+                        CONF_RELEASE_SUMMARY
+                    ): selector.TemplateSelector(),
+                    probatio.Optional(CONF_RELEASE_URL): selector.TemplateSelector(),
+                }
+            ),
         }
 
     if domain == Platform.VACUUM:
         schema |= {
             probatio.Optional(CONF_STATE): selector.TemplateSelector(),
             probatio.Required(CONF_START_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_FAN_SPEED): selector.TemplateSelector(),
-            probatio.Optional(CONF_FAN_SPEED_LIST): selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=[],
-                    multiple=True,
-                    custom_value=True,
-                    mode=selector.SelectSelectorMode.DROPDOWN,
-                )
+            probatio.Optional(_VACUUM_FAN_SPEED_SECTION): _section(
+                {
+                    probatio.Optional(CONF_FAN_SPEED): selector.TemplateSelector(),
+                    probatio.Optional(CONF_FAN_SPEED_LIST): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=[],
+                            multiple=True,
+                            custom_value=True,
+                            mode=selector.SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
+                    probatio.Optional(
+                        CONF_SET_FAN_SPEED_ACTION
+                    ): selector.ActionSelector(),
+                }
             ),
-            probatio.Optional(CONF_SET_FAN_SPEED_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_STOP_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_PAUSE_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_RETURN_TO_BASE_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_CLEAN_SPOT_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_LOCATE_ACTION): selector.ActionSelector(),
+            probatio.Optional(_VACUUM_COMMAND_ACTIONS_SECTION): _section(
+                {
+                    probatio.Optional(CONF_STOP_ACTION): selector.ActionSelector(),
+                    probatio.Optional(CONF_PAUSE_ACTION): selector.ActionSelector(),
+                    probatio.Optional(
+                        CONF_RETURN_TO_BASE_ACTION
+                    ): selector.ActionSelector(),
+                    probatio.Optional(
+                        CONF_CLEAN_SPOT_ACTION
+                    ): selector.ActionSelector(),
+                    probatio.Optional(CONF_LOCATE_ACTION): selector.ActionSelector(),
+                }
+            ),
         }
 
     if domain == Platform.WATER_HEATER:
@@ -547,50 +702,64 @@ def generate_schema(
             probatio.Required(CONF_OPERATION_LIST): selector.TemplateSelector(),
             probatio.Optional(CONF_OPERATION_MODE): selector.TemplateSelector(),
             probatio.Required(SET_OPERATION_MODE_ACTION): selector.ActionSelector(),
-            probatio.Optional(
-                CONF_WATER_HEATER_CURRENT_TEMPERATURE
-            ): selector.TemplateSelector(),
-            probatio.Optional(
-                CONF_WATER_HEATER_TARGET_TEMPERATURE
-            ): selector.TemplateSelector(),
-            probatio.Optional(
-                SET_WATER_HEATER_TEMPERATURE_ACTION
-            ): selector.ActionSelector(),
-            probatio.Inclusive(
-                CONF_TURN_ON, "on_off_actions"
-            ): selector.ActionSelector(),
-            probatio.Inclusive(
-                CONF_TURN_OFF, "on_off_actions"
-            ): selector.ActionSelector(),
-            probatio.Optional(CONF_TEMPERATURE_UNIT): selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=[cls.value for cls in UnitOfTemperature],
-                    mode=selector.SelectSelectorMode.DROPDOWN,
-                    sort=True,
-                ),
+            probatio.Optional(_WATER_HEATER_ON_OFF_SECTION): _section(
+                {
+                    probatio.Inclusive(
+                        CONF_TURN_ON, "on_off_actions"
+                    ): selector.ActionSelector(),
+                    probatio.Inclusive(
+                        CONF_TURN_OFF, "on_off_actions"
+                    ): selector.ActionSelector(),
+                }
             ),
-        }
-        additional_options |= {
-            probatio.Optional(CONF_AWAY_MODE): selector.TemplateSelector(),
-            probatio.Optional(TURN_AWAY_MODE_ON_ACTION): selector.ActionSelector(),
-            probatio.Optional(TURN_AWAY_MODE_OFF_ACTION): selector.ActionSelector(),
-            probatio.Optional(
-                CONF_WATER_HEATER_MIN_TEMPERATURE
-            ): selector.NumberSelector(
-                selector.NumberSelectorConfig(
-                    mode=selector.NumberSelectorMode.BOX,
-                    unit_of_measurement=DEGREE,
-                    step=0.1,
-                )
+            probatio.Optional(_WATER_HEATER_TEMPERATURE_SECTION): _section(
+                {
+                    probatio.Optional(
+                        CONF_WATER_HEATER_CURRENT_TEMPERATURE
+                    ): selector.TemplateSelector(),
+                    probatio.Optional(
+                        CONF_WATER_HEATER_TARGET_TEMPERATURE
+                    ): selector.TemplateSelector(),
+                    probatio.Optional(
+                        SET_WATER_HEATER_TEMPERATURE_ACTION
+                    ): selector.ActionSelector(),
+                    probatio.Optional(CONF_TEMPERATURE_UNIT): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=[cls.value for cls in UnitOfTemperature],
+                            mode=selector.SelectSelectorMode.DROPDOWN,
+                            sort=True,
+                        ),
+                    ),
+                    probatio.Optional(
+                        CONF_WATER_HEATER_MIN_TEMPERATURE
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            mode=selector.NumberSelectorMode.BOX,
+                            unit_of_measurement=DEGREE,
+                            step=0.1,
+                        )
+                    ),
+                    probatio.Optional(
+                        CONF_WATER_HEATER_MAX_TEMPERATURE
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            mode=selector.NumberSelectorMode.BOX,
+                            unit_of_measurement=DEGREE,
+                            step=0.1,
+                        )
+                    ),
+                }
             ),
-            probatio.Optional(
-                CONF_WATER_HEATER_MAX_TEMPERATURE
-            ): selector.NumberSelector(
-                selector.NumberSelectorConfig(
-                    mode=selector.NumberSelectorMode.BOX,
-                    unit_of_measurement=DEGREE,
-                    step=0.1,
-                )
+            probatio.Optional(_WATER_HEATER_AWAY_MODE_SECTION): _section(
+                {
+                    probatio.Optional(CONF_AWAY_MODE): selector.TemplateSelector(),
+                    probatio.Optional(
+                        TURN_AWAY_MODE_ON_ACTION
+                    ): selector.ActionSelector(),
+                    probatio.Optional(
+                        TURN_AWAY_MODE_OFF_ACTION
+                    ): selector.ActionSelector(),
+                }
             ),
         }
 
@@ -606,8 +775,14 @@ def generate_schema(
                     sort=True,
                 ),
             ),
-            probatio.Optional(CONF_FORECAST_DAILY): selector.TemplateSelector(),
-            probatio.Optional(CONF_FORECAST_HOURLY): selector.TemplateSelector(),
+            probatio.Optional(_WEATHER_FORECAST_SECTION): _section(
+                {
+                    probatio.Optional(CONF_FORECAST_DAILY): selector.TemplateSelector(),
+                    probatio.Optional(
+                        CONF_FORECAST_HOURLY
+                    ): selector.TemplateSelector(),
+                }
+            ),
         }
 
     if flow_type == "config" and domain in _CONFIG_DEVICE_CLASS_DOMAINS:
@@ -755,6 +930,35 @@ def _validate_state_class(options: dict[str, Any]) -> None:
         )
 
 
+def _action_fields(schema: probatio.Schema) -> list[str]:
+    """Return the fields of the schema, also in sections, that are actions."""
+    fields: list[str] = []
+    for key, value in schema.schema.items():
+        if isinstance(value, section):
+            fields.extend(_action_fields(value.schema))
+        elif isinstance(value, selector.ActionSelector):
+            fields.append(key.schema)
+    return fields
+
+
+async def _action_errors(
+    hass: HomeAssistant, schema: probatio.Schema, user_input: Mapping[str, Any]
+) -> dict[str, str]:
+    """Return the errors of the actions in the flattened user input, by field.
+
+    The actions are validated like they are when the entity is set up.
+    """
+    errors: dict[str, str] = {}
+    for field in _action_fields(schema):
+        if (actions := user_input.get(field)) is None:
+            continue
+        try:
+            await async_validate_actions(hass, actions)
+        except (probatio.Invalid, HomeAssistantError) as err:
+            errors[field] = str(err)
+    return errors
+
+
 def validate_user_input(
     template_type: str,
 ) -> Callable[
@@ -764,7 +968,9 @@ def validate_user_input(
     """Do post validation of user input.
 
     For sensors: Validate unit of measurement.
-    For media players and vacuums: Validate options that require another option.
+    For all domains: Validate actions like the entity does when it is set up.
+    For climates, lights, media players, vacuums and water heaters: Validate
+    options that require another option.
     For all domaines: Flatten sections and set template type.
     """
 
@@ -779,43 +985,40 @@ def validate_user_input(
         if template_type == Platform.SENSOR:
             _validate_unit(user_input)
             _validate_state_class(user_input)
-        if template_type == Platform.CLIMATE:
-            tcv.requires_option(CONF_TARGET_TEMPERATURE, SET_TEMPERATURE_ACTION)(
-                user_input
-            )
+        removed_options: list[str] = []
         if template_type == Platform.LIGHT and (
             CONF_TEMPERATURE_KELVIN in user_input
             or CONF_TEMPERATURE_ACTION not in user_input
         ):
             # The deprecated temperature is read only, it is removed by replacing it
             # with temperature_kelvin or by removing the color temperature action
-            handler.options.pop(CONF_TEMPERATURE, None)
-            user_input.pop(CONF_TEMPERATURE, None)
+            removed_options.append(CONF_TEMPERATURE)
         if template_type == Platform.VACUUM and not user_input.get(CONF_FAN_SPEED_LIST):
             # The frontend sends an empty list when all fan speeds are removed
-            handler.options.pop(CONF_FAN_SPEED_LIST, None)
-            user_input.pop(CONF_FAN_SPEED_LIST, None)
+            removed_options.append(CONF_FAN_SPEED_LIST)
+        for option in removed_options:
+            user_input.pop(option, None)
         for option, required_option, error in _REQUIRED_OPTIONS.get(template_type, ()):
             if option in user_input and required_option not in user_input:
                 raise SchemaFlowError(error)
-        if template_type == Platform.WATER_HEATER:
-            tcv.requires_option(
-                CONF_WATER_HEATER_TARGET_TEMPERATURE,
-                SET_WATER_HEATER_TEMPERATURE_ACTION,
-            )(user_input)
-            tcv.requires_option(CONF_AWAY_MODE, TURN_AWAY_MODE_ON_ACTION)(user_input)
-            tcv.requires_option(TURN_AWAY_MODE_ON_ACTION, TURN_AWAY_MODE_OFF_ACTION)(
-                user_input
-            )
-            tcv.requires_option(TURN_AWAY_MODE_OFF_ACTION, TURN_AWAY_MODE_ON_ACTION)(
-                user_input
-            )
-        # The flow only removes omitted options at the top level of the schema
-        for fields in _section_fields(schema).values():
-            for field in fields:
+        if await _action_errors(handler.parent_handler.hass, schema, user_input):
+            raise SchemaFlowError("invalid_action")
+        # Removed only now, so a rejected input keeps the options for the retry
+        for option in removed_options:
+            handler.options.pop(option, None)
+        # The flow only removes omitted top level options; do the same in
+        # sections, keeping read only fields like the flow does
+        for value in schema.schema.values():
+            if not isinstance(value, section):
+                continue
+            for field, validator in value.schema.schema.items():
                 if (
                     isinstance(field, probatio.Optional)
                     and field.schema not in user_input
+                    and not (
+                        isinstance(validator, selector.Selector)
+                        and validator.config.get("read_only")
+                    )
                 ):
                     handler.options.pop(field.schema, None)
         return {"template_type": template_type} | user_input
@@ -1128,15 +1331,15 @@ class TemplateConfigFlowHandler(SchemaConfigFlowHandler, domain=DOMAIN):
         probatio.Required("user_input"): dict,
     }
 )
-@callback
-def ws_start_preview(
+@websocket_api.async_response
+async def ws_start_preview(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
     """Generate a preview."""
 
-    def _validate(
+    async def _validate(
         schema: probatio.Schema, domain: str, user_input: dict[str, Any]
     ) -> Any:
         errors = {}
@@ -1182,7 +1385,7 @@ def ws_start_preview(
             except probatio.Invalid as ex:
                 errors[option] = str(ex.msg)
 
-        return errors
+        return await _action_errors(hass, schema, user_input) | errors
 
     entity_registry_entry: er.RegistryEntry | None = None
     if msg["flow_type"] == "config_flow":
@@ -1206,7 +1409,13 @@ def ws_start_preview(
         if entries:
             entity_registry_entry = entries[0]
 
-    errors = _validate(schema, template_type, msg["user_input"])
+    # A placeholder subscription that closing the connection or unsubscribing
+    # removes during the await
+    connection.subscriptions[msg["id"]] = lambda: None
+    errors = await _validate(schema, template_type, msg["user_input"])
+    if connection.subscriptions.pop(msg["id"], None) is None:
+        connection.send_result(msg["id"])
+        return
 
     @callback
     def async_preview_updated(
