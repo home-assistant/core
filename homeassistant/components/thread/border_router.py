@@ -1,6 +1,9 @@
 """Thread border routers managed by Home Assistant integrations."""
 
 from abc import ABC, abstractmethod
+import asyncio
+from enum import IntFlag
+import secrets
 
 from python_otbr_api import tlv_parser
 from python_otbr_api.tlv_parser import MeshcopTLVType
@@ -9,7 +12,16 @@ from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.hass_dict import HassKey
 
-from .const import DOMAIN
+from .const import DEFAULT_CHANNEL, DOMAIN
+from .dataset_store import async_add_dataset, async_get_dataset
+
+
+class BorderRouterFeature(IntFlag):
+    """What a border router can currently be asked to do."""
+
+    SET_ACTIVE_DATASET = 1
+    SET_PENDING_DATASET = 2
+    RESET = 4
 
 
 class ThreadBorderRouter(ABC):
@@ -18,6 +30,10 @@ class ThreadBorderRouter(ABC):
     The methods raise HomeAssistantError if the border router can't be read
     or refuses a change.
     """
+
+    @abstractmethod
+    async def async_get_supported_features(self) -> BorderRouterFeature:
+        """Return what the border router can currently be asked to do."""
 
     @abstractmethod
     async def async_get_border_agent_id(self) -> bytes:
@@ -34,6 +50,17 @@ class ThreadBorderRouter(ABC):
     @abstractmethod
     async def async_set_pending_dataset_tlvs(self, dataset: bytes) -> None:
         """Register a pending operational dataset, as TLVs, with the Thread network."""
+
+    @abstractmethod
+    async def async_set_active_dataset_tlvs(self, dataset: bytes) -> None:
+        """Make the border router run an operational dataset, given as TLVs."""
+
+    async def async_reset(self) -> None:
+        """Reset the border router, which leaves it without a Thread network."""
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="border_router_reset_unsupported",
+        )
 
 
 DATA_BORDER_ROUTERS: HassKey[list[tuple[str, ThreadBorderRouter]]] = HassKey(
@@ -66,6 +93,74 @@ def async_get_border_routers(
 ) -> list[tuple[str, ThreadBorderRouter]]:
     """Return the registered border routers with the domain which manages them."""
     return list(hass.data.get(DATA_BORDER_ROUTERS, ()))
+
+
+async def async_get_border_router(
+    hass: HomeAssistant, border_agent_id: bytes
+) -> tuple[str, ThreadBorderRouter]:
+    """Return the registered border router with a border agent ID and its domain."""
+
+    async def async_get_border_agent_id(
+        border_router: ThreadBorderRouter,
+    ) -> bytes | None:
+        try:
+            return await border_router.async_get_border_agent_id()
+        except HomeAssistantError:
+            return None
+
+    border_routers = async_get_border_routers(hass)
+    border_agent_ids = await asyncio.gather(
+        *(
+            async_get_border_agent_id(border_router)
+            for _, border_router in border_routers
+        )
+    )
+    for registration, registered_id in zip(
+        border_routers, border_agent_ids, strict=True
+    ):
+        if registered_id == border_agent_id:
+            return registration
+    raise HomeAssistantError(
+        translation_domain=DOMAIN, translation_key="border_router_not_found"
+    )
+
+
+def new_network_dataset_tlvs(channel: int) -> bytes:
+    """Return the TLVs of an active dataset for a new Thread network."""
+    # 0xffff is the broadcast PAN ID
+    pan_id = secrets.randbelow(0xFFFF)
+    dataset = tlv_parser.new_network_dataset(f"ha-thread-{pan_id:04x}", channel, pan_id)
+    return bytes.fromhex(tlv_parser.encode_tlv(dataset))
+
+
+async def async_create_network(
+    hass: HomeAssistant,
+    domain: str,
+    border_router: ThreadBorderRouter,
+    *,
+    channel: int = DEFAULT_CHANNEL,
+    reset: bool = False,
+) -> None:
+    """Make a border router form a new Thread network and store its dataset."""
+    if reset:
+        await border_router.async_reset()
+    await border_router.async_set_active_dataset_tlvs(new_network_dataset_tlvs(channel))
+    if (dataset_tlvs := await border_router.async_get_active_dataset_tlvs()) is None:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="border_router_has_no_dataset"
+        )
+    await async_add_dataset(hass, domain, dataset_tlvs.hex())
+
+
+async def async_set_network(
+    hass: HomeAssistant, border_router: ThreadBorderRouter, dataset_id: str
+) -> None:
+    """Make a border router run a stored dataset."""
+    if (dataset_tlvs := await async_get_dataset(hass, dataset_id)) is None:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="unknown_dataset"
+        )
+    await border_router.async_set_active_dataset_tlvs(bytes.fromhex(dataset_tlvs))
 
 
 async def async_change_channel(

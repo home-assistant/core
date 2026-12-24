@@ -6,11 +6,15 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
 from .border_router import (
+    BorderRouterFeature,
     ThreadBorderRouter,
     async_change_channel,
+    async_create_network,
     async_register_border_router,
+    async_set_network,
+    new_network_dataset_tlvs,
 )
-from .const import DOMAIN
+from .const import DEFAULT_CHANNEL, DOMAIN
 from .dataset_store import (
     DatasetAddResult,
     DatasetEntry,
@@ -21,15 +25,20 @@ from .dataset_store import (
 from .websocket_api import async_setup as async_setup_ws_api
 
 __all__ = [
+    "DEFAULT_CHANNEL",
     "DOMAIN",
+    "BorderRouterFeature",
     "DatasetAddResult",
     "DatasetEntry",
     "ThreadBorderRouter",
     "async_add_dataset",
     "async_change_channel",
+    "async_create_network",
     "async_get_dataset",
     "async_get_preferred_dataset",
     "async_register_border_router",
+    "async_set_network",
+    "new_network_dataset_tlvs",
 ]
 
 CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)

@@ -2,10 +2,10 @@
 
 from collections.abc import Callable, Coroutine
 from functools import wraps
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 import probatio
-from python_otbr_api import PENDING_DATASET_DELAY_TIMER, tlv_parser
+from python_otbr_api import PENDING_DATASET_DELAY_TIMER
 from python_otbr_api.tlv_parser import MeshcopTLVType
 
 from homeassistant.components import websocket_api
@@ -13,23 +13,17 @@ from homeassistant.components.homeassistant_hardware.silabs_multiprotocol_addon 
     is_multiprotocol_url,
 )
 from homeassistant.components.thread import (
-    async_add_dataset,
+    DEFAULT_CHANNEL,
     async_change_channel,
-    async_get_dataset,
+    async_create_network,
+    async_set_network,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 
 from .border_router import OTBRBorderRouter
-from .const import DEFAULT_CHANNEL, DOMAIN
-from .util import (
-    OTBRData,
-    get_allowed_channel,
-    get_dataset_channel,
-    new_network_dataset_tlvs,
-    parse_dataset,
-    update_issues,
-)
+from .const import DOMAIN
+from .util import OTBRData, get_allowed_channel, get_dataset_channel, parse_dataset
 
 if TYPE_CHECKING:
     from .types import OTBRConfigEntry
@@ -153,42 +147,12 @@ async def websocket_create_network(
     channel = await get_allowed_channel(hass, data.url) or DEFAULT_CHANNEL
 
     try:
-        await data.set_enabled(False)
+        await async_create_network(
+            hass, DOMAIN, OTBRBorderRouter(hass, data), channel=channel, reset=True
+        )
     except HomeAssistantError as exc:
-        connection.send_error(msg["id"], "set_enabled_failed", str(exc))
+        connection.send_error(msg["id"], "create_network_failed", str(exc))
         return
-
-    try:
-        await data.factory_reset(hass)
-    except HomeAssistantError as exc:
-        connection.send_error(msg["id"], "factory_reset_failed", str(exc))
-        return
-
-    try:
-        await data.set_active_dataset_tlvs(new_network_dataset_tlvs(channel))
-    except HomeAssistantError as exc:
-        connection.send_error(msg["id"], "create_active_dataset_failed", str(exc))
-        return
-
-    try:
-        await data.set_enabled(True)
-    except HomeAssistantError as exc:
-        connection.send_error(msg["id"], "set_enabled_failed", str(exc))
-        return
-
-    try:
-        dataset_tlvs = await data.get_active_dataset_tlvs()
-    except HomeAssistantError as exc:
-        connection.send_error(msg["id"], "get_active_dataset_tlvs_failed", str(exc))
-        return
-    if not dataset_tlvs:
-        connection.send_error(msg["id"], "get_active_dataset_tlvs_empty", "")
-        return
-
-    await async_add_dataset(hass, DOMAIN, dataset_tlvs.hex())
-
-    # Update repair issues
-    await update_issues(hass, data, dataset_tlvs)
 
     connection.send_result(msg["id"])
 
@@ -210,46 +174,11 @@ async def websocket_set_network(
     data: OTBRData,
 ) -> None:
     """Set the Thread network to be used by the OTBR."""
-    dataset_tlv = await async_get_dataset(hass, msg["dataset_id"])
-
-    if not dataset_tlv:
-        connection.send_error(msg["id"], "unknown_dataset", "Unknown dataset")
-        return
-    dataset = tlv_parser.parse_tlv(dataset_tlv)
-    if channel := dataset.get(MeshcopTLVType.CHANNEL):
-        thread_dataset_channel = cast(tlv_parser.Channel, channel).channel
-
-    allowed_channel = await get_allowed_channel(hass, data.url)
-
-    if allowed_channel and thread_dataset_channel != allowed_channel:
-        connection.send_error(
-            msg["id"],
-            "channel_conflict",
-            f"Can't connect to network on channel {thread_dataset_channel}, ZHA is "
-            f"using channel {allowed_channel}",
-        )
-        return
-
     try:
-        await data.set_enabled(False)
+        await async_set_network(hass, OTBRBorderRouter(hass, data), msg["dataset_id"])
     except HomeAssistantError as exc:
-        connection.send_error(msg["id"], "set_enabled_failed", str(exc))
+        connection.send_error(msg["id"], "set_network_failed", str(exc))
         return
-
-    try:
-        await data.set_active_dataset_tlvs(bytes.fromhex(dataset_tlv))
-    except HomeAssistantError as exc:
-        connection.send_error(msg["id"], "set_active_dataset_tlvs_failed", str(exc))
-        return
-
-    try:
-        await data.set_enabled(True)
-    except HomeAssistantError as exc:
-        connection.send_error(msg["id"], "set_enabled_failed", str(exc))
-        return
-
-    # Update repair issues
-    await update_issues(hass, data, bytes.fromhex(dataset_tlv))
 
     connection.send_result(msg["id"])
 
@@ -284,7 +213,7 @@ async def websocket_set_channel(
 
     try:
         await async_change_channel(
-            OTBRBorderRouter(data), channel, PENDING_DATASET_DELAY_TIMER
+            OTBRBorderRouter(hass, data), channel, PENDING_DATASET_DELAY_TIMER
         )
     except HomeAssistantError as exc:
         connection.send_error(msg["id"], "set_channel_failed", str(exc))

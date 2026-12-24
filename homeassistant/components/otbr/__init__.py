@@ -93,7 +93,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: OTBRConfigEntry) -> None
 
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
     entry.async_on_unload(
-        async_register_border_router(hass, DOMAIN, OTBRBorderRouter(otbrdata))
+        async_register_border_router(hass, DOMAIN, OTBRBorderRouter(hass, otbrdata))
     )
     entry.runtime_data = otbrdata
 

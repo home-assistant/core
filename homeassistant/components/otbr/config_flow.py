@@ -13,7 +13,11 @@ import yarl
 
 from homeassistant.components.hassio import AddonError, AddonManager
 from homeassistant.components.homeassistant_yellow import hardware as yellow_hardware
-from homeassistant.components.thread import async_get_preferred_dataset
+from homeassistant.components.thread import (
+    DEFAULT_CHANNEL,
+    async_get_preferred_dataset,
+    new_network_dataset_tlvs,
+)
 from homeassistant.config_entries import (
     SOURCE_HASSIO,
     SOURCE_RECONFIGURE,
@@ -27,8 +31,8 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 
-from .const import DEFAULT_CHANNEL, DOMAIN
-from .util import get_allowed_channel, new_network_dataset_tlvs
+from .const import DOMAIN
+from .util import get_allowed_channel
 
 if TYPE_CHECKING:
     from .types import OTBRConfigEntry

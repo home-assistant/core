@@ -29,6 +29,7 @@ from . import (
     TEST_BORDER_AGENT_EXTENDED_ADDRESS,
     TEST_BORDER_AGENT_ID,
     TEST_COPROCESSOR_VERSION,
+    assert_new_network_dataset,
 )
 
 DATASET_NO_CHANNEL = bytes.fromhex(
@@ -407,6 +408,10 @@ async def test_border_router_registered(
         "border_routers": [
             {
                 "border_agent_id": TEST_BORDER_AGENT_ID.hex(),
+                "can_reset": True,
+                # The radio is shared with ZHA
+                "can_set_pending_dataset": False,
+                "can_set_active_dataset": True,
                 "channel": 16,
                 "extended_address": TEST_BORDER_AGENT_EXTENDED_ADDRESS.hex(),
                 "extended_pan_id": "f642646da209b1c0",
@@ -420,3 +425,75 @@ async def test_border_router_registered(
     await client.send_json_auto_id({"type": "thread/list_border_routers"})
     msg = await client.receive_json()
     assert msg["result"] == {"border_routers": []}
+
+
+@pytest.mark.parametrize(
+    ("api_version", "can_set_pending_dataset"),
+    [
+        pytest.param("0.6.0", True, id="registers_with_leader"),
+        pytest.param("0.5.0", False, id="writes_locally"),
+    ],
+)
+@pytest.mark.usefixtures("supervisor_client", "otbr_config_entry_thread")
+async def test_border_router_can_set_pending_dataset(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    can_set_pending_dataset: bool,
+) -> None:
+    """Test a pending dataset is only offered if the router asks the leader."""
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id({"type": "thread/list_border_routers"})
+    msg = await client.receive_json()
+    border_router = msg["result"]["border_routers"][0]
+    assert border_router["can_set_pending_dataset"] is can_set_pending_dataset
+
+
+@pytest.mark.usefixtures("supervisor_client", "otbr_config_entry_thread")
+async def test_thread_create_network(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test creating a network through the thread integration, without a reset."""
+    client = await hass_ws_client(hass)
+
+    with (
+        patch("python_otbr_api.OTBR.set_active_dataset_tlvs") as set_active_dataset,
+        patch("python_otbr_api.OTBR.factory_reset") as factory_reset,
+        patch("python_otbr_api.OTBR.set_enabled") as set_enabled,
+    ):
+        await client.send_json_auto_id(
+            {
+                "type": "thread/create_network",
+                "border_agent_id": TEST_BORDER_AGENT_ID.hex(),
+                "channel": 20,
+            }
+        )
+        msg = await client.receive_json()
+
+    assert msg["success"]
+    factory_reset.assert_not_called()
+    assert [call.args[0] for call in set_enabled.mock_calls] == [False, True]
+    set_active_dataset.assert_called_once()
+    assert_new_network_dataset(set_active_dataset.mock_calls[0].args[0].hex(), 20)
+
+
+@pytest.mark.usefixtures("supervisor_client", "otbr_config_entry_multipan")
+async def test_thread_set_channel_multiprotocol(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test a channel change is refused if the radio is shared with ZHA."""
+    client = await hass_ws_client(hass)
+
+    with patch("python_otbr_api.OTBR.set_pending_dataset_tlvs") as set_pending_dataset:
+        await client.send_json_auto_id(
+            {
+                "type": "thread/set_channel",
+                "border_agent_id": TEST_BORDER_AGENT_ID.hex(),
+                "channel": 20,
+            }
+        )
+        msg = await client.receive_json()
+
+    assert not msg["success"]
+    assert msg["error"]["translation_key"] == "multiprotocol_enabled"
+    set_pending_dataset.assert_not_awaited()
