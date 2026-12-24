@@ -643,7 +643,7 @@ def test_validate_entity_config_rejects_bad_warm_rgb(config: dict) -> None:
         ),
         pytest.param(
             {CONF_MIN_COLOR_TEMP_KELVIN: 4000, CONF_MAX_COLOR_TEMP_KELVIN: 4000},
-            id="equal",
+            id="one_whole_mired",
         ),
     ],
 )
@@ -672,8 +672,18 @@ def test_validate_entity_config_color_temp_range(config: dict[str, int]) -> None
         ),
         pytest.param(
             {CONF_MIN_COLOR_TEMP_KELVIN: 6500, CONF_MAX_COLOR_TEMP_KELVIN: 2700},
-            "min_color_temp_kelvin must not be above max_color_temp_kelvin",
+            "leave no colour temperature between them",
             id="inverted_range",
+        ),
+        pytest.param(
+            {CONF_MIN_COLOR_TEMP_KELVIN: 2700, CONF_MAX_COLOR_TEMP_KELVIN: 2701},
+            "leave no colour temperature between them",
+            id="no_whole_mired_between",
+        ),
+        pytest.param(
+            {CONF_MIN_COLOR_TEMP_KELVIN: 2700, CONF_MAX_COLOR_TEMP_KELVIN: 2700},
+            "leave no colour temperature between them",
+            id="equal_between_two_mireds",
         ),
     ],
 )

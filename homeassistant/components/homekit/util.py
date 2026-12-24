@@ -57,6 +57,7 @@ from homeassistant.core import (
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.storage import STORAGE_DIR
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util.color import color_temperature_kelvin_to_mired
 from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .const import (
@@ -188,16 +189,22 @@ def _validate_floor_rgb_color(values: dict) -> dict:
     return values
 
 
+def max_kelvin_to_mireds(max_kelvin: int) -> int:
+    """Return the coldest whole mired that is not above a limit in kelvin."""
+    return -(-1_000_000 // max_kelvin)
+
+
 def _validate_color_temp_range(values: dict[str, Any]) -> dict[str, Any]:
-    """The limits are checked against the light later, here against each other."""
+    """HomeKit works in whole mireds, so at least one has to fit the limits."""
     if (
         CONF_MIN_COLOR_TEMP_KELVIN in values
         and CONF_MAX_COLOR_TEMP_KELVIN in values
-        and values[CONF_MIN_COLOR_TEMP_KELVIN] > values[CONF_MAX_COLOR_TEMP_KELVIN]
+        and max_kelvin_to_mireds(values[CONF_MAX_COLOR_TEMP_KELVIN])
+        > color_temperature_kelvin_to_mired(values[CONF_MIN_COLOR_TEMP_KELVIN])
     ):
         raise probatio.Invalid(
-            f"{CONF_MIN_COLOR_TEMP_KELVIN} must not be above "
-            f"{CONF_MAX_COLOR_TEMP_KELVIN}"
+            f"{CONF_MIN_COLOR_TEMP_KELVIN} and {CONF_MAX_COLOR_TEMP_KELVIN} "
+            "leave no colour temperature between them"
         )
     return values
 

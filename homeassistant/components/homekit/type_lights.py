@@ -71,7 +71,7 @@ from .const import (
     SERV_LIGHTBULB,
 )
 from .light_commands import LightCommand, async_get_light_command_slot
-from .util import get_min_max
+from .util import get_min_max, max_kelvin_to_mireds
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -235,9 +235,7 @@ class Light(HomeAccessory):
             warm_override = (
                 color_temperature_kelvin_to_mired(min_kelvin) if min_kelvin else None
             )
-            # The configured maximum is a ceiling: ceil keeps the mired
-            # bound from converting back above it.
-            cold_override = -(-1_000_000 // max_kelvin) if max_kelvin else None
+            cold_override = max_kelvin_to_mireds(max_kelvin) if max_kelvin else None
             max_mireds = entity_max_mireds
             min_mireds = entity_min_mireds
             if (
@@ -701,8 +699,7 @@ class Light(HomeAccessory):
                 )
             elif self.rgbww_supported:
                 # A light may dim apart from its channels, and would keep its old
-                # brightness while the curve writes. Without the option the
-                # brightness stays in the channels, as it always was.
+                # brightness while the curve writes.
                 full_scale_colour = self._adaptive_lighting_enabled
                 brightness_in_colour = not full_scale_colour
                 params[LightServiceArgument.RGBWW_COLOR] = color_temperature_to_rgbww(
