@@ -23,7 +23,13 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 
-from .conftest import MOCK_DEVICE_DATA, MOCK_HOST, trigger_callback
+from .conftest import (
+    MOCK_DEVICE_DATA,
+    MOCK_HOST,
+    MOCK_SERIAL,
+    MOCK_SERIAL_2,
+    trigger_callback,
+)
 
 POWER_IMPORTED_ENTITY_ID = "sensor.earn_e_p1_meter_power_imported"
 POWER_IMPORTED_STATE = str(MOCK_DEVICE_DATA["power_delivered"])
@@ -388,3 +394,24 @@ async def test_update_entity_keeps_silent_sensor_unavailable(
         blocking=True,
     )
     assert hass.states.get(POWER_IMPORTED_ENTITY_ID).state == STATE_UNAVAILABLE
+
+
+async def test_packets_with_other_serial_ignored(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_listener: MagicMock
+) -> None:
+    """Test packets from another device that took over the IP are ignored."""
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    trigger_callback(mock_listener, MOCK_DEVICE_DATA | {"serial": MOCK_SERIAL})
+    await hass.async_block_till_done()
+
+    assert hass.states.get(POWER_IMPORTED_ENTITY_ID).state == POWER_IMPORTED_STATE
+
+    trigger_callback(
+        mock_listener,
+        MOCK_DEVICE_DATA | {"serial": MOCK_SERIAL_2, "power_delivered": 9.9},
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get(POWER_IMPORTED_ENTITY_ID).state == POWER_IMPORTED_STATE

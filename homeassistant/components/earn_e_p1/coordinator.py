@@ -69,8 +69,11 @@ class EarnEP1Coordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         return self.data
 
-    def _handle_update(self, device: EarnEP1Device, _raw: dict[str, Any]) -> None:
+    def _handle_update(self, device: EarnEP1Device, raw: dict[str, Any]) -> None:
         """Handle data update from the listener."""
+        # Another device can take over this IP while the entry is still loaded.
+        if raw.get("serial", self.serial) != self.serial:
+            return
         if self.model != device.model or self.sw_version != device.sw_version:
             self.model = device.model
             self.sw_version = device.sw_version
@@ -98,4 +101,4 @@ class EarnEP1Coordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def stop(self) -> None:
         """Unregister from the shared listener."""
-        self._listener.unregister(self.host)
+        self._listener.unregister(self.host, self._handle_update)

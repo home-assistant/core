@@ -60,7 +60,9 @@ async def test_unload_entry(
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
-    mock_listener.unregister.assert_called()
+    mock_listener.unregister.assert_called_once_with(
+        *mock_listener.register.call_args.args
+    )
     mock_listener.stop.assert_awaited()
 
 
