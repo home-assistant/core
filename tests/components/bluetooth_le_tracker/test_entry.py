@@ -2,7 +2,7 @@
 
 from datetime import timedelta
 import time
-from unittest.mock import ANY, AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from bleak import BleakError
 from freezegun import freeze_time
@@ -104,8 +104,11 @@ async def test_battery_attribute(
         await hass.async_block_till_done(wait_background_tasks=True)
         assert hass.states.get(TRACKER).attributes[ATTR_BATTERY] == 50
         client.read_gatt_char.assert_awaited_once()
-        call_later.assert_called_once_with(hass, DEFAULT_TRACK_BATTERY_INTERVAL, ANY)
-        call_later.call_args.args[2](dt_util.utcnow())
+        call_later.assert_called_once()
+        call_hass, interval, timer_callback = call_later.call_args.args
+        assert call_hass is hass
+        assert interval == DEFAULT_TRACK_BATTERY_INTERVAL
+        timer_callback(dt_util.utcnow())
         await hass.async_block_till_done(wait_background_tasks=True)
         assert client.read_gatt_char.await_count == 2
 
@@ -134,7 +137,7 @@ async def test_battery_attribute_read_error(
     client = MagicMock()
     client.__aenter__ = AsyncMock(return_value=client)
     client.__aexit__ = AsyncMock(return_value=None)
-    client.read_gatt_char = AsyncMock(side_effect=reading)
+    client.read_gatt_char = AsyncMock(side_effect=[reading])
     with patch(
         "homeassistant.components.bluetooth_le_tracker.device_tracker.BleakClient",
         return_value=client,
