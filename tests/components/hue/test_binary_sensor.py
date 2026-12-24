@@ -573,6 +573,35 @@ async def test_motion_aware_sensor_added(
     assert hass.states.get(MOTION_AWARE_ENTITY_ID).state == "on"
 
 
+async def test_motion_aware_service_without_zone(
+    hass: HomeAssistant,
+    mock_bridge_v2: Mock,
+    v2_resources_test_data: JsonArrayType,
+    entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test setup skips a MotionAware service that is not listed by any zone."""
+    await mock_bridge_v2.api.load_test_data(
+        [
+            resource
+            for resource in v2_resources_test_data
+            if resource["type"] != "motion_area_configuration"
+        ]
+    )
+    service_id = AREA_MOTION_SERVICE_IDS["security_area_motion"]
+    assert service_id in mock_bridge_v2.api.sensors.security_area_motion
+
+    await setup_platform(hass, mock_bridge_v2, Platform.BINARY_SENSOR)
+
+    # A failed platform setup is only logged, sensors added before it still exist
+    assert "Error while setting up hue platform" not in caplog.text
+    assert hass.states.get("binary_sensor.hue_motion_sensor_motion") is not None
+    assert (
+        entity_registry.async_get_entity_id(Platform.BINARY_SENSOR, DOMAIN, service_id)
+        is None
+    )
+
+
 @pytest.mark.parametrize(
     ("group", "device_identifier"),
     [
