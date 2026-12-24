@@ -62,10 +62,10 @@ def evo_device_info(
     coordinator: EvoLocationCoordinator,
     evo_device: evo.ControlSystem | evo.HotWater | evo.Zone,
 ) -> DeviceInfo:
-    """Return the device info of a controller (TCS), or of one of its children.
+    """Return the device info of a controller (TCS), or of one of its zones/DHW.
 
     The coordinator registers the controller's device, and its zones and DHW are
-    children of it, as in the TCC model.
+    linked to it through `via_device_id`, as in the TCC model.
     """
 
     if isinstance(evo_device, evo.ControlSystem):

@@ -328,7 +328,8 @@ class EvoLocationCoordinator(DataUpdateCoordinator[EvoLocStatusT]):
     async def _async_setup(self) -> None:
         """Set up the coordinator (register the controller's device, log the config).
 
-        The device must exist before any entity, so its children can be linked to it.
+        The device must exist before any entity, so the zones and DHW can be linked to
+        it.
         """
 
         device = dr.async_get(self.hass).async_get_or_create(
