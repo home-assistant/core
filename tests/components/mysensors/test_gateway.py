@@ -237,6 +237,7 @@ async def test_message_without_handler(
     await hass.async_block_till_done()
 
     assert gateway.tasks.ota.respond_fw_config.call_count == 1
+    assert "Node update: node 1 child 255" in caplog.text
     assert hass.states.async_all() == states
     assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
 
