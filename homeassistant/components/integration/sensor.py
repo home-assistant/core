@@ -54,6 +54,7 @@ from homeassistant.helpers.event import (
 )
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.util import dt as dt_util
+from homeassistant.util.enum import try_parse_enum
 
 from .const import (
     CONF_MAX_SUB_INTERVAL,
@@ -513,6 +514,24 @@ class IntegrationSensor(RestoreSensor):
             state := self.hass.states.get(self._source_entity)
         ) and state.state != STATE_UNAVAILABLE:
             self._derive_and_set_attributes_from_state(state)
+        elif (
+            self.registry_entry
+            and self.registry_entry.device_class is None
+            and (last_state := await self.async_get_last_state()) is not None
+        ):
+            # The source is not available yet, use the device class from before
+            device_class = try_parse_enum(
+                SensorDeviceClass,
+                last_state.attributes.get(EntityStateAttribute.DEVICE_CLASS),
+            )
+            if device_class is not None and self._unit_of_measurement in (
+                DEVICE_CLASS_UNITS.get(device_class, ())
+            ):
+                self._attr_device_class = device_class
+
+        if self.registry_entry:
+            # The selected unit can only be applied once the device class is known
+            self.async_registry_entry_updated()
 
         self.async_on_remove(
             async_track_state_change_event(

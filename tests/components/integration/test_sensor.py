@@ -1360,3 +1360,74 @@ async def test_no_integration_while_stopping(
         state_after_timer = hass.states.get("sensor.integration")
         assert state_after_timer is not None
         assert state_after_timer.state == state_before_stop.state
+
+
+@pytest.mark.parametrize("source_available", [True, False])
+async def test_restore_state_keeps_selected_unit(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    source_available: bool,
+) -> None:
+    """Test the first state after a restart is in the unit selected by the user."""
+    entry = entity_registry.async_get_or_create(
+        "sensor", "integration", "very_unique", suggested_object_id="integration"
+    )
+    entity_registry.async_update_entity_options(
+        entry.entity_id, "sensor", {"unit_of_measurement": "kWh"}
+    )
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(
+                    "sensor.integration",
+                    "734.213",
+                    {"device_class": "energy", "unit_of_measurement": "kWh"},
+                ),
+                {
+                    "native_value": {
+                        "__type": "<class 'decimal.Decimal'>",
+                        "decimal_str": "734213",
+                    },
+                    "native_unit_of_measurement": "Wh",
+                    "source_entity": "sensor.power",
+                    "last_valid_state": "734213",
+                },
+            )
+        ],
+    )
+    if source_available:
+        hass.states.async_set(
+            "sensor.power",
+            "100",
+            {"device_class": "power", "unit_of_measurement": "W"},
+        )
+    states: list[tuple[str, str | None]] = []
+
+    @callback
+    def record(event: Event[EventStateChangedData]) -> None:
+        if (new_state := event.data["new_state"]) is not None:
+            states.append(
+                (new_state.state, new_state.attributes.get("unit_of_measurement"))
+            )
+
+    async_track_state_change_event(hass, "sensor.integration", record)
+    assert await async_setup_component(
+        hass,
+        "sensor",
+        {
+            "sensor": {
+                "platform": "integration",
+                "name": "integration",
+                "unique_id": "very_unique",
+                "source": "sensor.power",
+                "round": 3,
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert states
+    assert {(round(float(state), 3), unit) for state, unit in states} == {
+        (734.213, "kWh")
+    }
