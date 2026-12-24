@@ -349,14 +349,22 @@ async def test_get_library_action_with_unknown_username(
     [
         pytest.param(
             101,
-            {MusicAssistantServiceArgument.USERNAME: "john"},
-            {"require_schema": 101, "user": "john"},
-            id="given_user",
+            {
+                MusicAssistantServiceArgument.USERNAME: "john",
+                MusicAssistantServiceArgument.PROVIDER: "spotify",
+            },
+            {
+                "provider_instance_or_domain": "spotify",
+                "require_schema": 101,
+                "user": "john",
+            },
+            id="given_user_and_provider",
         ),
         pytest.param(
             101,
             {},
             {
+                "provider_instance_or_domain": None,
                 "require_schema": 101,
                 "user": {
                     "provider": "homeassistant",
@@ -366,7 +374,12 @@ async def test_get_library_action_with_unknown_username(
             },
             id="calling_user",
         ),
-        pytest.param(100, {}, {"require_schema": None}, id="older_server"),
+        pytest.param(
+            100,
+            {},
+            {"provider_instance_or_domain": None, "require_schema": None},
+            id="older_server",
+        ),
     ],
 )
 async def test_create_playlist_action(
@@ -389,7 +402,6 @@ async def test_create_playlist_action(
         {
             CommonServiceArgument.CONFIG_ENTRY_ID: entry.entry_id,
             MusicAssistantServiceArgument.NAME: "Party mix",
-            MusicAssistantServiceArgument.PROVIDER: "spotify",
         }
         | extra_data,
         blocking=True,
@@ -399,7 +411,6 @@ async def test_create_playlist_action(
     assert music_assistant_client.send_command.call_args == call(
         "music/playlists/create_playlist",
         name="Party mix",
-        provider_instance_or_domain="spotify",
         media_types=None,
         strict_provider_instance=None,
         **expected_kwargs,
