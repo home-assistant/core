@@ -360,8 +360,11 @@ class BluetoothLETracker(BaseScannerEntity):
         """Cancel pending battery work."""
         if self._battery_task is not None:
             self._battery_task.cancel()
+            self._battery_task = None
         if self._cancel_battery_timer is not None:
-            self._cancel_battery_timer()
+            cancel_battery_timer = self._cancel_battery_timer
+            self._cancel_battery_timer = None
+            cancel_battery_timer()
 
     @callback
     def _async_check_battery(self) -> None:
