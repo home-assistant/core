@@ -12,9 +12,10 @@ from aioecosmart import (
     Spot,
 )
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DOMAIN, LOGGER, SPOT_SCAN_INTERVAL
@@ -42,7 +43,7 @@ class EcosmartCoordinator(DataUpdateCoordinator[dict[str, Spot]]):
     result is keyed by POC and then serves every entity that needs it.
 
     Every later refresh first checks which connection points the key covers. If
-    that changed, the entry reloads, which adds and removes devices to match.
+    that no longer matches the devices, the entry reloads to put them right.
     """
 
     config_entry: EcosmartConfigEntry
@@ -67,6 +68,20 @@ class EcosmartCoordinator(DataUpdateCoordinator[dict[str, Spot]]):
         self.identity = identity
         self.pocs = sorted({scope.poc for scope in identity.allowed_icps})
 
+    def _needs_reload(self, identity: Identity) -> bool:
+        """Return whether the devices no longer match what the key covers.
+
+        A connection point that came from another ecosmart account gets no
+        device here until that account has let go of its own.
+        """
+        if set(identity.allowed_icps) != set(self.identity.allowed_icps):
+            return True
+        device_registry = dr.async_get(self.hass)
+        return any(
+            not device_registry.async_get_devices(identifiers={(DOMAIN, scope.icp)})
+            for scope in identity.allowed_icps
+        )
+
     @override
     async def _async_update_data(self) -> dict[str, Spot]:
         """Fetch every grid exit point at once."""
@@ -74,7 +89,13 @@ class EcosmartCoordinator(DataUpdateCoordinator[dict[str, Spot]]):
             # Setup has only just fetched the identity for the first refresh.
             if self.data is not None:
                 identity = await self.client.me()
-                if set(identity.allowed_icps) != set(self.identity.allowed_icps):
+                # The entry may have been reloaded or unloaded in the meantime.
+                if (
+                    self.config_entry.state is not ConfigEntryState.LOADED
+                    or self.config_entry.runtime_data is not self
+                ):
+                    return self.data
+                if self._needs_reload(identity):
                     self.hass.config_entries.async_schedule_reload(
                         self.config_entry.entry_id
                     )

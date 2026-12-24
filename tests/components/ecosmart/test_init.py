@@ -1,5 +1,6 @@
 """Test the ecosmart integration setup and unload."""
 
+import asyncio
 from dataclasses import replace
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
@@ -11,20 +12,26 @@ from aioecosmart import (
     EcosmartError,
     EcosmartRateLimitError,
     IcpScope,
+    Identity,
 )
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.ecosmart.const import DOMAIN, SPOT_SCAN_INTERVAL
+from homeassistant.components.homeassistant import (
+    DOMAIN as HOMEASSISTANT_DOMAIN,
+    HomeAssistantService,
+)
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import CONF_API_KEY
+from homeassistant.const import CONF_API_KEY, CommonServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.update_coordinator import UpdateFailed
+from homeassistant.setup import async_setup_component
 
 from . import setup_integration
-from .conftest import TEST_ICP, TEST_POC, load_identity, load_spot
+from .conftest import TEST_API_KEY, TEST_ICP, TEST_POC, load_identity, load_spot
 
 
 def _spot_price(
@@ -624,3 +631,133 @@ async def test_icp_moved_to_another_poc(
     )
     assert device is not None
     assert device.model == "ISL0661"
+
+
+@pytest.mark.parametrize("old_account_removed", [False, True])
+async def test_icp_moved_to_another_account(
+    hass: HomeAssistant,
+    mock_ecosmart_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    old_account_removed: bool,
+) -> None:
+    """Test a property follows to an account that polls before the old one."""
+    identity = load_identity()
+    staying = identity.allowed_icps[0]
+    moving = replace(staying, icp="0000123456AB124")
+    mock_ecosmart_client.me.return_value = replace(
+        identity, allowed_icps=[staying, moving]
+    )
+    other_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="other",
+        unique_id="ACC-000001",
+        data={CONF_API_KEY: "ecos_live_other"},
+    )
+    other_client = AsyncMock(spec=EcosmartClient)
+    other_client.me.return_value = replace(
+        identity, account_ref="ACC-000001", allowed_icps=[]
+    )
+    other_client.spot.return_value = load_spot()
+    clients = {TEST_API_KEY: mock_ecosmart_client, "ecos_live_other": other_client}
+
+    async def _poll() -> None:
+        freezer.tick(SPOT_SCAN_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    def _owner() -> str | None:
+        entity_id = entity_registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{moving.icp}-spot_price"
+        )
+        assert entity_id is not None
+        return entity_registry.entities[entity_id].config_entry_id
+
+    with patch(
+        "homeassistant.components.ecosmart.EcosmartClient",
+        side_effect=lambda api_key, session: clients[api_key],
+    ):
+        await setup_integration(hass, mock_config_entry)
+        await setup_integration(hass, other_entry)
+
+        # Both accounts cover the property, so the old one keeps the sensor.
+        other_client.me.return_value = replace(
+            identity, account_ref="ACC-000001", allowed_icps=[moving]
+        )
+        await _poll()
+        assert _owner() == mock_config_entry.entry_id
+
+        # Waiting for it does not reload the new account at every poll.
+        other_client.me.reset_mock()
+        await _poll()
+        other_client.me.assert_awaited_once()
+
+        if old_account_removed:
+            await hass.config_entries.async_remove(mock_config_entry.entry_id)
+        else:
+            mock_ecosmart_client.me.return_value = identity
+            await _poll()
+        await _poll()
+
+    assert _owner() == other_entry.entry_id
+    assert _spot_price(hass, entity_registry, moving.icp) == "0.23"
+
+
+@pytest.mark.parametrize(
+    ("setup_error", "expected_state"),
+    [
+        (None, ConfigEntryState.LOADED),
+        (
+            EcosmartRateLimitError("slow down", retry_after=30),
+            ConfigEntryState.SETUP_RETRY,
+        ),
+    ],
+)
+async def test_answer_from_before_a_reload_is_ignored(
+    hass: HomeAssistant,
+    mock_ecosmart_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    setup_error: Exception | None,
+    expected_state: ConfigEntryState,
+) -> None:
+    """Test a slow answer to a replaced coordinator does not reload again."""
+    identity = load_identity()
+    changed = replace(
+        identity,
+        allowed_icps=[replace(identity.allowed_icps[0], icp="0000123456AB124")],
+    )
+    asked = asyncio.Event()
+    answer: asyncio.Future[Identity] = hass.loop.create_future()
+
+    async def _slow_answer() -> Identity:
+        asked.set()
+        return await answer
+
+    assert await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
+    await setup_integration(hass, mock_config_entry)
+    replaced = mock_config_entry.runtime_data
+    mock_ecosmart_client.me.side_effect = _slow_answer
+    update = hass.async_create_task(
+        hass.services.async_call(
+            HOMEASSISTANT_DOMAIN,
+            HomeAssistantService.UPDATE_ENTITY,
+            {CommonServiceArgument.ENTITY_ID: hass.states.async_entity_ids("sensor")},
+            blocking=True,
+        )
+    )
+    await asked.wait()
+
+    mock_ecosmart_client.me.side_effect = setup_error
+    mock_ecosmart_client.me.return_value = changed
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    assert mock_config_entry.state is expected_state
+
+    mock_ecosmart_client.me.reset_mock()
+    answer.set_result(changed)
+    await update
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_ecosmart_client.me.assert_not_awaited()
+    assert mock_config_entry.state is expected_state
+    assert replaced.last_exception is None
