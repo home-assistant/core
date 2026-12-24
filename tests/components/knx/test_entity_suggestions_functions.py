@@ -2103,3 +2103,124 @@ async def test_ws_get_entity_suggestions_no_functions(
     result = await get_entity_suggestions()
     assert result["providers"]["fn"] == {"state": "no_functions"}
     assert all(s["source"] != "fn" for s in result["suggestions"])
+
+
+def test_room_temperature_only_a_sensor_sends() -> None:
+    """Test a room temperature no linked object receives beside a stored setpoint."""
+    project = {
+        **TEST_PROJECT,
+        "communication_objects": {
+            # the controller receives the setpoint
+            "O-1": _com_object("3/0/2", write=True, device="1.1.1"),
+            # a sensor sends the room temperature, no object in the project receives it
+            "O-2": _com_object("3/0/1", write=False, device="1.1.5"),
+        },
+    }
+    function = _function(
+        "Heating", "FT-9", "P-2", ("3/0/2", "TempRoomSetpoint"), ("3/0/1", "")
+    )
+    roles = _function_roles(project, function)
+    assert roles.addresses == {"TempRoomSetpoint": "3/0/2", "TempRoom": "3/0/1"}
+    assert _build_platform_suggestion(project, function) is not None
+
+
+def test_setpoint_from_a_room_operating_device() -> None:
+    """Test a setpoint an operating device sends beside a stored room temperature."""
+    project = {
+        **TEST_PROJECT,
+        "communication_objects": {
+            # a sensor sends the room temperature to the controller
+            "O-1": _com_object("3/0/1", write=False, device="1.1.5"),
+            "O-2": _com_object("3/0/1", write=True, device="1.1.1"),
+            # an operating device sends the setpoint to the controller
+            "O-3": _com_object("3/0/2", write=True, device="1.1.1"),
+            "O-4": _com_object("3/0/2", write=False, read=False, device="1.1.2"),
+        },
+    }
+    function = _function("Heating", "FT-9", "P-2", ("3/0/1", "TempRoom"), ("3/0/2", ""))
+    assert _function_roles(project, function).addresses == {
+        "TempRoom": "3/0/1",
+        "TempRoomSetpoint": "3/0/2",
+    }
+    assert _build_platform_suggestion(project, function) is not None
+
+
+def test_command_object_reporting_its_changes() -> None:
+    """Test an actuator's command object with the transmit flag is a command."""
+    project = {
+        **TEST_PROJECT,
+        "communication_objects": {
+            # the switching object sends changes made on the actuator
+            "O-1": _com_object("1/0/1", write=True, transmit=True, device="1.1.1"),
+            "O-2": _com_object("1/0/2", write=False, device="1.1.1"),
+            # a push button sending the switching command only
+            "O-3": _com_object("1/0/1", write=False, read=False, device="1.1.2"),
+        },
+    }
+    function = _function("Light", "FT-1", "P-2", ("1/0/1", ""), ("1/0/2", "InfoOnOff"))
+    assert _function_roles(project, function).addresses == {
+        "SwitchOnOff": "1/0/1",
+        "InfoOnOff": "1/0/2",
+    }
+    # a setpoint object with all flags set, the controller measuring itself
+    project = {
+        **TEST_PROJECT,
+        "communication_objects": {
+            "O-1": _com_object("3/0/1", write=False, device="1.1.1"),
+            "O-2": _com_object(
+                "3/0/2", write=True, read=True, transmit=True, device="1.1.1"
+            ),
+        },
+    }
+    function = _function("Heating", "FT-9", "P-2", ("3/0/1", "TempRoom"), ("3/0/2", ""))
+    assert _function_roles(project, function).addresses == {
+        "TempRoom": "3/0/1",
+        "TempRoomSetpoint": "3/0/2",
+    }
+
+
+def test_deprecated_dimmable_light_on_a_push_button() -> None:
+    """Test a brightness an actuator reports doesn't make its display an actuator."""
+    project = {
+        **TEST_PROJECT,
+        "communication_objects": {
+            # the push button switches, the actuator reports both states to its LEDs
+            "O-1": _com_object("1/0/1", write=True, device="1.1.1"),
+            "O-2": _com_object("1/0/1", write=False, read=False, device="1.1.2"),
+            "O-3": _com_object("1/0/2", write=False, device="1.1.1"),
+            "O-4": _com_object("1/0/2", write=True, device="1.1.2"),
+            "O-5": _com_object("1/0/4", write=False, device="1.1.1"),
+            "O-6": _com_object("1/0/4", write=True, device="1.1.2"),
+        },
+    }
+    function = _function(
+        "Light",
+        "FT-2",
+        "P-2",
+        ("1/0/1", ""),
+        ("1/0/2", "InfoOnOff"),
+        ("1/0/4", "InfoDimmingValue"),
+    )
+    assert _function_roles(project, function).addresses["SwitchOnOff"] == "1/0/1"
+    assert _build_platform_suggestion(project, function) is not None
+
+
+def test_push_button_showing_a_wind_alarm() -> None:
+    """Test a stored alarm a push button shows doesn't hide the cover's command."""
+    project = {
+        **TEST_PROJECT,
+        "group_addresses": {
+            **TEST_PROJECT["group_addresses"],
+            "2/0/5": _group_address("2/0/5", {"main": 1, "sub": 5}),
+        },
+        "communication_objects": {
+            # the push button moves the cover
+            "O-1": _com_object("2/0/1", write=True, device="1.1.1"),
+            "O-2": _com_object("2/0/1", write=False, read=False, device="1.1.2"),
+            # a weather station sends the wind alarm the push button shows
+            "O-3": _com_object("2/0/5", write=False, device="1.1.5"),
+            "O-4": _com_object("2/0/5", write=True, device="1.1.2"),
+        },
+    }
+    function = _function("Blind", "FT-7", "P-3", ("2/0/1", ""), ("2/0/5", "WindAlarm"))
+    assert _function_roles(project, function).addresses == {"MoveUpDown": "2/0/1"}
