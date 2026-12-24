@@ -74,7 +74,7 @@ async def async_setup_entry(
             "Adding: Controller (%s), id=%s, name=%s, location_id=%s",
             tcs.model,
             tcs.id,
-            tcs.location.name,
+            tcs.name,
             coordinator.loc.id,
         )
 

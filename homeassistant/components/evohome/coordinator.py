@@ -360,7 +360,7 @@ class EvoLocationCoordinator(DataUpdateCoordinator[EvoLocStatusT]):
             identifiers={(DOMAIN, self.tcs.id)},
             manufacturer=MANUFACTURER,
             model=as_camel_case(self.tcs.model),
-            name=self.loc.name,
+            name=self.tcs.name,
         )
         self.device_id = device.id
 

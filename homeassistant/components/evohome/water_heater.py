@@ -56,7 +56,7 @@ async def async_setup_entry(
             "Adding: %s, id=%s, name=%s, location_id=%s",
             dhw.type,
             dhw.id,
-            f"{coordinator.loc.name} DHW",
+            dhw.name,
             coordinator.loc.id,
         )
         entities.append(EvoDHW(coordinator, dhw))
