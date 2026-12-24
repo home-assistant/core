@@ -20,7 +20,7 @@ from homeassistant.helpers import (
 )
 from homeassistant.util import color as color_util
 
-from .conftest import create_config_entry, setup_component
+from .conftest import create_config_entry, setup_platform
 
 HUE_LIGHT_NS = "homeassistant.components.light.hue."
 GROUP_RESPONSE = {
@@ -1003,8 +1003,7 @@ async def test_group_features(
 async def test_flash_not_supported(hass: HomeAssistant, mock_bridge_v1: Mock) -> None:
     """Test flashing is not supported by lights of a V1 bridge."""
     mock_bridge_v1.mock_light_responses.append(LIGHT_RESPONSE)
-    await setup_component(hass)
-    await setup_bridge(hass, mock_bridge_v1)
+    await setup_platform(hass, mock_bridge_v1, Platform.LIGHT)
     requests = len(mock_bridge_v1.mock_requests)
 
     with pytest.raises(ServiceValidationError) as exc_info:

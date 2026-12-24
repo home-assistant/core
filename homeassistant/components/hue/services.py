@@ -13,7 +13,7 @@ from aiohue.v2.models.feature import (
 )
 import probatio
 
-from homeassistant.components.light import ATTR_RGB_COLOR, DOMAIN as LIGHT_DOMAIN
+from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN, LightServiceArgument
 from homeassistant.components.scene import DOMAIN as SCENE_DOMAIN
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ServiceValidationError
@@ -50,7 +50,7 @@ FLASH_SCHEMA: VolDictType = {
         cv.time_period,
         probatio.Range(min=timedelta(seconds=1), max=timedelta(seconds=65534)),
     ),
-    probatio.Optional(ATTR_RGB_COLOR): selector.ColorRGBSelector(),
+    probatio.Optional(LightServiceArgument.RGB_COLOR): selector.ColorRGBSelector(),
     probatio.Optional(HueServiceArgument.SECOND_RGB_COLOR): selector.ColorRGBSelector(),
 }
 FLASH_SIGNAL_BY_COLOR_COUNT = {
@@ -147,7 +147,7 @@ async def hue_flash(entities: list[Entity], call: ServiceCall) -> None:
     """Flash Hue lights and grouped lights (V2 only)."""
     if (
         HueServiceArgument.SECOND_RGB_COLOR in call.data
-        and ATTR_RGB_COLOR not in call.data
+        and LightServiceArgument.RGB_COLOR not in call.data
     ):
         raise ServiceValidationError(
             translation_domain=DOMAIN,
@@ -155,7 +155,10 @@ async def hue_flash(entities: list[Entity], call: ServiceCall) -> None:
         )
     colors = [
         ColorFeaturePut(xy=ColorPoint(*color_util.color_RGB_to_xy(*call.data[field])))
-        for field in (ATTR_RGB_COLOR, HueServiceArgument.SECOND_RGB_COLOR)
+        for field in (
+            LightServiceArgument.RGB_COLOR,
+            HueServiceArgument.SECOND_RGB_COLOR,
+        )
         if field in call.data
     ]
     await _async_set_signal(
