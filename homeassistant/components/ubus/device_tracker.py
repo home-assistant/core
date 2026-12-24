@@ -129,7 +129,18 @@ async def async_setup_entry(
             DEVICE_TRACKER_DOMAIN, DOMAIN, mac
         ):
             return entity_registry.entities[entity_id].config_entry_id == entry_id
-        # A client without a tracker belongs to the first entry which sees it.
+        # A deleted tracker comes back on the device of the entry it belonged to.
+        connection = (dr.CONNECTION_NETWORK_MAC, mac)
+        if device_entries := [
+            other_entry_id
+            for other_entry_id in data.coordinators
+            if device_registry.async_get_device_by_connection(
+                connection, other_entry_id
+            )
+        ]:
+            return entry_id in device_entries
+        # A client without a tracker or device belongs to the first entry
+        # which sees it.
         return coordinator.last_update_success and mac in coordinator.data
 
     @callback

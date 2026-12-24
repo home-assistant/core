@@ -866,7 +866,7 @@ async def test_no_trackers_added_while_unloading(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_deleted_tracker_recreated_by_other_entry(
+async def test_deleted_tracker_recreated_on_its_device(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,
     mock_ap_client: MagicMock,
@@ -875,12 +875,13 @@ async def test_deleted_tracker_recreated_by_other_entry(
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test another entry tracks a client right after its tracker was deleted."""
+    """Test a deleted tracker comes back on its device while another entry sees it."""
     await _async_setup_entries(hass, mock_config_entry, mock_ap_entry)
     entity_id = entity_registry.async_get_entity_id(
         DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
     )
     assert entity_id is not None
+    device_id = entity_registry.async_get(entity_id).device_id
     mock_ubus_client.return_value.get_hostapd_clients.side_effect = (
         authorized_on_all_interfaces(MAC_LAPTOP)
     )
@@ -892,6 +893,10 @@ async def test_deleted_tracker_recreated_by_other_entry(
     entity_registry.async_remove(entity_id)
     await hass.async_block_till_done()
 
-    entries = er.async_entries_for_config_entry(entity_registry, mock_ap_entry.entry_id)
-    assert [entry.unique_id for entry in entries] == [MAC_PHONE]
-    assert hass.states.get(entries[0].entity_id).state == STATE_HOME
+    entry = entity_registry.async_get(entity_id)
+    assert entry.config_entry_id == mock_config_entry.entry_id
+    assert entry.device_id == device_id
+    assert hass.states.get(entity_id).state == STATE_HOME
+    assert not er.async_entries_for_config_entry(
+        entity_registry, mock_ap_entry.entry_id
+    )
