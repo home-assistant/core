@@ -10,10 +10,12 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from xiaomi_weather import XiaomiWeatherError
 
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 ENTITY_ID = "weather.beijing"
+AQI_ENTITY_ID = "sensor.beijing_air_quality_index"
 
 
 async def test_setup_unload(
@@ -30,7 +32,7 @@ async def test_setup_unload(
     client.get_weather.assert_awaited_once()
     entities = entity_registry.entities
     assert (
-        len([e for e in entities.values() if e.config_entry_id == entry.entry_id]) == 8
+        len([e for e in entities.values() if e.config_entry_id == entry.entry_id]) == 2
     )
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert entry.state is ConfigEntryState.NOT_LOADED
@@ -95,8 +97,8 @@ async def test_update_and_recovery(
     freezer.tick(timedelta(minutes=16))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
-    state = hass.states.get(ENTITY_ID)
-    assert state is not None and state.state == "unavailable"
+    assert hass.states.is_state(ENTITY_ID, STATE_UNAVAILABLE)
+    assert hass.states.is_state(AQI_ENTITY_ID, STATE_UNAVAILABLE)
     client.get_weather.side_effect = None
     client.get_weather.return_value = replace(
         client.get_weather.return_value,
@@ -112,6 +114,7 @@ async def test_update_and_recovery(
     await hass.async_block_till_done()
     state = hass.states.get(ENTITY_ID)
     assert state is not None and state.attributes["temperature"] == 22
+    assert hass.states.is_state(AQI_ENTITY_ID, "13.0")
 
 
 async def test_poll_and_unload(

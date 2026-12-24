@@ -21,6 +21,9 @@ from .entity import XiaomiWeatherEntity
 
 PARALLEL_UPDATES = 0
 
+# China National Environmental Monitoring Centre
+SOURCE_CNEMC = "中国环境监测总站"
+
 
 @dataclass(frozen=True, kw_only=True)
 class XiaomiWeatherSensorDescription(SensorEntityDescription):
@@ -28,6 +31,18 @@ class XiaomiWeatherSensorDescription(SensorEntityDescription):
 
     value_fn: Callable[[AirQuality], float | None]
     state_class: SensorStateClass = SensorStateClass.MEASUREMENT
+
+    def get_value(self, quality: AirQuality | None) -> float | None:
+        """Return a reading only when its unit is known."""
+        if quality is None:
+            return None
+        # Xiaomi omits concentration units, so rely on the monitoring network.
+        if (
+            self.device_class != SensorDeviceClass.AQI
+            and quality.source != SOURCE_CNEMC
+        ):
+            return None
+        return self.value_fn(quality)
 
 
 SENSORS = (
@@ -81,8 +96,11 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up air quality sensors for the location."""
+    quality = entry.runtime_data.data.air_quality
     async_add_entities(
-        XiaomiWeatherSensor(entry, description) for description in SENSORS
+        XiaomiWeatherSensor(entry, description)
+        for description in SENSORS
+        if description.get_value(quality) is not None
     )
 
 
@@ -102,20 +120,6 @@ class XiaomiWeatherSensor(XiaomiWeatherEntity, SensorEntity):
 
     @property
     @override
-    def available(self) -> bool:
-        """Return whether the current observation contains this measurement."""
-        return super().available and self.native_value is not None
-
-    @property
-    @override
     def native_value(self) -> float | None:
         """Return the current reading in the monitoring network's units."""
-        if (quality := self.coordinator.data.air_quality) is None:
-            return None
-        # Only CNEMC observations have a known concentration unit.
-        if (
-            self.device_class != SensorDeviceClass.AQI
-            and quality.source != "中国环境监测总站"
-        ):
-            return None
-        return self.entity_description.value_fn(quality)
+        return self.entity_description.get_value(self.coordinator.data.air_quality)

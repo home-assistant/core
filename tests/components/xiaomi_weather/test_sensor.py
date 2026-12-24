@@ -79,7 +79,7 @@ async def test_missing_measurement(
     field: str,
     entity_id: str,
 ) -> None:
-    """Only the sensor whose reading disappears should become unavailable."""
+    """A missing reading leaves only its sensor in the unknown state."""
     payload["aqi"] = air_quality
     client.get_weather.return_value = parse_weather(payload)
     entry.add_to_hass(hass)
@@ -96,7 +96,7 @@ async def test_missing_measurement(
     await hass.async_block_till_done()
     assert {s.entity_id: s.state for s in hass.states.async_all(Platform.SENSOR)} == {
         **initial,
-        entity_id: STATE_UNAVAILABLE,
+        entity_id: STATE_UNKNOWN,
     }
 
 
@@ -112,14 +112,14 @@ async def test_missing_air_quality_and_recovery(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert hass.states.is_state(AQI_ENTITY_ID, "13.0")
-    assert hass.states.is_state(PM25_ENTITY_ID, STATE_UNAVAILABLE)
+    assert hass.states.get(PM25_ENTITY_ID) is None
 
     payload.pop("aqi")
     client.get_weather.return_value = parse_weather(payload)
     freezer.tick(timedelta(minutes=16))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
-    assert hass.states.is_state(AQI_ENTITY_ID, STATE_UNAVAILABLE)
+    assert hass.states.is_state(AQI_ENTITY_ID, STATE_UNKNOWN)
     assert hass.states.is_state("weather.beijing", "partlycloudy")
 
     payload["aqi"] = {"src": "中国环境监测总站", "aqi": 10, "pm25": 0}
@@ -128,5 +128,27 @@ async def test_missing_air_quality_and_recovery(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.is_state(AQI_ENTITY_ID, "10.0")
-    assert hass.states.is_state(PM25_ENTITY_ID, "0.0")
+    assert hass.states.get(PM25_ENTITY_ID) is None
     assert client.get_weather.await_count == 3
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert {s.entity_id: s.state for s in hass.states.async_all(Platform.SENSOR)} == {
+        AQI_ENTITY_ID: "10.0",
+        PM25_ENTITY_ID: "0.0",
+    }
+
+
+async def test_no_air_quality_at_setup(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entry: MockConfigEntry,
+    payload: dict[str, Any],
+) -> None:
+    """Skip air quality sensors when the location has no readings."""
+    payload.pop("aqi")
+    client.get_weather.return_value = parse_weather(payload)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert not hass.states.async_all(Platform.SENSOR)
