@@ -258,6 +258,44 @@ async def test_scene_with_orphaned_group(
     "resource_type",
     [pytest.param("scene", id="regular"), pytest.param("smart_scene", id="smart")],
 )
+@pytest.mark.parametrize(
+    "group_type", ["bridge_home", "service_group", "private_group"]
+)
+async def test_scene_with_unsupported_group_type(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_bridge_v2: Mock,
+    v2_resources_test_data: JsonArrayType,
+    caplog: pytest.LogCaptureFixture,
+    resource_type: str,
+    group_type: str,
+) -> None:
+    """Test that a scene for a group other than a room or zone is skipped silently."""
+    scene = deepcopy(
+        next(
+            resource
+            for resource in v2_resources_test_data
+            if resource["type"] == resource_type
+        )
+    )
+    scene["id"] = "unsupported_scene_id"
+    scene["group"] = {"rid": "unsupported-group-id", "rtype": group_type}
+    await mock_bridge_v2.api.load_test_data([*v2_resources_test_data, scene])
+
+    await setup_platform(hass, mock_bridge_v2, Platform.SCENE)
+
+    assert scene["id"] in mock_bridge_v2.api.scenes
+    assert (
+        entity_registry.async_get_entity_id(Platform.SCENE, DOMAIN, scene["id"]) is None
+    )
+    assert len(hass.states.async_all()) == 3
+    assert "Skipping Hue scene" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "resource_type",
+    [pytest.param("scene", id="regular"), pytest.param("smart_scene", id="smart")],
+)
 async def test_scene_added_after_group_deleted(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
