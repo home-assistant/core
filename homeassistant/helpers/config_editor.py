@@ -4,6 +4,7 @@ from abc import ABC, abstractmethod
 import asyncio
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
+from hashlib import sha256
 import os
 from typing import Any, cast, override
 import uuid
@@ -12,14 +13,23 @@ import probatio
 
 from homeassistant.const import CONF_ID
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.file import write_utf8_file_atomic
 from homeassistant.util.yaml import dump, load_yaml
 from homeassistant.util.yaml.loader import JSON_TYPE
+
+from .json import json_bytes_sorted
+from .typing import Undefined
 
 ACTION_CREATE_UPDATE = "create_update"
 ACTION_DELETE = "delete"
 
 type Config = dict[str, Any]
+
+
+def config_hash(config: Config) -> str:
+    """Return a short revision of one stored item, independent of key order."""
+    return sha256(json_bytes_sorted(config)).hexdigest()[:12]
 
 
 class InvalidConfigKey(probatio.Invalid):
@@ -67,8 +77,18 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
         async with self._lock:
             return self._get_value(await self._async_read(), key)
 
-    async def async_save(self, key: str, value: Config) -> None:
-        """Validate and save an item without storing schema defaults."""
+    async def async_save(
+        self,
+        key: str,
+        value: Config,
+        *,
+        expected_hash: str | Undefined | None = Undefined,
+    ) -> None:
+        """Validate and save an item without storing schema defaults.
+
+        Omit expected_hash for an unconditional save. Pass None to create
+        only, or the hash of the stored item to replace that revision.
+        """
         try:
             self.key_schema(key)
         except probatio.Invalid as err:
@@ -77,6 +97,16 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
         await self.async_validate(self.hass, key, value)
         async with self._lock:
             current = await self._async_read()
+            if expected_hash is not Undefined:
+                stored = self._get_value(current, key)
+                if expected_hash is None:
+                    if stored is not None:
+                        raise HomeAssistantError(f"'{key}' already exists.")
+                elif stored is None or config_hash(stored) != expected_hash:
+                    raise HomeAssistantError(
+                        "The configuration changed or was deleted. "
+                        "Read it again before updating."
+                    )
             self._write_value(current, key, value)
             await self.hass.async_add_executor_job(
                 _write, self.hass.config.path(self.path), current

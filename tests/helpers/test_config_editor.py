@@ -8,6 +8,7 @@ import probatio
 import pytest
 
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.config_editor import (
     ACTION_CREATE_UPDATE,
@@ -15,6 +16,7 @@ from homeassistant.helpers.config_editor import (
     IdBasedConfigEditor,
     InvalidConfigKey,
     KeyBasedConfigEditor,
+    config_hash,
 )
 from homeassistant.util import yaml as yaml_util
 from homeassistant.util.file import WriteError
@@ -155,3 +157,40 @@ async def test_concurrent_edits(
     config_file.write_text("sun: {}\n")
     await asyncio.gather(editor.async_save("moon", {}), editor.async_delete("sun"))
     assert yaml_util.parse_yaml(config_file.read_text()) == {"moon": {}}
+
+
+async def test_guarded_save(
+    hass: HomeAssistant,
+    editor: KeyBasedConfigEditor,
+    post_write_hook: AsyncMock,
+) -> None:
+    """Two callers reading the same item cannot overwrite each other's edits."""
+    initial = {"name": "Sun", "sequence": [{"delay": 1}]}
+    await editor.async_save("sun", initial, expected_hash=None)
+    revision = config_hash(initial)
+    assert len(revision) == 12
+    assert revision == config_hash(dict(reversed(initial.items())))
+    with pytest.raises(HomeAssistantError, match="already exists"):
+        await editor.async_save("sun", {}, expected_hash=None)
+
+    await editor.async_save("moon", {}, expected_hash=None)
+    await hass.async_block_till_done()
+    post_write_hook.reset_mock()
+    changes = [{"name": "Sunrise"}, {"name": "Sunset"}]
+    results = await asyncio.gather(
+        *(editor.async_save("sun", value, expected_hash=revision) for value in changes),
+        return_exceptions=True,
+    )
+    assert results.count(None) == 1
+    winner = results.index(None)
+    assert isinstance(results[1 - winner], HomeAssistantError)
+    assert await editor.async_get("sun") == changes[winner]
+    await hass.async_block_till_done()
+    post_write_hook.assert_awaited_once_with(ACTION_CREATE_UPDATE, "sun")
+
+    await editor.async_delete("sun")
+    with pytest.raises(HomeAssistantError, match="changed or was deleted"):
+        await editor.async_save(
+            "sun", initial, expected_hash=config_hash(changes[winner])
+        )
+    assert await editor.async_get("sun") is None
