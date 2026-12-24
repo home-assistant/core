@@ -108,8 +108,7 @@ EXPECTED_DATA = {
     "invalid_flow": None,
     "unknown_entry": None,
     "unknown_entry_via_form": None,
-    "repairs_flow_issue": None,
-    "repairs_flow_issue_removed": None,
+    "repairs_flow_issue": ANY,
 }
 
 
@@ -164,12 +163,15 @@ class MockFixFlowNextFlowRepairsFlow(RepairsFlow):
     ) -> RepairsFlowResult:
         """Complete the mock repairs flow."""
         if user_input is not None or self._step_confirm_call_count > 0:
-            repairs = repairs_flow_manager(self.hass)
-            next_flow = await repairs.async_init(
-                "fake_integration", context={"issue_id": "issue_1"}
-            )
-            if self.issue_id == "repairs_flow_issue_removed":
-                ir.async_delete_issue(self.hass, "fake_integration", "issue_1")
+            if self.data is None or "continue_in_same_flow" not in self.data:
+                repairs = repairs_flow_manager(self.hass)
+                next_flow = await repairs.async_init(
+                    "fake_integration", context={"issue_id": "issue_1"}
+                )
+                if self.data is not None and "remove_issue" in self.data:
+                    ir.async_delete_issue(self.hass, "fake_integration", "issue_1")
+            else:
+                next_flow = {"flow_id": self.flow_id}
             return self.async_abort(
                 reason="next_flow",
                 next_flow=(FlowType.REPAIRS_FLOW, next_flow["flow_id"]),
@@ -203,7 +205,7 @@ async def mock_repairs_integration(hass: HomeAssistant) -> None:
             "unknown_entry_via_form",
         ):
             return MockFixFlowNextFlow()
-        if issue_id in ("repairs_flow_issue", "repairs_flow_issue_removed"):
+        if issue_id in ("repairs_flow_issue"):
             return MockFixFlowNextFlowRepairsFlow()
         return MockFixFlow()
 
@@ -733,11 +735,12 @@ async def test_fix_issue_next_flow_issue_removed(
     client = await hass_client()
 
     repairs_issue = {
-        "issue_id": "repairs_flow_issue_removed",
+        "issue_id": "repairs_flow_issue",
         "domain": "fake_integration",
         "is_fixable": True,
         "severity": ir.IssueSeverity.ERROR,
         "translation_key": "fake_key",
+        "data": {"remove_issue": True},
     }
 
     ir.async_create_issue(hass, **repairs_issue)
@@ -746,7 +749,7 @@ async def test_fix_issue_next_flow_issue_removed(
     url = "/api/repairs/issues/fix"
     async with client.post(
         url,
-        json={"handler": "fake_integration", "issue_id": "repairs_flow_issue_removed"},
+        json={"handler": "fake_integration", "issue_id": "repairs_flow_issue"},
     ) as resp:
         assert resp.ok
         data = await resp.json()

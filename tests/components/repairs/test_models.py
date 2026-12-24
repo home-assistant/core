@@ -33,9 +33,11 @@ from homeassistant.config_entries import (
     SubentryFlowResult,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowError, FlowResultType
 from homeassistant.helpers.frame import IntegrationFrame
 import homeassistant.helpers.issue_registry as ir
+
+from .test_websocket_api import MockFixFlowNextFlowRepairsFlow
 
 
 @pytest.fixture(autouse=True)
@@ -52,6 +54,8 @@ async def mock_repairs_integration(hass: HomeAssistant) -> None:
             return MockFixFlowContext()
         if issue_id == "issue_1":
             return ConfirmRepairFlow()  # pylint: disable=home-assistant-tests-direct-flow-handler
+        if issue_id == "repairs_issue":
+            return MockFixFlowNextFlowRepairsFlow()
         return MockFixFlowNextFlow()
 
     mock_platform(
@@ -257,3 +261,35 @@ async def test_issue_id_setter_getter_deprecation(
     assert result["type"] == "form"
     result = repairs.async_get(result["flow_id"])
     assert result["context"] == {"issue_id": "context_issue"}
+
+
+@pytest.mark.parametrize(
+    ("ignore_translations_for_mock_domains"),
+    [
+        ["fake_integration"],
+    ],
+)
+async def test_repair_flow_next_flow_same_flow(hass: HomeAssistant) -> None:
+    """Test error handling when a repairs flow specifies itself as the continuation flow."""
+
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    ir.async_create_issue(
+        hass,
+        issue_id="repairs_issue",
+        domain="fake_integration",
+        is_fixable=True,
+        severity="error",
+        translation_key="fake_key",
+        data={"continue_in_same_flow": True},
+    )
+
+    flow_mgr = repairs_flow_manager(hass)
+    flow = await flow_mgr.async_init(
+        "fake_integration", context={"issue_id": "repairs_issue"}
+    )
+    assert flow["type"] == FlowResultType.FORM
+    with pytest.raises(FlowError) as exc:
+        flow = await flow_mgr.async_configure(flow["flow_id"], user_input={})
+
+    assert str(exc.value) == "next_flow is current repairs flow"

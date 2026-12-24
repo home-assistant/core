@@ -142,6 +142,8 @@ class RepairsFlow(
                 # Local import to avoid circular import and refactor
                 from . import repairs_flow_manager  # noqa: PLC0415
 
+                if flow_id == self.flow_id:
+                    raise data_entry_flow.FlowError("next_flow is current repairs flow")
                 flow_mgr = repairs_flow_manager(self.hass)
                 repairs_flow = flow_mgr.async_get(flow_id)
                 if (
