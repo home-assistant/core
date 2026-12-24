@@ -1950,18 +1950,6 @@
       "config_flow": false,
       "iot_class": "local_push"
     },
-    "brunt": {
-      "name": "Brunt Blind Engine",
-      "integration_type": "hub",
-      "categories": [
-        "blinds_curtains"
-      ],
-      "connectivity": [
-        "cloud"
-      ],
-      "config_flow": true,
-      "iot_class": "cloud_polling"
-    },
     "bryant_evolution": {
       "name": "Bryant Evolution",
       "integration_type": "device",
@@ -2724,19 +2712,6 @@
       ],
       "config_flow": true,
       "iot_class": "assumed_state"
-    },
-    "crownstone": {
-      "name": "Crownstone",
-      "integration_type": "hub",
-      "categories": [
-        "plugs_switches"
-      ],
-      "connectivity": [
-        "cloud",
-        "serial"
-      ],
-      "config_flow": false,
-      "iot_class": "cloud_push"
     },
     "currencylayer": {
       "name": "currencylayer",
@@ -3856,14 +3831,14 @@
     },
     "emby": {
       "name": "Emby",
-      "integration_type": "hub",
+      "integration_type": "service",
       "categories": [
         "media_entertainment.tv_streaming"
       ],
       "connectivity": [
         "network"
       ],
-      "config_flow": false,
+      "config_flow": true,
       "iot_class": "local_push"
     },
     "emoncms": {
@@ -5720,7 +5695,7 @@
         },
         "google_wifi": {
           "integration_type": "hub",
-          "config_flow": false,
+          "config_flow": true,
           "iot_class": "local_polling",
           "categories": [
             "computers_network.routers_network"
@@ -6566,7 +6541,7 @@
         },
         "evohome": {
           "integration_type": "hub",
-          "config_flow": false,
+          "config_flow": true,
           "iot_class": "cloud_polling",
           "categories": [
             "climate.thermostats_heating"
@@ -7338,14 +7313,14 @@
     },
     "iperf3": {
       "name": "Iperf3",
-      "integration_type": "hub",
+      "integration_type": "service",
       "categories": [
         "computers_network.monitoring"
       ],
       "connectivity": [
         "network"
       ],
-      "config_flow": false,
+      "config_flow": true,
       "iot_class": "local_polling"
     },
     "ipma": {
@@ -10410,7 +10385,7 @@
       "iot_class": "local_polling"
     },
     "nmbs": {
-      "name": "NMBS",
+      "name": "NMBS/SNCB",
       "integration_type": "service",
       "categories": [
         "vehicles_transport.public_transport"
@@ -10571,7 +10546,7 @@
     },
     "nuheat": {
       "name": "NuHeat",
-      "integration_type": "device",
+      "integration_type": "hub",
       "categories": [
         "climate.thermostats_heating"
       ],
@@ -14262,7 +14237,7 @@
       "connectivity": [
         "network"
       ],
-      "config_flow": false,
+      "config_flow": true,
       "iot_class": "local_polling"
     },
     "snoo": {
@@ -14469,8 +14444,8 @@
           "name": "Sony PlayStation 4"
         },
         "sony_projector": {
-          "integration_type": "hub",
-          "config_flow": false,
+          "integration_type": "device",
+          "config_flow": true,
           "iot_class": "local_polling",
           "categories": [
             "media_entertainment.tv_streaming"
@@ -15174,7 +15149,7 @@
       "connectivity": [
         "cloud"
       ],
-      "config_flow": false,
+      "config_flow": true,
       "iot_class": "cloud_polling"
     },
     "tankerkoenig": {
@@ -17689,6 +17664,18 @@
       ],
       "supported_by": "fibaro"
     },
+    "zendure": {
+      "name": "Zendure",
+      "integration_type": "device",
+      "categories": [
+        "energy.solar_batteries"
+      ],
+      "connectivity": [
+        "network"
+      ],
+      "config_flow": true,
+      "iot_class": "local_polling"
+    },
     "zerproc": {
       "name": "Zerproc",
       "integration_type": "hub",
@@ -17802,7 +17789,7 @@
       "connectivity": [
         "network"
       ],
-      "config_flow": false,
+      "config_flow": true,
       "iot_class": "local_polling"
     },
     "zonneplan": {

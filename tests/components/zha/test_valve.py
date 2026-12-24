@@ -17,10 +17,10 @@ from zigpy.profiles import zha
 from zigpy.zcl.clusters import general
 
 from homeassistant.components.valve import (
-    ATTR_CURRENT_POSITION,
     DOMAIN as VALVE_DOMAIN,
     ValveDeviceClass,
     ValveEntityFeature,
+    ValveEntityStateAttribute,
     ValveService,
     ValveServiceArgument,
     ValveState,
@@ -31,13 +31,7 @@ from homeassistant.components.zha.helpers import (
     get_zha_gateway,
     get_zha_gateway_proxy,
 )
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_SUPPORTED_FEATURES,
-    STATE_UNKNOWN,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -217,11 +211,11 @@ async def test_valve_entity(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == device_class
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == (
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == device_class
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == (
         ValveEntityFeature.OPEN | ValveEntityFeature.CLOSE
     )
-    assert ATTR_CURRENT_POSITION not in state.attributes
+    assert ValveEntityStateAttribute.CURRENT_POSITION not in state.attributes
 
 
 async def test_valve_open_close(
@@ -258,13 +252,13 @@ async def test_valve_position(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == (
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == (
         ValveEntityFeature.OPEN
         | ValveEntityFeature.CLOSE
         | ValveEntityFeature.SET_POSITION
         | ValveEntityFeature.STOP
     )
-    assert state.attributes[ATTR_CURRENT_POSITION] is None
+    assert state.attributes[ValveEntityStateAttribute.CURRENT_POSITION] is None
 
     await hass.services.async_call(
         VALVE_DOMAIN,
@@ -279,7 +273,7 @@ async def test_valve_position(
     )
     state = hass.states.get(entity_id)
     assert state.state == ValveState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 40
+    assert state.attributes[ValveEntityStateAttribute.CURRENT_POSITION] == 40
 
     # Opening a positional valve moves it to 100
     await hass.services.async_call(
@@ -290,7 +284,12 @@ async def test_valve_position(
     await hass.services.async_call(
         VALVE_DOMAIN, ValveService.STOP, {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
-    assert hass.states.get(entity_id).attributes[ATTR_CURRENT_POSITION] == 70
+    assert (
+        hass.states.get(entity_id).attributes[
+            ValveEntityStateAttribute.CURRENT_POSITION
+        ]
+        == 70
+    )
 
     # Closing a positional valve moves it to 0
     await hass.services.async_call(

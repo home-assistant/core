@@ -15,13 +15,8 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.homevolt.const import DOMAIN
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SwitchService,
-)
-from homeassistant.const import ATTR_ENTITY_ID, Platform, TargetKey
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -59,8 +54,8 @@ async def test_switch_entities(
 @pytest.mark.parametrize(
     ("service", "client_method_name"),
     [
-        (SERVICE_TURN_ON, "enable_local_mode"),
-        (SERVICE_TURN_OFF, "disable_local_mode"),
+        (SwitchService.TURN_ON, "enable_local_mode"),
+        (SwitchService.TURN_OFF, "disable_local_mode"),
     ],
 )
 async def test_switch_turn_on_off(
@@ -75,14 +70,14 @@ async def test_switch_turn_on_off(
     client_method = getattr(mock_homevolt_client, client_method_name)
 
     async def update_local_mode(*args: object, **kwargs: object) -> None:
-        mock_homevolt_client.local_mode_enabled = service == SERVICE_TURN_ON
+        mock_homevolt_client.local_mode_enabled = service == SwitchService.TURN_ON
 
     client_method.side_effect = update_local_mode
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: switch_entity_id},
+        {TargetKey.ENTITY_ID: switch_entity_id},
         blocking=True,
     )
 
@@ -96,37 +91,37 @@ async def test_switch_turn_on_off(
     ("service", "client_method_name", "exception", "expected_exception"),
     [
         (
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             "enable_local_mode",
             HomevoltAuthenticationError("auth failed"),
             ConfigEntryAuthFailed,
         ),
         (
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             "enable_local_mode",
             HomevoltConnectionError("connection failed"),
             HomeAssistantError,
         ),
         (
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             "enable_local_mode",
             HomevoltError("unknown error"),
             HomeAssistantError,
         ),
         (
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             "disable_local_mode",
             HomevoltAuthenticationError("auth failed"),
             ConfigEntryAuthFailed,
         ),
         (
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             "disable_local_mode",
             HomevoltConnectionError("connection failed"),
             HomeAssistantError,
         ),
         (
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             "disable_local_mode",
             HomevoltError("unknown error"),
             HomeAssistantError,
@@ -149,7 +144,7 @@ async def test_switch_turn_on_off_exception_handler(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: switch_entity_id},
+            {TargetKey.ENTITY_ID: switch_entity_id},
             blocking=True,
         )
 

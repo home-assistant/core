@@ -8,10 +8,9 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_RGBW_COLOR,
-    ATTR_SUPPORTED_COLOR_MODES,
     ColorMode,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -63,10 +62,10 @@ async def test_dimmer_init(
     state = hass.states.get(entity_id)
     assert state.name == "My dimmer"
 
-    color_modes = state.attributes[ATTR_SUPPORTED_COLOR_MODES]
+    color_modes = state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES]
     assert color_modes == [ColorMode.BRIGHTNESS]
 
-    assert state.attributes[ATTR_BRIGHTNESS] == 65
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 65
     assert state.state == STATE_ON
 
     device = device_registry.async_get(entry.device_id)
@@ -87,7 +86,7 @@ async def test_dimmer_update(dimmer, hass: HomeAssistant) -> None:
     await async_setup_entity(hass, entity_id)
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_BRIGHTNESS] == 53
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 53
     assert state.state == STATE_ON
 
 
@@ -186,10 +185,10 @@ async def test_wlightbox_s_init(
     state = hass.states.get(entity_id)
     assert state.name == "My wLightBoxS"
 
-    color_modes = state.attributes[ATTR_SUPPORTED_COLOR_MODES]
+    color_modes = state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES]
     assert color_modes == [ColorMode.BRIGHTNESS]
 
-    assert state.attributes[ATTR_BRIGHTNESS] is None
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] is None
     assert state.state == STATE_UNKNOWN
 
     device = device_registry.async_get(entry.device_id)
@@ -212,7 +211,7 @@ async def test_wlightbox_s_update(wlightbox_s, hass: HomeAssistant) -> None:
 
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 0xAB
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 0xAB
 
 
 async def test_wlightbox_s_on(wlightbox_s, hass: HomeAssistant) -> None:
@@ -335,11 +334,11 @@ async def test_wlightbox_init(
     state = hass.states.get(entity_id)
     assert state.name == "My wLightBox"
 
-    color_modes = state.attributes[ATTR_SUPPORTED_COLOR_MODES]
+    color_modes = state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES]
     assert color_modes == [ColorMode.RGBW]
 
-    assert state.attributes[ATTR_BRIGHTNESS] is None
-    assert state.attributes[ATTR_RGBW_COLOR] is None
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] is None
+    assert state.attributes[LightEntityStateAttribute.RGBW_COLOR] is None
     assert state.state == STATE_UNKNOWN
 
     device = device_registry.async_get(entry.device_id)
@@ -362,7 +361,12 @@ async def test_wlightbox_update(wlightbox, hass: HomeAssistant) -> None:
     await async_setup_entity(hass, entity_id)
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_RGBW_COLOR] == (0xFA, 0x00, 0x20, 0x3A)
+    assert state.attributes[LightEntityStateAttribute.RGBW_COLOR] == (
+        0xFA,
+        0x00,
+        0x20,
+        0x3A,
+    )
     assert state.state == STATE_ON
 
 

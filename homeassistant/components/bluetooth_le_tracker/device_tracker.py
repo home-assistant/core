@@ -19,6 +19,7 @@ from homeassistant.components.device_tracker import (
 )
 from homeassistant.components.device_tracker.const import CONF_TRACK_NEW
 from homeassistant.components.device_tracker.legacy import (
+    CONF_TRACK_NEW,
     YAML_DEVICES,
     AsyncSeeCallback,
     async_load_config,

@@ -18,25 +18,21 @@ import pytest
 from pytest_homeassistant.common import mock_platform
 from pytest_homeassistant.typing import WebSocketGenerator
 
-from homeassistant.components import media_source
+from homeassistant.components import media_source, tts
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_REPEAT,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_CLEAR_PLAYLIST,
-    SERVICE_REPEAT_SET,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_UP,
     STATE_PLAYING,
     BrowseMedia,
     MediaClass,
     MediaPlayerEnqueue,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaType,
     RepeatMode,
 )
-from homeassistant.const import ATTR_ENTITY_ID, TargetKey
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceNotSupported, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -375,31 +371,31 @@ async def test_media_player_entity_ignores_flags_without_command(
     ("service", "service_data", "command"),
     [
         pytest.param(
-            SERVICE_CLEAR_PLAYLIST,
+            MediaPlayerService.CLEAR_PLAYLIST,
             {},
             MediaPlayerCommand.CLEAR_PLAYLIST,
             id="clear_playlist",
         ),
         pytest.param(
-            SERVICE_REPEAT_SET,
-            {ATTR_MEDIA_REPEAT: RepeatMode.ONE},
+            MediaPlayerService.REPEAT_SET,
+            {MediaPlayerServiceArgument.REPEAT: RepeatMode.ONE},
             MediaPlayerCommand.REPEAT_ONE,
             id="repeat_one",
         ),
         pytest.param(
-            SERVICE_REPEAT_SET,
-            {ATTR_MEDIA_REPEAT: RepeatMode.OFF},
+            MediaPlayerService.REPEAT_SET,
+            {MediaPlayerServiceArgument.REPEAT: RepeatMode.OFF},
             MediaPlayerCommand.REPEAT_OFF,
             id="repeat_off",
         ),
         pytest.param(
-            SERVICE_VOLUME_UP,
+            MediaPlayerService.VOLUME_UP,
             {},
             MediaPlayerCommand.VOLUME_UP,
             id="volume_up",
         ),
         pytest.param(
-            SERVICE_VOLUME_DOWN,
+            MediaPlayerService.VOLUME_DOWN,
             {},
             MediaPlayerCommand.VOLUME_DOWN,
             id="volume_down",
@@ -441,7 +437,7 @@ async def test_media_player_playlist_commands(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "media_player.test_my_media_player", **service_data},
+        {TargetKey.ENTITY_ID: "media_player.test_my_media_player", **service_data},
         blocking=True,
     )
     mock_client.media_player_command.assert_called_once_with(
@@ -487,7 +483,7 @@ async def test_media_player_repeat_state(
     )
     state = hass.states.get("media_player.test_my_media_player")
     assert state is not None
-    assert state.attributes[ATTR_MEDIA_REPEAT] == repeat
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_REPEAT] == repeat
 
 
 async def test_media_player_repeat_all_not_supported(
@@ -874,6 +870,7 @@ async def test_media_player_proxy(
             rate=None,
             channels=None,
             width=None,
+            gain_db=None,
         )
 
         media_args = mock_client.media_player_command.call_args.kwargs
@@ -906,10 +903,68 @@ async def test_media_player_proxy(
             rate=16000,
             channels=1,
             width=2,
+            gain_db=None,
         )
 
         media_args = mock_client.media_player_command.call_args.kwargs
         assert media_args["announcement"]
+
+        # Speech gets a gain as an announcement only
+        tts_media_id = "media-source://tts/tts.test?message=hello"
+        tts_url = "http://127.0.0.1/api/tts_proxy/test-token.mp3"
+        announce_format = {
+            "media_format": "wav",
+            "rate": 16000,
+            "channels": 1,
+            "width": 2,
+        }
+        for speech_media_id, announce, expected_format, expected_gain in (
+            (tts_media_id, True, announce_format, 6),
+            (
+                tts_media_id,
+                False,
+                {"media_format": "flac", "rate": None, "channels": None, "width": None},
+                None,
+            ),
+            # A gain in the options is applied by text-to-speech itself
+            (
+                f'{tts_media_id}&tts_options={{"preferred_gain":0}}',
+                True,
+                announce_format,
+                None,
+            ),
+            ("media-source://tts/-stream-/test-token.mp3", True, announce_format, 6),
+            (
+                tts.async_create_audio_stream(
+                    hass, {"preferred_gain": 0}
+                ).media_source_id,
+                True,
+                announce_format,
+                None,
+            ),
+        ):
+            mock_async_create_proxy_url.reset_mock()
+            with patch(
+                "homeassistant.components.media_source.async_resolve_media",
+                return_value=media_source.PlayMedia(
+                    url=tts_url, mime_type="audio/mpeg"
+                ),
+            ):
+                await hass.services.async_call(
+                    MEDIA_PLAYER_DOMAIN,
+                    MediaPlayerService.PLAY_MEDIA,
+                    {
+                        TargetKey.ENTITY_ID: "media_player.test_my_media_player",
+                        MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+                        MediaPlayerServiceArgument.MEDIA_CONTENT_ID: speech_media_id,
+                        MediaPlayerServiceArgument.ANNOUNCE: announce,
+                    },
+                    blocking=True,
+                )
+
+            mock_async_create_proxy_url.assert_called_once_with(
+                hass, device_id, tts_url, **expected_format, gain_db=expected_gain
+            )
 
         # test with bypass_proxy flag
         mock_async_create_proxy_url.reset_mock()
