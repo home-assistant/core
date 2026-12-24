@@ -1580,6 +1580,32 @@ async def test_grouped_light_attribute_order(
     ]
 
 
+async def test_grouped_light_members_sharing_name(
+    hass: HomeAssistant, mock_bridge_v2: Mock, v2_resources_test_data: JsonArrayType
+) -> None:
+    """Test a name shared by two lights of a group is listed once."""
+    test_data = deepcopy(v2_resources_test_data)
+    resources = {resource["id"]: resource for resource in test_data}
+    zone = next(resource for resource in test_data if resource["type"] == "zone")
+    first_light, _, last_light = (resources[x["rid"]] for x in zone["children"])
+    for light in (first_light, last_light):
+        resources[light["owner"]["rid"]]["metadata"]["name"] = "Ceiling spot"
+    await mock_bridge_v2.api.load_test_data(test_data)
+    await setup_platform(hass, mock_bridge_v2, Platform.LIGHT)
+
+    state = hass.states.get("light.test_zone")
+    assert state is not None
+    assert state.attributes["lights"] == [
+        "Ceiling spot",
+        "Hue light with color and color temperature 2",
+    ]
+    assert state.attributes["entity_id"] == [
+        "light.ceiling_spot",
+        "light.hue_light_with_color_and_color_temperature_2",
+        "light.ceiling_spot_2",
+    ]
+
+
 @pytest.mark.parametrize(
     "entity_id",
     [
