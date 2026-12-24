@@ -11,6 +11,17 @@
         "default": "mdi:battery-sync"
       }
     },
+    "number": {
+      "charge_limit": {
+        "default": "mdi:battery-arrow-up"
+      },
+      "input_limit": {
+        "default": "mdi:transmission-tower-import"
+      },
+      "output_limit": {
+        "default": "mdi:transmission-tower-export"
+      }
+    },
     "sensor": {
       "battery_charge_power": {
         "default": "mdi:battery-charging"
