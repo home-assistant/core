@@ -4,6 +4,7 @@ from dataclasses import asdict
 from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
 
@@ -25,12 +26,14 @@ async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: EcosmartConfigEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
-    coordinator = entry.runtime_data
-    return async_redact_data(
-        {
-            "entry": entry.as_dict(),
-            "identity": asdict(coordinator.identity),
-            "spot": {poc: asdict(spot) for poc, spot in coordinator.data.items()},
-        },
-        TO_REDACT,
-    )
+    diagnostics: dict[str, Any] = {"entry": entry.as_dict()}
+
+    # An entry that is not loaded has no coordinator, so report the entry alone.
+    if entry.state is ConfigEntryState.LOADED:
+        coordinator = entry.runtime_data
+        diagnostics["identity"] = asdict(coordinator.identity)
+        diagnostics["spot"] = {
+            poc: asdict(spot) for poc, spot in coordinator.data.items()
+        }
+
+    return async_redact_data(diagnostics, TO_REDACT)
