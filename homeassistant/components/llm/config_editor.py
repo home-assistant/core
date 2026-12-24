@@ -40,7 +40,7 @@ async def async_get_stored_config(
         data={
             "entity_id": entity_id,
             "config": json_loads_object(json_dumps(config)),
-            "config_hash": config_hash(config),
+            "config_version": config_hash(config),
         }
     )
 

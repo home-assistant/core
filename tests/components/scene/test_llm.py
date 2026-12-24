@@ -308,11 +308,11 @@ async def test_edit_scene(
     read = await api.async_call_tool(llm.ToolInput("scene__get_config", target))
     stored = {"id": created.data["scene_id"], **config}
     assert read.data["config"] == stored
-    assert isinstance(read.data["config_hash"], str)
-    assert len(read.data["config_hash"]) == 12
+    assert isinstance(read.data["config_version"], str)
+    assert len(read.data["config_version"]) == 12
 
     updated = {**stored, "icon": "mdi:moon-full"}
-    with pytest.raises(probatio.Invalid, match="config_hash"):
+    with pytest.raises(probatio.Invalid, match="config_version"):
         await api.async_call_tool(
             llm.ToolInput("scene__update_scene", {**target, "config": updated})
         )
@@ -334,7 +334,7 @@ async def test_edit_scene(
     assert yaml_util.parse_yaml(path.read_text()) == [updated]
     current = await api.async_call_tool(llm.ToolInput("scene__get_config", target))
     assert current.data["config"] == updated
-    assert current.data["config_hash"] != read.data["config_hash"]
+    assert current.data["config_version"] != read.data["config_version"]
 
     deleted = await api.async_call_tool(llm.ToolInput("scene__delete_scene", target))
     assert deleted.data["deleted_config"] == updated

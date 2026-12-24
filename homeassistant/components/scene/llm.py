@@ -124,7 +124,7 @@ class GetConfigTool(Tool):
         "each entity. Only scenes made in Home Assistant have a configuration, "
         "not scenes that come from an integration. Use scene__list_scenes or "
         "search__search to find the entity_id. "
-        "Editable configurations include the config_hash required for updates."
+        "Editable configurations include the config_version required for updates."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
@@ -237,8 +237,12 @@ class UpdateSceneTool(Tool):
             probatio.Required("entity_id"): cv.entity_domain(DOMAIN),
             probatio.Required("config", description=_CONFIG_DESCRIPTION): dict,
             probatio.Required(
-                "config_hash",
-                description="The config_hash returned by scene__get_config.",
+                "config_version",
+                description=(
+                    "The config_version returned by scene__get_config. "
+                    "Pass it unchanged. If the configuration has changed "
+                    "since you read it, the update will fail."
+                ),
             ): str,
         }
     )
@@ -254,7 +258,7 @@ class UpdateSceneTool(Tool):
             HOMEASSISTANT_DOMAIN,
             args["entity_id"],
             args["config"],
-            args["config_hash"],
+            args["config_version"],
         )
 
 
