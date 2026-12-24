@@ -12,6 +12,7 @@ from airos.exceptions import (
     AirOSTLSCompatibilityError,
 )
 from airos.helpers import DetectDeviceData, async_get_firmware_data, get_device_class
+from airos.wave import WAVE_FAMILY
 
 from homeassistant.const import (
     CONF_HOST,
@@ -123,7 +124,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AirOSConfigEntry) -> Non
         await data_coordinator.async_config_entry_first_refresh()
 
         firmware_coordinator: AirOSFirmwareUpdateCoordinator | None = None
-        if device_data["fw_major"] >= 8:
+        # The library does not check for Wave firmware updates by default
+        if device_data["family"] != WAVE_FAMILY and device_data["fw_major"] >= 8:
             firmware_coordinator = AirOSFirmwareUpdateCoordinator(
                 hass, entry, airos_device
             )

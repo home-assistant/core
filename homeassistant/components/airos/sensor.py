@@ -432,12 +432,12 @@ async def async_setup_entry(
 
     descriptions: list[AirOSSensorEntityDescription] = [*COMMON_SENSORS]
 
-    if is_gigabeam(coordinator.device_data["devmodel"]):
-        descriptions.extend(DUAL_RADIO_SENSORS)
-        descriptions.extend(GIGABEAM_SENSORS)
-    elif coordinator.device_data["family"] == WAVE_FAMILY:
+    if coordinator.device_data["family"] == WAVE_FAMILY:
         descriptions.extend(DUAL_RADIO_SENSORS)
         descriptions.extend(WAVE_SENSORS)
+    elif is_gigabeam(coordinator.device_data["devmodel"]):
+        descriptions.extend(DUAL_RADIO_SENSORS)
+        descriptions.extend(GIGABEAM_SENSORS)
     elif coordinator.device_data["fw_major"] == 8:
         descriptions.extend(AIROS8_SENSORS)
 
