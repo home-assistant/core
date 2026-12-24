@@ -27,6 +27,7 @@ from homeassistant.const import (
     CONF_NAME,
     CONF_UNIQUE_ID,
     STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     EntityStateAttribute,
     UnitOfTime,
 )
@@ -431,6 +432,9 @@ class IntegrationSensor(RestoreSensor):
         source_unit = source_state.attributes.get(
             EntityStateAttribute.UNIT_OF_MEASUREMENT
         )
+        if source_unit is None and source_state.state == STATE_UNKNOWN:
+            # The source has no value yet, keep the last known unit
+            return
         if source_unit is not None:
             unit_of_measurement = self._calculate_unit(source_unit)
         else:
@@ -522,8 +526,9 @@ class IntegrationSensor(RestoreSensor):
             state := self.hass.states.get(self._source_entity)
         ) and state.state != STATE_UNAVAILABLE:
             self._derive_and_set_attributes_from_state(state)
-        elif self.registry_entry:
-            # The source is not available yet, use the restored device class
+
+        if self.registry_entry:
+            # Apply the selected unit even if the source has no value yet
             self.async_registry_entry_updated()
 
         self.async_on_remove(
