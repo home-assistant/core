@@ -111,7 +111,11 @@ async def test_update_by_id(
     updated = {"name": "New moon"}
     if include_id:
         updated["id"] = "moon"
-    await async_update_config(editor, "homeassistant", entity_id, updated, version)
+    result = await async_update_config(
+        editor, "homeassistant", entity_id, updated, version
+    )
+    assert result.data["entity_id"] == entity_id
+    assert "has not loaded" in result.data["warning"]
     assert await editor.async_get("moon") == {"id": "moon", "name": "New moon"}
 
 
@@ -169,6 +173,26 @@ async def test_read_only_yaml(
     ).entity_id
     (tmp_path / "items.yaml").write_text(yaml)
     assert await async_get_stored_config(editor, entity_id, "homeassistant") is None
+
+
+async def test_invalid_item_after_match(
+    editor: IdBasedConfigEditor, entity_registry: er.EntityRegistry, tmp_path: Path
+) -> None:
+    """Only offer a version if the entire list can be edited."""
+    entity_id = entity_registry.async_get_or_create(
+        "scene", "homeassistant", "moon"
+    ).entity_id
+    path = tmp_path / "items.yaml"
+    original = {"id": "moon", "name": "Moon"}
+    contents = "- id: moon\n  name: Moon\n- null\n"
+    path.write_text(contents)
+    assert await editor.async_get("moon") == original
+    assert await async_get_stored_config(editor, entity_id, "homeassistant") is None
+    with pytest.raises(HomeAssistantError, match="mapping"):
+        await async_update_config(
+            editor, "homeassistant", entity_id, {"name": "Sun"}, config_hash(original)
+        )
+    assert path.read_text() == contents
 
 
 async def test_scene_error_path(editor: IdBasedConfigEditor, tmp_path: Path) -> None:
