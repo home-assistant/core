@@ -359,11 +359,11 @@ async def test_edit_automation(
     read = await api.async_call_tool(llm.ToolInput("automation__get_config", target))
     stored = {"id": created.data["automation_id"], **config}
     assert read.data["config"] == stored
-    assert isinstance(read.data["config_hash"], str)
-    assert len(read.data["config_hash"]) == 12
+    assert isinstance(read.data["config_version"], str)
+    assert len(read.data["config_version"]) == 12
 
     updated = {**stored, "description": "Changed"}
-    with pytest.raises(probatio.Invalid, match="config_hash"):
+    with pytest.raises(probatio.Invalid, match="config_version"):
         await api.async_call_tool(
             llm.ToolInput(
                 "automation__update_automation", {**target, "config": updated}
@@ -389,7 +389,7 @@ async def test_edit_automation(
     assert yaml_util.parse_yaml(path.read_text()) == [updated]
     current = await api.async_call_tool(llm.ToolInput("automation__get_config", target))
     assert current.data["config"] == updated
-    assert current.data["config_hash"] != read.data["config_hash"]
+    assert current.data["config_version"] != read.data["config_version"]
 
     deleted = await api.async_call_tool(
         llm.ToolInput("automation__delete_automation", target)
