@@ -3,7 +3,7 @@
 import asyncio
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from homeassistant.components.light import LightService
 from homeassistant.core import CALLBACK_TYPE, HassJob, HomeAssistant, callback
@@ -119,6 +119,14 @@ class _Sender:
     stop_curve: Callable[[], None]
 
 
+class _SentCall(NamedTuple):
+    """What a call in flight asked for."""
+
+    service: str
+    # How many requests had been sent, its own included.
+    request: int
+
+
 async def _wait_for_calls(calls: Iterable[asyncio.Task[bool]]) -> bool:
     """Return once all the calls have."""
     await asyncio.wait(calls)
@@ -138,7 +146,7 @@ class LightCommandSlot:
         self._hass = hass
         self._senders: dict[str, _Sender] = {}
         # Calls of plain accessories, which are sent without waiting.
-        self._outside: dict[asyncio.Task[bool], str] = {}
+        self._outside: dict[asyncio.Task[bool], _SentCall] = {}
         self._active: asyncio.Task[bool] | None = None
         # Unconfirmed power requests live here to survive a reload. The tokens
         # tell a request from a newer one when its call ends.
@@ -152,14 +160,13 @@ class LightCommandSlot:
         self.off_in_flight = _ExpiringFlag(hass, CURVE_HOLD_AFTER_OFF)
         self.turn_off_token = 0
         # The calls that hold the slot, several while it waits for plain ones.
-        self._active_calls: dict[asyncio.Task[bool], str] = {}
+        self._active_calls: dict[asyncio.Task[bool], _SentCall] = {}
         self._waiting_value: LightCommand | None = None
         self._expiry_timer: CALLBACK_TYPE | None = None
         self._abandon_timer: CALLBACK_TYPE | None = None
         # Abandoned calls may still land, so what came after them is kept,
         # along with how many requests each one had seen when it was sent.
         self._requests = 0
-        self._active_request = 0
         self._abandoned: dict[asyncio.Task[bool], int] = {}
         self._sent_since_abandon: LightCommand | None = None
 
@@ -196,7 +203,10 @@ class LightCommandSlot:
         return (
             self._waiting is not None
             and self._waiting.service == LightService.TURN_OFF
-            and LightService.TURN_OFF not in self._active_calls.values()
+            and all(
+                call.service != LightService.TURN_OFF
+                for call in self._active_calls.values()
+            )
         )
 
     @callback
@@ -358,7 +368,7 @@ class LightCommandSlot:
         """Remember a call sent without waiting for the others."""
         if call.done():
             return
-        self._outside[call] = service
+        self._outside[call] = _SentCall(service, self._requests)
         call.add_done_callback(lambda done: self._outside.pop(done, None))
 
     def _wait_for_outside_calls(self) -> None:
@@ -407,15 +417,14 @@ class LightCommandSlot:
         self.record(command)
         task = self._hass.async_create_task(self._run(command), eager_start=True)
         if not task.done():
-            self._occupy(task, {task: command.service})
+            self._occupy(task, {task: _SentCall(command.service, self._requests)})
 
     def _occupy(
-        self, task: asyncio.Task[bool], calls: dict[asyncio.Task[bool], str]
+        self, task: asyncio.Task[bool], calls: dict[asyncio.Task[bool], _SentCall]
     ) -> None:
         """Hold the slot until the task ends or takes too long."""
         self._active = task
         self._active_calls = calls
-        self._active_request = self._requests
         self._abandon_timer = async_call_later(
             self._hass, LIGHT_CALL_ABANDON_TIMEOUT, self._async_abandon_call
         )
@@ -441,9 +450,11 @@ class LightCommandSlot:
         """Stop waiting for a call that has not returned, without cancelling it."""
         self._abandon_timer = None
         if self._active is not None:
-            for call in self._active_calls:
+            for call, sent in self._active_calls.items():
+                if call.done():
+                    continue
                 # Each may land, and need correcting, long before the others.
-                self._abandoned[call] = self._active_request
+                self._abandoned[call] = sent.request
                 if call is not self._active:
                     call.add_done_callback(self._async_done)
         self._release()

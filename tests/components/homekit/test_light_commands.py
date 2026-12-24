@@ -626,6 +626,58 @@ async def test_each_late_call_sent_around_the_queue_is_corrected_on_its_own(
     await light.finish_all()
 
 
+def _send_around(
+    hass: HomeAssistant, light: _SlowLight, slot: LightCommandSlot, brightness: int
+) -> None:
+    """Send a brightness as a plain accessory does, without waiting."""
+    command = _brightness(brightness)
+    slot.record(command)
+    slot.track(
+        hass.async_create_task(light.run(command), eager_start=True), command.service
+    )
+
+
+async def test_a_call_that_returned_in_time_is_not_corrected(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    light: _SlowLight,
+    slot: LightCommandSlot,
+) -> None:
+    """Only the call that still hangs is given up on."""
+    _send_around(hass, light, slot, 10)
+    _send_around(hass, light, slot, 20)
+    slot.submit(_turn_off())
+    await light.finish(0)
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+    await light.finish(2)
+
+    assert light.sent == [_brightness(10), _brightness(20), _turn_off()]
+    await light.finish_all()
+
+
+async def test_the_older_of_two_calls_given_up_on_together_is_corrected(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    light: _SlowLight,
+    slot: LightCommandSlot,
+) -> None:
+    """Each call remembers which requests came after it."""
+    slot.submit(_brightness(10))
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+    _send_around(hass, light, slot, 20)
+    _send_around(hass, light, slot, 30)
+    slot.submit(_curve_point(300))
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+    await light.finish(2)
+    sent_before = [_brightness(10), _brightness(20), _brightness(30)]
+    assert light.sent == sent_before
+
+    await light.finish(1)
+
+    assert light.sent == [*sent_before, _brightness(30)]
+    await light.finish_all()
+
+
 async def test_a_slow_light_is_not_sent_the_same_command_forever(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
