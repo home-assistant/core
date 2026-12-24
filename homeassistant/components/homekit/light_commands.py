@@ -354,11 +354,17 @@ class LightCommandSlot:
     @callback
     def forget_later(self, forget: Callable[[], None]) -> None:
         """Give a replacement some time to take over."""
+        if self._cancel_forget:
+            return
 
         @callback
         def async_forget(_now: datetime) -> None:
-            self._cancel_forget = None
-            forget()
+            self.close()
+            if self._active or self._outside or self._abandoned:
+                # A bridge that is back by then has to know of these calls.
+                self.forget_later(forget)
+            else:
+                forget()
 
         self._cancel_forget = async_call_later(
             self._hass,

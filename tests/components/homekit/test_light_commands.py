@@ -668,6 +668,63 @@ async def test_a_queue_nobody_takes_over_is_forgotten(
     assert not replacement.sent
 
 
+async def test_a_call_still_in_flight_is_not_forgotten_with_the_requests(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, light: _SlowLight
+) -> None:
+    """The bridge enabled again corrects the call when it lands."""
+    replacement = _SlowLight()
+    slot = _expose(hass, "entry", light)
+    slot.submit(_brightness(10))
+    slot.submit(_brightness(20))
+    async_drop_light_commands(hass, "entry", keep_in_use=True)
+    await _pass_time(hass, freezer, UNLOADED_QUEUE_LIFETIME)
+
+    enabled_again = _expose(hass, "entry", replacement)
+    enabled_again.submit(_turn_off())
+    await replacement.finish_all()
+    assert replacement.sent == [_turn_off()]
+    await light.finish_all()
+
+    assert light.sent == [_brightness(10)]
+    assert replacement.sent == [_turn_off(), _turn_off()]
+    await replacement.finish_all()
+
+
+async def test_a_queue_is_forgotten_once_its_last_call_returned(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, light: _SlowLight
+) -> None:
+    """Nothing stays in memory for a bridge that never comes back."""
+    _expose(hass, "entry", light).submit(_brightness(10))
+    async_drop_light_commands(hass, "entry", keep_in_use=True)
+    await _pass_time(hass, freezer, UNLOADED_QUEUE_LIFETIME)
+    assert hass.data[DATA_LIGHT_COMMANDS]
+
+    await light.finish_all()
+    await _pass_time(hass, freezer, UNLOADED_QUEUE_LIFETIME)
+
+    assert not hass.data[DATA_LIGHT_COMMANDS]
+
+
+async def test_unloading_twice_without_the_light_forgets_its_queue_once(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, light: _SlowLight
+) -> None:
+    """The second unload does not leave a timer behind for a later queue."""
+    slot = _expose(hass, "entry", light)
+    slot.submit(_brightness(10))
+    slot.submit(_brightness(20))
+    async_drop_light_commands(hass, "entry", keep_in_use=True)
+    await light.finish_all()
+    await _pass_time(hass, freezer, 10)
+    async_drop_light_commands(hass, "entry", keep_in_use=True)
+    await _pass_time(hass, freezer, UNLOADED_QUEUE_LIFETIME - 10)
+    assert not hass.data[DATA_LIGHT_COMMANDS]
+
+    newer = _expose(hass, "entry", light)
+    await _pass_time(hass, freezer, 10)
+
+    assert hass.data[DATA_LIGHT_COMMANDS] == {"light.demo": newer}
+
+
 async def test_a_queue_taken_over_is_not_forgotten(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory, light: _SlowLight
 ) -> None:
