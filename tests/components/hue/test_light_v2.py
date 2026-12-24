@@ -37,6 +37,22 @@ GRADIENT_POINTS = [
     (0.5022, 0.4466),
 ]
 
+RESTORE_BRIGHTNESS_LIGHTS = pytest.mark.parametrize(
+    ("entity_id", "resource"),
+    [
+        pytest.param(
+            "light.hue_light_with_color_and_color_temperature_1",
+            {"id": "02cba059-9c2c-4d45-97e4-4f79b1bfbaa1", "type": "light"},
+            id="light",
+        ),
+        pytest.param(
+            "light.test_zone",
+            {"id": "f2416154-9607-43ab-a684-4453108a200e", "type": "grouped_light"},
+            id="grouped_light",
+        ),
+    ],
+)
+
 
 def gradient_json(points: list[tuple[float, float]]) -> dict[str, Any]:
     """Return the gradient part of a light PUT request for the given points."""
@@ -1601,29 +1617,35 @@ async def test_light_with_null_mirek(
     assert test_light.attributes["color_temp_kelvin"] == 5800
 
 
-@pytest.mark.parametrize(
-    "entity_id",
-    [
-        pytest.param("light.hue_light_with_color_and_color_temperature_1", id="light"),
-        pytest.param("light.test_zone", id="grouped_light"),
-    ],
-)
-async def test_turn_on_with_brightness_clears_restore_brightness(
-    hass: HomeAssistant,
-    mock_bridge_v2: Mock,
-    v2_resources_test_data: JsonArrayType,
-    entity_id: str,
+async def turn_off_with_transition(
+    hass: HomeAssistant, mock_bridge_v2: Mock, entity_id: str, resource: dict[str, str]
 ) -> None:
-    """Test brightness kept after a transition turn_off is not applied later."""
-    await mock_bridge_v2.api.load_test_data(v2_resources_test_data)
-    await setup_platform(hass, mock_bridge_v2, Platform.LIGHT)
-
+    """Turn off a light with a transition and let the bridge report it as off."""
     await hass.services.async_call(
         "light",
         "turn_off",
         {"entity_id": entity_id, "transition": 0.25},
         blocking=True,
     )
+    mock_bridge_v2.api.emit_event("update", {**resource, "on": {"on": False}})
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == "off"
+
+
+@RESTORE_BRIGHTNESS_LIGHTS
+async def test_turn_on_with_brightness_clears_restore_brightness(
+    hass: HomeAssistant,
+    mock_bridge_v2: Mock,
+    v2_resources_test_data: JsonArrayType,
+    entity_id: str,
+    resource: dict[str, str],
+) -> None:
+    """Test brightness kept after a transition turn_off is not applied later."""
+    await mock_bridge_v2.api.load_test_data(v2_resources_test_data)
+    await setup_platform(hass, mock_bridge_v2, Platform.LIGHT)
+
+    await turn_off_with_transition(hass, mock_bridge_v2, entity_id, resource)
+    # Keep the light reported as off, a single light that is on never restores
     await hass.services.async_call(
         "light",
         "turn_on",
@@ -1633,6 +1655,63 @@ async def test_turn_on_with_brightness_clears_restore_brightness(
     mock_bridge_v2.mock_requests.clear()
 
     # A color only call must not bring back the brightness from before turn_off
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"entity_id": entity_id, "color_temp_kelvin": 2210},
+        blocking=True,
+    )
+
+    assert len(mock_bridge_v2.mock_requests) == 1
+    assert "dimming" not in mock_bridge_v2.mock_requests[0]["json"]
+
+
+@RESTORE_BRIGHTNESS_LIGHTS
+async def test_flash_keeps_restore_brightness(
+    hass: HomeAssistant,
+    mock_bridge_v2: Mock,
+    v2_resources_test_data: JsonArrayType,
+    entity_id: str,
+    resource: dict[str, str],
+) -> None:
+    """Test a flash, which sends no brightness, keeps the brightness to restore."""
+    await mock_bridge_v2.api.load_test_data(v2_resources_test_data)
+    await setup_platform(hass, mock_bridge_v2, Platform.LIGHT)
+    brightness_pct = hass.states.get(entity_id).attributes["brightness"] / 255 * 100
+
+    await turn_off_with_transition(hass, mock_bridge_v2, entity_id, resource)
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"entity_id": entity_id, "brightness_pct": 100, "flash": "short"},
+        blocking=True,
+    )
+    mock_bridge_v2.mock_requests.clear()
+
+    await hass.services.async_call(
+        "light", "turn_on", {"entity_id": entity_id}, blocking=True
+    )
+
+    assert len(mock_bridge_v2.mock_requests) == 1
+    assert mock_bridge_v2.mock_requests[0]["json"]["dimming"][
+        "brightness"
+    ] == pytest.approx(brightness_pct, abs=0.5)
+
+
+async def test_no_restore_brightness_when_already_on(
+    hass: HomeAssistant, mock_bridge_v2: Mock, v2_resources_test_data: JsonArrayType
+) -> None:
+    """Test brightness is not restored on a light turned on outside Home Assistant."""
+    entity_id = "light.hue_light_with_color_and_color_temperature_1"
+    resource = {"id": "02cba059-9c2c-4d45-97e4-4f79b1bfbaa1", "type": "light"}
+    await mock_bridge_v2.api.load_test_data(v2_resources_test_data)
+    await setup_platform(hass, mock_bridge_v2, Platform.LIGHT)
+
+    await turn_off_with_transition(hass, mock_bridge_v2, entity_id, resource)
+    mock_bridge_v2.api.emit_event("update", {**resource, "on": {"on": True}})
+    await hass.async_block_till_done()
+    mock_bridge_v2.mock_requests.clear()
+
     await hass.services.async_call(
         "light",
         "turn_on",

@@ -173,6 +173,10 @@ class GroupedHueLight(HueBaseEntity, LightEntity):
         )
         flash = kwargs.get(LightServiceArgument.FLASH)
 
+        if flash is not None:
+            await self.async_set_flash(flash)
+            return
+
         restore_brightness = self._restore_brightness
         self._restore_brightness = None
         if restore_brightness and brightness is None:
@@ -185,10 +189,6 @@ class GroupedHueLight(HueBaseEntity, LightEntity):
             # https://developers.meethue.com/forum/t/bri-value-changing-in-switching-lights-on-off/6323
             # https://developers.meethue.com/forum/t/fade-in-fade-out/6673
             brightness = restore_brightness
-
-        if flash is not None:
-            await self.async_set_flash(flash)
-            return
 
         await self.bridge.async_request_call(
             self.controller.set_state,
