@@ -84,12 +84,18 @@ async def _router_holds_a_pending_dataset(data: OTBRData) -> bool:
         return True
 
 
-async def async_write_in_flight(data: OTBRData, err: HomeAssistantError) -> bool:
-    """Return whether a failed pending dataset write may still propagate."""
+async def async_write_in_flight(data: OTBRData | None, err: HomeAssistantError) -> bool:
+    """Return whether a failed pending dataset write may still propagate.
+
+    data is None for a router unloaded since, which cannot be asked.
+    """
     if not _write_may_have_landed(err):
         return False
-    if isinstance(err.__cause__, python_otbr_api.PendingDatasetOutcomeUnknownError):
-        # The leader did not answer: it may be propagating.
+    if data is None or isinstance(
+        err.__cause__, python_otbr_api.PendingDatasetOutcomeUnknownError
+    ):
+        # The leader did not answer, or the router cannot be asked: it may be
+        # propagating.
         return True
     # The connection dropped: ask the router.
     return await _router_holds_a_pending_dataset(data)

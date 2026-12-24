@@ -500,17 +500,28 @@ async def test_a_dropped_change_keeps_its_window_while_it_may_propagate(
 ) -> None:
     """A change whose connection dropped asks the router what it holds.
 
-    The first answer lets the change through; the second is the router's
-    after the dropped write.
+    The router lets the change through; its answer after the dropped write
+    tells whether it may still propagate.
     """
+    written = False
+
+    async def set_pending(*_: Any) -> None:
+        nonlocal written
+        written = True
+        raise aiohttp.ServerDisconnectedError
+
+    async def registers_with_leader(*_: Any) -> bool:
+        if not written:
+            return True
+        if isinstance(registers, Exception):
+            raise registers
+        return registers
+
     with (
-        patch(
-            "python_otbr_api.OTBR.set_pending_dataset_tlvs",
-            side_effect=aiohttp.ServerDisconnectedError(),
-        ),
+        patch("python_otbr_api.OTBR.set_pending_dataset_tlvs", side_effect=set_pending),
         patch(
             "python_otbr_api.OTBR.registers_pending_dataset_with_leader",
-            side_effect=[True, registers],
+            side_effect=registers_with_leader,
         ),
         patch("python_otbr_api.OTBR.get_pending_dataset_tlvs", return_value=pending),
         pytest.raises(HomeAssistantError),

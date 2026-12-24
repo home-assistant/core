@@ -503,6 +503,26 @@ async def test_a_change_whose_save_fails_puts_the_previous_one_back(
     assert changes.get(xpan) == previous
 
 
+async def test_a_merge_whose_save_fails_holds_neither_network(
+    hass: HomeAssistant,
+) -> None:
+    """The networks merged in go back along with the one changed."""
+    store = await async_get_store(hass)
+    changes = await async_get_unconfirmed_changes(hass)
+
+    with (
+        patch(
+            "homeassistant.components.thread.pending_dataset.Store.async_save",
+            side_effect=OSError("disk full"),
+        ),
+        pytest.raises(OSError),
+    ):
+        await changes.async_record(XPAN_A, (1000, 0), store, merged=[XPAN_B])
+
+    assert changes.get(XPAN_A) is None
+    assert changes.get(XPAN_B) is None
+
+
 async def test_a_read_back_tells_when_it_is_done(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:

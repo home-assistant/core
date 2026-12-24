@@ -1,17 +1,21 @@
-"""The border routers Home Assistant manages on Thread networks.
+"""Change a Thread network through a border router Home Assistant manages.
 
-Integrations that can write a pending dataset to their border routers register
-a manager for them. A change of a network is read back through every managed
-router of it, and a router is no base for a change while another one of its
-network is ahead of it or holds a pending dataset.
+A border router of the network hands it a pending dataset. Every device of
+the network applies it together when the delay runs out, so the whole network
+changes and Thread stays up. Integrations that can write a pending dataset to
+their border routers register a manager for them.
+
+Merging a network into the preferred one hands it the preferred dataset.
 """
 
 from abc import ABC, abstractmethod
 import asyncio
-from collections.abc import Callable, Collection, Hashable
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Collection, Hashable
+from dataclasses import dataclass, replace
 from functools import partial
 import logging
+import math
+from typing import TYPE_CHECKING
 
 from python_otbr_api import tlv_parser
 from python_otbr_api.tlv_parser import MeshcopTLVType
@@ -30,11 +34,15 @@ from .dataset_store import (
 )
 from .pending_dataset import (
     DatasetChangeRefused,
+    PropagationWindows,
     UnconfirmedChanges,
+    async_check_not_stopping,
+    async_dataset_change_lock,
     async_get_dataset_lock,
     async_get_propagation_windows,
     async_get_unconfirmed_changes,
     async_read_back_later,
+    async_run_dataset_change,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -43,15 +51,36 @@ MANAGERS_KEY: HassKey[list[BorderRouterManager]] = HassKey(
     f"{DOMAIN}_border_router_managers"
 )
 
+# Before the network switches, so sleepy devices hear of it, in milliseconds:
+# Thread's defaults, the longer one for a new network key, which a device that
+# misses it has to be commissioned again to get.
+CHANGE_DELAY = tlv_parser.DELAY_TIMER_DEFAULT
+KEY_CHANGE_DELAY = tlv_parser.DELAY_TIMER_EXTENDED
+
 # How long a manager may take to list its border routers.
 LIST_TIMEOUT = 30  # seconds
+
+# A border router merges a pending dataset over a base of its own choosing,
+# so a field left out would come from that base. A dataset handed to a
+# network has to name the whole network.
+REQUIRED_TLVS = (
+    MeshcopTLVType.CHANNEL,
+    MeshcopTLVType.CHANNELMASK,
+    MeshcopTLVType.EXTPANID,
+    MeshcopTLVType.MESHLOCALPREFIX,
+    MeshcopTLVType.NETWORKKEY,
+    MeshcopTLVType.NETWORKNAME,
+    MeshcopTLVType.PANID,
+    MeshcopTLVType.PSKC,
+    MeshcopTLVType.SECURITYPOLICY,
+)
 
 type Dataset = dict[MeshcopTLVType | int, tlv_parser.MeshcopTLVItem]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ManagedBorderRouter:
-    """A border router its manager can write a pending dataset to."""
+    """A border router of a network, as its manager lists it."""
 
     # Identifies the router to its manager.
     key: Hashable
@@ -60,6 +89,9 @@ class ManagedBorderRouter:
     name: str
     integration: str
     border_agent_id: str | None = None
+    # Whether a pending dataset written to it reaches its network. One that
+    # keeps it to itself still counts for the checks and read-backs.
+    takes_pending_dataset: bool = True
 
 
 class BorderRoutersUnread(HomeAssistantError):
@@ -75,12 +107,14 @@ class BorderRouterManager(ABC):
     """The border routers of an integration, as far as changing a network needs them."""
 
     integration: str
+    # The longest a pending dataset write may take to be answered.
+    write_timeout: float
 
     @abstractmethod
     async def async_get_routers(
         self, *, unreadable_raises: bool = False
     ) -> list[ManagedBorderRouter]:
-        """Return the routers that can take a pending dataset for their network.
+        """Return the routers, each with the network it runs.
 
         A router that cannot be read is left out, or with unreadable_raises
         raises BorderRoutersUnread with the routers read: it may run anything.
@@ -96,6 +130,34 @@ class BorderRouterManager(ABC):
     @abstractmethod
     async def async_has_pending_dataset(self, router: ManagedBorderRouter) -> bool:
         """Return whether the router holds a pending dataset."""
+
+    @abstractmethod
+    async def async_set_pending_dataset(
+        self,
+        router: ManagedBorderRouter,
+        dataset: bytes,
+        check: Callable[[], Awaitable[None]],
+    ) -> None:
+        """Write a pending dataset to the router.
+
+        check, awaited right before the dataset is sent, raises to call it off.
+        """
+
+    @abstractmethod
+    async def async_write_in_flight(
+        self, router: ManagedBorderRouter, err: HomeAssistantError
+    ) -> bool:
+        """Return whether a failed write may have reached the network."""
+
+    async def async_get_pinned_channels(
+        self, extended_pan_id: str, channel: int
+    ) -> set[int]:
+        """Return the channels other than channel that radios on the network keep.
+
+        A radio shared with another protocol keeps its channel; raise when one
+        that keeps another channel and may be on the network cannot be asked.
+        """
+        return set()
 
     async def async_network_changed(
         self, dataset: bytes, extended_pan_ids: Collection[str]
@@ -192,17 +254,23 @@ async def async_list_managed_networks(
     return list(networks.values())
 
 
+class _DatasetConflict(HomeAssistantError):
+    """A router runs another dataset of its network at the stored timestamp."""
+
+
 async def _async_runs_newer(
     hass: HomeAssistant,
     manager: BorderRouterManager,
     router: ManagedBorderRouter,
     *,
     unreadable_raises: bool = False,
+    conflict_raises: bool = False,
 ) -> tuple[bytes, Dataset] | None:
     """Return the dataset a router runs if it is newer than the stored one.
 
     A router that cannot be read counts for none, or raises with
-    unreadable_raises.
+    unreadable_raises. With conflict_raises, one that runs a dataset at the
+    stored timestamp that is not the stored one raises _DatasetConflict.
     """
     store = await async_get_store(hass)
     if (newest := store.async_newest_timestamp(router.extended_pan_id)) is None:
@@ -222,6 +290,19 @@ async def _async_runs_newer(
         or str(active.get(MeshcopTLVType.EXTPANID)).lower() != router.extended_pan_id
     ):
         return None
+    if (
+        conflict_raises
+        and active_timestamp(active) == newest
+        and not any(
+            datasets_equivalent(entry.dataset, active)
+            for entry in store.datasets.values()
+            if entry.extended_pan_id.lower() == router.extended_pan_id
+            and active_timestamp(entry.dataset) == newest
+        )
+    ):
+        raise _DatasetConflict(
+            f"{router.name} runs another dataset at the stored timestamp"
+        )
     if active_timestamp(active) <= newest:
         return None
     return tlvs, active
@@ -265,16 +346,19 @@ async def _async_catch_up_routers(
     extended_pan_id: str,
     changed_networks: Collection[str] | None = None,
     *,
+    first: tuple[BorderRouterManager, ManagedBorderRouter] | None = None,
     none_listed_raises: bool = True,
     any_unreadable_raises: bool = False,
+    merged: Collection[str] = (),
 ) -> bool:
     """Store a newer dataset any managed router of the network runs.
 
-    Return whether one was stored. Raise if a router could not be read, since
-    it may run the newest: when none was stored, or with any_unreadable_raises
-    at all, which also raises, once the routers listed are read, for one a
-    manager cannot list or read. With none_listed_raises, also raise if no
-    router of the network is listed.
+    first is read before the others. Return whether one was stored. Raise if
+    a router could not be read, since it may run the newest: when none was
+    stored, or with any_unreadable_raises at all, which also raises, once
+    the routers listed are read, for one a manager cannot list or read. With
+    none_listed_raises, also raise if no router of the network is listed,
+    unless one of a network merged into it is: the merge did not move it.
     """
     listed, unlisted = await _async_list_routers(
         hass, unreadable_raises=any_unreadable_raises
@@ -283,12 +367,20 @@ async def _async_catch_up_routers(
         (manager, router)
         for manager, router in listed
         if router.extended_pan_id == extended_pan_id
+        and (
+            first is None
+            or (router.integration, router.key) != (first[1].integration, first[1].key)
+        )
     ]
+    if first is not None:
+        routers.insert(0, first)
     unreadable = unlisted if any_unreadable_raises else None
     if not routers:
         if unreadable is not None:
             raise unreadable
-        if not none_listed_raises:
+        if not none_listed_raises or any(
+            router.extended_pan_id in merged for _, router in listed
+        ):
             return False
         raise HomeAssistantError(f"No border router of {extended_pan_id} listed")
     stored = False
@@ -303,6 +395,43 @@ async def _async_catch_up_routers(
     if unreadable is not None and (any_unreadable_raises or not stored):
         raise unreadable
     return stored
+
+
+async def _async_catch_up_network(hass: HomeAssistant, extended_pan_id: str) -> bool:
+    """Store a newer dataset a managed router of the network runs.
+
+    Return whether one did. The routers are listed by the network each runs,
+    read live. Refused while one cannot be read: it may run one;
+    one that cannot be listed is left to the check for pending datasets. One
+    that runs another dataset at the stored timestamp refuses it too: the
+    network may run either. The caller holds the dataset lock.
+    """
+    caught_up = False
+    listed, _ = await _async_list_routers(hass, unreadable_raises=True)
+    for manager, router in listed:
+        if router.extended_pan_id != extended_pan_id:
+            continue
+        try:
+            newer = await _async_runs_newer(
+                hass, manager, router, unreadable_raises=True, conflict_raises=True
+            )
+        except _DatasetConflict as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="network_dataset_conflict",
+                translation_placeholders={"router": router.name},
+            ) from err
+        except HomeAssistantError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="network_router_unreadable",
+                translation_placeholders={"router": router.name},
+            ) from err
+        if newer:
+            await async_add_dataset(hass, manager.integration, newer[0].hex())
+            await _async_tell_managers(hass, newer[0], {extended_pan_id})
+            caught_up = True
+    return caught_up
 
 
 async def _async_store_change(
@@ -334,6 +463,154 @@ async def _async_store_change(
         await (await async_get_store(hass)).async_save()
     await _async_tell_managers(hass, tlvs, extended_pan_ids)
     return True
+
+
+@callback
+def _async_catch_up_later(
+    hass: HomeAssistant,
+    manager: BorderRouterManager,
+    router: ManagedBorderRouter,
+    pending: Dataset,
+    delay: float,
+    extended_pan_ids: Collection[str],
+    known: bool,
+    changes: UnconfirmedChanges,
+    generation: str,
+    store: DatasetStore,
+) -> None:
+    """Store the dataset the network runs once a change it may have taken is through.
+
+    known is whether the store held the network changed to when the change
+    was written; one it did not is stored once the router runs the change.
+    One it did is read through every managed router of it, the router written
+    through first, by its manager as registered then, one set up again
+    meanwhile included; while none of its integration is, the other routers
+    may confirm the change, which is kept otherwise. The managers are told of
+    the networks changing once it is stored, by an import too. Done once the
+    store holds the change; generation's record of it is dropped if the
+    change did not land (see async_drop_unless_landed).
+    """
+    runs = replace(
+        router, extended_pan_id=str(pending[MeshcopTLVType.EXTPANID]).lower()
+    )
+    changed = active_timestamp(pending)
+
+    def confirmed() -> bool:
+        newest = store.async_newest_timestamp(runs.extended_pan_id)
+        return newest is None or newest >= changed
+
+    async def catch_up() -> bool:
+        newest = store.async_newest_timestamp(runs.extended_pan_id)
+        # Nothing left once the network is deleted.
+        if known and newest is None:
+            return True
+        if newest is not None and newest >= changed:
+            # Stored elsewhere, by an import say: the managers are told still.
+            await _async_tell_stored(hass, runs.extended_pan_id, extended_pan_ids)
+            return True
+        registered = _managers(hass)
+        current = (
+            manager
+            if manager in registered
+            else next(
+                (
+                    each
+                    for each in registered
+                    if each.integration == manager.integration
+                ),
+                None,
+            )
+        )
+        if newest is None:
+            # Another router of the network may have taken the change.
+            done = await _async_store_unknown_change(
+                hass,
+                runs.extended_pan_id,
+                changed,
+                partial(changes.is_unconfirmed, runs.extended_pan_id, store),
+            )
+        else:
+            # A router may run what the network ran before the change, and one
+            # that cannot be read the change itself.
+            try:
+                await _async_catch_up_routers(
+                    hass,
+                    runs.extended_pan_id,
+                    extended_pan_ids,
+                    first=None if current is None else (current, runs),
+                    any_unreadable_raises=True,
+                )
+            except HomeAssistantError:
+                if not confirmed():
+                    raise
+            done = confirmed()
+        if not done and current is None:
+            # The router written through, unread, may run it.
+            raise HomeAssistantError(f"No {manager.integration} border routers")
+        return done
+
+    async_read_back_later(
+        hass,
+        catch_up,
+        delay,
+        router.name,
+        unconfirmed=partial(changes.is_unconfirmed, runs.extended_pan_id, store),
+        not_landed=partial(
+            async_drop_unless_landed, hass, runs.extended_pan_id, generation
+        ),
+    )
+
+
+async def _async_pick_router(
+    hass: HomeAssistant, extended_pan_id: str
+) -> tuple[BorderRouterManager, ManagedBorderRouter]:
+    """Return a router on the network that takes a pending dataset.
+
+    Its preferred border agent if that is one.
+    """
+    routers = [
+        (manager, router)
+        for manager, router in await _async_routers(hass)
+        if router.extended_pan_id == extended_pan_id
+    ]
+    if not routers:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="no_border_router"
+        )
+    if not (candidates := [each for each in routers if each[1].takes_pending_dataset]):
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="border_routers_unsupported"
+        )
+    store = await async_get_store(hass)
+    # Border agent IDs are hex, kept in the case they were given in.
+    preferred_agents = {
+        entry.preferred_border_agent_id.lower()
+        for entry in store.datasets.values()
+        if entry.extended_pan_id.lower() == extended_pan_id
+        and entry.preferred_border_agent_id
+    }
+    return next(
+        (
+            candidate
+            for candidate in candidates
+            if candidate[1].border_agent_id
+            and candidate[1].border_agent_id.lower() in preferred_agents
+        ),
+        candidates[0],
+    )
+
+
+def _check_not_propagating(
+    windows: PropagationWindows, extended_pan_ids: Collection[str]
+) -> None:
+    """Refuse while a pending dataset of one of the networks propagates."""
+    for extended_pan_id in extended_pan_ids:
+        if remaining := windows.seconds_left(extended_pan_id):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="dataset_propagating",
+                translation_placeholders={"remaining": str(remaining)},
+            )
 
 
 class NetworkDatasetConflict(HomeAssistantError):
@@ -399,6 +676,104 @@ async def async_newest_elsewhere(
     return newest
 
 
+async def _async_router_on(
+    hass: HomeAssistant, extended_pan_id: str
+) -> tuple[
+    BorderRouterManager,
+    ManagedBorderRouter,
+    Dataset,
+    Callable[[], Awaitable[None]],
+]:
+    """Return a router to change the network through, and its active dataset.
+
+    Refused while a change of the network awaits confirmation, and when the
+    router has left the network, holds a pending dataset, or runs an older
+    dataset than the store or another managed router of the network, or
+    another one than such a router at the same timestamp.
+    """
+    # A router may have missed a change the store has not followed yet, and
+    # one built on its dataset would clash with it.
+    if (await async_get_unconfirmed_changes(hass)).is_unconfirmed(
+        extended_pan_id, await async_get_store(hass)
+    ):
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="network_change_unconfirmed"
+        )
+    manager, router = await _async_pick_router(hass, extended_pan_id)
+    active_tlvs = await manager.async_get_active_dataset(router)
+    try:
+        active = (
+            None if active_tlvs is None else tlv_parser.parse_tlv(active_tlvs.hex())
+        )
+    except tlv_parser.TLVError as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="router_dataset_invalid"
+        ) from err
+    if (
+        active is None
+        or (xpan := active.get(MeshcopTLVType.EXTPANID)) is None
+        or str(xpan).lower() != extended_pan_id
+    ):
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="router_moved",
+            translation_placeholders={"router": router.name},
+        )
+    # A router behind the stored dataset, or at its timestamp with another
+    # one, missed a change: its partition may not be the network, and its
+    # dataset is no base for a new one.
+    store = await async_get_store(hass)
+    judged = store.async_network_tlvs(extended_pan_id)
+    try:
+        outdated = store.async_would_discard(active) or (
+            await async_newest_elsewhere(hass, active, (router.integration, router.key))
+            > active_timestamp(active)
+        )
+    except NetworkDatasetConflict as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="router_dataset_conflict",
+            translation_placeholders={"router": router.name, "other": err.router},
+        ) from err
+    if outdated:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="router_dataset_outdated",
+            translation_placeholders={"router": router.name},
+        )
+    if await manager.async_has_pending_dataset(router):
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="pending_dataset_in_place",
+            translation_placeholders={"router": router.name},
+        )
+
+    async def unchanged() -> None:
+        # Another controller may have changed or moved the router meanwhile.
+        try:
+            live = await manager.async_get_active_dataset(router)
+        except HomeAssistantError as err:
+            raise _Refused(
+                translation_domain=DOMAIN,
+                translation_key="router_unreadable",
+                translation_placeholders={"router": router.name},
+            ) from err
+        if live != active_tlvs:
+            raise _Refused(
+                translation_domain=DOMAIN,
+                translation_key="router_dataset_changed",
+                translation_placeholders={"router": router.name},
+            )
+        # Imports take no lock: the router was judged against these.
+        if store.async_network_tlvs(extended_pan_id) != judged:
+            raise _Refused(
+                translation_domain=DOMAIN,
+                translation_key="network_dataset_changed",
+            )
+
+    return manager, router, active, unchanged
+
+
 async def async_check_no_pending_dataset(
     hass: HomeAssistant, extended_pan_id: str, checked: tuple[str, Hashable]
 ) -> None:
@@ -459,6 +834,9 @@ def _async_read_back_network_later(
     store: DatasetStore,
 ) -> None:
     change = changes.get(extended_pan_id) if extended_pan_id in unconfirmed else None
+    merged = (
+        [] if change is None else changes.merged(extended_pan_id, change.generation)
+    )
     if (newest := store.async_newest_timestamp(extended_pan_id)) is None:
         if change is None:
             return
@@ -478,6 +856,7 @@ def _async_read_back_network_later(
             None
             if change is None
             else partial(changes.is_unconfirmed, extended_pan_id, store),
+            merged,
         )
 
     async def read_back() -> bool:
@@ -487,7 +866,7 @@ def _async_read_back_network_later(
             and stored >= change.until
         ):
             # Stored elsewhere, by an import say: the managers are told still.
-            await _async_tell_stored(hass, extended_pan_id, {extended_pan_id})
+            await _async_tell_stored(hass, extended_pan_id, {extended_pan_id, *merged})
             return True
         return await catch_up()
 
@@ -551,13 +930,16 @@ async def _async_catch_up_since(
     extended_pan_id: str,
     since: tuple[int, int],
     unconfirmed: Callable[[], bool] | None,
+    merged: Collection[str] = (),
 ) -> bool:
     """Store a newer dataset a router of the network runs; tell the managers.
 
     Return whether there is nothing left to catch up with: one was stored, the
     store moved past since, or it no longer knows the network. With a change
     awaiting confirmation, only once unconfirmed says it no longer does: a
-    router may run what the network ran before the change.
+    router may run what the network ran before the change. A merge of which
+    no router of the network is listed, but one of a network merged, reads
+    as not taken.
     """
     newest = (await async_get_store(hass)).async_newest_timestamp(extended_pan_id)
     if newest is None:
@@ -570,7 +952,11 @@ async def _async_catch_up_since(
     # and a router that cannot be read may run it.
     try:
         await _async_catch_up_routers(
-            hass, extended_pan_id, {extended_pan_id}, any_unreadable_raises=True
+            hass,
+            extended_pan_id,
+            {extended_pan_id, *merged},
+            any_unreadable_raises=True,
+            merged=merged,
         )
     except HomeAssistantError:
         if unconfirmed():
@@ -607,6 +993,146 @@ async def _async_check_no_pending_on(
         ) from unlisted
 
 
+async def _async_stamp(
+    hass: HomeAssistant, dataset: Dataset, active: Dataset, extended_pan_ids: set[str]
+) -> Dataset:
+    """Return dataset as the pending dataset for the network running active.
+
+    Stamped above the network and everything the store knows of the networks
+    named, with KEY_CHANGE_DELAY when the network key changes, CHANGE_DELAY
+    otherwise.
+    """
+    store = await async_get_store(hass)
+    known = [
+        entry.dataset.get(MeshcopTLVType.ACTIVETIMESTAMP)
+        for entry in store.datasets.values()
+        if entry.extended_pan_id.lower() in extended_pan_ids
+    ]
+    try:
+        return tlv_parser.pending_dataset(
+            dataset,
+            (
+                KEY_CHANGE_DELAY
+                if dataset.get(MeshcopTLVType.NETWORKKEY)
+                != active.get(MeshcopTLVType.NETWORKKEY)
+                else CHANGE_DELAY
+            ),
+            [active.get(MeshcopTLVType.ACTIVETIMESTAMP), *known],
+        )
+    except tlv_parser.TLVError as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="timestamp_exhausted"
+        ) from err
+
+
+class _Refused(DatasetChangeRefused):
+    """A write refused before it was sent."""
+
+
+async def _no_check() -> None:
+    return
+
+
+async def _async_write(
+    hass: HomeAssistant,
+    windows: PropagationWindows,
+    manager: BorderRouterManager,
+    router: ManagedBorderRouter,
+    extended_pan_ids: set[str],
+    pending: Dataset,
+    check: Callable[[], Awaitable[None]] | None = None,
+) -> int:
+    """Write a pending dataset; return the delay in seconds.
+
+    check runs right before the dataset is sent, once the window is saved,
+    and raises _Refused to call it off; so does stopping Home Assistant once
+    begun. The store follows once the change is
+    through, also after a change whose outcome is unknown: the router is read
+    back.
+    """
+    data = bytes.fromhex(tlv_parser.encode_tlv(pending))
+
+    async def checked() -> None:
+        await (check or _no_check)()
+        async_check_not_stopping(hass)
+
+    async def write() -> None:
+        await manager.async_set_pending_dataset(router, data, checked)
+
+    async def in_flight(err: HomeAssistantError) -> bool:
+        return not isinstance(
+            err, DatasetChangeRefused
+        ) and await manager.async_write_in_flight(router, err)
+
+    timer = pending[MeshcopTLVType.DELAYTIMER]
+    if TYPE_CHECKING:
+        assert isinstance(timer, tlv_parser.DelayTimer)
+    delay = timer.delay / 1000
+    changed_to = str(pending[MeshcopTLVType.EXTPANID]).lower()
+    store = await async_get_store(hass)
+    changes = await async_get_unconfirmed_changes(hass)
+    known = store.async_newest_timestamp(changed_to) is not None
+    # Recorded before the change is sent; confirmed once the store holds it.
+    previous = changes.get(changed_to)
+    generation = await changes.async_record(
+        changed_to,
+        active_timestamp(pending),
+        store,
+        merged=extended_pan_ids - {changed_to},
+        writer=(router.integration, router.key),
+    )
+    try:
+        await windows.async_write(
+            extended_pan_ids,
+            delay,
+            write,
+            write_timeout=manager.write_timeout,
+            in_flight=in_flight,
+        )
+    except HomeAssistantError as err:
+        if remaining := _seconds_left(windows, extended_pan_ids):
+            _async_catch_up_later(
+                hass,
+                manager,
+                router,
+                pending,
+                remaining,
+                extended_pan_ids,
+                known,
+                changes,
+                generation,
+                store,
+            )
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="change_outcome_unknown",
+                translation_placeholders={
+                    "router": router.name,
+                    "remaining": str(remaining),
+                },
+            ) from err
+        # Refused unsent.
+        await changes.async_restore(changed_to, previous, store)
+        raise
+    _async_catch_up_later(
+        hass,
+        manager,
+        router,
+        pending,
+        _seconds_left(windows, extended_pan_ids),
+        extended_pan_ids,
+        known,
+        changes,
+        generation,
+        store,
+    )
+    return math.ceil(delay)
+
+
+def _seconds_left(windows: PropagationWindows, extended_pan_ids: set[str]) -> int:
+    return max(windows.seconds_left(xpan) for xpan in extended_pan_ids)
+
+
 async def async_drop_unless_landed(
     hass: HomeAssistant, extended_pan_id: str, generation: str
 ) -> None:
@@ -617,16 +1143,20 @@ async def async_drop_unless_landed(
     as the rest of the mesh takes it. Every managed router of the network is
     read, a newer dataset one runs is stored, and one that cannot be read
     keeps the change, which it may run; none listed runs it. One of the
-    network holding a pending dataset keeps it too: the change may not be
-    through yet, as does the router it was written through while it is not
-    listed. generation names the change.
+    network, or of a network merged into it, holding a pending dataset keeps
+    it too: the change may not be through yet, as does the router it was
+    written through while it is not listed. generation names the change.
     """
     extended_pan_id = extended_pan_id.lower()
     changes = await async_get_unconfirmed_changes(hass)
     store = await async_get_store(hass)
     change = changes.get(extended_pan_id)
     try:
-        if change is not None and store.async_newest_timestamp(extended_pan_id) is None:
+        if (
+            change is not None
+            and change.follows is None
+            and store.async_newest_timestamp(extended_pan_id) is None
+        ):
             # A network the store does not know is stored once one runs it.
             await _async_store_unknown_change(
                 hass,
@@ -642,7 +1172,9 @@ async def async_drop_unless_landed(
                 none_listed_raises=False,
                 any_unreadable_raises=True,
             )
-        await _async_check_no_pending_on(hass, extended_pan_id)
+        await _async_check_no_pending_on(
+            hass, extended_pan_id, *changes.merged(extended_pan_id, generation)
+        )
         if (
             change is not None
             and change.generation == generation
@@ -712,3 +1244,111 @@ async def _async_tell_managers(
             _LOGGER.debug(
                 "%s could not act on the change: %s", manager.integration, err
             )
+
+
+async def async_merge_network(hass: HomeAssistant, extended_pan_id: str) -> int:
+    """Move a network onto the preferred one; return the seconds until it switches.
+
+    Refused while a pending dataset of either network propagates or a change
+    of either awaits confirmation, through a router that holds one, and off a
+    channel a radio of the network keeps.
+    The preferred dataset is stamped above both networks and everything the
+    store knows of them; the store follows once the network runs it, and it
+    stays preferred. The merge runs to its end, whatever becomes of its caller.
+    """
+    return await async_run_dataset_change(
+        hass, partial(_async_merge, hass, extended_pan_id.lower())
+    )
+
+
+async def _async_merge(hass: HomeAssistant, extended_pan_id: str) -> int:
+    store = await async_get_store(hass)
+    async with async_dataset_change_lock(hass):
+        if (target_id := store.preferred_dataset) is None or (
+            target_entry := store.async_get(target_id)
+        ) is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="no_preferred_network"
+            )
+        target = target_entry.dataset
+        target_xpan = target_entry.extended_pan_id.lower()
+        if target_xpan == extended_pan_id:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="already_preferred"
+            )
+        channel = target.get(MeshcopTLVType.CHANNEL)
+        if any(tag not in target for tag in REQUIRED_TLVS) or not isinstance(
+            channel, tlv_parser.Channel
+        ):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="preferred_dataset_incomplete",
+            )
+        networks = {extended_pan_id, target_xpan}
+        windows = await async_get_propagation_windows(hass)
+        _check_not_propagating(windows, (extended_pan_id, target_xpan))
+        # The stored preferred dataset may be one its network has left.
+        if (await async_get_unconfirmed_changes(hass)).is_unconfirmed(
+            target_xpan, store
+        ):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="preferred_change_unconfirmed",
+            )
+        manager, router, active, unchanged = await _async_router_on(
+            hass, extended_pan_id
+        )
+        # The preferred network changed elsewhere since the store learned it.
+        if await _async_catch_up_network(hass, target_xpan):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="preferred_dataset_changed",
+            )
+
+        pins: set[int] = set()
+        for each in _managers(hass):
+            pins |= await each.async_get_pinned_channels(
+                extended_pan_id, channel.channel
+            )
+        if missed := pins - {channel.channel}:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="channel_conflict",
+                translation_placeholders={
+                    "channel": str(channel.channel),
+                    "pinned": ", ".join(str(pin) for pin in sorted(missed)),
+                },
+            )
+        # After the pins, which name a router that cannot be asked.
+        await _async_check_no_pending_on(
+            hass, extended_pan_id, target_xpan, checked=(router.integration, router.key)
+        )
+
+        pending = await _async_stamp(hass, target, active, networks)
+
+        async def check_target() -> None:
+            await unchanged()
+            # Preference changes and imports take no lock, and the reads
+            # and the window's save took a while.
+            if (
+                store.preferred_dataset != target_id
+                or (current := store.async_get(target_id)) is None
+                or current.tlv != target_entry.tlv
+            ):
+                raise _Refused(
+                    translation_domain=DOMAIN,
+                    translation_key="preferred_dataset_changed",
+                )
+
+        delay = await _async_write(
+            hass, windows, manager, router, networks, pending, check_target
+        )
+
+    _LOGGER.info(
+        "Merging Thread network %s into %s through %s in %s s",
+        extended_pan_id,
+        target_xpan,
+        router.name,
+        delay,
+    )
+    return delay

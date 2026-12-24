@@ -1,7 +1,7 @@
 """The OpenThread Border Routers of the config entries, for changing their Thread network."""
 
 import asyncio
-from collections.abc import Collection
+from collections.abc import Awaitable, Callable, Collection
 import logging
 from typing import TYPE_CHECKING, override
 
@@ -16,8 +16,15 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
-from .const import DOMAIN
-from .util import GetBorderAgentIdNotSupported, OTBRData, parse_dataset, update_issues
+from .const import DOMAIN, WRITE_WINDOW_S
+from .util import (
+    GetBorderAgentIdNotSupported,
+    OTBRData,
+    async_write_in_flight,
+    get_allowed_channel,
+    parse_dataset,
+    update_issues,
+)
 
 if TYPE_CHECKING:
     from .types import OTBRConfigEntry
@@ -36,10 +43,11 @@ class OTBRBorderRouterManager(BorderRouterManager):
     """The routers of the loaded config entries.
 
     Registered for the integration rather than per entry: a configured router
-    that is not loaded still counts, as one that cannot be read.
+    that is not loaded still counts for the channel its radio shares.
     """
 
     integration = DOMAIN
+    write_timeout = WRITE_WINDOW_S
 
     def __init__(self, hass: HomeAssistant) -> None:
         """Initialize for the integration."""
@@ -122,6 +130,12 @@ class OTBRBorderRouterManager(BorderRouterManager):
             pass
         except HomeAssistantError as err:
             _LOGGER.debug("No border agent ID for %s: %s", entry.title, err)
+        # Before REST API 0.6.0 a router keeps a pending dataset to itself.
+        try:
+            takes_pending_dataset = await data.registers_pending_dataset_with_leader()
+        except HomeAssistantError as err:
+            _LOGGER.debug("No REST API version for %s: %s", entry.title, err)
+            takes_pending_dataset = False
         # Unloaded or set up again during the reads.
         if getattr(entry, "runtime_data", None) is not data:
             if unreadable_raises:
@@ -133,6 +147,7 @@ class OTBRBorderRouterManager(BorderRouterManager):
             name=entry.title,
             integration=DOMAIN,
             border_agent_id=border_agent_id,
+            takes_pending_dataset=takes_pending_dataset,
         )
 
     @override
@@ -146,6 +161,92 @@ class OTBRBorderRouterManager(BorderRouterManager):
     async def async_has_pending_dataset(self, router: ManagedBorderRouter) -> bool:
         """Return whether the router holds a pending dataset."""
         return await self._data(router).get_pending_dataset_tlvs() is not None
+
+    @override
+    async def async_set_pending_dataset(
+        self,
+        router: ManagedBorderRouter,
+        dataset: bytes,
+        check: Callable[[], Awaitable[None]],
+    ) -> None:
+        """Write the pending dataset.
+
+        A router that keeps one to itself instead of handing it to the leader
+        is refused: its network would not follow it.
+        """
+        data = self._data(router)
+        if not await data.registers_pending_dataset_with_leader():
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="pending_dataset_unsupported",
+            )
+        await check()
+        # Unloaded or set up again during the check's read.
+        if self._data(router) is not data:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="router_not_loaded",
+                translation_placeholders={"router": router.name},
+            )
+        await data.set_pending_dataset_tlvs(dataset)
+
+    @override
+    async def async_write_in_flight(
+        self, router: ManagedBorderRouter, err: HomeAssistantError
+    ) -> bool:
+        """Return whether a failed write may still propagate.
+
+        A router unloaded before the write, or refused for keeping pending
+        datasets to itself, sent nothing; one unloaded after another failure
+        may have, unless the failure says it did not.
+        """
+        if err.translation_domain == DOMAIN and err.translation_key in (
+            "router_not_loaded",
+            "pending_dataset_unsupported",
+        ):
+            return False
+        try:
+            data: OTBRData | None = self._data(router)
+        except HomeAssistantError:
+            data = None
+        return await async_write_in_flight(data, err)
+
+    @override
+    async def async_get_pinned_channels(
+        self, extended_pan_id: str, channel: int
+    ) -> set[int]:
+        """Return the other channels radios of configured routers on the network keep.
+
+        A pinned router that cannot be asked, or is not loaded, is a failure:
+        its radio may still be on the network, and would follow it off the
+        channel it shares.
+        """
+        pins: set[int] = set()
+        for entry in self._hass.config_entries.async_entries(
+            DOMAIN, include_ignore=False
+        ):
+            pinned = await get_allowed_channel(self._hass, entry.data["url"])
+            if pinned is None or pinned == channel:
+                continue
+            if entry.state is not ConfigEntryState.LOADED:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="pinned_router_not_loaded",
+                    translation_placeholders={"router": entry.title},
+                )
+            try:
+                on_network = (
+                    await _async_extended_pan_id(entry.runtime_data) == extended_pan_id
+                )
+            except HomeAssistantError as err:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="pinned_router_unreachable",
+                    translation_placeholders={"router": entry.title},
+                ) from err
+            if on_network:
+                pins.add(pinned)
+        return pins
 
     @override
     async def async_network_changed(

@@ -64,6 +64,12 @@
     "pending_dataset_unsupported": {
       "message": "The OTBR is too old to change the Thread network reliably. Update the OTBR, then restart Home Assistant and try again."
     },
+    "pinned_router_not_loaded": {
+      "message": "{router} shares its radio with another protocol but is not loaded, so it cannot be asked which Thread network it is on."
+    },
+    "pinned_router_unreachable": {
+      "message": "{router} shares its radio with another protocol and could not be asked which Thread network it is on."
+    },
     "router_dataset_changed": {
       "message": "The border router's Thread dataset changed while the change was being prepared, so it was not sent. Try again."
     },
