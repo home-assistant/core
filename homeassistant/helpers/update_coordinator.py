@@ -642,6 +642,9 @@ class DataUpdateCoordinator(BaseDataUpdateCoordinatorProtocol, Generic[_DataT]):
             self.last_update_success = False
 
             if (task := asyncio.current_task()) and task.cancelling() > 0:
+                self._async_refresh_finished()
+                if previous_update_success:
+                    self.async_update_listeners()
                 raise
 
         except Exception as err:

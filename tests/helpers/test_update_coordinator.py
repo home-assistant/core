@@ -488,6 +488,45 @@ async def test_refresh_cancelled(
     assert crd.last_update_success is False
 
 
+@pytest.mark.parametrize(
+    ("previous_update_success", "expected_updates"),
+    [
+        pytest.param(True, [False], id="previous_success"),
+        pytest.param(False, [], id="previous_failure"),
+    ],
+)
+async def test_refresh_cancelled_updates_listeners(
+    hass: HomeAssistant,
+    crd: update_coordinator.DataUpdateCoordinator[int],
+    previous_update_success: bool,
+    expected_updates: list[bool],
+) -> None:
+    """Test listeners are updated when a cancelled refresh changes the state."""
+    start = asyncio.Event()
+
+    async def _update() -> int:
+        start.set()
+        await asyncio.Event().wait()
+        return 0
+
+    updates: list[bool] = []
+    unsub = crd.async_add_listener(lambda: updates.append(crd.last_update_success))
+    crd.update_method = _update
+    crd.last_update_success = previous_update_success
+
+    with patch.object(crd, "_async_refresh_finished") as mock_finished:
+        task = hass.async_create_task(crd.async_refresh())
+        await start.wait()
+        task.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    assert updates == expected_updates
+    mock_finished.assert_called_once_with()
+    unsub()
+
+
 async def test_update_interval(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
