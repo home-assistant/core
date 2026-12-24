@@ -2,20 +2,21 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import override
+from typing import TYPE_CHECKING, override
 
 from homeassistant.components.binary_sensor import (
+    DOMAIN as BINARY_SENSOR_DOMAIN,
     BinarySensorDeviceClass,
     BinarySensorEntity,
     BinarySensorEntityDescription,
 )
 from homeassistant.const import CONF_PORT, EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import SystemBridgeConfigEntry, SystemBridgeDataUpdateCoordinator
 from .data import SystemBridgeData
-from .entity import SystemBridgeEntity
+from .entity import SystemBridgeEntity, async_remove_gone_entities
 
 PARALLEL_UPDATES = 0
 
@@ -25,6 +26,7 @@ class SystemBridgeBinarySensorEntityDescription(BinarySensorEntityDescription):
     """Class describing System Bridge binary sensor entities."""
 
     value_fn: Callable
+    available_fn: Callable[[SystemBridgeData], bool] = lambda _: True
 
 
 def camera_in_use(data: SystemBridgeData) -> bool | None:
@@ -32,6 +34,23 @@ def camera_in_use(data: SystemBridgeData) -> bool | None:
     if data.system is not None and data.system.camera_usage is not None:
         return len(data.system.camera_usage) > 0
     return None
+
+
+def services_busy(data: SystemBridgeData) -> bool:
+    """Return if any service is busy."""
+    if TYPE_CHECKING:
+        assert data.services is not None
+    return bool(data.services.busy) or any(item.busy for item in data.services.items)
+
+
+def services_busy_available(data: SystemBridgeData) -> bool:
+    """Return if every services provider could be read."""
+    # A failed provider keeps its last busy state, so it can't be trusted
+    return (
+        data.services is not None
+        and bool(data.services.providers)
+        and all(provider.error is None for provider in data.services.providers)
+    )
 
 
 BASE_BINARY_SENSOR_TYPES: tuple[SystemBridgeBinarySensorEntityDescription, ...] = (
@@ -77,6 +96,14 @@ AC_CONNECTED_BINARY_SENSOR_TYPE = SystemBridgeBinarySensorEntityDescription(
     value_fn=lambda data: data.battery.ac_connected if data.battery else None,
 )
 
+SERVICES_BUSY_BINARY_SENSOR_TYPE = SystemBridgeBinarySensorEntityDescription(
+    key="services_busy",
+    translation_key="services_busy",
+    device_class=BinarySensorDeviceClass.RUNNING,
+    value_fn=services_busy,
+    available_fn=services_busy_available,
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -111,6 +138,37 @@ async def async_setup_entry(
 
     async_add_entities(entities)
 
+    has_providers: bool | None = None
+
+    @callback
+    def _async_check_services() -> None:
+        """Add Busy while there is a services provider and remove it otherwise."""
+        nonlocal has_providers
+        # Without services data there's no telling whether there are providers
+        if (services := coordinator.data.services) is None:
+            return
+        if has_providers == bool(services.providers):
+            return
+        has_providers = bool(services.providers)
+        if has_providers:
+            async_add_entities(
+                [
+                    SystemBridgeBinarySensor(
+                        coordinator,
+                        SERVICES_BUSY_BINARY_SENSOR_TYPE,
+                        entry.data[CONF_PORT],
+                    )
+                ]
+            )
+        else:
+            # Also catches providers removed while Home Assistant wasn't running
+            async_remove_gone_entities(
+                entry, BINARY_SENSOR_DOMAIN, ("services_busy",), set()
+            )
+
+    _async_check_services()
+    entry.async_on_unload(coordinator.async_add_listener(_async_check_services))
+
 
 class SystemBridgeBinarySensor(SystemBridgeEntity, BinarySensorEntity):
     """Define a System Bridge binary sensor."""
@@ -130,6 +188,14 @@ class SystemBridgeBinarySensor(SystemBridgeEntity, BinarySensorEntity):
             description.key,
         )
         self.entity_description = description
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the binary sensor's state can be trusted."""
+        return super().available and self.entity_description.available_fn(
+            self.coordinator.data
+        )
 
     @property
     @override

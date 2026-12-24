@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+import json
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -37,6 +38,55 @@ async def test_diagnostics(
         hass, hass_client, init_integration
     ) == snapshot(exclude=props("entry_id", "created_at", "modified_at"))
     mock_websocket_client.get_diagnostics.assert_not_called()
+
+
+async def test_diagnostics_redacts_services(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    init_integration: MockConfigEntry,
+) -> None:
+    """Test the private text in the services data is left out."""
+    diagnostics = await get_diagnostics_for_config_entry(
+        hass, hass_client, init_integration
+    )
+
+    services = json.dumps(diagnostics["data"]["services"])
+    for private in (
+        "Photos",
+        "02:27",
+        "Sources",
+        "Uploading to B2",
+        "Newest snapshot",
+        "B2 is capped",
+        "repository locked",
+        "services.d/foo.yml",
+        "Unknown key",
+        "uploading",
+        "Read back 10%",
+        "Runs after the upload",
+    ):
+        assert private not in services
+
+    stats = diagnostics["data"]["services"]["items"][0]["stats"]
+    assert stats[0]["value"] == 7.1
+
+
+async def test_diagnostics_without_services(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_config_entry: MockConfigEntry,
+    mock_version: MagicMock,
+    mock_websocket_client: MagicMock,
+) -> None:
+    """Test diagnostics from a host that hasn't sent any services data."""
+    mock_websocket_client.listen.side_effect = None
+    assert await setup_integration(hass, mock_config_entry)
+
+    diagnostics = await get_diagnostics_for_config_entry(
+        hass, hass_client, mock_config_entry
+    )
+
+    assert diagnostics["data"]["services"] is None
 
 
 @pytest.fixture

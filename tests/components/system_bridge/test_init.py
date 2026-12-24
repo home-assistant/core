@@ -193,6 +193,78 @@ async def test_setup_without_audio_data(
 
 
 @pytest.mark.parametrize(
+    ("version", "requests_services"),
+    [
+        pytest.param("5.28.6", False, id="oldest_supported"),
+        pytest.param("5.30.0", False, id="before_services"),
+        pytest.param("5.31.0", True, id="services"),
+        pytest.param("5.31.1.dev0+abc1234", True, id="dev_build"),
+    ],
+)
+@pytest.mark.usefixtures("mock_version")
+async def test_setup_requests_services_when_supported(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+    version: str,
+    requests_services: bool,
+) -> None:
+    """Test services are requested on their own from backends that have them."""
+    mock_websocket_client.get_data.return_value = replace(
+        mock_websocket_client.get_data.return_value,
+        system=replace(FIXTURE_SYSTEM, version=version),
+    )
+
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    requested = [
+        await_args.args[0].modules
+        for await_args in mock_websocket_client.get_data.await_args_list
+    ]
+    assert ([Module.SERVICES] in requested) is requests_services
+    assert sum(Module.SERVICES in modules for modules in requested) == int(
+        requests_services
+    )
+    listener = mock_websocket_client.register_data_listener.await_args.args[0]
+    assert Module.SERVICES in listener.modules
+
+
+@pytest.mark.usefixtures("mock_version")
+async def test_setup_without_services_data(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+) -> None:
+    """Test setup carries on when the backend has no services data yet."""
+    modules_data = replace(
+        mock_websocket_client.get_data.return_value,
+        system=replace(FIXTURE_SYSTEM, version="5.31.0"),
+    )
+    mock_websocket_client.get_data.return_value = None
+    mock_websocket_client.get_data.side_effect = [
+        modules_data,
+        modules_data,
+        DataMissingException("No data received for modules: ['services']"),
+    ]
+    mock_websocket_client.listen.side_effect = None
+
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert mock_config_entry.runtime_data.data.audio == modules_data.audio
+    assert mock_config_entry.runtime_data.data.services is None
+    assert mock_websocket_client.get_data.await_args_list[-2:] == [
+        call(GetData(modules=[Module.AUDIO]), timeout=GET_DATA_WAIT_TIMEOUT),
+        call(GetData(modules=[Module.SERVICES]), timeout=GET_DATA_WAIT_TIMEOUT),
+    ]
+    assert not hass.states.get("binary_sensor.hostname_busy")
+
+
+@pytest.mark.parametrize(
     "device_info",
     [
         pytest.param(FIXTURE_SYSTEM.device_info, id="dmi"),

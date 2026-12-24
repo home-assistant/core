@@ -62,6 +62,9 @@
       },
       "pending_reboot": {
         "name": "Pending reboot"
+      },
+      "services_busy": {
+        "name": "Busy"
       }
     },
     "button": {
