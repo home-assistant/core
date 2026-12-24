@@ -1,15 +1,20 @@
-"""Config validation helper for the automation integration."""
+"""Configuration for the automation integration."""
 
 from collections.abc import Collection, Mapping
-from contextlib import suppress
 from enum import StrEnum
+import os
 from typing import Any, Literal
 
 import probatio
 
 from homeassistant.components import blueprint
 from homeassistant.components.trace import TRACE_CONFIG_SCHEMA
-from homeassistant.config import config_per_platform, config_without_domain
+from homeassistant.config import (
+    AUTOMATION_CONFIG_PATH,
+    config_per_platform,
+    config_without_domain,
+    find_annotation,
+)
 from homeassistant.const import (
     CONF_ACTION,
     CONF_ACTIONS,
@@ -22,14 +27,17 @@ from homeassistant.const import (
     CONF_TRIGGERS,
     CONF_VARIABLES,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import config_validation as cv, script
+from homeassistant.helpers import config_validation as cv, entity_registry as er, script
 from homeassistant.helpers.condition import async_validate_conditions_config
+from homeassistant.helpers.config_editor import ACTION_DELETE, IdBasedConfigEditor
+from homeassistant.helpers.singleton import singleton
 from homeassistant.helpers.trigger import async_validate_trigger_config
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.validation_errors import (
     ValidationErrorInfo,
+    ValidationErrorLocation,
     ValidationErrors,
     humanize_validation_errors,
     iter_validation_errors,
@@ -44,6 +52,7 @@ from .const import (
     CONF_TRIGGER_VARIABLES,
     DOMAIN,
     LOGGER,
+    AutomationService,
 )
 from .helpers import async_get_blueprints
 
@@ -117,17 +126,38 @@ async def _async_validate_config_item(  # noqa: C901
     warn_on_errors: bool,
 ) -> AutomationConfig:
     """Validate config item."""
-    raw_config = None
+    # The schema reports a config which is not a mapping
+    raw_config = dict(config) if isinstance(config, Mapping) else None
     raw_blueprint_inputs = None
     uses_blueprint = False
-    with suppress(ValueError):
-        raw_config = dict(config)
 
     def _humanize(err: probatio.Invalid | HomeAssistantError) -> str:
         """Return the errors in err, with the values they are about as written."""
-        return humanize_validation_errors(
-            config if raw_config is None else raw_config, err
-        )
+        data: Any = config if raw_config is None else raw_config
+
+        def _locate(path: tuple[Any, ...]) -> ValidationErrorLocation | None:
+            """Return the file and the line the item at path is written at."""
+            annotation = None
+            if (
+                uses_blueprint
+                and (instance_path := blueprint_inputs.async_instance_path(path))
+                is not None
+            ):
+                # The value of an input is written in the blueprint instance
+                annotation = find_annotation(
+                    blueprint_inputs.config_with_inputs, list(instance_path)
+                )
+            if annotation is None:
+                # The raw config is a copy, which lacks the line of the config itself
+                annotation = find_annotation(config, list(path))
+            if annotation is None:
+                return None
+            return ValidationErrorLocation(
+                os.path.relpath(annotation[0], hass.config.config_dir),
+                annotation[1],
+            )
+
+        return humanize_validation_errors(data, err, locate=_locate)
 
     def _log_invalid_automation(
         err: probatio.Invalid | HomeAssistantError,
@@ -209,12 +239,20 @@ async def _async_validate_config_item(  # noqa: C901
         return automation_config
 
     if blueprint.is_blueprint_instance_config(config):
+        try:
+            renamed_config = _backward_compat_schema(config)
+        except probatio.Invalid as err:
+            if raise_on_errors:
+                raise
+            error = _humanize(err)
+            if warn_on_errors:
+                LOGGER.error("Failed to generate automation from blueprint: %s", error)
+            return _minimal_config(ValidationStatus.FAILED_BLUEPRINT, error)
+
         uses_blueprint = True
         blueprints = async_get_blueprints(hass)
         try:
-            blueprint_inputs = await blueprints.async_inputs_from_config(
-                _backward_compat_schema(config)
-            )
+            blueprint_inputs = await blueprints.async_inputs_from_config(renamed_config)
         except blueprint.BlueprintException as err:
             if warn_on_errors:
                 LOGGER.error(
@@ -408,7 +446,7 @@ async def async_validate_config_item(
     config_key: str,
     config: dict[str, Any],
 ) -> AutomationConfig | None:
-    """Validate config item, called by EditAutomationConfigView.
+    """Validate an automation before saving it.
 
     Raises ValidationErrors if the config is not valid, with all errors which
     were found. The path of each error is its path in config as it was passed.
@@ -468,3 +506,44 @@ async def async_validate_config(hass: HomeAssistant, config: ConfigType) -> Conf
     config[DOMAIN] = automations
 
     return config
+
+
+@singleton("automation_config_editor")
+@callback
+def async_get_config_editor(hass: HomeAssistant) -> IdBasedConfigEditor:
+    """Return the editor for automations.yaml."""
+
+    async def hook(action: str, config_key: str) -> None:
+        """Reload or remove automations."""
+        if action != ACTION_DELETE:
+            await hass.services.async_call(
+                DOMAIN, AutomationService.RELOAD, {CONF_ID: config_key}
+            )
+            return
+
+        ent_reg = er.async_get(hass)
+
+        entity_id = ent_reg.async_get_entity_id(DOMAIN, DOMAIN, config_key)
+
+        if entity_id is None:
+            return
+
+        ent_reg.async_remove(entity_id)
+
+    return IdBasedConfigEditor(
+        hass,
+        AUTOMATION_CONFIG_PATH,
+        key_schema=cv.string,
+        async_validate=async_validate_config_item,
+        post_write_hook=hook,
+        key_order=(
+            "alias",
+            "description",
+            "triggers",
+            "trigger",
+            "conditions",
+            "condition",
+            "actions",
+            "action",
+        ),
+    )

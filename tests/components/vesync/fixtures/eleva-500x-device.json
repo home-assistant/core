@@ -1,0 +1,15 @@
+{
+  "deviceRegion": "US",
+  "isOwner": true,
+  "cid": "eleva-500x-purifier",
+  "deviceType": "LAP-C511S-WUS",
+  "deviceName": "Levoit Eleva 500X",
+  "deviceImg": "",
+  "subDeviceNo": null,
+  "deviceStatus": "on",
+  "type": "wifi-air",
+  "connectionType": "",
+  "connectionStatus": "online",
+  "uuid": "00000000-1111-2222-3333-999999999992",
+  "configModule": "configModule"
+}

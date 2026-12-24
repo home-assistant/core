@@ -377,3 +377,28 @@ async def test_event_entity_created_despite_sensor_string_override(
     await hass.async_block_till_done()
 
     assert len(hass.states.async_entity_ids("event")) == 1
+
+
+@pytest.mark.parametrize(
+    "node_def_id",
+    [
+        pytest.param("RemoteLinc2", id="remotelinc2"),
+        pytest.param("RemoteLinc2_ADV", id="remotelinc2_adv"),
+    ],
+)
+async def test_remotelinc_button_creates_event_entity(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_isy: MagicMock,
+    mock_node: Callable[..., Any],
+    node_def_id: str,
+) -> None:
+    """RemoteLinc2 / Mini Remote buttons get an event entity."""
+    mock_config_entry.add_to_hass(hass)
+    node = mock_node(mock_isy, "44 44 44 1", "Mini Remote", node_def_id)
+    mock_isy.nodes.__iter__.return_value = [("Mini Remote", node)]
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.async_entity_ids("event") == ["event.mini_remote"]

@@ -9,7 +9,16 @@ from datetime import datetime, timedelta
 from functools import partial
 import itertools
 import logging
-from typing import Any, Literal, NamedTuple, TypedDict, cast, overload, override
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Literal,
+    NamedTuple,
+    TypedDict,
+    cast,
+    overload,
+    override,
+)
 
 import async_interrupt
 import probatio
@@ -44,6 +53,8 @@ from homeassistant.const import (
     CONF_FOR_EACH,
     CONF_IF,
     CONF_MODE,
+    CONF_ON_COMPLETE,
+    CONF_ON_TIMEOUT,
     CONF_PARALLEL,
     CONF_REPEAT,
     CONF_RESPONSE_VARIABLE,
@@ -332,7 +343,6 @@ STATIC_VALIDATION_ACTION_TYPES = (
     cv.SCRIPT_ACTION_SET_CONVERSATION_RESPONSE,
     cv.SCRIPT_ACTION_STOP,
     cv.SCRIPT_ACTION_VARIABLES,
-    cv.SCRIPT_ACTION_WAIT_TEMPLATE,
 )
 
 REPEAT_WARN_ITERATIONS = 5000
@@ -375,7 +385,15 @@ _NESTED_BLOCKS: dict[str, _Layout] = {
         }
     },
     cv.SCRIPT_ACTION_SEQUENCE: {CONF_SEQUENCE: _Block("actions")},
-    cv.SCRIPT_ACTION_WAIT_FOR_TRIGGER: {CONF_WAIT_FOR_TRIGGER: _Block("triggers")},
+    cv.SCRIPT_ACTION_WAIT_FOR_TRIGGER: {
+        CONF_WAIT_FOR_TRIGGER: _Block("triggers"),
+        CONF_ON_COMPLETE: _Block("actions", optional=True),
+        CONF_ON_TIMEOUT: _Block("actions", optional=True),
+    },
+    cv.SCRIPT_ACTION_WAIT_TEMPLATE: {
+        CONF_ON_COMPLETE: _Block("actions", optional=True),
+        CONF_ON_TIMEOUT: _Block("actions", optional=True),
+    },
 }
 
 
@@ -1552,6 +1570,7 @@ class _ScriptRun:
         if timeout == 0:
             self._changed()
             self._async_handle_timeout()
+            await self._async_run_wait_branch(CONF_ON_TIMEOUT)
             return
 
         futures, timeout_handle, timeout_future = self._async_futures_with_timeout(
@@ -1584,11 +1603,35 @@ class _ScriptRun:
             variables=variables,
         )
         if not remove_triggers:
+            if timeout_handle:
+                timeout_handle.cancel()
+            self._log("No triggers attached, skipping wait for trigger")
+            trace_update_result(triggers_attached=False)
             return
         self._changed()
         await self._async_wait_with_optional_timeout(
             futures, timeout_handle, timeout_future, remove_triggers
         )
+        if self._stop.done():
+            return
+        await self._async_run_wait_branch(
+            CONF_ON_COMPLETE if done.done() else CONF_ON_TIMEOUT
+        )
+
+    async def _async_run_wait_branch(
+        self, branch: Literal["on_complete", "on_timeout"]
+    ) -> None:
+        """Run the on_complete or on_timeout actions of a wait."""
+        if branch not in self._action:
+            return
+        wait_data = await self._script._async_get_wait_branch_data(  # noqa: SLF001
+            self._step
+        )
+        script = wait_data[branch]
+        if TYPE_CHECKING:
+            assert script is not None
+        with trace_path(branch):
+            await self._async_run_script(script)
 
     async def _async_step_wait_template(self) -> None:
         """Handle a wait template."""
@@ -1606,11 +1649,13 @@ class _ScriptRun:
         if condition.async_template(self._hass, wait_template, self._variables, False):
             self._variables["wait"]["completed"] = True
             self._changed()
+            await self._async_run_wait_branch(CONF_ON_COMPLETE)
             return
 
         if timeout == 0:
             self._changed()
             self._async_handle_timeout()
+            await self._async_run_wait_branch(CONF_ON_TIMEOUT)
             return
 
         futures, timeout_handle, timeout_future = self._async_futures_with_timeout(
@@ -1634,6 +1679,11 @@ class _ScriptRun:
         self._changed()
         await self._async_wait_with_optional_timeout(
             futures, timeout_handle, timeout_future, unsub
+        )
+        if self._stop.done():
+            return
+        await self._async_run_wait_branch(
+            CONF_ON_COMPLETE if done.done() else CONF_ON_TIMEOUT
         )
 
     ## Conversation actions ##
@@ -1764,6 +1814,19 @@ class _IfData(TypedDict):
     if_else: Script | None
 
 
+class _WaitBranchData(TypedDict):
+    on_complete: Script | None
+    on_timeout: Script | None
+
+
+_WAIT_ACTIONS = (cv.SCRIPT_ACTION_WAIT_FOR_TRIGGER, cv.SCRIPT_ACTION_WAIT_TEMPLATE)
+
+
+def _wait_branch_actions(step: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return the on_complete and on_timeout actions of a wait."""
+    return [*step.get(CONF_ON_COMPLETE, []), *step.get(CONF_ON_TIMEOUT, [])]
+
+
 @dataclass
 class ScriptRunResult:
     """Container with the result of a script run."""
@@ -1841,6 +1904,7 @@ class Script:
         self._repeat_script: dict[int, Script] = {}
         self._choose_data: dict[int, _ChooseData] = {}
         self._if_data: dict[int, _IfData] = {}
+        self._wait_branch_data: dict[int, _WaitBranchData] = {}
         self._parallel_scripts: dict[int, list[Script]] = {}
         self._sequence_scripts: dict[int, Script] = {}
         self._unloaded = False
@@ -1893,6 +1957,11 @@ class Script:
             if_data["if_then"].update_logger(self._logger)
             if if_data["if_else"] is not None:
                 if_data["if_else"].update_logger(self._logger)
+        for wait_data in self._wait_branch_data.values():
+            if wait_data["on_complete"] is not None:
+                wait_data["on_complete"].update_logger(self._logger)
+            if wait_data["on_timeout"] is not None:
+                wait_data["on_timeout"].update_logger(self._logger)
 
     def _changed(self) -> None:
         if self._change_listener_job:
@@ -1967,11 +2036,14 @@ class Script:
             elif action == cv.SCRIPT_ACTION_CHECK_CONDITION:
                 referenced |= condition.async_extract_targets(step, target)
 
-            elif action == cv.SCRIPT_ACTION_WAIT_FOR_TRIGGER:
-                for trigger in step[CONF_WAIT_FOR_TRIGGER]:
+            elif action in _WAIT_ACTIONS:
+                for trigger in step.get(CONF_WAIT_FOR_TRIGGER, []):
                     referenced |= set(
                         trigger_helper.async_extract_targets(trigger, target)
                     )
+                Script._find_referenced_target(
+                    target, referenced, _wait_branch_actions(step)
+                )
 
             elif action == cv.SCRIPT_ACTION_CHOOSE:
                 for choice in step[CONF_CHOOSE]:
@@ -2035,9 +2107,10 @@ class Script:
             elif action == cv.SCRIPT_ACTION_CHECK_CONDITION:
                 referenced |= condition.async_extract_devices(step)
 
-            elif action == cv.SCRIPT_ACTION_WAIT_FOR_TRIGGER:
-                for trigger in step[CONF_WAIT_FOR_TRIGGER]:
+            elif action in _WAIT_ACTIONS:
+                for trigger in step.get(CONF_WAIT_FOR_TRIGGER, []):
                     referenced |= set(trigger_helper.async_extract_devices(trigger))
+                Script._find_referenced_devices(referenced, _wait_branch_actions(step))
 
             elif action == cv.SCRIPT_ACTION_DEVICE_AUTOMATION:
                 referenced.add(step[CONF_DEVICE_ID])
@@ -2105,9 +2178,10 @@ class Script:
             elif action == cv.SCRIPT_ACTION_CHECK_CONDITION:
                 referenced |= condition.async_extract_entities(step)
 
-            elif action == cv.SCRIPT_ACTION_WAIT_FOR_TRIGGER:
-                for trigger in step[CONF_WAIT_FOR_TRIGGER]:
+            elif action in _WAIT_ACTIONS:
+                for trigger in step.get(CONF_WAIT_FOR_TRIGGER, []):
                     referenced |= set(trigger_helper.async_extract_entities(trigger))
+                Script._find_referenced_entities(referenced, _wait_branch_actions(step))
 
             elif action == cv.SCRIPT_ACTION_DEVICE_AUTOMATION:
                 # Only extract the entity if it has been resolved to an entity
@@ -2355,6 +2429,13 @@ class Script:
                 if_data["if_else"]._async_unload()  # noqa: SLF001
         self._if_data.clear()
 
+        for wait_data in self._wait_branch_data.values():
+            if wait_data["on_complete"] is not None:
+                wait_data["on_complete"]._async_unload()  # noqa: SLF001
+            if wait_data["on_timeout"] is not None:
+                wait_data["on_timeout"]._async_unload()  # noqa: SLF001
+        self._wait_branch_data.clear()
+
         for scripts in self._parallel_scripts.values():
             for sub_script in scripts:
                 sub_script._async_unload()  # noqa: SLF001
@@ -2501,6 +2582,46 @@ class Script:
             if_data = await self._async_prep_if_data(step)
             self._if_data[step] = if_data
         return if_data
+
+    async def _async_prep_wait_branch_data(self, step: int) -> _WaitBranchData:
+        """Prepare the on_complete and on_timeout scripts of a wait."""
+        action = self.sequence[step]
+        default_name = (
+            "Wait for trigger"
+            if cv.determine_script_action(action) == cv.SCRIPT_ACTION_WAIT_FOR_TRIGGER
+            else "Wait template"
+        )
+        step_name = action.get(CONF_ALIAS, f"{default_name} at step {step + 1}")
+
+        def prep_branch(branch: str) -> Script | None:
+            if branch not in action:
+                return None
+            sub_script = Script(
+                self._hass,
+                action[branch],
+                f"{self.name}: {step_name}: {branch}",
+                self.domain,
+                running_description=self.running_description,
+                script_mode=SCRIPT_MODE_PARALLEL,
+                max_runs=self.max_runs,
+                logger=self._logger,
+                top_level=False,
+            )
+            sub_script.change_listener = partial(
+                self._chain_change_listener, sub_script
+            )
+            return sub_script
+
+        return _WaitBranchData(
+            on_complete=prep_branch(CONF_ON_COMPLETE),
+            on_timeout=prep_branch(CONF_ON_TIMEOUT),
+        )
+
+    async def _async_get_wait_branch_data(self, step: int) -> _WaitBranchData:
+        if not (wait_data := self._wait_branch_data.get(step)):
+            wait_data = await self._async_prep_wait_branch_data(step)
+            self._wait_branch_data[step] = wait_data
+        return wait_data
 
     async def _async_prep_parallel_scripts(self, step: int) -> list[Script]:
         action = self.sequence[step]
