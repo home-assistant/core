@@ -550,10 +550,20 @@ old hub coordinator, scoped to a single zone. It owns:
   them on freed slots (§4). Nothing waits on a round (§7), so a round keeps
   no record of the polls it started.
 - **The expiry timer** — re-armed at every publication; it fires at the
-  *earliest* pending deadline among the zone's retained sightings — the next
-  stamp to age out of the keep-home window — and re-arms after each expiry
-  for the next one, so every stamp's claim ends at its own deadline and a
-  tracker can change state with no poll in flight.
+  *earliest* pending deadline of two kinds and re-arms after each expiry for
+  the next one. The **sighting deadline** (`stamp + W`) is the next stamp to
+  age out of the keep-home window, so every stamp's claim ends at its own
+  deadline and a tracker can change state with no poll in flight. The
+  **witness deadline** (`last_success + W`, oldest router first) is the moment
+  the zone's `complete` flag lapses — the first router to leave the witness
+  horizon ends the zone's ability to vouch for absence — so the publication
+  that fires on it recomputes and publishes `complete` (a *completeness
+  publication*) instead of leaving a lapsed witness vouching through a stale
+  flag. The witness deadline is what covers a successful *empty-table* read:
+  the zone is `complete` but retains no sighting, so no sighting deadline
+  would arm the timer, and nothing else would force the republish that flips
+  `complete` false when that read's witness later lapses (§8, Expiry without
+  polls).
 - **The follow-up refresh** — one pending task that runs a round right away
   after a subentry change; with polling disabled it also runs the first
   refresh and chases any change a poll's skip missed, through the queue's
@@ -908,11 +918,13 @@ coordinator runs rounds the same way; the queue is shared.
    - the queue's drain spends the freed slot: it pops the deferred FIFO's
      head — the longest-waiting submit — and starts that router's poll;
      one entry per settle.
-6. **The expiry timer fires** at the earliest pending deadline among the
-   zone's retained sightings — the next one to leave the keep-home window —
-   and re-arms for the next; the zone's presence is recomputed and published
-   with no poll in flight, which is how a tracker's state changes on
-   schedule.
+6. **The expiry timer fires** at the earliest pending deadline — a sighting
+   leaving the keep-home window, or the oldest router witness lapsing
+   (`last_success + W`), the latter a *completeness publication* that
+   recomputes and publishes the zone's `complete` flag — and re-arms for the
+   next; the zone's presence is recomputed and published with no poll in
+   flight, which is how a tracker's state changes on schedule and how a lapsed
+   witness stops vouching for absence without waiting for the next round.
 
 Why it is shaped this way:
 
@@ -1136,11 +1148,20 @@ post-restart slowdown, which is conservative — `unavailable`, never a wrong
 `not_home` — and named by the router-unreachable repair (R6).
 
 **Expiry without polls.** Every publication re-arms a timer for the earliest
-pending deadline among the zone's retained sightings — the next one to leave
-the window — and each firing re-arms for the next, so no stamp outlives its
-own claim; when it fires, the zone's presence is recomputed and published,
-and an attestation is stamped if the veto is satisfied — so `home → not_home`
-arrives on time even when nothing is being polled. The reverse decay is not
+pending deadline — a retained sighting about to leave the keep-home window, or
+the oldest router witness about to lapse (`last_success + W`) — and each
+firing re-arms for the next, so no stamp outlives its own claim and no lapsed
+witness keeps vouching. A sighting deadline recomputes and publishes the zone's
+presence and stamps an attestation if the veto is satisfied — so `home →
+not_home` arrives on time even when nothing is being polled. A witness
+deadline fires a *completeness publication*: it recomputes `complete`, because
+the router that left the witness horizon ends the zone's ability to vouch for
+absence. That deadline is load-bearing for an empty-table read — `complete` is
+true but no sighting is retained, so no sighting deadline arms the timer — and
+for the gap between a router going dark and its failed polls republishing:
+without it another zone's expiry could attest `not_home` through a stale
+`complete` after the witness lapsed, the one false-absence path the veto rule
+exists to prevent. The reverse decay is not
 on this timer: a `not_home` attestation ages into `unavailable` when the next
 settle re-evaluates it — and every poll settles, success or failure alike
 (§6), so with polling on the decay lands within one poll cycle even when
