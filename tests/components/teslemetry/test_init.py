@@ -4581,18 +4581,18 @@ async def test_paired_site_local_gap_keeps_cloud_value(
 @pytest.mark.parametrize(
     ("local_load_power", "expected"),
     [
-        pytest.param(-1500, "0.0", id="negative_clamped_to_zero"),
-        pytest.param(4000, "4.0", id="positive_unchanged"),
+        pytest.param(-3336, "-3.336", id="negative"),
+        pytest.param(4000, "4.0", id="positive"),
     ],
 )
-async def test_paired_site_local_load_power_clamped_at_zero(
+async def test_paired_site_local_load_power_keeps_its_sign(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     mock_powerwall_live_status: AsyncMock,
     local_load_power: int,
     expected: str,
 ) -> None:
-    """A negative local load_power is clamped at 0 and a positive one is kept."""
+    """The gateway's load_power is shown as read, so the site's power totals add up."""
     local = deepcopy(_LOCAL_LIVE_STATUS)
     local["response"]["load_power"] = local_load_power
     mock_powerwall_live_status.side_effect = lambda: deepcopy(local)
