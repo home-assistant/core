@@ -894,10 +894,12 @@ async def test_set_channel_write_fails(
 @pytest.mark.parametrize(
     ("active_dataset", "message"),
     [
-        pytest.param(None, "The OTBR is not part of a Thread network", id="no_dataset"),
+        pytest.param(
+            None, "The border router is not part of a Thread network", id="no_dataset"
+        ),
         pytest.param(
             b"\x0e\x08",
-            "The OTBR returned a dataset that could not be parsed",
+            "The border router returned a dataset that could not be used",
             id="invalid_dataset",
         ),
     ],

@@ -12,10 +12,15 @@ from homeassistant.components import websocket_api
 from homeassistant.components.homeassistant_hardware.silabs_multiprotocol_addon import (
     is_multiprotocol_url,
 )
-from homeassistant.components.thread import async_add_dataset, async_get_dataset
+from homeassistant.components.thread import (
+    async_add_dataset,
+    async_change_channel,
+    async_get_dataset,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 
+from .border_router import OTBRBorderRouter
 from .const import DEFAULT_CHANNEL, DOMAIN
 from .util import (
     OTBRData,
@@ -278,7 +283,9 @@ async def websocket_set_channel(
     delay: float = PENDING_DATASET_DELAY_TIMER / 1000
 
     try:
-        await data.set_channel(channel)
+        await async_change_channel(
+            OTBRBorderRouter(data), channel, PENDING_DATASET_DELAY_TIMER
+        )
     except HomeAssistantError as exc:
         connection.send_error(msg["id"], "set_channel_failed", str(exc))
         return

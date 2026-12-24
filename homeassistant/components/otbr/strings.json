@@ -49,9 +49,6 @@
     },
     "router_dataset_invalid": {
       "message": "The OTBR returned a dataset that could not be parsed"
-    },
-    "router_has_no_dataset": {
-      "message": "The OTBR is not part of a Thread network"
     }
   },
   "issues": {
