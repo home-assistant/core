@@ -22,11 +22,11 @@ from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.apple_tv.const import DOMAIN
 from homeassistant.components.media_player import (
-    ATTR_GROUP_MEMBERS,
     DOMAIN as MP_DOMAIN,
     BrowseMedia,
     MediaClass,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaType,
@@ -493,9 +493,16 @@ async def test_group_members(
     """Both players report the group of the leader, leader first."""
     await _push_group(hass, mock_atv, mock_homepod, atv_devices, homepod_devices)
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_GROUP_MEMBERS] == atv_members
     assert (
-        hass.states.get(HOMEPOD_ENTITY_ID).attributes[ATTR_GROUP_MEMBERS]
+        hass.states.get(ENTITY_ID).attributes[
+            MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+        ]
+        == atv_members
+    )
+    assert (
+        hass.states.get(HOMEPOD_ENTITY_ID).attributes[
+            MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+        ]
         == homepod_members
     )
 
@@ -513,8 +520,15 @@ async def test_group_members_without_output_devices(
     mock_atv.audio.listener.outputdevices_update([], mock_atv.audio.output_devices)
     await hass.async_block_till_done()
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_GROUP_MEMBERS] == [ENTITY_ID]
-    assert hass.states.get(HOMEPOD_ENTITY_ID).attributes[ATTR_GROUP_MEMBERS] is None
+    assert hass.states.get(ENTITY_ID).attributes[
+        MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+    ] == [ENTITY_ID]
+    assert (
+        hass.states.get(HOMEPOD_ENTITY_ID).attributes[
+            MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+        ]
+        is None
+    )
 
 
 async def test_no_grouping_without_output_device_features(
@@ -571,8 +585,18 @@ async def test_join(
 
     mock_atv.audio.add_output_devices.assert_awaited_once_with(HOMEPOD_OUTPUT_ID)
     expected = [ENTITY_ID, HOMEPOD_ENTITY_ID]
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_GROUP_MEMBERS] == expected
-    assert hass.states.get(HOMEPOD_ENTITY_ID).attributes[ATTR_GROUP_MEMBERS] == expected
+    assert (
+        hass.states.get(ENTITY_ID).attributes[
+            MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+        ]
+        == expected
+    )
+    assert (
+        hass.states.get(HOMEPOD_ENTITY_ID).attributes[
+            MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+        ]
+        == expected
+    )
 
 
 @pytest.mark.parametrize(
@@ -769,7 +793,9 @@ async def test_group_members_drop_disabled_player(
     )
     await hass.async_block_till_done()
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_GROUP_MEMBERS] == [ENTITY_ID]
+    assert hass.states.get(ENTITY_ID).attributes[
+        MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+    ] == [ENTITY_ID]
 
 
 @pytest.mark.usefixtures("grouped")
@@ -782,7 +808,9 @@ async def test_group_members_follow_rename(
     )
     await hass.async_block_till_done()
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_GROUP_MEMBERS] == [
+    assert hass.states.get(ENTITY_ID).attributes[
+        MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+    ] == [
         ENTITY_ID,
         "media_player.bedroom_speaker",
     ]
@@ -812,10 +840,15 @@ async def test_leader_disconnected(
         mock_atv.listener.connection_closed()
         await hass.async_block_till_done()
 
-        assert hass.states.get(ENTITY_ID).attributes[ATTR_GROUP_MEMBERS] is None
-        assert hass.states.get(HOMEPOD_ENTITY_ID).attributes[ATTR_GROUP_MEMBERS] == [
-            HOMEPOD_ENTITY_ID
-        ]
+        assert (
+            hass.states.get(ENTITY_ID).attributes[
+                MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+            ]
+            is None
+        )
+        assert hass.states.get(HOMEPOD_ENTITY_ID).attributes[
+            MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+        ] == [HOMEPOD_ENTITY_ID]
         with pytest.raises(HomeAssistantError) as exc_info:
             await hass.services.async_call(
                 MP_DOMAIN,
@@ -840,8 +873,18 @@ async def test_group_members_at_setup(
     )
 
     expected = [ENTITY_ID, HOMEPOD_ENTITY_ID]
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_GROUP_MEMBERS] == expected
-    assert hass.states.get(HOMEPOD_ENTITY_ID).attributes[ATTR_GROUP_MEMBERS] == expected
+    assert (
+        hass.states.get(ENTITY_ID).attributes[
+            MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+        ]
+        == expected
+    )
+    assert (
+        hass.states.get(HOMEPOD_ENTITY_ID).attributes[
+            MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+        ]
+        == expected
+    )
 
 
 @pytest.mark.usefixtures("grouped")
@@ -855,16 +898,33 @@ async def test_member_reconnects(hass: HomeAssistant, mock_homepod: AsyncMock) -
         mock_homepod.listener.connection_closed()
         await hass.async_block_till_done()
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_GROUP_MEMBERS] == [ENTITY_ID]
-    assert hass.states.get(HOMEPOD_ENTITY_ID).attributes[ATTR_GROUP_MEMBERS] is None
+    assert hass.states.get(ENTITY_ID).attributes[
+        MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+    ] == [ENTITY_ID]
+    assert (
+        hass.states.get(HOMEPOD_ENTITY_ID).attributes[
+            MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+        ]
+        is None
+    )
 
     with _homepod_device_patches(mock_homepod):
         await manager.connect_once(raise_missing_credentials=False)
         await hass.async_block_till_done()
 
     expected = [ENTITY_ID, HOMEPOD_ENTITY_ID]
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_GROUP_MEMBERS] == expected
-    assert hass.states.get(HOMEPOD_ENTITY_ID).attributes[ATTR_GROUP_MEMBERS] == expected
+    assert (
+        hass.states.get(ENTITY_ID).attributes[
+            MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+        ]
+        == expected
+    )
+    assert (
+        hass.states.get(HOMEPOD_ENTITY_ID).attributes[
+            MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+        ]
+        == expected
+    )
 
     await manager.disconnect()
 
@@ -886,9 +946,9 @@ async def test_group_members_after_shutdown_disconnect(
     await hass.async_block_till_done()
 
     assert "Exception in _async_update_group_members" not in caplog.text
-    assert hass.states.get(HOMEPOD_ENTITY_ID).attributes[ATTR_GROUP_MEMBERS] == [
-        HOMEPOD_ENTITY_ID
-    ]
+    assert hass.states.get(HOMEPOD_ENTITY_ID).attributes[
+        MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+    ] == [HOMEPOD_ENTITY_ID]
 
 
 @pytest.mark.parametrize(
