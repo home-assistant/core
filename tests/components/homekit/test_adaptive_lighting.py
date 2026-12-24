@@ -4749,6 +4749,50 @@ async def test_the_curve_of_a_bridge_does_not_stop_that_of_the_other(
     assert await _read_control(second)
 
 
+@pytest.mark.parametrize(
+    ("writes", "brightness_pct"),
+    [
+        pytest.param([{"brightness": 40}], 40, id="dimmed by a person"),
+        pytest.param([], 50, id="curve alone"),
+    ],
+)
+async def test_an_rgbww_light_gets_its_brightness_apart_from_the_curve(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    writes: list[dict[str, int]],
+    brightness_pct: int,
+) -> None:
+    """A light that dims apart from its channels would miss it, or dim twice."""
+    hass.states.async_set(
+        "light.demo",
+        STATE_ON,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.RGBWW],
+            LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN: 2000,
+            LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN: 6500,
+            LightEntityStateAttribute.COLOR_MODE: ColorMode.RGBWW,
+            LightEntityStateAttribute.RGBWW_COLOR: (0, 0, 0, 255, 255),
+            LightEntityStateAttribute.BRIGHTNESS: 128,
+        },
+    )
+    acc = await _add_to_a_bridge(hass, hk_driver, {CONF_ADAPTIVE_LIGHTING: True})
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+
+    acc.async_set_adaptive_color_temperature(250)
+    for chars in writes:
+        await _send_chars(hk_driver, acc, chars)
+    await _wait_for_light_coalesce(hass)
+
+    assert len(call_turn_on) == 1
+    assert call_turn_on[0].data == {
+        "entity_id": "light.demo",
+        LightServiceArgument.RGBWW_COLOR: color_temperature_to_rgbww(
+            4000, 255, 2000, 6500
+        ),
+        LightServiceArgument.BRIGHTNESS_PCT: brightness_pct,
+    }
+
+
 async def test_the_tile_keeps_its_temperature_when_the_point_is_not_sent(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:

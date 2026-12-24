@@ -721,9 +721,9 @@ class Light(HomeAccessory):
         brightness_pct = char_values.get(CHAR_BRIGHTNESS)
         if brightness_pct is not None:
             events.append(f"brightness at {brightness_pct}%")
-        # The white channel tuples below already carry the brightness.
+        # Whether the channels carry the brightness, or none at all.
         brightness_in_colour = False
-        warm_colour = False
+        full_scale_colour = False
         # Handle white channels
         if CHAR_COLOR_TEMPERATURE in char_values:
             temp = char_values[CHAR_COLOR_TEMPERATURE]
@@ -737,7 +737,7 @@ class Light(HomeAccessory):
                 ((brightness_pct or self.char_brightness.value) * 255) / 100
             )
             if (rgb := self._warm_rgb_color(temp)) is not None:
-                warm_colour = True
+                full_scale_colour = True
                 # The light helper converts rgb_color to RGBW/RGBWW by moving
                 # the common part into the white channels, which would light
                 # the white LEDs. Send the calibrated colour on the colour
@@ -755,13 +755,17 @@ class Light(HomeAccessory):
                     color_temperature_mired_to_kelvin(temp)
                 )
             elif self.rgbww_supported:
+                # A light may dim apart from its channels, and would keep its old
+                # brightness while the curve writes. Without the option the
+                # brightness stays in the channels, as it always was.
+                full_scale_colour = self._adaptive_lighting_enabled
+                brightness_in_colour = not full_scale_colour
                 params[LightServiceArgument.RGBWW_COLOR] = color_temperature_to_rgbww(
                     color_temperature_mired_to_kelvin(temp),
-                    bright_val,
+                    255 if full_scale_colour else bright_val,
                     color_temperature_mired_to_kelvin(self._entity_max_mireds),
                     color_temperature_mired_to_kelvin(self._entity_min_mireds),
                 )
-                brightness_in_colour = True
             elif self.rgbw_supported:
                 params[LightServiceArgument.RGBW_COLOR] = (*(0,) * 3, bright_val)
                 brightness_in_colour = True
@@ -779,7 +783,7 @@ class Light(HomeAccessory):
             events.append(f"set color at {hue_sat}")
             params[LightServiceArgument.HS_COLOR] = hue_sat
 
-        if warm_colour and not brightness_pct:
+        if full_scale_colour and not brightness_pct:
             # The colour is full scale. Without a brightness some integrations
             # apply it as is and raise a dimmed bulb to full output.
             brightness_pct = self.char_brightness.value
