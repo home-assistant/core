@@ -503,11 +503,11 @@
           "name": "[%key:component::music_assistant::services::search::fields::config_entry_id::name%]"
         },
         "media_id": {
-          "description": "URI or URIs of the items to add, for example from the search or get library items actions. An album or playlist adds its tracks; artists and podcasts are skipped.",
+          "description": "URI or URIs of the items to add, for example from the 'Search Music Assistant' or 'Get library items' actions. An album or playlist adds its tracks; artists and podcasts are skipped.",
           "name": "Media URI"
         },
         "playlist": {
-          "description": "URI of a playlist in the Music Assistant library, for example from the get library items action.",
+          "description": "URI of a playlist in the Music Assistant library, for example from the 'Get library items' action.",
           "name": "Playlist"
         },
         "username": {
