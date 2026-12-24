@@ -283,6 +283,40 @@ async def test_snapshot_service(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.usefixtures("mock_camera")
+async def test_snapshot_service_checks_path_in_executor(hass: HomeAssistant) -> None:
+    """Test the allowed path check is scheduled on the executor."""
+    executor_jobs: list[Callable[..., Any]] = []
+    original_add_executor_job = hass.async_add_executor_job
+
+    def _track_executor_job(target: Callable[..., Any], *args: Any) -> Any:
+        executor_jobs.append(target)
+        return original_add_executor_job(target, *args)
+
+    with (
+        patch(
+            "homeassistant.components.camera.services.open", mock_open(), create=True
+        ),
+        patch(
+            "homeassistant.components.camera.services.os.makedirs",
+        ),
+        patch.object(hass.config, "is_allowed_path", return_value=True) as mock_check,
+        patch.object(hass, "async_add_executor_job", _track_executor_job),
+    ):
+        await hass.services.async_call(
+            camera.DOMAIN,
+            CameraService.SNAPSHOT,
+            {
+                TargetKey.ENTITY_ID: "camera.demo_camera",
+                CameraServiceArgument.FILENAME: "/test/snapshot.jpg",
+            },
+            blocking=True,
+        )
+
+    mock_check.assert_called_once_with("/test/snapshot.jpg")
+    assert mock_check in executor_jobs
+
+
+@pytest.mark.usefixtures("mock_camera")
 async def test_snapshot_service_entity_id_variable_removed(hass: HomeAssistant) -> None:
     """Test filename no longer receives a pre-defined entity_id variable."""
     mopen = mock_open()
