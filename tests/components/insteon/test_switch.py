@@ -329,3 +329,14 @@ async def test_switch_command_failure_raises_home_assistant_error(
         assert err.value.translation_domain == DOMAIN
         assert err.value.translation_key == "command_failed"
         mock_off.assert_awaited_once_with(group=1)
+
+    with patch.object(
+        io_linc, "async_on", AsyncMock(return_value=ResponseStatus.RUN_ON_WAKE)
+    ) as mock_wake:
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: "switch.device_44_44_44_44_44_44_relay"},
+            blocking=True,
+        )
+        mock_wake.assert_awaited_once_with(group=1)
