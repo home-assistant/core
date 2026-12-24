@@ -176,12 +176,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: Control4ConfigEntry) -> 
     )
 
     # Lighting scenes are owned by the Advanced Lighting agent, whose item id
-    # differs between systems. Not every system has one.
+    # differs between systems. Not every system has one. Its type is in the
+    # item's `proxy` on OS 4.x, and in its `control` on OS 3.0, where the item
+    # has no `proxy`.
     advanced_lighting_agent_id = next(
         (
             item["id"]
             for item in director_all_items
-            if item.get("proxy") == ADVANCED_LIGHTING_PROXY
+            if ADVANCED_LIGHTING_PROXY in (item.get("proxy"), item.get("control"))
         ),
         None,
     )

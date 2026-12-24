@@ -225,6 +225,28 @@ async def test_no_entities_without_agent(hass: HomeAssistant) -> None:
     assert hass.states.get(ENTITY_ID) is None
 
 
+@pytest.mark.usefixtures("mock_c4_account", "mock_advanced_lighting")
+async def test_agent_found_by_control_on_os3(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_c4_director: MagicMock,
+) -> None:
+    """Test the agent is found by its control on OS 3.0, which has no proxy."""
+    mock_c4_director.get_all_item_info.return_value = [
+        *mock_c4_director.get_all_item_info.return_value,
+        {
+            "id": AGENT_ITEM_ID,
+            "name": "Advanced Lighting",
+            "type": 9,
+            "typeName": "agent",
+            "control": "control4_agent_adv_lighting",
+        },
+    ]
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(ENTITY_ID) is not None
+
+
 @pytest.mark.parametrize("mock_scenes", [[]])
 @pytest.mark.usefixtures(
     "mock_c4_account",
