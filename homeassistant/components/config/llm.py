@@ -450,19 +450,26 @@ class SetConfigEntryEnabledTool(Tool):
             result = await hass.config_entries.async_set_disabled_by(
                 entry.entry_id, disabled_by, include_restart_info=True
             )
-            # An identical request can return while the first one is still unloading.
+            # Component setup can take the entry lock, so wait for it first.
+            setup_failed = (
+                disabled_by is None
+                and entry.state is ConfigEntryState.NOT_LOADED
+                and await async_component_setup_failed(hass, entry.domain)
+            )
             async with entry.setup_lock:
                 entry = hass.config_entries.async_get_known_entry(entry.entry_id)
         except config_entries.UnknownEntry:
             return _error_result(f"Config entry '{entry_id}' not found.")
 
         data = _format_config_entry(entry, entry_id)
-        if entry.state is ConfigEntryState.FAILED_UNLOAD:
+        if entry.state in (
+            ConfigEntryState.FAILED_UNLOAD,
+            ConfigEntryState.MIGRATION_ERROR,
+        ):
             data["require_restart"] = True
         elif entry.state is ConfigEntryState.NOT_LOADED:
             data["require_restart"] = entry.disabled_by is None and (
-                result.require_restart
-                or async_component_setup_failed(hass, entry.domain)
+                result.require_restart or setup_failed
             )
         else:
             data["require_restart"] = result.require_restart

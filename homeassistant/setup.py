@@ -134,12 +134,11 @@ def async_notify_setup_error(
     )
 
 
-@callback
-def async_component_setup_failed(hass: core.HomeAssistant, domain: str) -> bool:
-    """Return whether a cached failure prevents another setup attempt."""
-    # Successful setup removes the future before it completes.
-    future = hass.data.get(_DATA_SETUP, {}).get(domain)
-    return future is not None and future.done()
+async def async_component_setup_failed(hass: core.HomeAssistant, domain: str) -> bool:
+    """Wait for any ongoing setup and check for a cached failure."""
+    if (future := hass.data.get(_DATA_SETUP, {}).get(domain)) is None:
+        return False
+    return not await wait_shared_future(future)
 
 
 @callback
