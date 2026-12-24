@@ -48,7 +48,11 @@ from pytest_homeassistant.common import (
 
 from homeassistant.components.homekit import STATUS_RUNNING, STATUS_STOPPED
 from homeassistant.components.homekit.accessories import HomeDriver
-from homeassistant.components.homekit.adaptive_lighting import CHAR_TRANSITION_CONTROL
+from homeassistant.components.homekit.adaptive_lighting import (
+    CHAR_ACTIVE_TRANSITION_COUNT,
+    CHAR_SUPPORTED_TRANSITION_CONFIGURATION,
+    CHAR_TRANSITION_CONTROL,
+)
 from homeassistant.components.homekit.const import (
     CHAR_BRIGHTNESS,
     CHAR_COLOR_TEMPERATURE,
@@ -284,6 +288,12 @@ async def _wait_for_light_coalesce(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
 
+def _active_transitions(acc: Light) -> int:
+    """Return how many schedules the light says it is running."""
+    service = acc.get_service(SERV_LIGHTBULB)
+    return service.get_characteristic(CHAR_ACTIVE_TRANSITION_COUNT).value
+
+
 async def _read_control(acc: Light) -> str:
     """Read the transition control characteristic the way the Home app does."""
     char_control = acc.get_service(SERV_LIGHTBULB).get_characteristic(
@@ -315,10 +325,11 @@ async def test_the_accessory_advertises_adaptive_lighting(
     acc = await _setup_light(hass, hk_driver)
 
     assert acc.adaptive_lighting is not None
-    controller = acc.adaptive_lighting
-    assert controller._lib.char_active_count.value == 0
-    assert controller._lib.char_supported.value
-    assert base64.b64decode(controller._lib.char_supported.value)
+    assert _active_transitions(acc) == 0
+    supported = acc.get_service(SERV_LIGHTBULB).get_characteristic(
+        CHAR_SUPPORTED_TRANSITION_CONFIGURATION
+    )
+    assert base64.b64decode(supported.value)
 
 
 async def test_adaptive_lighting_is_off_without_the_option(
@@ -460,7 +471,7 @@ async def test_a_schedule_applies_a_colour_temperature(
     await _wait_for_light_coalesce(hass)
 
     assert acc.adaptive_lighting is not None
-    assert acc.adaptive_lighting._lib.char_active_count.value == 1
+    assert _active_transitions(acc) == 1
     assert acc.adaptive_lighting.transition is not None
     assert len(call_turn_on) == 1
     assert LightServiceArgument.COLOR_TEMP_KELVIN in call_turn_on[0].data
@@ -477,9 +488,7 @@ async def test_a_control_read_reports_the_running_transition(
     await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
 
     assert acc.adaptive_lighting is not None
-    response = tlv_decode(
-        base64.b64decode(acc.adaptive_lighting._lib.char_control.value)
-    )
+    response = tlv_decode(base64.b64decode(await _read_control(acc)))
     assert response and response[0][0] == 0x01
 
 
@@ -493,12 +502,11 @@ async def test_a_manual_colour_change_stops_adaptive_lighting(
     assert acc.adaptive_lighting is not None
     assert acc.adaptive_lighting.transition is not None
 
-    acc._set_chars({CHAR_COLOR_TEMPERATURE: 300})
-    await hass.async_block_till_done()
+    await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
 
     assert acc.adaptive_lighting.transition is None
-    assert acc.adaptive_lighting._lib.char_active_count.value == 0
-    assert acc.adaptive_lighting._lib.char_control.value == ""
+    assert _active_transitions(acc) == 0
+    assert await _read_control(acc) == ""
 
 
 async def test_clearing_the_control_stops_adaptive_lighting(
@@ -523,7 +531,7 @@ async def test_a_write_without_a_configuration_stops_adaptive_lighting(
     async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
     await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
 
-    iid = acc.adaptive_lighting._lib.char_color_temp.to_HAP()["iid"]
+    iid = acc.char_color_temp.to_HAP()[HAP_REPR_IID]
     disable_write = base64.b64encode(
         tlv_encode(
             TAG_UPDATE_TRANSITION,
@@ -545,7 +553,7 @@ async def test_a_read_request_answers_without_disarming(
     await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
     assert acc.adaptive_lighting.transition is not None
 
-    iid = acc.adaptive_lighting._lib.char_color_temp.to_HAP()["iid"]
+    iid = acc.char_color_temp.to_HAP()[HAP_REPR_IID]
     read_write = base64.b64encode(
         tlv_encode(
             TAG_READ_CURRENT_TRANSITION,
@@ -558,7 +566,7 @@ async def test_a_read_request_answers_without_disarming(
 
     # The schedule keeps running and the stored copy is untouched.
     assert controller.transition is not None
-    assert controller._lib.char_active_count.value == 1
+    assert _active_transitions(acc) == 1
     assert STATE_KEY in hk_driver.accessory_state(1)
 
     # The response echoes the configuration back under the read tag.
@@ -682,8 +690,8 @@ async def test_a_schedule_written_to_the_service_does_not_switch_the_light_on(
     call_turn_off = async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
 
     # HAP hands a write to the characteristic setter and to the service setter
-    # alike, so the transition control value arrives here too.
-    acc._set_chars({CHAR_TRANSITION_CONTROL: TRANSITION_CONTROL_WRITE})
+    # alike.
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
     await _wait_for_light_coalesce(hass)
 
     assert not call_turn_on
@@ -692,17 +700,19 @@ async def test_a_schedule_written_to_the_service_does_not_switch_the_light_on(
 
 
 async def test_a_schedule_written_to_the_service_does_not_switch_the_light_off(
-    hass: HomeAssistant, hk_driver: HomeDriver
+    hass: HomeAssistant, hk_driver: HomeDriver, events: list[Event]
 ) -> None:
     """A schedule is not a request to switch a lit light off either."""
     acc = await _setup_light(hass, hk_driver, state=STATE_ON)
     call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
     call_turn_off = async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
 
-    acc._set_chars({CHAR_TRANSITION_CONTROL: TRANSITION_CONTROL_WRITE})
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
     await _wait_for_light_coalesce(hass)
 
-    assert not call_turn_on
+    # Only the first point of the curve, which nobody asked for.
+    assert len(call_turn_on) == 1
+    assert not events
     assert not call_turn_off
     assert hass.states.get("light.demo").state == STATE_ON
 
@@ -769,7 +779,7 @@ async def test_a_schedule_is_restored_after_a_restart(
 
     assert restarted.adaptive_lighting is not None
     assert restarted.adaptive_lighting.transition is not None
-    assert restarted.adaptive_lighting._lib.char_active_count.value == 1
+    assert _active_transitions(restarted) == 1
 
 
 async def test_disabling_adaptive_lighting_drops_the_stored_schedule(
@@ -1649,7 +1659,7 @@ async def test_a_new_schedule_replaces_the_running_one(
     await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
 
     assert acc.adaptive_lighting.transition is not first
-    assert acc.adaptive_lighting._lib.char_active_count.value == 1
+    assert _active_transitions(acc) == 1
 
 
 async def test_the_controller_does_nothing_while_disarmed(
@@ -1665,7 +1675,7 @@ async def test_the_controller_does_nothing_while_disarmed(
     controller.notify_manual_change()
 
     assert controller.transition is None
-    assert controller._lib.char_active_count.value == 0
+    assert _active_transitions(acc) == 0
 
 
 async def _send_chars(
