@@ -1,9 +1,8 @@
 """Test the Control4 integration setup."""
 
-from json import JSONDecodeError
 from unittest.mock import MagicMock
 
-from pyControl4.error_handling import BadCredentials, C4Exception
+from pyControl4.error_handling import BadCredentials, C4CorruptResponse, C4Exception
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -50,7 +49,9 @@ async def test_setup_bad_credentials(
     [
         pytest.param(C4Exception("director unavailable"), id="api_error"),
         pytest.param(TimeoutError(), id="timeout"),
-        pytest.param(JSONDecodeError("Expecting value", "", 0), id="invalid_json"),
+        pytest.param(
+            C4CorruptResponse("Could not parse JSON response"), id="corrupt_response"
+        ),
     ],
 )
 async def test_setup_retries_when_first_poll_fails(
