@@ -1,6 +1,5 @@
 """Shared operations for LLM tools that edit stored entity configurations."""
 
-import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -103,12 +102,7 @@ async def _async_save_config(
 ) -> None:
     """Report validation errors with paths into the submitted config."""
     try:
-        # Closing a conversation must not interrupt a write or its reload.
-        await asyncio.shield(
-            editor.hass.async_create_task(
-                editor.async_save(key, config, expected_hash=expected_hash)
-            )
-        )
+        await editor.async_save(key, config, expected_hash=expected_hash)
     except (probatio.Invalid, ValidationErrors) as err:
         # The scene platform validates a list containing the submitted scene.
         if editor.path == SCENE_CONFIG_PATH:
@@ -209,11 +203,7 @@ async def async_delete_config(
     if entry is None or entry.platform != platform:
         raise HomeAssistantError(f"'{entity_id}' is not editable.")
     await _async_check_source(editor, entry.domain)
-    deleted = await asyncio.shield(
-        editor.hass.async_create_task(
-            editor.async_delete(entry.unique_id, expected_hash=expected_hash)
-        )
-    )
+    deleted = await editor.async_delete(entry.unique_id, expected_hash=expected_hash)
     if deleted is None:
         raise HomeAssistantError(f"'{entity_id}' is not editable.")
     return ToolResult(
