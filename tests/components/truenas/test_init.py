@@ -16,7 +16,7 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.truenas.const import DOMAIN
 from homeassistant.components.truenas.coordinator import SCAN_INTERVAL
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_HOST, CONF_USERNAME
+from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
@@ -35,7 +35,7 @@ async def test_setup_and_unload(
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
     mock_truenas_client.assert_called_once_with(
-        "192.168.1.10", "1-abcdef", verify_ssl=False, username=None
+        "192.168.1.10", "1-abcdef", verify_ssl=False, username="admin"
     )
 
     await hass.config_entries.async_unload(mock_config_entry.entry_id)
@@ -124,63 +124,6 @@ async def test_device_version_follows_update(
     assert device.sw_version == "25.10.2"
 
 
-@pytest.mark.usefixtures("mock_truenas_system")
-async def test_setup_passes_stored_username(
-    hass: HomeAssistant,
-    mock_truenas_client: MagicMock,
-    mock_config_entry_with_username: MockConfigEntry,
-) -> None:
-    """Test the stored username is handed to the client for the login."""
-    await setup_integration(hass, mock_config_entry_with_username)
-
-    assert mock_config_entry_with_username.state is ConfigEntryState.LOADED
-    mock_truenas_client.assert_called_once_with(
-        "192.168.1.10", "1-abcdef", verify_ssl=False, username="admin"
-    )
-
-
-@pytest.mark.usefixtures("mock_truenas_system")
-async def test_setup_stores_username_learned_by_client(
-    hass: HomeAssistant,
-    mock_truenas_client: MagicMock,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test a username the client looked up is stored for later logins."""
-    mock_truenas_client.return_value.username = "admin"
-
-    await setup_integration(hass, mock_config_entry)
-
-    assert mock_config_entry.data[CONF_USERNAME] == "admin"
-
-
-@pytest.mark.usefixtures("mock_truenas_system")
-async def test_setup_keeps_stored_username(
-    hass: HomeAssistant,
-    mock_truenas_client: MagicMock,
-    mock_config_entry_with_username: MockConfigEntry,
-) -> None:
-    """Test a username that is already stored is not overwritten."""
-    mock_truenas_client.return_value.username = "someone-else"
-
-    await setup_integration(hass, mock_config_entry_with_username)
-
-    assert mock_config_entry_with_username.data[CONF_USERNAME] == "admin"
-
-
-@pytest.mark.usefixtures("mock_truenas_system")
-async def test_setup_stores_no_unknown_username(
-    hass: HomeAssistant,
-    mock_truenas_client: MagicMock,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test nothing is stored while the client has not learned a username."""
-    mock_truenas_client.return_value.username = None
-
-    await setup_integration(hass, mock_config_entry)
-
-    assert CONF_USERNAME not in mock_config_entry.data
-
-
 @pytest.mark.usefixtures("mock_truenas_client", "mock_truenas_system")
 async def test_device_info(
     hass: HomeAssistant,
@@ -204,6 +147,11 @@ async def test_device_info(
         ("fd00::1", "https://[fd00::1]"),
         ("[fd00::1]", "https://[fd00::1]"),
         ("nas.local:8443", "https://nas.local:8443"),
+        ("fe80::1%eth0", None),
+        ("[fe80::1%eth0]", None),
+        ("[fd00::1]:8443", "https://[fd00::1]:8443"),
+        ("nas.local:abc", None),
+        ("", None),
     ],
 )
 async def test_device_configuration_url(
@@ -211,9 +159,9 @@ async def test_device_configuration_url(
     mock_config_entry: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
     host: str,
-    url: str,
+    url: str | None,
 ) -> None:
-    """Test the link to the TrueNAS web interface is a valid URL."""
+    """Test the web interface link is valid, and left out when it can't be opened."""
     mock_config_entry.add_to_hass(hass)
     hass.config_entries.async_update_entry(
         mock_config_entry, data={**mock_config_entry.data, CONF_HOST: host}

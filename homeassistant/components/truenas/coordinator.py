@@ -23,7 +23,6 @@ from aiotruenas import (
 )
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError
 from homeassistant.helpers import device_registry as dr
@@ -93,7 +92,6 @@ class TrueNASCoordinator(DataUpdateCoordinator[TrueNASData]):
         try:
             # Reconnects after the client dropped the connection (e.g. a timeout).
             await self.client.connect()
-            self._async_store_username()
             info = await self.system.get_system_info()
             interfaces = await self.system.get_network_interfaces()
             stats = await self.system.get_system_stats(info)
@@ -138,12 +136,3 @@ class TrueNASCoordinator(DataUpdateCoordinator[TrueNASData]):
         )
         if device is not None and device.sw_version != version:
             registry.async_update_device(device.id, sw_version=version)
-
-    def _async_store_username(self) -> None:
-        """Keep the key's owner that the client looked up, for later logins."""
-        username = self.client.username
-        if username and not self.config_entry.data.get(CONF_USERNAME):
-            self.hass.config_entries.async_update_entry(
-                self.config_entry,
-                data={**self.config_entry.data, CONF_USERNAME: username},
-            )

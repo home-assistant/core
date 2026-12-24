@@ -1,7 +1,6 @@
 """Tests for the TrueNAS config flow."""
 
 from dataclasses import replace
-from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 from aiotruenas import (
@@ -17,13 +16,14 @@ from homeassistant.components.truenas.const import DOMAIN
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_USERNAME, CONF_VERIFY_SSL
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
 
 from .const import SYSTEM_ID, SYSTEM_INFO
 
 USER_INPUT = {
     CONF_HOST: "192.168.1.10",
     CONF_API_KEY: "1-abcdef",
+    CONF_USERNAME: "admin",
     CONF_VERIFY_SSL: False,
 }
 
@@ -51,66 +51,47 @@ async def test_full_flow(
     assert result["data"] == USER_INPUT
     assert result["result"].unique_id == SYSTEM_ID
     mock_truenas_client.assert_called_once_with(
-        "192.168.1.10", "1-abcdef", verify_ssl=False, username=None
+        "192.168.1.10", "1-abcdef", verify_ssl=False, username="admin"
     )
     mock_truenas_client.return_value.close.assert_awaited_once()
 
 
-@pytest.mark.usefixtures("mock_setup_entry")
-@pytest.mark.parametrize(
-    ("username", "expected_data", "client_username"),
-    [
-        pytest.param(
-            "  admin  ", {**USER_INPUT, CONF_USERNAME: "admin"}, "admin", id="stripped"
-        ),
-        pytest.param("   ", USER_INPUT, None, id="blank"),
-    ],
-)
-async def test_full_flow_username(
-    hass: HomeAssistant,
-    mock_truenas_client: MagicMock,
-    mock_truenas_system: AsyncMock,
-    username: str,
-    expected_data: dict[str, Any],
-    client_username: str | None,
+@pytest.mark.usefixtures("mock_setup_entry", "mock_truenas_system")
+async def test_username_is_stripped(
+    hass: HomeAssistant, mock_truenas_client: MagicMock
 ) -> None:
-    """Test a typed username is stripped and passed on; a blank one is dropped."""
+    """Test whitespace around the username is removed before it is used."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {**USER_INPUT, CONF_USERNAME: username}
+        result["flow_id"], {**USER_INPUT, CONF_USERNAME: "  admin  "}
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"] == expected_data
-    assert result["result"].unique_id == SYSTEM_ID
+    assert result["data"] == USER_INPUT
     mock_truenas_client.assert_called_once_with(
-        "192.168.1.10", "1-abcdef", verify_ssl=False, username=client_username
+        "192.168.1.10", "1-abcdef", verify_ssl=False, username="admin"
     )
 
 
-@pytest.mark.usefixtures("mock_setup_entry")
-async def test_full_flow_learned_username(
-    hass: HomeAssistant,
-    mock_truenas_client: MagicMock,
-    mock_truenas_system: AsyncMock,
+@pytest.mark.usefixtures("mock_setup_entry", "mock_truenas_system")
+@pytest.mark.parametrize("username", [None, "", "   "])
+async def test_username_is_required(
+    hass: HomeAssistant, mock_truenas_client: MagicMock, username: str | None
 ) -> None:
-    """Test the owner the login looked up is stored when the field was left blank."""
-    mock_truenas_client.return_value.username = "admin"
+    """Test a missing or blank username is rejected before connecting."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], USER_INPUT
-    )
+    user_input = {k: v for k, v in USER_INPUT.items() if k != CONF_USERNAME}
+    if username is not None:
+        user_input[CONF_USERNAME] = username
 
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"] == {**USER_INPUT, CONF_USERNAME: "admin"}
-    assert result["result"].unique_id == SYSTEM_ID
-    mock_truenas_client.assert_called_once_with(
-        "192.168.1.10", "1-abcdef", verify_ssl=False, username=None
-    )
+    with pytest.raises(InvalidData):
+        await hass.config_entries.flow.async_configure(result["flow_id"], user_input)
+
+    mock_truenas_client.assert_not_called()
 
 
 @pytest.mark.usefixtures("mock_setup_entry", "mock_truenas_client")

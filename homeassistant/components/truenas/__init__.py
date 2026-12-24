@@ -22,7 +22,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TrueNASConfigEntry) -> N
         entry.data[CONF_HOST],
         entry.data[CONF_API_KEY],
         verify_ssl=entry.data[CONF_VERIFY_SSL],
-        username=entry.data.get(CONF_USERNAME) or None,
+        username=entry.data[CONF_USERNAME],
     )
     # Also runs when the setup below fails, so the connection is never leaked.
     entry.async_on_unload(client.close)

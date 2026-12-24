@@ -33,7 +33,6 @@ def mock_truenas_client() -> Generator[MagicMock]:
             new=mock_client,
         ),
     ):
-        mock_client.return_value.username = None
         yield mock_client
 
 
@@ -68,19 +67,7 @@ def mock_config_entry() -> MockConfigEntry:
         data={
             CONF_HOST: "192.168.1.10",
             CONF_API_KEY: "1-abcdef",
+            CONF_USERNAME: "admin",
             CONF_VERIFY_SSL: False,
         },
-    )
-
-
-@pytest.fixture
-def mock_config_entry_with_username(
-    mock_config_entry: MockConfigEntry,
-) -> MockConfigEntry:
-    """Return a TrueNAS config entry that stores the API key's username."""
-    return MockConfigEntry(
-        domain=mock_config_entry.domain,
-        title=mock_config_entry.title,
-        unique_id=mock_config_entry.unique_id,
-        data={**mock_config_entry.data, CONF_USERNAME: "admin"},
     )

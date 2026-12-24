@@ -21,7 +21,7 @@
         "data_description": {
           "api_key": "An API key generated in TrueNAS under Credentials > Users > API keys.",
           "host": "The hostname or IP address of your TrueNAS system, without \"https://\" or a path.",
-          "username": "The TrueNAS user the API key belongs to. Leave blank to let the integration look it up; TrueNAS 27 and later may require it.",
+          "username": "The TrueNAS user that owns the API key.",
           "verify_ssl": "Verify the TrueNAS system's SSL certificate. Disable it if TrueNAS uses its default self-signed certificate."
         }
       }
@@ -63,7 +63,7 @@
   },
   "exceptions": {
     "invalid_auth": {
-      "message": "The TrueNAS API key was rejected."
+      "message": "TrueNAS rejected the API key or the username."
     },
     "permission_denied": {
       "message": "The TrueNAS API key's user lacks permission to read the system information, network interfaces, or reporting statistics."
