@@ -1204,7 +1204,7 @@
               "ble_allowed_addresses": "Leave empty to forward all Bluetooth devices. When set, the Shelly drops advertisements from all other devices, which reduces network traffic. Devices that change their Bluetooth address, like phones, cannot be filtered reliably.",
               "ble_min_rssi": "Advertisements weaker than this are not forwarded. Leave empty for no limit."
             },
-            "name": "Advanced Bluetooth filter options"
+            "name": "Additional Bluetooth filter options"
           }
         }
       }
