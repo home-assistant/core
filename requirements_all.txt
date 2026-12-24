@@ -2807,7 +2807,7 @@ python-dropbox-api==0.1.6
 python-duco-connectivity==0.19.0
 
 # homeassistant.components.ecobee
-python-ecobee-api==0.4.2
+python-ecobee-api==0.5.1
 
 # homeassistant.components.familyhub
 python-family-hub-local==0.0.2
