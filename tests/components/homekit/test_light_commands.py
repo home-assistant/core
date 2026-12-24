@@ -95,7 +95,7 @@ def light() -> _SlowLight:
 def slot(hass: HomeAssistant, light: _SlowLight) -> LightCommandSlot:
     """Return the queue of the slow light."""
     slot = LightCommandSlot(hass)
-    slot.attach("entry", light.run, light.discard_curve)
+    slot.attach("entry", light.run, light.discard_curve, lambda: None)
     return slot
 
 
@@ -260,7 +260,7 @@ async def test_the_replacement_sends_what_waits(
     replacement = _SlowLight()
     slot.submit(_brightness(10))
     slot.submit(_brightness(20))
-    slot.attach("entry", replacement.run, replacement.discard_curve)
+    slot.attach("entry", replacement.run, replacement.discard_curve, lambda: None)
     await light.finish_all()
 
     assert light.sent == [_brightness(10)]
@@ -399,6 +399,7 @@ async def test_the_accessories_of_a_light_share_its_queue(
             "light.demo",
             light.run,
             light.discard_curve,
+            lambda: None,
             adaptive=adaptive,
         )
         for entry_id in ("entry", second_entry)
@@ -413,7 +414,13 @@ async def test_a_plain_replacement_drops_the_curve_left_behind(
     """No curve runs on the new accessory."""
     replacement = _SlowLight()
     slot = async_get_light_command_slot(
-        hass, "entry", "light.demo", light.run, light.discard_curve, adaptive=True
+        hass,
+        "entry",
+        "light.demo",
+        light.run,
+        light.discard_curve,
+        lambda: None,
+        adaptive=True,
     )
     slot.submit(_brightness(10))
     slot.submit(_curve_point(300))
@@ -423,6 +430,7 @@ async def test_a_plain_replacement_drops_the_curve_left_behind(
         "light.demo",
         replacement.run,
         replacement.discard_curve,
+        lambda: None,
         adaptive=False,
     )
     await light.finish_all()
@@ -440,12 +448,24 @@ async def test_dropping_the_queues_of_an_entry(
 ) -> None:
     """An unload keeps a queue that is in use, a removal does not."""
     slot = async_get_light_command_slot(
-        hass, "entry", "light.demo", light.run, light.discard_curve, adaptive=True
+        hass,
+        "entry",
+        "light.demo",
+        light.run,
+        light.discard_curve,
+        lambda: None,
+        adaptive=True,
     )
     slot.submit(_brightness(10))
     async_drop_light_commands(hass, "entry", keep_in_use=keep_in_use)
     new_slot = async_get_light_command_slot(
-        hass, "entry", "light.demo", light.run, light.discard_curve, adaptive=True
+        hass,
+        "entry",
+        "light.demo",
+        light.run,
+        light.discard_curve,
+        lambda: None,
+        adaptive=True,
     )
 
     assert (new_slot is slot) is is_kept
@@ -457,7 +477,13 @@ async def test_removing_an_entry_discards_what_waits(
 ) -> None:
     """A removed bridge sends nothing more when the call in flight returns."""
     slot = async_get_light_command_slot(
-        hass, "entry", "light.demo", light.run, light.discard_curve, adaptive=True
+        hass,
+        "entry",
+        "light.demo",
+        light.run,
+        light.discard_curve,
+        lambda: None,
+        adaptive=True,
     )
     slot.submit(_brightness(10))
     slot.submit(_brightness(20))
@@ -472,7 +498,13 @@ async def test_removing_an_entry_discards_what_would_be_repeated(
 ) -> None:
     """A late call of a removed bridge does not bring a repeat with it."""
     slot = async_get_light_command_slot(
-        hass, "entry", "light.demo", light.run, light.discard_curve, adaptive=True
+        hass,
+        "entry",
+        "light.demo",
+        light.run,
+        light.discard_curve,
+        lambda: None,
+        adaptive=True,
     )
     slot.submit(_brightness(10))
     slot.submit(_brightness(20))
@@ -490,10 +522,22 @@ async def test_removing_an_entry_leaves_what_waits_to_the_other_bridge(
     """The light still has a bridge, which sends the request but no curve."""
     other = _SlowLight()
     slot = async_get_light_command_slot(
-        hass, "entry", "light.demo", light.run, light.discard_curve, adaptive=True
+        hass,
+        "entry",
+        "light.demo",
+        light.run,
+        light.discard_curve,
+        lambda: None,
+        adaptive=True,
     )
     async_get_light_command_slot(
-        hass, "other", "light.demo", other.run, other.discard_curve, adaptive=True
+        hass,
+        "other",
+        "light.demo",
+        other.run,
+        other.discard_curve,
+        lambda: None,
+        adaptive=True,
     )
     slot.submit(_brightness(10))
     slot.submit(_brightness(20))

@@ -120,6 +120,7 @@ class _Sender:
 
     run: Callable[[LightCommand], Coroutine[Any, Any, bool]]
     discard_curve: Callable[[], None]
+    stop_curve: Callable[[], None]
 
 
 _reservation_numbers = itertools.count()
@@ -193,7 +194,7 @@ class LightCommandSlot:
         # along with how many requests each one had seen when it was sent.
         self._requests = 0
         self._active_request = 0
-        self._abandoned: dict[asyncio.Task[bool], int] = {}
+        self._abandoned: dict[asyncio.Future[bool], int] = {}
         self._sent_since_abandon: LightCommand | None = None
 
     @property
@@ -347,9 +348,15 @@ class LightCommandSlot:
         entry_id: str,
         run: Callable[[LightCommand], Coroutine[Any, Any, bool]],
         discard_curve: Callable[[], None],
+        stop_curve: Callable[[], None],
     ) -> None:
         """Send the commands of a bridge through its new accessory from now on."""
-        self._senders[entry_id] = _Sender(run, discard_curve)
+        self._senders[entry_id] = _Sender(run, discard_curve, stop_curve)
+
+    @property
+    def is_exposed(self) -> bool:
+        """Whether any bridge exposes the light itself, not just its group."""
+        return bool(self._senders)
 
     def is_attached(self, entry_id: str) -> bool:
         """Whether the bridge exposes the light."""
@@ -384,6 +391,12 @@ class LightCommandSlot:
         """Let the curves send again a point that did not reach the light."""
         for sender in self._senders.values():
             sender.discard_curve()
+
+    @callback
+    def stop_curves(self) -> None:
+        """End adaptive lighting on every bridge, a person chose a colour."""
+        for sender in self._senders.values():
+            sender.stop_curve()
 
     @callback
     def submit(self, command: LightCommand) -> None:
@@ -443,6 +456,27 @@ class LightCommandSlot:
         for member in self._members:
             for call, service, blocks_plain in member.unfinished_calls():
                 self.track(call, service, of_group=blocks_plain)
+            for call in member.abandoned_calls:
+                self._watch_abandoned(call)
+
+    @property
+    def abandoned_calls(self) -> tuple[asyncio.Future[bool], ...]:
+        """Return the calls no longer waited for, which may still land."""
+        return tuple(self._abandoned_calls)
+
+    def _watch_abandoned(self, call: asyncio.Future[bool]) -> None:
+        """Repeat what is sent from here on if this call lands after it."""
+        if (
+            call.done()
+            or call in self._active_calls
+            or call in self._abandoned_calls
+            or call in self._own_reservations
+        ):
+            return
+        self._abandoned_calls.add(call)
+        call.add_done_callback(self._abandoned_calls.discard)
+        self._abandoned[call] = self._requests
+        call.add_done_callback(self._async_done)
 
     def unfinished_calls(self) -> list[tuple[asyncio.Future[bool], str, bool]]:
         """Return what is on its way, or waits, to the light.
@@ -535,7 +569,7 @@ class LightCommandSlot:
         task.add_done_callback(self._async_done)
 
     @callback
-    def _async_done(self, task: asyncio.Task[bool]) -> None:
+    def _async_done(self, task: asyncio.Future[bool]) -> None:
         if task in self._abandoned:
             # Whatever came after it owns the slot now.
             request = self._abandoned.pop(task)
@@ -687,6 +721,7 @@ def async_get_light_command_slot(
     entity_id: str,
     run: Callable[[LightCommand], Coroutine[Any, Any, bool]],
     discard_curve: Callable[[], None],
+    stop_curve: Callable[[], None],
     *,
     adaptive: bool,
 ) -> LightCommandSlot:
@@ -699,7 +734,7 @@ def async_get_light_command_slot(
     if not adaptive:
         # No curve runs here, so its point left behind is not sent.
         slot.drop_curve(entry_id)
-    slot.attach(entry_id, run, discard_curve)
+    slot.attach(entry_id, run, discard_curve, stop_curve)
     return slot
 
 
@@ -707,9 +742,16 @@ def async_get_light_command_slot(
 def async_get_member_slots(
     hass: HomeAssistant, members: Iterable[str]
 ) -> dict[str, LightCommandSlot]:
-    """Return the queues of the lights of a group that HomeKit exposes."""
+    """Return the queues of the lights of a group.
+
+    One that HomeKit does not expose has a queue too, as other groups may share
+    the light. Nothing is sent through it.
+    """
     slots: dict[str, LightCommandSlot] = hass.data[DATA_LIGHT_COMMANDS]
-    return {entity_id: slots[entity_id] for entity_id in members if entity_id in slots}
+    for entity_id in members:
+        if entity_id not in slots:
+            slots[entity_id] = LightCommandSlot(hass)
+    return {entity_id: slots[entity_id] for entity_id in members}
 
 
 @callback
@@ -722,4 +764,9 @@ def async_drop_light_commands(
         if not slot.is_attached(entry_id) or (keep_in_use and slot.in_use):
             continue
         if not slot.detach(entry_id):
+            del slots[entity_id]
+    # The lights of groups that no bridge exposes belong to no entry.
+    keep_in_use = keep_in_use or any(slot.is_exposed for slot in slots.values())
+    for entity_id, slot in list(slots.items()):
+        if not slot.is_exposed and not (keep_in_use and slot.in_use):
             del slots[entity_id]

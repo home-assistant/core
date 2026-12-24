@@ -183,6 +183,7 @@ class Light(HomeAccessory):
             self.entity_id,
             self._async_run_light_command,
             self._async_discard_curve,
+            self._async_stop_curve,
             adaptive=self._adaptive_lighting_enabled,
         )
         if self._adaptive_lighting_enabled:
@@ -426,6 +427,12 @@ class Light(HomeAccessory):
         if self.adaptive_lighting:
             self.adaptive_lighting.discard_applied()
 
+    @callback
+    def _async_stop_curve(self) -> None:
+        """End the schedule, as a person chose a colour for the light."""
+        if self.adaptive_lighting:
+            self.adaptive_lighting.notify_manual_change()
+
     @property
     def turn_off_pending(self) -> bool:
         """Whether the curve still has to wait after a requested turn-off."""
@@ -456,13 +463,13 @@ class Light(HomeAccessory):
         }
         if not char_values:
             return
-        if self.adaptive_lighting and (
-            char_values.keys() & {CHAR_COLOR_TEMPERATURE, CHAR_HUE, CHAR_SATURATION}
-        ):
+        if char_values.keys() & {CHAR_COLOR_TEMPERATURE, CHAR_HUE, CHAR_SATURATION}:
             # A colour from the Home app replaces the curve's one in the batch.
             self._curve_temperature_pending = False
-            # HomeKit expects adaptive lighting to stop on a manual colour change.
-            self.adaptive_lighting.notify_manual_change()
+            if not (self.adaptive_lighting and self.adaptive_lighting.applying):
+                # HomeKit expects adaptive lighting to stop on a manual colour
+                # change, whichever bridge it was written on.
+                self._light_commands.stop_curves()
         # Newest change always wins
         if CHAR_COLOR_TEMPERATURE in self._pending_events and (
             CHAR_SATURATION in char_values or CHAR_HUE in char_values
@@ -624,7 +631,7 @@ class Light(HomeAccessory):
         return members - {self.entity_id}
 
     def _member_slots(self) -> dict[str, LightCommandSlot]:
-        """Return the queues of the lights of this group that HomeKit exposes."""
+        """Return the queues of the lights of this group."""
         return async_get_member_slots(self.hass, self._members())
 
     def _has_a_member_off(self) -> bool:

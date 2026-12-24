@@ -3639,6 +3639,28 @@ async def test_unloading_keeps_an_unconfirmed_off_until_the_entry_is_removed(
     assert "light.demo" not in hass.data[DATA_LIGHT_COMMANDS]
 
 
+@pytest.mark.usefixtures("mock_async_zeroconf")
+async def test_the_queues_of_the_lights_of_a_group_go_with_its_entry(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A light without an accessory is not detached by any bridge."""
+    _report_a_group(hass, "light.kitchen", STATE_ON, [])
+    _report_a_group(hass, "light.demo", STATE_ON, ["light.kitchen"])
+
+    async def switch_off() -> None:
+        async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
+        group = await _add_to_a_bridge(hass, hk_driver, {CONF_ADAPTIVE_LIGHTING: True})
+        await _write_chars(hass, hk_driver, group, {"on": 0})
+
+    entry = await _setup_and_unload_bridge_entry(hass, hk_driver, switch_off)
+    assert hass.data[DATA_LIGHT_COMMANDS].keys() == {"light.demo", "light.kitchen"}
+
+    assert await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert not hass.data[DATA_LIGHT_COMMANDS]
+
+
 async def _abandon_a_hung_turn_on(
     hass: HomeAssistant, acc: Light
 ) -> tuple[list[ServiceCall], list[ServiceCall], asyncio.Event]:
@@ -4581,6 +4603,107 @@ async def test_what_a_group_and_its_member_queue_is_sent_in_order(
 
     assert started == [("light.kitchen", "turn_on"), *sent_in_order]
     assert ended_before_each_start == [0, 1, 2]
+
+
+@pytest.mark.parametrize(
+    "group_config",
+    [
+        pytest.param({CONF_ADAPTIVE_LIGHTING: True}, id="adaptive"),
+        pytest.param({}, id="plain"),
+    ],
+)
+async def test_an_off_of_a_group_is_repeated_after_a_late_call_of_a_member(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    run_driver: HomeDriver,
+    group_config: dict[str, Any],
+) -> None:
+    """A call the member gave up on is not waited for, but is corrected."""
+    group, member = await _setup_group_and_member(
+        hass, hk_driver, run_driver, group_config
+    )
+    ended, gate = await _hold_a_brightness_of_a_group(hass, run_driver, member)
+    _let_time_pass(hass, LIGHT_CALL_ABANDON_TIMEOUT)
+    await asyncio.sleep(0)
+
+    await _send_chars(hk_driver, group, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    assert ended == ["turn_off"]
+    gate.set()
+    await hass.async_block_till_done()
+
+    assert ended == ["turn_off", "turn_on", "turn_off"]
+
+
+async def test_groups_that_share_a_light_that_is_not_exposed_wait_for_each_other(
+    hass: HomeAssistant, hk_driver: HomeDriver, run_driver: HomeDriver
+) -> None:
+    """The light needs no accessory of its own to be switched back on."""
+    _report_a_group(hass, "light.kitchen", STATE_ON, [])
+    _report_a_group(hass, "light.demo", STATE_ON, ["light.kitchen"])
+    _report_a_group(hass, "light.upstairs", STATE_ON, ["light.kitchen"])
+    group = await _add_to_a_bridge(hass, hk_driver, {CONF_ADAPTIVE_LIGHTING: True})
+    other = Light(
+        hass,
+        run_driver,
+        "Light",
+        "light.upstairs",
+        1,
+        {CONF_ADAPTIVE_LIGHTING: True},
+    )
+    run_driver.add_accessory(other)
+    other.run()
+    ended, gate = await _hold_a_brightness_of_a_group(hass, hk_driver, group)
+
+    await _send_chars(run_driver, other, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    gate.set()
+    await hass.async_block_till_done()
+
+    assert ended == ["turn_on", "turn_off"]
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        pytest.param({CONF_ADAPTIVE_LIGHTING: True}, id="adaptive"),
+        pytest.param({}, id="plain"),
+    ],
+)
+async def test_a_colour_written_on_a_bridge_stops_the_curve_of_the_other(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    run_driver: HomeDriver,
+    config: dict[str, Any],
+) -> None:
+    """The next point of the curve would replace the colour that was chosen."""
+    first = await _setup_light(hass, hk_driver)
+    second = await _add_to_a_bridge(hass, run_driver, config)
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, first, TRANSITION_CONTROL_WRITE)
+    assert await _read_control(first)
+
+    await _write_chars(hass, run_driver, second, {"color_temp": 300})
+
+    assert await _read_control(first) == ""
+
+
+async def test_the_curve_of_a_bridge_does_not_stop_that_of_the_other(
+    hass: HomeAssistant, hk_driver: HomeDriver, run_driver: HomeDriver
+) -> None:
+    """Only a person's colour ends adaptive lighting."""
+    first = await _setup_light(hass, hk_driver)
+    second = await _add_to_a_bridge(hass, run_driver, {CONF_ADAPTIVE_LIGHTING: True})
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, first, TRANSITION_CONTROL_WRITE)
+
+    await _write_control(hass, second, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+
+    assert await _read_control(first)
+    assert await _read_control(second)
 
 
 async def test_the_tile_keeps_its_temperature_when_the_point_is_not_sent(
