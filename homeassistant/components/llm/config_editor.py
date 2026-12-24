@@ -81,7 +81,9 @@ async def async_get_stored_config(
         return None
     try:
         await _async_check_source(editor, entry.domain)
-        if not isinstance(config := await editor.async_get(entry.unique_id), dict):
+        if not isinstance(
+            config := await editor.async_get(entry.unique_id, for_edit=True), dict
+        ):
             return None
         version = config_hash(config)
     except HomeAssistantError:
@@ -176,9 +178,13 @@ async def async_update_config(
 
 
 def _save_result(editor: ConfigEditor[Any], entity_id: str) -> ToolResult:
-    """Reload may register an unavailable entity if validation fails."""
+    """Report when a saved entity is missing or unavailable after reload."""
     result = ToolResult(data={"entity_id": entity_id})
-    if editor.hass.states.is_state(entity_id, STATE_UNAVAILABLE):
+    if (state := editor.hass.states.get(entity_id)) is None:
+        result.data["warning"] = (
+            f"Saved to {editor.path}, but {entity_id} has not loaded."
+        )
+    elif state.state == STATE_UNAVAILABLE:
         result.data["warning"] = (
             f"Saved to {editor.path}, but {entity_id} is unavailable."
         )

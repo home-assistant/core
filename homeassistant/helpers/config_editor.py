@@ -77,19 +77,26 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
     def _delete_value(self, data: _DataT, key: str) -> Config | None:
         """Remove a config item and return its previous value."""
 
-    async def _async_read(self) -> _DataT:
+    async def _async_read(self, *, for_edit: bool) -> _DataT:
         """Read the current contents under the mutation lock."""
         current = await self.hass.async_add_executor_job(
             _read, self.hass.config.path(self.path)
         )
         if not current:
             return self._empty_config()
+        # An update visits every item, even those after the requested ID.
+        if (
+            for_edit
+            and isinstance(current, list)
+            and not all(isinstance(item, dict) for item in current)
+        ):
+            raise HomeAssistantError(f"Expected a list of mappings in {self.path}.")
         return cast(_DataT, current)
 
-    async def async_get(self, key: str) -> Config | None:
-        """Return the stored config, or None if the item does not exist."""
+    async def async_get(self, key: str, *, for_edit: bool = False) -> Config | None:
+        """Return a stored item, optionally checking the collection for edits."""
         async with self._lock:
-            return self._get_value(await self._async_read(), key)
+            return self._get_value(await self._async_read(for_edit=for_edit), key)
 
     def _check_revision(
         self, current: _DataT, key: str, expected_hash: str | None
@@ -122,7 +129,7 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
 
         await self.async_validate(self.hass, key, value)
         async with self._lock:
-            current = await self._async_read()
+            current = await self._async_read(for_edit=expected_hash is not Undefined)
             if expected_hash is not Undefined:
                 self._check_revision(current, key, expected_hash)
             self._write_value(current, key, value)
@@ -150,7 +157,7 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
     ) -> Config | None:
         """Delete the specified revision, or any revision if omitted."""
         async with self._lock:
-            current = await self._async_read()
+            current = await self._async_read(for_edit=expected_hash is not Undefined)
             if expected_hash is not Undefined:
                 self._check_revision(current, key, expected_hash)
             if (value := self._delete_value(current, key)) is None:
