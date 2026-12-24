@@ -426,16 +426,14 @@ async def test_get_recommendations_action(
 
 
 @pytest.mark.parametrize(
-    ("schema_version", "extra_data", "expected_kwargs"),
+    ("extra_data", "expected_kwargs"),
     [
         pytest.param(
-            101,
             {MusicAssistantServiceArgument.USERNAME: "john"},
             {"require_schema": 101, "user": "john"},
             id="given_user",
         ),
         pytest.param(
-            101,
             {},
             {
                 "require_schema": 101,
@@ -452,12 +450,11 @@ async def test_get_recommendations_action(
 async def test_get_recommendation_items_action(
     hass: HomeAssistant,
     music_assistant_client: MagicMock,
-    schema_version: int,
     extra_data: dict[str, Any],
     expected_kwargs: dict[str, Any],
 ) -> None:
     """Test get_recommendation_items returns the playable items of a row."""
-    music_assistant_client.server_info.schema_version = schema_version
+    music_assistant_client.server_info.schema_version = 101
     entry = await setup_integration_from_fixtures(hass, music_assistant_client)
     music_assistant_client.send_command.return_value = [
         Track(
