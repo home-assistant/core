@@ -2,7 +2,7 @@
   "domain": "ecobee",
   "name": "ecobee",
   "categories": ["climate.thermostats_heating"],
-  "codeowners": [],
+  "codeowners": ["@nkgilley"],
   "config_flow": true,
   "connectivity": ["cloud"],
   "documentation": "https://www.home-assistant.io/integrations/ecobee",
