@@ -358,6 +358,7 @@ RPC_SENSORS: Final = (
         sub_key="value",
         translation_key="relay_status",
         entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
         role="c1c2_relay_status",
         models={MODEL_LINKEDGO_ST1820_THERMOSTAT},
     ),
