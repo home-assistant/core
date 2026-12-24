@@ -340,12 +340,16 @@ class Light(HomeAccessory):
         new_state = event.data["new_state"]
         # Only a change confirms a power request. The state a replacement
         # accessory loads, or an attribute update, may be older than it.
-        if new_state and new_state.state in (STATE_ON, STATE_OFF):
-            old_state = event.data["old_state"]
+        old_state = event.data["old_state"]
+        if (
+            new_state
+            and new_state.state in (STATE_ON, STATE_OFF)
+            and (old_state is None or old_state.state != new_state.state)
+        ):
             if new_state.state == STATE_OFF:
                 self._light_commands.pending_turn_off.clear()
                 self._light_commands.curve_hold.clear()
-            elif old_state is None or old_state.state != STATE_ON:
+            else:
                 self._light_commands.forget_turn_on()
         if new_state and new_state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
             # The base class does not compare across an unavailable spell. A light

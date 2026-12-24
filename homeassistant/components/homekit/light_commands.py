@@ -82,6 +82,7 @@ class _ExpiringFlag:
         self._hass = hass
         self._lifetime = lifetime
         self._cancel: CALLBACK_TYPE | None = None
+        self._expired = False
 
     def __bool__(self) -> bool:
         """Whether the flag is set."""
@@ -99,13 +100,14 @@ class _ExpiringFlag:
 
     @callback
     def restart(self) -> None:
-        """Count the lifetime again, if the flag is still set."""
-        if self:
+        """Count the lifetime again, unless the flag was cleared."""
+        if self or self._expired:
             self.set()
 
     @callback
     def clear(self) -> None:
         """Drop the flag now."""
+        self._expired = False
         if self._cancel:
             self._cancel()
             self._cancel = None
@@ -113,6 +115,7 @@ class _ExpiringFlag:
     @callback
     def _async_expire(self, _now: datetime) -> None:
         self._cancel = None
+        self._expired = True
 
 
 @dataclass
@@ -517,18 +520,20 @@ class LightCommandSlot:
         if intent is None or not overwrote_newer:
             return
         intent = replace(intent, char_values=dict(intent.char_values), repeat=True)
-        if self._active is None and self._waiting is None:
+        if (waiting := self._waiting) is not None:
+            # What waits is newer than what is repeated. A request is still one
+            # to count, a curve point is not.
+            intent = replace(
+                self._merge(intent, waiting),
+                repeat=waiting.repeat or waiting.curve_only,
+            )
+        if intent.repeat and intent.turn_off_token is not None:
+            # The light may have confirmed the first Off before the late call.
+            intent.turn_off_token = self.request_turn_off(confirmable=True)
+        if self._active is None and waiting is None:
             self.submit(intent)
-            return
-        # What waits is newer than what is repeated.
-        if (waiting := self._waiting) is None:
+        else:
             self._waiting = intent
-            return
-        # A request that waits is still one to count, a curve point is not.
-        self._waiting = replace(
-            self._merge(intent, waiting),
-            repeat=waiting.repeat or waiting.curve_only,
-        )
 
     def _release(self) -> None:
         """Free the slot for the next command, the one waiting first."""

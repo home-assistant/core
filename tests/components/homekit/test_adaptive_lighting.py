@@ -66,6 +66,7 @@ from homeassistant.components.homekit.const import (
 from homeassistant.components.homekit.light_commands import (
     LIGHT_CALL_ABANDON_TIMEOUT,
     LIGHT_COMMAND_WAIT_TIMEOUT,
+    POWER_CONFIRM_TIMEOUT,
 )
 from homeassistant.components.homekit.services import HomeKitService
 from homeassistant.components.homekit.type_lights import (
@@ -81,6 +82,7 @@ from homeassistant.components.light import (
 )
 from homeassistant.const import (
     ATTR_ENTITY_ID,
+    ATTR_FRIENDLY_NAME,
     ATTR_GROUP_ENTITIES,
     ATTR_SERVICE,
     CONF_NAME,
@@ -4018,6 +4020,158 @@ async def test_an_off_in_flight_holds_the_curve_after_the_light_reported_off(
     await hass.async_block_till_done()
 
     assert not call_turn_on
+
+
+async def test_a_slow_off_holds_back_colours_from_the_end_of_its_call(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """An Off that takes longer than its guard is not undone by a colour."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_ON)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    off_returns = asyncio.Event()
+
+    async def turn_off(call: ServiceCall) -> None:
+        await off_returns.wait()
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_off", turn_off)
+    await _send_chars(hk_driver, acc, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    _let_time_pass(hass, POWER_CONFIRM_TIMEOUT + 1)
+    await asyncio.sleep(0)
+    off_returns.set()
+    await hass.async_block_till_done()
+
+    await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
+    assert not call_turn_on
+
+    _let_time_pass(hass, POWER_CONFIRM_TIMEOUT + 1)
+    await asyncio.sleep(0)
+    await _write_chars(hass, hk_driver, acc, {"color_temp": 310})
+    assert len(call_turn_on) == 1
+
+
+async def test_a_slow_off_the_light_confirmed_holds_nothing_back(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The end of the call does not bring back a guard that is no longer needed."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_ON)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    off_returns = asyncio.Event()
+
+    async def turn_off(call: ServiceCall) -> None:
+        await off_returns.wait()
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_off", turn_off)
+    await _send_chars(hk_driver, acc, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    _let_time_pass(hass, POWER_CONFIRM_TIMEOUT + 1)
+    await asyncio.sleep(0)
+    _report_the_light(hass, STATE_OFF)
+    await asyncio.sleep(0)
+    off_returns.set()
+    await hass.async_block_till_done()
+
+    _report_the_light(hass, STATE_ON)
+    await asyncio.sleep(0)
+    await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
+
+    assert len(call_turn_on) == 1
+
+
+async def test_an_update_of_a_light_that_stays_off_does_not_confirm_an_off(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The On sent before the Off may still be reported."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_OFF)
+    on_returns = asyncio.Event()
+    landed = await _start_a_held_turn_on(hass, hk_driver, acc, on_returns)
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
+    await _send_chars(hk_driver, acc, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    state = hass.states.get("light.demo")
+    assert state is not None
+    hass.states.async_set(
+        "light.demo", STATE_OFF, {**state.attributes, ATTR_FRIENDLY_NAME: "Renamed"}
+    )
+    await asyncio.sleep(0)
+    on_returns.set()
+    await hass.async_block_till_done()
+    _report_the_light(hass, STATE_ON)
+    await asyncio.sleep(0)
+    await _write_a_curve_point(hass, acc)
+
+    assert len(landed) == 1
+
+
+async def test_a_repeated_off_holds_the_curve_back_again(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The light confirmed the first Off, then the late turn-on was reported."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_ON)
+    landed, turned_off, hung_call = await _abandon_a_hung_turn_on(hass, acc)
+    await _write_after_the_queue_gave_up(hass, hk_driver, acc, {"on": 0})
+    _report_the_light(hass, STATE_OFF)
+    await asyncio.sleep(0)
+    assert not acc.turn_off_pending
+
+    hung_call.set()
+    await hass.async_block_till_done()
+    assert len(turned_off) == 2
+    _report_the_light(hass, STATE_ON)
+    await asyncio.sleep(0)
+    await _write_a_curve_point(hass, acc)
+    assert len(landed) == 1
+
+    _report_the_light(hass, STATE_OFF)
+    await asyncio.sleep(0)
+    assert not acc.turn_off_pending
+
+
+async def test_an_on_waiting_behind_a_late_call_is_not_held_back_by_an_old_off(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Only the Off that is really repeated gets its guards back."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_ON)
+    _, _, hung_call = await _abandon_a_hung_turn_on(hass, acc)
+    off_gate = asyncio.Event()
+
+    async def turn_off(call: ServiceCall) -> None:
+        await off_gate.wait()
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_off", turn_off)
+    await _write_after_the_queue_gave_up(hass, hk_driver, acc, {"on": 0})
+    await _send_chars(hk_driver, acc, {"on": 1})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    hung_call.set()
+    await asyncio.sleep(0)
+    off_gate.set()
+    await hass.async_block_till_done()
+
+    assert not acc.turn_off_pending
+    assert acc.turn_on_pending
+
+
+async def _start_a_held_turn_on(
+    hass: HomeAssistant, hk_driver: HomeDriver, acc: Light, returns: asyncio.Event
+) -> list[ServiceCall]:
+    """Switch the light on with a call that returns when told to."""
+    started: list[ServiceCall] = []
+
+    async def turn_on(call: ServiceCall) -> None:
+        started.append(call)
+        await returns.wait()
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", turn_on)
+    await _send_chars(hk_driver, acc, {"on": 1})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    return started
 
 
 async def test_repeating_on_keeps_a_turn_on_that_is_not_confirmed(
