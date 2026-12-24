@@ -3,6 +3,7 @@
 from collections.abc import Generator
 from unittest.mock import patch
 
+from bluetooth_auto_recovery import AdapterRecoveryResult
 from dbus_fast.aio import message_bus
 import habluetooth.util as habluetooth_utils
 import pytest
@@ -18,7 +19,11 @@ def disable_dbus_socket():
 @pytest.fixture(name="disable_bluetooth_auto_recovery", autouse=True, scope="package")
 def disable_bluetooth_auto_recovery():
     """Mock out auto recovery."""
-    with patch.object(habluetooth_utils, "recover_adapter"):
+    with patch.object(
+        habluetooth_utils,
+        "recover_adapter_with_result",
+        return_value=AdapterRecoveryResult(False, None),
+    ):
         yield
 
 

@@ -90,7 +90,9 @@ class SystemBridgeNotifyEntity(SystemBridgeEntity, NotifyEntity):
     _attr_name = None
 
     @override
-    async def async_send_message(self, message: str, title: str | None = None) -> None:
+    async def async_send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a message via notify.send_message action."""
         await _async_send_notification(
             self.coordinator,

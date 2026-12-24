@@ -30,8 +30,12 @@ class _TokenStoreT(TypedDict):
 
 
 def token_store(hass: HomeAssistant, user_id: str) -> Store[_TokenStoreT]:
-    """Return the store of the cached tokens of an account (by its user id)."""
-    return Store(hass, STORAGE_VER, f"{DOMAIN}.{user_id}")
+    """Return the store of the cached tokens of an account (by its user id).
+
+    The key is the user id (the config entry's unique id), rather than the entry id, as
+    the config flow saves its tokens before the entry exists.
+    """
+    return Store(hass, STORAGE_VER, f"{DOMAIN}.{user_id}", private=True)
 
 
 class TokenManager(AbstractTokenManager, AbstractSessionManager):

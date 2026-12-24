@@ -2,6 +2,7 @@
 
 import copy
 from types import ModuleType
+from typing import Any
 from unittest.mock import MagicMock
 
 import probatio
@@ -43,7 +44,9 @@ class MockNotifyEntity(MockEntity, NotifyEntity):
 
     send_message_mock_calls = MagicMock()
 
-    async def async_send_message(self, message: str, title: str | None = None) -> None:
+    async def async_send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a notification message."""
         self.send_message_mock_calls(message, title=title)
 
@@ -53,9 +56,26 @@ class MockNotifyEntityNonAsync(MockEntity, NotifyEntity):
 
     send_message_mock_calls = MagicMock()
 
-    def send_message(self, message: str, title: str | None = None) -> None:
+    def send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a notification message."""
         self.send_message_mock_calls(message, title=title)
+
+
+class MockNotifyEntitySyncKwargs(MockEntity, NotifyEntity):
+    """Mock sync notify entity that records keyword arguments."""
+
+    def __init__(self, **values: Any) -> None:
+        """Initialize the entity."""
+        super().__init__(**values)
+        self.send_message_mock_calls = MagicMock()
+
+    def send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
+        """Send a notification message."""
+        self.send_message_mock_calls(message, title=title, **kwargs)
 
 
 class MockNotifyEntityWithException(MockEntity, NotifyEntity):
@@ -63,7 +83,9 @@ class MockNotifyEntityWithException(MockEntity, NotifyEntity):
 
     send_message_mock_calls = MagicMock()
 
-    async def async_send_message(self, message: str, title: str | None = None) -> None:
+    async def async_send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a notification message."""
         self.send_message_mock_calls(message, title=title)
         raise HomeAssistantError
@@ -423,4 +445,41 @@ def test_deprecated_constants(
     """Test deprecated constants."""
     import_and_test_deprecated_constant_enum(
         caplog, module, replacement, prefix, "2028.2.0"
+    )
+
+
+@pytest.mark.usefixtures("config_flow_fixture")
+@pytest.mark.parametrize(
+    ("supported_features", "expected_title"),
+    [
+        pytest.param(NotifyEntityFeature.TITLE, "My title", id="title"),
+        pytest.param(NotifyEntityFeature(0), None, id="no_title"),
+    ],
+)
+async def test_async_send_message_forwards_kwargs(
+    hass: HomeAssistant,
+    supported_features: NotifyEntityFeature,
+    expected_title: str | None,
+) -> None:
+    """Test the base async_send_message forwards extra keyword arguments."""
+    entity = MockNotifyEntitySyncKwargs(
+        name="test", entity_id="notify.test", supported_features=supported_features
+    )
+    config_entry = MockConfigEntry(domain="test")
+    config_entry.add_to_hass(hass)
+    mock_integration(
+        hass,
+        MockModule(
+            "test",
+            async_setup_entry=help_async_setup_entry_init,
+            async_unload_entry=help_async_unload_entry,
+        ),
+    )
+    setup_test_component_platform(hass, DOMAIN, [entity], from_config_entry=True)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+
+    await entity.async_send_message("Test message", "My title", extra="value")
+
+    entity.send_message_mock_calls.assert_called_once_with(
+        "Test message", title=expected_title, extra="value"
     )

@@ -3,6 +3,7 @@
 from collections.abc import Awaitable, Callable, Coroutine
 from functools import wraps
 import logging
+import math
 import re
 from typing import Any, Concatenate, override
 
@@ -20,6 +21,7 @@ from homeassistant.components.media_player import (
 )
 from homeassistant.const import ATTR_ENTITY_ID, CONF_DEVICE_ID, CONF_NAME, CONF_TYPE
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -32,7 +34,7 @@ from .browse_media import (
     library_payload,
     media_source_content_filter,
 )
-from .connection import KodiConfigEntry
+from .connection import KodiConfigEntry, _error_text
 from .const import DOMAIN, EVENT_TURN_OFF, EVENT_TURN_ON
 
 _LOGGER = logging.getLogger(__name__)
@@ -58,6 +60,24 @@ MEDIA_TYPES = {
     "audio": MediaType.MUSIC,
 }
 
+
+def _validation_error(key: str, **placeholders: str) -> ServiceValidationError:
+    """Return a translated error for invalid input of an action."""
+    return ServiceValidationError(
+        translation_domain=DOMAIN,
+        translation_key=key,
+        translation_placeholders=placeholders or None,
+    )
+
+
+def _media_id(media_id: str | int) -> int:
+    """Return the media ID of an action as a number."""
+    try:
+        return int(media_id)
+    except ValueError as err:
+        raise _validation_error("invalid_media_id", media_id=str(media_id)) from err
+
+
 MAP_KODI_MEDIA_TYPES: dict[MediaType | str, str] = {
     MediaType.MOVIE: "movieid",
     MediaType.EPISODE: "episodeid",
@@ -76,14 +96,32 @@ async def async_setup_entry(
     if (uid := config_entry.unique_id) is None:
         uid = config_entry.entry_id
 
-    entity = KodiEntity(config_entry.runtime_data, name, uid)
+    entity = KodiEntity(config_entry.runtime_data, name, uid, config_entry.title)
     async_add_entities([entity], update_before_add=True)
+
+
+def _kodi_error(entity: KodiEntity, func: str, exc: Exception) -> HomeAssistantError:
+    """Return the translated error of a failed Kodi request."""
+    _LOGGER.debug(
+        "Running %s on %s failed: %s", func, entity.device_name, _error_text(exc)
+    )
+    if entity.state == MediaPlayerState.OFF:
+        translation_key = "kodi_off"
+    elif isinstance(exc, ProtocolError):
+        translation_key = "kodi_error"
+    else:
+        translation_key = "communication_error"
+    return HomeAssistantError(
+        translation_domain=DOMAIN,
+        translation_key=translation_key,
+        translation_placeholders={"name": entity.device_name},
+    )
 
 
 def cmd[_KodiEntityT: KodiEntity, **_P](
     func: Callable[Concatenate[_KodiEntityT, _P], Awaitable[Any]],
 ) -> Callable[Concatenate[_KodiEntityT, _P], Coroutine[Any, Any, None]]:
-    """Catch command exceptions."""
+    """Raise a translated error when Kodi fails a command."""
 
     @wraps(func)
     async def wrapper(obj: _KodiEntityT, *args: _P.args, **kwargs: _P.kwargs) -> None:
@@ -91,17 +129,7 @@ def cmd[_KodiEntityT: KodiEntity, **_P](
         try:
             await func(obj, *args, **kwargs)
         except (TransportError, ProtocolError) as exc:
-            # If Kodi is off, we expect calls to fail.
-            if obj.state == MediaPlayerState.OFF:
-                log_function = _LOGGER.debug
-            else:
-                log_function = _LOGGER.error
-            log_function(
-                "Error calling %s on entity %s: %r",
-                func.__name__,
-                obj.entity_id,
-                exc,
-            )
+            raise _kodi_error(obj, func.__name__, exc) from exc
 
     return wrapper
 
@@ -129,12 +157,13 @@ class KodiEntity(MediaPlayerEntity):
         | MediaPlayerEntityFeature.VOLUME_STEP
     )
 
-    def __init__(self, manager, name, uid):
+    def __init__(self, manager, name, uid, title):
         """Initialize the Kodi entity."""
         self._manager = manager
         self._connection = manager.connection
         self._kodi = manager.kodi
         self._attr_unique_id = uid
+        self._title = title
         self._device_id = None
         self._state_generation = 0
         self._players = None
@@ -151,6 +180,16 @@ class KodiEntity(MediaPlayerEntity):
             manufacturer="Kodi",
             name=name,
         )
+
+    @property
+    def device_name(self) -> str:
+        """Return the name of the device as the user sees it."""
+        if (device := self.device_entry) is not None and (
+            name := device.name_by_user or device.name
+        ):
+            return name
+        # A Kodi added by hand has no device name
+        return self._title
 
     def _reset_state(self, players=None):
         self._state_generation += 1
@@ -282,9 +321,19 @@ class KodiEntity(MediaPlayerEntity):
         self._refresh_requested = True
         while self._refresh_requested:
             self._refresh_requested = False
-            await self._async_update_state()
+            try:
+                await self._async_update_state()
+            except (TransportError, ProtocolError) as error:
+                # If Kodi is off, we expect calls to fail
+                log_function = (
+                    _LOGGER.debug
+                    if self.state == MediaPlayerState.OFF
+                    else _LOGGER.error
+                )
+                log_function(
+                    "Error refreshing %s: %s", self.device_name, _error_text(error)
+                )
 
-    @cmd
     async def _async_update_state(self) -> None:
         """Retrieve the state of Kodi and of the playing item."""
         if not self._connection.connected:
@@ -579,7 +628,11 @@ class KodiEntity(MediaPlayerEntity):
     @override
     async def async_media_seek(self, position: float) -> None:
         """Send seek command."""
-        await self._kodi.media_seek(position)
+        # The schema of media_seek lets an infinite or too large position through
+        if not math.isfinite(position * 1000):
+            raise _validation_error("invalid_seek_position", position=str(position))
+        if not await self._kodi.media_seek(position):
+            raise _validation_error("no_active_player_seek", name=self.device_name)
 
     @cmd
     @override
@@ -597,9 +650,9 @@ class KodiEntity(MediaPlayerEntity):
         media_type_lower = media_type.lower()
 
         if media_type_lower == MediaType.CHANNEL:
-            await self._kodi.play_channel(int(media_id))
+            await self._kodi.play_channel(_media_id(media_id))
         elif media_type_lower == MediaType.PLAYLIST:
-            await self._kodi.play_playlist(int(media_id))
+            await self._kodi.play_playlist(_media_id(media_id))
         elif media_type_lower == "file":
             await self._kodi.play_file(media_id)
         elif media_type_lower == "directory":
@@ -609,8 +662,9 @@ class KodiEntity(MediaPlayerEntity):
             MediaType.ALBUM,
             MediaType.TRACK,
         ]:
+            library_id = _media_id(media_id)
             await self.async_clear_playlist()
-            await self.async_add_to_playlist(media_type_lower, media_id)
+            await self.async_add_to_playlist(media_type_lower, library_id)
             await self._kodi.play_playlist(0)
         elif media_type_lower in [
             MediaType.MOVIE,
@@ -619,7 +673,7 @@ class KodiEntity(MediaPlayerEntity):
             MediaType.TVSHOW,
         ]:
             await self._kodi.play_item(
-                {MAP_KODI_MEDIA_TYPES[media_type_lower]: int(media_id)}
+                {MAP_KODI_MEDIA_TYPES[media_type_lower]: _media_id(media_id)}
             )
         else:
             media_id = async_process_play_media_url(self.hass, media_id)
@@ -630,9 +684,8 @@ class KodiEntity(MediaPlayerEntity):
     @override
     async def async_set_shuffle(self, shuffle: bool) -> None:
         """Set shuffle mode, for the first player."""
-        if self._no_active_players:
-            raise RuntimeError("Error: No active player.")
-        await self._kodi.set_shuffle(shuffle)
+        if not await self._kodi.set_shuffle(shuffle):
+            raise _validation_error("no_active_player", name=self.device_name)
 
     async def async_call_method(self, method, **kwargs):
         """Run Kodi JSONRPC API method with params."""

@@ -41,7 +41,6 @@ async def async_setup_entry(
         raise ConfigEntryError(
             translation_domain=DOMAIN,
             translation_key="link_settings_in_use",
-            translation_placeholders={"error": str(err)},
         ) from err
 
     device = restricted_device(unit)
