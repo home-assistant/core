@@ -18,6 +18,7 @@ from . import (
     DATASET_CH16,
     TEST_BORDER_AGENT_EXTENDED_ADDRESS,
     TEST_BORDER_AGENT_ID,
+    assert_new_network_dataset,
 )
 
 
@@ -158,7 +159,9 @@ async def test_create_network(
     """Test create network."""
 
     with (
-        patch("python_otbr_api.OTBR.create_active_dataset") as create_dataset_mock,
+        patch(
+            "python_otbr_api.OTBR.set_active_dataset_tlvs"
+        ) as set_active_dataset_tlvs_mock,
         patch("python_otbr_api.OTBR.factory_reset") as factory_reset_mock,
         patch("python_otbr_api.OTBR.set_enabled") as set_enabled_mock,
         patch(
@@ -171,10 +174,6 @@ async def test_create_network(
         patch(
             "homeassistant.components.thread.dataset_store.DatasetStore.async_add"
         ) as mock_add,
-        patch(
-            "homeassistant.components.otbr.util.random.randint",
-            return_value=0x1234,
-        ),
     ):
         await websocket_client.send_json_auto_id(
             {
@@ -187,10 +186,9 @@ async def test_create_network(
         assert msg["success"]
         assert msg["result"] is None
 
-    create_dataset_mock.assert_called_once_with(
-        python_otbr_api.models.ActiveDataSet(
-            channel=15, network_name="ha-thread-1234", pan_id=0x1234
-        )
+    set_active_dataset_tlvs_mock.assert_called_once()
+    assert_new_network_dataset(
+        set_active_dataset_tlvs_mock.mock_calls[0][1][0].hex(), 15
     )
     factory_reset_mock.assert_called_once_with()
     assert len(set_enabled_mock.mock_calls) == 2
@@ -259,7 +257,7 @@ async def test_create_network_fails_2(
             "python_otbr_api.OTBR.set_enabled",
         ),
         patch(
-            "python_otbr_api.OTBR.create_active_dataset",
+            "python_otbr_api.OTBR.set_active_dataset_tlvs",
             side_effect=python_otbr_api.OTBRError,
         ),
         patch("python_otbr_api.OTBR.factory_reset"),
@@ -293,7 +291,7 @@ async def test_create_network_fails_3(
             side_effect=[None, python_otbr_api.OTBRError],
         ),
         patch(
-            "python_otbr_api.OTBR.create_active_dataset",
+            "python_otbr_api.OTBR.set_active_dataset_tlvs",
         ),
         patch(
             "python_otbr_api.OTBR.factory_reset",
@@ -324,7 +322,7 @@ async def test_create_network_fails_4(
     """Test create network."""
     with (
         patch("python_otbr_api.OTBR.set_enabled"),
-        patch("python_otbr_api.OTBR.create_active_dataset"),
+        patch("python_otbr_api.OTBR.set_active_dataset_tlvs"),
         patch(
             "python_otbr_api.OTBR.get_active_dataset_tlvs",
             side_effect=python_otbr_api.OTBRError,
@@ -358,7 +356,7 @@ async def test_create_network_fails_5(
     """Test create network."""
     with (
         patch("python_otbr_api.OTBR.set_enabled"),
-        patch("python_otbr_api.OTBR.create_active_dataset"),
+        patch("python_otbr_api.OTBR.set_active_dataset_tlvs"),
         patch("python_otbr_api.OTBR.get_active_dataset_tlvs", return_value=None),
         patch("python_otbr_api.OTBR.factory_reset"),
         patch(
@@ -387,7 +385,7 @@ async def test_create_network_fails_6(
     """Test create network."""
     with (
         patch("python_otbr_api.OTBR.set_enabled"),
-        patch("python_otbr_api.OTBR.create_active_dataset"),
+        patch("python_otbr_api.OTBR.set_active_dataset_tlvs"),
         patch("python_otbr_api.OTBR.get_active_dataset_tlvs", return_value=None),
         patch(
             "python_otbr_api.OTBR.factory_reset",
