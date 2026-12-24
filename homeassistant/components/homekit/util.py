@@ -188,13 +188,30 @@ def _validate_floor_rgb_color(values: dict) -> dict:
     return values
 
 
+def _validate_color_temp_range(values: dict[str, Any]) -> dict[str, Any]:
+    """The limits are checked against the light later, here against each other."""
+    if (
+        CONF_MIN_COLOR_TEMP_KELVIN in values
+        and CONF_MAX_COLOR_TEMP_KELVIN in values
+        and values[CONF_MIN_COLOR_TEMP_KELVIN] > values[CONF_MAX_COLOR_TEMP_KELVIN]
+    ):
+        raise probatio.Invalid(
+            f"{CONF_MIN_COLOR_TEMP_KELVIN} must not be above "
+            f"{CONF_MAX_COLOR_TEMP_KELVIN}"
+        )
+    return values
+
+
+# Zero would read as a limit that is not set.
+_KELVIN = probatio.All(probatio.Coerce(int), probatio.Range(min=1))
+
 LIGHT_SCHEMA = probatio.All(
     BASIC_INFO_SCHEMA.extend(
         {
             probatio.Optional(CONF_ADAPTIVE_LIGHTING): cv.boolean,
-            probatio.Optional(CONF_MIN_COLOR_TEMP_KELVIN): cv.positive_int,
-            probatio.Optional(CONF_MAX_COLOR_TEMP_KELVIN): cv.positive_int,
-            probatio.Inclusive(CONF_RGB_BELOW_KELVIN, "warm_rgb"): cv.positive_int,
+            probatio.Optional(CONF_MIN_COLOR_TEMP_KELVIN): _KELVIN,
+            probatio.Optional(CONF_MAX_COLOR_TEMP_KELVIN): _KELVIN,
+            probatio.Inclusive(CONF_RGB_BELOW_KELVIN, "warm_rgb"): _KELVIN,
             probatio.Inclusive(CONF_WARM_RGB_COLOR, "warm_rgb"): probatio.All(
                 probatio.Coerce(tuple), probatio.ExactSequence((cv.byte,) * 3)
             ),
@@ -204,6 +221,7 @@ LIGHT_SCHEMA = probatio.All(
         }
     ),
     _validate_floor_rgb_color,
+    _validate_color_temp_range,
 )
 
 FEATURE_SCHEMA = BASIC_INFO_SCHEMA.extend(

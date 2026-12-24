@@ -1,5 +1,6 @@
 """Test HomeKit util module."""
 
+from typing import Any
 from unittest.mock import MagicMock, Mock, patch
 
 import probatio
@@ -21,6 +22,7 @@ from homeassistant.components.homekit.const import (
     CONF_LINKED_VALVE_DURATION,
     CONF_LINKED_VALVE_END_TIME,
     CONF_LOW_BATTERY_THRESHOLD,
+    CONF_MAX_COLOR_TEMP_KELVIN,
     CONF_MAX_FPS,
     CONF_MAX_HEIGHT,
     CONF_MAX_WIDTH,
@@ -627,6 +629,59 @@ def test_validate_entity_config_warm_rgb_color() -> None:
 def test_validate_entity_config_rejects_bad_warm_rgb(config: dict) -> None:
     """Malformed warm colour options are rejected."""
     with pytest.raises(probatio.Invalid):
+        vec({"light.demo": config})
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        pytest.param({CONF_MIN_COLOR_TEMP_KELVIN: 2700}, id="minimum"),
+        pytest.param({CONF_MAX_COLOR_TEMP_KELVIN: 6500}, id="maximum"),
+        pytest.param(
+            {CONF_MIN_COLOR_TEMP_KELVIN: 2700, CONF_MAX_COLOR_TEMP_KELVIN: 6500},
+            id="both",
+        ),
+        pytest.param(
+            {CONF_MIN_COLOR_TEMP_KELVIN: 4000, CONF_MAX_COLOR_TEMP_KELVIN: 4000},
+            id="equal",
+        ),
+    ],
+)
+def test_validate_entity_config_color_temp_range(config: dict[str, int]) -> None:
+    """The colour temperature limits are accepted alone or in order."""
+    assert vec({"light.demo": config})["light.demo"].items() >= config.items()
+
+
+@pytest.mark.parametrize(
+    ("config", "message"),
+    [
+        pytest.param(
+            {CONF_MIN_COLOR_TEMP_KELVIN: 0},
+            "value must be at least 1",
+            id="zero_minimum",
+        ),
+        pytest.param(
+            {CONF_MAX_COLOR_TEMP_KELVIN: 0},
+            "value must be at least 1",
+            id="zero_maximum",
+        ),
+        pytest.param(
+            {CONF_RGB_BELOW_KELVIN: 0, CONF_WARM_RGB_COLOR: [255, 124, 7]},
+            "value must be at least 1",
+            id="zero_rgb_below",
+        ),
+        pytest.param(
+            {CONF_MIN_COLOR_TEMP_KELVIN: 6500, CONF_MAX_COLOR_TEMP_KELVIN: 2700},
+            "min_color_temp_kelvin must not be above max_color_temp_kelvin",
+            id="inverted_range",
+        ),
+    ],
+)
+def test_validate_entity_config_rejects_bad_kelvin(
+    config: dict[str, Any], message: str
+) -> None:
+    """A temperature of zero or an inverted range is an error, not ignored."""
+    with pytest.raises(probatio.Invalid, match=message):
         vec({"light.demo": config})
 
 
