@@ -2,10 +2,11 @@
 
 from datetime import datetime
 from typing import override
+import uuid
 
 import probatio
 
-from homeassistant.components.llm import LLMTools
+from homeassistant.components.llm import LLMTools, config_editor
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
@@ -26,6 +27,7 @@ from homeassistant.helpers.llm import (
 )
 from homeassistant.util.json import JsonObjectType, JsonValueType, json_loads_object
 
+from .config import async_get_config_editor
 from .const import DATA_COMPONENT, DOMAIN, AutomationEntityStateAttribute
 
 _LIMIT = 50
@@ -131,7 +133,8 @@ class GetConfigTool(Tool):
     description = (
         "Get the configuration of an automation: its triggers, conditions and "
         "actions, or the blueprint it uses with its inputs. Use "
-        "automation__list_automations or search__search to find the entity_id."
+        "automation__list_automations or search__search to find the entity_id. "
+        "Editable configurations include the config_hash required for updates."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
@@ -151,6 +154,10 @@ class GetConfigTool(Tool):
     ) -> ToolResult:
         """Return the configuration of the automation."""
         entity_id: str = self.parameters(tool_input.tool_args)["entity_id"]
+        if stored := await config_editor.async_get_stored_config(
+            async_get_config_editor(hass), entity_id, DOMAIN
+        ):
+            return stored
         if (
             (component := hass.data.get(DATA_COMPONENT)) is None
             or (entity := component.get_entity(entity_id)) is None
@@ -165,6 +172,110 @@ class GetConfigTool(Tool):
         )
 
 
+_CONFIG_DESCRIPTION = (
+    "Use alias, triggers, conditions and actions, or alias and use_blueprint "
+    "with path and input."
+)
+
+
+class CreateAutomationTool(Tool):
+    """Create an automation in automations.yaml."""
+
+    name = "automation__create_automation"
+    title = "Create automation"
+    description = (
+        "Create an automation and return its entity_id after reload. The ID is "
+        "generated. Omit id from config."
+    )
+    annotations = ToolAnnotations(
+        read_only=False, destructive=False, idempotent=False, open_world=False
+    )
+    integration = DOMAIN
+    parameters = probatio.Schema(
+        {
+            probatio.Required("config", description=_CONFIG_DESCRIPTION): dict,
+        }
+    )
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Validate and store the new automation."""
+        args = self.parameters(tool_input.tool_args)
+        key = uuid.uuid4().hex
+        return await config_editor.async_create_config(
+            async_get_config_editor(hass), DOMAIN, DOMAIN, key, args["config"]
+        )
+
+
+class UpdateAutomationTool(Tool):
+    """Update a stored automation."""
+
+    name = "automation__update_automation"
+    title = "Update automation"
+    description = (
+        "Replace the full configuration of an automation. Read it with "
+        "automation__get_config first. If it changed, read it again and "
+        "reapply the intended changes."
+    )
+    annotations = ToolAnnotations(
+        read_only=False, destructive=True, idempotent=False, open_world=False
+    )
+    integration = DOMAIN
+    parameters = probatio.Schema(
+        {
+            probatio.Required("entity_id"): cv.entity_domain(DOMAIN),
+            probatio.Required("config", description=_CONFIG_DESCRIPTION): dict,
+            probatio.Required(
+                "config_hash",
+                description="The config_hash returned by automation__get_config.",
+            ): str,
+        }
+    )
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Replace the revision read by the caller."""
+        args = self.parameters(tool_input.tool_args)
+        return await config_editor.async_update_config(
+            async_get_config_editor(hass),
+            DOMAIN,
+            args["entity_id"],
+            args["config"],
+            args["config_hash"],
+        )
+
+
+class DeleteAutomationTool(Tool):
+    """Delete a stored automation."""
+
+    name = "automation__delete_automation"
+    title = "Delete automation"
+    description = (
+        "Delete an automation from automations.yaml and return its configuration."
+    )
+    annotations = ToolAnnotations(
+        read_only=False, destructive=True, idempotent=False, open_world=False
+    )
+    integration = DOMAIN
+    parameters = probatio.Schema(
+        {probatio.Required("entity_id"): cv.entity_domain(DOMAIN)}
+    )
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Delete the automation and remove its entity."""
+        args = self.parameters(tool_input.tool_args)
+        return await config_editor.async_delete_config(
+            async_get_config_editor(hass), DOMAIN, args["entity_id"]
+        )
+
+
 @callback
 def async_get_tools(
     hass: HomeAssistant, llm_context: LLMContext, api_id: str
@@ -173,4 +284,12 @@ def async_get_tools(
     if api_id != LLM_API_HOME_ASSISTANT:
         return None
 
-    return LLMTools(tools=[ListAutomationsTool(), GetConfigTool()])
+    return LLMTools(
+        tools=[
+            ListAutomationsTool(),
+            GetConfigTool(),
+            CreateAutomationTool(),
+            UpdateAutomationTool(),
+            DeleteAutomationTool(),
+        ]
+    )

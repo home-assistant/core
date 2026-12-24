@@ -1,5 +1,6 @@
 """Tests for the automation LLM tools."""
 
+from pathlib import Path
 from unittest.mock import patch
 
 import probatio
@@ -22,6 +23,7 @@ from homeassistant.helpers import (
     llm,
 )
 from homeassistant.setup import async_setup_component
+from homeassistant.util import yaml as yaml_util
 from homeassistant.util.json import JsonObjectType
 
 
@@ -112,6 +114,9 @@ async def test_async_get_tools(
     assert [tool.name for tool in tools.tools] == [
         "automation__list_automations",
         "automation__get_config",
+        "automation__create_automation",
+        "automation__update_automation",
+        "automation__delete_automation",
     ]
 
 
@@ -315,3 +320,81 @@ async def test_get_config_of_blueprint_automation(
         "alias": "From blueprint",
         "use_blueprint": use_blueprint,
     }
+
+
+async def test_edit_automation(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    llm_context: llm.LLMContext,
+    entity_registry: er.EntityRegistry,
+    tmp_path: Path,
+) -> None:
+    """Edit through the API and reject an update based on a stale read."""
+    hass.config.config_dir = str(tmp_path)
+    (tmp_path / "configuration.yaml").write_text(
+        "automation: !include automations.yaml\n"
+    )
+    path = tmp_path / "automations.yaml"
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    assert await async_setup_component(hass, "llm", {})
+    await hass.async_block_till_done()
+    llm_context.context = Context(user_id=hass_admin_user.id)
+    api = await llm.async_get_api(hass, llm.LLM_API_HOME_ASSISTANT, llm_context)
+    with pytest.raises(HomeAssistantError):
+        await api.async_call_tool(
+            llm.ToolInput(
+                "automation__create_automation", {"config": {"alias": "Invalid"}}
+            )
+        )
+    assert not path.exists()
+
+    config = {"alias": "Moon", "triggers": [], "actions": []}
+    created = await api.async_call_tool(
+        llm.ToolInput("automation__create_automation", {"config": config})
+    )
+    assert created.data["entity_id"] == "automation.moon"
+    assert hass.states.get("automation.moon") is not None
+
+    target = {"entity_id": "automation.moon"}
+    read = await api.async_call_tool(llm.ToolInput("automation__get_config", target))
+    stored = {"id": created.data["automation_id"], **config}
+    assert read.data["config"] == stored
+    assert isinstance(read.data["config_hash"], str)
+    assert len(read.data["config_hash"]) == 12
+
+    updated = {**stored, "description": "Changed"}
+    with pytest.raises(probatio.Invalid, match="config_hash"):
+        await api.async_call_tool(
+            llm.ToolInput(
+                "automation__update_automation", {**target, "config": updated}
+            )
+        )
+
+    with pytest.raises(HomeAssistantError, match="Cannot change"):
+        await api.async_call_tool(
+            llm.ToolInput(
+                "automation__update_automation",
+                {**read.data, "config": {**config, "id": "other"}},
+            )
+        )
+
+    await api.async_call_tool(
+        llm.ToolInput("automation__update_automation", {**read.data, "config": updated})
+    )
+    await hass.async_block_till_done()
+    with pytest.raises(HomeAssistantError, match="changed"):
+        await api.async_call_tool(
+            llm.ToolInput("automation__update_automation", read.data)
+        )
+    assert yaml_util.parse_yaml(path.read_text()) == [updated]
+    current = await api.async_call_tool(llm.ToolInput("automation__get_config", target))
+    assert current.data["config"] == updated
+    assert current.data["config_hash"] != read.data["config_hash"]
+
+    deleted = await api.async_call_tool(
+        llm.ToolInput("automation__delete_automation", target)
+    )
+    assert deleted.data["deleted_config"] == updated
+    await hass.async_block_till_done()
+    assert entity_registry.async_get("automation.moon") is None
+    assert yaml_util.parse_yaml(path.read_text()) == []
