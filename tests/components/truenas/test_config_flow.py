@@ -70,6 +70,7 @@ async def test_username_is_stripped(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == USER_INPUT
+    assert result["result"].unique_id == SYSTEM_ID
     mock_truenas_client.assert_called_once_with(
         "192.168.1.10", "1-abcdef", verify_ssl=False, username="admin"
     )
