@@ -834,6 +834,35 @@ async def test_public_only_setup(
     assert state.state == AlarmControlPanelState.DISARMED
 
 
+@pytest.mark.parametrize(
+    "state_callback",
+    ["devices_ws_state_subscription", "events_ws_state_subscription"],
+)
+async def test_public_only_ws_state_change_before_first_fetch(
+    hass: HomeAssistant,
+    ufp_public_only: MockUFPFixture,
+    setup_public_only: Callable[[], Coroutine[Any, Any, None]],
+    state_callback: str,
+) -> None:
+    """A websocket that connects before the first fetch does not break setup."""
+    api = ufp_public_only.api
+    public_bootstrap = api.public_bootstrap
+    api.has_public_bootstrap = False
+    # The library raises while nothing was fetched yet.
+    del api.public_bootstrap
+
+    async def update_public() -> None:
+        getattr(ufp_public_only, state_callback)(WebsocketState.DISCONNECTED)
+        api.public_bootstrap = public_bootstrap
+        api.has_public_bootstrap = True
+
+    api.update_public.side_effect = update_public
+
+    await setup_public_only()
+
+    assert ufp_public_only.entry.state is ConfigEntryState.LOADED
+
+
 async def test_public_only_setup_nameless_nvr(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,

@@ -3,9 +3,15 @@
 import asyncio
 from copy import deepcopy
 from datetime import timedelta
+import struct
 from unittest.mock import patch
 
-from airthings_ble import AirthingsDevice, AirthingsDeviceType
+from airthings_ble import (
+    AirthingsDevice,
+    AirthingsDeviceType,
+    DisconnectedError,
+    UnsupportedDeviceError,
+)
 from bleak import BleakError
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -180,6 +186,20 @@ async def test_setup_retries_when_device_not_found(
             "Unable to fetch data for migration: boom",
             id="migration_failed",
         ),
+        pytest.param(
+            {DEVICE_MODEL: WAVE_DEVICE_INFO.model.value},
+            None,
+            RuntimeError("unexpected device error"),
+            "Unexpected error fetching airthings_ble data",
+            id="unexpected_update_error",
+        ),
+        pytest.param(
+            {},
+            None,
+            RuntimeError("unexpected device error"),
+            "Unexpected error fetching airthings_ble data",
+            id="unexpected_migration_error",
+        ),
     ],
 )
 async def test_setup_retries_on_failed_read(
@@ -219,6 +239,27 @@ async def test_setup_retries_on_failed_read(
     [
         pytest.param(
             None, BleakError("boom"), "Unable to fetch data: boom", id="bleak_error"
+        ),
+        pytest.param(
+            None,
+            DisconnectedError("boom"),
+            "Unable to fetch data: boom",
+            id="disconnected",
+        ),
+        pytest.param(
+            None, TimeoutError("boom"), "Unable to fetch data: boom", id="timeout"
+        ),
+        pytest.param(
+            None,
+            UnsupportedDeviceError("boom"),
+            "Unable to fetch data: boom",
+            id="unsupported",
+        ),
+        pytest.param(
+            None, ValueError("boom"), "Unable to fetch data: boom", id="value_error"
+        ),
+        pytest.param(
+            None, struct.error("boom"), "Unable to fetch data: boom", id="struct_error"
         ),
         pytest.param(
             INCOMPLETE_WAVE_DEVICE_INFO,

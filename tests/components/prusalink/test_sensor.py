@@ -1,11 +1,16 @@
 """Test Prusalink sensors."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.sensor import (
@@ -425,3 +430,62 @@ async def test_job_timestamps_kept_while_paused(
     state = hass.states.get("sensor.workshop_mock_title_print_finish")
     assert state is not None
     assert state.state == "2022-08-28T10:17:00+00:00"
+
+
+@pytest.mark.parametrize(
+    ("printing_delta", "remaining_delta", "expected_start", "expected_finish"),
+    [
+        pytest.param(
+            90,
+            -90,
+            "2022-08-27T01:46:53+00:00",
+            "2022-08-28T10:17:00+00:00",
+            id="jitter_held",
+        ),
+        pytest.param(
+            180,
+            300,
+            "2022-08-27T01:43:53+00:00",
+            "2022-08-28T10:22:00+00:00",
+            id="change_shown",
+        ),
+    ],
+)
+@pytest.mark.usefixtures(
+    "entity_registry_enabled_by_default", "mock_api", "mock_get_status_printing"
+)
+async def test_job_timestamps_ignore_variance(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_job_api_printing: dict[str, Any],
+    printing_delta: int,
+    remaining_delta: int,
+    expected_start: str,
+    expected_finish: str,
+) -> None:
+    """Test the job timestamps ignore small changes from polling jitter."""
+    freezer.move_to(datetime(2022, 8, 27, 14, 0, 0, tzinfo=UTC))
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+
+    state = hass.states.get("sensor.workshop_mock_title_print_start")
+    assert state is not None
+    assert state.state == "2022-08-27T01:46:53+00:00"
+
+    state = hass.states.get("sensor.workshop_mock_title_print_finish")
+    assert state is not None
+    assert state.state == "2022-08-28T10:17:00+00:00"
+
+    mock_job_api_printing["time_printing"] += 30 + printing_delta
+    mock_job_api_printing["time_remaining"] += -30 + remaining_delta
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.workshop_mock_title_print_start")
+    assert state is not None
+    assert state.state == expected_start
+
+    state = hass.states.get("sensor.workshop_mock_title_print_finish")
+    assert state is not None
+    assert state.state == expected_finish

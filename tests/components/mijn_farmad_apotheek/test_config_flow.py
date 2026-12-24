@@ -1,12 +1,13 @@
 """Test the Mijn Farmad Apotheek config flow."""
 
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import DEFAULT, MagicMock
 
 from aiofarmad import (
     FarmadAuthenticationError,
     FarmadCommunicationError,
     FarmadMfaRequiredError,
+    FarmadTokens,
 )
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -19,6 +20,7 @@ from homeassistant.components.mijn_farmad_apotheek.const import (
 from homeassistant.const import CONF_ACCESS_TOKEN, CONF_CODE, CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from . import (
     API_ACCESS_TOKEN,
@@ -93,9 +95,9 @@ EXISTING_ENTRY_STARTS = [
 @pytest.fixture
 def mock_new_tokens(mock_farmad_client: MagicMock) -> None:
     """Make the login return a new token pair."""
-    client = mock_farmad_client.return_value
-    client.access_token = "new-access-token"
-    client.refresh_token = "new-refresh-token"
+    mock_farmad_client.return_value.async_login.return_value = FarmadTokens(
+        access_token="new-access-token", refresh_token="new-refresh-token"
+    )
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
@@ -119,8 +121,10 @@ async def test_form(hass: HomeAssistant, mock_farmad_client: MagicMock) -> None:
     assert result["result"].unique_id == API_ACCOUNT_ID
     client = mock_farmad_client.return_value
     client.async_login.assert_awaited_once()
-    client.async_close.assert_awaited_once()
     assert mock_farmad_client.call_args.kwargs["otp_provider"] is None
+    assert mock_farmad_client.call_args.kwargs["session"] is async_get_clientsession(
+        hass
+    )
 
 
 @pytest.mark.parametrize(("side_effect", "error"), LOGIN_ERRORS)
@@ -151,33 +155,10 @@ async def test_form_errors(
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
-async def test_form_no_access_token(
-    hass: HomeAssistant, mock_farmad_client: MagicMock
-) -> None:
-    """Test the form shows invalid_auth without an access token and then recovers."""
-    client = mock_farmad_client.return_value
-    client.access_token = None
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], USER_INPUT
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "invalid_auth"}
-
-    client.access_token = API_ACCESS_TOKEN
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], USER_INPUT
-    )
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-
-
-@pytest.mark.usefixtures("mock_setup_entry")
 async def test_form_mfa(hass: HomeAssistant, mock_farmad_client: MagicMock) -> None:
     """Test a two-factor account asks for the code and then creates the entry."""
     client = mock_farmad_client.return_value
-    client.async_login.side_effect = [FarmadMfaRequiredError("mock"), None]
+    client.async_login.side_effect = [FarmadMfaRequiredError("mock"), DEFAULT]
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -286,9 +267,11 @@ async def test_reauth_without_refresh_token(
     mock_farmad_client: MagicMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test reauthentication keeps the refresh token when login returns none."""
+    """Test reauthentication drops the old refresh token when login returns none."""
     mock_config_entry.add_to_hass(hass)
-    mock_farmad_client.return_value.refresh_token = None
+    mock_farmad_client.return_value.async_login.return_value = FarmadTokens(
+        access_token=API_ACCESS_TOKEN
+    )
 
     result = await mock_config_entry.start_reauth_flow(hass)
     result = await hass.config_entries.flow.async_configure(
@@ -298,7 +281,7 @@ async def test_reauth_without_refresh_token(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
-    assert mock_config_entry.data == ENTRY_DATA
+    assert mock_config_entry.data == {**ENTRY_DATA, CONF_REFRESH_TOKEN: None}
 
 
 @pytest.mark.usefixtures("mock_setup_entry", "mock_new_tokens")
@@ -361,7 +344,7 @@ async def test_existing_entry_mfa(
     """Test reauthentication and reconfiguration of a two-factor account."""
     mock_config_entry.add_to_hass(hass)
     client = mock_farmad_client.return_value
-    client.async_login.side_effect = [FarmadMfaRequiredError("mock"), None]
+    client.async_login.side_effect = [FarmadMfaRequiredError("mock"), DEFAULT]
 
     result = await getattr(mock_config_entry, start)(hass)
     assert result["step_id"] == step_id

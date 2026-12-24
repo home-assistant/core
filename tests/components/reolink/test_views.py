@@ -330,7 +330,7 @@ async def test_thumbnail_no_sub_stream(
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    reolink_host.supported.side_effect = lambda ch, key: key != "sub"
+    reolink_host.supported.side_effect = lambda ch, key, sub=None: key != "sub"
 
     http_client = await hass_client()
     response = await http_client.get(

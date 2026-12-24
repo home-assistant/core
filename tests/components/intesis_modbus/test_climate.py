@@ -3,6 +3,7 @@
 from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
+from intesis_gw_modbus import UnsupportedValueError
 from modbus_connection import IllegalDataAddressError, ModbusTimeoutError
 from modbus_connection.mock import MockModbusConnection, WriteEvent
 import pytest
@@ -315,6 +316,27 @@ async def test_write_failure_raises_home_assistant_error(
     assert err.value.translation_domain == DOMAIN
     assert err.value.translation_key == "write_failed"
     assert err.value.translation_placeholders is None
+
+
+async def test_value_the_gateway_library_refuses_raises_validation_error(
+    hass: HomeAssistant, init_integration: MockConfigEntry
+) -> None:
+    """A value the library refuses before it writes is reported as invalid."""
+    with (
+        patch(
+            "intesis_gw_modbus.IntesisSingleUnitGateway.async_set_setpoint",
+            side_effect=UnsupportedValueError("refused"),
+        ),
+        pytest.raises(ServiceValidationError) as err,
+    ):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_TEMPERATURE,
+            {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 22},
+            blocking=True,
+        )
+    assert err.value.translation_domain == DOMAIN
+    assert err.value.translation_key == "unsupported_value"
 
 
 async def test_write_failing_midway_shows_what_was_applied(

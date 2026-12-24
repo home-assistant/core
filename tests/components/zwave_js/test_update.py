@@ -21,6 +21,7 @@ from zwave_js_server.model.driver.firmware import DriverFirmwareUpdateStatus
 from zwave_js_server.model.node import Node
 from zwave_js_server.model.node.firmware import NodeFirmwareUpdateStatus
 
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.update import (
     DOMAIN as UPDATE_DOMAIN,
     UpdateEntityStateAttribute,
@@ -32,6 +33,7 @@ from homeassistant.const import (
     STATE_ON,
     STATE_UNKNOWN,
     CommonServiceArgument,
+    EntityCategory,
     Platform,
     TargetKey,
 )
@@ -43,6 +45,10 @@ from homeassistant.util import dt as dt_util
 NODE_UPDATE_ENTITY = "update.z_wave_thermostat_firmware"
 CONTROLLER_UPDATE_ENTITY = "update.z_stick_gen5_usb_controller_firmware"
 SLEEPING_NODE_UPDATE_ENTITY = "update.tilt_shock_xs_sensor_firmware"
+NODE_BETA_FIRMWARE_SWITCH = "switch.z_wave_thermostat_beta_firmware_updates"
+CONTROLLER_BETA_FIRMWARE_SWITCH = (
+    "switch.z_stick_gen5_usb_controller_beta_firmware_updates"
+)
 LATEST_VERSION_FIRMWARE = {
     "version": "11.2.4",
     "changelog": "blah 2",
@@ -95,7 +101,7 @@ FIRMWARE_UPDATES = {
                 "rfRegion": 1,
             },
         },
-        # This firmware update should never show because it's in the beta channel
+        # This firmware update only shows when the beta firmware switch is on
         {
             "version": "999.999.999",
             "changelog": "blah 3",
@@ -120,10 +126,17 @@ FIRMWARE_UPDATES = {
 def _mock_install_command(
     client: MagicMock, install_result: dict[str, Any]
 ) -> asyncio.Event:
-    """Mock the install command and return an event set once it is sent."""
+    """Mock the install command and return an event set once it is sent.
+
+    Firmware update checks still get the return value of the mock.
+    """
     install_started = asyncio.Event()
 
-    async def send_command(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    async def send_command(
+        message: dict[str, Any], *args: Any, **kwargs: Any
+    ) -> dict[str, Any]:
+        if message["command"] == "controller.get_available_firmware_updates":
+            return client.async_send_command.return_value
         install_started.set()
         return {"result": install_result}
 
@@ -869,7 +882,10 @@ async def test_update_entity_node_install_during_controller_install_raises(
             blocking=True,
         )
     assert exc_info.value.translation_key == "controller_firmware_update_in_progress"
-    assert client.async_send_command.call_count == 1
+    # The node update entity checks for updates again and sends no install command
+    assert [
+        call.args[0]["command"] for call in client.async_send_command.call_args_list
+    ] == ["driver.firmware_update_otw", "controller.get_available_firmware_updates"]
 
     state = hass.states.get(NODE_UPDATE_ENTITY)
     assert state
@@ -1010,6 +1026,11 @@ async def test_update_entity_install_failed(
 
     driver.receive_event(finished_event)
     await hass.async_block_till_done()
+
+    # Validate that the entity checks for updates again
+    assert client.async_send_command.call_args[0][0]["command"] == (
+        "controller.get_available_firmware_updates"
+    )
 
     # Validate that progress is reset and entity reflects old version
     state = hass.states.get(entity_id)
@@ -1429,6 +1450,60 @@ async def test_update_entity_full_restore_data_no_update_available(
     assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == latest_version
 
 
+async def test_update_entity_restored_installed_firmware_cleared(
+    hass: HomeAssistant,
+    client: MagicMock,
+    climate_radio_thermostat_ct100_plus_different_endpoints: Node,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test a check without updates clears restored info for the installed firmware."""
+    # Restore an offer for the firmware that is already installed
+    installed_firmware = deepcopy(FIRMWARE_UPDATES["updates"][0])
+    installed_firmware["version"] = installed_firmware["normalizedVersion"] = "10.7"
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(
+                    NODE_UPDATE_ENTITY,
+                    STATE_OFF,
+                    {
+                        UpdateEntityStateAttribute.INSTALLED_VERSION: "10.7",
+                        UpdateEntityStateAttribute.LATEST_VERSION: "10.7",
+                        UpdateEntityStateAttribute.SKIPPED_VERSION: None,
+                    },
+                ),
+                {"latest_version_firmware": installed_firmware},
+            )
+        ],
+    )
+    entry = MockConfigEntry(domain=DOMAIN, data={"url": "ws://test.org"})
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    # Run a check that finds no updates
+    client.async_send_command.return_value = {"updates": []}
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=5))
+    await hass.async_block_till_done()
+
+    state = hass.states.get(NODE_UPDATE_ENTITY)
+    assert state
+    assert state.state == STATE_OFF
+
+    # The restored changelog is gone
+    ws_client = await hass_ws_client(hass)
+    await ws_client.send_json(
+        {
+            "id": 1,
+            "type": "update/release_notes",
+            "entity_id": NODE_UPDATE_ENTITY,
+        }
+    )
+    result = await ws_client.receive_json()
+    assert result["result"] == {"release_notes": None, "messages": []}
+
+
 @pytest.mark.parametrize(
     ("entity_id", "installed_version", "latest_version"),
     [(CONTROLLER_UPDATE_ENTITY, "1.2", "1.2"), (NODE_UPDATE_ENTITY, "10.7", "10.7")],
@@ -1470,3 +1545,930 @@ async def test_update_entity_no_latest_version(
     assert state.state == STATE_OFF
     assert state.attributes[UpdateEntityStateAttribute.SKIPPED_VERSION] is None
     assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == latest_version
+
+
+@pytest.mark.parametrize("platforms", [[Platform.SWITCH, Platform.UPDATE]])
+@pytest.mark.usefixtures(
+    "climate_radio_thermostat_ct100_plus_different_endpoints", "integration"
+)
+@pytest.mark.parametrize(
+    "switch_entity_id", [CONTROLLER_BETA_FIRMWARE_SWITCH, NODE_BETA_FIRMWARE_SWITCH]
+)
+async def test_beta_firmware_switch_disabled_by_default(
+    entity_registry: er.EntityRegistry,
+    switch_entity_id: str,
+) -> None:
+    """Test the beta firmware switch is a disabled config entity."""
+    entry = entity_registry.async_get(switch_entity_id)
+    assert entry
+    assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    assert entry.entity_category is EntityCategory.CONFIG
+
+
+@pytest.mark.parametrize("platforms", [[Platform.SWITCH, Platform.UPDATE]])
+@pytest.mark.usefixtures(
+    "entity_registry_enabled_by_default",
+    "climate_radio_thermostat_ct100_plus_different_endpoints",
+    "integration",
+)
+@pytest.mark.parametrize(
+    ("update_entity_id", "switch_entity_id", "node_id"),
+    [
+        (CONTROLLER_UPDATE_ENTITY, CONTROLLER_BETA_FIRMWARE_SWITCH, 1),
+        (NODE_UPDATE_ENTITY, NODE_BETA_FIRMWARE_SWITCH, 26),
+    ],
+)
+async def test_beta_firmware_switch(
+    hass: HomeAssistant,
+    client: MagicMock,
+    hass_ws_client: WebSocketGenerator,
+    update_entity_id: str,
+    switch_entity_id: str,
+    node_id: int,
+) -> None:
+    """Test the beta firmware switch adds beta firmware to the update entity."""
+    ws_client = await hass_ws_client(hass)
+
+    # The switch starts off
+    state = hass.states.get(switch_entity_id)
+    assert state
+    assert state.state == STATE_OFF
+
+    # The first check offers only stable firmware
+    client.async_send_command.return_value = FIRMWARE_UPDATES
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=5))
+    await hass.async_block_till_done()
+
+    state = hass.states.get(update_entity_id)
+    assert state
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "11.2.4"
+
+    # Turning the switch on checks for updates right away
+    client.async_send_command.reset_mock()
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: switch_entity_id},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    assert client.async_send_command.call_count == 1
+    args = client.async_send_command.call_args[0][0]
+    assert args["command"] == "controller.get_available_firmware_updates"
+    assert args["nodeId"] == node_id
+    assert args["includePrereleases"] is True
+
+    # The update entity offers the beta firmware
+    state = hass.states.get(switch_entity_id)
+    assert state
+    assert state.state == STATE_ON
+    state = hass.states.get(update_entity_id)
+    assert state
+    assert state.state == STATE_ON
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == (
+        "999.999.999"
+    )
+
+    # The beta firmware stays available in the daily check
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(days=1, minutes=5))
+    await hass.async_block_till_done()
+
+    state = hass.states.get(update_entity_id)
+    assert state
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == (
+        "999.999.999"
+    )
+
+    # Turning the switch off offers the stable firmware again
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: switch_entity_id},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(switch_entity_id)
+    assert state
+    assert state.state == STATE_OFF
+    state = hass.states.get(update_entity_id)
+    assert state
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "11.2.4"
+
+    # Turning the switch off drops a beta firmware that was the only update
+    client.async_send_command.return_value = {
+        "updates": [FIRMWARE_UPDATES["updates"][3]]
+    }
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: switch_entity_id},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(update_entity_id)
+    assert state
+    assert state.state == STATE_ON
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == (
+        "999.999.999"
+    )
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: switch_entity_id},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    # The update entity offers no update
+    state = hass.states.get(update_entity_id)
+    assert state
+    assert state.state == STATE_OFF
+    installed_version = state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION]
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == (
+        installed_version
+    )
+
+    # The dropped beta firmware leaves no release notes
+    await ws_client.send_json(
+        {
+            "id": 1,
+            "type": "update/release_notes",
+            "entity_id": update_entity_id,
+        }
+    )
+    result = await ws_client.receive_json()
+    assert result["result"] == {"release_notes": None, "messages": []}
+
+
+@pytest.mark.usefixtures(
+    "entity_registry_enabled_by_default",
+    "climate_radio_thermostat_ct100_plus_different_endpoints",
+)
+@pytest.mark.parametrize(
+    ("update_entity_id", "switch_entity_id"),
+    [
+        (CONTROLLER_UPDATE_ENTITY, CONTROLLER_BETA_FIRMWARE_SWITCH),
+        (NODE_UPDATE_ENTITY, NODE_BETA_FIRMWARE_SWITCH),
+    ],
+)
+async def test_beta_firmware_switch_restore_state(
+    hass: HomeAssistant,
+    client: MagicMock,
+    update_entity_id: str,
+    switch_entity_id: str,
+) -> None:
+    """Test the restored beta firmware switch state applies to the first check."""
+    # Set up the integration with the switch restored as on
+    mock_restore_cache(hass, [State(switch_entity_id, STATE_ON)])
+    entry = MockConfigEntry(domain=DOMAIN, data={"url": "ws://test.org"})
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(switch_entity_id)
+    assert state
+    assert state.state == STATE_ON
+
+    # The first check offers the beta firmware
+    client.async_send_command.return_value = FIRMWARE_UPDATES
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=5))
+    await hass.async_block_till_done()
+
+    state = hass.states.get(update_entity_id)
+    assert state
+    assert state.state == STATE_ON
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == (
+        "999.999.999"
+    )
+
+
+@pytest.mark.parametrize("platforms", [[Platform.SWITCH, Platform.UPDATE]])
+@pytest.mark.usefixtures(
+    "entity_registry_enabled_by_default",
+    "climate_radio_thermostat_ct100_plus_different_endpoints",
+    "integration",
+)
+async def test_beta_firmware_switch_disabled_while_on(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test disabling the beta firmware switch while on drops beta firmware."""
+    # Turn the switch on
+    client.async_send_command.return_value = FIRMWARE_UPDATES
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: NODE_BETA_FIRMWARE_SWITCH},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    # The update entity offers the beta firmware
+    state = hass.states.get(NODE_UPDATE_ENTITY)
+    assert state
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == (
+        "999.999.999"
+    )
+
+    # Disable the switch
+    entity_registry.async_update_entity(
+        NODE_BETA_FIRMWARE_SWITCH, disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+
+    # The update entity offers the stable firmware again
+    assert hass.states.get(NODE_BETA_FIRMWARE_SWITCH) is None
+    state = hass.states.get(NODE_UPDATE_ENTITY)
+    assert state
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "11.2.4"
+
+
+@pytest.mark.parametrize("platforms", [[Platform.SWITCH, Platform.UPDATE]])
+@pytest.mark.usefixtures(
+    "entity_registry_enabled_by_default",
+    "climate_radio_thermostat_ct100_plus_different_endpoints",
+    "integration",
+)
+async def test_beta_firmware_switch_checks_run_one_at_a_time(
+    hass: HomeAssistant,
+    client: MagicMock,
+) -> None:
+    """Test checks started by the beta firmware switch do not overlap."""
+    # Run the first check
+    client.async_send_command.return_value = FIRMWARE_UPDATES
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=5))
+    await hass.async_block_till_done()
+
+    # Hold the checks for the node until release_check is set
+    release_check = asyncio.Event()
+    check_count = 0
+
+    async def send_command(message: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+        nonlocal check_count
+        if message["nodeId"] == 26:
+            check_count += 1
+            await release_check.wait()
+        return FIRMWARE_UPDATES
+
+    client.async_send_command.side_effect = send_command
+
+    # Toggle the switch quickly, which starts two checks
+    for service in (SwitchService.TURN_ON, SwitchService.TURN_OFF):
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: NODE_BETA_FIRMWARE_SWITCH},
+            blocking=True,
+        )
+    await asyncio.sleep(0)
+
+    # The second check waits until the first one is done
+    assert check_count == 1
+
+    # The second check runs once the first one is done
+    release_check.set()
+    await hass.async_block_till_done()
+
+    assert check_count == 2
+    state = hass.states.get(NODE_UPDATE_ENTITY)
+    assert state
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "11.2.4"
+
+    # Only one daily check is scheduled
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(days=1, minutes=10))
+    await hass.async_block_till_done()
+
+    assert check_count == 3
+
+
+@pytest.mark.parametrize("platforms", [[Platform.SWITCH, Platform.UPDATE]])
+@pytest.mark.usefixtures(
+    "entity_registry_enabled_by_default",
+    "climate_radio_thermostat_ct100_plus_different_endpoints",
+    "integration",
+)
+async def test_beta_firmware_switch_off_failed_check(
+    hass: HomeAssistant,
+    client: MagicMock,
+) -> None:
+    """Test turning the switch off drops beta firmware when the check fails."""
+    # Turn the switch on
+    client.async_send_command.return_value = FIRMWARE_UPDATES
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: NODE_BETA_FIRMWARE_SWITCH},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    # The update entity offers the beta firmware
+    state = hass.states.get(NODE_UPDATE_ENTITY)
+    assert state
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == (
+        "999.999.999"
+    )
+
+    # Turn the switch off while the check fails
+    client.async_send_command.side_effect = FailedZWaveCommand("test", 12, "test")
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: NODE_BETA_FIRMWARE_SWITCH},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    # The update entity offers no update
+    state = hass.states.get(NODE_UPDATE_ENTITY)
+    assert state
+    assert state.state == STATE_OFF
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "10.7"
+
+
+@pytest.mark.parametrize("platforms", [[Platform.SWITCH, Platform.UPDATE]])
+@pytest.mark.usefixtures(
+    "entity_registry_enabled_by_default",
+    "climate_radio_thermostat_ct100_plus_different_endpoints",
+    "integration",
+)
+async def test_beta_firmware_switch_off_during_install(
+    hass: HomeAssistant,
+    client: MagicMock,
+) -> None:
+    """Test turning the switch off during a beta install keeps the install going."""
+    # Turn the switch on with only beta firmware available
+    client.async_send_command.return_value = {
+        "updates": [FIRMWARE_UPDATES["updates"][3]]
+    }
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: NODE_BETA_FIRMWARE_SWITCH},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    # Start installing the beta firmware
+    install_started = _mock_install_command(
+        client, {"status": 254, "success": True, "reInterview": False}
+    )
+    install_task = hass.async_create_task(
+        hass.services.async_call(
+            UPDATE_DOMAIN,
+            UpdateService.INSTALL,
+            {TargetKey.ENTITY_ID: NODE_UPDATE_ENTITY},
+            blocking=True,
+        )
+    )
+    await install_started.wait()
+
+    # Turn the switch off during the install
+    client.async_send_command.reset_mock()
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: NODE_BETA_FIRMWARE_SWITCH},
+        blocking=True,
+    )
+    await asyncio.sleep(0)
+
+    # The check is skipped during the install
+    client.async_send_command.assert_not_called()
+
+    # Send a progress event
+    client.driver.receive_event(
+        Event(
+            type="firmware update progress",
+            data={
+                "source": "node",
+                "event": "firmware update progress",
+                "nodeId": 26,
+                "progress": {
+                    "currentFile": 1,
+                    "totalFiles": 1,
+                    "sentFragments": 1,
+                    "totalFragments": 20,
+                    "progress": 5.0,
+                },
+            },
+        )
+    )
+
+    # The install goes on with the beta firmware
+    state = hass.states.get(NODE_UPDATE_ENTITY)
+    assert state
+    attrs = state.attributes
+    assert attrs[UpdateEntityStateAttribute.IN_PROGRESS] is True
+    assert attrs[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] == 5
+    assert attrs[UpdateEntityStateAttribute.LATEST_VERSION] == "999.999.999"
+
+    # Finish the install
+    client.driver.receive_event(
+        Event(
+            type="firmware update finished",
+            data={
+                "source": "node",
+                "event": "firmware update finished",
+                "nodeId": 26,
+                "result": {
+                    "status": NodeFirmwareUpdateStatus.OK_NO_RESTART,
+                    "success": True,
+                    "reInterview": False,
+                },
+            },
+        )
+    )
+    await install_task
+
+    # The beta firmware is installed
+    state = hass.states.get(NODE_UPDATE_ENTITY)
+    assert state
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == (
+        "999.999.999"
+    )
+
+
+@pytest.mark.parametrize("platforms", [[Platform.SWITCH, Platform.UPDATE]])
+@pytest.mark.usefixtures(
+    "entity_registry_enabled_by_default",
+    "climate_radio_thermostat_ct100_plus_different_endpoints",
+    "integration",
+)
+async def test_beta_firmware_switch_on_device_deleted(
+    hass: HomeAssistant,
+    client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test deleting the device skips the check for the deleted update entity."""
+    # Turn the switch on
+    client.async_send_command.return_value = FIRMWARE_UPDATES
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: NODE_BETA_FIRMWARE_SWITCH},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    # Delete the device of the switch
+    switch_entry = entity_registry.async_get(NODE_BETA_FIRMWARE_SWITCH)
+    assert switch_entry
+    assert switch_entry.device_id
+    client.async_send_command.reset_mock()
+    device_registry.async_remove_device(switch_entry.device_id)
+    await hass.async_block_till_done()
+
+    # Both entities are gone and no check ran
+    assert hass.states.get(NODE_BETA_FIRMWARE_SWITCH) is None
+    assert hass.states.get(NODE_UPDATE_ENTITY) is None
+    client.async_send_command.assert_not_called()
+
+
+@pytest.mark.parametrize("platforms", [[Platform.SWITCH, Platform.UPDATE]])
+@pytest.mark.usefixtures(
+    "entity_registry_enabled_by_default",
+    "climate_radio_thermostat_ct100_plus_different_endpoints",
+    "integration",
+)
+async def test_beta_firmware_switch_off_during_failed_install(
+    hass: HomeAssistant,
+    client: MagicMock,
+) -> None:
+    """Test a failed install runs the check skipped during the install."""
+    # Turn the switch on with only beta firmware available
+    client.async_send_command.return_value = {
+        "updates": [FIRMWARE_UPDATES["updates"][3]]
+    }
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: NODE_BETA_FIRMWARE_SWITCH},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    # Start installing the beta firmware
+    install_started = _mock_install_command(
+        client, {"status": 254, "success": True, "reInterview": False}
+    )
+    install_task = hass.async_create_task(
+        hass.services.async_call(
+            UPDATE_DOMAIN,
+            UpdateService.INSTALL,
+            {TargetKey.ENTITY_ID: NODE_UPDATE_ENTITY},
+            blocking=True,
+        )
+    )
+    await install_started.wait()
+
+    # Turn the switch off during the install
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: NODE_BETA_FIRMWARE_SWITCH},
+        blocking=True,
+    )
+    await asyncio.sleep(0)
+
+    # Fail the install
+    client.driver.receive_event(
+        Event(
+            type="firmware update finished",
+            data={
+                "source": "node",
+                "event": "firmware update finished",
+                "nodeId": 26,
+                "result": {
+                    "status": NodeFirmwareUpdateStatus.ERROR_TIMEOUT,
+                    "success": False,
+                    "reInterview": False,
+                },
+            },
+        )
+    )
+    with pytest.raises(HomeAssistantError):
+        await install_task
+    await hass.async_block_till_done()
+
+    # The check after the failed install drops the beta firmware
+    state = hass.states.get(NODE_UPDATE_ENTITY)
+    assert state
+    assert state.state == STATE_OFF
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "10.7"
+
+
+@pytest.mark.parametrize("platforms", [[Platform.SWITCH, Platform.UPDATE]])
+@pytest.mark.usefixtures(
+    "entity_registry_enabled_by_default",
+    "climate_radio_thermostat_ct100_plus_different_endpoints",
+    "integration",
+)
+async def test_beta_firmware_switch_off_check_during_install_start(
+    hass: HomeAssistant,
+    client: MagicMock,
+) -> None:
+    """Test a check that ends after an install started keeps the offer."""
+    # Turn the switch on with only beta firmware available
+    beta_only = {"updates": [FIRMWARE_UPDATES["updates"][3]]}
+    client.async_send_command.return_value = beta_only
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: NODE_BETA_FIRMWARE_SWITCH},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    # Hold the checks until release_check is set
+    check_started = asyncio.Event()
+    release_check = asyncio.Event()
+    install_started = asyncio.Event()
+
+    async def send_command(message: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+        if message["command"] == "controller.get_available_firmware_updates":
+            check_started.set()
+            await release_check.wait()
+            return beta_only
+        install_started.set()
+        return {"result": {"status": 254, "success": True, "reInterview": False}}
+
+    client.async_send_command.side_effect = send_command
+
+    # Turn the switch off, which starts a check
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: NODE_BETA_FIRMWARE_SWITCH},
+        blocking=True,
+    )
+    await check_started.wait()
+
+    # Start installing the beta firmware while the check waits
+    install_task = hass.async_create_task(
+        hass.services.async_call(
+            UPDATE_DOMAIN,
+            UpdateService.INSTALL,
+            {TargetKey.ENTITY_ID: NODE_UPDATE_ENTITY},
+            blocking=True,
+        )
+    )
+    await install_started.wait()
+
+    # Let the check finish during the install
+    release_check.set()
+    for _ in range(5):
+        await asyncio.sleep(0)
+
+    # Send a progress event
+    client.driver.receive_event(
+        Event(
+            type="firmware update progress",
+            data={
+                "source": "node",
+                "event": "firmware update progress",
+                "nodeId": 26,
+                "progress": {
+                    "currentFile": 1,
+                    "totalFiles": 1,
+                    "sentFragments": 1,
+                    "totalFragments": 20,
+                    "progress": 5.0,
+                },
+            },
+        )
+    )
+
+    # The install goes on with the beta firmware
+    state = hass.states.get(NODE_UPDATE_ENTITY)
+    assert state
+    attrs = state.attributes
+    assert attrs[UpdateEntityStateAttribute.IN_PROGRESS] is True
+    assert attrs[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] == 5
+    assert attrs[UpdateEntityStateAttribute.LATEST_VERSION] == "999.999.999"
+
+    # Finish the install
+    client.driver.receive_event(
+        Event(
+            type="firmware update finished",
+            data={
+                "source": "node",
+                "event": "firmware update finished",
+                "nodeId": 26,
+                "result": {
+                    "status": NodeFirmwareUpdateStatus.OK_NO_RESTART,
+                    "success": True,
+                    "reInterview": False,
+                },
+            },
+        )
+    )
+    await install_task
+
+    # The beta firmware is installed
+    state = hass.states.get(NODE_UPDATE_ENTITY)
+    assert state
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == (
+        "999.999.999"
+    )
+
+
+@pytest.mark.parametrize("platforms", [[Platform.SWITCH, Platform.UPDATE]])
+@pytest.mark.usefixtures(
+    "entity_registry_enabled_by_default",
+    "climate_radio_thermostat_ct100_plus_different_endpoints",
+    "integration",
+)
+async def test_beta_firmware_switch_on_during_failed_install(
+    hass: HomeAssistant,
+    client: MagicMock,
+) -> None:
+    """Test a failed stable install offers beta firmware turned on meanwhile."""
+    # The first check offers only stable firmware
+    client.async_send_command.return_value = FIRMWARE_UPDATES
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=5))
+    await hass.async_block_till_done()
+
+    state = hass.states.get(NODE_UPDATE_ENTITY)
+    assert state
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "11.2.4"
+
+    # Start installing the stable firmware
+    install_started = _mock_install_command(
+        client, {"status": 254, "success": True, "reInterview": False}
+    )
+    install_task = hass.async_create_task(
+        hass.services.async_call(
+            UPDATE_DOMAIN,
+            UpdateService.INSTALL,
+            {TargetKey.ENTITY_ID: NODE_UPDATE_ENTITY},
+            blocking=True,
+        )
+    )
+    await install_started.wait()
+
+    # Turn the switch on during the install
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: NODE_BETA_FIRMWARE_SWITCH},
+        blocking=True,
+    )
+    await asyncio.sleep(0)
+
+    # Fail the install
+    client.driver.receive_event(
+        Event(
+            type="firmware update finished",
+            data={
+                "source": "node",
+                "event": "firmware update finished",
+                "nodeId": 26,
+                "result": {
+                    "status": NodeFirmwareUpdateStatus.ERROR_TIMEOUT,
+                    "success": False,
+                    "reInterview": False,
+                },
+            },
+        )
+    )
+    with pytest.raises(HomeAssistantError):
+        await install_task
+    await hass.async_block_till_done()
+
+    # The check after the failed install offers the beta firmware
+    state = hass.states.get(NODE_UPDATE_ENTITY)
+    assert state
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == (
+        "999.999.999"
+    )
+
+
+@pytest.mark.parametrize("platforms", [[Platform.SWITCH, Platform.UPDATE]])
+@pytest.mark.usefixtures(
+    "entity_registry_enabled_by_default",
+    "climate_radio_thermostat_ct100_plus_different_endpoints",
+    "integration",
+)
+async def test_beta_firmware_switch_checks_stop_on_removal(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test checks running or queued when the update entity is removed stop."""
+    # Run the first check
+    client.async_send_command.return_value = FIRMWARE_UPDATES
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=5))
+    await hass.async_block_till_done()
+
+    # Hold the checks for the node until release_check is set
+    release_check = asyncio.Event()
+    check_count = 0
+
+    async def send_command(message: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+        nonlocal check_count
+        if message["nodeId"] == 26:
+            check_count += 1
+            await release_check.wait()
+        return FIRMWARE_UPDATES
+
+    client.async_send_command.side_effect = send_command
+
+    # Toggle the switch quickly, so one check runs and one is queued
+    for service in (SwitchService.TURN_ON, SwitchService.TURN_OFF):
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: NODE_BETA_FIRMWARE_SWITCH},
+            blocking=True,
+        )
+    await asyncio.sleep(0)
+    assert check_count == 1
+
+    # Remove the update entity while the first check waits
+    entity_registry.async_remove(NODE_UPDATE_ENTITY)
+    await asyncio.sleep(0)
+    assert hass.states.get(NODE_UPDATE_ENTITY) is None
+
+    # The queued check does not run
+    release_check.set()
+    await hass.async_block_till_done()
+
+    assert check_count == 1
+
+    # No daily check is scheduled for the removed entity
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(days=1, minutes=10))
+    await hass.async_block_till_done()
+
+    assert check_count == 1
+
+
+@pytest.mark.parametrize("platforms", [[Platform.SWITCH, Platform.UPDATE]])
+@pytest.mark.parametrize("check_fails", [False, True])
+@pytest.mark.usefixtures(
+    "entity_registry_enabled_by_default",
+    "climate_radio_thermostat_ct100_plus_different_endpoints",
+    "integration",
+)
+async def test_beta_firmware_switch_check_result_dropped_on_disable(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+    check_fails: bool,
+) -> None:
+    """Test a check that returns after the update entity was disabled writes no state."""
+    # Run the first check
+    client.async_send_command.return_value = FIRMWARE_UPDATES
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=5))
+    await hass.async_block_till_done()
+
+    # Turn the switch on, so the beta firmware is offered
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: NODE_BETA_FIRMWARE_SWITCH},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(NODE_UPDATE_ENTITY)
+    assert state
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == (
+        "999.999.999"
+    )
+
+    # Hold the checks for the node until release_check is set
+    release_check = asyncio.Event()
+    check_count = 0
+
+    async def send_command(message: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+        nonlocal check_count
+        if message["nodeId"] == 26:
+            check_count += 1
+            await release_check.wait()
+            if check_fails:
+                raise FailedZWaveCommand("test", 12, "test")
+        return FIRMWARE_UPDATES
+
+    client.async_send_command.side_effect = send_command
+
+    # Turn the switch off, so a check starts that would drop the beta offer
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: NODE_BETA_FIRMWARE_SWITCH},
+        blocking=True,
+    )
+    await asyncio.sleep(0)
+    assert check_count == 1
+
+    # Disable the update entity while the check waits
+    entity_registry.async_update_entity(
+        NODE_UPDATE_ENTITY, disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await asyncio.sleep(0)
+    assert hass.states.get(NODE_UPDATE_ENTITY) is None
+
+    # The check result writes no state to the disabled entity
+    release_check.set()
+    await hass.async_block_till_done()
+
+    assert check_count == 1
+    assert "while it is disabled" not in caplog.text
+
+
+@pytest.mark.usefixtures("climate_radio_thermostat_ct100_plus_different_endpoints")
+async def test_beta_firmware_switch_off_restored_beta_offer_during_startup(
+    hass: HomeAssistant,
+    client: MagicMock,
+) -> None:
+    """Test a restored beta offer is dropped while the first check waits a day."""
+    # Restore a beta offer and set up the integration with the switch off
+    hass.set_state(CoreState.starting)
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(
+                    NODE_UPDATE_ENTITY,
+                    STATE_ON,
+                    {
+                        UpdateEntityStateAttribute.INSTALLED_VERSION: "10.7",
+                        UpdateEntityStateAttribute.LATEST_VERSION: "999.999.999",
+                        UpdateEntityStateAttribute.SKIPPED_VERSION: None,
+                    },
+                ),
+                {"latest_version_firmware": FIRMWARE_UPDATES["updates"][3]},
+            )
+        ],
+    )
+    entry = MockConfigEntry(domain=DOMAIN, data={"url": "ws://test.org"})
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(NODE_UPDATE_ENTITY)
+    assert state
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == (
+        "999.999.999"
+    )
+
+    # The first check waits a day because hass is starting
+    client.async_send_command.reset_mock()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=5))
+    await hass.async_block_till_done()
+
+    client.async_send_command.assert_not_called()
+
+    # The update entity offers no update
+    state = hass.states.get(NODE_UPDATE_ENTITY)
+    assert state
+    assert state.state == STATE_OFF
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "10.7"

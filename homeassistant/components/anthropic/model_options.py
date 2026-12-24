@@ -7,6 +7,7 @@ from anthropic.types import ModelCapabilities, ModelInfo
 from .const import (
     CONF_CODE_EXECUTION,
     CONF_EFFORT,
+    CONF_FAST_MODE,
     CONF_MAX_TOKENS,
     CONF_THINKING_BUDGET,
     CONF_THINKING_TYPE,
@@ -19,6 +20,7 @@ from .const import (
     CONF_WEB_SEARCH_TIMEZONE,
     CONF_WEB_SEARCH_USER_LOCATION,
     DEFAULT,
+    FAST_MODE_MODELS,
     MIN_THINKING_BUDGET,
     TOOL_SEARCH_UNSUPPORTED_MODELS,
 )
@@ -78,6 +80,11 @@ def get_supported_efforts(capabilities: ModelCapabilities | None) -> list[str]:
         for value in EFFORT_LEVELS
         if (support := getattr(capabilities.effort, value)) and support.supported
     ]
+
+
+def supports_fast_mode(model_info: ModelInfo) -> bool:
+    """Return whether the model supports fast mode."""
+    return model_alias(model_info.id) in FAST_MODE_MODELS
 
 
 def is_effort_compatible_with_thinking(
@@ -177,3 +184,6 @@ def reconcile_model_options(options: dict[str, Any], model_info: ModelInfo) -> N
 
     if model_info.id.startswith(tuple(TOOL_SEARCH_UNSUPPORTED_MODELS)):
         options.pop(CONF_TOOL_SEARCH, None)
+
+    if not supports_fast_mode(model_info):
+        options.pop(CONF_FAST_MODE, None)

@@ -51,6 +51,13 @@ class MideaSensorEntityDescription(SensorEntityDescription):
 
 SENSOR_ENTITIES: list[MideaSensorEntityDescription] = [
     MideaSensorEntityDescription(
+        key="error_code",
+        translation_key="error_code",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        models=[DeviceType.A1, DeviceType.AC],
+    ),
+    MideaSensorEntityDescription(
         key="indoor_humidity",
         translation_key="indoor_humidity",
         device_class=SensorDeviceClass.HUMIDITY,
@@ -263,6 +270,14 @@ SENSOR_ENTITIES: list[MideaSensorEntityDescription] = [
         device_class=SensorDeviceClass.HUMIDITY,
         native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
+        models=[DeviceType.AD, DeviceType.E1, DeviceType.X34],
+    ),
+    MideaSensorEntityDescription(
+        key="humidity",
+        translation_key="humidity_level",
+        device_class=SensorDeviceClass.ENUM,
+        models=[DeviceType.CA],
+        options=["low", "high"],
     ),
     MideaSensorEntityDescription(
         key="temperature",

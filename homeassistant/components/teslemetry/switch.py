@@ -125,7 +125,9 @@ VEHICLE_DESCRIPTIONS: tuple[TeslemetrySwitchEntityDescription, ...] = (
         key="climate_state_defrost_mode",
         polling=True,
         streaming_listener=lambda vehicle, callback: vehicle.listen_DefrostMode(
-            lambda value: callback(None if value is None else value != "Off")
+            lambda value: callback(
+                None if value is None else value in {"Normal", "Max"}
+            )
         ),
         on_func=lambda api: api.set_preconditioning_max(on=True, manual_override=False),
         off_func=lambda api: api.set_preconditioning_max(

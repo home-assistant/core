@@ -13,13 +13,6 @@ if TYPE_CHECKING:
 DOMAIN: Final = "conversation"
 HOME_ASSISTANT_AGENT = "conversation.home_assistant"
 
-ATTR_TEXT = "text"
-ATTR_LANGUAGE = "language"
-ATTR_AGENT_ID = "agent_id"
-ATTR_CONVERSATION_ID = "conversation_id"
-
-SERVICE_PROCESS = "process"
-
 DATA_COMPONENT: HassKey[EntityComponent[ConversationEntity]] = HassKey(DOMAIN)
 
 
@@ -27,6 +20,8 @@ class ConversationEntityFeature(IntFlag):
     """Supported features of the conversation entity."""
 
     CONTROL = 1
+    AUDIO_INPUT = 2
+    AUDIO_OUTPUT = 4
 
 
 METADATA_CUSTOM_SENTENCE = "hass_custom_sentence"

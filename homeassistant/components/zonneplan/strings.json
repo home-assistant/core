@@ -310,7 +310,7 @@
       "message": "The Zonneplan API rate limit was reached"
     },
     "timeout_connect": {
-      "message": "Timeout while communicating with the Zonneplan API"
+      "message": "[%key:component::zonneplan::config::error::timeout_connect%]"
     }
   },
   "selector": {

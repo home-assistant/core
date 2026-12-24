@@ -650,7 +650,9 @@ async def test_reconfigure(
     expected_data: dict[str, Any],
 ) -> None:
     """Test reconfiguring the connection settings."""
-    entry = MockConfigEntry(domain=DOMAIN, data=entry_data, unique_id=ETH_MAC)
+    entry = MockConfigEntry(
+        domain=DOMAIN, data=entry_data, unique_id=ETH_MAC, version=1, minor_version=2
+    )
     entry.add_to_hass(hass)
 
     result = await entry.start_reconfigure_flow(hass)
@@ -745,7 +747,13 @@ async def test_reconfigure_errors(
     error: str,
 ) -> None:
     """Test errors during reconfiguration and recovering from them."""
-    entry = MockConfigEntry(domain=DOMAIN, data=CONFIG_PYTHON_ADB, unique_id=ETH_MAC)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=CONFIG_PYTHON_ADB,
+        unique_id=ETH_MAC,
+        version=1,
+        minor_version=2,
+    )
     entry.add_to_hass(hass)
 
     result = await entry.start_reconfigure_flow(hass)
@@ -785,7 +793,13 @@ async def test_reconfigure_unique_id_mismatch(
     hass: HomeAssistant, eth_mac: str | None, wifi_mac: str | None
 ) -> None:
     """Test reconfiguring to a different device aborts."""
-    entry = MockConfigEntry(domain=DOMAIN, data=CONFIG_PYTHON_ADB, unique_id=ETH_MAC)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=CONFIG_PYTHON_ADB,
+        unique_id=ETH_MAC,
+        version=1,
+        minor_version=2,
+    )
     entry.add_to_hass(hass)
 
     result = await entry.start_reconfigure_flow(hass)

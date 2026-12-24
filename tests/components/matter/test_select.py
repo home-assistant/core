@@ -3,6 +3,7 @@
 from unittest.mock import MagicMock, call
 
 from chip.clusters import Objects as clusters
+from chip.clusters.ClusterObjects import ClusterAttributeDescriptor
 from matter_server.client.models.node import MatterNode
 from matter_server.common import custom_clusters
 from matter_server.common.helpers.util import create_attribute_path_from_attribute
@@ -376,27 +377,6 @@ async def test_microwave_oven(
     )
 
 
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
-@pytest.mark.parametrize("node_fixture", ["aqara_door_window_p2"])
-async def test_aqara_door_window_p2(
-    hass: HomeAssistant,
-    matter_client: MagicMock,
-    matter_node: MatterNode,
-) -> None:
-    """Test select entity for Aqara contact sensor fixture."""
-    # SensitivityLevel attribute
-    state = hass.states.get("select.aqara_door_and_window_sensor_p2_sensitivity")
-    assert state
-    assert state.state == "30 mm"
-    assert state.attributes["options"] == ["10 mm", "20 mm", "30 mm"]
-
-    # Change SensitivityLevel to 20 mm
-    set_node_attribute(matter_node, 1, 128, 0, 1)
-    await trigger_subscription_callback(hass, matter_client)
-    state = hass.states.get("select.aqara_door_and_window_sensor_p2_sensitivity")
-    assert state.state == "20 mm"
-
-
 @pytest.mark.parametrize("node_fixture", ["secuyou_smart_lock"])
 async def test_door_lock_operating_mode_select(
     hass: HomeAssistant,
@@ -715,9 +695,9 @@ async def test_aqara_led_strip_t2(
         node_id=matter_node.node_id,
         attribute_path=create_attribute_path_from_attribute(
             endpoint_id=1,
-            attribute=custom_clusters.AqaraLedStripCluster.Attributes.MusicSyncEffect,
+            attribute=custom_clusters.AqaraLightingCluster.Attributes.MusicSyncEffect,
         ),
-        value=4,  # = Flash
+        value=custom_clusters.AqaraLightingCluster.Enums.MusicSyncEffectIDEnum.kBlink,
     )
 
     set_node_attribute(matter_node, 1, 291503119, 21, 4)
@@ -726,3 +706,281 @@ async def test_aqara_led_strip_t2(
     state = hass.states.get("select.aqara_led_strip_t2_music_sync_effect")
     assert state
     assert state.state == "flash"
+
+
+@pytest.mark.parametrize("node_fixture", ["aqara_presence_fp400"])
+@pytest.mark.parametrize(
+    (
+        "entity_id",
+        "initial_option",
+        "target_option",
+        "attribute",
+        "attribute_id",
+        "expected_value",
+    ),
+    [
+        pytest.param(
+            "select.aqara_spatial_multi_sensor_fp400_mounting_location",
+            "wall",
+            "ceiling",
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.InstallModeSelection,
+            0,
+            2,
+            id="mounting_location",
+        ),
+        pytest.param(
+            "select.aqara_spatial_multi_sensor_fp400_wall_mounting_position",
+            "wall",
+            "left_corner",
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.SideInstallSelection,
+            2,
+            2,
+            id="wall_mounting_position",
+        ),
+        pytest.param(
+            "select.aqara_spatial_multi_sensor_fp400_invert_coordinates",
+            "auto",
+            "enabled",
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.CoordinateReverseSetting,
+            45,
+            1,
+            id="invert_coordinates",
+        ),
+        pytest.param(
+            "select.aqara_spatial_multi_sensor_fp400_direction_detection",
+            "omnidirectional",
+            "left_right",
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.DetectionDirectionSetting,
+            46,
+            1,
+            id="direction_detection",
+        ),
+        pytest.param(
+            "select.aqara_spatial_multi_sensor_fp400_approach_distance",
+            "far",
+            "near",
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.ProximityDistanceLevelSetting,
+            47,
+            2,
+            id="approach_distance",
+        ),
+    ],
+)
+async def test_aqara_presence_fp400_selects(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    entity_id: str,
+    initial_option: str,
+    target_option: str,
+    attribute: type[ClusterAttributeDescriptor],
+    attribute_id: int,
+    expected_value: int,
+) -> None:
+    """Test select entities on Aqara Spatial Multi-Sensor FP400."""
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == initial_option
+
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {
+            "entity_id": entity_id,
+            "option": target_option,
+        },
+        blocking=True,
+    )
+
+    assert matter_client.write_attribute.call_count == 1
+    assert matter_client.write_attribute.call_args == call(
+        node_id=matter_node.node_id,
+        attribute_path=create_attribute_path_from_attribute(
+            endpoint_id=1,
+            attribute=attribute,
+        ),
+        value=expected_value,
+    )
+
+    set_node_attribute(matter_node, 1, 291503114, attribute_id, expected_value)
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == target_option
+
+
+@pytest.mark.parametrize("node_fixture", ["zimi_smarter_switch_6_gang"])
+@pytest.mark.parametrize(
+    (
+        "entity_id",
+        "initial_option",
+        "target_option",
+        "endpoint_id",
+        "attribute",
+        "expected_value",
+    ),
+    [
+        pytest.param(
+            "select.smsw6_led_brightness_mode",
+            "auto_adjust",
+            "fixed",
+            0,
+            custom_clusters.ZimiSenoaCluster.Attributes.LEDMode,
+            custom_clusters.ZimiSenoaCluster.Enums.LEDModeEnum.kFixed,
+            id="led_brightness_mode",
+        ),
+        pytest.param(
+            "select.smsw6_all_buttons_led_on_color",
+            "2700_k",
+            "red",
+            0,
+            custom_clusters.ZimiSenoaCluster.Attributes.OnColor,
+            1,
+            id="all_buttons_led_on_color",
+        ),
+        pytest.param(
+            "select.smsw6_all_buttons_led_off_color",
+            "blue",
+            "no_color",
+            0,
+            custom_clusters.ZimiSenoaCluster.Attributes.OffColor,
+            0,
+            id="all_buttons_led_off_color",
+        ),
+        pytest.param(
+            "select.smsw6_top_left_led_on_color",
+            "device_default",
+            "red",
+            1,
+            custom_clusters.ZimiSwitchCluster.Attributes.OnColor,
+            1,
+            id="led_on_color",
+        ),
+        pytest.param(
+            "select.smsw6_top_left_led_off_color",
+            "device_default",
+            "no_color",
+            1,
+            custom_clusters.ZimiSwitchCluster.Attributes.OffColor,
+            0,
+            id="led_off_color",
+        ),
+        pytest.param(
+            "select.smsw6_top_left_led_on_white_tone",
+            "device_default",
+            "30",
+            1,
+            custom_clusters.ZimiSwitchCluster.Attributes.OnSoftTone,
+            30,
+            id="led_on_white_tone",
+        ),
+        pytest.param(
+            "select.smsw6_top_left_led_off_white_tone",
+            "device_default",
+            "100",
+            1,
+            custom_clusters.ZimiSwitchCluster.Attributes.OffSoftTone,
+            100,
+            id="led_off_white_tone",
+        ),
+    ],
+)
+async def test_zimi_selects(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    entity_id: str,
+    initial_option: str,
+    target_option: str,
+    endpoint_id: int,
+    attribute: type[ClusterAttributeDescriptor],
+    expected_value: int,
+) -> None:
+    """Test select entities on the Zimi Smarter Switch."""
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == initial_option
+
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": entity_id, "option": target_option},
+        blocking=True,
+    )
+
+    assert matter_client.write_attribute.call_count == 1
+    assert matter_client.write_attribute.call_args == call(
+        node_id=matter_node.node_id,
+        attribute_path=create_attribute_path_from_attribute(
+            endpoint_id=endpoint_id,
+            attribute=attribute,
+        ),
+        value=expected_value,
+    )
+
+    set_node_attribute(
+        matter_node,
+        endpoint_id,
+        attribute.cluster_id,
+        attribute.attribute_id,
+        expected_value,
+    )
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == target_option
+
+
+@pytest.mark.parametrize("node_fixture", ["zimi_smarter_switch_6_gang"])
+async def test_zimi_button_led_device_default(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test a Zimi button's own LED setting can be set back to the device default."""
+    entity_id = "select.smsw6_top_left_led_on_color"
+    set_node_attribute(matter_node, 1, 354614273, 32, 1)
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "red"
+
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": entity_id, "option": "device_default"},
+        blocking=True,
+    )
+
+    assert matter_client.write_attribute.call_count == 1
+    assert matter_client.write_attribute.call_args == call(
+        node_id=matter_node.node_id,
+        attribute_path=create_attribute_path_from_attribute(
+            endpoint_id=1,
+            attribute=custom_clusters.ZimiSwitchCluster.Attributes.OnColor,
+        ),
+        value=None,
+    )
+
+    set_node_attribute(matter_node, 1, 354614273, 32, None)
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "device_default"
+
+
+@pytest.mark.parametrize("node_fixture", ["zimi_smarter_switch_6_gang"])
+async def test_zimi_button_led_white_tone_nearest_step(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test a Zimi button's own LED white tone shows the nearest step."""
+    set_node_attribute(matter_node, 1, 354614273, 33, 43)
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get("select.smsw6_top_left_led_on_white_tone")
+    assert state
+    assert state.state == "40"

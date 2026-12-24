@@ -16,8 +16,8 @@
           'is_connected': True,
           'mac_address': '**REDACTED**',
           'name': '**REDACTED**',
-          'signal_dbm': None,
-          'signal_strength': None,
+          'signal_dbm': -65,
+          'signal_strength': 4,
         }),
         dict({
           'connectivity_port_type': 'wifiEmbedded',

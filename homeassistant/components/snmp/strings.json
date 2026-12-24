@@ -23,21 +23,21 @@
       },
       "reconfigure": {
         "data": {
-          "host": "Host",
-          "port": "Port",
-          "version": "SNMP version"
+          "host": "[%key:common::config_flow::data::host%]",
+          "port": "[%key:common::config_flow::data::port%]",
+          "version": "[%key:component::snmp::config::step::user::data::version%]"
         },
         "data_description": {
-          "host": "Please make sure this device has a static IP or DHCP reservation.",
-          "port": "The SNMP port of the device, 161 by default.",
-          "version": "The SNMP version of the device. SNMPv1 and v2c authenticate with a community string, SNMPv3 with a user name."
+          "host": "[%key:component::snmp::config::step::user::data_description::host%]",
+          "port": "[%key:component::snmp::config::step::user::data_description::port%]",
+          "version": "[%key:component::snmp::config::step::user::data_description::version%]"
         },
         "title": "Reconfigure the SNMP device"
       },
       "user": {
         "data": {
-          "host": "Host",
-          "port": "Port",
+          "host": "[%key:common::config_flow::data::host%]",
+          "port": "[%key:common::config_flow::data::port%]",
           "version": "SNMP version"
         },
         "data_description": {
@@ -85,7 +85,7 @@
       "error": {
         "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
         "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
-        "invalid_context": "The SNMPv3 context name was not found on this device",
+        "invalid_context": "[%key:component::snmp::config::error::invalid_context%]",
         "invalid_oid": "The OID could not be resolved. Enter the OID of a column which lists MAC addresses, for example 1.3.6.1.2.1.4.22.1.2."
       },
       "initiate_flow": {
@@ -94,12 +94,12 @@
       "step": {
         "reconfigure": {
           "data": {
-            "baseoid": "Base OID"
+            "baseoid": "[%key:component::snmp::config_subentries::device_tracker::step::user::data::baseoid%]"
           },
           "data_description": {
-            "baseoid": "The OID of the column which lists the MAC addresses of the connected devices, for example the MAC column of the ARP table (1.3.6.1.2.1.4.22.1.2)."
+            "baseoid": "[%key:component::snmp::config_subentries::device_tracker::step::user::data_description::baseoid%]"
           },
-          "title": "Configure device tracker"
+          "title": "[%key:component::snmp::config_subentries::device_tracker::step::user::title%]"
         },
         "user": {
           "data": {

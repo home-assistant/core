@@ -372,13 +372,7 @@ class OptionsFlowHandler(OptionsFlowWithReload):
             }
         )
 
-        return self.async_show_form(
-            step_id="init",
-            data_schema=options_schema,
-            description_placeholders={
-                "sample_ip": "http://192.168.10.100:80",
-            },
-        )
+        return self.async_show_form(step_id="init", data_schema=options_schema)
 
 
 class InvalidHost(HomeAssistantError):

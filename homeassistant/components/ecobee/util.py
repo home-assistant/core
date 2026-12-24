@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta
 import probatio
 
 
-def ecobee_date(date_string):
+def ecobee_date(date_string: str) -> str:
     """Validate a date_string as valid for the ecobee API."""
     try:
         datetime.strptime(date_string, "%Y-%m-%d")
@@ -16,7 +16,7 @@ def ecobee_date(date_string):
     return date_string
 
 
-def ecobee_time(time_string):
+def ecobee_time(time_string: str) -> str:
     """Validate a time_string as valid for the ecobee API."""
     try:
         datetime.strptime(time_string, "%H:%M:%S")

@@ -4,7 +4,7 @@ import logging
 from typing import Any, override
 from urllib.parse import urlparse
 
-from aiohttp import ClientConnectorError, DummyCookieJar
+from aiohttp import ClientConnectorError, ClientError, DummyCookieJar
 from aiomusiccast import MusicCastConnectionException, MusicCastDevice
 import probatio
 
@@ -124,10 +124,14 @@ class MusicCastFlowHandler(ConfigFlow, domain=DOMAIN):
         self, discovery_info: SsdpServiceInfo
     ) -> ConfigFlowResult:
         """Handle ssdp discoveries."""
-        if not await MusicCastDevice.check_yamaha_ssdp(
-            discovery_info.ssdp_location,
-            async_create_clientsession(self.hass, cookie_jar=DummyCookieJar()),
-        ):
+        try:
+            is_yamaha = await MusicCastDevice.check_yamaha_ssdp(
+                discovery_info.ssdp_location,
+                async_create_clientsession(self.hass, cookie_jar=DummyCookieJar()),
+            )
+        except ClientError, TimeoutError:
+            return self.async_abort(reason="cannot_connect")
+        if not is_yamaha:
             return self.async_abort(reason="yxc_control_url_missing")
 
         self.serial_number = discovery_info.upnp[ATTR_UPNP_SERIAL]

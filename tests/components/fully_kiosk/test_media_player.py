@@ -11,7 +11,7 @@ from homeassistant.components.fully_kiosk.const import DOMAIN, MEDIA_SUPPORT_FUL
 from homeassistant.components.media_source import DOMAIN as MS_DOMAIN
 from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 
@@ -139,7 +139,7 @@ async def test_media_player_unsupported(
     init_integration: MockConfigEntry,
 ) -> None:
     """Test Fully Kiosk media player for unsupported media."""
-    with pytest.raises(HomeAssistantError) as error:
+    with pytest.raises(ServiceValidationError) as error:
         await hass.services.async_call(
             media_player.DOMAIN,
             "play_media",
@@ -150,7 +150,9 @@ async def test_media_player_unsupported(
             },
             blocking=True,
         )
-    assert error.value.args[0] == "Unsupported media type playlist"
+    assert error.value.translation_domain == DOMAIN
+    assert error.value.translation_key == "unsupported_media_type"
+    assert error.value.translation_placeholders == {"media_type": "playlist"}
 
 
 async def test_browse_media(
