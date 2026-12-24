@@ -42,6 +42,7 @@ from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
     async_mock_service,
+    setup_test_component_platform,
 )
 
 from homeassistant.components.homekit import STATUS_RUNNING, STATUS_STOPPED
@@ -92,11 +93,17 @@ from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
-from homeassistant.util.color import color_temperature_mired_to_kelvin
+from homeassistant.util.color import (
+    color_temperature_mired_to_kelvin,
+    color_temperature_to_rgbww,
+)
 
 from .test_homekit import _mock_homekit
 from .util import PATH_HOMEKIT, async_init_entry
+
+from tests.components.light.common import MockLight
 
 # A real schedule written by the Home app to a colour temperature light. The
 # curve covers 24 hours in 42 points and asks for an update every 60 seconds.
@@ -357,6 +364,45 @@ async def test_adaptive_lighting_needs_an_adjustable_colour_temperature(
     )
 
     assert (acc.adaptive_lighting is not None) is adaptive_offered
+
+
+class _NarrowRgbwwLight(MockLight):
+    """An RGBWW light whose white channels stop at 2700 K."""
+
+    @property
+    def min_color_temp_kelvin(self) -> int:
+        """Return the temperature of the warm channel."""
+        return 2700
+
+    @property
+    def max_color_temp_kelvin(self) -> int:
+        """Return the temperature of the cold channel."""
+        return 6500
+
+
+async def test_an_rgbww_light_is_offered_the_range_of_its_white_channels(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A light without the colour temperature mode publishes no limits."""
+    light = _NarrowRgbwwLight("demo", STATE_ON, {ColorMode.RGBWW})
+    setup_test_component_platform(hass, LIGHT_DOMAIN, [light])
+    assert await async_setup_component(
+        hass, LIGHT_DOMAIN, {LIGHT_DOMAIN: {"platform": "test"}}
+    )
+    await hass.async_block_till_done()
+    acc = Light(
+        hass, hk_driver, "Light", light.entity_id, 1, {CONF_ADAPTIVE_LIGHTING: True}
+    )
+    hk_driver.add_accessory(acc)
+
+    await _write_chars(hass, hk_driver, acc, {"color_temp": 370})
+
+    assert acc.char_color_temp.properties["minValue"] == 153
+    assert acc.char_color_temp.properties["maxValue"] == 370
+    _, data = light.last_call("turn_on")
+    assert data[LightServiceArgument.RGBWW_COLOR] == color_temperature_to_rgbww(
+        2702, 255, 2700, 6500
+    )
 
 
 async def test_a_schedule_applies_a_colour_temperature(

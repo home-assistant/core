@@ -11,6 +11,7 @@ from pyhap.util import callback as pyhap_callback
 from homeassistant.components.light import (
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightEntity,
     LightEntityCapabilityAttribute,
     LightEntityStateAttribute,
     LightService,
@@ -35,6 +36,7 @@ from homeassistant.core import (
     State,
     callback,
 )
+from homeassistant.helpers.entity_component import DATA_INSTANCES
 from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 from homeassistant.util.color import (
@@ -193,18 +195,9 @@ class Light(HomeAccessory):
         if CHAR_COLOR_TEMPERATURE in self.chars:
             # Some bulbs report a wider range than the hardware accepts and go
             # dark instead of clamping, so the range can be overridden per entity.
-            entity_min_mireds: float = color_temperature_kelvin_to_mired(
-                attributes.get(
-                    LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN,
-                    DEFAULT_MAX_COLOR_TEMP,
-                )
-            )
-            entity_max_mireds: float = color_temperature_kelvin_to_mired(
-                attributes.get(
-                    LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN,
-                    DEFAULT_MIN_COLOR_TEMP,
-                )
-            )
+            warmest_kelvin, coldest_kelvin = self._entity_kelvin_range(attributes)
+            entity_min_mireds: float = color_temperature_kelvin_to_mired(coldest_kelvin)
+            entity_max_mireds: float = color_temperature_kelvin_to_mired(warmest_kelvin)
             # The override only changes what HomeKit advertises. Mixing the
             # white channels still has to use the range the entity reports.
             self._entity_min_mireds, self._entity_max_mireds = get_min_max(
@@ -290,6 +283,28 @@ class Light(HomeAccessory):
             self.config.get(CONF_ADAPTIVE_LIGHTING)
             and brightness_supported(color_modes)
             and (color_temp_supported(color_modes) or ColorMode.RGBWW in color_modes)
+        )
+
+    def _entity_kelvin_range(self, attributes: Mapping[str, Any]) -> tuple[int, int]:
+        """Return the warmest and the coldest temperature of the light."""
+        if (
+            self._adaptive_lighting_enabled
+            and not self.color_temp_supported
+            and (component := self.hass.data.get(DATA_INSTANCES, {}).get(LIGHT_DOMAIN))
+            and isinstance(light := component.get_entity(self.entity_id), LightEntity)
+        ):
+            # An RGBWW light without the colour temperature mode publishes no
+            # limits. These are the ones the light integration mixes with.
+            return light.min_color_temp_kelvin, light.max_color_temp_kelvin
+        return (
+            attributes.get(
+                LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN,
+                DEFAULT_MIN_COLOR_TEMP,
+            ),
+            attributes.get(
+                LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN,
+                DEFAULT_MAX_COLOR_TEMP,
+            ),
         )
 
     def _reload_values(self, attributes: Mapping[str, Any]) -> list[Any]:
