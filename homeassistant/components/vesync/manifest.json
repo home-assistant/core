@@ -9,10 +9,10 @@
   "codeowners": [
     "@markperdue",
     "@webdjoe",
-    "@thegardenmonkey",
+    "@TheGardenMonkey",
     "@cdnninja",
     "@iprak",
-    "@sapuseven"
+    "@SapuSeven"
   ],
   "config_flow": true,
   "connectivity": ["cloud"],

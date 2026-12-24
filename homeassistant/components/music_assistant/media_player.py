@@ -864,6 +864,34 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
                 ),
             )
 
+    @catch_musicassistant_error
+    async def _async_handle_move_queue_item(
+        self,
+        queue_item_id: str,
+        shift: int = 0,
+        play_next: bool = False,
+        username: str | None = None,
+    ) -> None:
+        """Move an item of the active queue."""
+        if (queue := self.active_queue) is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="no_active_queue"
+            )
+        # the server moves an item with a shift of 0 to the front of the upcoming items
+        if not play_next and shift == 0:
+            return
+        with catch_user_not_found(username):
+            await self.mass.player_queues.move_item(
+                queue.queue_id,
+                queue_item_id,
+                0 if play_next else shift,
+                user=(
+                    username
+                    if username is not None
+                    else user_from_context(self._context)
+                ),
+            )
+
     @override
     async def async_browse_media(
         self,

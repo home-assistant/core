@@ -2,7 +2,7 @@
   "domain": "homevolt",
   "name": "Homevolt",
   "categories": ["energy.solar_batteries"],
-  "codeowners": ["@danielhiversen", "@liudger"],
+  "codeowners": ["@Danielhiversen", "@liudger"],
   "config_flow": true,
   "connectivity": ["network"],
   "documentation": "https://www.home-assistant.io/integrations/homevolt",
