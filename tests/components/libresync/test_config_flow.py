@@ -320,9 +320,12 @@ async def test_ssdp_no_lssdp_answer(hass: HomeAssistant, mock_lssdp: AsyncMock) 
 
 
 async def test_reconfigure(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_probe: AsyncMock
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_probe: AsyncMock,
+    mock_setup_entry: AsyncMock,
 ) -> None:
-    """Test the address of a hub can be changed."""
+    """Test the address of a hub can be changed, and the entry is reloaded."""
     mock_config_entry.add_to_hass(hass)
     result = await mock_config_entry.start_reconfigure_flow(hass)
     assert result["type"] is FlowResultType.FORM
@@ -336,6 +339,8 @@ async def test_reconfigure(
     assert result["reason"] == "reconfigure_successful"
     assert mock_config_entry.data == {CONF_HOST: NEW_HOST}
     mock_probe.assert_awaited_once_with(NEW_HOST)
+    await hass.async_block_till_done()
+    mock_setup_entry.assert_awaited_once()
 
 
 @pytest.mark.parametrize(
