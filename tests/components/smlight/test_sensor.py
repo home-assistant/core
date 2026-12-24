@@ -118,7 +118,7 @@ async def test_zigbee_type_sensors(
 
 @pytest.mark.parametrize(
     ("radio_type", "expected_state"),
-    [(2, "thread"), (8, "thread_border_router")],
+    [(2, "thread"), (8, "otbr")],
 )
 async def test_thread_radio_type(
     hass: HomeAssistant,
@@ -242,11 +242,11 @@ async def test_psram_usage_sensor_not_created(
         (0, "coordinator"),
         (1, "router"),
         (2, "thread"),
-        (4, "zigbee_hub"),
+        (4, "zhub"),
         (5, "zwave_eu"),
         (6, "zwave_us"),
         (7, "zwave_anz"),
-        (8, "thread_border_router"),
+        (8, "otbr"),
         (-1, STATE_UNKNOWN),
         (99, STATE_UNKNOWN),
     ],
@@ -292,7 +292,7 @@ async def test_single_radio_type_name_stays_stable_on_mode_change(
     await setup_integration(hass, mock_config_entry)
     state = hass.states.get(entry.entity_id)
     assert state.name == "Mock Title Radio 1 mode"
-    assert state.state == "thread_border_router"
+    assert state.state == "otbr"
 
     info.radios[0].zb_type = 0
     coordinator = mock_config_entry.runtime_data.data

@@ -153,10 +153,10 @@
         "name": "Radio {radio} mode",
         "state": {
           "coordinator": "Zigbee coordinator",
+          "otbr": "Thread border gateway",
           "router": "Zigbee router",
           "thread": "Thread radio",
-          "thread_border_router": "Thread border gateway",
-          "zigbee_hub": "Zigbee hub",
+          "zhub": "Zigbee hub",
           "zwave_anz": "Z-Wave ANZ",
           "zwave_eu": "Z-Wave EU",
           "zwave_us": "Z-Wave US"
