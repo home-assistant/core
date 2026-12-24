@@ -40,15 +40,15 @@
   list([
     'button.main_room_reset',
     'button.main_room_reset_2',
-    'button.my_home_1_dhw_reset',
-    'button.my_home_1_reset',
-    'button.my_home_2_dhw_reset',
-    'button.my_home_2_reset',
+    'button.my_home_dhw_reset',
+    'button.my_home_reset',
+    'button.the_office_dhw_reset',
+    'button.the_office_reset',
     'climate.main_room',
     'climate.main_room_2',
-    'climate.my_home_1',
-    'climate.my_home_2',
-    'water_heater.my_home_1_dhw',
-    'water_heater.my_home_2_dhw',
+    'climate.my_home',
+    'climate.the_office',
+    'water_heater.my_home_dhw',
+    'water_heater.the_office_dhw',
   ])
 # ---

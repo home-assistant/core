@@ -336,7 +336,7 @@
     '0001003': dict({
       'manufacturer': 'Honeywell',
       'model': 'EvoTouch',
-      'name': 'My Home 1',
+      'name': 'My Home',
       'via_device': None,
     }),
     '0001004': dict({
@@ -348,13 +348,13 @@
     '0001005': dict({
       'manufacturer': 'Honeywell',
       'model': 'DomesticHotWater',
-      'name': 'My Home 1 DHW',
+      'name': 'My Home DHW',
       'via_device': '0001003',
     }),
     '0002003': dict({
       'manufacturer': 'Honeywell',
       'model': 'EvoTouch',
-      'name': 'My Home 2',
+      'name': 'The Office',
       'via_device': None,
     }),
     '0002004': dict({
@@ -366,7 +366,7 @@
     '0002005': dict({
       'manufacturer': 'Honeywell',
       'model': 'DomesticHotWater',
-      'name': 'My Home 2 DHW',
+      'name': 'The Office DHW',
       'via_device': '0002003',
     }),
   })

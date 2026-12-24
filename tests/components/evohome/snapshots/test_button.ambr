@@ -675,52 +675,52 @@
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[sys_006][button.my_home_1_dhw_reset-state]
+# name: test_setup_platform[sys_006][button.my_home_dhw_reset-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'My Home 1 DHW Reset',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'My Home DHW Reset',
     }),
     'context': <ANY>,
-    'entity_id': 'button.my_home_1_dhw_reset',
+    'entity_id': 'button.my_home_dhw_reset',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[sys_006][button.my_home_1_reset-state]
+# name: test_setup_platform[sys_006][button.my_home_reset-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'My Home 1 Reset',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'My Home Reset',
     }),
     'context': <ANY>,
-    'entity_id': 'button.my_home_1_reset',
+    'entity_id': 'button.my_home_reset',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[sys_006][button.my_home_2_dhw_reset-state]
+# name: test_setup_platform[sys_006][button.the_office_dhw_reset-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'My Home 2 DHW Reset',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'The Office DHW Reset',
     }),
     'context': <ANY>,
-    'entity_id': 'button.my_home_2_dhw_reset',
+    'entity_id': 'button.the_office_dhw_reset',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_setup_platform[sys_006][button.my_home_2_reset-state]
+# name: test_setup_platform[sys_006][button.the_office_reset-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'My Home 2 Reset',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'The Office Reset',
     }),
     'context': <ANY>,
-    'entity_id': 'button.my_home_2_reset',
+    'entity_id': 'button.the_office_reset',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
