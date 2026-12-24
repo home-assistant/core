@@ -469,7 +469,9 @@ class SetConfigEntryEnabledTool(Tool):
             return _error_result(f"Config entry '{entry_id}' not found.")
 
         data = _format_config_entry(entry, entry_id)
-        if not entry.state.recoverable:
+        if not entry.state.recoverable or (
+            entry.disabled_by is not None and entry.state is ConfigEntryState.LOADED
+        ):
             data["require_restart"] = True
         elif entry.state is ConfigEntryState.NOT_LOADED:
             data["require_restart"] = entry.disabled_by is None and (

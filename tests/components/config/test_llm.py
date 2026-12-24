@@ -864,6 +864,32 @@ async def test_disable_cancelled_while_waiting_for_setup(
     unload.assert_awaited_once()
 
 
+async def test_disable_retry_after_cancelled_setter(
+    hass: HomeAssistant, llm_api: llm.APIInstance, mock_config_entry: MockConfigEntry
+) -> None:
+    """An interrupted direct caller can leave a disabled entry running."""
+    hass.config.components.add(mock_config_entry.domain)
+    async with mock_config_entry.setup_lock:
+        task = hass.async_create_task(
+            hass.config_entries.async_set_disabled_by(
+                mock_config_entry.entry_id, ConfigEntryDisabler.USER
+            )
+        )
+        assert mock_config_entry.disabled_by is ConfigEntryDisabler.USER
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    result = await llm_api.async_call_tool(
+        llm.ToolInput(
+            "config__set_config_entry_enabled",
+            {"entry_id": SHORT_ENTRY_ID, "enabled": False},
+        )
+    )
+    assert result.data["result"]["state"] == "loaded"
+    assert result.data["result"]["require_restart"] is True
+
+
 async def test_disable_retry_after_cancelled_unload(
     hass: HomeAssistant, llm_api: llm.APIInstance, mock_config_entry: MockConfigEntry
 ) -> None:
