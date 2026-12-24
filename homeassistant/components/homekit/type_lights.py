@@ -638,8 +638,7 @@ class Light(HomeAccessory):
     def _async_dispatch(self, command: LightCommand) -> None:
         """Send the command through the queue of an adaptive light, or at once."""
         # A plain accessory only queues behind what an adaptive one left.
-        for member in self._member_slots().values():
-            self._light_commands.track_calls_of(member)
+        self._light_commands.track_calls_of(self._member_slots().values())
         if self._adaptive_lighting_enabled or self._light_commands.busy:
             self._light_commands.submit(command)
             return

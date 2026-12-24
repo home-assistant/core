@@ -4509,6 +4509,80 @@ async def test_an_off_of_a_group_waits_for_another_group_with_the_same_light(
     assert ended == ["turn_on", "turn_off"]
 
 
+@pytest.mark.parametrize(
+    "group_config",
+    [
+        pytest.param({CONF_ADAPTIVE_LIGHTING: True}, id="adaptive"),
+        pytest.param({}, id="plain"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("queued", "sent_in_order"),
+    [
+        pytest.param(
+            [("group", {"brightness": 40}), ("member", {"on": 0})],
+            [("light.demo", "turn_on"), ("light.kitchen", "turn_off")],
+            id="off of the member last",
+        ),
+        pytest.param(
+            [("member", {"on": 0}), ("group", {"brightness": 40})],
+            [("light.kitchen", "turn_off"), ("light.demo", "turn_on")],
+            id="brightness of the group last",
+        ),
+        pytest.param(
+            [
+                ("group", {"brightness": 40}),
+                ("member", {"on": 0}),
+                ("group", {"brightness": 60}),
+            ],
+            [("light.kitchen", "turn_off"), ("light.demo", "turn_on")],
+            id="group asked again",
+        ),
+    ],
+)
+async def test_what_a_group_and_its_member_queue_is_sent_in_order(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    run_driver: HomeDriver,
+    group_config: dict[str, Any],
+    queued: list[tuple[str, dict[str, int]]],
+    sent_in_order: list[tuple[str, str]],
+) -> None:
+    """Requests that wait for the same slow call do not run side by side."""
+    group, member = await _setup_group_and_member(
+        hass, hk_driver, run_driver, group_config
+    )
+    accessories = {"group": (hk_driver, group), "member": (run_driver, member)}
+    started: list[tuple[str, str]] = []
+    ended: list[tuple[str, str]] = []
+    ended_before_each_start: list[int] = []
+    gate = asyncio.Event()
+
+    async def handle(call: ServiceCall) -> None:
+        sent = (call.data["entity_id"], call.service)
+        ended_before_each_start.append(len(ended))
+        started.append(sent)
+        await gate.wait()
+        # Long enough for a call that does not wait to start meanwhile.
+        for _ in range(10):
+            await asyncio.sleep(0)
+        ended.append(sent)
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", handle)
+    hass.services.async_register(LIGHT_DOMAIN, "turn_off", handle)
+    for name, writes in (("member", {"brightness": 30}), *queued):
+        driver, acc = accessories[name]
+        await _send_chars(driver, acc, writes)
+        _fire_light_coalesce(hass)
+        await asyncio.sleep(0)
+
+    gate.set()
+    await hass.async_block_till_done()
+
+    assert started == [("light.kitchen", "turn_on"), *sent_in_order]
+    assert ended_before_each_start == [0, 1, 2]
+
+
 async def test_the_tile_keeps_its_temperature_when_the_point_is_not_sent(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
