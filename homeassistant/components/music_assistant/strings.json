@@ -307,6 +307,9 @@
       "clear_voice": {
         "name": "Clear voice"
       },
+      "dsp": {
+        "name": "DSP"
+      },
       "enhancer": {
         "name": "Enhancer"
       },
@@ -567,6 +570,28 @@
         }
       },
       "name": "Get playerQueue details"
+    },
+    "move_queue_item": {
+      "description": "Moves an item of the currently active queue of a Music Assistant player.",
+      "fields": {
+        "play_next": {
+          "description": "Moves the item to the front of the upcoming items. Use instead of a shift.",
+          "name": "Play next"
+        },
+        "queue_item_id": {
+          "description": "[%key:component::music_assistant::services::play_queue_item::fields::queue_item_id::description%]",
+          "name": "[%key:component::music_assistant::services::play_queue_item::fields::queue_item_id::name%]"
+        },
+        "shift": {
+          "description": "Number of positions to move the item: negative moves it up, positive moves it down. 0 leaves it in place.",
+          "name": "Shift"
+        },
+        "username": {
+          "description": "[%key:component::music_assistant::common::username_description%]",
+          "name": "[%key:component::music_assistant::common::username_name%]"
+        }
+      },
+      "name": "Move queue item"
     },
     "play_announcement": {
       "description": "Plays an announcement on a Music Assistant player with more fine-grained control options.",

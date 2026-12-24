@@ -5,7 +5,7 @@ from enum import StrEnum
 import logging
 from zoneinfo import ZoneInfo
 
-from aioengiebelgium import TouDirectionSchedule, TouSchedule
+from aioengiebelgium import TouDirectionSchedule, TouGridMeterSchedule, TouSchedule
 
 DOMAIN = "engie_be"
 ATTRIBUTION = "Data provided by ENGIE Belgium"
@@ -43,3 +43,14 @@ class EngieBeTouDirection(StrEnum):
             if self is EngieBeTouDirection.OFFTAKE
             else schedule.injection
         )
+
+
+class EngieBeTouSource(StrEnum):
+    """Source of a time-of-use schedule."""
+
+    SUPPLIER = "supplier"
+    NETWORK = "network"
+
+    def schedule(self, meter: TouGridMeterSchedule) -> TouSchedule | None:
+        """Return the time-of-use schedule of this source on a grid meter."""
+        return meter.supplier if self is EngieBeTouSource.SUPPLIER else meter.dgo_tgo
