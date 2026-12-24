@@ -125,21 +125,17 @@ class ElviaImporter:
             # First time we insert 3 years of data (if available)
             hourly_data: list[MeterValueTimeSeries] = []
             until = dt_util.utcnow()
+            # Any other error fails the whole first import instead of skipping
+            # the year, because later imports only fetch data after the
+            # newest saved hour and would never fill that gap
             for year in (3, 2, 1):
-                try:
-                    hourly_data.extend(
-                        await self._fetch_window(
-                            since=until - timedelta(days=365 * year),
-                            until=until - timedelta(days=365 * (year - 1)),
-                            raise_on_latest=year == 1,
-                        )
+                hourly_data.extend(
+                    await self._fetch_window(
+                        since=until - timedelta(days=365 * year),
+                        until=until - timedelta(days=365 * (year - 1)),
+                        raise_on_latest=year == 1,
                     )
-                except ElviaError.AuthError:
-                    raise
-                except ElviaError.ElviaException:
-                    # This will raise if the contract have no data for the
-                    # year, we can safely ignore this
-                    continue
+                )
 
             if hourly_data is None or len(hourly_data) == 0:
                 LOGGER.error("No data available for the metering point")

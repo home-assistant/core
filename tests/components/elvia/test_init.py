@@ -186,3 +186,47 @@ async def test_setup_starts_history_at_contract_start(
     # History starts at the first hour after the contract start
     first = dt_util.utc_from_timestamp(rows[0]["start"])
     assert contract_start <= first <= contract_start + timedelta(hours=2)
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_setup_fails_when_a_year_fails(hass: HomeAssistant) -> None:
+    """Test an unexpected error for one year fails the first import.
+
+    Skipping the year would leave a gap that later imports never fill.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="1234",
+        data={CONF_API_TOKEN: "token", CONF_METERING_POINT_ID: "1234"},
+    )
+    entry.add_to_hass(hass)
+
+    start = dt_util.utcnow().replace(minute=0, second=0, microsecond=0)
+    meter_values = {
+        "meteringpoints": [
+            {
+                "metervalue": {
+                    "timeSeries": [
+                        {
+                            "startTime": (start - timedelta(hours=2)).isoformat(),
+                            "value": 1.5,
+                            "verified": True,
+                        }
+                    ]
+                }
+            }
+        ]
+    }
+
+    with patch(
+        "elvia.meter_value.MeterValue.get_meter_values",
+        side_effect=[
+            meter_values,
+            ElviaError.ElviaException("Service unavailable"),
+            meter_values,
+        ],
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_ERROR
