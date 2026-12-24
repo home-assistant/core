@@ -1,5 +1,6 @@
 """Tests for the scene LLM tools."""
 
+from pathlib import Path
 from unittest.mock import patch
 
 import probatio
@@ -24,6 +25,7 @@ from homeassistant.helpers import (
     llm,
 )
 from homeassistant.setup import async_setup_component
+from homeassistant.util import yaml as yaml_util
 from homeassistant.util.json import JsonObjectType
 
 EXPECTED_SCENES = [
@@ -123,6 +125,9 @@ async def test_async_get_tools(
     assert [tool.name for tool in tools.tools] == [
         "scene__list_scenes",
         "scene__get_config",
+        "scene__create_scene",
+        "scene__update_scene",
+        "scene__delete_scene",
     ]
 
 
@@ -264,3 +269,75 @@ async def test_get_config_not_found(
         await tool.async_call(
             hass, llm.ToolInput(tool.name, {"entity_id": entity_id}), llm_context
         )
+
+
+async def test_edit_scene(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    llm_context: llm.LLMContext,
+    entity_registry: er.EntityRegistry,
+    tmp_path: Path,
+) -> None:
+    """Edit through the API and reject an update based on a stale read."""
+    hass.config.config_dir = str(tmp_path)
+    (tmp_path / "configuration.yaml").write_text("scene: !include scenes.yaml\n")
+    path = tmp_path / "scenes.yaml"
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    assert await async_setup_component(hass, "llm", {})
+    await hass.async_block_till_done()
+    llm_context.context = Context(user_id=hass_admin_user.id)
+    api = await llm.async_get_api(hass, llm.LLM_API_HOME_ASSISTANT, llm_context)
+    with pytest.raises(HomeAssistantError):
+        await api.async_call_tool(
+            llm.ToolInput("scene__create_scene", {"config": {"name": "Invalid"}})
+        )
+    assert not path.exists()
+
+    config = {
+        "name": "Moon",
+        "entities": {"light.tv": "off"},
+        "metadata": {"light.tv": {"entity_only": True}},
+    }
+    created = await api.async_call_tool(
+        llm.ToolInput("scene__create_scene", {"config": config})
+    )
+    assert created.data["entity_id"] == "scene.moon"
+    assert hass.states.get("scene.moon") is not None
+
+    target = {"entity_id": "scene.moon"}
+    read = await api.async_call_tool(llm.ToolInput("scene__get_config", target))
+    stored = {"id": created.data["scene_id"], **config}
+    assert read.data["config"] == stored
+    assert isinstance(read.data["config_hash"], str)
+    assert len(read.data["config_hash"]) == 12
+
+    updated = {**stored, "icon": "mdi:moon-full"}
+    with pytest.raises(probatio.Invalid, match="config_hash"):
+        await api.async_call_tool(
+            llm.ToolInput("scene__update_scene", {**target, "config": updated})
+        )
+
+    with pytest.raises(HomeAssistantError, match="Cannot change"):
+        await api.async_call_tool(
+            llm.ToolInput(
+                "scene__update_scene",
+                {**read.data, "config": {**config, "id": "other"}},
+            )
+        )
+
+    await api.async_call_tool(
+        llm.ToolInput("scene__update_scene", {**read.data, "config": updated})
+    )
+    await hass.async_block_till_done()
+    with pytest.raises(HomeAssistantError, match="changed"):
+        await api.async_call_tool(llm.ToolInput("scene__update_scene", read.data))
+    assert yaml_util.parse_yaml(path.read_text()) == [updated]
+    current = await api.async_call_tool(llm.ToolInput("scene__get_config", target))
+    assert current.data["config"] == updated
+    assert current.data["config_hash"] != read.data["config_hash"]
+
+    deleted = await api.async_call_tool(llm.ToolInput("scene__delete_scene", target))
+    assert deleted.data["deleted_config"] == updated
+    await hass.async_block_till_done()
+    assert entity_registry.async_get("scene.moon") is None
+    assert yaml_util.parse_yaml(path.read_text()) == []

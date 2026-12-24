@@ -1,13 +1,14 @@
 """LLM tools for the scene integration."""
 
 from typing import Any, override
+import uuid
 
 import probatio
 
 from homeassistant.components.homeassistant.scene import HomeAssistantScene
-from homeassistant.components.llm import LLMTools
+from homeassistant.components.llm import LLMTools, config_editor
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     area_registry as ar,
@@ -27,6 +28,7 @@ from homeassistant.helpers.llm import (
 )
 from homeassistant.util.json import JsonObjectType, JsonValueType, json_loads_object
 
+from .config import async_get_config_editor
 from .const import DATA_COMPONENT, DOMAIN
 
 _LIMIT = 50
@@ -121,7 +123,8 @@ class GetConfigTool(Tool):
         "Get the configuration of a scene: the state and attributes it sets on "
         "each entity. Only scenes made in Home Assistant have a configuration, "
         "not scenes that come from an integration. Use scene__list_scenes or "
-        "search__search to find the entity_id."
+        "search__search to find the entity_id. "
+        "Editable configurations include the config_hash required for updates."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
@@ -141,6 +144,10 @@ class GetConfigTool(Tool):
     ) -> ToolResult:
         """Return the configuration of the scene."""
         entity_id: str = self.parameters(tool_input.tool_args)["entity_id"]
+        if stored := await config_editor.async_get_stored_config(
+            async_get_config_editor(hass), entity_id, HOMEASSISTANT_DOMAIN
+        ):
+            return stored
         if (component := hass.data.get(DATA_COMPONENT)) is None or (
             entity := component.get_entity(entity_id)
         ) is None:
@@ -170,6 +177,112 @@ class GetConfigTool(Tool):
         )
 
 
+_CONFIG_DESCRIPTION = (
+    "Use name, optional icon and metadata, and entities mapping entity IDs to "
+    "states or objects with state and attributes."
+)
+
+
+class CreateSceneTool(Tool):
+    """Create a scene in scenes.yaml."""
+
+    name = "scene__create_scene"
+    title = "Create scene"
+    description = (
+        "Create a scene and return its entity_id after reload. The ID is generated. "
+        "Omit id from config."
+    )
+    annotations = ToolAnnotations(
+        read_only=False, destructive=False, idempotent=False, open_world=False
+    )
+    integration = DOMAIN
+    parameters = probatio.Schema(
+        {
+            probatio.Required("config", description=_CONFIG_DESCRIPTION): dict,
+        }
+    )
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Validate and store the new scene."""
+        args = self.parameters(tool_input.tool_args)
+        key = uuid.uuid4().hex
+        return await config_editor.async_create_config(
+            async_get_config_editor(hass),
+            DOMAIN,
+            HOMEASSISTANT_DOMAIN,
+            key,
+            args["config"],
+        )
+
+
+class UpdateSceneTool(Tool):
+    """Update a stored scene."""
+
+    name = "scene__update_scene"
+    title = "Update scene"
+    description = (
+        "Replace the full configuration of a scene. Read it with "
+        "scene__get_config first. If it changed, read it again and "
+        "reapply the intended changes."
+    )
+    annotations = ToolAnnotations(
+        read_only=False, destructive=True, idempotent=False, open_world=False
+    )
+    integration = DOMAIN
+    parameters = probatio.Schema(
+        {
+            probatio.Required("entity_id"): cv.entity_domain(DOMAIN),
+            probatio.Required("config", description=_CONFIG_DESCRIPTION): dict,
+            probatio.Required(
+                "config_hash",
+                description="The config_hash returned by scene__get_config.",
+            ): str,
+        }
+    )
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Replace the revision read by the caller."""
+        args = self.parameters(tool_input.tool_args)
+        return await config_editor.async_update_config(
+            async_get_config_editor(hass),
+            HOMEASSISTANT_DOMAIN,
+            args["entity_id"],
+            args["config"],
+            args["config_hash"],
+        )
+
+
+class DeleteSceneTool(Tool):
+    """Delete a stored scene."""
+
+    name = "scene__delete_scene"
+    title = "Delete scene"
+    description = "Delete a scene from scenes.yaml and return its configuration."
+    annotations = ToolAnnotations(
+        read_only=False, destructive=True, idempotent=False, open_world=False
+    )
+    integration = DOMAIN
+    parameters = probatio.Schema(
+        {probatio.Required("entity_id"): cv.entity_domain(DOMAIN)}
+    )
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Delete the scene and remove its entity."""
+        args = self.parameters(tool_input.tool_args)
+        return await config_editor.async_delete_config(
+            async_get_config_editor(hass), HOMEASSISTANT_DOMAIN, args["entity_id"]
+        )
+
+
 @callback
 def async_get_tools(
     hass: HomeAssistant, llm_context: LLMContext, api_id: str
@@ -178,4 +291,12 @@ def async_get_tools(
     if api_id != LLM_API_HOME_ASSISTANT:
         return None
 
-    return LLMTools(tools=[ListScenesTool(), GetConfigTool()])
+    return LLMTools(
+        tools=[
+            ListScenesTool(),
+            GetConfigTool(),
+            CreateSceneTool(),
+            UpdateSceneTool(),
+            DeleteSceneTool(),
+        ]
+    )
