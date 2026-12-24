@@ -5,6 +5,7 @@ from copy import deepcopy
 from enum import StrEnum
 from functools import cache
 import importlib
+import math
 from typing import TYPE_CHECKING, Any, Literal, Required, TypedDict, cast, override
 from uuid import UUID
 
@@ -1560,6 +1561,10 @@ class NumberSelector(Selector[NumberSelectorConfig]):
         """Validate the passed selection."""
         value: float = probatio.Coerce(float)(data)
 
+        # NaN passes the min and max comparisons
+        if not math.isfinite(value):
+            raise probatio.Invalid(f"Value {value} is not a finite number")
+
         if "min" in self.config and value < self.config["min"]:
             raise probatio.Invalid(f"Value {value} is too small")
 
@@ -1601,6 +1606,13 @@ class NumericThresholdActiveChoice(StrEnum):
 
     NUMBER = "number"
     ENTITY = "entity"
+
+
+def _validate_numeric_threshold_not_nan(value: float) -> float:
+    """Validate that the value is not NaN, which passes all range checks."""
+    if math.isnan(value):
+        raise probatio.Invalid(f"Value {value} is not a number")
+    return value
 
 
 def _extract_numeric_threshold_entry(data: dict[str, Any]) -> dict[str, Any]:
@@ -1645,7 +1657,9 @@ _NUMERIC_THRESHOLD_VALUE_ENTRY_SCHEMA = probatio.All(
             probatio.Optional("active_choice"): probatio.All(
                 probatio.Coerce(NumericThresholdActiveChoice), lambda val: val.value
             ),
-            probatio.Optional("number"): probatio.Coerce(float),
+            probatio.Optional("number"): probatio.All(
+                probatio.Coerce(float), _validate_numeric_threshold_not_nan
+            ),
             probatio.Optional("entity"): cv.entity_id,
             probatio.Optional("unit_of_measurement"): probatio.Any(str, None),
         }
