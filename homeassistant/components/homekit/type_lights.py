@@ -308,8 +308,13 @@ class Light(HomeAccessory):
     def _entity_kelvin_range(self, attributes: Mapping[str, Any]) -> tuple[int, int]:
         """Return the warmest and the coldest temperature of the light."""
         if (
-            self._adaptive_lighting_enabled
+            self.rgbww_supported
             and not self.color_temp_supported
+            and (
+                self._adaptive_lighting_enabled
+                or CONF_MIN_COLOR_TEMP_KELVIN in self.config
+                or CONF_MAX_COLOR_TEMP_KELVIN in self.config
+            )
             and (component := self.hass.data.get(DATA_INSTANCES, {}).get(LIGHT_DOMAIN))
             and isinstance(light := component.get_entity(self.entity_id), LightEntity)
         ):

@@ -54,6 +54,7 @@ from homeassistant.components.homekit.const import (
     CHAR_COLOR_TEMPERATURE,
     CHAR_HUE,
     CONF_ADAPTIVE_LIGHTING,
+    CONF_MAX_COLOR_TEMP_KELVIN,
     CONF_MIN_COLOR_TEMP_KELVIN,
     CONF_RGB_BELOW_KELVIN,
     CONF_WARM_RGB_COLOR,
@@ -406,6 +407,45 @@ async def test_an_rgbww_light_is_offered_the_range_of_its_white_channels(
     _, data = light.last_call("turn_on")
     assert data[LightServiceArgument.RGBWW_COLOR] == color_temperature_to_rgbww(
         2702, 255, 2700, 6500
+    )
+
+
+@pytest.mark.parametrize(
+    ("config", "advertised", "mixed_from"),
+    [
+        pytest.param(
+            {CONF_MIN_COLOR_TEMP_KELVIN: 3000}, (153, 333), 2700, id="warm limit"
+        ),
+        pytest.param(
+            {CONF_MAX_COLOR_TEMP_KELVIN: 5000}, (200, 370), 2700, id="cold limit"
+        ),
+        pytest.param({}, (153, 500), 2000, id="as before without any option"),
+    ],
+)
+async def test_a_temperature_limit_alone_mixes_the_range_of_the_white_channels(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    config: dict[str, int],
+    advertised: tuple[int, int],
+    mixed_from: int,
+) -> None:
+    """The limits are set for the real light, with or without adaptive lighting."""
+    light = _NarrowRgbwwLight("demo", STATE_ON, {ColorMode.RGBWW})
+    setup_test_component_platform(hass, LIGHT_DOMAIN, [light])
+    assert await async_setup_component(
+        hass, LIGHT_DOMAIN, {LIGHT_DOMAIN: {"platform": "test"}}
+    )
+    await hass.async_block_till_done()
+    acc = Light(hass, hk_driver, "Light", light.entity_id, 1, config)
+    hk_driver.add_accessory(acc)
+
+    await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
+
+    properties = acc.char_color_temp.properties
+    assert (properties["minValue"], properties["maxValue"]) == advertised
+    _, data = light.last_call("turn_on")
+    assert data[LightServiceArgument.RGBWW_COLOR] == color_temperature_to_rgbww(
+        3333, 255, mixed_from, 6500
     )
 
 
