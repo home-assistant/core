@@ -11,7 +11,9 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.shelly.const import (
     DOMAIN,
     MODEL_FRANKEVER_IRRIGATION_CONTROLLER,
+    MODEL_LINKEDGO_ST1820_THERMOSTAT,
 )
+from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceRegistry
 from homeassistant.helpers.entity_registry import EntityRegistry
@@ -606,6 +608,31 @@ async def test_blu_trv_device_info(
     assert device_entry.via_device_id == gateway_device_entry.id
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_linkedgo_st1820(
+    hass: HomeAssistant,
+    mock_rpc_device: Mock,
+    entity_registry: EntityRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test LINKEDGO ST1820 device."""
+    entity_id = "binary_sensor.test_name_relay_status"
+    device_fixture = await async_load_json_object_fixture(
+        hass, "st1820_gen3.json", DOMAIN
+    )
+    monkeypatch.setattr(mock_rpc_device, "shelly", device_fixture["shelly"])
+    monkeypatch.setattr(mock_rpc_device, "status", device_fixture["status"])
+    monkeypatch.setattr(mock_rpc_device, "config", device_fixture["config"])
+
+    await init_integration(hass, 3, model=MODEL_LINKEDGO_ST1820_THERMOSTAT)
+
+    assert (entry := entity_registry.async_get(entity_id))
+    assert entry.unique_id == "123456789ABC-boolean:203-boolean_c1c2_relay_status"
+
+    assert (state := hass.states.get(entity_id))
+    assert state.state == STATE_ON
+
+
 @pytest.mark.parametrize(
     "fixture",
     [
@@ -615,6 +642,7 @@ async def test_blu_trv_device_info(
         "power_strip_gen4",
         "presence_gen4",
         "pro1cb_gen2",
+        "st1820_gen3",
         "wall_display_xl",
     ],
 )
