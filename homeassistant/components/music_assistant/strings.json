@@ -259,6 +259,9 @@
           "120": "120 minutes"
         }
       },
+      "speaker_pattern": {
+        "name": "Speaker pattern"
+      },
       "surround_decoder_type": {
         "name": "Surround decoder type",
         "state": {
@@ -357,6 +360,9 @@
       },
       "surround_3d": {
         "name": "Surround 3D"
+      },
+      "surround_ai": {
+        "name": "Surround AI"
       },
       "surround_enabled": {
         "name": "Surround speakers"

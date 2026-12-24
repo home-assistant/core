@@ -69,6 +69,7 @@ PLAYER_OPTIONS_SWITCH: Final[dict[str, bool]] = {
     "status_light": False,
     "sub_enabled": False,
     "surround_3d": False,
+    "surround_ai": False,
     "surround_enabled": False,
     "surround_mode": False,
     "touch_controls": False,
