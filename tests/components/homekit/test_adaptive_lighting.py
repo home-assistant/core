@@ -3825,11 +3825,10 @@ async def test_a_replacement_that_starts_off_does_not_stay_blocked_by_an_old_off
     assert call_turn_on
 
 
-@pytest.mark.parametrize("seconds_after_the_call", [None, 10])
-async def test_an_on_behind_a_slow_off_stays_pending_until_it_is_sent(
-    hass: HomeAssistant, hk_driver: HomeDriver, seconds_after_the_call: int | None
-) -> None:
-    """A colour written long after an On that waits for its turn is kept."""
+async def _queue_an_on_behind_a_slow_off(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> tuple[Light, list[ServiceCall], asyncio.Event]:
+    """Ask for On while an Off is in flight, then let its first 16 s pass."""
     acc = await _setup_light(hass, hk_driver, state=STATE_ON)
     call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
     off_returns = asyncio.Event()
@@ -3848,17 +3847,41 @@ async def test_an_on_behind_a_slow_off_stays_pending_until_it_is_sent(
     await asyncio.sleep(0)
     _let_time_pass(hass, 16)
     await asyncio.sleep(0)
+    return acc, call_turn_on, off_returns
 
-    if seconds_after_the_call is not None:
-        off_returns.set()
-        await hass.async_block_till_done()
-        _let_time_pass(hass, seconds_after_the_call)
-        await asyncio.sleep(0)
+
+async def test_an_on_waiting_behind_a_slow_off_keeps_a_later_colour(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A colour written long after an On that waits for its turn is kept."""
+    acc, call_turn_on, off_returns = await _queue_an_on_behind_a_slow_off(
+        hass, hk_driver
+    )
+
     await _send_chars(hk_driver, acc, {"color_temp": 300})
     _fire_light_coalesce(hass)
     await asyncio.sleep(0)
     off_returns.set()
     await hass.async_block_till_done()
+
+    assert call_turn_on[-1].data[
+        LightServiceArgument.COLOR_TEMP_KELVIN
+    ] == color_temperature_mired_to_kelvin(300)
+
+
+async def test_an_on_sent_late_stays_pending_after_its_call_returns(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The wait for the confirmation counts from the end of the queued On."""
+    acc, call_turn_on, off_returns = await _queue_an_on_behind_a_slow_off(
+        hass, hk_driver
+    )
+    off_returns.set()
+    await hass.async_block_till_done()
+    _let_time_pass(hass, 10)
+    await asyncio.sleep(0)
+
+    await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
 
     assert call_turn_on[-1].data[
         LightServiceArgument.COLOR_TEMP_KELVIN
