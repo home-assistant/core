@@ -579,11 +579,11 @@
           "name": "[%key:component::music_assistant::services::search::fields::config_entry_id::name%]"
         },
         "item_id": {
-          "description": "Item ID of the row, from the get recommendations action.",
+          "description": "Item ID of the row, from the 'Get recommendations' action.",
           "name": "Item ID"
         },
         "provider": {
-          "description": "Provider of the row, from the get recommendations action.",
+          "description": "Provider of the row, from the 'Get recommendations' action.",
           "name": "Provider"
         },
         "username": {
@@ -594,7 +594,7 @@
       "name": "Get recommendation items"
     },
     "get_recommendations": {
-      "description": "Retrieves the recommendation rows of Music Assistant, such as recently played items, without their items. Use the get recommendation items action to retrieve the items of a row.",
+      "description": "Retrieves the recommendation rows of Music Assistant, such as recently played items, without their items. Use the 'Get recommendation items' action to retrieve the items of a row.",
       "fields": {
         "config_entry_id": {
           "description": "Select the Music Assistant instance to use.",
