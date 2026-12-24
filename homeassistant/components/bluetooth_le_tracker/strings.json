@@ -66,7 +66,7 @@
     "deprecated_yaml": {
       "fix_flow": {
         "abort": {
-          "migration_actions": "1. Remove the `bluetooth_le_tracker` platform from the `device_tracker` section of `configuration.yaml`. While it is set up, it keeps adding devices to `known_devices.yaml`.\n2. Remove the tracked device entries from `known_devices.yaml`, then restart Home Assistant. The legacy entity IDs stay in use until the restart.\n3. Set up Bluetooth LE Tracker from the UI, configure the scanner options, and add each device with its battery settings.\n4. If needed, change the new tracker entity IDs to the old ones."
+          "migration_actions": "1. Remove the `bluetooth_le_tracker` platform from the `device_tracker` section of `configuration.yaml`. While it is set up, it keeps adding devices to `known_devices.yaml`.\n2. Remove the tracked device entries from `known_devices.yaml`, then restart Home Assistant. The legacy entity IDs stay in use until the restart.\n3. Set up Bluetooth LE Tracker from the UI, configure the scanner options, and add each device. If setup does not offer battery tracking, open Configure device afterward to enable it for devices that support the standard Battery Level characteristic.\n4. If needed, change the new tracker entity IDs to the old ones."
         },
         "step": {
           "prepare": {
