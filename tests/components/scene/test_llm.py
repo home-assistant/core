@@ -415,6 +415,6 @@ async def test_edit_disabled_scene(
         ),
         llm_context,
     )
-    assert "has not loaded" in saved.data["warning"]
+    assert saved.data == {"entity_id": entry.entity_id}
     assert yaml_util.parse_yaml((tmp_path / "scenes.yaml").read_text()) == [updated]
     assert hass.states.get(entry.entity_id) is None
