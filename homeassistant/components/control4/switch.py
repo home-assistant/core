@@ -67,7 +67,8 @@ class Control4Scene(
         self._agent_id = runtime_data.advanced_lighting_agent_id
         self._controller_unique_id = runtime_data.controller_unique_id
         self._attr_unique_id = f"scene_{scene_id}"
-        self._attr_name = coordinator.data[scene_id]["name"]
+        # The agent can report a scene without a name.
+        self._attr_name = coordinator.data[scene_id].get("name") or f"Scene {scene_id}"
         self._commanded_state: bool | None = None
         self._commanded_until: datetime = dt_util.utcnow()
 
@@ -103,7 +104,7 @@ class Control4Scene(
     def _reported_is_on(self) -> bool:
         """Return whether the agent last reported this scene as active."""
         scene = self.coordinator.data.get(self._scene_id)
-        return bool(scene and scene["is_active"])
+        return bool(scene and scene.get("is_active"))
 
     @property
     @override

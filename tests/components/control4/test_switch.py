@@ -225,6 +225,30 @@ async def test_no_entities_without_agent(hass: HomeAssistant) -> None:
     assert hass.states.get(ENTITY_ID) is None
 
 
+@pytest.mark.parametrize(
+    "mock_scenes",
+    [[{"scene_id": 4, "is_active": True}, {"scene_id": 6}, _make_scene()]],
+)
+@pytest.mark.usefixtures(
+    "mock_c4_account",
+    "mock_agent_items",
+    "mock_advanced_lighting",
+    "init_integration",
+)
+async def test_scene_missing_name_or_state(hass: HomeAssistant) -> None:
+    """Test scenes missing a name or state still load, alongside the others."""
+    state = hass.states.get("switch.advanced_lighting_scene_4")
+    assert state is not None
+    assert state.name == "Advanced Lighting Scene 4"
+    assert state.state == STATE_ON
+
+    state = hass.states.get("switch.advanced_lighting_scene_6")
+    assert state is not None
+    assert state.state == STATE_OFF
+
+    assert hass.states.get(ENTITY_ID) is not None
+
+
 @pytest.mark.usefixtures("mock_c4_account", "mock_advanced_lighting")
 async def test_agent_found_by_control_on_os3(
     hass: HomeAssistant,
