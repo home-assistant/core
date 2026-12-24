@@ -431,7 +431,7 @@ class EvoLocationCoordinator(DataUpdateCoordinator[EvoLocStatusT]):
         # annotated, as mypy can't infer a type from the HotWater | Zone union
         client_api: Awaitable[_Schedule] = child.get_schedule()
         try:
-            schedule = await self.call_client_api(client_api, request_refresh=False)
+            await self.call_client_api(client_api, request_refresh=False)
         except HomeAssistantError as err:
             if raise_on_error:
                 raise
@@ -439,8 +439,6 @@ class EvoLocationCoordinator(DataUpdateCoordinator[EvoLocStatusT]):
             return  # the GET failed, so retry it at the next poll
         except ec2.InvalidGetScheduleError as err:
             self.logger.warning(_ERR_SCHEDULE_UPDATE, child, err)
-        else:
-            self.logger.debug("%s: Schedule = %s", child, schedule)
 
         self._schedules_fetched[child.id] = dt_util.utcnow()
 
