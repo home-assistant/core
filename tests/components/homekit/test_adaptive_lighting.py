@@ -4521,6 +4521,92 @@ async def test_an_rgbww_light_gets_its_brightness_apart_from_the_curve(
     }
 
 
+def _fail_every_turn_on(hass: HomeAssistant) -> asyncio.Event:
+    """Let light.turn_on fail once the returned event is set."""
+    fails = asyncio.Event()
+
+    async def turn_on(call: ServiceCall) -> None:
+        await fails.wait()
+        raise HomeAssistantError("The bulb is unreachable")
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", turn_on)
+    return fails
+
+
+async def _add_a_light_that_reports_no_temperature(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> Light:
+    """Add an RGBWW light, whose tile shows 250 mireds after a curve point."""
+    hass.states.async_set(
+        "light.demo",
+        STATE_ON,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.RGBWW],
+            LightEntityStateAttribute.COLOR_MODE: ColorMode.RGBWW,
+            LightEntityStateAttribute.BRIGHTNESS: 128,
+        },
+    )
+    acc = await _add_to_a_bridge(hass, hk_driver, {CONF_ADAPTIVE_LIGHTING: True})
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_a_curve_point(hass, acc, 250)
+    await hass.async_block_till_done()
+    assert acc.char_color_temp.value == 250
+    return acc
+
+
+async def test_the_tile_gets_its_temperature_back_when_the_point_fails(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """HomeKit does not report a temperature the light never took."""
+    acc = await _add_a_light_that_reports_no_temperature(hass, hk_driver)
+    _fail_every_turn_on(hass).set()
+
+    await _write_a_curve_point(hass, acc, 400)
+    await hass.async_block_till_done()
+
+    assert acc.char_color_temp.value == 250
+
+
+async def test_a_point_that_fails_leaves_a_newer_temperature_on_the_tile(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The person chose another one while the point was on its way."""
+    acc = await _add_a_light_that_reports_no_temperature(hass, hk_driver)
+    fails = _fail_every_turn_on(hass)
+    await _write_a_curve_point(hass, acc, 400)
+
+    await _send_chars(hk_driver, acc, {"color_temp": 300})
+    fails.set()
+    await hass.async_block_till_done()
+
+    assert acc.char_color_temp.value == 300
+
+
+async def test_a_point_that_fails_leaves_the_temperature_the_light_reports(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The light took the point although the call failed."""
+    acc = await _setup_light(hass, hk_driver)
+    fails = _fail_every_turn_on(hass)
+    await _write_a_curve_point(hass, acc, 400)
+
+    hass.states.async_set(
+        "light.demo",
+        STATE_ON,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.COLOR_TEMP
+            ],
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: 2500,
+        },
+    )
+    fails.set()
+    await hass.async_block_till_done()
+
+    assert acc.char_color_temp.value == 400
+
+
 async def test_the_tile_keeps_its_temperature_when_the_point_is_not_sent(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:

@@ -617,6 +617,7 @@ class Light(HomeAccessory):
 
     async def _async_run_light_command(self, command: LightCommand) -> bool:
         """Send a command to the light, built from the newest state."""
+        previous_temperature = curve_temperature = None
         if command.service == LightService.TURN_OFF:
             params: dict[str, Any] = {TargetKey.ENTITY_ID: self.entity_id}
             description = command.description
@@ -644,7 +645,9 @@ class Light(HomeAccessory):
             if command.curve:
                 # Bulbs on the RGBWW/RGB paths do not report color_temp_kelvin,
                 # so the state update would leave the characteristic stale.
+                previous_temperature = self.char_color_temp.value
                 self.char_color_temp.set_value(char_values[CHAR_COLOR_TEMPERATURE])
+                curve_temperature = self.char_color_temp.value
             params, events = self._async_light_params(char_values)
             description = ", ".join(events)
             _LOGGER.debug(
@@ -652,7 +655,7 @@ class Light(HomeAccessory):
                 char_values,
                 params,
             )
-        return await self._async_call_light_service(
+        succeeded = await self._async_call_light_service(
             command.service,
             params,
             description,
@@ -660,6 +663,25 @@ class Light(HomeAccessory):
             command.turn_on_token,
             command.turn_off_token,
             fire_event=not (command.curve_only or command.repeat),
+        )
+        if (
+            not succeeded
+            and curve_temperature is not None
+            # A newer write or a report of the light has the last word.
+            and self.char_color_temp.value == curve_temperature
+            and not self._reports_colour_temperature()
+        ):
+            self.char_color_temp.set_value(previous_temperature)
+        return succeeded
+
+    def _reports_colour_temperature(self) -> bool:
+        """Whether the tile shows the temperature in the state of the light."""
+        state = self.hass.states.get(self.entity_id)
+        return (
+            self.color_temp_supported
+            and state is not None
+            and state.attributes.get(LightEntityStateAttribute.COLOR_TEMP_KELVIN)
+            is not None
         )
 
     def _async_light_params(
