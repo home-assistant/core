@@ -22,6 +22,9 @@
       "heating": {
         "name": "Heating"
       },
+      "lower_signal_than_predicted": {
+        "name": "Signal lower than predicted"
+      },
       "mast_near_vertical": {
         "name": "Mast near vertical"
       },
@@ -31,11 +34,17 @@
       "power_save_idle": {
         "name": "Sleep"
       },
+      "power_supply_thermal_throttle": {
+        "name": "Power supply thermal throttle"
+      },
       "roaming": {
         "name": "Roaming mode"
       },
       "slow_ethernet": {
         "name": "Ethernet speeds"
+      },
+      "thermal_shutdown": {
+        "name": "Thermal shutdown"
       },
       "thermal_throttle": {
         "name": "Thermal throttle"
@@ -53,6 +62,25 @@
       "azimuth": {
         "name": "Azimuth"
       },
+      "connection_state": {
+        "name": "Connection state",
+        "state": {
+          "actuator_activity": "Adjusting position",
+          "booting": "Booting",
+          "cable_test": "Cable test",
+          "connected": "Connected",
+          "inhibit_rf": "Transmission inhibited",
+          "no_downlink": "No downlink",
+          "no_pings": "No pings",
+          "no_sats": "No satellites",
+          "obstructed": "Obstructed",
+          "searching": "Searching",
+          "sky_search": "Sky search",
+          "sleeping": "Sleeping",
+          "stowed": "Stowed",
+          "thermal_shutdown": "Thermal shutdown"
+        }
+      },
       "downlink_throughput": {
         "name": "Downlink throughput"
       },
@@ -62,14 +90,29 @@
       "elevation": {
         "name": "[%key:common::config_flow::data::elevation%]"
       },
+      "gps_satellites": {
+        "name": "GPS satellites"
+      },
       "last_restart": {
         "name": "Last restart"
+      },
+      "obstruction": {
+        "name": "Obstruction"
+      },
+      "obstruction_duration": {
+        "name": "Obstruction duration"
+      },
+      "obstruction_interval": {
+        "name": "Obstruction interval"
       },
       "ping": {
         "name": "Ping"
       },
       "ping_drop_rate": {
         "name": "Ping drop rate"
+      },
+      "signal_quality": {
+        "name": "Signal quality"
       },
       "uplink_throughput": {
         "name": "Uplink throughput"

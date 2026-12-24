@@ -83,6 +83,14 @@ play_announcement:
       selector:
         entity:
           domain: tts
+    language:
+      example: "ru"
+      selector:
+        text:
+    options:
+      example: platform specific
+      selector:
+        object:
     url:
       required: false
       example: "http://someremotesite.com/doorbell.mp3"
@@ -206,6 +214,40 @@ search:
       selector:
         text:
 
+get_recommendations:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: music_assistant
+    username:
+      example: "john"
+      selector:
+        text:
+
+get_recommendation_items:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: music_assistant
+    provider:
+      required: true
+      example: "library"
+      selector:
+        text:
+    item_id:
+      required: true
+      example: "recently_played"
+      selector:
+        text:
+    username:
+      example: "john"
+      selector:
+        text:
+
 get_library:
   fields:
     config_entry_id:
@@ -299,13 +341,109 @@ get_library:
       selector:
         text:
 
-get_recommendations:
+play_queue_item:
+  target:
+    entity:
+      domain: media_player
+      integration: music_assistant
+      device_class: speaker
+      supported_features:
+        - media_player.MediaPlayerEntityFeature.PLAY_MEDIA
   fields:
-    config_entry_id:
+    queue_item_id:
       required: true
+      example: "5d95dc5be77e4f7eb4939f62cfef527b"
       selector:
-        config_entry:
-          integration: music_assistant
+        text:
+    username:
+      example: "john"
+      selector:
+        text:
+
+set_sleep_timer:
+  target:
+    entity:
+      domain: media_player
+      integration: music_assistant
+      device_class: speaker
+      supported_features:
+        - media_player.MediaPlayerEntityFeature.PLAY_MEDIA
+  fields:
+    mode:
+      default: "duration"
+      selector:
+        select:
+          options:
+            - "duration"
+            - "end_of_item"
+            - "end_of_chapter"
+          translation_key: sleep_timer_mode
+    duration:
+      example: "00:30:00"
+      selector:
+        duration:
+    username:
+      example: "john"
+      selector:
+        text:
+
+clear_sleep_timer:
+  target:
+    entity:
+      domain: media_player
+      integration: music_assistant
+      device_class: speaker
+      supported_features:
+        - media_player.MediaPlayerEntityFeature.PLAY_MEDIA
+  fields:
+    username:
+      example: "john"
+      selector:
+        text:
+
+remove_queue_item:
+  target:
+    entity:
+      domain: media_player
+      integration: music_assistant
+      device_class: speaker
+      supported_features:
+        - media_player.MediaPlayerEntityFeature.PLAY_MEDIA
+  fields:
+    queue_item_id:
+      required: true
+      example: "5d95dc5be77e4f7eb4939f62cfef527b"
+      selector:
+        text:
+    username:
+      example: "john"
+      selector:
+        text:
+
+move_queue_item:
+  target:
+    entity:
+      domain: media_player
+      integration: music_assistant
+      device_class: speaker
+      supported_features:
+        - media_player.MediaPlayerEntityFeature.PLAY_MEDIA
+  fields:
+    queue_item_id:
+      required: true
+      example: "5d95dc5be77e4f7eb4939f62cfef527b"
+      selector:
+        text:
+    shift:
+      example: -1
+      selector:
+        number:
+          step: 1
+          mode: box
+    play_next:
+      example: "true"
+      selector:
+        boolean:
     username:
       example: "john"
       selector:

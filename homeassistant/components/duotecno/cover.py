@@ -2,11 +2,16 @@
 
 from typing import Any, override
 
-from duotecno.unit import DuoswitchUnit
+from duotecno.unit import BaseUnit, DuoswitchUnit
 
-from homeassistant.components.cover import CoverEntity, CoverEntityFeature
+from homeassistant.components.cover import (
+    CoverDeviceClass,
+    CoverEntity,
+    CoverEntityFeature,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util.enum import try_parse_enum
 
 from . import DuotecnoConfigEntry
 from .entity import DuotecnoEntity, api_call
@@ -31,6 +36,11 @@ class DuotecnoCover(DuotecnoEntity, CoverEntity):
     _attr_supported_features = (
         CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE | CoverEntityFeature.STOP
     )
+
+    def __init__(self, unit: BaseUnit) -> None:
+        """Initialize the cover."""
+        super().__init__(unit)
+        self._attr_device_class = try_parse_enum(CoverDeviceClass, unit.device_class)
 
     @property
     @override

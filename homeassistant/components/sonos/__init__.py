@@ -52,8 +52,6 @@ from .const import (
     SONOS_REBOOTED,
     SONOS_SPEAKER_ACTIVITY,
     SONOS_VANISHED,
-    SUB_FAIL_ISSUE_ID,
-    SUB_FAIL_URL,
     SUBSCRIPTION_TIMEOUT,
     UPNP_DOCUMENTATION_URL,
     UPNP_ISSUE_ID,
@@ -61,7 +59,12 @@ from .const import (
 )
 from .exception import SonosUpdateError
 from .favorites import SonosFavorites
-from .helpers import SonosConfigEntry, SonosData, sync_get_visible_zones
+from .helpers import (
+    SonosConfigEntry,
+    SonosData,
+    async_delete_subscriptions_failed_issue,
+    sync_get_visible_zones,
+)
 from .services import async_setup_services
 from .speaker import SonosSpeaker
 
@@ -192,6 +195,7 @@ class SonosDiscoveryManager:
         self.data = data
         self.hosts = set(hosts)
         self.hosts_in_error: dict[str, bool] = {}
+        self.unresolved_hosts: set[str] = set()
         self.discovery_lock = asyncio.Lock()
         self.creation_lock = asyncio.Lock()
         self._known_invisible: set[SoCo] = set()
@@ -223,6 +227,7 @@ class SonosDiscoveryManager:
             return
 
         _LOGGER.debug("%s disabled, taking speaker offline", speaker.zone_name)
+        speaker.async_clear_subscriptions_failed()
         self.entry.async_create_background_task(
             self.hass,
             speaker.async_offline(),
@@ -289,7 +294,7 @@ class SonosDiscoveryManager:
             err,
         )
 
-    async def async_subscribe_to_zone_updates(self, ip_address: str) -> None:
+    async def async_subscribe_to_zone_updates(self, uid: str, ip_address: str) -> None:
         """Test subscriptions and create SonosSpeakers based on results."""
         try:
             _ = IPv4Address(ip_address)
@@ -353,28 +358,9 @@ class SonosDiscoveryManager:
 
         async def async_subscription_failed(now: dt.datetime) -> None:
             """Fallback logic if the subscription callback never arrives."""
-            # The timer outlives an unload, and the issue can't link to a removed entry
+            # The timer outlives an unload
             if self._stop_event.is_set():
                 return
-            addr, port = sub.event_listener.address
-            listener_address = f"{addr}:{port}"
-            if advertise_ip := soco_config.EVENT_ADVERTISE_IP:
-                listener_address += f" (advertising as {advertise_ip})"
-            ir.async_create_issue(
-                self.hass,
-                DOMAIN,
-                SUB_FAIL_ISSUE_ID,
-                config_entry_id=self.entry.entry_id,
-                is_fixable=False,
-                severity=ir.IssueSeverity.ERROR,
-                translation_key="subscriptions_failed",
-                translation_placeholders={
-                    "device_ip": ip_address,
-                    "listener_address": listener_address,
-                    "sub_fail_url": SUB_FAIL_URL,
-                },
-            )
-
             _LOGGER.warning(
                 "Subscription to %s failed, attempting to poll directly", ip_address
             )
@@ -404,11 +390,7 @@ class SonosDiscoveryManager:
             """Create SonosSpeakers when subscription callbacks successfully arrive."""
             _LOGGER.debug("Subscription to %s succeeded", ip_address)
             cancel_failure_callback()
-            ir.async_delete_issue(
-                self.hass,
-                DOMAIN,
-                SUB_FAIL_ISSUE_ID,
-            )
+            async_delete_subscriptions_failed_issue(self.hass, uid)
             _async_add_visible_zones(subscription_succeeded=True)
 
         sub.callback = _async_subscription_succeeded
@@ -520,13 +502,29 @@ class SonosDiscoveryManager:
         except (OSError, SoCoException, Timeout) as ex:
             _LOGGER.warning("Failed to add SonosSpeaker using %s: %s", soco, ex)
 
+    async def _async_resolve_host(self, host: str) -> str | None:
+        """Return the IP address of a manual host, None when it can not be resolved."""
+        try:
+            ip_addr = await self.hass.async_add_executor_job(socket.gethostbyname, host)
+        except OSError as err:
+            if host in self.unresolved_hosts:
+                _LOGGER.debug("Could not resolve Sonos host %s: %s", host, err)
+            else:
+                _LOGGER.warning("Could not resolve Sonos host %s: %s", host, err)
+                self.unresolved_hosts.add(host)
+            return None
+
+        self.unresolved_hosts.discard(host)
+        return ip_addr
+
     async def async_poll_manual_hosts(self, now: dt.datetime | None = None) -> None:
         """Add and maintain Sonos devices from a manual configuration."""
 
         # Loop through each configured host and verify that
         # Soco attributes are available for it.
         for host in self.hosts.copy():
-            ip_addr = await self.hass.async_add_executor_job(socket.gethostbyname, host)
+            if (ip_addr := await self._async_resolve_host(host)) is None:
+                continue
             soco = SoCo(ip_addr)
             try:
                 visible_zones = await self.hass.async_add_executor_job(
@@ -572,7 +570,8 @@ class SonosDiscoveryManager:
         # error. Send a discovery message if a speaker does
         # not already exist, or ping if it is unavailable.
         for host in self.hosts.copy():
-            ip_addr = await self.hass.async_add_executor_job(socket.gethostbyname, host)
+            if (ip_addr := await self._async_resolve_host(host)) is None:
+                continue
             soco = SoCo(ip_addr)
             # Skip hosts that are in error to avoid blocking
             # call on soco.uuid in event loop
@@ -666,7 +665,7 @@ class SonosDiscoveryManager:
         async with self.discovery_lock:
             if not self.data.discovered:
                 # Initial discovery, attempt to add all visible zones
-                await self.async_subscribe_to_zone_updates(discovered_ip)
+                await self.async_subscribe_to_zone_updates(uid, discovered_ip)
             elif uid not in self.data.discovered:
                 if self.is_device_invisible(discovered_ip):
                     return
@@ -678,7 +677,7 @@ class SonosDiscoveryManager:
                         discovered_ip,
                     )
                     return
-                await self.async_subscribe_to_zone_updates(discovered_ip)
+                await self.async_subscribe_to_zone_updates(uid, discovered_ip)
             elif boot_seqnum and boot_seqnum > self.data.boot_counts[uid]:
                 self.data.boot_counts[uid] = boot_seqnum
                 async_dispatcher_send(self.hass, f"{SONOS_REBOOTED}-{uid}")

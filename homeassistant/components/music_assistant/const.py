@@ -11,6 +11,7 @@ DEFAULT_NAME = "Music Assistant"
 AUTH_SCHEMA_VERSION = 28
 # Schema version where hassio discovery support was added
 HASSIO_DISCOVERY_SCHEMA_VERSION = 28
+PLAYER_SETTINGS_SCHEMA_VERSION = 101
 
 # The official Music Assistant Home Assistant app
 APP_SLUG = "d5369777_music_assistant"
@@ -40,7 +41,6 @@ ATTR_PODCASTS = "podcasts"
 ATTR_RADIO = "radio"
 ATTR_ITEMS = "items"
 ATTR_RADIO_MODE = "radio_mode"
-ATTR_RECOMMENDATIONS = "recommendations"
 ATTR_ALBUM = "album"
 ATTR_QUEUE_ID = "queue_id"
 ATTR_ACTIVE = "active"
@@ -60,6 +60,7 @@ ATTR_SAMPLE_RATE = "sample_rate"
 ATTR_BIT_DEPTH = "bit_depth"
 ATTR_STREAM_TITLE = "stream_title"
 ATTR_PROVIDER = "provider"
+ATTR_RECOMMENDATIONS = "recommendations"
 ATTR_ITEM_ID = "item_id"
 ATTR_EXPLICIT = "explicit"
 ATTR_BITRATE = "bit_rate"

@@ -71,6 +71,10 @@
       "description": "The following entities do not have an expected unit of measurement {price_units}:",
       "title": "[%key:component::energy::issues::entity_unexpected_unit_energy::title%]"
     },
+    "entity_unexpected_unit_fixed_cost": {
+      "description": "The following entities do not have an expected unit of measurement. Use {currency}, or {currency} per period of the fixed cost, such as {currency}/day for a daily fixed cost:",
+      "title": "[%key:component::energy::issues::entity_unexpected_unit_energy::title%]"
+    },
     "entity_unexpected_unit_gas": {
       "description": "The following entities do not have an expected unit of measurement (either of {energy_units} for an energy sensor or either of {gas_units} for a gas sensor):",
       "title": "[%key:component::energy::issues::entity_unexpected_unit_energy::title%]"
@@ -94,6 +98,25 @@
     "entity_unexpected_unit_water_price": {
       "description": "[%key:component::energy::issues::entity_unexpected_unit_energy_price::description%]",
       "title": "[%key:component::energy::issues::entity_unexpected_unit_energy::title%]"
+    },
+    "gas_in_energy_units": {
+      "fix_flow": {
+        "abort": {
+          "issue_ignored": "{name} stays a gas source and this repair is ignored.",
+          "source_not_found": "{name} is no longer a gas source in the energy settings."
+        },
+        "step": {
+          "init": {
+            "description": "Your gas source **{name}** is measured in energy units, such as kWh. If it is not gas but another heat source, such as district heating or pellets, you can move it to heat. Its usage and cost history are kept.\n\nIf it is your last gas source, your individual gas devices measured in energy units and your gas fixed costs move to heat as well.",
+            "menu_options": {
+              "ignore": "It is gas, keep it",
+              "migrate": "Move it to heat"
+            },
+            "title": "[%key:component::energy::issues::gas_in_energy_units::title%]"
+          }
+        }
+      },
+      "title": "Is {name} a heat source?"
     },
     "recorder_untracked": {
       "description": "Home Assistant Recorder has been configured to exclude these configured entities:",

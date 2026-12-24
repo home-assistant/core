@@ -1,10 +1,10 @@
 """Custom actions (previously known as services) for the Music Assistant integration."""
 
-import asyncio
+from datetime import timedelta
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from music_assistant_models.enums import MediaType, QueueOption
+from music_assistant_models.enums import MediaType, QueueOption, SleepTimerMode
 from music_assistant_models.media_items import BrowseFolder
 import probatio
 
@@ -28,6 +28,7 @@ from .const import (
     ATTR_ALBUMS,
     ATTR_ARTISTS,
     ATTR_AUDIOBOOKS,
+    ATTR_ITEM_ID,
     ATTR_ITEMS,
     ATTR_LIMIT,
     ATTR_MEDIA_TYPE,
@@ -35,6 +36,7 @@ from .const import (
     ATTR_ORDER_BY,
     ATTR_PLAYLISTS,
     ATTR_PODCASTS,
+    ATTR_PROVIDER,
     ATTR_RADIO,
     ATTR_RECOMMENDATIONS,
     ATTR_TRACKS,
@@ -48,6 +50,7 @@ from .helpers import (
 )
 from .schemas import (
     LIBRARY_RESULTS_SCHEMA,
+    RECOMMENDATION_ITEMS_SCHEMA,
     RECOMMENDATIONS_SCHEMA,
     SEARCH_RESULT_SCHEMA,
     media_item_dict_from_mass_item,
@@ -82,7 +85,13 @@ class MusicAssistantService(StrEnum):
     GET_QUEUE = "get_queue"
     SEARCH = "search"
     GET_LIBRARY = "get_library"
+    PLAY_QUEUE_ITEM = "play_queue_item"
+    SET_SLEEP_TIMER = "set_sleep_timer"
+    CLEAR_SLEEP_TIMER = "clear_sleep_timer"
+    REMOVE_QUEUE_ITEM = "remove_queue_item"
+    MOVE_QUEUE_ITEM = "move_queue_item"
     GET_RECOMMENDATIONS = "get_recommendations"
+    GET_RECOMMENDATION_ITEMS = "get_recommendation_items"
 
 
 class MusicAssistantServiceArgument(StrEnum):
@@ -99,6 +108,8 @@ class MusicAssistantServiceArgument(StrEnum):
     USERNAME = "username"
     MESSAGE = "message"
     TTS_ENTITY_ID = "tts_entity_id"
+    LANGUAGE = "language"
+    OPTIONS = "options"
     URL = "url"
     USE_PRE_ANNOUNCE = "use_pre_announce"
     PRE_ANNOUNCE_URL = "pre_announce_url"
@@ -114,6 +125,13 @@ class MusicAssistantServiceArgument(StrEnum):
     ORDER_BY = "order_by"
     ALBUM_TYPE = "album_type"
     ALBUM_ARTISTS_ONLY = "album_artists_only"
+    QUEUE_ITEM_ID = "queue_item_id"
+    MODE = "mode"
+    DURATION = "duration"
+    SHIFT = "shift"
+    PLAY_NEXT = "play_next"
+    PROVIDER = "provider"
+    ITEM_ID = "item_id"
 
 
 @callback
@@ -169,7 +187,6 @@ def async_setup_services(hass: HomeAssistant) -> None:
         ),
         supports_response=SupportsResponse.ONLY,
     )
-
     hass.services.async_register(
         DOMAIN,
         MusicAssistantService.GET_RECOMMENDATIONS,
@@ -177,6 +194,20 @@ def async_setup_services(hass: HomeAssistant) -> None:
         schema=probatio.Schema(
             {
                 probatio.Required(CommonServiceArgument.CONFIG_ENTRY_ID): str,
+                probatio.Optional(MusicAssistantServiceArgument.USERNAME): cv.string,
+            }
+        ),
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        MusicAssistantService.GET_RECOMMENDATION_ITEMS,
+        handle_get_recommendation_items,
+        schema=probatio.Schema(
+            {
+                probatio.Required(CommonServiceArgument.CONFIG_ENTRY_ID): str,
+                probatio.Required(MusicAssistantServiceArgument.PROVIDER): cv.string,
+                probatio.Required(MusicAssistantServiceArgument.ITEM_ID): cv.string,
                 probatio.Optional(MusicAssistantServiceArgument.USERNAME): cv.string,
             }
         ),
@@ -227,6 +258,10 @@ def async_setup_services(hass: HomeAssistant) -> None:
                         "spoken_announcement",
                     ): probatio.All(cv.entity_id, cv.entity_domain(TTS_DOMAIN)),
                     probatio.Optional(
+                        MusicAssistantServiceArgument.LANGUAGE
+                    ): cv.string,
+                    probatio.Optional(MusicAssistantServiceArgument.OPTIONS): dict,
+                    probatio.Optional(
                         MusicAssistantServiceArgument.USE_PRE_ANNOUNCE
                     ): cv.boolean,
                     probatio.Optional(
@@ -242,6 +277,14 @@ def async_setup_services(hass: HomeAssistant) -> None:
             ),
             probatio.AtMostOne(
                 MusicAssistantServiceArgument.URL, MusicAssistantServiceArgument.MESSAGE
+            ),
+            cv.key_dependency(
+                MusicAssistantServiceArgument.LANGUAGE,
+                MusicAssistantServiceArgument.MESSAGE,
+            ),
+            cv.key_dependency(
+                MusicAssistantServiceArgument.OPTIONS,
+                MusicAssistantServiceArgument.MESSAGE,
             ),
         ),
         func="_async_handle_play_announcement",
@@ -277,6 +320,102 @@ def async_setup_services(hass: HomeAssistant) -> None:
         },
         func="_async_handle_get_queue",
         supports_response=SupportsResponse.ONLY,
+    )
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        MusicAssistantService.PLAY_QUEUE_ITEM,
+        entity_domain=MEDIA_PLAYER_DOMAIN,
+        entity_device_classes=PLAYER_ENTITY_DEVICE_CLASSES,
+        schema={
+            probatio.Required(MusicAssistantServiceArgument.QUEUE_ITEM_ID): cv.string,
+            probatio.Optional(MusicAssistantServiceArgument.USERNAME): cv.string,
+        },
+        func="_async_handle_play_queue_item",
+    )
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        MusicAssistantService.SET_SLEEP_TIMER,
+        entity_domain=MEDIA_PLAYER_DOMAIN,
+        entity_device_classes=PLAYER_ENTITY_DEVICE_CLASSES,
+        schema={
+            probatio.Optional(
+                MusicAssistantServiceArgument.MODE, default=SleepTimerMode.DURATION
+            ): probatio.All(
+                probatio.In(
+                    [
+                        SleepTimerMode.DURATION,
+                        SleepTimerMode.END_OF_ITEM,
+                        SleepTimerMode.END_OF_CHAPTER,
+                    ]
+                ),
+                probatio.Coerce(SleepTimerMode),
+            ),
+            # the server counts whole seconds and needs at least one
+            probatio.Optional(MusicAssistantServiceArgument.DURATION): probatio.All(
+                cv.time_period, probatio.Range(min=timedelta(seconds=1))
+            ),
+            probatio.Optional(MusicAssistantServiceArgument.USERNAME): cv.string,
+        },
+        func="_async_handle_set_sleep_timer",
+    )
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        MusicAssistantService.CLEAR_SLEEP_TIMER,
+        entity_domain=MEDIA_PLAYER_DOMAIN,
+        entity_device_classes=PLAYER_ENTITY_DEVICE_CLASSES,
+        schema={
+            probatio.Optional(MusicAssistantServiceArgument.USERNAME): cv.string,
+        },
+        func="_async_handle_clear_sleep_timer",
+    )
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        MusicAssistantService.REMOVE_QUEUE_ITEM,
+        entity_domain=MEDIA_PLAYER_DOMAIN,
+        entity_device_classes=PLAYER_ENTITY_DEVICE_CLASSES,
+        schema={
+            probatio.Required(MusicAssistantServiceArgument.QUEUE_ITEM_ID): cv.string,
+            probatio.Optional(MusicAssistantServiceArgument.USERNAME): cv.string,
+        },
+        func="_async_handle_remove_queue_item",
+    )
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        MusicAssistantService.MOVE_QUEUE_ITEM,
+        entity_domain=MEDIA_PLAYER_DOMAIN,
+        entity_device_classes=PLAYER_ENTITY_DEVICE_CLASSES,
+        schema=probatio.All(
+            cv.make_entity_service_schema(
+                {
+                    probatio.Required(
+                        MusicAssistantServiceArgument.QUEUE_ITEM_ID
+                    ): cv.string,
+                    probatio.Optional(
+                        MusicAssistantServiceArgument.SHIFT
+                    ): probatio.Coerce(int),
+                    probatio.Optional(
+                        MusicAssistantServiceArgument.PLAY_NEXT
+                    ): cv.boolean,
+                    probatio.Optional(
+                        MusicAssistantServiceArgument.USERNAME
+                    ): cv.string,
+                }
+            ),
+            probatio.AtLeastOne(
+                MusicAssistantServiceArgument.SHIFT,
+                MusicAssistantServiceArgument.PLAY_NEXT,
+            ),
+            probatio.AtMostOne(
+                MusicAssistantServiceArgument.SHIFT,
+                MusicAssistantServiceArgument.PLAY_NEXT,
+            ),
+        ),
+        func="_async_handle_move_queue_item",
     )
 
 
@@ -427,35 +566,44 @@ async def handle_get_recommendations(call: ServiceCall) -> ServiceResponse:
     )
     username = call.data.get(MusicAssistantServiceArgument.USERNAME)
     with catch_user_not_found(username):
-        user = username if username is not None else user_from_context(call.context)
-        # rows that are off by default are hidden in Music Assistant as well
-        folders = [
-            folder
-            for folder in await mass.music.recommendations(user=user)
-            if folder.enabled_by_default
-        ]
-        # the rows come without their items, each row serves them separately
-        folders_items = await asyncio.gather(
-            *(
-                mass.music.recommendation_items(
-                    folder.provider, folder.item_id, user=user
-                )
-                for folder in folders
-            )
+        rows = await mass.music.recommendations(
+            user=username if username is not None else user_from_context(call.context)
         )
     response: ServiceResponse = RECOMMENDATIONS_SCHEMA(
         {
             ATTR_RECOMMENDATIONS: [
                 {
-                    ATTR_NAME: folder.name,
-                    ATTR_ITEMS: [
-                        media_item_dict_from_mass_item(mass, item)
-                        for item in items
-                        # nested folders are browse paths, not playable items
-                        if not isinstance(item, BrowseFolder)
-                    ],
+                    ATTR_NAME: row.name,
+                    ATTR_PROVIDER: row.provider,
+                    ATTR_ITEM_ID: row.item_id,
                 }
-                for folder, items in zip(folders, folders_items, strict=True)
+                for row in rows
+            ]
+        }
+    )
+    return response
+
+
+@catch_musicassistant_error
+async def handle_get_recommendation_items(call: ServiceCall) -> ServiceResponse:
+    """Handle get_recommendation_items action."""
+    mass = get_music_assistant_client(
+        call.hass, call.data[CommonServiceArgument.CONFIG_ENTRY_ID]
+    )
+    username = call.data.get(MusicAssistantServiceArgument.USERNAME)
+    with catch_user_not_found(username):
+        items = await mass.music.recommendation_items(
+            call.data[MusicAssistantServiceArgument.PROVIDER],
+            call.data[MusicAssistantServiceArgument.ITEM_ID],
+            user=username if username is not None else user_from_context(call.context),
+        )
+    response: ServiceResponse = RECOMMENDATION_ITEMS_SCHEMA(
+        {
+            ATTR_ITEMS: [
+                media_item_dict_from_mass_item(mass, item)
+                for item in items
+                # nested folders are browse paths, not playable items
+                if not isinstance(item, BrowseFolder)
             ]
         }
     )

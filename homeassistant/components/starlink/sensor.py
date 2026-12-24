@@ -22,11 +22,10 @@ from homeassistant.const import (
     UnitOfPower,
     UnitOfTime,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 from homeassistant.util.dt import now
-from homeassistant.util.variance import ignore_variance
 
 from .coordinator import StarlinkConfigEntry, StarlinkData
 from .entity import StarlinkEntity
@@ -72,12 +71,24 @@ class StarlinkAccumulationSensor(StarlinkSensorEntity, RestoreSensor):
     @property
     @override
     def native_value(self) -> int | float:
-        """Calculate new value from current value and the entity description."""
-        new_value = super().native_value
+        """Return the accumulated value."""
+        return self._attr_native_value
+
+    def _add_latest_usage(self) -> None:
+        """Add the usage from the latest poll to the accumulated value."""
+        new_value = self.entity_description.value_fn(self.coordinator.data)
         if TYPE_CHECKING:
             assert isinstance(new_value, (int, float))
         self._attr_native_value += new_value
-        return self._attr_native_value
+
+    @callback
+    @override
+    def _handle_coordinator_update(self) -> None:
+        """Handle updated data from the coordinator."""
+        # After a failed poll, the coordinator still holds the previous usage
+        if self.coordinator.last_update_success:
+            self._add_latest_usage()
+        super()._handle_coordinator_update()
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -91,11 +102,48 @@ class StarlinkAccumulationSensor(StarlinkSensorEntity, RestoreSensor):
             if TYPE_CHECKING:
                 assert isinstance(last_native_value, (int, float))
             self._attr_native_value = last_native_value
+        self._add_latest_usage()
 
 
-uptime_to_stable_datetime = ignore_variance(
-    lambda value: now() - timedelta(seconds=value), timedelta(minutes=1)
-)
+def signal_quality_to_percentage(data: StarlinkData) -> float | None:
+    """Convert the 0-1 signal quality reported by the dish to a percentage."""
+    signal_quality: float | None = data.status["signal_quality"]
+    if signal_quality is None:
+        return None
+    return signal_quality * 100
+
+
+def fraction_obstructed_to_percentage(data: StarlinkData) -> float | None:
+    """Convert the 0-1 obstructed fraction reported by the dish to a percentage."""
+    fraction_obstructed: float | None = data.status["fraction_obstructed"]
+    if fraction_obstructed is None:
+        return None
+    return fraction_obstructed * 100
+
+
+CONNECTION_STATES = [
+    "actuator_activity",
+    "booting",
+    "cable_test",
+    "connected",
+    "inhibit_rf",
+    "no_downlink",
+    "no_pings",
+    "no_sats",
+    "obstructed",
+    "searching",
+    "sky_search",
+    "sleeping",
+    "stowed",
+    "thermal_shutdown",
+]
+
+
+def connection_state(data: StarlinkData) -> str | None:
+    """Return the connection state, or None if the dish reports an unknown one."""
+    state = data.status["state"].lower()
+    return state if state in CONNECTION_STATES else None
+
 
 SENSORS: tuple[StarlinkSensorEntityDescription, ...] = (
     StarlinkSensorEntityDescription(
@@ -154,9 +202,9 @@ SENSORS: tuple[StarlinkSensorEntityDescription, ...] = (
     StarlinkSensorEntityDescription(
         key="last_boot_time",
         translation_key="last_restart",
-        device_class=SensorDeviceClass.TIMESTAMP,
+        device_class=SensorDeviceClass.UPTIME,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=lambda data: uptime_to_stable_datetime(data.status["uptime"]),
+        value_fn=lambda data: now() - timedelta(seconds=data.status["uptime"]),
         entity_class=StarlinkSensorEntity,
     ),
     StarlinkSensorEntityDescription(
@@ -165,6 +213,68 @@ SENSORS: tuple[StarlinkSensorEntityDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=PERCENTAGE,
         value_fn=lambda data: data.status["pop_ping_drop_rate"] * 100,
+        entity_class=StarlinkSensorEntity,
+    ),
+    StarlinkSensorEntityDescription(
+        key="signal_quality",
+        translation_key="signal_quality",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        native_unit_of_measurement=PERCENTAGE,
+        entity_registry_enabled_default=False,
+        suggested_display_precision=0,
+        value_fn=signal_quality_to_percentage,
+        entity_class=StarlinkSensorEntity,
+    ),
+    StarlinkSensorEntityDescription(
+        key="obstruction",
+        translation_key="obstruction",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=PERCENTAGE,
+        suggested_display_precision=2,
+        value_fn=fraction_obstructed_to_percentage,
+        entity_class=StarlinkSensorEntity,
+    ),
+    StarlinkSensorEntityDescription(
+        key="obstruction_duration",
+        translation_key="obstruction_duration",
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        entity_registry_enabled_default=False,
+        suggested_display_precision=1,
+        value_fn=lambda data: data.status["obstruction_duration"],
+        entity_class=StarlinkSensorEntity,
+    ),
+    StarlinkSensorEntityDescription(
+        key="obstruction_interval",
+        translation_key="obstruction_interval",
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        entity_registry_enabled_default=False,
+        suggested_display_precision=0,
+        suggested_unit_of_measurement=UnitOfTime.MINUTES,
+        value_fn=lambda data: data.status["obstruction_interval"],
+        entity_class=StarlinkSensorEntity,
+    ),
+    StarlinkSensorEntityDescription(
+        key="connection_state",
+        translation_key="connection_state",
+        device_class=SensorDeviceClass.ENUM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        options=CONNECTION_STATES,
+        value_fn=connection_state,
+        entity_class=StarlinkSensorEntity,
+    ),
+    StarlinkSensorEntityDescription(
+        key="gps_satellites",
+        translation_key="gps_satellites",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda data: data.status["gps_sats"],
         entity_class=StarlinkSensorEntity,
     ),
     StarlinkSensorEntityDescription(
