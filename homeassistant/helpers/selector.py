@@ -1647,7 +1647,7 @@ def _validate_numeric_threshold_active_choice(
 def _validate_numeric_threshold_not_nan(data: dict[str, Any]) -> dict[str, Any]:
     """Validate that the number is not NaN, which passes all range checks."""
     if "number" in data and math.isnan(data["number"]):
-        raise probatio.Invalid("Threshold number must not be NaN")
+        raise probatio.Invalid("Threshold number must not be NaN", path=["number"])
     return data
 
 

@@ -790,6 +790,34 @@ def test_numeric_threshold_selector_schema(
     _test_selector("numeric_threshold", schema, valid_selections, invalid_selections)
 
 
+@pytest.mark.parametrize(
+    ("value", "path"),
+    [
+        pytest.param(
+            {"type": "above", "value": {"number": math.nan}},
+            ["value", "number"],
+            id="above",
+        ),
+        pytest.param(
+            {
+                "type": "between",
+                "value_min": {"number": math.nan},
+                "value_max": {"number": 20},
+            },
+            ["value_min", "number"],
+            id="between",
+        ),
+    ],
+)
+def test_numeric_threshold_selector_nan_error(
+    value: dict[str, Any], path: list[str]
+) -> None:
+    """Test the error for a NaN threshold points to the number."""
+    with pytest.raises(probatio.Invalid, match="must not be NaN") as exc_info:
+        selector.selector({"numeric_threshold": {"mode": "is"}})(value)
+    assert exc_info.value.path == path
+
+
 def test_numeric_threshold_selector_invalid_config() -> None:
     """Test numeric threshold selector rejects an invalid or missing mode in config."""
     with pytest.raises(probatio.Invalid):
