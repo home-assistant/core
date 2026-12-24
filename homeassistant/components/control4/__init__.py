@@ -219,8 +219,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: Control4ConfigEntry) -> 
     ):
         await coordinator.async_config_entry_first_refresh()
 
+    # Scenes come from a separate agent. A failure there must not keep the
+    # other platforms from loading, so it is logged rather than raised, and
+    # the scene switches are added once a poll succeeds.
     if scene_coordinator is not None:
-        await scene_coordinator.async_config_entry_first_refresh()
+        await scene_coordinator.async_refresh()
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 

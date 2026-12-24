@@ -36,10 +36,27 @@ async def async_setup_entry(
     if coordinator is None:
         return
 
-    async_add_entities(
-        Control4Scene(runtime_data, coordinator, scene_id)
-        for scene_id in coordinator.data
-    )
+    known_scene_ids: set[int] = set()
+
+    @callback
+    def _async_add_new_scenes() -> None:
+        """Add switches for scenes not seen before.
+
+        This covers a first poll that failed, and scenes added later.
+        """
+        if not coordinator.last_update_success or coordinator.data is None:
+            return
+        new_scene_ids = coordinator.data.keys() - known_scene_ids
+        if not new_scene_ids:
+            return
+        known_scene_ids.update(new_scene_ids)
+        async_add_entities(
+            Control4Scene(runtime_data, coordinator, scene_id)
+            for scene_id in sorted(new_scene_ids)
+        )
+
+    _async_add_new_scenes()
+    entry.async_on_unload(coordinator.async_add_listener(_async_add_new_scenes))
 
 
 class Control4Scene(
@@ -101,14 +118,19 @@ class Control4Scene(
         """Return whether the scene is still reported by the agent."""
         return super().available and self._scene_id in self.coordinator.data
 
-    def _reported_is_on(self) -> bool:
-        """Return whether the agent last reported this scene as active."""
+    def _reported_is_on(self) -> bool | None:
+        """Return whether the agent last reported this scene as active.
+
+        None if the agent did not report whether it is active.
+        """
         scene = self.coordinator.data.get(self._scene_id)
-        return bool(scene and scene.get("is_active"))
+        if scene is None or scene.get("is_active") is None:
+            return None
+        return bool(scene["is_active"])
 
     @property
     @override
-    def is_on(self) -> bool:
+    def is_on(self) -> bool | None:
         """Return whether this scene is currently active."""
         if self._commanded_state is not None:
             return self._commanded_state

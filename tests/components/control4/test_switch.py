@@ -18,6 +18,7 @@ from homeassistant.components.control4.const import DOMAIN
 from homeassistant.components.control4.coordinator import SCAN_INTERVAL
 from homeassistant.components.control4.switch import COMMANDED_STATE_TIMEOUT
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     SERVICE_TURN_OFF,
@@ -25,6 +26,7 @@ from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     Platform,
 )
 from homeassistant.core import HomeAssistant
@@ -175,6 +177,7 @@ async def test_turn_on(
     assert hass.states.get(ENTITY_ID).state == STATE_ON
 
 
+@pytest.mark.parametrize("mock_scenes", [[_make_scene(is_active=True)]])
 @pytest.mark.usefixtures(
     "mock_c4_account",
     "mock_agent_items",
@@ -185,7 +188,9 @@ async def test_turn_off(
     hass: HomeAssistant,
     mock_c4_advanced_lighting: MagicMock,
 ) -> None:
-    """Test turning the scene off deactivates it through pyControl4."""
+    """Test turning an active scene off deactivates it through pyControl4."""
+    assert hass.states.get(ENTITY_ID).state == STATE_ON
+
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SERVICE_TURN_OFF,
@@ -234,7 +239,10 @@ async def test_no_entities_without_agent(hass: HomeAssistant) -> None:
     "init_integration",
 )
 async def test_scene_missing_name_or_state(hass: HomeAssistant) -> None:
-    """Test scenes missing a name or state still load, alongside the others."""
+    """Test scenes missing a name or state still load, alongside the others.
+
+    A scene the agent reports without a state is unknown, not off.
+    """
     state = hass.states.get("switch.advanced_lighting_scene_4")
     assert state is not None
     assert state.name == "Advanced Lighting Scene 4"
@@ -242,7 +250,7 @@ async def test_scene_missing_name_or_state(hass: HomeAssistant) -> None:
 
     state = hass.states.get("switch.advanced_lighting_scene_6")
     assert state is not None
-    assert state.state == STATE_OFF
+    assert state.state == STATE_UNKNOWN
 
     assert hass.states.get(ENTITY_ID) is not None
 
@@ -423,3 +431,47 @@ async def test_turn_on_reverts_if_scene_never_activates(
     freezer.tick(COMMANDED_STATE_TIMEOUT)
     await _poll(hass, freezer)
     assert hass.states.get(ENTITY_ID).state == STATE_OFF
+
+
+@pytest.mark.usefixtures("mock_c4_account", "mock_agent_items")
+async def test_first_scene_poll_failure_does_not_block_setup(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_advanced_lighting: MagicMock,
+    mock_scenes: list[dict[str, Any]],
+) -> None:
+    """Test a failed first scene poll still loads the entry, and adds scenes later."""
+    mock_advanced_lighting.get_scenes.side_effect = C4Exception("Boom")
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert hass.states.get(ENTITY_ID) is None
+
+    mock_advanced_lighting.get_scenes.side_effect = lambda: list(mock_scenes)
+    await _poll(hass, freezer)
+
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert state.state == STATE_OFF
+
+
+@pytest.mark.usefixtures(
+    "mock_c4_account",
+    "mock_agent_items",
+    "mock_advanced_lighting",
+    "init_integration",
+)
+async def test_scene_added_later(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_scenes: list[dict[str, Any]],
+) -> None:
+    """Test a scene the agent starts reporting later gets a switch."""
+    assert hass.states.get("switch.advanced_lighting_reading") is None
+
+    mock_scenes.append(_make_scene(scene_id=20, name="Reading"))
+    await _poll(hass, freezer)
+
+    assert hass.states.get("switch.advanced_lighting_reading") is not None
+    assert hass.states.get(ENTITY_ID) is not None
