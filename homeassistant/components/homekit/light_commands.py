@@ -123,7 +123,8 @@ class _Sender:
     stop_curve: Callable[[], None]
 
 
-_reservation_numbers = itertools.count()
+# Orders the requests of different lights, those sent and those that wait.
+_request_numbers = itertools.count(1)
 
 
 class _Reservation(asyncio.Future[bool]):
@@ -136,7 +137,7 @@ class _Reservation(asyncio.Future[bool]):
     def __init__(self) -> None:
         """Take the next place."""
         super().__init__()
-        self.number = next(_reservation_numbers)
+        self.number = next(_request_numbers)
 
     @callback
     def settle(self, _call: asyncio.Future[bool] | None = None) -> None:
@@ -193,6 +194,7 @@ class LightCommandSlot:
         # Abandoned calls may still land, so what came after them is kept,
         # along with how many requests each one had seen when it was sent.
         self._requests = 0
+        self.last_request = 0
         self._active_request = 0
         self._abandoned: dict[asyncio.Future[bool], int] = {}
         self._sent_since_abandon: LightCommand | None = None
@@ -457,14 +459,16 @@ class LightCommandSlot:
             for call, service, blocks_plain in member.unfinished_calls():
                 self.track(call, service, of_group=blocks_plain)
             for call in member.abandoned_calls:
-                self._watch_abandoned(call)
+                self._watch_abandoned(call, member)
 
     @property
     def abandoned_calls(self) -> tuple[asyncio.Future[bool], ...]:
         """Return the calls no longer waited for, which may still land."""
         return tuple(self._abandoned_calls)
 
-    def _watch_abandoned(self, call: asyncio.Future[bool]) -> None:
+    def _watch_abandoned(
+        self, call: asyncio.Future[bool], member: LightCommandSlot
+    ) -> None:
         """Repeat what is sent from here on if this call lands after it."""
         if (
             call.done()
@@ -476,7 +480,15 @@ class LightCommandSlot:
         self._abandoned_calls.add(call)
         call.add_done_callback(self._abandoned_calls.discard)
         self._abandoned[call] = self._requests
-        call.add_done_callback(self._async_done)
+
+        @callback
+        def async_landed(landed: asyncio.Future[bool]) -> None:
+            if member.last_request > self.last_request:
+                # The member was asked for something newer, which it repeats.
+                self._abandoned[landed] = self._requests
+            self._async_done(landed)
+
+        call.add_done_callback(async_landed)
 
     def unfinished_calls(self) -> list[tuple[asyncio.Future[bool], str, bool]]:
         """Return what is on its way, or waits, to the light.
@@ -541,6 +553,7 @@ class LightCommandSlot:
             return
         if not command.repeat:
             self._requests += 1
+            self.last_request = next(_request_numbers)
         if self._abandoned:
             self._sent_since_abandon = self._merge(self._sent_since_abandon, intent)
 

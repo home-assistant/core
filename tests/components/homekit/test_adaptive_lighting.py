@@ -5,6 +5,7 @@ import base64
 from collections.abc import Callable, Coroutine
 from datetime import timedelta
 import gc
+import itertools
 import time
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -4634,6 +4635,48 @@ async def test_an_off_of_a_group_is_repeated_after_a_late_call_of_a_member(
     await hass.async_block_till_done()
 
     assert ended == ["turn_off", "turn_on", "turn_off"]
+
+
+@pytest.mark.parametrize(
+    "late",
+    [pytest.param("member", id="call of the member"), pytest.param("group", id="own")],
+)
+async def test_a_repeat_of_a_group_does_not_undo_a_newer_off_of_a_member(
+    hass: HomeAssistant, hk_driver: HomeDriver, run_driver: HomeDriver, late: str
+) -> None:
+    """Whichever call lands late, the light ends as it was last asked to."""
+    group, member = await _setup_group_and_member(hass, hk_driver, run_driver)
+    accessories = {"group": (hk_driver, group), "member": (run_driver, member)}
+    ended: list[tuple[str, str]] = []
+    late_gate = asyncio.Event()
+    open_gate = asyncio.Event()
+    open_gate.set()
+    gates = itertools.chain([late_gate], itertools.repeat(open_gate))
+
+    async def handle(call: ServiceCall) -> None:
+        await next(gates).wait()
+        ended.append((call.data["entity_id"], call.service))
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", handle)
+    hass.services.async_register(LIGHT_DOMAIN, "turn_off", handle)
+    for name, writes in (
+        (late, {"brightness": 30}),
+        ("group", {"brightness": 40}),
+        ("member", {"on": 0}),
+    ):
+        driver, acc = accessories[name]
+        await _send_chars(driver, acc, writes)
+        _fire_light_coalesce(hass)
+        await asyncio.sleep(0)
+        _let_time_pass(hass, LIGHT_CALL_ABANDON_TIMEOUT)
+        for _ in range(10):
+            await asyncio.sleep(0)
+    assert ended == [("light.demo", "turn_on"), ("light.kitchen", "turn_off")]
+
+    late_gate.set()
+    await hass.async_block_till_done()
+
+    assert ended[-1] == ("light.kitchen", "turn_off")
 
 
 async def test_groups_that_share_a_light_that_is_not_exposed_wait_for_each_other(
