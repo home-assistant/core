@@ -414,7 +414,7 @@ class SetConfigEntryEnabledTool(Tool):
     )
     integration = DOMAIN
     annotations = ToolAnnotations(
-        read_only=False, destructive=False, idempotent=True, open_world=False
+        read_only=False, destructive=True, idempotent=True, open_world=False
     )
     parameters = probatio.Schema(
         {
@@ -453,7 +453,15 @@ class SetConfigEntryEnabledTool(Tool):
             return _error_result(f"Config entry '{entry_id}' not found.")
 
         data = _format_config_entry(entry, entry_id)
-        data["require_restart"] = result.require_restart
+        # Report a pending restart even when a retry did not change the setting.
+        if entry.state is ConfigEntryState.FAILED_UNLOAD:
+            data["require_restart"] = True
+        elif (
+            entry.disabled_by is not None and entry.state is ConfigEntryState.NOT_LOADED
+        ):
+            data["require_restart"] = False
+        else:
+            data["require_restart"] = result.require_restart
         return ToolResult(data={"result": data})
 
 

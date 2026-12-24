@@ -266,6 +266,13 @@ async def test_call_through_api(
         read_only=False, destructive=False, idempotent=True, open_world=False
     )
 
+    enable_tool = next(
+        tool for tool in api.tools if tool.name == "config__set_config_entry_enabled"
+    )
+    assert enable_tool.annotations == llm.ToolAnnotations(
+        read_only=False, destructive=True, idempotent=True, open_world=False
+    )
+
     search_tool = next(
         tool for tool in api.tools if tool.name == "config__search_integrations"
     )
@@ -625,30 +632,48 @@ async def test_enable_disable_config_entry(
         setup.assert_awaited_once()
 
 
+async def test_disable_unloaded_config_entry(
+    hass: HomeAssistant, llm_api: llm.APIInstance
+) -> None:
+    """Disabling an entry that never loaded needs no restart."""
+    mock_integration(hass, MockModule(TEST_DOMAIN))
+    entry = MockConfigEntry(domain=TEST_DOMAIN, entry_id=ENTRY_ID)
+    entry.add_to_hass(hass)
+    result = await llm_api.async_call_tool(
+        llm.ToolInput(
+            "config__set_config_entry_enabled",
+            {"entry_id": f"{TEST_DOMAIN}:1001", "enabled": False},
+        )
+    )
+    assert entry.disabled_by is ConfigEntryDisabler.USER
+    assert entry.state is ConfigEntryState.NOT_LOADED
+    assert result.data["result"]["require_restart"] is False
+
+
 async def test_config_entry_disable_requires_restart(
     hass: HomeAssistant, llm_api: llm.APIInstance, mock_config_entry: MockConfigEntry
 ) -> None:
     """Report a restart when the integration cannot unload."""
     mock_integration(hass, MockModule(mock_config_entry.domain))
     hass.config.components.add(mock_config_entry.domain)
-    result = await llm_api.async_call_tool(
-        llm.ToolInput(
-            "config__set_config_entry_enabled",
-            {"entry_id": SHORT_ENTRY_ID, "enabled": False},
-        )
+    disable = llm.ToolInput(
+        "config__set_config_entry_enabled",
+        {"entry_id": SHORT_ENTRY_ID, "enabled": False},
     )
+    result = await llm_api.async_call_tool(disable)
     assert result.data["result"]["require_restart"] is True
     assert mock_config_entry.disabled_by is ConfigEntryDisabler.USER
     assert mock_config_entry.state is ConfigEntryState.FAILED_UNLOAD
+    assert await llm_api.async_call_tool(disable) == result
 
-    result = await llm_api.async_call_tool(
-        llm.ToolInput(
-            "config__set_config_entry_enabled",
-            {"entry_id": SHORT_ENTRY_ID, "enabled": True},
-        )
+    enable = llm.ToolInput(
+        "config__set_config_entry_enabled",
+        {"entry_id": SHORT_ENTRY_ID, "enabled": True},
     )
+    result = await llm_api.async_call_tool(enable)
     assert result.data["result"]["require_restart"] is True
     assert mock_config_entry.disabled_by is None
+    assert await llm_api.async_call_tool(enable) == result
 
 
 @pytest.mark.parametrize(
