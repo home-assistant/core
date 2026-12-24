@@ -1,9 +1,0 @@
-{
-  "entity": {
-    "select": {
-      "eq_preset": {
-        "default": "mdi:equalizer"
-      }
-    }
-  }
-}
