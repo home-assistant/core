@@ -122,7 +122,12 @@ async def test_unload_entry(hass: HomeAssistant) -> None:
 
 @pytest.mark.parametrize(
     "contract_age",
-    [timedelta(days=395), timedelta(days=2, hours=12), timedelta(hours=12)],
+    [
+        timedelta(days=395),
+        timedelta(days=2, hours=12),
+        timedelta(hours=12),
+        timedelta(0),
+    ],
 )
 @pytest.mark.usefixtures("recorder_mock")
 async def test_setup_starts_history_at_contract_start(

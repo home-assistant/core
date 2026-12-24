@@ -124,8 +124,11 @@ class ElviaImporter:
         if not last_stats:
             # First time we insert 3 years of data (if available)
             hourly_data: list[MeterValueTimeSeries] = []
-            # Whole UTC hours, so the contract start search probes clock hours
-            until = dt_util.utcnow().replace(minute=0, second=0, microsecond=0)
+            # Windows start on whole UTC hours, so the contract start search
+            # probes clock hours, and the newest window runs until now, so its
+            # last probe covers the current hour
+            now = dt_util.utcnow()
+            until = now.replace(minute=0, second=0, microsecond=0)
             # Any other error fails the whole first import instead of skipping
             # the year, because later imports only fetch data after the
             # newest saved hour and would never fill that gap
@@ -133,7 +136,11 @@ class ElviaImporter:
                 hourly_data.extend(
                     await self._fetch_window(
                         since=until - timedelta(days=365 * year),
-                        until=until - timedelta(days=365 * (year - 1)),
+                        until=(
+                            now
+                            if year == 1
+                            else until - timedelta(days=365 * (year - 1))
+                        ),
                         raise_on_latest=year == 1,
                     )
                 )
