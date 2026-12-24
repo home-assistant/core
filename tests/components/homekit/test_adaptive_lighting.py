@@ -992,6 +992,79 @@ async def test_a_light_that_comes_back_different_is_rebuilt(
     assert len(call_turn_on) == expected_writes
 
 
+def _report_another_range(hass: HomeAssistant, brightness: int) -> None:
+    """Report limits the accessory was not built with."""
+    hass.states.async_set(
+        "light.demo",
+        STATE_ON,
+        {
+            **hass.states.get("light.demo").attributes,
+            LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN: 4000,
+            LightEntityStateAttribute.BRIGHTNESS: brightness,
+        },
+    )
+
+
+async def test_the_curve_pauses_while_the_reload_waits(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Another accessory may hold up the reload, and the range is already old."""
+    acc = await _setup_light(hass, hk_driver)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+    call_turn_on.clear()
+
+    # A new brightness moves the curve too.
+    _report_another_range(hass, 100)
+    await _wait_for_light_coalesce(hass)
+    await _curve_tick(hass, acc)
+    await _wait_for_light_coalesce(hass)
+    assert not call_turn_on
+
+    await _write_chars(hass, hk_driver, acc, {"brightness": 40})
+    assert len(call_turn_on) == 1
+    assert LightServiceArgument.COLOR_TEMP_KELVIN not in call_turn_on[0].data
+
+
+async def test_a_curve_point_not_sent_yet_is_dropped_when_the_range_changes(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """It was computed for the old range."""
+    acc = await _setup_light(hass, hk_driver)
+    held = asyncio.Event()
+    landed = await _start_a_slow_curve_write(hass, acc, [held, held])
+    acc.async_set_adaptive_color_temperature(400)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    _report_another_range(hass, 255)
+    await asyncio.sleep(0)
+    held.set()
+    await hass.async_block_till_done()
+
+    assert len(landed) == 1
+
+
+async def test_the_curve_resumes_when_the_old_range_is_back(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Without a reload in between, the accessory fits the light again."""
+    acc = await _setup_light(hass, hk_driver)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+    attributes = hass.states.get("light.demo").attributes
+    _report_another_range(hass, 100)
+    await _wait_for_light_coalesce(hass)
+    call_turn_on.clear()
+
+    hass.states.async_set("light.demo", STATE_ON, attributes)
+    await _wait_for_light_coalesce(hass)
+
+    assert len(call_turn_on) == 1
+
+
 async def test_a_light_without_the_option_is_not_rebuilt_when_capabilities_appear(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:

@@ -116,13 +116,18 @@ class AdaptiveLightingController:
 
     @callback
     def _apply_temperature(self, mireds: int) -> None:
-        """Write the curve's colour temperature to the light, if it is on.
+        """Write the curve's colour temperature to the light, if it can take it.
 
         The library records the point as applied before calling this, so a
         dropped one has to be discarded or it would never be sent again.
         """
         state = self.hass.states.get(self.entity_id)
-        if state is None or state.state != STATE_ON or self.accessory.turn_off_pending:
+        if (
+            state is None
+            or state.state != STATE_ON
+            or self.accessory.turn_off_pending
+            or self.accessory.outdated
+        ):
             self._lib.discard_applied()
             return
         self.accessory.async_set_adaptive_color_temperature(mireds)

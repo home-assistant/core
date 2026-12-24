@@ -150,6 +150,8 @@ class Light(HomeAccessory):
         # the coalesce timer, which must not outlive the accessory: a reload
         # creates a replacement that writes its own.
         self._curve_temperature_pending = False
+        # Whether the light changed and this accessory waits to be replaced.
+        self.outdated = False
 
         state = self.hass.states.get(self.entity_id)
         assert state
@@ -361,10 +363,14 @@ class Light(HomeAccessory):
             # unavailable at startup had no colour modes, and one that comes back
             # with another range would still be written to in the old one.
             supported = self._supports_adaptive_lighting(new_state.attributes)
-            if supported != self._adaptive_lighting_enabled or (
+            self.outdated = supported != self._adaptive_lighting_enabled or (
                 supported
                 and self._reload_values(new_state.attributes) != self._built_with
-            ):
+            )
+            if self.outdated:
+                # The reload may have to wait for another accessory.
+                self.async_forget_curve()
+                self._async_discard_curve()
                 self.async_reload()
                 return
         super().async_update_event_state_callback(event)
