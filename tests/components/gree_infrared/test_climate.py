@@ -1340,6 +1340,11 @@ async def test_restore_data_saved(
     assert stored[_CLIMATE_ENTITY_ID] == {
         **_STORED_CLIMATE_DATA,
         "last_active_hvac_mode": HVACMode.DRY.value,
+        "swing_v": False,
+        "swing_h": False,
+        "swing_v_position": None,
+        "swing_h_position": None,
+        "received_fahrenheit_temperature": None,
     }
 
 

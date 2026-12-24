@@ -11,7 +11,11 @@ from infrared_protocols.commands.gree_ac import (
     GreeYap1fVerticalSwing,
 )
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_mock_restore_state_shutdown_restart,
+    mock_restore_cache_with_extra_data,
+)
 from pytest_homeassistant.components.infrared.common import (
     MockInfraredEmitterEntity,
     MockInfraredReceiverEntity,
@@ -36,8 +40,10 @@ from homeassistant.const import (
     CONF_MODEL,
     STATE_OFF,
     STATE_ON,
+    STATE_UNAVAILABLE,
+    UnitOfTemperature,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
 
 from .conftest import ENTRY_ID
@@ -411,3 +417,169 @@ async def test_legacy_entry_without_model_defaults_to_generic(
     )
     command = mock_infrared_emitter_entity.send_command_calls[-1]
     assert isinstance(command, GreeAcCommand)
+
+
+@pytest.mark.usefixtures("init_integration")
+@pytest.mark.parametrize(
+    ("power", "swing_v", "swing_h", "v_pos", "h_pos"),
+    [
+        (
+            True,
+            True,
+            True,
+            GreeYap1fVerticalSwing.LOW_SWING,
+            GreeYap1fHorizontalSwing.SWING_13,
+        ),
+        (
+            False,
+            False,
+            False,
+            GreeYap1fVerticalSwing.POSITION_3,
+            GreeYap1fHorizontalSwing.MAX_LEFT,
+        ),
+    ],
+)
+async def test_yap1f_received_fahrenheit_and_vane_positions_survive_reload(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_infrared_emitter_entity: MockInfraredEmitterEntity,
+    mock_infrared_receiver_entity: MockInfraredReceiverEntity,
+    power: bool,
+    swing_v: bool,
+    swing_h: bool,
+    v_pos: GreeYap1fVerticalSwing,
+    h_pos: GreeYap1fHorizontalSwing,
+) -> None:
+    """Received Fahrenheit target and vane positions persist across reload."""
+    incoming = GreeYap1fCommand(
+        power=power,
+        mode=GreeAcMode.COOL,
+        temperature=74,
+        is_fahrenheit=True,
+        swing_v=swing_v,
+        swing_h=swing_h,
+        swing_v_position=v_pos,
+        swing_h_position=h_pos,
+    )
+    mock_infrared_receiver_entity._handle_received_signal(
+        InfraredReceivedSignal(timings=incoming.get_raw_timings())
+    )
+    await hass.async_block_till_done()
+
+    await async_mock_restore_state_shutdown_restart(hass)
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        "switch",
+        "turn_on",
+        {ATTR_ENTITY_ID: _switch_entity_id(hass, "turbo")},
+        blocking=True,
+    )
+    resent = mock_infrared_emitter_entity.send_command_calls[-1]
+    assert isinstance(resent, GreeYap1fCommand)
+    assert resent.power is power
+    assert resent.is_fahrenheit is True
+    assert resent.temperature == 74
+    assert resent.swing_v is swing_v
+    assert resent.swing_h is swing_h
+    assert resent.swing_v_position is v_pos
+    assert resent.swing_h_position is h_pos
+
+
+@pytest.mark.usefixtures(
+    "mock_infrared_emitter_entity", "mock_infrared_receiver_entity"
+)
+async def test_yap1f_fahrenheit_restore_when_unavailable_at_shutdown(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_infrared_emitter_entity: MockInfraredEmitterEntity,
+) -> None:
+    """Unavailable climate state still restores validated target with Fahrenheit cache."""
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(_CLIMATE, STATE_UNAVAILABLE),
+                {
+                    "native_current_temperature": None,
+                    "native_target_temperature": 24.0,
+                    "native_target_temperature_high": None,
+                    "native_target_temperature_low": None,
+                    "native_temperature_unit": UnitOfTemperature.CELSIUS.value,
+                    "last_active_hvac_mode": HVACMode.COOL.value,
+                    "swing_v": True,
+                    "swing_h": False,
+                    "swing_v_position": int(GreeYap1fVerticalSwing.LOW_SWING),
+                    "swing_h_position": int(GreeYap1fHorizontalSwing.STOP),
+                    "received_fahrenheit_temperature": 75,
+                },
+            )
+        ],
+    )
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    climate = hass.states.get(_CLIMATE)
+    assert climate is not None
+    assert climate.attributes[ATTR_TEMPERATURE] == 24
+
+    await hass.services.async_call(
+        "switch",
+        "turn_on",
+        {ATTR_ENTITY_ID: _switch_entity_id(hass, "turbo")},
+        blocking=True,
+    )
+    resent = mock_infrared_emitter_entity.send_command_calls[-1]
+    assert isinstance(resent, GreeYap1fCommand)
+    assert resent.is_fahrenheit is True
+    assert resent.temperature == 75
+    assert resent.swing_v is True
+    assert resent.swing_v_position is GreeYap1fVerticalSwing.LOW_SWING
+
+
+@pytest.mark.usefixtures(
+    "mock_infrared_emitter_entity", "mock_infrared_receiver_entity"
+)
+async def test_yap1f_mismatched_fahrenheit_cache_discarded_on_restore(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_infrared_emitter_entity: MockInfraredEmitterEntity,
+) -> None:
+    """Fahrenheit cache is dropped if it does not match the restored Celsius target."""
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(_CLIMATE, HVACMode.COOL, {ATTR_TEMPERATURE: 20.0}),
+                {
+                    "native_current_temperature": None,
+                    "native_target_temperature": 20.0,
+                    "native_target_temperature_high": None,
+                    "native_target_temperature_low": None,
+                    "native_temperature_unit": UnitOfTemperature.CELSIUS.value,
+                    "last_active_hvac_mode": HVACMode.COOL.value,
+                    "swing_v": False,
+                    "swing_h": False,
+                    "swing_v_position": None,
+                    "swing_h_position": None,
+                    "received_fahrenheit_temperature": 75,
+                },
+            )
+        ],
+    )
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        "switch",
+        "turn_on",
+        {ATTR_ENTITY_ID: _switch_entity_id(hass, "turbo")},
+        blocking=True,
+    )
+    resent = mock_infrared_emitter_entity.send_command_calls[-1]
+    assert isinstance(resent, GreeYap1fCommand)
+    assert resent.is_fahrenheit is False
+    assert resent.temperature == 20

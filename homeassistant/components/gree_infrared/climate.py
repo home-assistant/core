@@ -3,7 +3,15 @@
 from dataclasses import dataclass, replace
 from typing import Any, Self, override
 
-from infrared_protocols.commands.gree_ac import MAX_TEMP, MIN_TEMP, GreeAcFanSpeed
+from infrared_protocols.commands.gree_ac import (
+    MAX_TEMP,
+    MAX_TEMP_F,
+    MIN_TEMP,
+    MIN_TEMP_F,
+    GreeAcFanSpeed,
+    GreeYap1fHorizontalSwing,
+    GreeYap1fVerticalSwing,
+)
 
 from homeassistant.components.climate import (
     FAN_AUTO,
@@ -26,7 +34,7 @@ from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, UnitOfTemperat
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import GreeIrConfigEntry
+from . import GreeIrConfigEntry, fahrenheit_to_celsius
 from .const import (
     CONF_HVAC_MODES,
     CONF_INFRARED_EMITTER_ENTITY_ID,
@@ -34,6 +42,7 @@ from .const import (
     DEFAULT_HVAC_MODES,
     HA_MODE_TO_LIB,
     LIB_MODE_TO_HA,
+    MODEL_YAP1F,
 )
 from .entity import GreeIrEntity
 
@@ -55,16 +64,24 @@ def _hvac_mode_changes(hvac_mode: HVACMode) -> dict[str, Any]:
     return {"power": True, "mode": HA_MODE_TO_LIB[hvac_mode]}
 
 
+_VALID_V_SWING_VALUES = tuple(int(v) for v in GreeYap1fVerticalSwing)
+_VALID_H_SWING_VALUES = tuple(int(v) for v in GreeYap1fHorizontalSwing)
+
+
 @dataclass(kw_only=True)
 class _GreeAcExtraStoredData(ClimateExtraStoredData):
     """Extra data restored alongside the entity's visible state.
 
-    Holds the mode the unit was last actively in. The visible state only records
-    OFF once the unit is off, but off frames still carry a mode field, so this
-    cannot be recovered from last_state.state alone.
+    Holds the mode the unit was last actively in plus received swing/vane and
+    Fahrenheit setpoint metadata needed to re-emit faithful frames after reload.
     """
 
     last_active_hvac_mode: str
+    swing_v: bool = False
+    swing_h: bool = False
+    swing_v_position: int | None = None
+    swing_h_position: int | None = None
+    received_fahrenheit_temperature: int | None = None
 
     @classmethod
     @override
@@ -76,8 +93,50 @@ class _GreeAcExtraStoredData(ClimateExtraStoredData):
             last_active_hvac_mode := restored.get("last_active_hvac_mode"), str
         ):
             return None
+
+        swing_v = restored.get("swing_v", False)
+        swing_h = restored.get("swing_h", False)
+        swing_v_position = restored.get("swing_v_position")
+        swing_h_position = restored.get("swing_h_position")
+        received_f = restored.get("received_fahrenheit_temperature")
+        if not (
+            isinstance(swing_v, bool)
+            and isinstance(swing_h, bool)
+            and (
+                swing_v_position is None
+                or (
+                    isinstance(swing_v_position, int)
+                    and not isinstance(swing_v_position, bool)
+                    and swing_v_position in _VALID_V_SWING_VALUES
+                )
+            )
+            and (
+                swing_h_position is None
+                or (
+                    isinstance(swing_h_position, int)
+                    and not isinstance(swing_h_position, bool)
+                    and swing_h_position in _VALID_H_SWING_VALUES
+                )
+            )
+            and (
+                received_f is None
+                or (
+                    isinstance(received_f, int)
+                    and not isinstance(received_f, bool)
+                    and received_f in range(MIN_TEMP_F, MAX_TEMP_F + 1)
+                )
+            )
+        ):
+            return None
+
         return cls(
-            **climate_data.as_dict(), last_active_hvac_mode=last_active_hvac_mode
+            **climate_data.as_dict(),
+            last_active_hvac_mode=last_active_hvac_mode,
+            swing_v=swing_v,
+            swing_h=swing_h,
+            swing_v_position=swing_v_position,
+            swing_h_position=swing_h_position,
+            received_fahrenheit_temperature=received_f,
         )
 
 
@@ -143,6 +202,7 @@ class GreeAcClimateEntity(GreeIrEntity, InfraredEmitterConsumerEntity, RestoreCl
         await super().async_added_to_hass()
 
         last_state = await self.async_get_last_state()
+        restored_target_temp = False
         if last_state is not None and last_state.state not in (
             STATE_UNAVAILABLE,
             STATE_UNKNOWN,
@@ -163,39 +223,110 @@ class GreeAcClimateEntity(GreeIrEntity, InfraredEmitterConsumerEntity, RestoreCl
                 temperature := climate_data.native_target_temperature
             ) is not None:
                 self._attr_native_target_temperature = float(round(temperature))
+                restored_target_temp = True
 
         last_active_hvac_mode = self._last_active_hvac_mode
         current_mode = self._attr_hvac_mode
         if current_mode is not None and current_mode is not HVACMode.OFF:
             last_active_hvac_mode = current_mode
-        elif (last_extra_data := await self.async_get_last_extra_data()) is not None:
-            restored = last_extra_data.as_dict()
-            restored_mode: str | None
-            if (data := _GreeAcExtraStoredData.from_dict(restored)) is not None:
-                restored_mode = data.last_active_hvac_mode
-            else:
-                # Saved before 2026.11 without the temperatures, remove in 2027.5
-                restored_mode = restored.get("last_active_hvac_mode")
-            if isinstance(restored_mode, str) and restored_mode in (
-                mode.value for mode in self._attr_hvac_modes if mode is not HVACMode.OFF
-            ):
-                last_active_hvac_mode = HVACMode(restored_mode)
 
-        self._runtime_data.ac_state = replace(
+        restored_extra: _GreeAcExtraStoredData | None = None
+        if (last_extra_data := await self.async_get_last_extra_data()) is not None:
+            restored = last_extra_data.as_dict()
+            restored_extra = _GreeAcExtraStoredData.from_dict(restored)
+            if current_mode is None or current_mode is HVACMode.OFF:
+                restored_mode: str | None
+                if restored_extra is not None:
+                    restored_mode = restored_extra.last_active_hvac_mode
+                else:
+                    # Saved before 2026.11 without the temperatures, remove in 2027.5
+                    restored_mode = restored.get("last_active_hvac_mode")
+                if isinstance(restored_mode, str) and restored_mode in (
+                    mode.value
+                    for mode in self._attr_hvac_modes
+                    if mode is not HVACMode.OFF
+                ):
+                    last_active_hvac_mode = HVACMode(restored_mode)
+
+        extra_updates: dict[str, Any] = {}
+        if restored_extra is not None:
+            extra_updates["swing_v"] = restored_extra.swing_v
+            extra_updates["swing_h"] = restored_extra.swing_h
+            if self._runtime_data.model == MODEL_YAP1F:
+                extra_updates["swing_v_position"] = (
+                    GreeYap1fVerticalSwing(restored_extra.swing_v_position)
+                    if restored_extra.swing_v_position is not None
+                    else None
+                )
+                extra_updates["swing_h_position"] = (
+                    GreeYap1fHorizontalSwing(restored_extra.swing_h_position)
+                    if restored_extra.swing_h_position is not None
+                    else None
+                )
+                if (
+                    received_f := restored_extra.received_fahrenheit_temperature
+                ) is not None:
+                    if (
+                        not restored_target_temp
+                        and (
+                            climate_data := await self.async_get_last_climate_data(
+                                validate_range=True
+                            )
+                        )
+                        is not None
+                        and (temperature := climate_data.native_target_temperature)
+                        is not None
+                    ):
+                        self._attr_native_target_temperature = float(round(temperature))
+                        restored_target_temp = True
+                    if restored_target_temp and fahrenheit_to_celsius(
+                        received_f
+                    ) == int(self._attr_native_target_temperature or MIN_TEMP):
+                        extra_updates["received_fahrenheit_temperature"] = received_f
+
+        state = replace(
             self._runtime_data.ac_state,
             power=self._attr_hvac_mode is not HVACMode.OFF,
             mode=HA_MODE_TO_LIB[last_active_hvac_mode],
             temperature=int(self._attr_native_target_temperature or MIN_TEMP),
             fan=_HA_FAN_TO_LIB[self._attr_fan_mode or FAN_AUTO],
+            **extra_updates,
         )
+        if self._runtime_data.model == MODEL_YAP1F:
+            try:
+                state.to_command(MODEL_YAP1F)
+            except ValueError:
+                state = replace(
+                    state,
+                    swing_v=False,
+                    swing_h=False,
+                    swing_v_position=None,
+                    swing_h_position=None,
+                )
+
+        self._runtime_data.ac_state = state
 
     @property
     @override
     def extra_restore_state_data(self) -> _GreeAcExtraStoredData:
         """Return extra data to be restored alongside the entity's state."""
+        state = self._runtime_data.ac_state
         return _GreeAcExtraStoredData(
             **super().extra_restore_state_data.as_dict(),
             last_active_hvac_mode=self._last_active_hvac_mode.value,
+            swing_v=state.swing_v,
+            swing_h=state.swing_h,
+            swing_v_position=(
+                int(state.swing_v_position)
+                if state.swing_v_position is not None
+                else None
+            ),
+            swing_h_position=(
+                int(state.swing_h_position)
+                if state.swing_h_position is not None
+                else None
+            ),
+            received_fahrenheit_temperature=state.received_fahrenheit_temperature,
         )
 
     async def _async_send_changes(self, **changes: Any) -> None:

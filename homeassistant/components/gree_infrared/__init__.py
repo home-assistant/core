@@ -34,6 +34,23 @@ PLATFORMS = [Platform.CLIMATE, Platform.SWITCH]
 type GreeCommand = GreeAcCommand | GreeYap1fCommand
 
 
+def fahrenheit_to_celsius(temperature: int) -> int:
+    """Convert a whole-degree Fahrenheit setpoint to clamped whole Celsius."""
+    return max(
+        MIN_TEMP,
+        min(
+            MAX_TEMP,
+            round(
+                TemperatureConverter.convert(
+                    temperature,
+                    UnitOfTemperature.FAHRENHEIT,
+                    UnitOfTemperature.CELSIUS,
+                )
+            ),
+        ),
+    )
+
+
 @dataclass(frozen=True, kw_only=True)
 class GreeAcState:
     """The state a Gree frame carries.
@@ -67,19 +84,7 @@ class GreeAcState:
             swing_h_position = command.swing_h_position
             if command.is_fahrenheit:
                 received_fahrenheit_temperature = temperature
-                temperature = max(
-                    MIN_TEMP,
-                    min(
-                        MAX_TEMP,
-                        round(
-                            TemperatureConverter.convert(
-                                temperature,
-                                UnitOfTemperature.FAHRENHEIT,
-                                UnitOfTemperature.CELSIUS,
-                            )
-                        ),
-                    ),
-                )
+                temperature = fahrenheit_to_celsius(temperature)
         return cls(
             power=command.power,
             mode=command.mode,
