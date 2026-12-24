@@ -263,6 +263,33 @@ async def test_read_only_yaml(
     assert await async_get_stored_config(editor, entity_id, "homeassistant") is None
 
 
+async def test_duplicate_id_after_read(
+    editor: IdBasedConfigEditor, entity_registry: er.EntityRegistry, tmp_path: Path
+) -> None:
+    """A version for one item cannot cover a second item with the same ID."""
+    entity_id = entity_registry.async_get_or_create(
+        "scene", "homeassistant", "moon"
+    ).entity_id
+    path = tmp_path / "items.yaml"
+    original = "- id: moon\n  name: Moon\n"
+    path.write_text(original)
+    stored = await async_get_stored_config(editor, entity_id, "homeassistant")
+    assert stored is not None
+    version = stored.data["config_version"]
+
+    contents = original + "- id: moon\n  name: Other moon\n"
+    path.write_text(contents)
+    with pytest.raises(HomeAssistantError, match="Duplicate"):
+        await async_update_config(
+            editor, "homeassistant", entity_id, {"name": "Sun"}, version
+        )
+    with pytest.raises(HomeAssistantError, match="Duplicate"):
+        await async_delete_config(editor, "homeassistant", entity_id, version)
+    assert path.read_text() == contents
+    assert await async_get_stored_config(editor, entity_id, "homeassistant") is None
+    assert await editor.async_get("moon") == {"id": "moon", "name": "Moon"}
+
+
 async def test_invalid_item_after_match(
     editor: IdBasedConfigEditor, entity_registry: er.EntityRegistry, tmp_path: Path
 ) -> None:
