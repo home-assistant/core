@@ -1375,6 +1375,7 @@ async def test_no_integration_while_stopping(
         pytest.param(None, id="missing"),
     ],
 )
+@pytest.mark.freeze_time("2026-01-01 00:00:00+00:00")
 @pytest.mark.parametrize("device_class_override", [None, "energy_storage"])
 async def test_restore_state_keeps_selected_unit(
     hass: HomeAssistant,
