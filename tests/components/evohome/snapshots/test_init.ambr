@@ -48,7 +48,7 @@
     'climate.main_room_2',
     'climate.my_home_1',
     'climate.my_home_2',
-    'water_heater.domestic_hot_water',
-    'water_heater.domestic_hot_water_2',
+    'water_heater.my_home_1_dhw',
+    'water_heater.my_home_2_dhw',
   ])
 # ---

@@ -355,7 +355,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     # Preload platforms we know we are going to use so
     # discovery can setup each platform synchronously
     # and avoid creating a flood of tasks at startup
-    # while waiting for the the imports to complete
+    # while waiting for the imports to complete
     if not integration.platforms_are_loaded(platforms_used):
         with async_pause_setup(hass, SetupPhases.WAIT_IMPORT_PLATFORMS):
             await integration.async_get_platforms(platforms_used)

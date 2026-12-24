@@ -1,4 +1,4 @@
-"""Config validation helper for the automation integration."""
+"""Configuration for the automation integration."""
 
 from collections.abc import Collection, Mapping
 from enum import StrEnum
@@ -10,6 +10,7 @@ import probatio
 from homeassistant.components import blueprint
 from homeassistant.components.trace import TRACE_CONFIG_SCHEMA
 from homeassistant.config import (
+    AUTOMATION_CONFIG_PATH,
     config_per_platform,
     config_without_domain,
     find_annotation,
@@ -26,10 +27,12 @@ from homeassistant.const import (
     CONF_TRIGGERS,
     CONF_VARIABLES,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import config_validation as cv, script
+from homeassistant.helpers import config_validation as cv, entity_registry as er, script
 from homeassistant.helpers.condition import async_validate_conditions_config
+from homeassistant.helpers.config_editor import ACTION_DELETE, IdBasedConfigEditor
+from homeassistant.helpers.singleton import singleton
 from homeassistant.helpers.trigger import async_validate_trigger_config
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.validation_errors import (
@@ -49,6 +52,7 @@ from .const import (
     CONF_TRIGGER_VARIABLES,
     DOMAIN,
     LOGGER,
+    AutomationService,
 )
 from .helpers import async_get_blueprints
 
@@ -442,7 +446,7 @@ async def async_validate_config_item(
     config_key: str,
     config: dict[str, Any],
 ) -> AutomationConfig | None:
-    """Validate config item, called by EditAutomationConfigView.
+    """Validate an automation before saving it.
 
     Raises ValidationErrors if the config is not valid, with all errors which
     were found. The path of each error is its path in config as it was passed.
@@ -502,3 +506,44 @@ async def async_validate_config(hass: HomeAssistant, config: ConfigType) -> Conf
     config[DOMAIN] = automations
 
     return config
+
+
+@singleton("automation_config_editor")
+@callback
+def async_get_config_editor(hass: HomeAssistant) -> IdBasedConfigEditor:
+    """Return the editor for automations.yaml."""
+
+    async def hook(action: str, config_key: str) -> None:
+        """Reload or remove automations."""
+        if action != ACTION_DELETE:
+            await hass.services.async_call(
+                DOMAIN, AutomationService.RELOAD, {CONF_ID: config_key}
+            )
+            return
+
+        ent_reg = er.async_get(hass)
+
+        entity_id = ent_reg.async_get_entity_id(DOMAIN, DOMAIN, config_key)
+
+        if entity_id is None:
+            return
+
+        ent_reg.async_remove(entity_id)
+
+    return IdBasedConfigEditor(
+        hass,
+        AUTOMATION_CONFIG_PATH,
+        key_schema=cv.string,
+        async_validate=async_validate_config_item,
+        post_write_hook=hook,
+        key_order=(
+            "alias",
+            "description",
+            "triggers",
+            "trigger",
+            "conditions",
+            "condition",
+            "actions",
+            "action",
+        ),
+    )
