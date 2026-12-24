@@ -1363,9 +1363,11 @@ async def test_no_integration_while_stopping(
 
 
 @pytest.mark.parametrize("source_available", [True, False])
+@pytest.mark.parametrize("device_class_override", [None, "energy_storage"])
 async def test_restore_state_keeps_selected_unit(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
+    device_class_override: str | None,
     source_available: bool,
 ) -> None:
     """Test the first state after a restart is in the unit selected by the user."""
@@ -1375,6 +1377,9 @@ async def test_restore_state_keeps_selected_unit(
     entity_registry.async_update_entity_options(
         entry.entity_id, "sensor", {"unit_of_measurement": "kWh"}
     )
+    entity_registry.async_update_entity(
+        entry.entity_id, device_class=device_class_override
+    )
     mock_restore_cache_with_extra_data(
         hass,
         [
@@ -1382,7 +1387,8 @@ async def test_restore_state_keeps_selected_unit(
                 State(
                     "sensor.integration",
                     "734.213",
-                    {"device_class": "energy", "unit_of_measurement": "kWh"},
+                    # The published device class can differ from the sensor's own
+                    {"device_class": "energy_storage", "unit_of_measurement": "kWh"},
                 ),
                 {
                     "native_value": {
@@ -1392,6 +1398,7 @@ async def test_restore_state_keeps_selected_unit(
                     "native_unit_of_measurement": "Wh",
                     "source_entity": "sensor.power",
                     "last_valid_state": "734213",
+                    "device_class": "energy",
                 },
             )
         ],
@@ -1430,4 +1437,21 @@ async def test_restore_state_keeps_selected_unit(
     assert states
     assert {(round(float(state), 3), unit) for state, unit in states} == {
         (734.213, "kWh")
+    }
+    entry = entity_registry.async_get(entry.entity_id)
+    assert entry is not None
+    assert entry.original_device_class == "energy"
+
+    # The converted unit must not be used while the source has no unit
+    hass.states.async_set("sensor.power", STATE_UNKNOWN, {})
+    await hass.async_block_till_done()
+    hass.states.async_set(
+        "sensor.power",
+        "100",
+        {"device_class": "power", "unit_of_measurement": "W"},
+    )
+    await hass.async_block_till_done()
+    assert {(round(float(state), 3), unit) for state, unit in states} == {
+        (734.213, "kWh"),
+        (734213, None),
     }

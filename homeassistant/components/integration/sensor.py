@@ -204,6 +204,7 @@ class IntegrationSensorExtraStoredData(SensorExtraStoredData):
 
     source_entity: str | None
     last_valid_state: Decimal | None
+    device_class: SensorDeviceClass | None = None
 
     @override
     def as_dict(self) -> dict[str, Any]:
@@ -213,6 +214,7 @@ class IntegrationSensorExtraStoredData(SensorExtraStoredData):
         data["last_valid_state"] = (
             str(self.last_valid_state) if self.last_valid_state is not None else None
         )
+        data["device_class"] = self.device_class
         return data
 
     @classmethod
@@ -244,6 +246,7 @@ class IntegrationSensorExtraStoredData(SensorExtraStoredData):
             extra.native_unit_of_measurement,
             source_entity,
             last_valid_state,
+            try_parse_enum(SensorDeviceClass, restored.get("device_class")),
         )
 
 
@@ -445,7 +448,7 @@ class IntegrationSensor(RestoreSensor):
 
         # Only update device class if unit of measurement or source device class change,
         # or if a manual update has been requested (e.g. on sensor being added)
-        if (
+        if update_device_class := (
             self._refresh_device_class
             or unit_of_measurement != self._unit_of_measurement
             or source_device_class != self._source_device_class
@@ -456,6 +459,10 @@ class IntegrationSensor(RestoreSensor):
         self._refresh_device_class = False
         self._unit_of_measurement = unit_of_measurement
         self._source_device_class = source_device_class
+
+        if update_device_class and self.registry_entry:
+            # The unit selected by the user depends on the device class and unit
+            self.async_registry_entry_updated()
 
         if self._attr_device_class:
             # Remove this sensors icon default and allow
@@ -492,6 +499,7 @@ class IntegrationSensor(RestoreSensor):
             )
             self._attr_native_value = last_sensor_data.native_value
             self._unit_of_measurement = last_sensor_data.native_unit_of_measurement
+            self._attr_device_class = last_sensor_data.device_class
             self._last_valid_state = last_sensor_data.last_valid_state
 
             _LOGGER.debug(
@@ -514,23 +522,8 @@ class IntegrationSensor(RestoreSensor):
             state := self.hass.states.get(self._source_entity)
         ) and state.state != STATE_UNAVAILABLE:
             self._derive_and_set_attributes_from_state(state)
-        elif (
-            self.registry_entry
-            and self.registry_entry.device_class is None
-            and (last_state := await self.async_get_last_state()) is not None
-        ):
-            # The source is not available yet, use the device class from before
-            device_class = try_parse_enum(
-                SensorDeviceClass,
-                last_state.attributes.get(EntityStateAttribute.DEVICE_CLASS),
-            )
-            if device_class is not None and self._unit_of_measurement in (
-                DEVICE_CLASS_UNITS.get(device_class, ())
-            ):
-                self._attr_device_class = device_class
-
-        if self.registry_entry:
-            # The selected unit can only be applied once the device class is known
+        elif self.registry_entry:
+            # The source is not available yet, use the restored device class
             self.async_registry_entry_updated()
 
         self.async_on_remove(
@@ -743,6 +736,7 @@ class IntegrationSensor(RestoreSensor):
             self.native_unit_of_measurement,
             self._source_entity,
             self._last_valid_state,
+            self.device_class,
         )
 
     @override
