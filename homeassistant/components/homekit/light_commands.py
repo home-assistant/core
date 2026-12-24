@@ -49,7 +49,10 @@ class LightCommand:
     description: str = ""
     sets_colour: bool = False
     turn_on_token: int | None = None
-    turn_off_token: int | None = None
+    # The guards a turn-off started, in the slot of each light it switches off.
+    turn_off_guards: tuple[tuple[LightCommandSlot, int], ...] = field(
+        default=(), compare=False
+    )
     # Whether it only repeats what was asked before, after a late call.
     repeat: bool = field(default=False, compare=False)
 
@@ -250,6 +253,19 @@ class LightCommandSlot:
         self.off_in_flight.clear()
 
     @callback
+    def turn_off_ended(self, token: int, *, succeeded: bool) -> None:
+        """Let the guards of a turn-off run out, or drop them if it failed.
+
+        An older Off that ends after a newer one was accepted changes nothing.
+        """
+        if self.turn_off_token != token:
+            return
+        if succeeded:
+            self.turn_off_returned()
+        else:
+            self.forget_turn_off()
+
+    @callback
     def turn_off_returned(self) -> None:
         """Count the wait for the confirmation from the end of the call."""
         self.off_in_flight.clear()
@@ -317,9 +333,14 @@ class LightCommandSlot:
         del self._senders[entry_id]
         if self._senders:
             return True
+        self.discard_unsent()
+        return False
+
+    @callback
+    def discard_unsent(self) -> None:
+        """Forget what was not sent. The call in flight is not cancelled."""
         self._waiting = None
         self._sent_since_abandon = None
-        return False
 
     def _run(self, command: LightCommand) -> Coroutine[Any, Any, bool]:
         """Send the command through its bridge, or another if that one is gone."""
@@ -356,6 +377,14 @@ class LightCommandSlot:
         if of_group:
             self._group_calls.add(call)
             call.add_done_callback(self._group_calls.discard)
+
+    @callback
+    def track_calls_of(self, member: LightCommandSlot) -> None:
+        """Remember the calls on their way to a light of this group."""
+        if member._active is not None:
+            self.track(member._active, member._active_service or LightService.TURN_ON)
+        for call, service in list(member._outside.items()):
+            self.track(call, service)
 
     def _wait_for_outside_calls(self) -> None:
         """Hold the slot until the calls that went around it have returned."""
@@ -577,23 +606,12 @@ def async_get_light_command_slot(
 
 
 @callback
-def async_light_is_going_off(hass: HomeAssistant, entity_id: str) -> bool:
-    """Whether a turn-off sent through HomeKit still holds back the curve."""
-    slot: LightCommandSlot | None = hass.data[DATA_LIGHT_COMMANDS].get(entity_id)
-    return slot is not None and slot.turn_off_blocks_curve
-
-
-@callback
-def async_track_group_call(
-    hass: HomeAssistant, members: Iterable[str], service: str
-) -> None:
-    """Make the lights of a group wait for the call the current task sends."""
-    call = asyncio.current_task()
-    assert call is not None
+def async_get_member_slots(
+    hass: HomeAssistant, members: Iterable[str]
+) -> dict[str, LightCommandSlot]:
+    """Return the queues of the lights of a group that HomeKit exposes."""
     slots: dict[str, LightCommandSlot] = hass.data[DATA_LIGHT_COMMANDS]
-    for entity_id in members:
-        if slot := slots.get(entity_id):
-            slot.track(call, service, of_group=True)
+    return {entity_id: slots[entity_id] for entity_id in members if entity_id in slots}
 
 
 @callback

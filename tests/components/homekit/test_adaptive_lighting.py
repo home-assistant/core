@@ -4263,6 +4263,150 @@ async def test_an_off_of_a_member_waits_for_the_curve_of_its_group(
     assert landed_before_off == [1]
 
 
+async def _setup_group_and_member(
+    hass: HomeAssistant,
+    group_driver: HomeDriver,
+    member_driver: HomeDriver,
+    group_config: dict[str, Any] | None = None,
+) -> tuple[Light, Light]:
+    """Expose a group with one light, and that light, which follows a curve."""
+    _report_a_group(hass, "light.kitchen", STATE_ON, [])
+    _report_a_group(hass, "light.demo", STATE_ON, ["light.kitchen"])
+    group = await _add_to_a_bridge(
+        hass,
+        group_driver,
+        {CONF_ADAPTIVE_LIGHTING: True} if group_config is None else group_config,
+    )
+    member = Light(
+        hass,
+        member_driver,
+        "Light",
+        "light.kitchen",
+        1,
+        {CONF_ADAPTIVE_LIGHTING: True},
+    )
+    member_driver.add_accessory(member)
+    member.run()
+    await asyncio.sleep(0)
+    return group, member
+
+
+@pytest.mark.parametrize(
+    "group_config",
+    [
+        pytest.param({CONF_ADAPTIVE_LIGHTING: True}, id="adaptive"),
+        pytest.param({}, id="plain"),
+    ],
+)
+async def test_an_off_of_a_group_holds_the_curve_of_its_members(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    run_driver: HomeDriver,
+    group_config: dict[str, Any],
+) -> None:
+    """A member reads on for a while after the call of the group returned."""
+    group, member = await _setup_group_and_member(
+        hass, hk_driver, run_driver, group_config
+    )
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
+    await _write_chars(hass, hk_driver, group, {"on": 0})
+
+    await _write_a_curve_point(hass, member)
+
+    assert not call_turn_on
+
+
+async def test_an_on_of_a_group_releases_the_curve_of_its_members(
+    hass: HomeAssistant, hk_driver: HomeDriver, run_driver: HomeDriver
+) -> None:
+    """The Off of the group no longer counts once it is switched on again."""
+    group, member = await _setup_group_and_member(hass, hk_driver, run_driver)
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_chars(hass, hk_driver, group, {"on": 0})
+    assert member.turn_off_pending
+
+    await _write_chars(hass, hk_driver, group, {"on": 1})
+
+    assert not member.turn_off_pending
+
+
+async def _fail_the_off_of_a_group(
+    hass: HomeAssistant, driver: HomeDriver, group: Light
+) -> asyncio.Event:
+    """Send an Off to the group that fails when the event is set."""
+    gate = asyncio.Event()
+
+    async def turn_off(call: ServiceCall) -> None:
+        await gate.wait()
+        raise HomeAssistantError("the group is unreachable")
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_off", turn_off)
+    await _send_chars(driver, group, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    return gate
+
+
+async def test_a_failed_off_of_a_group_releases_the_curve_of_its_members(
+    hass: HomeAssistant, hk_driver: HomeDriver, run_driver: HomeDriver
+) -> None:
+    """The members were never switched off, so their curve goes on."""
+    group, member = await _setup_group_and_member(hass, hk_driver, run_driver)
+    gate = await _fail_the_off_of_a_group(hass, hk_driver, group)
+    assert member.turn_off_pending
+
+    gate.set()
+    await hass.async_block_till_done()
+
+    assert not member.turn_off_pending
+
+
+async def test_a_failed_off_of_a_group_keeps_a_newer_off_of_a_member(
+    hass: HomeAssistant, hk_driver: HomeDriver, run_driver: HomeDriver
+) -> None:
+    """Only the request that started the guards may end them."""
+    group, member = await _setup_group_and_member(hass, hk_driver, run_driver)
+    gate = await _fail_the_off_of_a_group(hass, hk_driver, group)
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
+
+    await _send_chars(run_driver, member, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    gate.set()
+    await hass.async_block_till_done()
+
+    assert member.turn_off_pending
+
+
+async def test_an_off_of_a_group_waits_for_the_calls_of_its_members(
+    hass: HomeAssistant, hk_driver: HomeDriver, run_driver: HomeDriver
+) -> None:
+    """A slow write to a member does not switch it back on, nor does a queued one."""
+    group, member = await _setup_group_and_member(hass, hk_driver, run_driver)
+    member_gate = asyncio.Event()
+    landed = await _start_a_slow_curve_write(hass, member, [member_gate])
+    await _send_chars(run_driver, member, {"brightness": 40})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    landed_before_off: list[int] = []
+
+    async def turn_off(call: ServiceCall) -> None:
+        landed_before_off.append(len(landed))
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_off", turn_off)
+
+    await _send_chars(hk_driver, group, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    member_gate.set()
+    await hass.async_block_till_done()
+
+    assert landed_before_off == [1]
+    assert len(landed) == 1
+
+
 async def test_the_tile_keeps_its_temperature_when_the_point_is_not_sent(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
