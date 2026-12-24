@@ -608,12 +608,10 @@ async def test_inconsistent_settings_issue_kept_after_radio_probe(
     assert result["step_id"] == "choose_migration_strategy"
     hass.config_entries.flow.async_abort(result["flow_id"])
 
-    # The detected radio clears the firmware repair
     assert not issue_registry.async_get_issue(
         domain=DOMAIN, issue_id=ISSUE_WRONG_SILABS_FIRMWARE_INSTALLED
     )
 
-    # The radio probing successfully does not fix the network settings
     assert config_entry.state is ConfigEntryState.SETUP_ERROR
     assert issue_registry.async_get_issue(
         domain=DOMAIN, issue_id=ISSUE_INCONSISTENT_NETWORK_SETTINGS
