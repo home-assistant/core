@@ -34,6 +34,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, Unauthorized
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
 from homeassistant.util import color as color_util
 
@@ -2817,3 +2818,41 @@ def test_deprecated_constants_with_several_replacements(
     import_and_test_deprecated_constant(
         caplog, module, constant_name, replacement_name, replacement, "2028.2.0"
     )
+
+
+@pytest.mark.parametrize(
+    ("white", "issue_created"),
+    [
+        pytest.param(128, True, id="number"),
+        pytest.param(True, False, id="true"),
+    ],
+)
+async def test_white_number_deprecated(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    white: int | bool,
+    issue_created: bool,
+) -> None:
+    """Test that setting white to a number creates a repair issue."""
+    entity = MockLight("Test_0", STATE_ON)
+    setup_test_component_platform(hass, light.DOMAIN, [entity])
+    entity.supported_color_modes = {light.ColorMode.HS, light.ColorMode.WHITE}
+    entity.color_mode = light.ColorMode.HS
+    entity.brightness = 100
+    assert await async_setup_component(hass, DOMAIN, {"light": {"platform": "test"}})
+    await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        DOMAIN,
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: entity.entity_id,
+            LightServiceArgument.WHITE: white,
+        },
+        blocking=True,
+    )
+
+    _, data = entity.last_call("turn_on")
+    assert data == {LightServiceArgument.WHITE: 128 if issue_created else 100}
+    issue = issue_registry.async_get_issue(DOMAIN, "deprecated_white_brightness")
+    assert (issue is not None) is issue_created

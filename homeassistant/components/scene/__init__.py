@@ -1,14 +1,9 @@
 """Allow users to set and activate scenes."""
 
 from functools import partial
-import importlib
 import logging
-from typing import Any, Final
-
-import probatio
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_PLATFORM
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers.deprecation import (
@@ -19,9 +14,11 @@ from homeassistant.helpers.deprecation import (
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 
+from .config import PLATFORM_SCHEMA, async_get_config_editor
 from .const import (
     DATA_COMPONENT,
     DOMAIN,
+    STATES,
     SceneEntityStateAttribute,
     SceneService,
     SceneServiceArgument,
@@ -29,48 +26,10 @@ from .const import (
 from .entity import BaseScene, Scene
 from .services import async_setup_services
 
-STATES: Final = "states"
-
 _DEPRECATED_ATTR_TRANSITION = DeprecatedConstantEnum(
     SceneServiceArgument.TRANSITION, "2028.2.0"
 )
 _DEPRECATED_SERVICE_TURN_ON = DeprecatedConstantEnum(SceneService.TURN_ON, "2028.2.0")
-
-
-def _hass_domain_validator(config: dict[str, Any]) -> dict[str, Any]:
-    """Validate platform in config for homeassistant domain."""
-    if CONF_PLATFORM not in config:
-        config = {CONF_PLATFORM: HOMEASSISTANT_DOMAIN, STATES: config}
-
-    return config
-
-
-def _platform_validator(config: dict[str, Any]) -> dict[str, Any]:
-    """Validate it is a valid  platform."""
-    platform_name = config[CONF_PLATFORM]
-    try:
-        platform = importlib.import_module(
-            f"homeassistant.components.{platform_name}.scene"
-        )
-    except ImportError:
-        raise probatio.Invalid("Invalid platform specified") from None
-
-    if not hasattr(platform, "PLATFORM_SCHEMA"):
-        return config
-
-    return platform.PLATFORM_SCHEMA(config)  # type: ignore[no-any-return]
-
-
-PLATFORM_SCHEMA = probatio.Schema(
-    probatio.All(
-        _hass_domain_validator,
-        probatio.Schema(
-            {probatio.Required(CONF_PLATFORM): str}, extra=probatio.ALLOW_EXTRA
-        ),
-        _platform_validator,
-    ),
-    extra=probatio.ALLOW_EXTRA,
-)
 
 __all__ = [
     "ATTR_TRANSITION",
@@ -83,6 +42,7 @@ __all__ = [
     "SceneEntityStateAttribute",
     "SceneService",
     "SceneServiceArgument",
+    "async_get_config_editor",
 ]
 
 # mypy: disallow-any-generics

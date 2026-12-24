@@ -270,6 +270,14 @@ SENSOR_ENTITIES: list[MideaSensorEntityDescription] = [
         device_class=SensorDeviceClass.HUMIDITY,
         native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
+        models=[DeviceType.AD, DeviceType.E1, DeviceType.X34],
+    ),
+    MideaSensorEntityDescription(
+        key="humidity",
+        translation_key="humidity_level",
+        device_class=SensorDeviceClass.ENUM,
+        models=[DeviceType.CA],
+        options=["low", "high"],
     ),
     MideaSensorEntityDescription(
         key="temperature",

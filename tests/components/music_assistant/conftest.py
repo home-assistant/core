@@ -97,6 +97,8 @@ async def music_assistant_client_fixture() -> AsyncGenerator[MagicMock]:
             ]
 
         client.config.get_player_configs = get_player_configs
+        client.config.dsp_presets = None
+        client.config.player_dsp_config = MagicMock(return_value=None)
 
         yield client
 

@@ -14,7 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from .const import DOMAIN
-from .util import OTBRData
+from .util import OTBRData, get_dataset_channel
 
 if TYPE_CHECKING:
     from .types import OTBRConfigEntry
@@ -69,13 +69,13 @@ async def async_get_channel(hass: HomeAssistant, data: OTBRData) -> int | None:
         aiohttp.ClientError,
         TimeoutError,
     ) as err:
-        _LOGGER.warning("Failed to communicate with OTBR %s", err)
+        _LOGGER.warning("Failed to get the channel from the OTBR: %s", err)
         return None
 
     if dataset is None:
         return None
 
-    return dataset.channel
+    return get_dataset_channel(dataset)
 
 
 @async_get_otbr_data(False)
