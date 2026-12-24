@@ -15,7 +15,6 @@ from aioecosmart import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DOMAIN, LOGGER, SPOT_SCAN_INTERVAL
@@ -41,6 +40,9 @@ class EcosmartCoordinator(DataUpdateCoordinator[dict[str, Spot]]):
     the local network draws off the national grid -- and not per connection
     point, so several ICPs behind the same one share a single request. The
     result is keyed by POC and then serves every entity that needs it.
+
+    Every later refresh first checks which connection points the key covers. If
+    that changed, the entry reloads, which adds and removes devices to match.
     """
 
     config_entry: EcosmartConfigEntry
@@ -65,31 +67,21 @@ class EcosmartCoordinator(DataUpdateCoordinator[dict[str, Spot]]):
         self.identity = identity
         self.pocs = sorted({scope.poc for scope in identity.allowed_icps})
 
-    def _async_remove_stale_devices(self) -> None:
-        """Remove devices for connection points this key no longer covers."""
-        current_icps = {scope.icp for scope in self.identity.allowed_icps}
-        device_registry = dr.async_get(self.hass)
-        for device in dr.async_entries_for_config_entry(
-            device_registry, self.config_entry.entry_id
-        ):
-            icps = {
-                identifier[1]
-                for identifier in device.identifiers
-                if identifier[0] == DOMAIN
-            }
-            if icps and icps.isdisjoint(current_icps):
-                device_registry.async_remove_device(device.id)
-
     @override
     async def _async_update_data(self) -> dict[str, Spot]:
         """Fetch every grid exit point at once."""
         try:
-            # First refresh already received a fresh identity from setup.
-            identity = (
-                await self.client.me() if self.data is not None else self.identity
+            # Setup has only just fetched the identity for the first refresh.
+            if self.data is not None:
+                identity = await self.client.me()
+                if set(identity.allowed_icps) != set(self.identity.allowed_icps):
+                    self.hass.config_entries.async_schedule_reload(
+                        self.config_entry.entry_id
+                    )
+                    return self.data
+            results = await asyncio.gather(
+                *(self.client.spot(poc) for poc in self.pocs)
             )
-            pocs = sorted({scope.poc for scope in identity.allowed_icps})
-            results = await asyncio.gather(*(self.client.spot(poc) for poc in pocs))
         except EcosmartAuthError as err:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN, translation_key="invalid_auth"
@@ -108,8 +100,4 @@ class EcosmartCoordinator(DataUpdateCoordinator[dict[str, Spot]]):
             raise UpdateFailed(
                 translation_domain=DOMAIN, translation_key="cannot_connect"
             ) from err
-
-        self.identity = identity
-        self.pocs = pocs
-        self._async_remove_stale_devices()
-        return dict(zip(pocs, results, strict=True))
+        return dict(zip(self.pocs, results, strict=True))

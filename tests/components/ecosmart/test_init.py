@@ -27,6 +27,19 @@ from . import setup_integration
 from .conftest import TEST_ICP, TEST_POC, load_identity, load_spot
 
 
+def _spot_price(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry, icp: str
+) -> str:
+    """Return what a property's spot price sensor shows."""
+    entity_id = entity_registry.async_get_entity_id(
+        "sensor", DOMAIN, f"{icp}-spot_price"
+    )
+    assert entity_id is not None
+    state = hass.states.get(entity_id)
+    assert state is not None
+    return state.state
+
+
 async def test_setup_and_unload(
     hass: HomeAssistant,
     mock_ecosmart_client: AsyncMock,
@@ -490,3 +503,124 @@ async def test_later_me_connection_error_keeps_devices(
         is not None
     )
     mock_ecosmart_client.spot.assert_not_awaited()
+
+
+async def test_new_icp_is_added(
+    hass: HomeAssistant,
+    mock_ecosmart_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a property that joins the account appears on the next poll."""
+    identity = load_identity()
+    # On the same grid exit point, so the fetched prices do not change at all.
+    joining = replace(identity.allowed_icps[0], icp="0000123456AB124")
+    await setup_integration(hass, mock_config_entry)
+
+    mock_ecosmart_client.me.return_value = replace(
+        identity, allowed_icps=[identity.allowed_icps[0], joining]
+    )
+    freezer.tick(SPOT_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, joining.icp), mock_config_entry.entry_id
+        )
+        is not None
+    )
+    assert _spot_price(hass, entity_registry, joining.icp) == "0.23"
+
+    # The same answer again is one request, not another reload.
+    mock_ecosmart_client.me.reset_mock()
+    freezer.tick(SPOT_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_ecosmart_client.me.assert_awaited_once()
+
+
+async def test_last_icp_leaves_and_returns(
+    hass: HomeAssistant,
+    mock_ecosmart_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a key that covers nothing for a while recovers by itself."""
+    identity = load_identity()
+    await setup_integration(hass, mock_config_entry)
+
+    mock_ecosmart_client.me.return_value = replace(identity, allowed_icps=[])
+    freezer.tick(SPOT_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert not dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert not er.async_entries_for_config_entry(
+        entity_registry, mock_config_entry.entry_id
+    )
+
+    # Polling goes on with no sensors to listen to it.
+    mock_ecosmart_client.me.reset_mock()
+    freezer.tick(SPOT_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_ecosmart_client.me.assert_awaited_once()
+
+    mock_ecosmart_client.me.return_value = identity
+    freezer.tick(SPOT_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, TEST_ICP), mock_config_entry.entry_id
+        )
+        is not None
+    )
+    assert _spot_price(hass, entity_registry, TEST_ICP) == "0.23"
+
+
+async def test_icp_moved_to_another_poc(
+    hass: HomeAssistant,
+    mock_ecosmart_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a property moved to another grid exit point shows that one's price."""
+    identity = load_identity()
+    staying = identity.allowed_icps[0]
+    moving = replace(staying, icp="0000123456AB124")
+    prices = {TEST_POC: 0.23, "ISL0661": 9.87}
+    mock_ecosmart_client.spot.side_effect = lambda poc: replace(
+        load_spot(), poc=poc, price_cents_per_kwh_incl_gst=prices[poc]
+    )
+    mock_ecosmart_client.me.return_value = replace(
+        identity, allowed_icps=[staying, moving]
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    mock_ecosmart_client.me.return_value = replace(
+        identity, allowed_icps=[staying, replace(moving, poc="ISL0661")]
+    )
+    freezer.tick(SPOT_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert _spot_price(hass, entity_registry, staying.icp) == "0.23"
+    assert _spot_price(hass, entity_registry, moving.icp) == "9.87"
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, moving.icp), mock_config_entry.entry_id
+    )
+    assert device is not None
+    assert device.model == "ISL0661"

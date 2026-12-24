@@ -8,9 +8,9 @@ from aioecosmart import (
 )
 
 from homeassistant.const import CONF_API_KEY, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
@@ -63,7 +63,29 @@ async def async_setup_entry(hass: HomeAssistant, entry: EcosmartConfigEntry) -> 
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
 
+    _async_remove_stale_devices(hass, entry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    # A coordinator only polls while something listens to it, and a key can
+    # cover no connection points for a while, such as during a house move.
+    entry.async_on_unload(coordinator.async_add_listener(lambda: None))
+
+
+@callback
+def _async_remove_stale_devices(
+    hass: HomeAssistant, entry: EcosmartConfigEntry
+) -> None:
+    """Remove devices for connection points this key no longer covers."""
+    current_icps = {scope.icp for scope in entry.runtime_data.identity.allowed_icps}
+    device_registry = dr.async_get(hass)
+    for device in dr.async_entries_for_config_entry(device_registry, entry.entry_id):
+        icps = {
+            identifier[1]
+            for identifier in device.identifiers
+            if identifier[0] == DOMAIN
+        }
+        if icps and icps.isdisjoint(current_icps):
+            device_registry.async_remove_device(device.id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: EcosmartConfigEntry) -> None:
