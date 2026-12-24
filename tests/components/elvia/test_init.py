@@ -119,7 +119,10 @@ async def test_unload_entry(hass: HomeAssistant) -> None:
     assert mock_import.call_count == 1
 
 
-@pytest.mark.parametrize("contract_age", [timedelta(days=395), timedelta(days=2)])
+@pytest.mark.parametrize(
+    "contract_age",
+    [timedelta(days=395), timedelta(days=2, hours=12), timedelta(hours=12)],
+)
 @pytest.mark.usefixtures("recorder_mock")
 async def test_setup_starts_history_at_contract_start(
     hass: HomeAssistant, contract_age: timedelta
@@ -180,6 +183,6 @@ async def test_setup_starts_history_at_contract_start(
         {"sum"},
     )
     rows = stats[f"{DOMAIN}:1234_consumption"]
-    # History starts within a day of the contract start
+    # History starts at the first hour after the contract start
     first = dt_util.utc_from_timestamp(rows[0]["start"])
-    assert contract_start <= first <= contract_start + timedelta(days=1, hours=1)
+    assert contract_start <= first <= contract_start + timedelta(hours=2)

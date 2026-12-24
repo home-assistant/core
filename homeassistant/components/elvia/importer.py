@@ -69,8 +69,8 @@ class ElviaImporter:
 
         Elvia answers 401 for periods before the customer contract started
         and does not expose the contract start date, so when the window is
-        rejected the first accepted day is found with one-day probes, and the
-        window is fetched again from that day. If even the last day is
+        rejected the first accepted hour is found with one-hour probes, and
+        the window is fetched again from that hour. If even the last hour is
         rejected, the token is invalid when raise_on_latest is set, otherwise
         the window predates the contract and has no data.
         """
@@ -79,32 +79,32 @@ class ElviaImporter:
         except ElviaError.AuthError:
             pass
 
-        async def accepted(day: int) -> bool:
-            start = since + timedelta(days=day)
+        async def accepted(hour: int) -> bool:
+            start = since + timedelta(hours=hour)
             try:
                 await self._fetch_hourly_data(
-                    since=start, until=min(start + timedelta(days=1), until)
+                    since=start, until=min(start + timedelta(hours=1), until)
                 )
             except ElviaError.AuthError:
                 return False
             return True
 
-        days = math.ceil((until - since) / timedelta(days=1))
-        if not await accepted(days - 1):
+        hours = math.ceil((until - since) / timedelta(hours=1))
+        if not await accepted(hours - 1):
             if raise_on_latest:
                 raise ElviaError.AuthError(
                     "No access to the most recent meter values", 401, {}, ""
                 )
             LOGGER.debug("No access to data from %s, skipping", since)
             return []
-        low, high = 0, days - 1
+        low, high = 0, hours - 1
         while low < high:
             middle = (low + high) // 2
             if await accepted(middle):
                 high = middle
             else:
                 low = middle + 1
-        start = since + timedelta(days=low)
+        start = since + timedelta(hours=low)
         LOGGER.debug("No access to data before %s, starting there", start)
         return await self._fetch_hourly_data(since=start, until=until)
 
