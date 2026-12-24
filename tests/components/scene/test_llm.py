@@ -13,6 +13,7 @@ from homeassistant.components.scene.const import DATA_COMPONENT
 from homeassistant.components.scene.llm import (
     GetConfigTool,
     ListScenesTool,
+    UpdateSceneTool,
     async_get_tools,
 )
 from homeassistant.const import STATE_UNAVAILABLE
@@ -375,3 +376,45 @@ async def test_edit_scene(
     assert deleted.data["scene_id"] == created.data["scene_id"]
     assert entity_registry.async_get("scene.moon") is None
     assert yaml_util.parse_yaml(path.read_text()) == []
+
+
+async def test_edit_disabled_scene(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+    entity_registry: er.EntityRegistry,
+    tmp_path: Path,
+) -> None:
+    """A stored scene needs a version even when it has no live state."""
+    hass.config.config_dir = str(tmp_path)
+    (tmp_path / "configuration.yaml").write_text("scene: !include scenes.yaml\n")
+    config = {"id": "moon", "name": "Moon", "entities": {"light.tv": "off"}}
+    (tmp_path / "scenes.yaml").write_text(yaml_util.dump([config]))
+    entry = entity_registry.async_get_or_create(
+        DOMAIN, "homeassistant", "moon", disabled_by=er.RegistryEntryDisabler.USER
+    )
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    assert hass.states.get(entry.entity_id) is None
+    tool = GetConfigTool()
+    result = await tool.async_call(
+        hass, llm.ToolInput(tool.name, {"entity_id": entry.entity_id}), llm_context
+    )
+    assert json.loads(result.data["editable_config"]) == config
+    assert result.data["config_version"]
+
+    update = UpdateSceneTool()
+    updated = {**config, "name": "New moon"}
+    saved = await update.async_call(
+        hass,
+        llm.ToolInput(
+            update.name,
+            {
+                "entity_id": entry.entity_id,
+                "config_version": result.data["config_version"],
+                "config": json.dumps(updated),
+            },
+        ),
+        llm_context,
+    )
+    assert "has not loaded" in saved.data["warning"]
+    assert yaml_util.parse_yaml((tmp_path / "scenes.yaml").read_text()) == [updated]
+    assert hass.states.get(entry.entity_id) is None

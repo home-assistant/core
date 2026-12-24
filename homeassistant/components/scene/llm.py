@@ -145,9 +145,19 @@ class GetConfigTool(Tool):
     ) -> ToolResult:
         """Return the configuration of the scene."""
         entity_id: str = self.parameters(tool_input.tool_args)["entity_id"]
+        data: JsonObjectType = {"entity_id": entity_id}
+        if stored := await config_editor.async_get_stored_config(
+            async_get_config_editor(hass), entity_id, HOMEASSISTANT_DOMAIN
+        ):
+            data["editable_config"] = json_dumps(stored.data["config"])
+            data["config_version"] = stored.data["config_version"]
+
         if (component := hass.data.get(DATA_COMPONENT)) is None or (
             entity := component.get_entity(entity_id)
         ) is None:
+            # Disabled scenes have a stored configuration but no live entity.
+            if stored is not None:
+                return ToolResult(data=data)
             raise HomeAssistantError(f"Scene '{entity_id}' not found.")
         if not isinstance(entity, HomeAssistantScene):
             raise HomeAssistantError(
@@ -166,15 +176,7 @@ class GetConfigTool(Tool):
             scene_entity_id: {**state.attributes, "state": state.state}
             for scene_entity_id, state in scene_config.states.items()
         }
-        data: JsonObjectType = {
-            "entity_id": entity_id,
-            "config": json_loads_object(json_dumps(config)),
-        }
-        if stored := await config_editor.async_get_stored_config(
-            async_get_config_editor(hass), entity_id, HOMEASSISTANT_DOMAIN
-        ):
-            data["editable_config"] = json_dumps(stored.data["config"])
-            data["config_version"] = stored.data["config_version"]
+        data["config"] = json_loads_object(json_dumps(config))
         return ToolResult(data=data)
 
 
