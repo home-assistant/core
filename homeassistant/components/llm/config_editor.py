@@ -1,5 +1,6 @@
 """Shared operations for LLM tools that edit stored entity configurations."""
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -9,10 +10,11 @@ import yaml
 from homeassistant.config import SCENE_CONFIG_PATH, YAML_CONFIG_FILE
 from homeassistant.const import CONF_ID
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.config_editor import (
     Config,
     ConfigEditor,
+    ConfigReloadError,
     IdBasedConfigEditor,
     config_hash,
 )
@@ -46,9 +48,14 @@ def _check_source(config_path: str, domain: str, filename: str) -> None:
         raise HomeAssistantError("Cannot read configuration.yaml.") from err
     if isinstance(root, yaml.MappingNode):
         for key, value in root.value:
+            if not isinstance(key, yaml.ScalarNode):
+                continue
+            try:
+                section_domain = cv.domain_key(key.value)
+            except probatio.Invalid:
+                continue
             if (
-                isinstance(key, yaml.ScalarNode)
-                and key.value.split(" ", 1)[0] == domain
+                section_domain == domain
                 and isinstance(value, yaml.ScalarNode)
                 and value.tag == "!include"
                 and Path(value.value) == Path(filename)
@@ -74,10 +81,10 @@ async def async_get_stored_config(
         return None
     try:
         await _async_check_source(editor, entry.domain)
-        if (config := await editor.async_get(entry.unique_id)) is None:
+        if not isinstance(config := await editor.async_get(entry.unique_id), dict):
             return None
         version = config_hash(config)
-    except HomeAssistantError:
+    except HomeAssistantError, AttributeError, TypeError:
         # A loaded entity can outlive a broken or unsupported YAML file.
         return None
     return ToolResult(
@@ -94,7 +101,12 @@ async def _async_save_config(
 ) -> None:
     """Report validation errors with paths into the submitted config."""
     try:
-        await editor.async_save(key, config, expected_hash=expected_hash)
+        # Closing a conversation must not interrupt a write or its reload.
+        await asyncio.shield(
+            editor.hass.async_create_task(
+                editor.async_save(key, config, expected_hash=expected_hash)
+            )
+        )
     except (probatio.Invalid, ValidationErrors) as err:
         # The scene platform validates a list containing the submitted scene.
         if editor.path == SCENE_CONFIG_PATH:
@@ -116,7 +128,10 @@ async def async_create_config(
     if isinstance(editor, IdBasedConfigEditor) and CONF_ID in config:
         raise HomeAssistantError("Omit id when creating a new configuration.")
     await _async_check_source(editor, domain)
-    await _async_save_config(editor, key, config, expected_hash=None)
+    try:
+        await _async_save_config(editor, key, config, expected_hash=None)
+    except ConfigReloadError as err:
+        return ToolResult(data={f"{domain}_id": key, "warning": str(err)})
 
     entity_id = registry.async_get_entity_id(domain, platform, key)
     if entity_id is None or hass.states.get(entity_id) is None:
@@ -149,9 +164,12 @@ async def async_update_config(
     ):
         raise HomeAssistantError("Cannot change the configuration ID.")
     await _async_check_source(editor, entry.domain)
-    await _async_save_config(
-        editor, entry.unique_id, config, expected_hash=expected_hash
-    )
+    try:
+        await _async_save_config(
+            editor, entry.unique_id, config, expected_hash=expected_hash
+        )
+    except ConfigReloadError as err:
+        return ToolResult(data={"entity_id": entity_id, "warning": str(err)})
     return ToolResult(data={"entity_id": entity_id})
 
 
@@ -163,7 +181,11 @@ async def async_delete_config(
     if entry is None or entry.platform != platform:
         raise HomeAssistantError(f"'{entity_id}' is not editable.")
     await _async_check_source(editor, entry.domain)
-    deleted = await editor.async_delete(entry.unique_id, expected_hash=expected_hash)
+    deleted = await asyncio.shield(
+        editor.hass.async_create_task(
+            editor.async_delete(entry.unique_id, expected_hash=expected_hash)
+        )
+    )
     if deleted is None:
         raise HomeAssistantError(f"'{entity_id}' is not editable.")
     return ToolResult(

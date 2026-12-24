@@ -39,6 +39,10 @@ def config_hash(config: Config) -> str:
     return sha256(encoded).hexdigest()[:12]
 
 
+class ConfigReloadError(HomeAssistantError):
+    """An item was saved, but its integration could not reload it."""
+
+
 class InvalidConfigKey(probatio.Invalid):
     """The key of a configuration item is invalid."""
 
@@ -123,8 +127,17 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
                 _write, self.hass.config.path(self.path), current
             )
 
-            # Keep reloads in write order so an older snapshot cannot win.
-            await self.post_write_hook(ACTION_CREATE_UPDATE, key)
+            # Conditional writers must finish applying a revision before the next edit.
+            if expected_hash is not Undefined:
+                try:
+                    await self.post_write_hook(ACTION_CREATE_UPDATE, key)
+                except HomeAssistantError as err:
+                    raise ConfigReloadError(
+                        f"Saved to {self.path}, but the reload failed. Check the logs."
+                    ) from err
+                return
+
+        self.hass.async_create_task(self.post_write_hook(ACTION_CREATE_UPDATE, key))
 
     async def async_delete(
         self, key: str, *, expected_hash: str | Undefined = Undefined
@@ -140,7 +153,7 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
                 _write, self.hass.config.path(self.path), current
             )
 
-            await self.post_write_hook(ACTION_DELETE, key)
+        self.hass.async_create_task(self.post_write_hook(ACTION_DELETE, key))
         return value
 
 
