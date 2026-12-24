@@ -37,12 +37,6 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     pending_update: asyncio.Handle | None = None
 
     @callback
-    def _async_deferred_update() -> None:
-        nonlocal pending_update
-        pending_update = None
-        data.async_update()
-
-    @callback
     def _has_tracker(mac: str) -> bool:
         return (
             entity_registry.async_get_entity_id(DEVICE_TRACKER_DOMAIN, DOMAIN, mac)
@@ -50,19 +44,24 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         )
 
     @callback
+    def _async_release_deleted_trackers() -> None:
+        """Let any entry track a client again once its tracker was deleted."""
+        nonlocal pending_update
+        pending_update = None
+        for mac in [mac for mac in data.owners if not _has_tracker(mac)]:
+            del data.owners[mac]
+        if not all(_has_tracker(mac) for mac in data.clients):
+            data.async_update()
+
+    @callback
     def _async_tracker_removed(
         event: Event[er.EventEntityRegistryUpdatedData],
     ) -> None:
-        """Let any entry track a client again once its tracker was deleted."""
         nonlocal pending_update
-        for mac in [mac for mac in data.owners if not _has_tracker(mac)]:
-            del data.owners[mac]
-        if pending_update is None and not all(
-            _has_tracker(mac) for mac in data.clients
-        ):
-            # Deferred, so a device removed with the tracker is gone first, and
-            # shared by all trackers removed together.
-            pending_update = hass.loop.call_soon(_async_deferred_update)
+        # Deferred, so a device removed with the tracker is gone first, and
+        # shared by all trackers removed together.
+        if pending_update is None:
+            pending_update = hass.loop.call_soon(_async_release_deleted_trackers)
 
     @callback
     def _is_tracker_removed(event_data: er.EventEntityRegistryUpdatedData) -> bool:

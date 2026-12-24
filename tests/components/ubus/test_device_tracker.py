@@ -936,3 +936,46 @@ async def test_deleted_trackers_share_one_recheck(
     assert mock_update.call_count == 1
     for entity_id in entity_ids:
         assert hass.states.get(entity_id).state == STATE_HOME
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_deleted_tracker_waits_for_retrying_owner(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    mock_ap_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    mock_ap_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a deleted tracker comes back on its device once its entry loads."""
+    await _async_setup_entries(hass, mock_config_entry, mock_ap_entry)
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    device_id = entity_registry.async_get(entity_id).device_id
+    mock_ap_client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(
+        MAC_PHONE
+    )
+    router = mock_ubus_client.return_value
+    router.list_hostapd_interfaces.side_effect = UbusConnectionError("boom")
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert await hass.config_entries.async_reload(mock_ap_entry.entry_id)
+    await hass.async_block_till_done()
+
+    entity_registry.async_remove(entity_id)
+    await hass.async_block_till_done()
+    assert not entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+
+    router.list_hostapd_interfaces.side_effect = None
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    entry = entity_registry.async_get(entity_id)
+    assert entry is not None
+    assert entry.config_entry_id == mock_config_entry.entry_id
+    assert entry.device_id == device_id
+    assert hass.states.get(entity_id).state == STATE_HOME

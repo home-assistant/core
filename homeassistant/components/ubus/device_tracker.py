@@ -129,13 +129,14 @@ async def async_setup_entry(
             DEVICE_TRACKER_DOMAIN, DOMAIN, mac
         ):
             return entity_registry.entities[entity_id].config_entry_id == entry_id
-        # A deleted tracker comes back on the device of the entry it belonged to.
+        # A deleted tracker comes back on the device of the entry it belonged
+        # to, once that entry is loaded.
         connection = (dr.CONNECTION_NETWORK_MAC, mac)
         if device_entries := [
-            other_entry_id
-            for other_entry_id in data.coordinators
+            entry.entry_id
+            for entry in hass.config_entries.async_entries(DOMAIN)
             if device_registry.async_get_device_by_connection(
-                connection, other_entry_id
+                connection, entry.entry_id
             )
         ]:
             return entry_id in device_entries
