@@ -138,7 +138,10 @@ async def async_component_setup_failed(hass: core.HomeAssistant, domain: str) ->
     """Wait for any ongoing setup and check for a cached failure."""
     if (future := hass.data.get(_DATA_SETUP, {}).get(domain)) is None:
         return False
-    return not await wait_shared_future(future)
+    # A previous caller's cancellation must not cancel this caller.
+    if not future.done():
+        await asyncio.wait((future,))
+    return future.cancelled() or future.exception() is not None or not future.result()
 
 
 @callback

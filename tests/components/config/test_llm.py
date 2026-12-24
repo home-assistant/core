@@ -685,6 +685,31 @@ async def test_enable_retry_after_component_setup_failure(
     setup.assert_awaited_once()
 
 
+async def test_enable_retry_after_cancelled_setup(
+    hass: HomeAssistant, llm_api: llm.APIInstance
+) -> None:
+    """A cancelled setup must not cancel the next enable request."""
+    entry = MockConfigEntry(
+        domain=TEST_DOMAIN, entry_id=ENTRY_ID, disabled_by=ConfigEntryDisabler.USER
+    )
+    entry.add_to_hass(hass)
+    enable = llm.ToolInput(
+        "config__set_config_entry_enabled",
+        {"entry_id": f"{TEST_DOMAIN}:1001", "enabled": True},
+    )
+    with (
+        patch(
+            "homeassistant.setup._async_setup_component",
+            side_effect=asyncio.CancelledError,
+        ),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await llm_api.async_call_tool(enable)
+
+    result = await llm_api.async_call_tool(enable)
+    assert result.data["result"]["require_restart"] is True
+
+
 async def test_enable_retry_after_migration_failure(
     hass: HomeAssistant, llm_api: llm.APIInstance
 ) -> None:
