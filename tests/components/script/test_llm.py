@@ -343,11 +343,11 @@ async def test_edit_script(
     target = {"entity_id": "script.moon"}
     read = await api.async_call_tool(llm.ToolInput("script__get_config", target))
     assert read.data["config"] == config
-    assert isinstance(read.data["config_hash"], str)
-    assert len(read.data["config_hash"]) == 12
+    assert isinstance(read.data["config_version"], str)
+    assert len(read.data["config_version"]) == 12
 
     updated = {**config, "description": "Changed"}
-    with pytest.raises(probatio.Invalid, match="config_hash"):
+    with pytest.raises(probatio.Invalid, match="config_version"):
         await api.async_call_tool(
             llm.ToolInput("script__update_script", {**target, "config": updated})
         )
@@ -361,7 +361,7 @@ async def test_edit_script(
     assert yaml_util.parse_yaml(path.read_text()) == {"moon": updated}
     current = await api.async_call_tool(llm.ToolInput("script__get_config", target))
     assert current.data["config"] == updated
-    assert current.data["config_hash"] != read.data["config_hash"]
+    assert current.data["config_version"] != read.data["config_version"]
 
     deleted = await api.async_call_tool(llm.ToolInput("script__delete_script", target))
     assert deleted.data["deleted_config"] == updated

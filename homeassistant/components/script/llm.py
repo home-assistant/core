@@ -176,7 +176,7 @@ class GetConfigTool(Tool):
         "Get the configuration of a script: its fields and sequence of actions, or "
         "the blueprint it uses with its inputs. Use script__list_scripts or "
         "search__search to find the entity_id. "
-        "Editable configurations include the config_hash required for updates."
+        "Editable configurations include the config_version required for updates."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
@@ -284,8 +284,12 @@ class UpdateScriptTool(Tool):
             probatio.Required("entity_id"): cv.entity_domain(DOMAIN),
             probatio.Required("config", description=_CONFIG_DESCRIPTION): dict,
             probatio.Required(
-                "config_hash",
-                description="The config_hash returned by script__get_config.",
+                "config_version",
+                description=(
+                    "The config_version returned by script__get_config. "
+                    "Pass it unchanged. If the configuration has changed "
+                    "since you read it, the update will fail."
+                ),
             ): str,
         }
     )
@@ -301,7 +305,7 @@ class UpdateScriptTool(Tool):
             DOMAIN,
             args["entity_id"],
             args["config"],
-            args["config_hash"],
+            args["config_version"],
         )
 
 
