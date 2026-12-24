@@ -221,11 +221,43 @@ async def test_serialized_reload(editor: KeyBasedConfigEditor) -> None:
         await finish.wait()
 
     editor.post_write_hook = reload
-    first = editor.hass.async_create_task(editor.async_save("first", {}))
+    first = editor.hass.async_create_task(
+        editor.async_save("first", {}, expected_hash=None)
+    )
     await started.wait()
-    second = editor.hass.async_create_task(editor.async_save("second", {}))
-    assert not first.done()
-    assert calls == ["first"]
-    finish.set()
-    await asyncio.gather(first, second)
+    with patch.object(
+        KeyBasedConfigEditor, "_async_read", wraps=editor._async_read
+    ) as read:
+        try:
+            # Eager start runs the second save up to its first blocking await.
+            second = editor.hass.async_create_task(
+                editor.async_save("second", {}, expected_hash=None), eager_start=True
+            )
+            read.assert_not_awaited()
+            assert not first.done()
+        finally:
+            finish.set()
+        await asyncio.gather(first, second)
+        read.assert_awaited_once()
     assert calls == ["first", "second"]
+
+
+async def test_unconditional_save_schedules_reload(
+    editor: KeyBasedConfigEditor,
+) -> None:
+    """HTTP saves can return while the integration reloads."""
+    started = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def reload(action: str, key: str) -> None:
+        started.set()
+        await finish.wait()
+
+    editor.post_write_hook = reload
+    save = editor.hass.async_create_task(editor.async_save("first", {}))
+    await started.wait()
+    try:
+        assert save.done()
+    finally:
+        finish.set()
+    await save

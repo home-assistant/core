@@ -360,6 +360,16 @@ async def test_edit_script(
     assert isinstance(read.data["config_version"], str)
     assert len(read.data["config_version"]) == 12
 
+    original = path.read_text()
+    for invalid in ("moon: []", "- moon"):
+        path.write_text(invalid)
+        fallback = await api.async_call_tool(
+            llm.ToolInput("script__get_config", target)
+        )
+        assert fallback.data["config"] == config
+        assert "config_version" not in fallback.data
+    path.write_text(original)
+
     updated = {**config, "description": "Changed"}
     revision = {**target, "config_version": read.data["config_version"]}
     with pytest.raises(probatio.Invalid, match="config_version"):
@@ -399,6 +409,7 @@ async def test_edit_script(
     assert deleted.data["script_id"] == created.data["script_id"]
     assert entity_registry.async_get("script.evening") is None
     assert yaml_util.parse_yaml(path.read_text()) == {}
+    await hass.async_block_till_done()
     assert not hass.services.has_service("script", "moon")
     assert hass.states.get("script.evening") is None
     recreated = await api.async_call_tool(

@@ -466,8 +466,6 @@ def async_get_config_editor(hass: HomeAssistant) -> KeyBasedConfigEditor:
         if entity_id is None:
             return
 
-        if component := hass.data.get(DOMAIN):
-            await component.async_remove_entity(entity_id)
         ent_reg.async_remove(entity_id)
 
     return KeyBasedConfigEditor(
