@@ -178,10 +178,14 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
 
     async def _async_commit(self, current: _DataT, key: str, *, delete: bool) -> None:
         """Apply a conditional edit and release the lock."""
+        write = None
         try:
-            await self.hass.async_add_executor_job(
-                _write, self.hass.config.path(self.path), current
+            # Track the commit task only. Shutdown can cancel a tracked executor
+            # future directly while its worker is still replacing the file.
+            write = self.hass.loop.run_in_executor(
+                None, _write, self.hass.config.path(self.path), current
             )
+            await asyncio.shield(write)
             if delete:
                 self.hass.async_create_task(self.post_write_hook(ACTION_DELETE, key))
                 return
@@ -193,7 +197,10 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
                     f"Saved to {self.path}, but the reload failed. Check the logs."
                 ) from err
         finally:
-            self._lock.release()
+            if write is not None and not write.done():
+                write.add_done_callback(lambda _: self._lock.release())
+            else:
+                self._lock.release()
 
 
 @dataclass(slots=True)

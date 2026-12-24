@@ -2,6 +2,7 @@
 
 import asyncio
 from pathlib import Path
+import threading
 from unittest.mock import AsyncMock, call, patch
 
 import probatio
@@ -19,7 +20,7 @@ from homeassistant.helpers.config_editor import (
     config_hash,
 )
 from homeassistant.util import yaml as yaml_util
-from homeassistant.util.file import WriteError
+from homeassistant.util.file import WriteError, write_utf8_file_atomic
 
 
 @pytest.fixture
@@ -207,6 +208,31 @@ async def test_variable_order(editor: KeyBasedConfigEditor) -> None:
     with pytest.raises(HomeAssistantError, match="changed"):
         await editor.async_delete("item", expected_hash=revision)
     assert await editor.async_get("item") == current
+
+
+async def test_shutdown_during_guarded_write(
+    hass: HomeAssistant, editor: KeyBasedConfigEditor
+) -> None:
+    """A queued reader must wait for the file write even if shutdown cancels the commit."""
+    started = asyncio.Event()
+    finish = threading.Event()
+
+    def write(path: str, data: str) -> None:
+        hass.loop.call_soon_threadsafe(started.set)
+        assert finish.wait(10)
+        write_utf8_file_atomic(path, data)
+
+    with patch("homeassistant.helpers.config_editor.write_utf8_file_atomic", write):
+        save = hass.async_create_task(editor.async_save("sun", {}, expected_hash=None))
+        await started.wait()
+        try:
+            reader = asyncio.create_task(editor.async_get("sun"))
+            await hass.async_stop(force=True)
+            with pytest.raises(asyncio.CancelledError):
+                await save
+        finally:
+            finish.set()
+        assert await reader == {}
 
 
 async def test_serialized_reload(editor: KeyBasedConfigEditor) -> None:
