@@ -1,6 +1,5 @@
 """Class to hold all light accessories."""
 
-import asyncio
 from datetime import datetime
 import logging
 from typing import TYPE_CHECKING, Any, override
@@ -71,16 +70,11 @@ from .const import (
     PROP_MIN_VALUE,
     SERV_LIGHTBULB,
 )
-from .light_commands import (
-    LightCommand,
-    LightCommandSlot,
-    async_get_light_command_slot,
-    async_get_member_slots,
-)
+from .light_commands import LightCommand, async_get_light_command_slot
 from .util import get_min_max
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Mapping
+    from collections.abc import Callable, Mapping
 
     from pyhap.characteristic import Characteristic
     from pyhap.context import ServiceWriteContext
@@ -94,6 +88,19 @@ DEFAULT_MIN_COLOR_TEMP = 2000  # 500 mireds
 DEFAULT_MAX_COLOR_TEMP = 6500  # 153 mireds
 
 COLOR_MODES_WITH_WHITES = {ColorMode.RGBW, ColorMode.RGBWW, ColorMode.WHITE}
+
+
+def _is_group(attributes: Mapping[str, Any]) -> bool:
+    """Return whether a light is made of others.
+
+    Its curve would switch on a member that is off, and be undone, or undo,
+    what is sent to a member. Light groups list their members in one attribute,
+    the groups of an integration, such as ZHA or MQTT, in another.
+    """
+    return any(
+        attributes.get(name) is not None
+        for name in (ATTR_ENTITY_ID, ATTR_GROUP_ENTITIES)
+    )
 
 
 class _LightServiceDelegate(ServiceDelegate):  # type: ignore[misc]
@@ -174,7 +181,13 @@ class Light(HomeAccessory):
         # so it is only offered when the light can really change its colour
         # temperature. WHITE and RGBW lights also get the characteristic, but
         # with a single value, so there is no curve to follow.
-        self._adaptive_lighting_enabled = self._supports_adaptive_lighting(color_modes)
+        self._adaptive_lighting_enabled = self._supports_adaptive_lighting(attributes)
+        if self.config.get(CONF_ADAPTIVE_LIGHTING) and _is_group(attributes):
+            _LOGGER.warning(
+                "%s: ignoring adaptive_lighting, it is not supported on groups; "
+                "set it on each of the lights instead",
+                self.entity_id,
+            )
         self._light_commands = async_get_light_command_slot(
             self.hass,
             self.driver.entry_id,
@@ -282,10 +295,14 @@ class Light(HomeAccessory):
             self._set_chars, serv_light.delegate
         )
 
-    def _supports_adaptive_lighting(self, color_modes: Collection[str]) -> bool:
-        """Return whether the option is on and the colour modes can follow a curve."""
+    def _supports_adaptive_lighting(self, attributes: Mapping[str, Any]) -> bool:
+        """Return whether the option is on and the light can follow a curve."""
+        color_modes = (
+            attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES) or []
+        )
         return bool(
             self.config.get(CONF_ADAPTIVE_LIGHTING)
+            and not _is_group(attributes)
             and brightness_supported(color_modes)
             and (color_temp_supported(color_modes) or ColorMode.RGBWW in color_modes)
         )
@@ -336,16 +353,11 @@ class Light(HomeAccessory):
             # The base class does not compare across an unavailable spell. A light
             # unavailable at startup had no colour modes, and one that comes back
             # with another range would still be written to in the old one.
-            if self._adaptive_lighting_enabled:
-                outdated = self._reload_values(new_state.attributes) != self._built_with
-            else:
-                outdated = self._supports_adaptive_lighting(
-                    new_state.attributes.get(
-                        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
-                    )
-                    or []
-                )
-            if outdated:
+            supported = self._supports_adaptive_lighting(new_state.attributes)
+            if supported != self._adaptive_lighting_enabled or (
+                supported
+                and self._reload_values(new_state.attributes) != self._built_with
+            ):
                 self.async_reload()
                 return
         super().async_update_event_state_callback(event)
@@ -516,13 +528,10 @@ class Light(HomeAccessory):
         elif char_values.get(CHAR_BRIGHTNESS):
             # Brightness alone turns a light on too.
             wants_turn_on = True
-        members = self._member_slots()
         # Read before an On in this batch arms the flag again.
         turn_on_was_pending = self._light_commands.turn_on_unconfirmed
         if wants_turn_on:
             turn_on_token = self._light_commands.request_turn_on(entity_on=entity_on)
-            for member in members.values():
-                member.forget_turn_off()
 
         if CHAR_BRIGHTNESS in char_values:
             if char_values[CHAR_BRIGHTNESS] == 0:
@@ -541,25 +550,13 @@ class Light(HomeAccessory):
                 or state.state != STATE_OFF
                 or turn_on_was_pending
             )
-            guards = [(self._light_commands, turn_off_token)]
-            for entity_id, member in members.items():
-                # What a member was still to be sent is older than this Off.
-                member.drop_curve()
-                member.discard_unsent()
-                confirmable = (
-                    member.turn_on_unconfirmed
-                    or not self.hass.states.is_state(entity_id, STATE_OFF)
-                )
-                guards.append(
-                    (member, member.request_turn_off(confirmable=confirmable))
-                )
             self._async_dispatch(
                 LightCommand(
                     service,
                     self.driver.entry_id,
                     description=", ".join(events),
                     sets_colour=CHAR_COLOR_TEMPERATURE in char_values,
-                    turn_off_guards=tuple(guards),
+                    turn_off_token=turn_off_token,
                 )
             )
             return
@@ -585,9 +582,6 @@ class Light(HomeAccessory):
             or char_values.keys() - COLOR_ONLY_CHARS
         ):
             return False
-        if curve and self._has_a_member_off():
-            # A group reads on with any member on, and a write reaches them all.
-            return True
         state = self.hass.states.get(self.entity_id)
         entity_on = state is not None and state.state == STATE_ON
         turn_off_blocks = (
@@ -599,37 +593,10 @@ class Light(HomeAccessory):
             not entity_on and not self._light_commands.turn_on_unconfirmed
         )
 
-    def _members(self) -> set[str]:
-        """Return the lights this one is made of, those of nested groups included."""
-        members: set[str] = set()
-        pending = [self.entity_id]
-        while pending:
-            if (state := self.hass.states.get(pending.pop())) is None:
-                continue
-            # Light groups list their members in one attribute, the groups of
-            # an integration, such as ZHA or MQTT, in another.
-            for attribute in (ATTR_ENTITY_ID, ATTR_GROUP_ENTITIES):
-                found = set(state.attributes.get(attribute) or ()) - members
-                members |= found
-                pending.extend(found)
-        return members - {self.entity_id}
-
-    def _member_slots(self) -> dict[str, LightCommandSlot]:
-        """Return the queues of the lights of this group."""
-        return async_get_member_slots(self.hass, self._members())
-
-    def _has_a_member_off(self) -> bool:
-        """Whether the light is a group with a light that is off, or going off."""
-        return any(
-            self.hass.states.is_state(entity_id, STATE_OFF)
-            for entity_id in self._members()
-        ) or any(slot.turn_off_blocks_curve for slot in self._member_slots().values())
-
     @callback
     def _async_dispatch(self, command: LightCommand) -> None:
         """Send the command through the queue of an adaptive light, or at once."""
         # A plain accessory only queues behind what an adaptive one left.
-        self._light_commands.track_calls_of(self._member_slots().values())
         if self._adaptive_lighting_enabled or self._light_commands.busy:
             self._light_commands.submit(command)
             return
@@ -678,18 +645,13 @@ class Light(HomeAccessory):
                 char_values,
                 params,
             )
-        if call := asyncio.current_task():
-            for member in self._member_slots().values():
-                member.track(
-                    call, command.service, of_group=self._adaptive_lighting_enabled
-                )
         return await self._async_call_light_service(
             command.service,
             params,
             description,
             command.sets_colour,
             command.turn_on_token,
-            command.turn_off_guards,
+            command.turn_off_token,
             fire_event=not command.curve_only,
         )
 
@@ -782,7 +744,7 @@ class Light(HomeAccessory):
         value: str,
         sets_colour: bool,
         turn_on_token: int | None = None,
-        turn_off_guards: tuple[tuple[LightCommandSlot, int], ...] = (),
+        turn_off_token: int | None = None,
         *,
         fire_event: bool = True,
     ) -> bool:
@@ -790,8 +752,16 @@ class Light(HomeAccessory):
         succeeded = await self.async_call_service_and_wait(
             LIGHT_DOMAIN, service, params, value, fire_event=fire_event
         )
-        for slot, turn_off_token in turn_off_guards:
-            slot.turn_off_ended(turn_off_token, succeeded=succeeded)
+        # Only the newest turn-off may end its guards: an older Off that ends
+        # after a newer one was accepted must not unblock the curve.
+        if (
+            turn_off_token is not None
+            and self._light_commands.turn_off_token == turn_off_token
+        ):
+            if succeeded:
+                self._light_commands.turn_off_returned()
+            else:
+                self._light_commands.forget_turn_off()
         if (
             turn_on_token is not None
             and self._light_commands.turn_on_token == turn_on_token

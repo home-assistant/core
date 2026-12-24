@@ -3,8 +3,7 @@
 import asyncio
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-import itertools
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.light import LightService
 from homeassistant.core import CALLBACK_TYPE, HassJob, HomeAssistant, callback
@@ -50,10 +49,7 @@ class LightCommand:
     description: str = ""
     sets_colour: bool = False
     turn_on_token: int | None = None
-    # The guards a turn-off started, in the slot of each light it switches off.
-    turn_off_guards: tuple[tuple[LightCommandSlot, int], ...] = field(
-        default=(), compare=False
-    )
+    turn_off_token: int | None = None
     # Whether it only repeats what was asked before, after a late call.
     repeat: bool = field(default=False, compare=False)
 
@@ -123,30 +119,7 @@ class _Sender:
     stop_curve: Callable[[], None]
 
 
-# Orders the requests of different lights, those sent and those that wait.
-_request_numbers = itertools.count(1)
-
-
-class _Reservation(asyncio.Future[bool]):
-    """The place of a command that waits, done once its call has returned.
-
-    A command only waits for the places taken before its own, so a group and
-    its lights never wait for each other.
-    """
-
-    def __init__(self) -> None:
-        """Take the next place."""
-        super().__init__()
-        self.number = next(_request_numbers)
-
-    @callback
-    def settle(self, _call: asyncio.Future[bool] | None = None) -> None:
-        """Let the commands that wait for this one go on."""
-        if not self.done():
-            self.set_result(True)
-
-
-async def _wait_for_calls(calls: Iterable[asyncio.Future[bool]]) -> bool:
+async def _wait_for_calls(calls: Iterable[asyncio.Task[bool]]) -> bool:
     """Return once all the calls have."""
     await asyncio.wait(calls)
     return True
@@ -164,15 +137,8 @@ class LightCommandSlot:
         """Create the slot of a light."""
         self._hass = hass
         self._senders: dict[str, _Sender] = {}
-        # Calls that reach the light without going through this slot: those of
-        # plain accessories and those of a group the light is in.
-        # The places of commands that still wait elsewhere are kept with them.
-        self._outside: dict[asyncio.Future[bool], str] = {}
-        self._group_calls: set[asyncio.Future[bool]] = set()
-        # The place of the command that waits here, and those not done yet.
-        self._reservation: _Reservation | None = None
-        self._own_reservations: set[asyncio.Future[bool]] = set()
-        self._members: list[LightCommandSlot] = []
+        # Calls of plain accessories, which are sent without waiting.
+        self._outside: dict[asyncio.Task[bool], str] = {}
         self._active: asyncio.Task[bool] | None = None
         # Unconfirmed power requests live here to survive a reload. The tokens
         # tell a request from a newer one when its call ends.
@@ -185,18 +151,16 @@ class LightCommandSlot:
         # The newest turn-off has not returned. Bounded, as it may never.
         self.off_in_flight = _ExpiringFlag(hass, CURVE_HOLD_AFTER_OFF)
         self.turn_off_token = 0
-        # The calls that hold the slot, and those it stopped waiting for.
-        self._active_calls: dict[asyncio.Future[bool], str] = {}
-        self._abandoned_calls: set[asyncio.Future[bool]] = set()
+        # The calls that hold the slot, several while it waits for plain ones.
+        self._active_calls: dict[asyncio.Task[bool], str] = {}
         self._waiting_value: LightCommand | None = None
         self._expiry_timer: CALLBACK_TYPE | None = None
         self._abandon_timer: CALLBACK_TYPE | None = None
         # Abandoned calls may still land, so what came after them is kept,
         # along with how many requests each one had seen when it was sent.
         self._requests = 0
-        self.last_request = 0
         self._active_request = 0
-        self._abandoned: dict[asyncio.Future[bool], int] = {}
+        self._abandoned: dict[asyncio.Task[bool], int] = {}
         self._sent_since_abandon: LightCommand | None = None
 
     @property
@@ -286,19 +250,6 @@ class LightCommandSlot:
         self.off_in_flight.clear()
 
     @callback
-    def turn_off_ended(self, token: int, *, succeeded: bool) -> None:
-        """Let the guards of a turn-off run out, or drop them if it failed.
-
-        An older Off that ends after a newer one was accepted changes nothing.
-        """
-        if self.turn_off_token != token:
-            return
-        if succeeded:
-            self.turn_off_returned()
-        else:
-            self.forget_turn_off()
-
-    @callback
     def turn_off_returned(self) -> None:
         """Count the wait for the confirmation from the end of the call."""
         self.off_in_flight.clear()
@@ -307,8 +258,8 @@ class LightCommandSlot:
 
     @property
     def busy(self) -> bool:
-        """Whether the next command has to wait for its turn."""
-        return bool(self._active or self._waiting or self._group_calls)
+        """Whether a command is in flight or waits for its turn."""
+        return self._active is not None or self._waiting is not None
 
     @property
     def _waiting(self) -> LightCommand | None:
@@ -323,9 +274,6 @@ class LightCommandSlot:
             if self._expiry_timer:
                 self._expiry_timer()
                 self._expiry_timer = None
-            if self._reservation:
-                self._reservation.settle()
-                self._reservation = None
         elif was_empty:
             self._arm_expiry()
 
@@ -354,11 +302,6 @@ class LightCommandSlot:
     ) -> None:
         """Send the commands of a bridge through its new accessory from now on."""
         self._senders[entry_id] = _Sender(run, discard_curve, stop_curve)
-
-    @property
-    def is_exposed(self) -> bool:
-        """Whether any bridge exposes the light itself, not just its group."""
-        return bool(self._senders)
 
     def is_attached(self, entry_id: str) -> bool:
         """Whether the bridge exposes the light."""
@@ -404,125 +347,23 @@ class LightCommandSlot:
     def submit(self, command: LightCommand) -> None:
         """Send the command now, or keep it until the call in flight is done."""
         if self._active is None and self._outside:
-            self._wait_for(self._outside)
+            self._wait_for_outside_calls()
         if self._active is None:
             self._start(command)
             return
         self._waiting = self._merge(self._waiting, command)
-        if not command.curve_only:
-            self._reserve()
-
-    def _reserve(self) -> None:
-        """Take a place for what waits, behind all that was asked before.
-
-        The curve takes none: it is checked against every light when sent.
-        """
-        if self._waiting is None:
-            return
-        if self._reservation:
-            self._reservation.settle()
-        self._reservation = _Reservation()
-        self._own_reservations.add(self._reservation)
-        self._reservation.add_done_callback(self._own_reservations.discard)
-        for member in self._members:
-            member.track(self._reservation, self._waiting.service, of_group=True)
 
     @callback
-    def track(
-        self, call: asyncio.Future[bool], service: str, *, of_group: bool = False
-    ) -> None:
-        """Remember a call that reaches the light without going through here.
-
-        A plain accessory does not wait for its own calls, only for a group's.
-        """
-        if (
-            call.done()
-            or call in self._active_calls
-            or call in self._abandoned_calls
-            or call in self._own_reservations
-        ):
+    def track(self, call: asyncio.Task[bool], service: str) -> None:
+        """Remember a call sent without waiting for the others."""
+        if call.done():
             return
         self._outside[call] = service
         call.add_done_callback(lambda done: self._outside.pop(done, None))
-        if of_group:
-            self._group_calls.add(call)
-            call.add_done_callback(self._group_calls.discard)
 
-    @callback
-    def track_calls_of(self, members: Iterable[LightCommandSlot]) -> None:
-        """Remember what is on its way, or waits, to the lights of this group.
-
-        Even a plain group waits for what the member itself has to wait for.
-        """
-        self._members = list(members)
-        for member in self._members:
-            for call, service, blocks_plain in member.unfinished_calls():
-                self.track(call, service, of_group=blocks_plain)
-            for call in member.abandoned_calls:
-                self._watch_abandoned(call, member)
-
-    @property
-    def abandoned_calls(self) -> tuple[asyncio.Future[bool], ...]:
-        """Return the calls no longer waited for, which may still land."""
-        return tuple(self._abandoned_calls)
-
-    def _watch_abandoned(
-        self, call: asyncio.Future[bool], member: LightCommandSlot
-    ) -> None:
-        """Repeat what is sent from here on if this call lands after it."""
-        if (
-            call.done()
-            or call in self._active_calls
-            or call in self._abandoned_calls
-            or call in self._own_reservations
-        ):
-            return
-        self._abandoned_calls.add(call)
-        call.add_done_callback(self._abandoned_calls.discard)
-        self._abandoned[call] = self._requests
-
-        @callback
-        def async_landed(landed: asyncio.Future[bool]) -> None:
-            if member.last_request > self.last_request:
-                # The member was asked for something newer, which it repeats.
-                self._abandoned[landed] = self._requests
-            self._async_done(landed)
-
-        call.add_done_callback(async_landed)
-
-    def unfinished_calls(self) -> list[tuple[asyncio.Future[bool], str, bool]]:
-        """Return what is on its way, or waits, to the light.
-
-        Each with its service and whether a plain accessory waits for it too.
-        """
-        calls = [(call, service, True) for call, service in self._active_calls.items()]
-        calls += [
-            (call, service, call in self._group_calls)
-            for call, service in self._outside.items()
-        ]
-        if self._reservation and self._waiting:
-            calls.append((self._reservation, self._waiting.service, True))
-        return calls
-
-    def _calls_before_the_waiting(self) -> dict[asyncio.Future[bool], str]:
-        """Return the calls that what waits here may not overtake."""
-        return {
-            call: service
-            for call, service in self._outside.items()
-            if self._reservation is None
-            or not isinstance(call, _Reservation)
-            or call.number < self._reservation.number
-        }
-
-    def _wait_for(self, calls: dict[asyncio.Future[bool], str]) -> None:
-        """Hold the slot until these calls that went around it have returned."""
-        # Holding the slot is what makes the others wait for them from here on.
-        self._outside = {
-            call: service
-            for call, service in self._outside.items()
-            if call not in calls
-        }
-        self._group_calls -= calls.keys()
+    def _wait_for_outside_calls(self) -> None:
+        """Hold the slot until the calls sent without waiting have returned."""
+        calls, self._outside = self._outside, {}
         self._occupy(
             self._hass.async_create_task(_wait_for_calls(calls), eager_start=True),
             calls,
@@ -553,7 +394,6 @@ class LightCommandSlot:
             return
         if not command.repeat:
             self._requests += 1
-            self.last_request = next(_request_numbers)
         if self._abandoned:
             self._sent_since_abandon = self._merge(self._sent_since_abandon, intent)
 
@@ -570,7 +410,7 @@ class LightCommandSlot:
             self._occupy(task, {task: command.service})
 
     def _occupy(
-        self, task: asyncio.Task[bool], calls: dict[asyncio.Future[bool], str]
+        self, task: asyncio.Task[bool], calls: dict[asyncio.Task[bool], str]
     ) -> None:
         """Hold the slot until the task ends or takes too long."""
         self._active = task
@@ -582,7 +422,7 @@ class LightCommandSlot:
         task.add_done_callback(self._async_done)
 
     @callback
-    def _async_done(self, task: asyncio.Future[bool]) -> None:
+    def _async_done(self, task: asyncio.Task[bool]) -> None:
         if task in self._abandoned:
             # Whatever came after it owns the slot now.
             request = self._abandoned.pop(task)
@@ -606,8 +446,6 @@ class LightCommandSlot:
                 self._abandoned[call] = self._active_request
                 if call is not self._active:
                     call.add_done_callback(self._async_done)
-                self._abandoned_calls.add(call)
-                call.add_done_callback(self._abandoned_calls.discard)
         self._release()
 
     def _send_again(self, *, overwrote_newer: bool) -> None:
@@ -630,7 +468,6 @@ class LightCommandSlot:
         # What waits is newer than what is repeated.
         if (waiting := self._waiting) is None:
             self._waiting = intent
-            self._reserve()
             return
         # A request that waits is still one to count, a curve point is not.
         self._waiting = replace(
@@ -644,19 +481,11 @@ class LightCommandSlot:
         self._active_calls = {}
         if self._waiting is None:
             return
-        if calls := self._calls_before_the_waiting():
-            self._wait_for(calls)
+        if self._outside:
+            self._wait_for_outside_calls()
             return
-        reservation, self._reservation = self._reservation, None
         waiting, self._waiting = self._waiting, None
         self._start(waiting)
-        if reservation is None:
-            return
-        # Still None if the call returned at once, or if nothing was sent.
-        if (call := cast("asyncio.Task[bool] | None", self._active)) is None:
-            reservation.settle()
-        else:
-            call.add_done_callback(reservation.settle)
 
     def _merge(
         self, waiting: LightCommand | None, command: LightCommand
@@ -758,22 +587,6 @@ def async_get_light_command_slot(
 
 
 @callback
-def async_get_member_slots(
-    hass: HomeAssistant, members: Iterable[str]
-) -> dict[str, LightCommandSlot]:
-    """Return the queues of the lights of a group.
-
-    One that HomeKit does not expose has a queue too, as other groups may share
-    the light. Nothing is sent through it.
-    """
-    slots: dict[str, LightCommandSlot] = hass.data[DATA_LIGHT_COMMANDS]
-    for entity_id in members:
-        if entity_id not in slots:
-            slots[entity_id] = LightCommandSlot(hass)
-    return {entity_id: slots[entity_id] for entity_id in members}
-
-
-@callback
 def async_drop_light_commands(
     hass: HomeAssistant, entry_id: str, *, keep_in_use: bool
 ) -> None:
@@ -783,9 +596,4 @@ def async_drop_light_commands(
         if not slot.is_attached(entry_id) or (keep_in_use and slot.in_use):
             continue
         if not slot.detach(entry_id):
-            del slots[entity_id]
-    # The lights of groups that no bridge exposes belong to no entry.
-    keep_in_use = keep_in_use or any(slot.is_exposed for slot in slots.values())
-    for entity_id, slot in list(slots.items()):
-        if not slot.is_exposed and not (keep_in_use and slot.in_use):
             del slots[entity_id]
