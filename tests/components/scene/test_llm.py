@@ -1,5 +1,6 @@
 """Tests for the scene LLM tools."""
 
+import json
 from pathlib import Path
 from unittest.mock import patch
 
@@ -289,8 +290,22 @@ async def test_edit_scene(
     api = await llm.async_get_api(hass, llm.LLM_API_HOME_ASSISTANT, llm_context)
     with pytest.raises(HomeAssistantError):
         await api.async_call_tool(
-            llm.ToolInput("scene__create_scene", {"config": {"name": "Invalid"}})
+            llm.ToolInput(
+                "scene__create_scene", {"config": json.dumps({"name": "Invalid"})}
+            )
         )
+    with pytest.raises(HomeAssistantError, match="wrong_icon") as exc:
+        await api.async_call_tool(
+            llm.ToolInput(
+                "scene__create_scene",
+                {
+                    "config": json.dumps(
+                        {"name": "Moon", "icon": "wrong_icon", "entities": {}}
+                    )
+                },
+            )
+        )
+    assert "states[0]" not in str(exc.value)
     assert not path.exists()
 
     config = {
@@ -299,7 +314,7 @@ async def test_edit_scene(
         "metadata": {"light.tv": {"entity_only": True}},
     }
     created = await api.async_call_tool(
-        llm.ToolInput("scene__create_scene", {"config": config})
+        llm.ToolInput("scene__create_scene", {"config": json.dumps(config)})
     )
     assert created.data["entity_id"] == "scene.moon"
     assert hass.states.get("scene.moon") is not None
@@ -307,37 +322,56 @@ async def test_edit_scene(
     target = {"entity_id": "scene.moon"}
     read = await api.async_call_tool(llm.ToolInput("scene__get_config", target))
     stored = {"id": created.data["scene_id"], **config}
-    assert read.data["config"] == stored
+    assert read.data["config"]["entities"]["light.tv"] == {"state": "off"}
+    assert json.loads(read.data["editable_config"]) == stored
     assert isinstance(read.data["config_version"], str)
     assert len(read.data["config_version"]) == 12
 
     updated = {**stored, "icon": "mdi:moon-full"}
+    revision = {**target, "config_version": read.data["config_version"]}
     with pytest.raises(probatio.Invalid, match="config_version"):
         await api.async_call_tool(
-            llm.ToolInput("scene__update_scene", {**target, "config": updated})
+            llm.ToolInput(
+                "scene__update_scene", {**target, "config": json.dumps(updated)}
+            )
         )
+    with pytest.raises(probatio.Invalid, match="config_version"):
+        await api.async_call_tool(llm.ToolInput("scene__delete_scene", target))
 
     with pytest.raises(HomeAssistantError, match="Cannot change"):
         await api.async_call_tool(
             llm.ToolInput(
                 "scene__update_scene",
-                {**read.data, "config": {**config, "id": "other"}},
+                {**revision, "config": json.dumps({**config, "id": "other"})},
             )
         )
 
     await api.async_call_tool(
-        llm.ToolInput("scene__update_scene", {**read.data, "config": updated})
+        llm.ToolInput(
+            "scene__update_scene", {**revision, "config": json.dumps(updated)}
+        )
     )
-    await hass.async_block_till_done()
     with pytest.raises(HomeAssistantError, match="changed"):
-        await api.async_call_tool(llm.ToolInput("scene__update_scene", read.data))
+        await api.async_call_tool(
+            llm.ToolInput(
+                "scene__update_scene", {**revision, "config": json.dumps(config)}
+            )
+        )
+    with pytest.raises(HomeAssistantError, match="changed"):
+        await api.async_call_tool(llm.ToolInput("scene__delete_scene", revision))
     assert yaml_util.parse_yaml(path.read_text()) == [updated]
     current = await api.async_call_tool(llm.ToolInput("scene__get_config", target))
-    assert current.data["config"] == updated
+    assert json.loads(current.data["editable_config"]) == updated
+    assert current.data["config"]["icon"] == "mdi:moon-full"
     assert current.data["config_version"] != read.data["config_version"]
 
-    deleted = await api.async_call_tool(llm.ToolInput("scene__delete_scene", target))
+    deleted = await api.async_call_tool(
+        llm.ToolInput(
+            "scene__delete_scene",
+            {**target, "config_version": current.data["config_version"]},
+        )
+    )
     assert deleted.data["deleted_config"] == updated
-    await hass.async_block_till_done()
+    assert deleted.data["scene_id"] == created.data["scene_id"]
     assert entity_registry.async_get("scene.moon") is None
     assert yaml_util.parse_yaml(path.read_text()) == []

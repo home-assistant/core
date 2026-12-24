@@ -1,8 +1,9 @@
 """Tests for LLM configuration editing."""
 
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
+import probatio
 import pytest
 
 from homeassistant.components.llm.config_editor import (
@@ -10,6 +11,7 @@ from homeassistant.components.llm.config_editor import (
     async_delete_config,
     async_get_stored_config,
     async_update_config,
+    parse_config,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -21,6 +23,7 @@ from homeassistant.helpers.config_editor import IdBasedConfigEditor, config_hash
 def editor(hass: HomeAssistant, tmp_path: Path) -> IdBasedConfigEditor:
     """Store items without loading their entities."""
     hass.config.config_dir = str(tmp_path)
+    (tmp_path / "configuration.yaml").write_text("scene: !include items.yaml\n")
     return IdBasedConfigEditor(
         hass, "items.yaml", str, AsyncMock(), AsyncMock(), key_order=()
     )
@@ -32,10 +35,9 @@ async def test_create_without_reload(editor: IdBasedConfigEditor) -> None:
         await async_create_config(
             editor, "scene", "homeassistant", "new", {"id": "old"}
         )
-    with patch("homeassistant.components.llm.config_editor._LOAD_TIMEOUT", 0):
-        result = await async_create_config(
-            editor, "scene", "homeassistant", "new", {"name": "Moon"}
-        )
+    result = await async_create_config(
+        editor, "scene", "homeassistant", "new", {"name": "Moon"}
+    )
     assert result.data["scene_id"] == "new"
     assert "warning" in result.data
     assert await editor.async_get("new") == {"id": "new", "name": "Moon"}
@@ -54,7 +56,9 @@ async def test_other_platform(
             editor, "homeassistant", entity_id, {}, config_hash(config)
         )
     with pytest.raises(HomeAssistantError, match="not editable"):
-        await async_delete_config(editor, "homeassistant", entity_id)
+        await async_delete_config(
+            editor, "homeassistant", entity_id, config_hash(config)
+        )
     assert await editor.async_get("moon") == config
 
 
@@ -77,3 +81,94 @@ async def test_create_during_bulk_reload(
         editor, "scene", "homeassistant", "new", {"name": "Moon"}
     )
     assert result.data == {"scene_id": "new", "entity_id": "scene.moon_2"}
+
+
+@pytest.mark.parametrize("value", ["not json", "[]", "null"])
+def test_invalid_config(value: str) -> None:
+    """Require a JSON object."""
+    with pytest.raises(HomeAssistantError, match="JSON object"):
+        parse_config(value)
+
+
+@pytest.mark.parametrize("include_id", [False, True])
+async def test_update_by_id(
+    editor: IdBasedConfigEditor, entity_registry: er.EntityRegistry, include_id: bool
+) -> None:
+    """The stored ID cannot be changed or dropped on update."""
+    entity_id = entity_registry.async_get_or_create(
+        "scene", "homeassistant", "moon"
+    ).entity_id
+    original = {"id": "moon", "name": "Moon"}
+    await editor.async_save("moon", original)
+    version = config_hash(original)
+    with pytest.raises(HomeAssistantError, match="Cannot change"):
+        await async_update_config(
+            editor, "homeassistant", entity_id, {"id": "sun"}, version
+        )
+    assert await editor.async_get("moon") == original
+    updated = {"name": "New moon"}
+    if include_id:
+        updated["id"] = "moon"
+    await async_update_config(editor, "homeassistant", entity_id, updated, version)
+    assert await editor.async_get("moon") == {"id": "moon", "name": "New moon"}
+
+
+async def test_unused_file(
+    editor: IdBasedConfigEditor, entity_registry: er.EntityRegistry, tmp_path: Path
+) -> None:
+    """A matching ID in a stale file does not make it editable."""
+    entity_id = entity_registry.async_get_or_create(
+        "scene", "homeassistant", "moon"
+    ).entity_id
+    original = {"id": "moon", "name": "Moon"}
+    await editor.async_save("moon", original)
+    (tmp_path / "configuration.yaml").write_text("scene: !include custom.yaml\n")
+    assert await async_get_stored_config(editor, entity_id, "homeassistant") is None
+    with pytest.raises(HomeAssistantError, match="!include items.yaml"):
+        await async_create_config(editor, "scene", "homeassistant", "sun", {})
+    with pytest.raises(HomeAssistantError, match="!include items.yaml"):
+        await async_update_config(
+            editor, "homeassistant", entity_id, {}, config_hash(original)
+        )
+    with pytest.raises(HomeAssistantError, match="!include items.yaml"):
+        await async_delete_config(
+            editor, "homeassistant", entity_id, config_hash(original)
+        )
+    assert await editor.async_get("moon") == original
+    assert await editor.async_get("sun") is None
+
+
+@pytest.mark.parametrize(
+    "yaml",
+    [
+        "- id: [",
+        "- id: moon\n  name: !secret name",
+        "- id: moon\n  variables: {1: one}",
+    ],
+)
+async def test_read_only_yaml(
+    editor: IdBasedConfigEditor,
+    entity_registry: er.EntityRegistry,
+    tmp_path: Path,
+    yaml: str,
+) -> None:
+    """Unreadable or lossy YAML must leave the live config available."""
+    entity_id = entity_registry.async_get_or_create(
+        "scene", "homeassistant", "moon"
+    ).entity_id
+    (tmp_path / "items.yaml").write_text(yaml)
+    assert await async_get_stored_config(editor, entity_id, "homeassistant") is None
+
+
+async def test_scene_error_path(editor: IdBasedConfigEditor, tmp_path: Path) -> None:
+    """Point to the submitted scene field without the platform wrapper."""
+    editor.path = "scenes.yaml"
+    (tmp_path / "configuration.yaml").write_text("scene: !include scenes.yaml\n")
+    editor.async_validate = AsyncMock(
+        side_effect=probatio.Invalid("invalid icon", path=["states", 0, "icon"])
+    )
+    with pytest.raises(HomeAssistantError, match="wrong_icon") as exc:
+        await async_create_config(
+            editor, "scene", "homeassistant", "new", {"icon": "wrong_icon"}
+        )
+    assert "states[0]" not in str(exc.value)

@@ -124,7 +124,8 @@ class GetConfigTool(Tool):
         "each entity. Only scenes made in Home Assistant have a configuration, "
         "not scenes that come from an integration. Use scene__list_scenes or "
         "search__search to find the entity_id. "
-        "Editable configurations include the config_version required for updates."
+        "Editable scenes include editable_config as a JSON string and the "
+        "config_version required to update or delete them."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
@@ -144,10 +145,6 @@ class GetConfigTool(Tool):
     ) -> ToolResult:
         """Return the configuration of the scene."""
         entity_id: str = self.parameters(tool_input.tool_args)["entity_id"]
-        if stored := await config_editor.async_get_stored_config(
-            async_get_config_editor(hass), entity_id, HOMEASSISTANT_DOMAIN
-        ):
-            return stored
         if (component := hass.data.get(DATA_COMPONENT)) is None or (
             entity := component.get_entity(entity_id)
         ) is None:
@@ -169,15 +166,29 @@ class GetConfigTool(Tool):
             scene_entity_id: {**state.attributes, "state": state.state}
             for scene_entity_id, state in scene_config.states.items()
         }
-        return ToolResult(
-            data={
-                "entity_id": entity_id,
-                "config": json_loads_object(json_dumps(config)),
-            }
-        )
+        data: JsonObjectType = {
+            "entity_id": entity_id,
+            "config": json_loads_object(json_dumps(config)),
+        }
+        if stored := await config_editor.async_get_stored_config(
+            async_get_config_editor(hass), entity_id, HOMEASSISTANT_DOMAIN
+        ):
+            data["editable_config"] = json_dumps(stored.data["config"])
+            data["config_version"] = stored.data["config_version"]
+        return ToolResult(data=data)
 
+
+_CONFIG_VERSION = probatio.Required(
+    "config_version",
+    description=(
+        "The config_version returned by scene__get_config. "
+        "Pass it unchanged. If the configuration has changed "
+        "since you read it, the operation will fail."
+    ),
+)
 
 _CONFIG_DESCRIPTION = (
+    "The complete configuration as a JSON object encoded as a string. "
     "Use name, optional icon and metadata, and entities mapping entity IDs to "
     "states or objects with state and attributes."
 )
@@ -198,7 +209,7 @@ class CreateSceneTool(Tool):
     integration = DOMAIN
     parameters = probatio.Schema(
         {
-            probatio.Required("config", description=_CONFIG_DESCRIPTION): dict,
+            probatio.Required("config", description=_CONFIG_DESCRIPTION): str,
         }
     )
 
@@ -208,13 +219,14 @@ class CreateSceneTool(Tool):
     ) -> ToolResult:
         """Validate and store the new scene."""
         args = self.parameters(tool_input.tool_args)
+        config = config_editor.parse_config(args["config"])
         key = uuid.uuid4().hex
         return await config_editor.async_create_config(
             async_get_config_editor(hass),
             DOMAIN,
             HOMEASSISTANT_DOMAIN,
             key,
-            args["config"],
+            config,
         )
 
 
@@ -225,7 +237,8 @@ class UpdateSceneTool(Tool):
     title = "Update scene"
     description = (
         "Replace the full configuration of a scene. Read it with "
-        "scene__get_config first. If it changed, read it again and "
+        "scene__get_config first and edit editable_config. If it changed, "
+        "read it again and "
         "reapply the intended changes."
     )
     annotations = ToolAnnotations(
@@ -235,15 +248,8 @@ class UpdateSceneTool(Tool):
     parameters = probatio.Schema(
         {
             probatio.Required("entity_id"): cv.entity_domain(DOMAIN),
-            probatio.Required("config", description=_CONFIG_DESCRIPTION): dict,
-            probatio.Required(
-                "config_version",
-                description=(
-                    "The config_version returned by scene__get_config. "
-                    "Pass it unchanged. If the configuration has changed "
-                    "since you read it, the update will fail."
-                ),
-            ): str,
+            probatio.Required("config", description=_CONFIG_DESCRIPTION): str,
+            _CONFIG_VERSION: str,
         }
     )
 
@@ -253,11 +259,12 @@ class UpdateSceneTool(Tool):
     ) -> ToolResult:
         """Replace the revision read by the caller."""
         args = self.parameters(tool_input.tool_args)
+        config = config_editor.parse_config(args["config"])
         return await config_editor.async_update_config(
             async_get_config_editor(hass),
             HOMEASSISTANT_DOMAIN,
             args["entity_id"],
-            args["config"],
+            config,
             args["config_version"],
         )
 
@@ -273,7 +280,7 @@ class DeleteSceneTool(Tool):
     )
     integration = DOMAIN
     parameters = probatio.Schema(
-        {probatio.Required("entity_id"): cv.entity_domain(DOMAIN)}
+        {probatio.Required("entity_id"): cv.entity_domain(DOMAIN), _CONFIG_VERSION: str}
     )
 
     @override
@@ -283,7 +290,10 @@ class DeleteSceneTool(Tool):
         """Delete the scene and remove its entity."""
         args = self.parameters(tool_input.tool_args)
         return await config_editor.async_delete_config(
-            async_get_config_editor(hass), HOMEASSISTANT_DOMAIN, args["entity_id"]
+            async_get_config_editor(hass),
+            HOMEASSISTANT_DOMAIN,
+            args["entity_id"],
+            args["config_version"],
         )
 
 

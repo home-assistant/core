@@ -173,7 +173,7 @@ async def async_setup_platform(
     discovery_info: DiscoveryInfoType | None = None,
 ) -> None:
     """Set up Home Assistant scene entries."""
-    _process_scenes_config(hass, async_add_entities, config)
+    async_add_entities(_scene_entities(hass, config))
 
     # This platform can be loaded multiple times. Only first time register the service.
     if hass.services.has_service(SCENE_DOMAIN, SceneService.RELOAD):
@@ -209,7 +209,7 @@ async def async_setup_platform(
             if p_type != DOMAIN:
                 continue
 
-            _process_scenes_config(hass, async_add_entities, p_config)
+            await platform.async_add_entities(_scene_entities(hass, p_config))
 
         hass.bus.async_fire(EVENT_SCENE_RELOADED, context=call.context)
 
@@ -317,16 +317,11 @@ async def async_setup_platform(
     )
 
 
-def _process_scenes_config(
-    hass: HomeAssistant, async_add_entities: AddEntitiesCallback, config: dict[str, Any]
-) -> None:
-    """Process multiple scenes and add them."""
-    # Check empty list
-    scene_config: list[dict[str, Any]]
-    if not (scene_config := config[STATES]):
-        return
-
-    async_add_entities(
+def _scene_entities(
+    hass: HomeAssistant, config: dict[str, Any]
+) -> list[HomeAssistantScene]:
+    """Build Home Assistant scenes from the platform config."""
+    return [
         HomeAssistantScene(
             hass,
             SceneConfig(
@@ -336,8 +331,8 @@ def _process_scenes_config(
                 scene[CONF_ENTITIES],
             ),
         )
-        for scene in scene_config
-    )
+        for scene in config[STATES]
+    ]
 
 
 class HomeAssistantScene(Scene):
