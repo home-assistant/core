@@ -1,6 +1,6 @@
 """Shared fixtures for EARN-E P1 Meter tests."""
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -81,6 +81,33 @@ def mock_listener() -> Generator[MagicMock]:
         instance.discover = AsyncMock(return_value=[])
         instance.validate = AsyncMock(return_value=None)
         yield instance
+
+
+@pytest.fixture
+def send_packet(mock_listener: MagicMock) -> Callable[[dict[str, Any]], None]:
+    """Send packets that add up in one device per registration, like the library."""
+    devices: dict[Callable[[EarnEP1Device, dict[str, Any]], None], EarnEP1Device] = {}
+
+    def register(
+        host: str, callback: Callable[[EarnEP1Device, dict[str, Any]], None]
+    ) -> None:
+        devices[callback] = EarnEP1Device(host=host)
+
+    def send(packet: dict[str, Any]) -> None:
+        for callback, device in list(devices.items()):
+            if "power_delivered" in packet:
+                device.seen_packet_types.add(PacketType.REALTIME)
+            if "energy_delivered_tariff1" in packet:
+                device.seen_packet_types.add(PacketType.TELEGRAM)
+            if device.serial is None:
+                device.serial = packet.get("serial")
+            device.model = packet.get("model", device.model)
+            device.sw_version = packet.get("swVersion", device.sw_version)
+            device.data.update(packet)
+            callback(device, packet)
+
+    mock_listener.register.side_effect = register
+    return send
 
 
 @pytest.fixture

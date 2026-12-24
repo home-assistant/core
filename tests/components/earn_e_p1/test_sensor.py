@@ -1,6 +1,8 @@
 """Tests for the EARN-E P1 Meter sensor platform."""
 
+from collections.abc import Callable
 from datetime import timedelta
+from typing import Any
 from unittest.mock import MagicMock
 
 from earn_e_p1 import PacketType
@@ -13,6 +15,7 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.earn_e_p1.const import DOMAIN
 from homeassistant.components.earn_e_p1.coordinator import NO_DATA_TIMEOUT
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
@@ -20,7 +23,7 @@ from homeassistant.components.homeassistant import (
 )
 from homeassistant.const import STATE_UNAVAILABLE, CommonServiceArgument
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 
 from .conftest import (
@@ -32,6 +35,9 @@ from .conftest import (
 )
 
 POWER_IMPORTED_ENTITY_ID = "sensor.earn_e_p1_meter_power_imported"
+VOLTAGE_PHASE_1_ENTITY_ID = "sensor.earn_e_p1_meter_voltage_phase_1"
+ENERGY_IMPORTED_ENTITY_ID = "sensor.earn_e_p1_meter_energy_imported_tariff_1"
+GAS_CONSUMED_ENTITY_ID = "sensor.earn_e_p1_meter_gas_consumed"
 POWER_IMPORTED_STATE = str(MOCK_DEVICE_DATA["power_delivered"])
 LOST_MESSAGE = (
     f"Error fetching earn_e_p1 data: No data received from {MOCK_HOST} "
@@ -397,21 +403,71 @@ async def test_update_entity_keeps_silent_sensor_unavailable(
 
 
 async def test_packets_with_other_serial_ignored(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_listener: MagicMock
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    send_packet: Callable[[dict[str, Any]], None],
+    device_registry: dr.DeviceRegistry,
 ) -> None:
-    """Test packets from another device that took over the IP are ignored."""
+    """Test nothing is kept from another device that took over the IP."""
+    await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    trigger_callback(mock_listener, MOCK_DEVICE_DATA | {"serial": MOCK_SERIAL})
+    own = {"serial": MOCK_SERIAL}
+    other = {"serial": MOCK_SERIAL_2}
+    send_packet(REALTIME_3PHASE | own)
+    send_packet(HEARTBEAT | own | {"model": "Own", "swVersion": "1"})
     await hass.async_block_till_done()
 
-    assert hass.states.get(POWER_IMPORTED_ENTITY_ID).state == POWER_IMPORTED_STATE
-
-    trigger_callback(
-        mock_listener,
-        MOCK_DEVICE_DATA | {"serial": MOCK_SERIAL_2, "power_delivered": 9.9},
+    send_packet(REALTIME_3PHASE | other | {"power_delivered": 9.9})
+    send_packet(
+        HEARTBEAT | other | {"gas_delivered": 9.9, "model": "Other", "swVersion": "2"}
     )
+    # Without a serial, a packet belongs to the device that sent the last one.
+    send_packet({"power_delivered": 8.8, "voltage_l1": 8.8})
+    await hass.services.async_call(
+        HOMEASSISTANT_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: POWER_IMPORTED_ENTITY_ID},
+        blocking=True,
+    )
+
+    assert hass.states.get(POWER_IMPORTED_ENTITY_ID).state == "0.35"
+    assert hass.states.get(GAS_CONSUMED_ENTITY_ID).state == "1234.567"
+
+    send_packet({"power_delivered": 0.5} | own)
     await hass.async_block_till_done()
 
-    assert hass.states.get(POWER_IMPORTED_ENTITY_ID).state == POWER_IMPORTED_STATE
+    assert hass.states.get(POWER_IMPORTED_ENTITY_ID).state == "0.5"
+    assert hass.states.get(VOLTAGE_PHASE_1_ENTITY_ID).state == "232.0"
+    assert hass.states.get(GAS_CONSUMED_ENTITY_ID).state == "1234.567"
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, MOCK_SERIAL), mock_config_entry.entry_id
+    )
+    assert device is not None
+    assert device.model == "Own"
+    assert device.sw_version == "1"
+
+
+async def test_packets_with_other_serial_add_no_sensors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    send_packet: Callable[[dict[str, Any]], None],
+) -> None:
+    """Test another device neither adds sensors nor ends the wait for them."""
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    send_packet(HEARTBEAT | {"serial": MOCK_SERIAL_2})
+    send_packet(REALTIME_1PHASE | {"serial": MOCK_SERIAL})
+    await hass.async_block_till_done()
+
+    assert hass.states.get(POWER_IMPORTED_ENTITY_ID).state == "0.35"
+    assert hass.states.get(GAS_CONSUMED_ENTITY_ID) is None
+    assert hass.states.get(ENERGY_IMPORTED_ENTITY_ID) is None
+
+    send_packet(HEARTBEAT_NO_GAS | {"serial": MOCK_SERIAL})
+    await hass.async_block_till_done()
+
+    assert hass.states.get(ENERGY_IMPORTED_ENTITY_ID).state == "12345.678"
+    assert hass.states.get(GAS_CONSUMED_ENTITY_ID) is None
