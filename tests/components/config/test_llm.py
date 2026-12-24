@@ -837,6 +837,33 @@ async def test_overlapping_disable(
     unload_entry.assert_awaited_once()
 
 
+async def test_disable_cancelled_while_waiting_for_setup(
+    hass: HomeAssistant, llm_api: llm.APIInstance, mock_config_entry: MockConfigEntry
+) -> None:
+    """An interrupted disable must not leave the entry running on retry."""
+    unload = AsyncMock(return_value=None)
+    mock_integration(
+        hass, MockModule(mock_config_entry.domain, async_unload_entry=unload)
+    )
+    hass.config.components.add(mock_config_entry.domain)
+    disable = llm.ToolInput(
+        "config__set_config_entry_enabled",
+        {"entry_id": SHORT_ENTRY_ID, "enabled": False},
+    )
+    async with mock_config_entry.setup_lock:
+        first = hass.async_create_task(llm_api.async_call_tool(disable))
+        assert mock_config_entry.disabled_by is ConfigEntryDisabler.USER
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        unload.assert_not_awaited()
+
+    result = await llm_api.async_call_tool(disable)
+    assert result.data["result"]["state"] == "not_loaded"
+    assert result.data["result"]["require_restart"] is False
+    unload.assert_awaited_once()
+
+
 async def test_disable_retry_after_cancelled_unload(
     hass: HomeAssistant, llm_api: llm.APIInstance, mock_config_entry: MockConfigEntry
 ) -> None:

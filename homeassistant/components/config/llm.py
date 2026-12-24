@@ -1,5 +1,6 @@
 """LLM tools for the config integration."""
 
+import asyncio
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import suppress
 import heapq
@@ -447,8 +448,14 @@ class SetConfigEntryEnabledTool(Tool):
             None if args["enabled"] else config_entries.ConfigEntryDisabler.USER
         )
         try:
-            result = await hass.config_entries.async_set_disabled_by(
-                entry.entry_id, disabled_by, include_restart_info=True
+            # The setter persists the flag before waiting for setup. Finish the
+            # reload even if the conversation ends while the entry is locked.
+            result = await asyncio.shield(
+                hass.async_create_task(
+                    hass.config_entries.async_set_disabled_by(
+                        entry.entry_id, disabled_by, include_restart_info=True
+                    )
+                )
             )
             # Component setup can take the entry lock, so wait for it first.
             setup_failed = (
