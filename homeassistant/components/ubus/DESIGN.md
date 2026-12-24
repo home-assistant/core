@@ -174,15 +174,18 @@ applied — the next round polls under the new settings.
 
 **R7 — Manual refresh is a request, not a wait.**
 `homeassistant.update_entity` on a ubus tracker requests a fresh round of
-polls and returns at once. The request is debounced and a no-op when a
-refresh is already scheduled or in flight, so bursts of calls coalesce into
-the pending refresh. Because the tracker is installation-wide, the
-request spans every zone that feeds it. The caller is not promised fresh
-presence at return: answers are published the moment they land (§6) and the
-interval re-polls every 30 seconds. This matches the service's
-cross-integration contract — the device-tracker bases leave the refresh hook
-alone, and coordinator-backed entities nudge a debounced refresh at most
-(§7).
+polls and returns at once: a ubus round only submits its routers to the
+queue (§6), so even the refresh the standard debouncer runs inline when it
+is free finishes with no answer in hand. The request is debounced — bursts
+of calls coalesce into the one pending refresh, and a call that lands while
+a refresh is running or a cooldown is pending schedules that follow-up
+instead of starting another round (§7). Because the tracker is
+installation-wide, the request spans every zone that feeds it. The caller
+is not promised fresh presence at return: answers are published the moment
+they land (§6) and the interval re-polls every 30 seconds. The
+device-tracker bases leave the refresh hook alone; ubus mirrors
+`CoordinatorEntity`'s shape with the wait taken out by the submit-only
+round — a ubus-specific property, not a Core contract (§7).
 
 **R8 — Faithful state and responsibility.** The module that discovers a
 problem is responsible for its repair: it raises the issue when the
@@ -277,14 +280,19 @@ real zone entity IDs and Person's zone counting works natively.
 A binding is only as durable as the zone it names. When the zone entity an
 entry is bound to stops existing, the entry fails persistently instead of
 being disabled: Core hides every repair bound to a *disabled* entry, so a
-disable would strand the user with an unreachable fix. Core also fires no
-event when a zone is deleted, so the entry notices through its own
-reconcile — it checks that the zone entity it binds to still exists — and
-schedules its own reload; the reload's validation fails, and a repair raised
-alongside the failure stays visible until it addresses the issue. The repair
-offers the two ways out: take the user through the reconfigure flow to
-select a new zone (the healing reload loads the entry cleanly, and the
-entry's own setup removes the repair), or disable the entry for them.
+disable would strand the user with an unreachable fix. Core fires
+`EVENT_STATE_CHANGED` with no new state when a zone entity is removed — the
+notification `BaseScannerEntity` already uses to track its own associated
+zone — so the entry notices a deletion immediately: it tracks its bound
+zone's state changes the same way (`zone.home` always exists, so only a
+non-home binding can be deleted out from under an entry) and schedules its
+own reload on the removal. The reconcile's zone-existence check stays as a
+backstop for a removal the entry never saw. Either way the reload's
+validation fails, and a repair raised alongside the failure stays visible
+until it addresses the issue. The repair offers the two ways out: take the
+user through the reconfigure flow to select a new zone (the healing reload
+loads the entry cleanly, and the entry's own setup removes the repair), or
+disable the entry for them.
 While the repair is open the failed entry contributes nothing: its routers
 do not poll, the engine withdraws its zone, and the devices only it saw go
 `unavailable` — unless a surviving zone still sees them, in which case the
@@ -522,9 +530,11 @@ old hub coordinator, scoped to a single zone. It owns:
   turns down join the queue's deferred FIFO, and the queue's drain spends
   them on freed slots (§4). Nothing waits on a round (§7), so a round keeps
   no record of the polls it started.
-- **The expiry timer** — re-armed at every publication; it fires when the last
-  usable sighting in this zone ages out of the keep-home window, so a tracker
-  can change state with no poll in flight.
+- **The expiry timer** — re-armed at every publication; it fires at the
+  *earliest* pending deadline among the zone's retained sightings — the next
+  stamp to age out of the keep-home window — and re-arms after each expiry
+  for the next one, so every stamp's claim ends at its own deadline and a
+  tracker can change state with no poll in flight.
 - **The follow-up refresh** — one pending task that runs a round right away
   after a subentry change; with polling disabled it also runs the first
   refresh and chases any change a poll's skip missed, through the queue's
@@ -546,9 +556,11 @@ queue's), the merged cross-zone verdict (the engine), entity state writes
   sightings are not evidence for the new one;
 - `healthy` — whether the last poll under the current settings succeeded; a
   new or rehosted router starts unhealthy;
-- `last_success` / `last_failure` — when the router last answered, and the
-  class of the last error (failures are logged again only when the class
-  changes).
+- `last_success` / `last_failure` — when the router's table was last read
+  successfully, and the class of the last error (failures are logged again
+  only when the class changes). `last_success` is anchored to the poll's
+  read-window start, not its completion, so the witness never outlives the
+  stamps its own read produced (below).
 
 `_UbusHost` is the client and lease state of one router address: the
 `aioubus` client (per-request timeout of 30 seconds) and the lease-reading
@@ -569,7 +581,12 @@ the router is healthy right now — a router whose last poll failed still holds
 its frozen table, and a sighting on it stays fresh and keeps claiming its zone
 until it ages out (§8). Health decides something else: a router counts toward
 its zone's `complete` — its ability to vouch for absence — only while
-`last_success` is within the window.
+`last_success` is within the window. Anchoring that clock to the read and
+not to the completion is what keeps the attestation honest: the stamps a
+poll produces are read at the start of its window and age out from that
+moment, so a witness anchored to completion would outlive them by the
+poll's duration — long enough for the zone to attest `not_home` in a gap
+where its newest observation still showed the device present (§8).
 
 ### The data model — stamps, views, presence
 
@@ -582,8 +599,9 @@ its zone's `complete` — its ability to vouch for absence — only while
   never polled contributes nothing; a router whose last poll failed still
   contributes its frozen table, because the engine needs a dead router's last
   sighting to know where the device was. One extra field carries the rule
-  machinery: `complete` (every configured router in the zone has answered a
-  poll within the window — the zone can vouch for absence). A zone with zero
+  machinery: `complete` (every configured router in the zone has read its
+  client table successfully within the window, the clock anchored to the
+  read — the zone can vouch for absence). A zone with zero
   configured routers satisfies this vacuously — it lists no devices, so it
   never blocks an absence claim — which matches the removal ruling: deleting
   routers stops tracking through them rather than freezing their devices. The
@@ -723,7 +741,10 @@ owner to release its live object and then the new owner to stand the entity
 up, seizing the registry entry by the shared MAC unique_id. The release
 completes before the create — Core rejects a create that overlaps the old
 owner's live object — and a tracker never keeps a live object on a platform
-that no longer owns it. The registry entry is re-parented to the new config
+that no longer owns it. A move asks only that the *reporting* entry be
+loaded: when the current owner is not loaded there is no live object to
+release — its trackers went unavailable with the unload — so the new owner
+stands the entity up directly (§9). The registry entry is re-parented to the new config
 entry first, then the client device's; the order is load-bearing, because
 moving a device cascade-deletes the entity entries linked to it under the
 old entry. The tracker keeps its entity ID and unique ID — the registry
@@ -750,8 +771,9 @@ at registration, so it reports the present verdict immediately rather than
 waiting for the next publication (the engine↔entry protocol, above).
 
 Its `async_update` — the body behind `homeassistant.update_entity` — is the
-thin non-blocking request described in §7: it nudges the debounced refreshes
-of the zone coordinators that feed it and returns. The platform module also
+thin request described in §7: it requests the refresh of every zone
+coordinator that feeds it and returns at once, the round being submit-only
+(§6). The platform module also
 carries the legacy YAML import path (importing a pre-config-entry YAML setup
 into the entry) and the repair issues that belong to it.
 
@@ -837,9 +859,11 @@ coordinator runs rounds the same way; the queue is shared.
    - the queue's drain spends the freed slot: it pops the deferred FIFO's
      head — the longest-waiting submit — and starts that router's poll;
      one entry per settle.
-6. **The expiry timer fires** when the last usable sighting in the zone leaves
-   the keep-home window — the zone's presence is recomputed and published with
-   no poll in flight, which is how a tracker's state changes on schedule.
+6. **The expiry timer fires** at the earliest pending deadline among the
+   zone's retained sightings — the next one to leave the keep-home window —
+   and re-arms for the next; the zone's presence is recomputed and published
+   with no poll in flight, which is how a tracker's state changes on
+   schedule.
 
 Why it is shaped this way:
 
@@ -877,42 +901,54 @@ The service is thin: `homeassistant.update_entity` rewrites the entity's state
 with `force_refresh`, which first calls the `async_update` hook when the
 entity has one, then writes the state from whatever data the entity holds.
 Core's standard implementation of that hook — `CoordinatorEntity.async_update`
-— is the nudge this design keeps: a debounced `async_request_refresh()` that
-“waits a bit to see if it can batch” requests, is a no-op inside its cooldown
-or while a refresh is already scheduled or running, and serializes against
-interval ticks through the debouncer's lock. The device-tracker bases
-(`TrackerEntity`, `ScannerEntity`, `BaseScannerEntity`) never override the
-hook, so across integrations the service nudges a debounced, non-blocking
-refresh at most — the classic “really fetch fresh data in `async_update`”
-pattern lives in the sensor world (executor `_update` entities), not here.
+— is `await coordinator.async_request_refresh()`, and what the debouncer
+behind it does with the request is not "drop it": with the debouncer free
+(its 10-second cooldown clear, no refresh running) the immediate debouncer
+runs the refresh inline and the caller awaits it; a call that lands while a
+refresh is running or a cooldown timer is pending schedules at most one
+follow-up run at the end of the cooldown, and a follow-up whose timer
+expires while a refresh is still running is dropped, the running refresh
+being the fresh one. The hook therefore holds its caller for one refresh,
+and serializes against interval ticks through the debouncer's lock. The
+device-tracker bases (`TrackerEntity`, `ScannerEntity`, `BaseScannerEntity`)
+never override the hook — the classic "really fetch fresh data in
+`async_update`" pattern lives in the sensor world (executor `_update`
+entities), not here.
 
-ubus follows the convention. The tracker belongs to one entry but spans every
-zone, so it is not a `CoordinatorEntity` and cannot inherit the standard hook;
-it keeps its own thin `async_update` that mirrors it — nudging the debounced
-refresh of every zone coordinator that feeds the tracker, each a no-op when
-that zone already has one scheduled or in flight — and returns at once. A
-burst of calls, or a call while a round is running, coalesces into the
-refresh that is already pending; the queue's one-poll-per-address rule keeps
-overlapping rounds from double-polling a router.
+ubus keeps that shape and takes the wait out of it. The tracker belongs to
+one entry but spans every zone, so it is not a `CoordinatorEntity` and
+cannot inherit the standard hook; it keeps its own thin `async_update` that
+mirrors it — requesting the refresh of every zone coordinator that feeds
+the tracker — and returns at once, because a ubus round is submit-only (§6):
+even the inline run the debouncer performs when free finishes with the
+round's submits handed to the queue and no answer in hand, and the answers
+are published the moment they land. A burst of calls, or a call while a
+round is running, coalesces into the one pending follow-up; the queue's
+one-poll-per-address rule keeps overlapping rounds from double-polling a
+router. The return-at-once is thus a ubus-specific property of the
+submit-only round — not a non-blocking contract Core's debouncer provides —
+and the freshness trade below is ubus's own, stated as such.
 
 What this drops from the earlier design: the blocking override — the
 immediate `async_refresh()` that skipped the debouncer, plus the
 `async_wait_for_router_polls` wait — the five wait rules, and the round's
 poll record, whose only consumer was the wait. The old reason for skipping
-the debouncer died with the blocking contract: a blocking caller inside the
-cooldown would have waited on the previous round's data, so it needed an
-immediate round. A non-blocking caller has no such need — the debounced
-request *is* the standard behavior, and the coalescing it provides is a
-feature.
+the debouncer died with the blocking contract: it only ever served a caller
+that had to wait for fresh data inside the cooldown. A ubus caller never
+has to — the round is submit-only and freshness arrives by publication — so
+the debounced request is all the request needs, and the coalescing it
+provides is a feature.
 
 The trade, stated plainly: an automation that calls `update_entity` and
 immediately reads the tracker can still see the previous round's values.
 Freshness arrives by publication, not by a wait contract — every answer is
 applied and published the moment it lands (§6), the drain spends freed slots
-on deferred routers, and the interval re-polls every 30 seconds. That is true
-of every coordinator-backed integration today; ubus gains nothing by being
-the one device_tracker that blocks, and the wait machinery it carried was
-written from scratch in this PR with no precedent to inherit.
+on deferred routers, and the interval re-polls every 30 seconds. Other
+coordinator-backed integrations do not make this trade: their awaited inline
+refresh fetches, so the caller returns with fresh data in hand. ubus gains
+nothing by being the one device_tracker that blocks — the wait machinery it
+carried was written from scratch in this PR with no precedent to inherit —
+and its submit-only round is what lets the request return without it.
 
 ## 8. How presence is decided
 
@@ -943,10 +979,14 @@ entry. An attestation with no zone — stamped for a device with no active
 sighting, never sighted or not yet re-sighted after a restart — is sticky for
 the default window (180 seconds), the one window value the design fixes
 independently of tuning. Router liveness also uses W: a router
-is a valid witness — its zone counts as `complete` — only while it has
-answered a poll within W, so a zone with a longer `consider_home` keeps a
-router that has gone quiet counted as a witness longer, exactly as it keeps
-that zone's sightings fresh longer — one window, one trust horizon. The
+is a valid witness — its zone counts as `complete` — only while its last
+successful read of the client table is within W, and that clock is anchored
+to the read's start, not the poll's completion, so a witness never outlives
+the stamps its own read produced: the zone cannot attest an absence in a
+gap where its newest observation still showed the device present. So a zone
+with a longer `consider_home` keeps a router that has gone quiet counted as
+a witness longer, exactly as it keeps that zone's sightings fresh longer —
+one window, one trust horizon. The
 router-unreachable repair threshold (~10 minutes, R6) is a separate clock that
 only raises the repair; it never feeds completeness and never writes a router
 off. Because completeness fails at W and the repair waits for ~10 minutes, a
@@ -1046,14 +1086,20 @@ escapable by re-sighting and costs no storage lifecycle; its price is the
 post-restart slowdown, which is conservative — `unavailable`, never a wrong
 `not_home` — and named by the router-unreachable repair (R6).
 
-**Expiry without polls.** Every publication re-arms a timer for the moment the
-last usable sighting in the zone leaves the window; when it fires, the zone's
-presence is recomputed and published, and an attestation is stamped if the veto
-is satisfied — so `home → not_home` arrives on time even when nothing is being
-polled. The reverse decay is not on this timer: a `not_home` attestation ages
-into `unavailable` only when the next poll re-evaluates it. If every router
-goes dark no poll can run, and a device holds its last attested `not_home`
-until a poll succeeds again or Home Assistant restarts.
+**Expiry without polls.** Every publication re-arms a timer for the earliest
+pending deadline among the zone's retained sightings — the next one to leave
+the window — and each firing re-arms for the next, so no stamp outlives its
+own claim; when it fires, the zone's presence is recomputed and published,
+and an attestation is stamped if the veto is satisfied — so `home → not_home`
+arrives on time even when nothing is being polled. The reverse decay is not
+on this timer: a `not_home` attestation ages into `unavailable` when the next
+settle re-evaluates it — and every poll settles, success or failure alike
+(§6), so with polling on the decay lands within one poll cycle even when
+every router is dark, because a dark router makes polls fail, not stop. Only
+a polling-disabled entry holds its last attested `not_home` across dark
+routers: the inert window never elapses, so even a triggered poll
+re-evaluates against it without decay, and the attestation holds until the
+device is re-sighted or Home Assistant restarts.
 
 **Provenance.** There is no separate trajectory list. The engine's active
 sighting *is* the provenance — it names the router, its zone, and the hostname
@@ -1106,14 +1152,20 @@ the loaded zones (§8). When a loaded entry stops being loaded, the engine
 withdraws its zone: its routers publish nothing, and its trackers — live
 objects on the unloaded entry's platform — go unavailable. The withdrawn
 entry keeps registry ownership of its trackers: the unload itself moves
-nothing; ownership moves only on a latest-sighting change while both entries
-are loaded (§4, Ownership) or on permanent removal (§4), so Core's own reload
-cycles (enabling a tracker reloads the entry, below) restore the same
-ownership on reload instead of churning every device installation-wide. A
-device whose only witnesses were in the failed zone has no loaded evidence
-behind it and goes `unavailable`; a device a surviving zone also sees
-recovers that zone's verdict through the subscribe bootstrap when the entry
-loads again. The withdrawn zone also stays in the `Seen(D)` of the devices it
+nothing; ownership moves on any latest-sighting change whose reporting entry
+is loaded (§4, Ownership) — the unloaded owner has no live object to hand
+off to and its trackers have already gone unavailable with the unload, so
+holding ownership there would let a failed entry suppress a surviving zone's
+verdict — or on permanent removal (§4). A reload cycle that changes no
+sighting still moves nothing, so Core's own reload cycles (enabling a
+tracker reloads the entry, below) restore the same ownership on reload
+instead of churning every device installation-wide; the churn a down-owner
+window allows is bounded to the devices a surviving zone actually sights
+during it — the same flicker cost a roaming device pays. A device whose only
+witnesses were in the failed zone has no loaded evidence behind it and goes
+`unavailable`; a device a surviving zone also sees moves to that zone's
+owner on its next latest-sighting change and publishes from there, without
+waiting for the failed entry to load. The withdrawn zone also stays in the `Seen(D)` of the devices it
 sighted: `Seen(D)` is a historical record, and a withdrawn zone is not
 `complete` — it may still be holding the device — so it keeps vetoing new
 absence claims for those devices until the zone loads again and answers a
@@ -1203,8 +1255,8 @@ least, the rewrite's suite must establish:
   address another entry configures.
 - **Live reconfiguration and manual refresh (R5, R7):** the signature guard
   discards an in-flight poll under old settings, a change re-polls right
-  away, and `homeassistant.update_entity` debounces into a non-blocking
-  nudge.
+  away, and `homeassistant.update_entity` requests the rounds through the
+  debounced refresh and returns without waiting for answers.
 - **Error handling (§9):** a failed entry contributes nothing while a
   surviving zone's verdict stands; the 10-minute repair raises at the
   threshold and deletes on success; the non-polling immediate-repair rule.
@@ -1398,15 +1450,18 @@ every owner of in-flight state to handle a half-finished world. Polls always
 settle; the result callback discards what is no longer valid (shut down,
 router removed, settings changed mid-poll) and applies the rest.
 
-**Why doesn't the manual refresh block until fresh?** Because that is not
-what the service is for anywhere else: the device-tracker bases leave the
-`async_update` hook alone, and coordinator-backed entities nudge a debounced,
-non-blocking refresh at most — `CoordinatorEntity` implements exactly this.
-The blocking semantics ubus carried were written from scratch in this PR
-(five wait rules, a round record, a reconfigure-mid-wait case) with no
-precedent to inherit. Freshness arrives by publication instead: every answer
-is published the moment it lands, so a nudged round refreshes the tracker
-within seconds without any caller waiting for it (§7).
+**Why doesn't the manual refresh block until fresh?** Because the answers do
+not exist when the round returns: a round only submits its routers to the
+queue (§6). `CoordinatorEntity`'s hook does await a refresh — the standard
+debouncer runs it inline when free and coalesces bursts into one pending
+follow-up (§7) — but for a submit-only round even that awaited run finishes
+with no answer in hand, so ubus mirrors the hook's shape and keeps its
+return-at-once as a property of the round, not of a non-blocking debouncer
+Core does not have. The blocking semantics ubus carried were written from
+scratch in this PR (five wait rules, a round record, a reconfigure-mid-wait
+case) with no precedent to inherit. Freshness arrives by publication
+instead: every answer is published the moment it lands, so a requested round
+refreshes the tracker within seconds without any caller waiting for it (§7).
 
 **Why arrival order?** With a global cap, somebody is always skipped. Serving
 the submit that has waited longest makes the skips rotate instead of
@@ -1432,10 +1487,12 @@ the new settings.
 sighting claims its zone regardless of whether the seer is still up, because
 the sighting is evidence the device *was* there and the grace window holds it
 while fresh; a router's death does not retroactively un-see it. Health decides
-*witnesshood*: a router counts toward its zone's `complete` only while
-`last_success` is within the window, and a zone that is not `complete` cannot
-vouch for absence. So a dead router holds its last sighting's freshness, then
-blocks new `not_home` claims for the devices it has seen (§8).
+*witnesshood*: a router counts toward its zone's `complete` only while its
+last successful table read is within the window — anchored to the read, not
+the poll's completion, so the witness never outlives the stamps it produced
+(§4) — and a zone that is not `complete` cannot vouch for absence. So a dead
+router holds its last sighting's freshness, then blocks new `not_home`
+claims for the devices it has seen (§8).
 
 **Why doesn't a dead router's device become `not_home` once `consider_home`
 passes?** Because the router's failure is evidence about the router, not the
@@ -1502,7 +1559,7 @@ files marked *new* are yet to be written.
 | `__init__.py` | entry lifecycle wiring; the CEV 1 → CEV 2 migration handler and startup pass; the update listener's routing; engine bootstrap | adapted |
 | `coordinator.py` | the per-zone data coordinator, router state, the data model, per-zone presence computation and publication, rounds, `consider_home` | adapted |
 | `poll_queue.py` | the shared poll queue — the sole owner of in-flight polls and of the deferred FIFO, and the installation's one drain | adapted |
-| `device_tracker.py` | the tracker platform: tracker creation, the entity (state, availability, attributes, the thin non-blocking `async_update`, the dynamic zone override), the legacy YAML import | adapted |
+| `device_tracker.py` | the tracker platform: tracker creation, the entity (state, availability, attributes, the thin submit-only `async_update`, the dynamic zone override), the legacy YAML import | adapted |
 | engine module | the global presence merger: cross-zone merge, §8 verdict computation (active sighting, `Seen(D)`, attestation, scoped veto), directing entries to create/move entities, `in_zones` | *new* (name TBD) |
 | `config_flow.py` | the zone-entry flow (zone picker, uniqueness abort, zone reconfigure), the router subentry flow, the options flow | adapted |
 | `const.py` | domain, storage keys, schema version, defaults, the signal name, the zone option | adapted |
