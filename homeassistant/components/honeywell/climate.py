@@ -84,7 +84,7 @@ HW_FAN_MODE_TO_HA = {
     "follow schedule": FAN_AUTO,
 }
 
-SCAN_INTERVAL = dt.timedelta(minutes=5)
+SCAN_INTERVAL = dt.timedelta(minutes=1)
 
 
 async def async_setup_entry(
