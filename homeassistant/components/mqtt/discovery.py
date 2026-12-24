@@ -356,6 +356,8 @@ async def async_clear_removed_device_discovery_topics(
     # The topics that describe the removed child device, with their origin
     child_device_topics: dict[str, str] = {}
     other_topics: set[str] = set()
+    # The topics that also describe components of another device
+    other_device_topics: set[str] = set()
     # A pending component can already have entities, while its platform is loaded
     for payload in chain(
         (
@@ -385,9 +387,10 @@ async def async_clear_removed_device_discovery_topics(
             },
             config_entry_id=config_entry_id,
         )
-        if main_device_id not in (device.id for device in devices):
-            continue
         topic: str = payload.discovery_data[ATTR_DISCOVERY_TOPIC]
+        if main_device_id not in (device.id for device in devices):
+            other_device_topics.add(topic)
+            continue
         if (
             child_device := device_config.get(CONF_CHILD_DEVICE)
         ) and not identifiers.isdisjoint(child_device[CONF_IDENTIFIERS]):
@@ -443,6 +446,8 @@ async def async_clear_removed_device_discovery_topics(
             await async_cleanup_device_registry(hass, main_device_id, config_entry_id)
         if device_registry.async_get(main_device_id) is not None:
             topics = set(child_device_topics)
+        # After a parent change, the topic also describes the new parent device
+        topics -= other_device_topics
     for topic in sorted(topics):
         await async_publish(hass, topic, None, retain=True)
     if configured_entity_ids:
