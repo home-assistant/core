@@ -5,6 +5,7 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+from pytest_homeassistant.common import MockUser, async_capture_events
 from pytest_homeassistant.typing import WebSocketGenerator
 from webrtc_models import RTCIceCandidate, RTCIceCandidateInit, RTCIceServer
 
@@ -228,9 +229,12 @@ async def provide_webrtc_answer(stream_source: str, offer: str, stream_id: str) 
 
 @pytest.mark.usefixtures("mock_test_webrtc_cameras")
 async def test_websocket_webrtc_offer(
-    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_admin_user: MockUser,
 ) -> None:
     """Test initiating a WebRTC stream with offer and answer."""
+    view_events = async_capture_events(hass, "camera_view_started")
     client = await hass_ws_client(hass)
     await client.send_json_auto_id(
         {
@@ -258,6 +262,7 @@ async def test_websocket_webrtc_offer(
         "type": "answer",
         "answer": WEBRTC_ANSWER,
     }
+    assert [event.context.user_id for event in view_events] == [hass_admin_user.id]
 
     # Unsubscribe/Close session
     await client.send_json_auto_id(

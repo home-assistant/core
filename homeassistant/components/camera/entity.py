@@ -16,8 +16,12 @@ from webrtc_models import RTCIceCandidateInit
 from homeassistant.components.labs import async_is_preview_feature_enabled
 from homeassistant.components.stream import Stream, create_stream
 from homeassistant.components.web_rtc import async_get_ice_servers
-from homeassistant.const import CONTENT_TYPE_MULTIPART, EntityStateAttribute
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    CONTENT_TYPE_MULTIPART,
+    EntityStateAttribute,
+)
+from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import Entity, EntityDescription
 
@@ -43,6 +47,10 @@ from .webrtc import (
 )
 
 _RND: Final = SystemRandom()
+
+EVENT_CAMERA_VIEW_STARTED: Final = "camera_view_started"
+# The frontend requests an open MJPEG stream again every 5 minutes
+VIEW_TIMEOUT: Final = 360
 
 
 class CameraEntityDescription(EntityDescription, frozen_or_thawed=True):
@@ -167,6 +175,7 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         self.async_update_token()
         self._create_stream_lock: asyncio.Lock | None = None
         self._webrtc_provider: CameraWebRTCProvider | None = None
+        self._viewing_until: dict[str | None, float] = {}
         self._supports_native_async_webrtc = (
             type(self).async_handle_async_webrtc_offer
             != Camera.async_handle_async_webrtc_offer
@@ -401,6 +410,19 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """Update the used token."""
         self.access_tokens.append(hex(_RND.getrandbits(256))[2:])
         self.__dict__.pop("entity_picture", None)
+
+    @final
+    @callback
+    def async_track_view(self, context: Context) -> None:
+        """Fire an event if the user of the context was not viewing the camera yet."""
+        now = time.monotonic()
+        if now >= self._viewing_until.get(context.user_id, 0):
+            self.hass.bus.async_fire(
+                EVENT_CAMERA_VIEW_STARTED,
+                {ATTR_ENTITY_ID: self.entity_id},
+                context=context,
+            )
+        self._viewing_until[context.user_id] = now + VIEW_TIMEOUT
 
     @callback
     @override

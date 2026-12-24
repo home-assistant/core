@@ -11,8 +11,11 @@ from typing import Any
 from unittest.mock import ANY, AsyncMock, Mock, PropertyMock, mock_open, patch
 
 from aiohttp import hdrs
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
+    MockUser,
+    async_capture_events,
     async_fire_time_changed,
     import_and_test_deprecated_constant,
     import_and_test_deprecated_constant_enum,
@@ -22,6 +25,7 @@ from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerat
 
 from homeassistant.components import camera
 from homeassistant.components.camera import (
+    TOKEN_CHANGE_INTERVAL,
     Camera,
     CameraService,
     CameraServiceArgument,
@@ -34,16 +38,18 @@ from homeassistant.components.camera.const import (
     PREVIEW_FEATURE_TWO_WAY_AUDIO,
     StreamType,
 )
+from homeassistant.components.camera.entity import VIEW_TIMEOUT
 from homeassistant.components.camera.helper import get_camera_from_entity_id
 from homeassistant.components.camera.prefs import get_dynamic_camera_stream_settings
 from homeassistant.components.labs import async_update_preview_feature
 from homeassistant.components.websocket_api import TYPE_RESULT
 from homeassistant.const import (
+    ATTR_ENTITY_ID,
     EVENT_HOMEASSISTANT_STARTED,
     STATE_UNAVAILABLE,
     TargetKey,
 )
-from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, Context, HomeAssistant
 from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -403,6 +409,7 @@ async def test_websocket_stream_no_source(
 ) -> None:
     """Test camera/stream websocket command with camera with no source."""
     await async_setup_component(hass, DOMAIN, {})
+    view_events = async_capture_events(hass, "camera_view_started")
 
     # Request playlist through WebSocket
     client = await hass_ws_client(hass)
@@ -415,14 +422,19 @@ async def test_websocket_stream_no_source(
     assert msg["id"] == 6
     assert msg["type"] == TYPE_RESULT
     assert not msg["success"]
+    assert not view_events
 
 
 @pytest.mark.usefixtures("mock_camera", "mock_stream")
 async def test_websocket_camera_stream(
-    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, mock_create_stream: Mock
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_admin_user: MockUser,
+    mock_create_stream: Mock,
 ) -> None:
     """Test camera/stream websocket command."""
     await async_setup_component(hass, DOMAIN, {})
+    view_events = async_capture_events(hass, "camera_view_started")
 
     with patch(
         "homeassistant.components.demo.camera.DemoCamera.stream_source",
@@ -441,6 +453,7 @@ async def test_websocket_camera_stream(
         assert msg["type"] == TYPE_RESULT
         assert msg["success"]
         assert msg["result"]["url"][-13:] == "playlist.m3u8"
+        assert [event.context.user_id for event in view_events] == [hass_admin_user.id]
 
 
 @pytest.mark.usefixtures("mock_camera")
@@ -652,9 +665,10 @@ async def test_play_stream_service_no_source(hass: HomeAssistant) -> None:
 
 @pytest.mark.usefixtures("mock_camera", "mock_stream")
 async def test_handle_play_stream_service(
-    hass: HomeAssistant, mock_create_stream: Mock
+    hass: HomeAssistant, hass_admin_user: MockUser, mock_create_stream: Mock
 ) -> None:
     """Test camera play_stream service."""
+    view_events = async_capture_events(hass, "camera_view_started")
     await async_process_ha_core_config(
         hass,
         {"external_url": "https://example.com"},
@@ -673,10 +687,18 @@ async def test_handle_play_stream_service(
                 CameraServiceArgument.MEDIA_PLAYER: "media_player.test",
             },
             blocking=True,
+            context=Context(user_id=hass_admin_user.id),
         )
         # So long as we request the stream, the rest should be covered
         # by the play_media service tests.
         assert mock_create_stream.endpoint_url.called
+
+        # Other integrations request a stream without a user
+        await camera.async_request_stream(hass, "camera.demo_camera", "hls")
+        assert [event.context.user_id for event in view_events] == [
+            hass_admin_user.id,
+            None,
+        ]
 
 
 @pytest.mark.usefixtures("mock_stream")
@@ -830,6 +852,61 @@ async def test_camera_proxy_authenticated_unknown_entity(
 
 
 @pytest.mark.usefixtures("mock_camera")
+@pytest.mark.parametrize("view", ["camera_proxy", "camera_proxy_stream"])
+async def test_view_started(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    hass_admin_user: MockUser,
+    hass_read_only_access_token: str,
+    hass_read_only_user: MockUser,
+    freezer: FrozenDateTimeFactory,
+    view: str,
+) -> None:
+    """Test a user who keeps requesting a camera started viewing once."""
+    view_events = async_capture_events(hass, "camera_view_started")
+    url = f"/api/{view}/camera.demo_camera"
+    client = await hass_client()
+
+    for _ in range(3):
+        assert (await client.get(url)).status == HTTPStatus.OK
+        freezer.tick(VIEW_TIMEOUT - 1)
+    assert len(view_events) == 1
+    assert view_events[0].data == {ATTR_ENTITY_ID: "camera.demo_camera"}
+    assert view_events[0].context.user_id == hass_admin_user.id
+
+    await (await hass_client(hass_read_only_access_token)).get(url)
+    freezer.tick(1)
+    await client.get(url)
+    assert [event.context.user_id for event in view_events[1:]] == [
+        hass_read_only_user.id,
+        hass_admin_user.id,
+    ]
+
+
+@pytest.mark.usefixtures("mock_camera")
+async def test_view_started_without_user(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a stream is a view without a user, but the entity picture is not."""
+    view_events = async_capture_events(hass, "camera_view_started")
+    state = hass.states.get("camera.demo_camera")
+    url = state.attributes["entity_picture"]
+    client = await hass_client_no_auth()
+
+    assert (await client.get(url)).status == HTTPStatus.OK
+    assert not view_events
+
+    # The frontend requests the stream again when the access token changes
+    for _ in range(2):
+        resp = await client.get(url.replace("camera_proxy", "camera_proxy_stream"))
+        assert resp.status == HTTPStatus.OK
+        freezer.tick(TOKEN_CHANGE_INTERVAL)
+    assert [event.context.user_id for event in view_events] == [None]
+
+
+@pytest.mark.usefixtures("mock_camera")
 async def test_state_streaming(hass: HomeAssistant) -> None:
     """Camera state."""
     demo_camera = hass.states.get("camera.demo_camera")
@@ -884,6 +961,7 @@ async def test_use_stream_for_stills(
     """Test that the component can grab images from stream."""
 
     client = await hass_client()
+    view_events = async_capture_events(hass, "camera_view_started")
 
     with (
         patch(
@@ -905,6 +983,7 @@ async def test_use_stream_for_stills(
         await hass.async_block_till_done()
         mock_stream_source.assert_called_once()
         assert resp.status == HTTPStatus.INTERNAL_SERVER_ERROR
+        assert not view_events
 
     with (
         patch(

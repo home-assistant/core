@@ -399,6 +399,11 @@ class CameraImageView(CameraView):
         except (HomeAssistantError, ValueError) as ex:
             raise web.HTTPInternalServerError from ex
 
+        context = self.context(request)
+        # The frontend loads the entity picture, which has no user, by itself
+        if context.user_id:
+            camera.async_track_view(context)
+
         return web.Response(body=image.content, content_type=image.content_type)
 
 
@@ -411,6 +416,8 @@ class CameraMjpegStream(CameraView):
     @override
     async def handle(self, request: web.Request, camera: Camera) -> web.StreamResponse:
         """Serve camera stream, possibly with interval."""
+        camera.async_track_view(self.context(request))
+
         if (interval_str := request.query.get("interval")) is None:
             try:
                 stream = await camera.handle_async_mjpeg_stream(request)
@@ -467,7 +474,9 @@ async def ws_camera_stream(
     try:
         entity_id = msg["entity_id"]
         camera = get_camera_from_entity_id(hass, entity_id)
-        url = await async_stream_endpoint_url(hass, camera, fmt=msg["format"])
+        url = await async_stream_endpoint_url(
+            hass, camera, fmt=msg["format"], context=connection.context(msg)
+        )
         connection.send_result(msg["id"], {"url": url})
     except HomeAssistantError as ex:
         _LOGGER.error("Error requesting stream: %s", ex)

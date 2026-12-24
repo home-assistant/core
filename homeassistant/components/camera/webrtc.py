@@ -276,6 +276,7 @@ async def ws_webrtc_offer(
     connection.subscriptions[msg["id"]] = partial(
         camera.close_webrtc_session, session_id
     )
+    camera.async_track_view(connection.context(msg))
 
     connection.send_message(websocket_api.result_message(msg["id"]))
 

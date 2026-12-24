@@ -107,7 +107,7 @@ async def _async_handle_play_stream_service(
     """Handle play stream services calls."""
     hass = camera.hass
     fmt = service_call.data[CameraServiceArgument.FORMAT]
-    url = await async_stream_endpoint_url(camera.hass, camera, fmt)
+    url = await async_stream_endpoint_url(hass, camera, fmt, service_call.context)
     url = f"{get_url(hass)}{url}"
 
     await hass.services.async_call(
