@@ -118,6 +118,7 @@ DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.TIMESTAMP,
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=minutes_to_datetime,
+        ignored_variance=timedelta(minutes=4),
     ),
     TessieSensorEntityDescription(
         key="charge_state_battery_range",
@@ -551,7 +552,7 @@ class TessieVehicleSensorEntity(TessieEntity, SensorEntity):
     def native_value(self) -> StateType | datetime:
         """Return the state of the sensor."""
         value = self.entity_description.value_fn(self.get())
-        if self._ignore_variance is not None:
+        if self._ignore_variance is not None and value is not None:
             return self._ignore_variance(cast(datetime, value))
         return value
 
