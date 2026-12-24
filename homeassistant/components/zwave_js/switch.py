@@ -24,7 +24,7 @@ from homeassistant.helpers.dispatcher import (
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from .const import DOMAIN
+from .const import DOMAIN, SWITCH_BINARY_CURRENT_VALUE_SCHEMA
 from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity, ZWaveNodeBaseEntity
 from .models import (
     NewZWaveDiscoverySchema,
@@ -283,6 +283,17 @@ class ZWaveBetaFirmwareSwitch(ZWaveNodeBaseEntity, SwitchEntity, RestoreEntity):
 
 
 DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
+    # Vision Security ZL7432 In Wall Dual Relay Switch
+    NewZWaveDiscoverySchema(
+        platform=Platform.SWITCH,
+        manufacturer_id={0x0109},
+        product_id={0x1711, 0x1717},
+        product_type={0x2017},
+        primary_value=SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
+        assumed_state=True,
+        entity_description=SwitchEntityDescription(key="binary_switch"),
+        entity_class=ZWaveSwitch,
+    ),
     # Indicator CC
     NewZWaveDiscoverySchema(
         platform=Platform.SWITCH,

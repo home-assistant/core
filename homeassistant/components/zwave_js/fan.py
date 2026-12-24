@@ -3,7 +3,11 @@
 import math
 from typing import Any, cast, override
 
-from zwave_js_server.const import TARGET_VALUE_PROPERTY, CommandClass
+from zwave_js_server.const import (
+    CURRENT_VALUE_PROPERTY,
+    TARGET_VALUE_PROPERTY,
+    CommandClass,
+)
 from zwave_js_server.const.command_class.multilevel_switch import SET_TO_PREVIOUS_VALUE
 from zwave_js_server.const.command_class.thermostat import (
     THERMOSTAT_FAN_MODE_PROPERTY,
@@ -29,8 +33,17 @@ from homeassistant.util.percentage import (
     ranged_value_to_percentage,
 )
 
-from .const import DOMAIN
-from .discovery_data_template import FanValueMapping, FanValueMappingDataTemplate
+from .const import (
+    DOMAIN,
+    SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+    SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA,
+)
+from .discovery_data_template import (
+    ConfigurableFanValueMappingDataTemplate,
+    FanValueMapping,
+    FanValueMappingDataTemplate,
+    FixedFanValueMappingDataTemplate,
+)
 from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
 from .helpers import get_value_of_zwave_value
 from .models import (
@@ -39,6 +52,7 @@ from .models import (
     ZwaveDiscoveryInfo,
     ZwaveJSConfigEntry,
     ZWaveValueDiscoverySchema,
+    ZwaveValueID,
 )
 
 PARALLEL_UPDATES = 0
@@ -64,8 +78,6 @@ async def async_setup_entry(
         entities: list[ZWaveBaseEntity] = []
         if isinstance(info, NewZwaveDiscoveryInfo):
             entities.append(info.entity_class(config_entry, driver, info))
-        elif info.platform_hint == "has_fan_value_mapping":
-            entities.append(ValueMappingZwaveFan(config_entry, driver, info))
         else:
             entities.append(ZwaveFan(config_entry, driver, info))
 
@@ -90,7 +102,10 @@ class ZwaveFan(ZWaveBaseEntity, FanEntity):
     )
 
     def __init__(
-        self, config_entry: ZwaveJSConfigEntry, driver: Driver, info: ZwaveDiscoveryInfo
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize the fan."""
         super().__init__(config_entry, driver, info)
@@ -176,7 +191,10 @@ class ValueMappingZwaveFan(ZwaveFan):
     """A Zwave fan with a value mapping data (e.g., 1-24 is low)."""
 
     def __init__(
-        self, config_entry: ZwaveJSConfigEntry, driver: Driver, info: ZwaveDiscoveryInfo
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize the fan."""
         super().__init__(config_entry, driver, info)
@@ -436,7 +454,145 @@ class ZwaveThermostatFan(ZWaveBaseEntity, FanEntity):
         return attrs
 
 
+FAN_VALUE_MAPPING_ENTITY_DESCRIPTION = FanEntityDescription(key="fan_value_mapping")
+
 DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
+    # Honeywell 39358 In-Wall Fan Control using switch multilevel CC
+    NewZWaveDiscoverySchema(
+        platform=Platform.FAN,
+        entity_class=ValueMappingZwaveFan,
+        entity_description=FAN_VALUE_MAPPING_ENTITY_DESCRIPTION,
+        manufacturer_id={0x0039},
+        product_id={0x3131},
+        product_type={0x4944},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        required_values=[SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA],
+        data_template=FixedFanValueMappingDataTemplate(
+            FanValueMapping(speeds=[(1, 32), (33, 66), (67, 99)]),
+        ),
+    ),
+    # GE/Jasco - In-Wall Smart Fan Control - 12730 / ZW4002
+    NewZWaveDiscoverySchema(
+        platform=Platform.FAN,
+        entity_class=ValueMappingZwaveFan,
+        entity_description=FAN_VALUE_MAPPING_ENTITY_DESCRIPTION,
+        manufacturer_id={0x0063},
+        product_id={0x3034},
+        product_type={0x4944},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        data_template=FixedFanValueMappingDataTemplate(
+            FanValueMapping(speeds=[(1, 33), (34, 67), (68, 99)]),
+        ),
+    ),
+    # GE/Jasco - In-Wall Smart Fan Controls - 14314 / ZW4002
+    NewZWaveDiscoverySchema(
+        platform=Platform.FAN,
+        entity_class=ValueMappingZwaveFan,
+        entity_description=FAN_VALUE_MAPPING_ENTITY_DESCRIPTION,
+        manufacturer_id={0x0063},
+        product_id={
+            0x3131,
+            0x3138,  # 14314 / ZW4002
+        },
+        product_type={0x4944},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        data_template=FixedFanValueMappingDataTemplate(
+            FanValueMapping(speeds=[(1, 32), (33, 66), (67, 99)]),
+        ),
+    ),
+    # GE/Jasco - In-Wall Smart Fan Controls - 14287 / 55258 / ZW4002
+    NewZWaveDiscoverySchema(
+        platform=Platform.FAN,
+        entity_class=ValueMappingZwaveFan,
+        entity_description=FAN_VALUE_MAPPING_ENTITY_DESCRIPTION,
+        manufacturer_id={0x0063},
+        product_id={0x3337},
+        product_type={0x4944},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        data_template=FixedFanValueMappingDataTemplate(
+            FanValueMapping(speeds=[(1, 33), (34, 66), (67, 99)]),
+        ),
+    ),
+    # GE/Jasco - In-Wall Smart Fan Controls - 58446 / ZWA4013
+    NewZWaveDiscoverySchema(
+        platform=Platform.FAN,
+        entity_class=ValueMappingZwaveFan,
+        entity_description=FAN_VALUE_MAPPING_ENTITY_DESCRIPTION,
+        manufacturer_id={0x0063},
+        product_id={0x3533},
+        product_type={0x4944},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        data_template=FixedFanValueMappingDataTemplate(
+            FanValueMapping(speeds=[(1, 25), (26, 50), (51, 75), (76, 99)]),
+        ),
+    ),
+    # Leviton ZW4SF fan controllers using switch multilevel CC
+    NewZWaveDiscoverySchema(
+        platform=Platform.FAN,
+        entity_class=ValueMappingZwaveFan,
+        entity_description=FAN_VALUE_MAPPING_ENTITY_DESCRIPTION,
+        manufacturer_id={0x001D},
+        product_id={0x0002},
+        product_type={0x0038},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        data_template=FixedFanValueMappingDataTemplate(
+            FanValueMapping(speeds=[(1, 25), (26, 50), (51, 75), (76, 99)]),
+        ),
+    ),
+    # Leviton VRF01 fan controllers using switch multilevel CC
+    NewZWaveDiscoverySchema(
+        platform=Platform.FAN,
+        entity_class=ValueMappingZwaveFan,
+        entity_description=FAN_VALUE_MAPPING_ENTITY_DESCRIPTION,
+        manufacturer_id={0x001D},
+        product_id={0x0209, 0x0334},
+        product_type={0x1001},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        data_template=FixedFanValueMappingDataTemplate(
+            FanValueMapping(speeds=[(1, 32), (33, 66), (67, 99)]),
+        ),
+    ),
+    # Inovelli LZW36 light / fan controller combo using switch multilevel CC
+    # The fan is endpoint 2, the light is endpoint 1.
+    NewZWaveDiscoverySchema(
+        platform=Platform.FAN,
+        entity_class=ValueMappingZwaveFan,
+        entity_description=FAN_VALUE_MAPPING_ENTITY_DESCRIPTION,
+        manufacturer_id={0x031E},
+        product_id={0x0001},
+        product_type={0x000E},
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SWITCH_MULTILEVEL},
+            endpoint={2},
+            property={CURRENT_VALUE_PROPERTY},
+            type={ValueType.NUMBER},
+        ),
+        data_template=FixedFanValueMappingDataTemplate(
+            FanValueMapping(
+                presets={1: "breeze"}, speeds=[(2, 33), (34, 66), (67, 99)]
+            ),
+        ),
+    ),
+    # HomeSeer HS-FC200+
+    NewZWaveDiscoverySchema(
+        platform=Platform.FAN,
+        entity_class=ValueMappingZwaveFan,
+        entity_description=FAN_VALUE_MAPPING_ENTITY_DESCRIPTION,
+        manufacturer_id={0x000C},
+        product_id={0x0001},
+        product_type={0x0203},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        data_template=ConfigurableFanValueMappingDataTemplate(
+            configuration_option=ZwaveValueID(
+                property_=5, command_class=CommandClass.CONFIGURATION, endpoint=0
+            ),
+            configuration_value_to_fan_value_mapping={
+                0: FanValueMapping(speeds=[(1, 33), (34, 66), (67, 99)]),
+                1: FanValueMapping(speeds=[(1, 24), (25, 49), (50, 74), (75, 99)]),
+            },
+        ),
+    ),
+    # thermostat fan
     NewZWaveDiscoverySchema(
         platform=Platform.FAN,
         primary_value=ZWaveValueDiscoverySchema(

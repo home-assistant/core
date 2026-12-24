@@ -10,9 +10,11 @@ from homeassistant.components.cover import (
     CoverEntityFeature,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import TeslaFleetConfigEntry
+from .const import DOMAIN
 from .entity import TeslaFleetVehicleEntity
 from .helpers import handle_vehicle_command
 from .models import TeslaFleetVehicleData
@@ -118,7 +120,8 @@ class TeslaFleetChargePortEntity(TeslaFleetVehicleEntity, CoverEntity):
     @override
     def _async_update_attrs(self) -> None:
         """Update the entity attributes."""
-        self._attr_is_closed = not self._value
+        value = self._value
+        self._attr_is_closed = None if value is None else not value
 
     @override
     async def async_open_cover(self, **kwargs: Any) -> None:
@@ -154,7 +157,8 @@ class TeslaFleetFrontTrunkEntity(TeslaFleetVehicleEntity, CoverEntity):
     @override
     def _async_update_attrs(self) -> None:
         """Update the entity attributes."""
-        self._attr_is_closed = self._value == CLOSED
+        value = self._value
+        self._attr_is_closed = None if value is None else value == CLOSED
 
     @override
     async def async_open_cover(self, **kwargs: Any) -> None:
@@ -184,11 +188,22 @@ class TeslaFleetRearTrunkEntity(TeslaFleetVehicleEntity, CoverEntity):
     @override
     def _async_update_attrs(self) -> None:
         """Update the entity attributes."""
-        self._attr_is_closed = self._value == CLOSED
+        value = self._value
+        self._attr_is_closed = None if value is None else value == CLOSED
+
+    def _raise_if_unknown(self) -> None:
+        """Refuse to toggle the rear trunk from an unknown position."""
+        # actuate_trunk is a toggle, so it cannot reach a set position from an unknown one.
+        if self.is_closed is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="rear_trunk_state_unknown",
+            )
 
     @override
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open rear trunk."""
+        self._raise_if_unknown()
         if self.is_closed is not False:
             await self.wake_up_if_asleep()
             await handle_vehicle_command(self.api.actuate_trunk(Trunk.REAR))
@@ -198,6 +213,7 @@ class TeslaFleetRearTrunkEntity(TeslaFleetVehicleEntity, CoverEntity):
     @override
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close rear trunk."""
+        self._raise_if_unknown()
         if self.is_closed is not True:
             await self.wake_up_if_asleep()
             await handle_vehicle_command(self.api.actuate_trunk(Trunk.REAR))
