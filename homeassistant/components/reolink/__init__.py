@@ -78,6 +78,28 @@ FIRMWARE_UPDATE_INTERVAL = timedelta(hours=24)
 CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
 
 
+# Binary sensor keys with the corresponding capability, which moved from
+# the channel as a whole (sub channel None) to sub channel 1 of the camera
+SUB_CHANNEL_MIGRATION = {
+    "motion": "motion_detection",
+    "face": "ai_face",
+    "person": "ai_people",
+    "vehicle": "ai_vehicle",
+    "pet": "ai_dog_cat",
+    "package": "ai_package",
+}
+
+# Smart AI binary sensor and number key prefixes with the corresponding
+# capability, the keys are followed by the type and/or the index of the zone
+SMART_AI_SUB_CHANNEL_MIGRATION = {
+    "crossline": "ai_crossline",
+    "intrusion": "ai_intrusion",
+    "linger": "ai_linger",
+    "forgotten_item": "ai_forgotten_item",
+    "taken_item": "ai_taken_item",
+}
+
+
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up Reolink shared code."""
 
@@ -461,6 +483,60 @@ async def async_remove_config_entry_device(
     return False
 
 
+def _migrate_sub_channel_entity(
+    entity_reg: er.EntityRegistry, entity: er.RegistryEntry, host: ReolinkHost
+) -> er.RegistryEntry:
+    """Migrate motion, AI and smart AI entities to a sub channel if needed.
+
+    These moved from the channel as a whole to a sub channel of the camera:
+    motion and AI entities to sub channel 1, smart AI entities to sub channel 0.
+    Can be removed in HA 2027.7
+    """
+    id_parts = entity.unique_id.split("_", 2)
+    if len(id_parts) < 3:
+        return entity
+
+    capability: str | None = None
+    sub_ch = 1
+    if entity.domain == Platform.BINARY_SENSOR:
+        capability = SUB_CHANNEL_MIGRATION.get(id_parts[2])
+    if capability is None and entity.domain in (
+        Platform.BINARY_SENSOR,
+        Platform.NUMBER,
+    ):
+        sub_ch = 0
+        capability = next(
+            (
+                cap
+                for key, cap in SMART_AI_SUB_CHANNEL_MIGRATION.items()
+                if id_parts[2].startswith(f"{key}_")
+            ),
+            None,
+        )
+    if capability is None:
+        return entity
+
+    if id_parts[1].isdigit():
+        ch = int(id_parts[1])
+    else:
+        ch = host.api.channel_for_uid(id_parts[1])
+    if not host.api.supported(ch, capability, sub_ch) or host.api.supported(
+        ch, capability
+    ):
+        return entity
+
+    new_id = f"{id_parts[0]}_{id_parts[1]}_sub{sub_ch:02d}_{id_parts[2]}"
+    _LOGGER.debug(
+        "Updating Reolink entity unique_id from %s to %s", entity.unique_id, new_id
+    )
+    existing_entity = entity_reg.async_get_entity_id(
+        entity.domain, entity.platform, new_id
+    )
+    if existing_entity is not None:
+        entity_reg.async_remove(existing_entity)
+    return entity_reg.async_update_entity(entity.entity_id, new_unique_id=new_id)
+
+
 def migrate_entity_ids(
     hass: HomeAssistant, config_entry_id: str, host: ReolinkHost
 ) -> None:
@@ -609,6 +685,8 @@ def migrate_entity_ids(
                 if existing_entity is not None:
                     entity_reg.async_remove(existing_entity)
                 entity_reg.async_update_entity(entity.entity_id, new_unique_id=new_id)
+
+        entity = _migrate_sub_channel_entity(entity_reg, entity, host)
 
         if entity.device_id in ch_device_ids:
             ch = ch_device_ids[entity.device_id]

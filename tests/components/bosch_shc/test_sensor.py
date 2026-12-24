@@ -10,7 +10,11 @@ from boschshcpy import (
     SHCRoomThermostat2,
     TerminalConfiguration,
 )
-from boschshcpy.services_impl import OutdoorSirenPowerSupplyService, ValveTappetService
+from boschshcpy.services_impl import (
+    OutdoorSirenPowerSupplyService,
+    RoomClimateControlService,
+    ValveTappetService,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
@@ -26,6 +30,7 @@ from homeassistant.util import dt as dt_util
 
 from .conftest import (
     battery_only_device,
+    climate_control_device,
     light_control_device,
     micromodule_blinds_device,
     micromodule_shutter_control_device,
@@ -573,3 +578,96 @@ async def test_plug_without_pv_has_no_yield_sensors(
     await setup_integration(hass, mock_config_entry)
 
     assert hass.states.get("sensor.smart_plug_energy_yield") is None
+
+
+@pytest.mark.parametrize(
+    "device_buckets",
+    [
+        {
+            "climate_controls": [
+                climate_control_device(
+                    next_setpoint_temperature=18.5,
+                    next_setpoint_temperature_change="2026-11-25T22:00:00Z",
+                    next_operation_mode=RoomClimateControlService.OperationMode.MANUAL,
+                )
+            ]
+        }
+    ],
+    indirect=True,
+)
+@pytest.mark.usefixtures("mock_session")
+async def test_next_setpoint_temperature(
+    hass: HomeAssistant,
+    mock_session: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """The room climate reports its next setpoint, change time and mode."""
+    mock_session.room.return_value.name = "Living Room"
+    await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get("sensor.living_room_next_setpoint_temperature")
+    assert state is not None
+    assert state.state == "18.5"
+    change = hass.states.get("sensor.living_room_next_setpoint_change")
+    assert change is not None
+    assert change.state == "2026-11-25T22:00:00+00:00"
+    mode = hass.states.get("sensor.living_room_next_operation_mode")
+    assert mode is not None
+    assert mode.state == "manual"
+
+
+@pytest.mark.parametrize(
+    "device_buckets",
+    [{"climate_controls": [climate_control_device()]}],
+    indirect=True,
+)
+async def test_next_setpoint_temperature_unknown(
+    hass: HomeAssistant,
+    mock_session: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Without a scheduled change the sensor is unknown."""
+    mock_session.room.return_value.name = "Living Room"
+    await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get("sensor.living_room_next_setpoint_temperature")
+    assert state is not None
+    assert state.state == STATE_UNKNOWN
+    for entity_id in (
+        "sensor.living_room_next_setpoint_change",
+        "sensor.living_room_next_operation_mode",
+    ):
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_UNKNOWN
+
+
+@pytest.mark.parametrize(
+    "device_buckets",
+    [{"climate_controls": [climate_control_device()]}],
+    indirect=True,
+)
+async def test_next_setpoint_shares_room_device_name(
+    hass: HomeAssistant,
+    mock_session: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Sensor, climate and binary sensor keep one device named after the room."""
+    mock_session.room.return_value.name = "Living Room"
+    with patch(
+        "homeassistant.components.bosch_shc.PLATFORMS",
+        [Platform.BINARY_SENSOR, Platform.CLIMATE, Platform.SENSOR],
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    entry = entity_registry.async_get("sensor.living_room_next_setpoint_temperature")
+    assert entry is not None
+    device = device_registry.async_get(entry.device_id)
+    assert device is not None
+    assert device.name == "Living Room"
+    platforms = {
+        item.domain for item in er.async_entries_for_device(entity_registry, device.id)
+    }
+    assert platforms == {"binary_sensor", "climate", "sensor"}
