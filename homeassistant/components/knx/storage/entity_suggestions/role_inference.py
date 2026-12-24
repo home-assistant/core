@@ -194,7 +194,7 @@ def _direction(
         command = bool(receivers & actuators) or bool(
             linked.receivers.get(address, set()) & actuators
             and not linked.senders.get(address, set())
-            & linked.receivers.get(address, set()) - actuators
+            & (linked.receivers.get(address, set()) - actuators)
             and not linked.sent_only.get(address, set()) & actuators
             and not state
         )
@@ -424,8 +424,10 @@ def _evidence(view: _FunctionView, roles: FunctionRoles) -> _Evidence:
     stored_command_receivers = set().union(
         *(
             _command_receivers(linked, address)
-            | linked.receivers.get(address, set())
-            & linked.readable_senders.get(address, set())
+            | (
+                linked.receivers.get(address, set())
+                & linked.readable_senders.get(address, set())
+            )
             for address in stored_commands
             # an object answering reads sends it as its state: its receivers show
             # it (the brightness of a deprecated dimmable light on a push button)
@@ -502,8 +504,7 @@ def _known_actuators(
             | evidence.stored_command_receivers
             | evidence.stored_state_senders
             | evidence.stored_measurement_receivers
-            or receivers_of_commands
-        )
+        ) or receivers_of_commands
     if actuators:
         return actuators
     # else devices receiving a command address nothing sends: no status feedback -
@@ -559,20 +560,17 @@ def _evaluate_pass(
     # the feedback of an actuator known by another state, a known command or a
     # stored state is a state, answering reads or not - not of a device known by a
     # measurement only (a room operating device sends a setpoint)
-    feedback_sources = (
-        set().union(
-            *(
-                state_devices[address]
-                for address in evidence.state_points - evidence.measured
-            )
+    feedback_sources = set().union(
+        *(
+            state_devices[address]
+            for address in evidence.state_points - evidence.measured
         )
-        | (receivers_of_commands | evidence.stored_state_senders) & actuators
-    )
+    ) | ((receivers_of_commands | evidence.stored_state_senders) & actuators)
     state_devices = {
         address: set()
         if address in sensed
         else evidence.sent_states[address]
-        | linked.sent_only.get(address, set()) & feedback_sources
+        | (linked.sent_only.get(address, set()) & feedback_sources)
         for address in view.addresses
     }
     # another device sending a gateway's command without receiving it, a state or
@@ -586,7 +584,7 @@ def _evaluate_pass(
             or linked.sent_only.get(address, set())
             - linked.receivers.get(address, set())
             - evidence.sources
-            or linked.senders.get(address, set()) & actuators - evidence.sources
+            or linked.senders.get(address, set()) & (actuators - evidence.sources)
         )
         else _Direction.AMBIGUOUS
         for address, direction in evidence.gateway_directions.items()
@@ -707,12 +705,18 @@ def _unique_points(
         for address, points in fitting.items()
         if len(points) == 1
         and fitted_by[role := points[0]] == 1
-        # an address only sent takes a measurement, the sensor's value, and no
+        # an address only sent takes a measurement, the sensor's value, or a
+        # state no command of the function fits (a valve position), and no
         # other state without a command beside it
         and (
             known.directions[address] is not _Direction.SENT
             or address in measurements
             or role in _MEASUREMENT_POINTS
+            or not any(
+                _fits_role(dpt, view.point_dpts[other], True)
+                for other in view.point_dpts
+                if view.is_command(other) and (dpt := view.dpt_of(address))
+            )
         )
         and takes(address, role)
     }
@@ -786,12 +790,7 @@ def function_roles(
 
     for ref in references:
         role, address = ref["role"], ref["address"]
-        if (
-            role in point_dpts
-            and role not in roles.addresses
-            and not _USER_DEFINED_ROLE.fullmatch(role)
-            and takes(address, role)
-        ):
+        if role in point_dpts and role not in roles.addresses and takes(address, role):
             roles.addresses[role] = address
 
     evidence = _evidence(view, roles)

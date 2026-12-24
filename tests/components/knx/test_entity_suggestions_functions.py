@@ -989,9 +989,20 @@ def test_controller_receiving_the_window_is_no_push_button() -> None:
 
 
 @pytest.mark.parametrize("role", ["", _GUID])
-@pytest.mark.parametrize("unsent_status", [False, True])
+@pytest.mark.parametrize(
+    ("objects", "addresses"),
+    [
+        pytest.param({}, ["1/0/2"], id="status"),
+        # and a further status nothing in the project sends
+        pytest.param(
+            {"O-3": _com_object("4/0/2", write=True, device="1.1.9")},
+            ["1/0/2", "4/0/2"],
+            id="unsent_status",
+        ),
+    ],
+)
 def test_unsent_status_does_not_identify_an_actuator(
-    role: str, unsent_status: bool
+    role: str, objects: dict[str, Any], addresses: list[str]
 ) -> None:
     """Test a status nothing sends makes no display an actuator."""
     project = {
@@ -1006,16 +1017,12 @@ def test_unsent_status_does_not_identify_an_actuator(
                 "1/0/2", write=False, read=False, transmit=True, device="1.1.1"
             ),
             "O-2": _com_object("1/0/2", write=True, device="1.1.9"),
+            **objects,
         },
     }
-    references = [("1/0/2", role)]
-    if unsent_status:
-        # and a further status nothing in the project sends
-        project["communication_objects"]["O-3"] = _com_object(
-            "4/0/2", write=True, device="1.1.9"
-        )
-        references.append(("4/0/2", role))
-    function = _function("Light", "FT-1", "P-2", *references)
+    function = _function(
+        "Light", "FT-1", "P-2", *((address, role) for address in addresses)
+    )
     assert "SwitchOnOff" not in _function_roles(project, function).addresses
     assert _build_platform_suggestion(project, function) is None
 
@@ -2121,6 +2128,35 @@ def test_room_temperature_only_a_sensor_sends() -> None:
     )
     roles = _function_roles(project, function)
     assert roles.addresses == {"TempRoomSetpoint": "3/0/2", "TempRoom": "3/0/1"}
+    assert _build_platform_suggestion(project, function) is not None
+
+
+def test_valve_position_only_a_heating_actuator_sends() -> None:
+    """Test a valve position no object of the function receives."""
+    project = {
+        **TEST_PROJECT,
+        "communication_objects": {
+            # a sensor sends the room temperature to the controller
+            "O-1": _com_object("3/0/1", write=False, device="1.1.5"),
+            "O-2": _com_object("3/0/1", write=True, device="1.1.1"),
+            "O-3": _com_object("3/0/2", write=True, device="1.1.1"),
+            # a heating actuator sends its valve position
+            "O-4": _com_object("3/0/3", write=False, device="1.1.9"),
+        },
+    }
+    function = _function(
+        "Heating",
+        "FT-9",
+        "P-2",
+        ("3/0/1", "TempRoom"),
+        ("3/0/2", "TempRoomSetpoint"),
+        ("3/0/3", ""),
+    )
+    assert _function_roles(project, function).addresses == {
+        "TempRoom": "3/0/1",
+        "TempRoomSetpoint": "3/0/2",
+        "ValvePosition": "3/0/3",
+    }
     assert _build_platform_suggestion(project, function) is not None
 
 
