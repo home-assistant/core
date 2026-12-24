@@ -41,7 +41,7 @@ habluetooth==10.0.1
 hass-nabucasa==2.11.0
 hassil==3.13.1
 home-assistant-bluetooth==2.0.0
-home-assistant-frontend==20261125.7
+home-assistant-frontend==20261223.0
 home-assistant-intents==2026.12.1
 httpx2==2.18.1
 ifaddr==0.2.0
