@@ -247,7 +247,7 @@ class CreateScriptTool(Tool):
             probatio.Optional(
                 "script_id",
                 description="Unique slug. Defaults to the slug of the alias.",
-            ): probatio.All(cv.slug, probatio.Length(min=1)),
+            ): probatio.All(str, cv.slug, probatio.Length(min=1)),
         }
     )
 

@@ -5,6 +5,7 @@ import asyncio
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from hashlib import sha256
+import logging
 import os
 from typing import Any, cast, override
 import uuid
@@ -21,6 +22,8 @@ from homeassistant.util.yaml.loader import JSON_TYPE
 
 from .json import json_bytes
 from .typing import Undefined
+
+_LOGGER = logging.getLogger(__name__)
 
 ACTION_CREATE_UPDATE = "create_update"
 ACTION_DELETE = "delete"
@@ -93,9 +96,9 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
     ) -> None:
         stored = self._get_value(current, key)
         if expected_hash is None:
-            if stored is not None:
+            if stored is not None or (isinstance(current, dict) and key in current):
                 raise HomeAssistantError(f"'{key}' already exists.")
-        elif stored is None or config_hash(stored) != expected_hash:
+        elif not isinstance(stored, dict) or config_hash(stored) != expected_hash:
             raise HomeAssistantError(
                 "The configuration changed or was deleted. Read it again before editing."
             )
@@ -131,7 +134,10 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
             if expected_hash is not Undefined:
                 try:
                     await self.post_write_hook(ACTION_CREATE_UPDATE, key)
-                except HomeAssistantError as err:
+                except Exception as err:
+                    _LOGGER.exception(
+                        "Failed to reload %s after saving %s", self.path, key
+                    )
                     raise ConfigReloadError(
                         f"Saved to {self.path}, but the reload failed. Check the logs."
                     ) from err
@@ -167,6 +173,8 @@ class KeyBasedConfigEditor(ConfigEditor[dict[str, Config]]):
 
     @override
     def _get_value(self, data: dict[str, Config], key: str) -> Config | None:
+        if not isinstance(data, dict):
+            raise HomeAssistantError(f"Expected a mapping in {self.path}.")
         return data.get(key)
 
     @override
@@ -190,7 +198,14 @@ class IdBasedConfigEditor(ConfigEditor[list[Config]]):
 
     @override
     def _get_value(self, data: list[Config], key: str) -> Config | None:
-        return next((item for item in data if item.get(CONF_ID) == key), None)
+        if not isinstance(data, list):
+            raise HomeAssistantError(f"Expected a list in {self.path}.")
+        for item in data:
+            if not isinstance(item, dict):
+                raise HomeAssistantError(f"Expected a mapping in {self.path}.")
+            if item.get(CONF_ID) == key:
+                return item
+        return None
 
     @override
     def _write_value(self, data: list[Config], key: str, value: Config) -> None:

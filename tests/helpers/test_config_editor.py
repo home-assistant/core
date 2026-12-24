@@ -261,3 +261,13 @@ async def test_unconditional_save_schedules_reload(
     finally:
         finish.set()
     await save
+
+
+async def test_create_with_null_value(
+    editor: KeyBasedConfigEditor, config_file: Path
+) -> None:
+    """An empty YAML value still reserves its key."""
+    config_file.write_text("moon:\n")
+    with pytest.raises(HomeAssistantError, match="already exists"):
+        await editor.async_save("moon", {"alias": "Moon"}, expected_hash=None)
+    assert config_file.read_text() == "moon:\n"

@@ -8,7 +8,7 @@ import probatio
 import yaml
 
 from homeassistant.config import SCENE_CONFIG_PATH, YAML_CONFIG_FILE
-from homeassistant.const import CONF_ID
+from homeassistant.const import CONF_ID, STATE_UNAVAILABLE
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.config_editor import (
@@ -84,7 +84,7 @@ async def async_get_stored_config(
         if not isinstance(config := await editor.async_get(entry.unique_id), dict):
             return None
         version = config_hash(config)
-    except HomeAssistantError, AttributeError, TypeError:
+    except HomeAssistantError:
         # A loaded entity can outlive a broken or unsupported YAML file.
         return None
     return ToolResult(
@@ -144,7 +144,9 @@ async def async_create_config(
                 ),
             }
         )
-    return ToolResult(data={f"{domain}_id": key, "entity_id": entity_id})
+    result = _save_result(editor, entity_id)
+    result.data[f"{domain}_id"] = key
+    return result
 
 
 async def async_update_config(
@@ -170,7 +172,17 @@ async def async_update_config(
         )
     except ConfigReloadError as err:
         return ToolResult(data={"entity_id": entity_id, "warning": str(err)})
-    return ToolResult(data={"entity_id": entity_id})
+    return _save_result(editor, entity_id)
+
+
+def _save_result(editor: ConfigEditor[Any], entity_id: str) -> ToolResult:
+    """Reload may register an unavailable entity if validation fails."""
+    result = ToolResult(data={"entity_id": entity_id})
+    if editor.hass.states.is_state(entity_id, STATE_UNAVAILABLE):
+        result.data["warning"] = (
+            f"Saved to {editor.path}, but {entity_id} is unavailable."
+        )
+    return result
 
 
 async def async_delete_config(

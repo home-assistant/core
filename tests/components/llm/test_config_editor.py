@@ -14,6 +14,7 @@ from homeassistant.components.llm.config_editor import (
     async_update_config,
     parse_config,
 )
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -184,16 +185,23 @@ async def test_scene_error_path(editor: IdBasedConfigEditor, tmp_path: Path) -> 
     assert "states[0]" not in str(exc.value)
 
 
+@pytest.mark.parametrize(
+    "error", [HomeAssistantError("Cannot reload"), FileNotFoundError("Cannot reload")]
+)
 async def test_failed_reload(
-    editor: IdBasedConfigEditor, entity_registry: er.EntityRegistry
+    editor: IdBasedConfigEditor,
+    entity_registry: er.EntityRegistry,
+    error: Exception,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A failed reload must not prompt another creation."""
-    editor.post_write_hook = AsyncMock(side_effect=HomeAssistantError("Cannot reload"))
+    editor.post_write_hook = AsyncMock(side_effect=error)
     result = await async_create_config(
         editor, "scene", "homeassistant", "moon", {"name": "Moon"}
     )
     assert result.data["scene_id"] == "moon"
     assert "reload failed" in result.data["warning"]
+    assert "Cannot reload" in caplog.text
     stored = {"id": "moon", "name": "Moon"}
     assert await editor.async_get("moon") == stored
     entity_id = entity_registry.async_get_or_create(
@@ -228,3 +236,31 @@ async def test_cancelled_tool(editor: IdBasedConfigEditor) -> None:
     finish.set()
     await editor.hass.async_block_till_done()
     assert applied.is_set()
+
+
+async def test_unavailable_after_reload(
+    editor: IdBasedConfigEditor, entity_registry: er.EntityRegistry
+) -> None:
+    """A failed validation during reload can leave an unavailable entity."""
+
+    async def reload(action: str, key: str) -> None:
+        entry = entity_registry.async_get_or_create(
+            "scene", "homeassistant", key, suggested_object_id=key
+        )
+        editor.hass.states.async_set(entry.entity_id, STATE_UNAVAILABLE)
+
+    editor.post_write_hook = reload
+    created = await async_create_config(
+        editor, "scene", "homeassistant", "moon", {"name": "Moon"}
+    )
+    assert created.data["scene_id"] == "moon"
+    assert "unavailable" in created.data["warning"]
+    updated = await async_update_config(
+        editor,
+        "homeassistant",
+        "scene.moon",
+        {"name": "Sun"},
+        config_hash({"id": "moon", "name": "Moon"}),
+    )
+    assert updated.data["entity_id"] == "scene.moon"
+    assert "unavailable" in updated.data["warning"]

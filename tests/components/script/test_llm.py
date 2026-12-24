@@ -299,6 +299,12 @@ async def test_get_config_of_blueprint_script(hass: HomeAssistant) -> None:
     assert result.data["config"] == {"use_blueprint": use_blueprint}
 
 
+async def test_script_id_schema() -> None:
+    """Providers must see a string schema for the optional script ID."""
+    schema = probatio.to_openapi(script_llm.CreateScriptTool.parameters)
+    assert schema["properties"]["script_id"]["type"] == "string"
+
+
 async def test_edit_script(
     hass: HomeAssistant,
     hass_admin_user: MockUser,
