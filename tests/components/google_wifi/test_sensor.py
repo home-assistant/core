@@ -354,22 +354,25 @@ async def test_sensor_updates_after_failure_and_recovery(
 
 
 @pytest.mark.parametrize(
-    ("mock_kwargs", "expected_log", "unexpected_log"),
+    ("mock_kwargs", "expected_level", "expected_log", "unexpected_log"),
     [
         pytest.param(
             {"exc": aiohttp.ClientConnectionError("connection refused")},
+            logging.INFO,
             "google_wifi is unavailable",
             "Error fetching google_wifi data",
             id="connection_error",
         ),
         pytest.param(
             {"exc": TimeoutError()},
+            logging.INFO,
             "google_wifi is unavailable",
             "Error fetching google_wifi data",
             id="timeout",
         ),
         pytest.param(
             {"status": 503},
+            logging.ERROR,
             "Error fetching google_wifi data",
             "google_wifi is unavailable",
             id="http_error",
@@ -382,6 +385,7 @@ async def test_outage_and_recovery_logged_once(
     aioclient_mock: AiohttpClientMocker,
     caplog: pytest.LogCaptureFixture,
     mock_kwargs: dict[str, Any],
+    expected_level: int,
     expected_log: str,
     unexpected_log: str,
 ) -> None:
@@ -397,7 +401,10 @@ async def test_outage_and_recovery_logged_once(
     await fire_polling_update(hass, 62)
 
     assert hass.states.get("sensor.google_wifi_status").state == STATE_UNAVAILABLE
-    assert caplog.text.count(expected_log) == 1
+    failure_records = [
+        record for record in caplog.records if expected_log in record.getMessage()
+    ]
+    assert [record.levelno for record in failure_records] == [expected_level]
     assert unexpected_log not in caplog.text
 
     aioclient_mock.clear_requests()
@@ -405,7 +412,12 @@ async def test_outage_and_recovery_logged_once(
     await fire_polling_update(hass, 93)
 
     assert hass.states.get("sensor.google_wifi_status").state == "Online"
-    assert caplog.text.count("Fetching google_wifi data recovered") == 1
+    recovery_records = [
+        record
+        for record in caplog.records
+        if "Fetching google_wifi data recovered" in record.getMessage()
+    ]
+    assert [record.levelno for record in recovery_records] == [logging.INFO]
 
 
 @pytest.mark.usefixtures("mock_default_status_response")
