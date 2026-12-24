@@ -309,7 +309,7 @@ class HueLight(HueBaseEntity, LightEntity):
 
         restore_brightness = self._last_brightness
         self._last_brightness = None
-        if restore_brightness and brightness is None and not self.is_on:
+        if restore_brightness and brightness is None:
             # The Hue bridge sets the brightness to 1% when turning on a bulb
             # when a transition was used to turn off the bulb.
             # This issue has been reported on the Hue forum several times:
