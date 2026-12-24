@@ -278,34 +278,14 @@ async def test_function_call(
     )
     mock_tool_response_parts = mock_send_message_stream.mock_calls[1][2]["message"]
     assert len(mock_tool_response_parts) == 1
-    assert mock_tool_response_parts[0].model_dump() == {
-        "code_execution_result": None,
-        "executable_code": None,
-        "file_data": None,
-        "function_call": None,
+    assert mock_tool_response_parts[0].model_dump(exclude_none=True) == {
         "function_response": {
-            "id": None,
             "name": "test_tool",
-            "parts": None,
             "response": {
                 "data": {"result": "Test response"},
                 "error": False,
             },
-            "scheduling": None,
-            "will_continue": None,
         },
-        "inline_data": None,
-        "media_processing": None,
-        "media_resolution": None,
-        "part_metadata": None,
-        "speech_metadata": None,
-        "text": None,
-        "thought": None,
-        "thought_signature": None,
-        "tool_call": None,
-        "tool_response": None,
-        "video_metadata": None,
-        "audio_transcription": None,
     }
 
     # Test history conversion for multi-turn conversation
@@ -1217,6 +1197,27 @@ async def test_generation_sampling_request(
         ("gemini-3.10-flash", "low", ThinkingLevel.LOW),
         ("gemini-4-flash", "high", ThinkingLevel.HIGH),
         ("gemini-4-pro", "minimal", None),
+        ("gemini-helium", "minimal", ThinkingLevel.MINIMAL),
+        ("gemini-helium", "low", ThinkingLevel.LOW),
+        ("gemini-helium", "medium", ThinkingLevel.MEDIUM),
+        ("gemini-helium", "high", ThinkingLevel.HIGH),
+        ("gemini-helium", "auto", None),
+        ("gemini-4-helium", "minimal", ThinkingLevel.MINIMAL),
+        ("gemini-4-helium", "low", ThinkingLevel.LOW),
+        ("gemini-4.5-helium", "minimal", ThinkingLevel.MINIMAL),
+        ("gemini-helium-pro", "minimal", None),
+        ("gemini-4-hydrogen", "minimal", None),
+        ("gemini-4-hydrogen", "low", ThinkingLevel.LOW),
+        ("gemini-4-neon", "minimal", None),
+        ("gemini-4-neon", "medium", ThinkingLevel.MEDIUM),
+        ("gemini-4.5-neon", "minimal", None),
+        ("gemini-4.5-neon", "medium", ThinkingLevel.MEDIUM),
+        ("gemini-neon", "minimal", None),
+        ("gemini-neon", "low", ThinkingLevel.LOW),
+        ("gemini-4-carbon", "minimal", None),
+        ("gemini-4-carbon", "high", ThinkingLevel.HIGH),
+        ("gemini-4-argon", "minimal", None),
+        ("gemini-4-argon", "low", ThinkingLevel.LOW),
         ("gemini-10-pro", "medium", ThinkingLevel.MEDIUM),
         ("gemini-30-flash", "low", ThinkingLevel.LOW),
         ("gemini-3.5-transcribe", "low", ThinkingLevel.LOW),
@@ -1260,6 +1261,16 @@ async def test_generation_thinking_levels(
         "gemini-4-flash-tts-preview",
         "gemini-4-flash-image-preview",
         "gemini-4-live",
+        "gemini-4-live-translate",
+        "gemini-2.0-helium",
+        "gemini-helium-tts",
+        "gemini-helium-tts-preview",
+        "gemini-heliumx",
+        "gemini-4-helium-image",
+        "gemini-4-helium-live",
+        "gemini-4-heliumx",
+        "gemini-transcribe-1",
+        "gemini-nano-banana-3",
         "gemini-robotics-er-2-preview",
         "gemini-nano-banana-2.1",
         "custom-latest",
@@ -1272,7 +1283,8 @@ def test_no_new_specialized_thinking(model: str) -> None:
 
 @pytest.mark.usefixtures("mock_init_component")
 @pytest.mark.parametrize(
-    "model", ["gemini-3.8-flash", "gemini-flash-latest", "gemini-4-flash"]
+    "model",
+    ["gemini-3.8-flash", "gemini-flash-latest", "gemini-4-flash", "gemini-helium"],
 )
 async def test_conversation_wire_tool_continuation(
     hass: HomeAssistant,

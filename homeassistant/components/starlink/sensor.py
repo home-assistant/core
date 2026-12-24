@@ -113,6 +113,38 @@ def signal_quality_to_percentage(data: StarlinkData) -> float | None:
     return signal_quality * 100
 
 
+def fraction_obstructed_to_percentage(data: StarlinkData) -> float | None:
+    """Convert the 0-1 obstructed fraction reported by the dish to a percentage."""
+    fraction_obstructed: float | None = data.status["fraction_obstructed"]
+    if fraction_obstructed is None:
+        return None
+    return fraction_obstructed * 100
+
+
+CONNECTION_STATES = [
+    "actuator_activity",
+    "booting",
+    "cable_test",
+    "connected",
+    "inhibit_rf",
+    "no_downlink",
+    "no_pings",
+    "no_sats",
+    "obstructed",
+    "searching",
+    "sky_search",
+    "sleeping",
+    "stowed",
+    "thermal_shutdown",
+]
+
+
+def connection_state(data: StarlinkData) -> str | None:
+    """Return the connection state, or None if the dish reports an unknown one."""
+    state = data.status["state"].lower()
+    return state if state in CONNECTION_STATES else None
+
+
 SENSORS: tuple[StarlinkSensorEntityDescription, ...] = (
     StarlinkSensorEntityDescription(
         key="ping",
@@ -192,6 +224,57 @@ SENSORS: tuple[StarlinkSensorEntityDescription, ...] = (
         entity_registry_enabled_default=False,
         suggested_display_precision=0,
         value_fn=signal_quality_to_percentage,
+        entity_class=StarlinkSensorEntity,
+    ),
+    StarlinkSensorEntityDescription(
+        key="obstruction",
+        translation_key="obstruction",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=PERCENTAGE,
+        suggested_display_precision=2,
+        value_fn=fraction_obstructed_to_percentage,
+        entity_class=StarlinkSensorEntity,
+    ),
+    StarlinkSensorEntityDescription(
+        key="obstruction_duration",
+        translation_key="obstruction_duration",
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        entity_registry_enabled_default=False,
+        suggested_display_precision=1,
+        value_fn=lambda data: data.status["obstruction_duration"],
+        entity_class=StarlinkSensorEntity,
+    ),
+    StarlinkSensorEntityDescription(
+        key="obstruction_interval",
+        translation_key="obstruction_interval",
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        entity_registry_enabled_default=False,
+        suggested_display_precision=0,
+        suggested_unit_of_measurement=UnitOfTime.MINUTES,
+        value_fn=lambda data: data.status["obstruction_interval"],
+        entity_class=StarlinkSensorEntity,
+    ),
+    StarlinkSensorEntityDescription(
+        key="connection_state",
+        translation_key="connection_state",
+        device_class=SensorDeviceClass.ENUM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        options=CONNECTION_STATES,
+        value_fn=connection_state,
+        entity_class=StarlinkSensorEntity,
+    ),
+    StarlinkSensorEntityDescription(
+        key="gps_satellites",
+        translation_key="gps_satellites",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda data: data.status["gps_sats"],
         entity_class=StarlinkSensorEntity,
     ),
     StarlinkSensorEntityDescription(

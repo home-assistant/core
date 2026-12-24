@@ -16,7 +16,7 @@
     }
   ],
   "categories": ["climate.thermostats_heating"],
-  "codeowners": ["@eulemitkeule", "@dbuezas"],
+  "codeowners": ["@EuleMitKeule", "@dbuezas"],
   "config_flow": true,
   "connectivity": ["bluetooth"],
   "dependencies": ["bluetooth", "bluetooth_adapters"],
