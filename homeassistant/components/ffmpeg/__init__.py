@@ -21,7 +21,7 @@ from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util.system_info import is_official_image
 
-from .audio import PcmFormat, async_convert_audio
+from .audio import PcmFormat, async_convert_audio, audio_gain_filters
 from .const import (
     DOMAIN,
     SIGNAL_FFMPEG_RESTART,
@@ -66,6 +66,7 @@ __all__ = [
     "PcmFormat",
     "async_convert_audio",
     "async_get_image",
+    "audio_gain_filters",
     "get_ffmpeg_manager",
 ]
 

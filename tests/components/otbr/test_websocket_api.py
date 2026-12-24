@@ -34,24 +34,44 @@ def mock_supervisor_client(supervisor_client: AsyncMock) -> None:
     """Mock supervisor client."""
 
 
+@pytest.mark.parametrize(
+    ("dataset_tlvs", "dataset_info"),
+    [
+        pytest.param(
+            DATASET_CH16,
+            {
+                "active_dataset_tlvs": DATASET_CH16.hex(),
+                "channel": 16,
+                "extended_pan_id": "f642646da209b1c0",
+            },
+            id="dataset",
+        ),
+        pytest.param(
+            bytes.fromhex("030474657374"),
+            {
+                "active_dataset_tlvs": "030474657374",
+                "channel": None,
+                "extended_pan_id": None,
+            },
+            id="dataset_without_channel_and_extended_pan_id",
+        ),
+        pytest.param(
+            None,
+            {"active_dataset_tlvs": None, "channel": None, "extended_pan_id": None},
+            id="no_dataset",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("otbr_config_entry_multipan")
 async def test_get_info(
-    hass: HomeAssistant,
-    aioclient_mock: AiohttpClientMocker,
-    otbr_config_entry_multipan,
-    websocket_client,
+    websocket_client: MockHAClientWebSocket,
+    dataset_tlvs: bytes | None,
+    dataset_info: dict[str, str | int | None],
 ) -> None:
     """Test async_get_info."""
-    extended_pan_id = "ABCD1234"
-
     with (
         patch(
-            "python_otbr_api.OTBR.get_active_dataset",
-            return_value=python_otbr_api.ActiveDataSet(
-                channel=16, extended_pan_id=extended_pan_id
-            ),
-        ),
-        patch(
-            "python_otbr_api.OTBR.get_active_dataset_tlvs", return_value=DATASET_CH16
+            "python_otbr_api.OTBR.get_active_dataset_tlvs", return_value=dataset_tlvs
         ),
         patch(
             "python_otbr_api.OTBR.get_border_agent_id",
@@ -70,12 +90,10 @@ async def test_get_info(
     assert msg["result"] == {
         extended_address: {
             "url": BASE_URL,
-            "active_dataset_tlvs": DATASET_CH16.hex().lower(),
-            "channel": 16,
             "border_agent_id": TEST_BORDER_AGENT_ID.hex(),
             "extended_address": extended_address,
-            "extended_pan_id": extended_pan_id.lower(),
         }
+        | dataset_info
     }
 
 
@@ -95,18 +113,30 @@ async def test_get_info_no_entry(
     assert msg["error"]["code"] == "not_loaded"
 
 
+@pytest.mark.parametrize(
+    ("dataset_read", "message"),
+    [
+        pytest.param(
+            {"side_effect": python_otbr_api.OTBRError},
+            "Failed to call OTBR API",
+            id="api_error",
+        ),
+        pytest.param(
+            {"return_value": b"\x0e\x08"},
+            "The OTBR returned a dataset that could not be parsed",
+            id="invalid_dataset",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("otbr_config_entry_multipan")
 async def test_get_info_fetch_fails(
-    hass: HomeAssistant,
-    aioclient_mock: AiohttpClientMocker,
-    otbr_config_entry_multipan,
-    websocket_client,
+    websocket_client: MockHAClientWebSocket,
+    dataset_read: dict[str, type[Exception] | bytes],
+    message: str,
 ) -> None:
     """Test async_get_info."""
     with (
-        patch(
-            "python_otbr_api.OTBR.get_active_dataset",
-            side_effect=python_otbr_api.OTBRError,
-        ),
+        patch("python_otbr_api.OTBR.get_active_dataset_tlvs", **dataset_read),
         patch(
             "python_otbr_api.OTBR.get_border_agent_id",
             return_value=TEST_BORDER_AGENT_ID,
@@ -116,7 +146,7 @@ async def test_get_info_fetch_fails(
         msg = await websocket_client.receive_json()
 
     assert not msg["success"]
-    assert msg["error"]["code"] == "otbr_info_failed"
+    assert msg["error"] == {"code": "otbr_info_failed", "message": message}
 
 
 async def test_create_network(
@@ -867,7 +897,11 @@ async def test_set_channel_write_fails(
     ("active_dataset", "message"),
     [
         pytest.param(None, "The OTBR is not part of a Thread network", id="no_dataset"),
-        pytest.param(b"\x0e\x08", "Failed to call OTBR API", id="invalid_dataset"),
+        pytest.param(
+            b"\x0e\x08",
+            "The OTBR returned a dataset that could not be parsed",
+            id="invalid_dataset",
+        ),
     ],
 )
 @pytest.mark.usefixtures("otbr_config_entry_thread")
