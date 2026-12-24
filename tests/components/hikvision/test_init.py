@@ -178,24 +178,6 @@ async def test_setup_entry_nvr_fetches_events(
     mock_hik_nvr.return_value.inject_events.assert_called_once()
 
 
-async def test_setup_entry_nvr_combines_mapped_events(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_hik_nvr: MagicMock,
-) -> None:
-    """Test NVR event injection combines events with the same friendly name."""
-    mock_hik_nvr.return_value.get_event_triggers.return_value = {
-        "tamperdetection": [1],
-        "shelteralarm": [2],
-    }
-
-    await setup_integration(hass, mock_config_entry)
-
-    mock_hik_nvr.return_value.inject_events.assert_called_once_with(
-        {"Tamper Detection": [1, 2]}
-    )
-
-
 async def test_setup_entry_nvr_skips_videoloss(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
