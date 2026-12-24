@@ -2,10 +2,11 @@
 
 from datetime import timedelta
 import time
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 from bleak import BleakError
 from freezegun import freeze_time
+import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.components.bluetooth import (
     generate_advertisement_data,
@@ -24,6 +25,9 @@ from homeassistant.components.bluetooth_le_tracker.const import (
     CONF_TRACK_BATTERY,
     DOMAIN,
     SUBENTRY_DEVICE,
+)
+from homeassistant.components.bluetooth_le_tracker.device_tracker import (
+    DEFAULT_TRACK_BATTERY_INTERVAL,
 )
 from homeassistant.components.device_tracker.legacy import ATTR_BATTERY, CONF_TRACK_NEW
 from homeassistant.const import STATE_HOME, STATE_NOT_HOME, STATE_UNAVAILABLE
@@ -87,20 +91,38 @@ async def test_battery_attribute(
     client.__aenter__ = AsyncMock(return_value=client)
     client.__aexit__ = AsyncMock(return_value=None)
     client.read_gatt_char = AsyncMock(return_value=b"\x32")
-    with patch(
-        "homeassistant.components.bluetooth_le_tracker.device_tracker.BleakClient",
-        return_value=client,
+    with (
+        patch(
+            "homeassistant.components.bluetooth_le_tracker.device_tracker.BleakClient",
+            return_value=client,
+        ),
+        patch(
+            "homeassistant.components.bluetooth_le_tracker.device_tracker.async_call_later"
+        ) as call_later,
     ):
         assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get(TRACKER).attributes[ATTR_BATTERY] == 50
-    client.read_gatt_char.assert_awaited_once()
+        assert hass.states.get(TRACKER).attributes[ATTR_BATTERY] == 50
+        client.read_gatt_char.assert_awaited_once()
+        call_later.assert_called_once_with(hass, DEFAULT_TRACK_BATTERY_INTERVAL, ANY)
+        call_later.call_args.args[2](dt_util.utcnow())
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert client.read_gatt_char.await_count == 2
 
 
+@pytest.mark.parametrize(
+    "reading",
+    [
+        pytest.param(BleakError("unavailable"), id="connection-error"),
+        pytest.param(b"\x65", id="invalid-value"),
+    ],
+)
 async def test_battery_attribute_read_error(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    reading: bytes | BleakError,
 ) -> None:
-    """Omit the battery attribute when the read fails."""
+    """Omit the battery attribute when the read fails or is invalid."""
     mock_config_entry.add_to_hass(hass)
     subentry = next(iter(mock_config_entry.subentries.values()))
     hass.config_entries.async_update_subentry(
@@ -112,7 +134,7 @@ async def test_battery_attribute_read_error(
     client = MagicMock()
     client.__aenter__ = AsyncMock(return_value=client)
     client.__aexit__ = AsyncMock(return_value=None)
-    client.read_gatt_char = AsyncMock(side_effect=BleakError("unavailable"))
+    client.read_gatt_char = AsyncMock(side_effect=reading)
     with patch(
         "homeassistant.components.bluetooth_le_tracker.device_tracker.BleakClient",
         return_value=client,

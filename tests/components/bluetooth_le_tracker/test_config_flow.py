@@ -1,7 +1,9 @@
 """Tests for the Bluetooth LE Tracker config flow."""
 
+from types import MappingProxyType
 from unittest.mock import patch
 
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.components.bluetooth import inject_bluetooth_service_info
 
@@ -12,7 +14,7 @@ from homeassistant.components.bluetooth_le_tracker.const import (
     SUBENTRY_DEVICE,
 )
 from homeassistant.components.device_tracker.legacy import CONF_TRACK_NEW
-from homeassistant.config_entries import SOURCE_USER
+from homeassistant.config_entries import SOURCE_USER, ConfigSubentry
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -115,17 +117,81 @@ async def test_add_device_with_battery(hass: HomeAssistant) -> None:
     }
 
 
+async def test_add_device_duplicate_while_configuring(hass: HomeAssistant) -> None:
+    """Abort if the device is added while battery tracking is being configured."""
+    entry = MockConfigEntry(domain=DOMAIN, data={}, options={CONF_TRACK_NEW: False})
+    entry.add_to_hass(hass)
+    inject_bluetooth_service_info(
+        hass,
+        BluetoothServiceInfo(
+            name="Test device",
+            address=ADDRESS,
+            rssi=-60,
+            manufacturer_data={},
+            service_data={},
+            service_uuids=[str(BATTERY_SERVICE_UUID)],
+            source="local",
+        ),
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, SUBENTRY_DEVICE), context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_ADDRESS: ADDRESS}
+    )
+    assert result["step_id"] == "battery"
+    hass.config_entries.async_add_subentry(
+        entry,
+        ConfigSubentry(
+            subentry_type=SUBENTRY_DEVICE,
+            unique_id=ADDRESS,
+            title="Test device",
+            data=MappingProxyType({CONF_ADDRESS: ADDRESS, CONF_TRACK_BATTERY: False}),
+        ),
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_TRACK_BATTERY: True}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+@pytest.mark.parametrize(
+    ("service_uuids", "step_id"),
+    [
+        pytest.param([], "reconfigure_unadvertised", id="unadvertised"),
+        pytest.param(
+            [str(BATTERY_SERVICE_UUID)], "reconfigure", id="advertises-battery"
+        ),
+    ],
+)
 async def test_reconfigure_battery(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    service_uuids: list[str],
+    step_id: str,
 ) -> None:
     """Update battery tracking for an existing device."""
     mock_config_entry.add_to_hass(hass)
+    inject_bluetooth_service_info(
+        hass,
+        BluetoothServiceInfo(
+            name="Test device",
+            address=ADDRESS,
+            rssi=-60,
+            manufacturer_data={},
+            service_data={},
+            service_uuids=service_uuids,
+            source="local",
+        ),
+    )
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     subentry = next(iter(mock_config_entry.subentries.values()))
     result = await mock_config_entry.start_subentry_reconfigure_flow(
         hass, subentry.subentry_id
     )
-    assert result["step_id"] == "reconfigure_unadvertised"
+    assert result["step_id"] == step_id
     await hass.config_entries.subentries.async_configure(
         result["flow_id"], {CONF_TRACK_BATTERY: True}
     )
