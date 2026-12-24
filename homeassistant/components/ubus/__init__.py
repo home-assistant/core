@@ -1,9 +1,14 @@
 """The OpenWrt (ubus) integration."""
 
+from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
 from homeassistant.config_entries import SIGNAL_CONFIG_ENTRY_CHANGED, ConfigEntryChange
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import config_validation as cv, device_registry as dr
+from homeassistant.core import Event, HomeAssistant, callback, split_entity_id
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    entity_registry as er,
+)
 from homeassistant.helpers.device_registry import AnyDeviceEntry
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.typing import ConfigType
@@ -26,7 +31,39 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         if entry.domain == DOMAIN:
             data.async_update()
 
+    entity_registry = er.async_get(hass)
+
+    @callback
+    def _has_tracker(mac: str) -> bool:
+        return (
+            entity_registry.async_get_entity_id(DEVICE_TRACKER_DOMAIN, DOMAIN, mac)
+            is not None
+        )
+
+    @callback
+    def _async_tracker_removed(
+        event: Event[er.EventEntityRegistryUpdatedData],
+    ) -> None:
+        """Let any entry track a client again once its tracker was deleted."""
+        for mac in [mac for mac in data.owners if not _has_tracker(mac)]:
+            del data.owners[mac]
+        if not all(_has_tracker(mac) for mac in data.clients):
+            # Deferred, so a device removed with the tracker is gone first.
+            hass.loop.call_soon(data.async_update)
+
+    @callback
+    def _is_tracker_removed(event_data: er.EventEntityRegistryUpdatedData) -> bool:
+        return (
+            event_data["action"] == "remove"
+            and split_entity_id(event_data["entity_id"])[0] == DEVICE_TRACKER_DOMAIN
+        )
+
     async_dispatcher_connect(hass, SIGNAL_CONFIG_ENTRY_CHANGED, _async_entry_changed)
+    hass.bus.async_listen(
+        er.EVENT_ENTITY_REGISTRY_UPDATED,
+        _async_tracker_removed,
+        event_filter=_is_tracker_removed,
+    )
     return True
 
 

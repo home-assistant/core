@@ -19,13 +19,7 @@ from homeassistant.const import (
     CONF_USERNAME,
     CONF_VERIFY_SSL,
 )
-from homeassistant.core import (
-    DOMAIN as HOMEASSISTANT_DOMAIN,
-    Event,
-    HomeAssistant,
-    callback,
-    split_entity_id,
-)
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import (
     config_validation as cv,
@@ -163,37 +157,8 @@ async def async_setup_entry(
             ):
                 device_registry.async_update_device(device_entry.id, name=name)
 
-    @callback
-    def _async_tracker_removed(
-        event: Event[er.EventEntityRegistryUpdatedData],
-    ) -> None:
-        """Let any entry track a client again once its tracker was deleted."""
-        for mac in [
-            mac
-            for mac, owner in data.owners.items()
-            if owner == entry_id
-            and not entity_registry.async_get_entity_id(
-                DEVICE_TRACKER_DOMAIN, DOMAIN, mac
-            )
-        ]:
-            del data.owners[mac]
-
-    @callback
-    def _is_tracker_removed(event_data: er.EventEntityRegistryUpdatedData) -> bool:
-        return (
-            event_data["action"] == "remove"
-            and split_entity_id(event_data["entity_id"])[0] == DEVICE_TRACKER_DOMAIN
-        )
-
     config_entry.async_on_unload(
         async_dispatcher_connect(hass, SIGNAL_CLIENTS_UPDATED, _async_update_devices)
-    )
-    config_entry.async_on_unload(
-        hass.bus.async_listen(
-            er.EVENT_ENTITY_REGISTRY_UPDATED,
-            _async_tracker_removed,
-            event_filter=_is_tracker_removed,
-        )
     )
     _async_update_devices()
 

@@ -875,7 +875,7 @@ async def test_deleted_tracker_recreated_by_other_entry(
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test another entry tracks a client whose tracker was deleted."""
+    """Test another entry tracks a client right after its tracker was deleted."""
     await _async_setup_entries(hass, mock_config_entry, mock_ap_entry)
     entity_id = entity_registry.async_get_entity_id(
         DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
@@ -891,7 +891,6 @@ async def test_deleted_tracker_recreated_by_other_entry(
 
     entity_registry.async_remove(entity_id)
     await hass.async_block_till_done()
-    await _async_poll(hass, freezer)
 
     entries = er.async_entries_for_config_entry(entity_registry, mock_ap_entry.entry_id)
     assert [entry.unique_id for entry in entries] == [MAC_PHONE]
