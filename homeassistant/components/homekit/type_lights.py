@@ -638,9 +638,8 @@ class Light(HomeAccessory):
     def _async_dispatch(self, command: LightCommand) -> None:
         """Send the command through the queue of an adaptive light, or at once."""
         # A plain accessory only queues behind what an adaptive one left.
-        if self._adaptive_lighting_enabled:
-            for member in self._member_slots().values():
-                self._light_commands.track_calls_of(member)
+        for member in self._member_slots().values():
+            self._light_commands.track_calls_of(member)
         if self._adaptive_lighting_enabled or self._light_commands.busy:
             self._light_commands.submit(command)
             return
@@ -690,9 +689,11 @@ class Light(HomeAccessory):
                 char_values,
                 params,
             )
-        if self._adaptive_lighting_enabled and (call := asyncio.current_task()):
+        if call := asyncio.current_task():
             for member in self._member_slots().values():
-                member.track(call, command.service, of_group=True)
+                member.track(
+                    call, command.service, of_group=self._adaptive_lighting_enabled
+                )
         return await self._async_call_light_service(
             command.service,
             params,

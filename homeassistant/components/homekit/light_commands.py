@@ -155,7 +155,9 @@ class LightCommandSlot:
         # The newest turn-off has not returned. Bounded, as it may never.
         self.off_in_flight = _ExpiringFlag(hass, CURVE_HOLD_AFTER_OFF)
         self.turn_off_token = 0
-        self._active_service: str | None = None
+        # The calls that hold the slot, and those it stopped waiting for.
+        self._active_calls: dict[asyncio.Task[bool], str] = {}
+        self._abandoned_calls: set[asyncio.Task[bool]] = set()
         self._waiting_value: LightCommand | None = None
         self._expiry_timer: CALLBACK_TYPE | None = None
         self._abandon_timer: CALLBACK_TYPE | None = None
@@ -199,7 +201,7 @@ class LightCommandSlot:
         return (
             self._waiting is not None
             and self._waiting.service == LightService.TURN_OFF
-            and self._active_service != LightService.TURN_OFF
+            and LightService.TURN_OFF not in self._active_calls.values()
         )
 
     @callback
@@ -370,7 +372,7 @@ class LightCommandSlot:
 
         A plain accessory does not wait for its own calls, only for a group's.
         """
-        if call.done():
+        if call.done() or call in self._active_calls or call in self._abandoned_calls:
             return
         self._outside[call] = service
         call.add_done_callback(lambda done: self._outside.pop(done, None))
@@ -380,11 +382,14 @@ class LightCommandSlot:
 
     @callback
     def track_calls_of(self, member: LightCommandSlot) -> None:
-        """Remember the calls on their way to a light of this group."""
-        if member._active is not None:
-            self.track(member._active, member._active_service or LightService.TURN_ON)
+        """Remember the calls on their way to a light of this group.
+
+        Even a plain group waits for those the member itself has to wait for.
+        """
+        for call, service in member._active_calls.items():
+            self.track(call, service, of_group=True)
         for call, service in list(member._outside.items()):
-            self.track(call, service)
+            self.track(call, service, of_group=call in member._group_calls)
 
     def _wait_for_outside_calls(self) -> None:
         """Hold the slot until the calls that went around it have returned."""
@@ -393,9 +398,7 @@ class LightCommandSlot:
         self._group_calls.clear()
         self._occupy(
             self._hass.async_create_task(_wait_for_calls(calls), eager_start=True),
-            LightService.TURN_OFF
-            if LightService.TURN_OFF in calls.values()
-            else LightService.TURN_ON,
+            calls,
         )
 
     @callback
@@ -436,12 +439,14 @@ class LightCommandSlot:
         self.record(command)
         task = self._hass.async_create_task(self._run(command), eager_start=True)
         if not task.done():
-            self._occupy(task, command.service)
+            self._occupy(task, {task: command.service})
 
-    def _occupy(self, task: asyncio.Task[bool], service: str) -> None:
+    def _occupy(
+        self, task: asyncio.Task[bool], calls: dict[asyncio.Task[bool], str]
+    ) -> None:
         """Hold the slot until the task ends or takes too long."""
         self._active = task
-        self._active_service = service
+        self._active_calls = calls
         self._active_request = self._requests
         self._abandon_timer = async_call_later(
             self._hass, LIGHT_CALL_ABANDON_TIMEOUT, self._async_abandon_call
@@ -466,6 +471,9 @@ class LightCommandSlot:
         self._abandon_timer = None
         if self._active is not None:
             self._abandoned[self._active] = self._active_request
+            for call in self._active_calls:
+                self._abandoned_calls.add(call)
+                call.add_done_callback(self._abandoned_calls.discard)
         self._release()
 
     def _send_again(self, *, overwrote_newer: bool) -> None:
@@ -498,7 +506,7 @@ class LightCommandSlot:
     def _release(self) -> None:
         """Free the slot for the next command, the one waiting first."""
         self._active = None
-        self._active_service = None
+        self._active_calls = {}
         if self._waiting is None:
             return
         if self._outside:

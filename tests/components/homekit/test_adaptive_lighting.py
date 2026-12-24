@@ -4380,11 +4380,23 @@ async def test_a_failed_off_of_a_group_keeps_a_newer_off_of_a_member(
     assert member.turn_off_pending
 
 
+@pytest.mark.parametrize(
+    "group_config",
+    [
+        pytest.param({CONF_ADAPTIVE_LIGHTING: True}, id="adaptive"),
+        pytest.param({}, id="plain"),
+    ],
+)
 async def test_an_off_of_a_group_waits_for_the_calls_of_its_members(
-    hass: HomeAssistant, hk_driver: HomeDriver, run_driver: HomeDriver
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    run_driver: HomeDriver,
+    group_config: dict[str, Any],
 ) -> None:
     """A slow write to a member does not switch it back on, nor does a queued one."""
-    group, member = await _setup_group_and_member(hass, hk_driver, run_driver)
+    group, member = await _setup_group_and_member(
+        hass, hk_driver, run_driver, group_config
+    )
     member_gate = asyncio.Event()
     landed = await _start_a_slow_curve_write(hass, member, [member_gate])
     await _send_chars(run_driver, member, {"brightness": 40})
@@ -4405,6 +4417,96 @@ async def test_an_off_of_a_group_waits_for_the_calls_of_its_members(
 
     assert landed_before_off == [1]
     assert len(landed) == 1
+
+
+async def _hold_a_brightness_of_a_group(
+    hass: HomeAssistant, driver: HomeDriver, group: Light
+) -> tuple[list[str], asyncio.Event]:
+    """Send a brightness to the group that returns when the event is set."""
+    ended: list[str] = []
+    gate = asyncio.Event()
+
+    async def turn_on(call: ServiceCall) -> None:
+        await gate.wait()
+        ended.append("turn_on")
+
+    async def turn_off(call: ServiceCall) -> None:
+        ended.append("turn_off")
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", turn_on)
+    hass.services.async_register(LIGHT_DOMAIN, "turn_off", turn_off)
+    await _send_chars(driver, group, {"brightness": 40})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    return ended, gate
+
+
+async def test_an_off_of_an_adaptive_member_waits_for_the_call_of_a_plain_group(
+    hass: HomeAssistant, hk_driver: HomeDriver, run_driver: HomeDriver
+) -> None:
+    """The group does not need the option for its call to reach the member."""
+    group, member = await _setup_group_and_member(hass, hk_driver, run_driver, {})
+    ended, gate = await _hold_a_brightness_of_a_group(hass, hk_driver, group)
+
+    await _send_chars(run_driver, member, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    gate.set()
+    await hass.async_block_till_done()
+
+    assert ended == ["turn_on", "turn_off"]
+
+
+@pytest.mark.parametrize(
+    "member_writes",
+    [
+        pytest.param([], id="idle member"),
+        pytest.param([{"brightness": 30}], id="member that waits for the group"),
+    ],
+)
+async def test_an_off_of_a_group_waits_only_once_for_its_own_call(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    run_driver: HomeDriver,
+    member_writes: list[dict[str, int]],
+) -> None:
+    """The call of the group is not waited for again as one of the member."""
+    group, member = await _setup_group_and_member(hass, hk_driver, run_driver)
+    ended, gate = await _hold_a_brightness_of_a_group(hass, hk_driver, group)
+    for writes in member_writes:
+        await _send_chars(run_driver, member, writes)
+        _fire_light_coalesce(hass)
+        await asyncio.sleep(0)
+    await _send_chars(hk_driver, group, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    _let_time_pass(hass, LIGHT_CALL_ABANDON_TIMEOUT)
+    await asyncio.sleep(0)
+
+    assert ended == ["turn_off"]
+    gate.set()
+    await hass.async_block_till_done()
+
+
+async def test_an_off_of_a_group_waits_for_another_group_with_the_same_light(
+    hass: HomeAssistant, hk_driver: HomeDriver, run_driver: HomeDriver
+) -> None:
+    """The light they share would be switched back on by the slower one."""
+    group, _ = await _setup_group_and_member(hass, hk_driver, run_driver)
+    _report_a_group(hass, "light.upstairs", STATE_ON, ["light.kitchen"])
+    other = Light(hass, hk_driver, "Light", "light.upstairs", 1, {})
+    ended, gate = await _hold_a_brightness_of_a_group(hass, hk_driver, group)
+    hk_driver.accessory = other
+    other.run()
+
+    await _send_chars(hk_driver, other, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    gate.set()
+    await hass.async_block_till_done()
+
+    assert ended == ["turn_on", "turn_off"]
 
 
 async def test_the_tile_keeps_its_temperature_when_the_point_is_not_sent(
