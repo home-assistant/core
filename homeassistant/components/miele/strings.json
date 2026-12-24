@@ -257,7 +257,7 @@
           "plate_step_9": "5",
           "plate_step_boost": "Boost",
           "plate_step_boost_2": "Boost 2",
-          "plate_step_warm": "Warming"
+          "plate_step_warming": "Warming"
         }
       },
       "power_disk_level": {

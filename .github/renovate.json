@@ -111,6 +111,16 @@
       ],
       "depNameTemplate": "github/gh-actions-lock",
       "datasourceTemplate": "github-releases"
+    },
+    {
+      "customType": "regex",
+      "description": "Update the gh-aw version the agentic workflow lock files are compiled with",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/agentic-workflows-lock\\.yml$/"
+      ],
+      "matchStrings": ["GH_AW_VERSION: (?<currentValue>v\\d+\\.\\d+\\.\\d+)"],
+      "depNameTemplate": "github/gh-aw",
+      "datasourceTemplate": "github-releases"
     }
   ],
 
@@ -286,6 +296,16 @@
       "matchPackageNames": ["github/gh-actions-lock"],
       "enabled": true,
       "labels": ["dependency", "github_actions"]
+    },
+    {
+      "description": "gh-aw compiler for the agentic workflows (allowlisted). Renovate can't run gh aw compile, so the lock files are recompiled by hand on the PR branch.",
+      "matchManagers": ["custom.regex"],
+      "matchPackageNames": ["github/gh-aw"],
+      "enabled": true,
+      "labels": ["dependency", "github_actions"],
+      "prBodyNotes": [
+        "The lock files must be recompiled before merging. On this branch run `gh extension install github/gh-aw --pin {{{newVersion}}} --force`, `gh aw compile` and `gh actions-lock --no-narrow`, then commit and push the result."
+      ]
     },
     {
       "description": "pnpm version pinned in the E2E tests packageManager field (allowlisted)",

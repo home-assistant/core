@@ -68,7 +68,7 @@ def _mac_device(hass: HomeAssistant, entry_id: str) -> dr.DeviceEntry | None:
 async def _async_mock_walk(*args: Any, **kwargs: Any) -> AsyncIterator[Any]:
     """Return an empty walk."""
     return
-    yield  # pylint: disable=unreachable
+    yield
 
 
 def _async_reauth_flow(hass: HomeAssistant) -> bool:
@@ -260,7 +260,7 @@ async def test_walk_error_makes_entry_not_ready(hass: HomeAssistant) -> None:
 
     async def mock_walk_error(*args: Any, **kwargs: Any) -> AsyncIterator[Any]:
         raise PySnmpError("Network unreachable")
-        yield  # pylint: disable=unreachable
+        yield
 
     with patch_walk(mock_walk_error):
         assert not await hass.config_entries.async_setup(entry.entry_id)

@@ -195,7 +195,7 @@ class InputTextStorageCollection(collection.DictStorageCollection):
     ) -> dict[str, Any]:
         """Return a new updated data object."""
         update_data = self.CREATE_UPDATE_SCHEMA(update_data)
-        return {CONF_ID: item[CONF_ID]} | update_data
+        return {CONF_ID: item[CONF_ID]} | update_data  # type: ignore[no-any-return]
 
 
 __getattr__ = partial(check_if_deprecated_constant, module_globals=globals())

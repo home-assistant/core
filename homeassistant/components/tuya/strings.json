@@ -871,6 +871,9 @@
       "coil_temperature": {
         "name": "Coil temperature"
       },
+      "combined_active_energy": {
+        "name": "Combined active energy"
+      },
       "compressor_strength": {
         "name": "Compressor strength"
       },

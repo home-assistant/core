@@ -9,6 +9,6 @@
   "integration_type": "hub",
   "iot_class": "local_push",
   "loggers": ["pyduotecno", "pyduotecno-node", "pyduotecno-unit"],
-  "requirements": ["pyDuotecno==2024.10.1"],
+  "requirements": ["pyDuotecno==2026.12.4"],
   "single_config_entry": true
 }

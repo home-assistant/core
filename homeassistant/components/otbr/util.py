@@ -31,6 +31,8 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 
+type Dataset = dict[MeshcopTLVType | int, tlv_parser.MeshcopTLVItem]
+
 INSECURE_NETWORK_KEYS = (
     # Thread web UI default
     bytes.fromhex("00112233445566778899AABBCCDDEEFF"),
@@ -59,6 +61,23 @@ def generate_random_pan_id() -> int:
     return random.randint(0, 0xFFFE)
 
 
+def parse_dataset(dataset_tlvs: bytes) -> Dataset:
+    """Parse dataset TLVs."""
+    try:
+        return tlv_parser.parse_tlv(dataset_tlvs.hex())
+    except tlv_parser.TLVError as exc:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="router_dataset_invalid"
+        ) from exc
+
+
+def get_dataset_channel(dataset: Dataset) -> int | None:
+    """Return the channel of a dataset, or None if it has none."""
+    if (channel := dataset.get(MeshcopTLVType.CHANNEL)) is None:
+        return None
+    return cast(tlv_parser.Channel, channel).channel
+
+
 def _handle_otbr_error[**_P, _R](
     func: Callable[Concatenate[OTBRData, _P], Coroutine[Any, Any, _R]],
 ) -> Callable[Concatenate[OTBRData, _P], Coroutine[Any, Any, _R]]:
@@ -68,7 +87,24 @@ def _handle_otbr_error[**_P, _R](
     async def _func(self: OTBRData, *args: _P.args, **kwargs: _P.kwargs) -> _R:
         try:
             return await func(self, *args, **kwargs)
-        except (python_otbr_api.OTBRError, aiohttp.ClientError, TimeoutError) as exc:
+        except python_otbr_api.PendingDatasetConflictError as exc:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="pending_dataset_in_place"
+            ) from exc
+        except python_otbr_api.PendingDatasetRejectedError as exc:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="pending_dataset_rejected"
+            ) from exc
+        except python_otbr_api.PendingDatasetOutcomeUnknownError as exc:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="pending_dataset_unanswered"
+            ) from exc
+        except (
+            python_otbr_api.OTBRError,
+            tlv_parser.TLVError,
+            aiohttp.ClientError,
+            TimeoutError,
+        ) as exc:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="api_error"
             ) from exc
@@ -113,10 +149,11 @@ class OTBRData:
         """Enable or disable the router."""
         return await self.api.set_enabled(enabled)
 
-    @_handle_otbr_error
-    async def get_active_dataset(self) -> python_otbr_api.ActiveDataSet | None:
-        """Get current active operational dataset, or None."""
-        return await self.api.get_active_dataset()
+    async def get_active_dataset(self) -> Dataset | None:
+        """Get current active operational dataset parsed from TLVs, or None."""
+        if (dataset_tlvs := await self.get_active_dataset_tlvs()) is None:
+            return None
+        return parse_dataset(dataset_tlvs)
 
     @_handle_otbr_error
     async def get_active_dataset_tlvs(self) -> bytes | None:
@@ -150,7 +187,20 @@ class OTBRData:
         self, channel: int, delay: float = PENDING_DATASET_DELAY_TIMER / 1000
     ) -> None:
         """Set current channel."""
-        await self.api.set_channel(channel, delay=int(delay * 1000))
+        if not await self.api.registers_pending_dataset_with_leader():
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="pending_dataset_unsupported",
+            )
+        if (dataset := await self.get_active_dataset()) is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="router_has_no_dataset"
+            )
+        dataset[MeshcopTLVType.CHANNEL] = tlv_parser.Channel.from_channel(channel)
+        pending_dataset = tlv_parser.pending_dataset(dataset, int(delay * 1000))
+        await self.api.set_pending_dataset_tlvs(
+            bytes.fromhex(tlv_parser.encode_tlv(pending_dataset))
+        )
 
     @_handle_otbr_error
     async def get_extended_address(self) -> bytes:
@@ -193,10 +243,9 @@ async def _warn_on_channel_collision(
 
     dataset = tlv_parser.parse_tlv(dataset_tlvs.hex())
 
-    if (channel_s := dataset.get(MeshcopTLVType.CHANNEL)) is None:
+    if (channel := get_dataset_channel(dataset)) is None:
         delete_issue()
         return
-    channel = cast(tlv_parser.Channel, channel_s).channel
 
     if channel == allowed_channel:
         delete_issue()

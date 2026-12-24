@@ -29,7 +29,7 @@ from homeassistant.components.intesis_modbus.const import (
 from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState, ConfigFlowResult
 from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_PORT, CONF_TYPE, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, UnknownFlow
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -997,29 +997,19 @@ async def test_tcp_host_keeps_the_case_of_an_ipv6_zone(hass: HomeAssistant) -> N
     assert result["data"][CONF_HOST] == "fe80::ab%ETH0"
 
 
-@pytest.mark.usefixtures("mock_setup_entry")
-async def test_reconfigure_of_an_entry_from_before_the_connection_type(
+async def test_reconfigure_of_an_entry_from_before_the_connection_type_aborts(
     hass: HomeAssistant,
 ) -> None:
-    """A disabled entry was never migrated: it is still offered as a serial one."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        data={k: v for k, v in MOCK_ENTRY_DATA.items() if k != CONF_TYPE},
-        options=MOCK_ENTRY_OPTIONS,
-    )
+    """An entry which was not migrated to the connection type cannot be reconfigured."""
+    data = {k: v for k, v in MOCK_ENTRY_DATA.items() if k != CONF_TYPE}
+    entry = MockConfigEntry(domain=DOMAIN, data=data, options=MOCK_ENTRY_OPTIONS)
     entry.add_to_hass(hass)
-    result = await _start_reconfigure(hass, entry)
-    assert (
-        get_schema_suggested_value(result["data_schema"].schema, CONF_DEVICE)
-        == "/dev/ttyUSB0"
-    )
-    with _patch_temporary_unit(_seeded(), "/dev/ttyUSB1"):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], MOVED_INPUT
-        )
+    result = await entry.start_reconfigure_flow(hass)
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "reconfigure_successful"
-    assert entry.data == {**MOCK_ENTRY_DATA, CONF_DEVICE: "/dev/ttyUSB1"}
+    assert result["reason"] == "entry_not_migrated"
+    assert result["translation_domain"] == HOMEASSISTANT_DOMAIN
+    assert entry.minor_version == 1
+    assert entry.data == data
 
 
 async def test_tcp_duplicate_aborts_however_an_ipv6_address_is_written(

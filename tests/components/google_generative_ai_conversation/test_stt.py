@@ -672,6 +672,7 @@ async def test_stt_interactions_wire_parameters(
     assert result.result is stt.SpeechResultState.SUCCESS
     assert result.text == "Done"
     [request] = mock_genai_interactions_transport.call_args.args
+    assert request.url.path == "/v1beta/interactions"
     body = json.loads(request.content)
     assert body["model"] == "gemini-3.5-transcribe"
     assert body["generation_config"] == {

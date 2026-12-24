@@ -456,7 +456,6 @@
               "data": {
                 "payload_arm_away": "Payload \"arm away\"",
                 "payload_arm_custom_bypass": "Payload \"arm custom bypass\"",
-                "payload_arm_disarm": "Payload \"disarm\"",
                 "payload_arm_home": "Payload \"arm home\"",
                 "payload_arm_night": "Payload \"arm night\"",
                 "payload_arm_vacation": "Payload \"arm vacation\"",
@@ -465,7 +464,6 @@
               "data_description": {
                 "payload_arm_away": "The payload sent when an \"arm away\" command is issued.",
                 "payload_arm_custom_bypass": "The payload sent when an \"arm custom bypass\" command is issued.",
-                "payload_arm_disarm": "The payload sent when a \"disarm\" command is issued.",
                 "payload_arm_home": "The payload sent when an \"arm home\" command is issued.",
                 "payload_arm_night": "The payload sent when an \"arm night\" command is issued.",
                 "payload_arm_vacation": "The payload sent when an \"arm vacation\" command is issued.",

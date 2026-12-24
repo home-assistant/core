@@ -142,7 +142,7 @@ async def test_ams_without_serial(
     device_registry: dr.DeviceRegistry,
 ) -> None:
     """Test an AMS the printer gives no serial number for still gets a device."""
-    mock_ams.info = replace(mock_ams.info, ams=())
+    mock_ams.info = replace(mock_ams.info, ams={})
 
     await setup_integration(hass, mock_config_entry)
 

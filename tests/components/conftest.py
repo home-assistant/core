@@ -71,7 +71,7 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant import components, loader
-from homeassistant.components import device_automation, repairs
+from homeassistant.components import device_automation, repairs, system_health
 from homeassistant.components.device_automation import (
     DeviceAutomationType,
     helpers as device_automation_helpers,
@@ -1384,6 +1384,31 @@ async def _check_service_registration_translation(
             )
 
 
+async def _check_system_health_info_translations(
+    hass: HomeAssistant,
+    domain: str,
+    keys: tuple[str, ...],
+    translation_errors: dict[str, str],
+    ignore_translations_for_mock_domains: set[str],
+) -> None:
+    for key in keys:
+        # A trailing dot would turn the lookup into a prefix match
+        if key.endswith("."):
+            translation_errors[f"component.{domain}.system_health.info.{key}"] = (
+                f"Invalid system health info key for {domain}: `{key}`"
+            )
+            continue
+        await _validate_translation(
+            hass,
+            translation_errors,
+            ignore_translations_for_mock_domains,
+            "system_health",
+            domain,
+            f"info.{key}",
+            None,
+        )
+
+
 @pytest.fixture(autouse=True)
 async def check_translations(
     ignore_missing_translations: str | list[str],
@@ -1398,6 +1423,7 @@ async def check_translations(
       (also for ConfigSubentryFlow)
     - issue registry entries
     - action (service) exceptions
+    - system health info keys
     """
     if not isinstance(ignore_missing_translations, list):
         ignore_missing_translations = [ignore_missing_translations]
@@ -1418,6 +1444,9 @@ async def check_translations(
     _original_service_registry_async_call = ServiceRegistry.async_call
     _original_service_registry_async_register = ServiceRegistry.async_register
     _original_service_registry_register = ServiceRegistry.register
+    _original_system_health_process_platform = (
+        system_health._process_system_health_platform
+    )
 
     # Prepare override functions
     async def _flow_manager_async_handle_step(
@@ -1559,6 +1588,34 @@ async def check_translations(
             self, domain, service, service_func, schema, supports_response
         )
 
+    @callback
+    def _system_health_process_platform(
+        hass: HomeAssistant, integration_domain: str, platform: Any
+    ) -> system_health.SystemHealthRegistration:
+        registration = _original_system_health_process_platform(
+            hass, integration_domain, platform
+        )
+        if (info_callback := registration.info_callback) is None:
+            return registration
+
+        # The frontend translates the keys with the integration domain, which
+        # the platform can not override
+        async def _info_callback(hass: HomeAssistant) -> dict:
+            info = await info_callback(hass)
+            translation_coros.add(
+                _check_system_health_info_translations(
+                    hass,
+                    integration_domain,
+                    tuple(info),
+                    translation_errors,
+                    ignored_domains,
+                )
+            )
+            return info
+
+        registration.info_callback = _info_callback
+        return registration
+
     # Use override functions
     with (
         patch(
@@ -1580,6 +1637,11 @@ async def check_translations(
         patch(
             "homeassistant.core.ServiceRegistry.register",
             _service_registry_register,
+        ),
+        patch.object(
+            system_health,
+            "_process_system_health_platform",
+            _system_health_process_platform,
         ),
     ):
         yield

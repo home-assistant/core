@@ -1832,7 +1832,7 @@
         'selector': dict({
           'number': dict({
             'mode': 'box',
-            'step': 1.0,
+            'step': 'any',
           }),
         }),
         'type': 'ha_selector',
@@ -1845,7 +1845,7 @@
         'selector': dict({
           'number': dict({
             'mode': 'box',
-            'step': 1.0,
+            'step': 'any',
           }),
         }),
         'type': 'ha_selector',

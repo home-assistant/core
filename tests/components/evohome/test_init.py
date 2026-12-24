@@ -41,7 +41,7 @@ EXC_BAD_CONNECTION = aiohttp.ClientConnectionError(
 
 
 def _mock_response(status: HTTPStatus, body: dict | list) -> Mock:
-    """Return a mock of a response from the vendor's server (JSON, a HTTP error)."""
+    """Return a mock of a response from the vendor's server (JSON, an HTTP error)."""
     rsp = Mock(spec=aiohttp.ClientResponse, status=status, headers={})
     rsp.content_type = "application/json"
     rsp.json = AsyncMock(return_value=body)

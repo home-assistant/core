@@ -127,6 +127,26 @@ def test_pull_request_reference_in_comment(
 
 
 @pytest.mark.parametrize(
+    ("config_flow", "expect_error"),
+    [
+        pytest.param(True, True, id="with-config-flow"),
+        pytest.param(False, False, id="without-config-flow"),
+    ],
+)
+def test_config_flow_cannot_have_legacy_quality_scale(
+    validate_quality_scale: ValidateQualityScale,
+    config_flow: bool,
+    expect_error: bool,
+) -> None:
+    """Test that config flows cannot use the legacy quality scale."""
+    errors = validate_quality_scale(config_flow=config_flow, quality_scale="legacy")
+
+    assert (
+        "Integrations with a config flow cannot have a legacy quality scale." in errors
+    ) is expect_error
+
+
+@pytest.mark.parametrize(
     ("rule", "config_flow_code"),
     [
         pytest.param(

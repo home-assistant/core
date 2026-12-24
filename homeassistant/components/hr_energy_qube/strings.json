@@ -7,6 +7,7 @@
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "device_in_use": "This address is already in use by another integration with different Modbus link settings.",
       "not_qube_device": "Could not verify this is a Qube heat pump. Check the host address."
     },
     "flow_title": "Qube heat pump ({host})",
