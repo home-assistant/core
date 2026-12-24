@@ -294,7 +294,11 @@ zone — so the entry notices a deletion immediately: it tracks its bound
 zone's state changes the same way (`zone.home` always exists, so only a
 non-home binding can be deleted out from under an entry) and schedules its
 own reload on the removal. The reconcile's zone-existence check stays as a
-backstop for a removal the entry never saw. Either way the reload's
+backstop for a removal the entry never saw: it runs on the poll interval for
+a polling entry and on each follow-up for a polling-disabled one, so the
+state-change listener above remains the immediate detector, and a deletion in
+the narrow window before that listener attaches is caught by the next
+reconcile rather than missed. Either way the reload's
 validation fails, and a repair raised alongside the failure stays visible
 until it addresses the issue. The repair offers the two ways out: take the
 user through the reconfigure flow to select a new zone (the healing reload
@@ -609,7 +613,10 @@ updates still flow only through the engine's scoped signal, never through it.
   new or rehosted router starts unhealthy;
 - `last_success` / `last_failure` — when the router's table was last read
   successfully, and the class of the last error (failures are logged again
-  only when the class changes). `last_success` is anchored to the poll's
+  only when the class changes). A rehost clears that class too, for the
+  reason `view` is cleared: the old address's last error is not evidence for
+  the new one, so the new address's first failure logs again even when it
+  repeats the class. `last_success` is anchored to the poll's
   read-window start, not its completion, so the witness never outlives the
   stamps its own read produced (below).
 
@@ -622,7 +629,12 @@ removed or disabled) answers NOT_FOUND on its read, and the poll drops that
 interface and reads the survivors rather than failing the whole router — one
 vanished interface must not cost the router's entire presence or raise a
 misleading unreachable repair; an emptied cache is re-listed on the next
-poll, so an added radio is picked up too. The client owns the ubus session:
+poll, so an added radio is picked up too. If that re-list is empty too —
+every radio gone — the router still answers ubus but has no interface to
+read: a distinct *no-interfaces* state, not unreachability. R6's clock still
+runs, but the repair it raises must be worded for a reachable router with no
+radio, never as the router being unreachable. The client owns
+the ubus session:
 it logs in lazily, and when the session
 lapses or the router rejects it (a reboot, typically) it logs in once more
 and retries the call — `poll()` never handles authentication itself.
