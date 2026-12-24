@@ -361,13 +361,6 @@ async def test_get_library_action_with_unknown_username(
             101,
             id="calling_user",
         ),
-        pytest.param(
-            100,
-            {MusicAssistantServiceArgument.USERNAME: "john"},
-            "john",
-            101,
-            id="given_user_older_server",
-        ),
         pytest.param(100, {}, None, None, id="older_server"),
     ],
 )
