@@ -45,16 +45,46 @@ async def test_create_without_reload(editor: IdBasedConfigEditor) -> None:
     assert await editor.async_get("new") == {"id": "new", "name": "Moon"}
 
 
-@pytest.mark.parametrize("disabled", [False, True])
+@pytest.mark.parametrize(
+    ("disabled_by", "expected_create", "expected_update"),
+    [
+        pytest.param(
+            None,
+            {
+                "scene_id": "moon",
+                "warning": (
+                    "Saved to items.yaml, but the scene has not loaded. "
+                    "Check the logs before retrying."
+                ),
+            },
+            {
+                "entity_id": "scene.moon",
+                "warning": "Saved to items.yaml, but scene.moon has not loaded.",
+            },
+            id="enabled",
+        ),
+        pytest.param(
+            er.RegistryEntryDisabler.USER,
+            {"scene_id": "moon", "entity_id": "scene.moon"},
+            {"entity_id": "scene.moon"},
+            id="disabled",
+        ),
+    ],
+)
 async def test_save_without_state(
-    editor: IdBasedConfigEditor, entity_registry: er.EntityRegistry, disabled: bool
+    editor: IdBasedConfigEditor,
+    entity_registry: er.EntityRegistry,
+    disabled_by: er.RegistryEntryDisabler | None,
+    expected_create: dict[str, str],
+    expected_update: dict[str, str],
 ) -> None:
     """Only disabled entities are expected to have no state after a save."""
     entry = entity_registry.async_get_or_create(
         "scene",
         "homeassistant",
         "moon",
-        disabled_by=er.RegistryEntryDisabler.USER if disabled else None,
+        suggested_object_id="moon",
+        disabled_by=disabled_by,
     )
     created = await async_create_config(
         editor, "scene", "homeassistant", "moon", {"name": "Moon"}
@@ -66,12 +96,8 @@ async def test_save_without_state(
         {"name": "Sun"},
         config_hash({"id": "moon", "name": "Moon"}),
     )
-    if disabled:
-        assert created.data == {"scene_id": "moon", "entity_id": entry.entity_id}
-        assert updated.data == {"entity_id": entry.entity_id}
-    else:
-        assert "has not loaded" in created.data["warning"]
-        assert "has not loaded" in updated.data["warning"]
+    assert created.data == expected_create
+    assert updated.data == expected_update
 
 
 async def test_other_platform(
