@@ -4686,6 +4686,30 @@ async def test_set_disabled_by_with_restart_info(
     assert result.require_restart is require_restart
 
 
+async def test_disable_after_failed_component_setup_aborts_reauth(
+    hass: HomeAssistant, manager: config_entries.ConfigEntries
+) -> None:
+    """Disabling an entry aborts reauth even when component setup failed."""
+    mock_integration(
+        hass, MockModule("test", async_setup=AsyncMock(return_value=False))
+    )
+    mock_platform(hass, "test.config_flow", None)
+    entry = MockConfigEntry(domain="test")
+    entry.add_to_hass(hass)
+    assert not await async_setup_component(hass, entry.domain, {})
+    entry.async_start_reauth(hass)
+    await hass.async_block_till_done()
+    assert len(manager.flow.async_progress_by_handler(entry.domain)) == 1
+
+    await manager.async_set_disabled_by(
+        entry.entry_id,
+        config_entries.ConfigEntryDisabler.USER,
+        include_restart_info=True,
+    )
+
+    assert manager.flow.async_progress_by_handler(entry.domain) == []
+
+
 async def test_set_disabled_by_reload_not_allowed(
     hass: HomeAssistant, manager: config_entries.ConfigEntries
 ) -> None:
