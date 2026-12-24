@@ -10,6 +10,7 @@ from pyvesync.base_devices.fryer_base import FryerState
 from pyvesync.base_devices.vesyncbasedevice import VeSyncBaseDevice
 from pyvesync.const import (
     RUNNING_STATUSES,
+    AirFryerChamber,
     AirFryerFeatures,
     AirQualityLevel,
     DryingModes,
@@ -83,6 +84,21 @@ def _get_cook_status(state: FryerState) -> str | None:
 
     cook_status = state.cook_status.lower()
     return AIR_FRYER_MODE_MAP.get(cook_status, cook_status)
+
+
+ACTIVE_BASKETS = {
+    AirFryerChamber.CHAMBER_1: "basket_1",
+    AirFryerChamber.CHAMBER_2: "basket_2",
+    AirFryerChamber.WHOLE: "grandzone",
+    AirFryerChamber.BOTH: "both",
+}
+
+
+def _get_active_basket(device: VeSyncBaseDevice[Any]) -> str | None:
+    """Return the basket in use, None when idle."""
+    if not is_air_fryer(device) or device.work_chamber is None:
+        return None
+    return ACTIVE_BASKETS[device.work_chamber]
 
 
 def _get_cook_time_remaining(state: FryerState) -> int | None:
@@ -346,6 +362,14 @@ SENSORS: tuple[VeSyncSensorEntityDescription, ...] = (
             "pull_out",
             "standby",
         ],
+    ),
+    VeSyncSensorEntityDescription(
+        key="active_basket",
+        translation_key="active_basket",
+        device_class=SensorDeviceClass.ENUM,
+        value_fn=_get_active_basket,
+        exists_fn=lambda device: is_air_fryer(device) and device.is_dual_chamber,
+        options=list(ACTIVE_BASKETS.values()),
     ),
     VeSyncSensorEntityDescription(
         key="current_temp",

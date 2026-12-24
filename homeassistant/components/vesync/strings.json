@@ -146,6 +146,15 @@
       }
     },
     "sensor": {
+      "active_basket": {
+        "name": "Active basket",
+        "state": {
+          "basket_1": "Basket 1",
+          "basket_2": "Basket 2",
+          "both": "Both baskets",
+          "grandzone": "GrandZone"
+        }
+      },
       "air_quality": {
         "name": "Air quality",
         "state": {
