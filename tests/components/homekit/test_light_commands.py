@@ -596,6 +596,36 @@ async def test_a_repeat_waits_for_the_calls_sent_around_the_queue(
     await light.finish_all()
 
 
+async def test_each_late_call_sent_around_the_queue_is_corrected_on_its_own(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    light: _SlowLight,
+    slot: LightCommandSlot,
+) -> None:
+    """A call that never returns does not hold back the repeat for another."""
+    for brightness in (10, 20):
+        slot.track(
+            hass.async_create_task(
+                light.run(_brightness(brightness)), eager_start=True
+            ),
+            LightService.TURN_ON,
+        )
+    slot.submit(_turn_off())
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+    await light.finish(2)
+    sent_before = [_brightness(10), _brightness(20), _turn_off()]
+    assert light.sent == sent_before
+
+    await light.finish(0)
+    assert light.sent == [*sent_before, _turn_off()]
+    await light.finish(3)
+    assert not slot.busy
+
+    await light.finish(1)
+    assert light.sent == [*sent_before, _turn_off(), _turn_off()]
+    await light.finish_all()
+
+
 async def test_a_slow_light_is_not_sent_the_same_command_forever(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,

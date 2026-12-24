@@ -588,6 +588,9 @@ class LightCommandSlot:
             request = self._abandoned.pop(task)
             self._send_again(overwrote_newer=request < self._requests)
             return
+        if task is not self._active:
+            # The wait for calls that were given up on one by one.
+            return
         if self._abandon_timer:
             self._abandon_timer()
             self._abandon_timer = None
@@ -598,8 +601,11 @@ class LightCommandSlot:
         """Stop waiting for a call that has not returned, without cancelling it."""
         self._abandon_timer = None
         if self._active is not None:
-            self._abandoned[self._active] = self._active_request
             for call in self._active_calls:
+                # Each may land, and need correcting, long before the others.
+                self._abandoned[call] = self._active_request
+                if call is not self._active:
+                    call.add_done_callback(self._async_done)
                 self._abandoned_calls.add(call)
                 call.add_done_callback(self._abandoned_calls.discard)
         self._release()
