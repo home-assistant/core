@@ -387,12 +387,14 @@ async def test_get_recommendations_action(
     music_assistant_client.send_command.return_value = [
         RecommendationFolder(
             item_id="recently_played",
-            provider="library",
+            provider="recommendations",
             name="Recently played",
             enabled_by_default=True,
         ).to_dict(),
         RecommendationFolder(
-            item_id="random_tracks", provider="library", name="Random tracks"
+            item_id="forgotten_tracks",
+            provider="recommendations",
+            name="Forgotten tracks",
         ).to_dict(),
     ]
     MockUser(id="ha_user_1", is_owner=True).add_to_hass(hass)
@@ -411,13 +413,13 @@ async def test_get_recommendations_action(
         "recommendations": [
             {
                 "name": "Recently played",
-                "provider": "library",
+                "provider": "recommendations",
                 "item_id": "recently_played",
             },
             {
-                "name": "Random tracks",
-                "provider": "library",
-                "item_id": "random_tracks",
+                "name": "Forgotten tracks",
+                "provider": "recommendations",
+                "item_id": "forgotten_tracks",
             },
         ]
     }
@@ -469,7 +471,7 @@ async def test_get_recommendation_items_action(
         MusicAssistantService.GET_RECOMMENDATION_ITEMS,
         {
             CommonServiceArgument.CONFIG_ENTRY_ID: entry.entry_id,
-            MusicAssistantServiceArgument.PROVIDER: "library",
+            MusicAssistantServiceArgument.PROVIDER: "recommendations",
             MusicAssistantServiceArgument.ITEM_ID: "recently_played",
         }
         | extra_data,
@@ -479,7 +481,7 @@ async def test_get_recommendation_items_action(
     )
     assert music_assistant_client.send_command.call_args == call(
         "music/recommendations/items",
-        provider="library",
+        provider="recommendations",
         item_id="recently_played",
         providers=None,
         hide_played=False,
@@ -497,7 +499,7 @@ async def test_get_recommendation_items_action(
         pytest.param(
             MusicAssistantService.GET_RECOMMENDATION_ITEMS,
             {
-                MusicAssistantServiceArgument.PROVIDER: "library",
+                MusicAssistantServiceArgument.PROVIDER: "recommendations",
                 MusicAssistantServiceArgument.ITEM_ID: "recently_played",
             },
             id="get_recommendation_items",

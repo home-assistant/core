@@ -235,7 +235,7 @@ get_recommendation_items:
           integration: music_assistant
     provider:
       required: true
-      example: "library"
+      example: "recommendations"
       selector:
         text:
     item_id:
