@@ -619,7 +619,7 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
                 return await self._async_terms_required(error)
             except PyiCloudFailedLoginException as error:
                 return self._security_key_login_failed(error)
-            except PyiCloudConnectionException as error:
+            except (PyiCloudConnectionException, HTTPError) as error:
                 _LOGGER.error("Error connecting to iCloud service: %s", error)
                 return self._show_setup_form(
                     self._credentials_input(),
@@ -692,6 +692,8 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
                 isinstance(error, PyiCloudAPIResponseException) and is_2fa_status(error)
             ):
                 _LOGGER.error("Failed to start a new iCloud sign-in: %s", error)
+                if is_server_error(error):
+                    return {"base": "cannot_connect"}
                 return {"base": "security_key_failed"}
             challenged = True
         self._refresh_security_key_challenge = False
@@ -722,7 +724,11 @@ class IcloudFlowHandler(ConfigFlow, domain=DOMAIN):
             raise
         except PyiCloudException as error:
             _LOGGER.error("Failed to sign in with the security key: %s", error)
-            errors = {"base": "security_key_failed"}
+            errors = {
+                "base": "cannot_connect"
+                if is_server_error(error)
+                else "security_key_failed"
+            }
         else:
             if not self.api.requires_2fa:
                 self._forced_2fa = False

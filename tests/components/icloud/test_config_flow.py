@@ -2091,6 +2091,14 @@ async def test_security_key_new_challenge_fails(
             id="cannot_connect",
         ),
         pytest.param(
+            HTTPError(response=MagicMock(status_code=503)),
+            "user",
+            {"base": "cannot_connect"},
+            {CONF_USERNAME: USERNAME, CONF_PASSWORD: PASSWORD},
+            1,
+            id="http_error",
+        ),
+        pytest.param(
             PyiCloudAcceptTermsException("Terms not accepted"),
             "accept_terms",
             {},
@@ -2149,6 +2157,57 @@ async def test_security_key_login_error(
     assert result["result"].unique_id == USERNAME
     # A refused login starts over, while an outage keeps the session.
     assert service_security_key.call_count == logins
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(
+            PyiCloudAPIResponseException("Server error", 503), id="api_response"
+        ),
+        pytest.param(PyiCloudServiceUnavailable("Unavailable"), id="unavailable"),
+    ],
+)
+@pytest.mark.parametrize(
+    "failing_call",
+    [
+        pytest.param("authenticate", id="new_challenge"),
+        pytest.param("confirm_security_key", id="answer"),
+    ],
+)
+async def test_security_key_server_error(
+    hass: HomeAssistant,
+    service_security_key: MagicMock,
+    error: Exception,
+    failing_call: str,
+) -> None:
+    """Test an Apple outage is not reported as a rejected security key."""
+    api = service_security_key.return_value
+    confirm = api.confirm_security_key.side_effect
+    api.confirm_security_key.side_effect = _refuse
+
+    result = await _start_security_key_flow(hass)
+    # The first answer fails so that the retry asks Apple for a new challenge.
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={}
+    )
+    getattr(api, failing_call).side_effect = error
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == CONF_SECURITY_KEY
+    assert result["errors"] == {"base": "cannot_connect"}
+
+    api.authenticate.side_effect = None
+    api.confirm_security_key.side_effect = confirm
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert service_security_key.call_count == 1
 
 
 async def test_security_key_new_challenge_reported_as_2fa_status(
