@@ -15,10 +15,11 @@ from homeassistant.const import CONF_ID
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.file import write_utf8_file_atomic
+from homeassistant.util.json import json_loads_object
 from homeassistant.util.yaml import dump, load_yaml
 from homeassistant.util.yaml.loader import JSON_TYPE
 
-from .json import json_bytes_sorted
+from .json import json_bytes
 from .typing import Undefined
 
 ACTION_CREATE_UPDATE = "create_update"
@@ -28,8 +29,14 @@ type Config = dict[str, Any]
 
 
 def config_hash(config: Config) -> str:
-    """Return a short revision of one stored item, independent of key order."""
-    return sha256(json_bytes_sorted(config)).hexdigest()[:12]
+    """Preserve nested order because variables can refer to earlier variables."""
+    try:
+        encoded = json_bytes(dict(sorted(config.items())))
+    except TypeError as err:
+        raise HomeAssistantError("Cannot encode the configuration as JSON.") from err
+    if json_loads_object(encoded) != config:
+        raise HomeAssistantError("Converting this configuration to JSON loses data.")
+    return sha256(encoded).hexdigest()[:12]
 
 
 class InvalidConfigKey(probatio.Invalid):
@@ -77,6 +84,18 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
         async with self._lock:
             return self._get_value(await self._async_read(), key)
 
+    def _check_revision(
+        self, current: _DataT, key: str, expected_hash: str | None
+    ) -> None:
+        stored = self._get_value(current, key)
+        if expected_hash is None:
+            if stored is not None:
+                raise HomeAssistantError(f"'{key}' already exists.")
+        elif stored is None or config_hash(stored) != expected_hash:
+            raise HomeAssistantError(
+                "The configuration changed or was deleted. Read it again before editing."
+            )
+
     async def async_save(
         self,
         key: str,
@@ -98,33 +117,30 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
         async with self._lock:
             current = await self._async_read()
             if expected_hash is not Undefined:
-                stored = self._get_value(current, key)
-                if expected_hash is None:
-                    if stored is not None:
-                        raise HomeAssistantError(f"'{key}' already exists.")
-                elif stored is None or config_hash(stored) != expected_hash:
-                    raise HomeAssistantError(
-                        "The configuration changed or was deleted. "
-                        "Read it again before updating."
-                    )
+                self._check_revision(current, key, expected_hash)
             self._write_value(current, key, value)
             await self.hass.async_add_executor_job(
                 _write, self.hass.config.path(self.path), current
             )
 
-        self.hass.async_create_task(self.post_write_hook(ACTION_CREATE_UPDATE, key))
+            # Keep reloads in write order so an older snapshot cannot win.
+            await self.post_write_hook(ACTION_CREATE_UPDATE, key)
 
-    async def async_delete(self, key: str) -> Config | None:
-        """Delete an item and return its stored config if it existed."""
+    async def async_delete(
+        self, key: str, *, expected_hash: str | Undefined = Undefined
+    ) -> Config | None:
+        """Delete the specified revision, or any revision if omitted."""
         async with self._lock:
             current = await self._async_read()
+            if expected_hash is not Undefined:
+                self._check_revision(current, key, expected_hash)
             if (value := self._delete_value(current, key)) is None:
                 return None
             await self.hass.async_add_executor_job(
                 _write, self.hass.config.path(self.path), current
             )
 
-        self.hass.async_create_task(self.post_write_hook(ACTION_DELETE, key))
+            await self.post_write_hook(ACTION_DELETE, key)
         return value
 
 

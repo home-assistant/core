@@ -194,3 +194,38 @@ async def test_guarded_save(
             "sun", initial, expected_hash=config_hash(changes[winner])
         )
     assert await editor.async_get("sun") is None
+
+
+async def test_variable_order(editor: KeyBasedConfigEditor) -> None:
+    """Reordering variables invalidates prior revisions for writes and deletes."""
+    original = {"variables": {"a": 1, "b": "{{ a | default(0) }}"}}
+    revision = config_hash(original)
+    current = {"variables": dict(reversed(original["variables"].items()))}
+    await editor.async_save("item", current)
+    with pytest.raises(HomeAssistantError, match="changed"):
+        await editor.async_save("item", original, expected_hash=revision)
+    with pytest.raises(HomeAssistantError, match="changed"):
+        await editor.async_delete("item", expected_hash=revision)
+    assert await editor.async_get("item") == current
+
+
+async def test_serialized_reload(editor: KeyBasedConfigEditor) -> None:
+    """A second save cannot overtake a pending reload."""
+    started = asyncio.Event()
+    finish = asyncio.Event()
+    calls: list[str] = []
+
+    async def reload(action: str, key: str) -> None:
+        calls.append(key)
+        started.set()
+        await finish.wait()
+
+    editor.post_write_hook = reload
+    first = editor.hass.async_create_task(editor.async_save("first", {}))
+    await started.wait()
+    second = editor.hass.async_create_task(editor.async_save("second", {}))
+    assert not first.done()
+    assert calls == ["first"]
+    finish.set()
+    await asyncio.gather(first, second)
+    assert calls == ["first", "second"]

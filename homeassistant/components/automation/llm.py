@@ -134,7 +134,7 @@ class GetConfigTool(Tool):
         "Get the configuration of an automation: its triggers, conditions and "
         "actions, or the blueprint it uses with its inputs. Use "
         "automation__list_automations or search__search to find the entity_id. "
-        "Editable configurations include the config_version required for updates."
+        "Editable configurations include the config_version required to update or delete them."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
@@ -172,7 +172,17 @@ class GetConfigTool(Tool):
         )
 
 
+_CONFIG_VERSION = probatio.Required(
+    "config_version",
+    description=(
+        "The config_version returned by automation__get_config. "
+        "Pass it unchanged. If the configuration has changed "
+        "since you read it, the operation will fail."
+    ),
+)
+
 _CONFIG_DESCRIPTION = (
+    "The complete configuration as a JSON object encoded as a string. "
     "Use alias, triggers, conditions and actions, or alias and use_blueprint "
     "with path and input."
 )
@@ -193,7 +203,7 @@ class CreateAutomationTool(Tool):
     integration = DOMAIN
     parameters = probatio.Schema(
         {
-            probatio.Required("config", description=_CONFIG_DESCRIPTION): dict,
+            probatio.Required("config", description=_CONFIG_DESCRIPTION): str,
         }
     )
 
@@ -203,9 +213,10 @@ class CreateAutomationTool(Tool):
     ) -> ToolResult:
         """Validate and store the new automation."""
         args = self.parameters(tool_input.tool_args)
+        config = config_editor.parse_config(args["config"])
         key = uuid.uuid4().hex
         return await config_editor.async_create_config(
-            async_get_config_editor(hass), DOMAIN, DOMAIN, key, args["config"]
+            async_get_config_editor(hass), DOMAIN, DOMAIN, key, config
         )
 
 
@@ -226,15 +237,8 @@ class UpdateAutomationTool(Tool):
     parameters = probatio.Schema(
         {
             probatio.Required("entity_id"): cv.entity_domain(DOMAIN),
-            probatio.Required("config", description=_CONFIG_DESCRIPTION): dict,
-            probatio.Required(
-                "config_version",
-                description=(
-                    "The config_version returned by automation__get_config. "
-                    "Pass it unchanged. If the configuration has changed "
-                    "since you read it, the update will fail."
-                ),
-            ): str,
+            probatio.Required("config", description=_CONFIG_DESCRIPTION): str,
+            _CONFIG_VERSION: str,
         }
     )
 
@@ -244,11 +248,12 @@ class UpdateAutomationTool(Tool):
     ) -> ToolResult:
         """Replace the revision read by the caller."""
         args = self.parameters(tool_input.tool_args)
+        config = config_editor.parse_config(args["config"])
         return await config_editor.async_update_config(
             async_get_config_editor(hass),
             DOMAIN,
             args["entity_id"],
-            args["config"],
+            config,
             args["config_version"],
         )
 
@@ -266,7 +271,7 @@ class DeleteAutomationTool(Tool):
     )
     integration = DOMAIN
     parameters = probatio.Schema(
-        {probatio.Required("entity_id"): cv.entity_domain(DOMAIN)}
+        {probatio.Required("entity_id"): cv.entity_domain(DOMAIN), _CONFIG_VERSION: str}
     )
 
     @override
@@ -276,7 +281,10 @@ class DeleteAutomationTool(Tool):
         """Delete the automation and remove its entity."""
         args = self.parameters(tool_input.tool_args)
         return await config_editor.async_delete_config(
-            async_get_config_editor(hass), DOMAIN, args["entity_id"]
+            async_get_config_editor(hass),
+            DOMAIN,
+            args["entity_id"],
+            args["config_version"],
         )
 
 
