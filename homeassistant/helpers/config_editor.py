@@ -98,6 +98,7 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
         return value
 
 
+@dataclass(slots=True)
 class KeyBasedConfigEditor(ConfigEditor[dict[str, Config]]):
     """Edit a mapping of keys to configuration items."""
 
