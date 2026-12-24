@@ -295,7 +295,7 @@ async def test_websocket_webrtc_offer_webrtc_provider_deprecated(
 
 
 @pytest.mark.parametrize(
-    ("message", "expected_frontend_message"),
+    ("message", "expected_frontend_message", "expected_views"),
     [
         (
             WebRTCCandidate(RTCIceCandidateInit("candidate")),
@@ -303,12 +303,14 @@ async def test_websocket_webrtc_offer_webrtc_provider_deprecated(
                 "type": "candidate",
                 "candidate": {"candidate": "candidate", "sdpMLineIndex": 0},
             },
+            0,
         ),
         (
             WebRTCError("webrtc_offer_failed", "error"),
             {"type": "error", "code": "webrtc_offer_failed", "message": "error"},
+            0,
         ),
-        (WebRTCAnswer("answer"), {"type": "answer", "answer": "answer"}),
+        (WebRTCAnswer("answer"), {"type": "answer", "answer": "answer"}, 1),
     ],
     ids=["candidate", "error", "answer"],
 )
@@ -319,8 +321,10 @@ async def test_websocket_webrtc_offer_webrtc_provider(
     register_test_provider: SomeTestProvider,
     message: WebRTCMessage,
     expected_frontend_message: dict[str, Any],
+    expected_views: int,
 ) -> None:
     """Test initiating a WebRTC stream with a webrtc provider."""
+    view_events = async_capture_events(hass, "camera_view_started")
     await _test_websocket_webrtc_offer_webrtc_provider(
         hass,
         hass_ws_client,
@@ -328,6 +332,7 @@ async def test_websocket_webrtc_offer_webrtc_provider(
         message,
         expected_frontend_message,
     )
+    assert len(view_events) == expected_views
 
 
 async def _test_websocket_webrtc_offer_webrtc_provider(

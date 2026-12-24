@@ -276,13 +276,14 @@ async def ws_webrtc_offer(
     connection.subscriptions[msg["id"]] = partial(
         camera.close_webrtc_session, session_id
     )
-    camera.async_track_view(connection.context(msg))
 
     connection.send_message(websocket_api.result_message(msg["id"]))
 
     @callback
     def send_message(message: WebRTCMessage) -> None:
         """Push a value to websocket."""
+        if isinstance(message, WebRTCAnswer):
+            camera.async_track_view(connection.context(msg))
         connection.send_message(
             websocket_api.event_message(
                 msg["id"],

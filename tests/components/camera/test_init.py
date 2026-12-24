@@ -907,6 +907,22 @@ async def test_view_started_without_user(
 
 
 @pytest.mark.usefixtures("mock_camera")
+async def test_view_started_stream_interval(
+    hass: HomeAssistant, hass_client: ClientSessionGenerator
+) -> None:
+    """Test a stream with an interval is a view when the interval is valid."""
+    view_events = async_capture_events(hass, "camera_view_started")
+    url = "/api/camera_proxy_stream/camera.demo_camera?interval="
+    client = await hass_client()
+
+    assert (await client.get(f"{url}0")).status == HTTPStatus.BAD_REQUEST
+    assert not view_events
+
+    assert (await client.get(f"{url}1")).status == HTTPStatus.OK
+    assert len(view_events) == 1
+
+
+@pytest.mark.usefixtures("mock_camera")
 async def test_state_streaming(hass: HomeAssistant) -> None:
     """Camera state."""
     demo_camera = hass.states.get("camera.demo_camera")

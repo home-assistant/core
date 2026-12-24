@@ -416,9 +416,8 @@ class CameraMjpegStream(CameraView):
     @override
     async def handle(self, request: web.Request, camera: Camera) -> web.StreamResponse:
         """Serve camera stream, possibly with interval."""
-        camera.async_track_view(self.context(request))
-
         if (interval_str := request.query.get("interval")) is None:
+            camera.async_track_view(self.context(request))
             try:
                 stream = await camera.handle_async_mjpeg_stream(request)
             except ConnectionResetError:
@@ -433,6 +432,7 @@ class CameraMjpegStream(CameraView):
             interval = float(interval_str)
             if interval < MIN_STREAM_INTERVAL:
                 raise ValueError(f"Stream interval must be > {MIN_STREAM_INTERVAL}")  # noqa: TRY301
+            camera.async_track_view(self.context(request))
             return await camera.handle_async_still_stream(request, interval)
         except ValueError as err:
             raise web.HTTPBadRequest from err
