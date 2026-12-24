@@ -12,7 +12,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
 from homeassistant.components.ubus.const import DOMAIN
-from homeassistant.components.ubus.coordinator import LEASE_REREAD_INTERVAL
+from homeassistant.components.ubus.coordinator import LEASE_REREAD_INTERVAL, UbusData
 from homeassistant.components.ubus.device_tracker import UbusScannerEntity
 from homeassistant.config_entries import (
     SOURCE_IMPORT,
@@ -900,3 +900,39 @@ async def test_deleted_tracker_recreated_on_its_device(
     assert not er.async_entries_for_config_entry(
         entity_registry, mock_ap_entry.entry_id
     )
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_deleted_trackers_share_one_recheck(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    mock_ap_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    mock_ap_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test trackers deleted together merge the clients once."""
+    await _async_setup_entries(hass, mock_config_entry, mock_ap_entry)
+    entity_ids = [
+        entity_registry.async_get_entity_id(DEVICE_TRACKER_DOMAIN, DOMAIN, mac)
+        for mac in (MAC_PHONE, MAC_LAPTOP)
+    ]
+    mock_ubus_client.return_value.get_hostapd_clients.side_effect = (
+        authorized_on_all_interfaces()
+    )
+    mock_ap_client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(
+        MAC_PHONE, MAC_LAPTOP
+    )
+    await _async_poll(hass, freezer)
+
+    with patch.object(
+        UbusData, "async_update", autospec=True, side_effect=UbusData.async_update
+    ) as mock_update:
+        for entity_id in entity_ids:
+            entity_registry.async_remove(entity_id)
+        await hass.async_block_till_done()
+
+    assert mock_update.call_count == 1
+    for entity_id in entity_ids:
+        assert hass.states.get(entity_id).state == STATE_HOME
