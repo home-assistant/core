@@ -15,7 +15,7 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.ecosmart.const import DOMAIN, SPOT_SCAN_INTERVAL
-from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -97,14 +97,14 @@ async def test_stale_price_is_unavailable(
         pytest.param(SELL_UNIQUE_ID, id="sell"),
     ],
 )
-async def test_null_price_is_unavailable(
+async def test_null_price_is_unknown(
     hass: HomeAssistant,
     mock_ecosmart_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
     unique_id: str,
 ) -> None:
-    """Test a fresh observation with no price is unavailable, not zero."""
+    """Test a fresh observation with no price is unknown, not zero."""
     mock_ecosmart_client.spot.return_value = replace(
         load_spot("spot_null_prices.json"), is_stale=False
     )
@@ -113,7 +113,7 @@ async def test_null_price_is_unavailable(
 
     state = hass.states.get(_entity_id(entity_registry, unique_id))
     assert state is not None
-    assert state.state == STATE_UNAVAILABLE
+    assert state.state == STATE_UNKNOWN
 
 
 @pytest.mark.parametrize(

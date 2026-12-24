@@ -79,7 +79,8 @@ class EcosmartSensor(EcosmartEntity, SensorEntity):
 
     Unavailable whenever the last fetch failed, and also while the fetched
     price is stale: a price more than about fifteen minutes old must never be
-    what tells a battery to charge.
+    what tells a battery to charge. Unknown when a fresh observation carries no
+    price.
     """
 
     entity_description: EcosmartSensorEntityDescription
@@ -87,12 +88,8 @@ class EcosmartSensor(EcosmartEntity, SensorEntity):
     @property
     @override
     def available(self) -> bool:
-        """Return True only while a fresh, priced observation is in hand."""
-        return (
-            super().available
-            and not self.spot.is_stale
-            and self.native_value is not None
-        )
+        """Return True only while a fresh observation is in hand."""
+        return super().available and not self.spot.is_stale
 
     @property
     @override
