@@ -1002,6 +1002,50 @@ async def test_thermostat_fahrenheit(
     assert events[-1].data[ATTR_VALUE] == "TargetTemperature to 24.0°C"
 
 
+async def test_thermostat_fahrenheit_set_to_max_temp(
+    hass: HomeAssistant, hk_driver
+) -> None:
+    """Test the Home app can set a Fahrenheit thermostat to its own maximum."""
+    entity_id = "climate.test"
+    attrs = {
+        ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
+        ClimateEntityCapabilityAttribute.MIN_TEMP: 66,
+        ClimateEntityCapabilityAttribute.MAX_TEMP: 78,
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 72,
+        EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.TARGET_TEMPERATURE,
+    }
+    hass.states.async_set(entity_id, HVACMode.COOL, attrs)
+    await hass.async_block_till_done()
+    acc = Thermostat(hass, hk_driver, "Climate", entity_id, 1, None)
+    hk_driver.add_accessory(acc)
+    acc.run()
+    await hass.async_block_till_done()
+
+    # 78 °F is 25.56 °C, which the Home app sends as 25.6 °C
+    assert acc.char_target_temp.properties[PROP_MAX_VALUE] == 25.6
+    assert acc.char_target_temp.properties[PROP_MIN_VALUE] == 18.9
+
+    call_set_temperature = async_mock_service(hass, CLIMATE_DOMAIN, "set_temperature")
+    char_target_temp_iid = acc.char_target_temp.to_HAP()[HAP_REPR_IID]
+    await hk_driver.async_set_characteristics(
+        {
+            HAP_REPR_CHARS: [
+                {
+                    HAP_REPR_AID: acc.aid,
+                    HAP_REPR_IID: char_target_temp_iid,
+                    HAP_REPR_VALUE: 25.6,
+                },
+            ]
+        },
+        "mock_addr",
+    )
+    await hass.async_block_till_done()
+
+    # 25.6 °C is 78.08 °F, which is clamped to the entity's maximum
+    assert call_set_temperature
+    assert call_set_temperature[0].data[ClimateServiceArgument.TEMPERATURE] == 78
+
+
 async def test_thermostat_get_temperature_range(hass: HomeAssistant, hk_driver) -> None:
     """Test if temperature range is evaluated correctly."""
     entity_id = "climate.test"
@@ -2193,6 +2237,40 @@ async def test_water_heater_fahrenheit(
     assert acc.char_target_temp.value == 60.0
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == "140.0°F"
+
+
+async def test_water_heater_fahrenheit_set_to_max_temp(
+    hass: HomeAssistant, hk_driver
+) -> None:
+    """Test the Home app can set a Fahrenheit water heater to its own maximum."""
+    entity_id = "water_heater.test"
+    hass.states.async_set(
+        entity_id,
+        HVACMode.HEAT,
+        {
+            WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
+            WaterHeaterCapabilityAttribute.MIN_TEMP: 110,
+            WaterHeaterCapabilityAttribute.MAX_TEMP: 134,
+            WaterHeaterStateAttribute.TARGET_TEMPERATURE: 120,
+        },
+    )
+    await hass.async_block_till_done()
+    acc = WaterHeater(hass, hk_driver, "WaterHeater", entity_id, 2, None)
+    acc.run()
+    await hass.async_block_till_done()
+
+    # 134 °F is 56.67 °C, which the Home app sends as 56.7 °C
+    assert acc.char_target_temp.properties[PROP_MAX_VALUE] == 56.7
+
+    call_set_temperature = async_mock_service(
+        hass, WATER_HEATER_DOMAIN, "set_temperature"
+    )
+    acc.char_target_temp.client_update_value(56.7)
+    await hass.async_block_till_done()
+
+    # 56.7 °C is 134.06 °F, which is clamped to the entity's maximum
+    assert call_set_temperature
+    assert call_set_temperature[0].data[WaterHeaterServiceArgument.TEMPERATURE] == 134
 
 
 async def test_water_heater_get_temperature_range(

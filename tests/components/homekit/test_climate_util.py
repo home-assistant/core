@@ -5,6 +5,7 @@ import pytest
 from homeassistant.components.climate import ClimateEntityCapabilityAttribute
 from homeassistant.components.homekit.climate_util import (
     HEAT_COOL_DEADBAND,
+    clamp_temperature_to_state,
     get_fan_modes_and_speeds,
     get_swing_on_mode,
     get_temperature_range_from_state,
@@ -76,6 +77,50 @@ def test_get_temperature_range_from_state(
         get_temperature_range_from_state(state, UnitOfTemperature.CELSIUS, 7.0, 35.0)
         == expected
     )
+
+
+@pytest.mark.parametrize(
+    ("min_temp", "max_temp", "expected"),
+    [
+        # 78 °F is 25.56 °C, which the Home app sends as 25.6 °C.
+        (66, 78, (18.9, 25.6)),
+        # 67 °F is 19.44 °C, which the Home app sends as 19.4 °C.
+        (67, 80, (19.4, 26.7)),
+    ],
+)
+def test_get_temperature_range_from_state_rounds_to_nearest_step(
+    min_temp: float, max_temp: float, expected: tuple[float, float]
+) -> None:
+    """Test a converted range is rounded to the nearest 0.1 step, as Home does."""
+    state = State(
+        "climate.test",
+        "cool",
+        {
+            ClimateEntityCapabilityAttribute.MIN_TEMP: min_temp,
+            ClimateEntityCapabilityAttribute.MAX_TEMP: max_temp,
+        },
+    )
+    assert (
+        get_temperature_range_from_state(state, UnitOfTemperature.FAHRENHEIT, 7.0, 35.0)
+        == expected
+    )
+
+
+def test_clamp_temperature_to_state() -> None:
+    """Test a temperature is clamped to the entity's own min and max."""
+    state = State(
+        "climate.test",
+        "cool",
+        {
+            ClimateEntityCapabilityAttribute.MIN_TEMP: 66,
+            ClimateEntityCapabilityAttribute.MAX_TEMP: 78,
+        },
+    )
+    assert clamp_temperature_to_state(state, 78.08) == 78
+    assert clamp_temperature_to_state(state, 65.98) == 66
+    assert clamp_temperature_to_state(state, 72.5) == 72.5
+    assert clamp_temperature_to_state(State("climate.test", "cool"), 90) == 90
+    assert clamp_temperature_to_state(None, 90) == 90
 
 
 def test_get_fan_modes_and_speeds_ignores_non_string() -> None:

@@ -1,7 +1,6 @@
 """Shared fan, swing, and temperature helpers for the climate accessory types."""
 
 from collections.abc import Iterable
-import math
 from typing import Any
 
 from homeassistant.components.climate import (
@@ -149,19 +148,41 @@ def get_temperature_range_from_state(
     # Handle a reversed temperature range
     min_temp, max_temp = get_min_max(min_temp, max_temp)
 
-    # Round inward to the characteristic's 0.1 step so the slider cannot
-    # produce a write the entity's own limit validation rejects; a range
-    # too narrow to hold a step keeps the exact limits rather than
-    # expanding beyond them.
-    rounded_min = math.ceil(min_temp * 10) / 10
-    rounded_max = math.floor(max_temp * 10) / 10
-    if rounded_min <= rounded_max:
+    # Round to the nearest 0.1 step of the characteristic, as the Home app
+    # does when it converts a temperature from another unit. Rounding inward
+    # would turn a limit of 78 °F (25.56 °C) into 25.5 °C, while the Home app
+    # sends 78 °F as 25.6 °C and refuses it as over the maximum. A write that
+    # lands just past a limit is clamped back by clamp_temperature_to_state.
+    # A range too narrow to hold a step keeps the exact limits.
+    rounded_min = round(min_temp, 1)
+    rounded_max = round(max_temp, 1)
+    if rounded_min < rounded_max:
         min_temp, max_temp = rounded_min, rounded_max
 
     min_temp = max(min_temp, 0)
     max_temp = max(max_temp, min_temp)
 
     return min_temp, max_temp
+
+
+def clamp_temperature_to_state(state: State | None, temperature: float) -> float:
+    """Clamp a temperature in the entity's unit to the entity's min and max.
+
+    The HomeKit range is rounded to the nearest 0.1 °C step, so a write at its
+    edge can convert to a value just past the entity's own limit, such as
+    25.6 °C to 78.08 °F for a maximum of 78 °F.
+    """
+    if state is None:
+        return temperature
+    if (
+        min_temp := state.attributes.get(ClimateEntityCapabilityAttribute.MIN_TEMP)
+    ) is not None:
+        temperature = max(temperature, min_temp)
+    if (
+        max_temp := state.attributes.get(ClimateEntityCapabilityAttribute.MAX_TEMP)
+    ) is not None:
+        temperature = min(temperature, max_temp)
+    return temperature
 
 
 def temperature_attribute_to_homekit(state: State, key: str, unit: str) -> float | None:

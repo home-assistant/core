@@ -35,6 +35,7 @@ from homeassistant.util.percentage import percentage_to_ordered_list_item
 
 from .accessories import HomeAccessory
 from .climate_util import (
+    clamp_temperature_to_state,
     fan_mode_to_speed,
     fan_speed_to_mode,
     get_fan_modes_and_speeds,
@@ -251,7 +252,10 @@ class HomeKitClimateAccessory(HomeAccessory):
 
     def _temperature_to_states(self, temp: float) -> float:
         """Convert a temperature in the HomeKit unit to the entity's unit."""
-        return temperature_to_states(temp, self._unit)
+        return clamp_temperature_to_state(
+            self.hass.states.get(self.entity_id),
+            temperature_to_states(temp, self._unit),
+        )
 
     def _fan_speed_params(self, speed: int) -> dict[str, Any] | None:
         """Return the set_fan_mode data for a HomeKit rotation speed."""
