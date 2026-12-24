@@ -1,0 +1,1509 @@
+# Design — the OpenWrt (ubus) integration
+
+This document explains the integration as the **zone model** leaves it once
+implemented: what the component must do, the main building blocks, who owns
+what, and why each piece works the way it does. It is written for a Home
+Assistant developer who has not seen the integration or its review history.
+Every term of art used here is defined the first time it appears. Jargon is
+otherwise prohibited unless supported by use in HA Core code or
+documentation.
+
+**Status.** This document is the specification. Where this document and the
+current code disagree, this document is the target and the code is the
+pre-redesign state.  Existing code in the project folder has informed some
+this document but is explicitly not considered as the starting point for this
+design — the true starting point is `upstream/dev` @ `88ea9b56a34`, past the
+aioubus migration: the integration talks to the router through the `aioubus`
+library, which owns the transport, the ubus session, response parsing, and
+MAC normalization.
+
+**Pragmas.** Use the edit tool instead of writing scripts to edit this document.
+
+## 1. What the integration does
+
+OpenWrt is the Linux distribution many home routers run. It exposes a small
+remote-control interface called **ubus**: a logged-in client can ask a router
+
+- which devices are currently associated with its WiFi (the *client table*,
+  served by hostapd — the WiFi-association daemon — and, on newer OpenWrt,
+  once per radio interface), and
+- which devices hold DHCP leases (read from the lease store of the
+  configured DHCP software: dnsmasq, odhcpd, or none).
+
+The client table is the presence evidence: a router *sees* a device while its
+WiFi association is listed there. The lease store maps MAC addresses to
+hostnames — the tracker's name — but is not presence evidence: a lease is a
+time-bound address assignment that outlives disconnection, so it cannot show a
+device has left. The integration polls every configured router on an interval
+(30 seconds) and turns the answers into **device tracker** entities: one tracker
+per client device, installation-wide.
+
+The defining idea is the **zone**. Each config entry represents one *zone* —
+a place (`home`, `vacation_home`, `shed`) — and a device's tracker reports
+*which zone the device is in* as its state. A device is associated with exactly
+one Wi-Fi network at a time, so a phone roaming the house is seen by different
+routers in one or more zones as it moves (in the common case, just one, but
+this is an end-user choice); the integration keeps exactly one tracker for
+that phone and reports the zone of the most recent sighting (along with the
+`source` attribute of the router that produced the sighting). Merging the
+routers' observations is the whole point — but the routers now live as
+config subentries in per-zone entries, and a global presence engine merges their
+observations into one installation-wide verdict — each device's `home`,
+`not_home`, or `unavailable` (§8) — instead of two or more DataUpdateCoordinator
+potentially faultily reporting non-unique entity IDs (as the code currently does
+in `upstream/dev`).
+
+This makes the trackers usable as zone and presence detectors by the
+**Person** integration, which is the consumer that matters (§3). The old
+design — one config entry per router, one tracker per (entry, device) pair —
+created two trackers for a phone seen by two routers, fighting over one entity
+ID (core issue #190563, the bug that motivated this rewrite) and splitting
+Person's zone attribution between duplicates. The zone model proposed here
+fixes both: one tracker per device, and a state that names the zone.
+
+In the common case that works properly today (as of `upstream/dev`) nothing
+changes: a single router which sees a device marks that device as `home`
+when the router has seen it, and `not_home` when the router has not seen
+it.
+
+One deliberate exception: enabled-ness. Core's device-tracker base creates
+scanned trackers disabled by default (since the 2026-10 “always create a
+device” refactor); ubus overrides that default to enabled, and each entry's
+“Enable newly added entities” setting then decides for new trackers (R10).
+Trackers that already exist keep whatever enabled state they have — the
+setting is consulted only when a tracker is created.
+
+A further improvement (adopted already by other `device_tracker`-using
+components, and one that used to be available in the `ubus` component)
+provides for a *grace period* (the `consider_home` interval) which ensures
+that (on config entries configured to poll, as is the default) a temporary
+absence (router reboot, roam between routers) does not immediately turn into
+a costly `not_home` state — a fresh sighting holds its zone even while the
+router that produced it is down (§8).
+
+## 2. Requirements
+
+The integration must satisfy the following. They are numbered so the rest of
+this document and the code comments can refer to them.
+
+**R1 — One tracker per device, with stable identity.** Every client device
+gets exactly one device tracker for the whole installation, fed by every zone
+entry that can see it. The unique ID keeps deriving exclusively from the
+lowercased MAC address — `aioubus` normalizes every MAC the router reports to
+that form at parse time — so the tracker stays pinned to the device and
+existing Persons, automations, and scripts keep working untouched. The lease
+hostname is the device's name — and the tracker's `hostname` attribute — but
+has never been a source of identity.
+Ownership is mobile: the config entry that owns the tracker is the one whose
+routers saw the device latest, and ownership moves as the device is seen by
+another entry's routers (§4, Ownership). The tracker exists in the registry
+from the first sighting; whether it is enabled — and therefore fed —
+follows the entry's setting and the user's own enablement (R10).
+
+**R2 — Entries are zones; routers are subentries.** Each config entry is
+associated with exactly one zone. Creating an entry requires the user to pick
+a zone, or accepts the default `home`. No two entries may report for the same
+zone. Users add, reconfigure, and remove routers as subentries on their zone
+entry. The keep-home window (`consider_home`, default 180 seconds) is an
+entry-level option with a floor and no ceiling: it can be shortened — the
+floor is twice the polling interval, so a device is never declared away
+between two of its router's polls — or lengthened without bound, a deliberate
+trade because the grace, the absence stickiness, and the router's witness
+horizon all scale with it (§8) — and is applied live. Different entries may
+carry different windows; the engine judges each sighting under the keep-home
+window of the zone that produced it (§8).
+
+**R3 — Migration assigns zones.** Existing installations (one entry per
+router, plus YAML-era leftovers) are migrated at startup with entity IDs
+unchanged. The first enabled entry — the lowest ID among them — keeps the
+`home` zone. Every second, third, fourth, and so-forth entry's migration
+**refuses to complete** until the user acts: the entry stays at version 1 in
+`MIGRATION_ERROR`, and a **repair issue** is raised for the user to either
+consolidate it into the `home` entry or select a unique zone to link to it
+(§11). The migration never edits automations,
+scripts, or Persons.
+
+**R4 — Presence is evidence-based.** `home`, a zone, and `not_home` are
+claims, and a claim is made only when the routers' answers back it;
+`unavailable` means “cannot be determined from current evidence”. A device's
+state is the zone of its most recent sighting — whatever that router's current
+health — and `in_zones` carries that zone alone as a single-item list (§3.5). A
+short per-entry grace window absorbs brief gaps (roaming, re-authentication,
+reboots) before absence is declared, and absence is claimed only when every
+zone that has recently seen the device confirms it.
+The full rule and the reasoning behind every case: §8.
+
+**R5 — Live reconfiguration, no reloads.** Adding, changing, or removing a
+router subentry takes effect immediately: a removed router's stale presence is
+dropped and republished at once, a changed router is polled again right away
+and its answer is applied and republished the moment it arrives, and an option
+change recomputes that zone's presence against the new options. A poll that was
+already running when its router's settings changed is recognized by a
+fingerprint of those settings (its *signature*) and discarded instead of
+applied — the next round polls under the new settings.
+
+**R6 — Polling is bounded and robust.**
+
+- A router is never polled twice at the same time.
+- A poll is pure async I/O — `aioubus` speaks JSON-RPC over an `aiohttp`
+  session — so polls never touch a Python executor and cannot starve other
+  integrations' executor tasks. The cap is still worth having for a different
+  reason: it bounds the concurrent connections, event-loop tasks, and
+  simultaneous requests one installation fires at routers that may be modest
+  hardware. So ubus caps itself at a maximum of eight polls running at once,
+  across *all* ubus config entries (in effect, a single authority must decide
+  which polls to submit and how many).
+- A slow or dead router never delays another router's result: every answer is
+  applied and published the moment it arrives.
+- Polls are never cancelled. They always finish; their results are applied if
+  they are valid (although they might be outdated compared to other routers'
+  observations) or discarded in the case of error.
+- A router that dropped its session (a reboot, typically) is logged into once
+  more and the call retried within the same poll — `aioubus`'s client owns
+  the session and re-authenticates transparently.
+- Credentials the router persistently rejects raise a repair issue bound to
+  that router's subentry.
+- A router that has not answered a poll successfully for more than 10 minutes
+  raises a repair issue bound to that router's subentry; a successful poll
+  deletes it. A router that never answered is measured from when the entry
+  came to know it.
+- With polling disabled for the entry, presence moves only when a poll
+  completes, and the keep-home (`consider_home`) window is inert — there is
+  no interval tick to anchor it (§8) — as the user must have consciously
+  decided that he wants to manually poll using his own schedule.
+
+**R7 — Manual refresh is a request, not a wait.**
+`homeassistant.update_entity` on a ubus tracker requests a fresh round of
+polls and returns at once. The request is debounced and a no-op when a
+refresh is already scheduled or in flight, so bursts of calls coalesce into
+the pending refresh. Because the tracker is installation-wide, the
+request spans every zone that feeds it. The caller is not promised fresh
+presence at return: answers are published the moment they land (§6) and the
+interval re-polls every 30 seconds. This matches the service's
+cross-integration contract — the device-tracker bases leave the refresh hook
+alone, and coordinator-backed entities nudge a debounced refresh at most
+(§7).
+
+**R8 — Faithful state and responsibility.** The module that discovers a
+problem is responsible for its repair: it raises the issue when the
+problem appears and clears it once the problem is resolved.
+Zone-assignment and missing-zone issues belong to the migration and
+load-time validation, invalid-credentials and router-unreachable
+issues to the zone coordinator, legacy-YAML import issues to the
+device-tracker platform. Repairs are anchored to config entries
+rather than modules: each issue is linked to the entry or subentry
+whose state produced it, and the config-entry hooks are what
+ultimately create or delete it. One deliberate cross-module
+exception: the reconfigure flow deletes the collision repair — the repair
+raised when two entries claim one zone — when it resolves the conflict.
+Trackers expose `source` (the router whose sighting is being used to
+determine zone), and `in_zones`.
+A client's device can be removed only while the client is not currently
+connected.
+
+**R9 — Responsible statekeeping.** To reduce the risk of bugs and
+malfunctions, and increase maintainability, all non-derivable runtime
+state needs to (1) be singly-owned (2) be structurally race-free
+(3) have clear ownership rules (4) minimized.  Hacks like duplicating
+state for expediency reasons are explicitly rejected in this design.
+It is a code smell when two different objects edit the same state.
+Prefer accessors that provide the required state and shape to consumers
+of that state over directly reaching into state managed by other objects.
+When a state is complex, always use proper classes with types and names
+that describe their contents or purpose, instead of falling to compounds
+of basic types.  Prefer solid-state approaches.
+
+**R10 — user preferences respected.** Most config entries have a setting
+"Enable newly added entities" (which is by user-visible default `True`,
+while in the code it is expressed in the negative as preference
+`pref_disable_new_entities`).  This integration will respect that
+setting in practice, such that, if the user toggles the switch off,
+trackers will be added to the HA entity registry, but will be added in
+the disabled state (and therefore their state will not be updated).
+Users who choose to use disabled tracker entities for presence tracking
+should not expect presence tracking to work at all.  Trackers will be
+reparented as they are spotted by different routers (possibly belonging
+to a different config entry, even), but their enablement state will not
+change as a result of the reparenting process as the decision whether to
+enable a tracker is deduced only once by the setting of the config entry
+that first spotted the tracker.  This applies to trackers that still exist
+in the entity registry — a tracker the user has deleted is created again the
+next time the device is spotted, in the enabled state it had when it was
+deleted: Core's registry remembers deletions persistently and restores the
+tombstone's `disabled_by`, which wins over the creating entry's setting
+(`entity_registry.py`), so a deleted enabled tracker returns enabled and a
+deleted disabled tracker returns disabled, whatever the entry's switch says.
+There might be concerns that certain
+use cases (guest networks) may cause an excessive amount of entities
+to be added to HA — we will tackle these concerns *in the future*
+(this means *certainly not in this design*) possibly by letting the
+user configure a router config subentry such that certain wireless
+networks are always ignored during scanner entity discovery.
+
+## 3. Zones, state, and the Person contract
+
+This section is the heart of the redesign; everything else is mechanics that
+serve it.
+
+### 3.1 An entry is a zone
+
+A config entry is not “a router” and not “the hub” — the hub being the one
+central manager of the pre-redesign design, which merged every router's
+observations in one place (§14). It is a **zone** — a place the user names
+(`home` by default, or `vacation_home`, `shed`, …). Each entry
+owns the routers (as subentries) that live in its zone, and it reports
+presence *for its zone*. The user picks the zone when creating the entry, or
+accepts the default `home`. There is no no-zone fallback — migration
+guarantees an entry either carries a zone or fails to migrate (§11). No two
+entries may bind to the same zone: two entries claiming
+`home` would make “the device is at home” ambiguous about *which* home, and
+would re-create the very duplication the zone model exists to remove.
+
+The binding is enforced at load time: an entry with no zone, one whose
+zone entity no longer exists, or one whose zone another *loaded* entry
+already holds, fails to load with `SETUP_ERROR` — no automatic retry, and a
+reload picks the entry up once the defect is healed. The reconfigure flow
+rejects a zone another loaded entry holds, and the repair flows that heal a
+failed entry end in that same reload. The entry's own setup removes its
+repair issues once it loads cleanly, and Core removes them when the entry is
+deleted, so a repair never outlives the defect.
+
+Binding to a zone means binding to a real Home Assistant **zone** entity
+(`zone.home`, `zone.vacation_home`, …) — the thing the rest of Home Assistant
+already reasons about in terms of latitude, longitude, and radius. The zone is
+not a free-text label; it is the platform's own zone, so `in_zones` can carry
+real zone entity IDs and Person's zone counting works natively.
+
+A binding is only as durable as the zone it names. When the zone entity an
+entry is bound to stops existing, the entry fails persistently instead of
+being disabled: Core hides every repair bound to a *disabled* entry, so a
+disable would strand the user with an unreachable fix. Core also fires no
+event when a zone is deleted, so the entry notices through its own
+reconcile — it checks that the zone entity it binds to still exists — and
+schedules its own reload; the reload's validation fails, and a repair raised
+alongside the failure stays visible until it addresses the issue. The repair
+offers the two ways out: take the user through the reconfigure flow to
+select a new zone (the healing reload loads the entry cleanly, and the
+entry's own setup removes the repair), or disable the entry for them.
+While the repair is open the failed entry contributes nothing: its routers
+do not poll, the engine withdraws its zone, and the devices only it saw go
+`unavailable` — unless a surviving zone still sees them, in which case the
+engine moves them to that zone's owner. The installation keeps running on
+its surviving zones.
+
+### 3.2 The state is the zone
+
+A tracker's **state is the zone the device is in**, not a bare `home`. This is
+Core's existing device-tracker contract, not a new invention:
+
+- `ScannerEntity.state` (`device_tracker/entity.py`) already returns the
+  zone's identity: connected and associated with `zone.home` → `STATE_HOME`;
+  connected to any other zone → that zone's name; disconnected →
+  `STATE_NOT_HOME`; configured zone removed → unknown.
+- The **`in_zones`** attribute is Core's too
+  (`DeviceTrackerEntityStateAttribute.IN_ZONES`, `device_tracker/const.py`),
+  emitted by the tracker base.
+- ubus trackers already report `tracking_type = connection` and
+  `source_type = router` — the two capability attributes Person keys on.
+
+So the zone model is a **strict superset** of current behavior for the common
+case: a home-only install maps the `home` zone to `STATE_HOME`, a disconnected
+device to `STATE_NOT_HOME`, and an undetermined device to `unavailable` — the
+exact states today. Zone-name states appear only for users who explicitly bind
+an entry to a non-home zone.
+
+What ubus must *add* is the dynamic part. Core's base derives the state from a
+**static** per-entity `associated_zone` option, and its `state_attributes`
+builds `in_zones` as `[associated_zone, *enclosing_zones]` — a static list,
+empty only while the device is disconnected or its bound zone no longer
+exists (`device_tracker/entity.py`). The ubus tracker overrides that: it
+computes the state and `in_zones` **dynamically** from the global engine's
+merged verdict — the zone of the latest sighting becomes the state, and
+`in_zones` carries that zone alone, as a single-item list (§3.5). Two
+frictions come with the override: `state_attributes` is `@final` on Core's
+base — `ScannerEntity` itself re-declares it `@final` with a
+`type: ignore[misc]` — so ubus re-declares it the same way to emit dynamic
+attributes; and Core's scanners report the *enclosing* zones alongside the
+associated one, while ubus's deliberate single-item list omits them, so an
+automation that checks membership in a zone enclosing the bound zone will not
+fire for ubus trackers — a defensible simplification (§3.5), but a difference
+from Core's behavior users may notice.
+
+### 3.3 Why Person requires one entity per device
+
+The Person integration is the reason the distinct-per-zone-entity alternative
+was rejected. Person scans its configured trackers and picks a presence signal
+in precedence order (`person/entity.py`):
+
+1. **`latest_connected`** — trackers reporting `tracking_type = connection`
+   *and* a non-empty `in_zones`. Person's own comment calls this “the most
+   reliable presence signal, so it takes precedence over everything else”.
+2. Legacy `home`/`not_home` scans, then GPS — legacy beats GPS: the chain is
+   `latest_connected or latest_legacy_home or latest_gps or latest_not_home`
+   (`person/entity.py`).
+
+Person then adopts the winning tracker's **state and `in_zones` as its own**.
+Two trackers for one phone therefore *split* Person's `latest_connected`
+selection: Person picks one “latest” and the zone attribution becomes a race
+between duplicates. One entity per device carrying a zone state is precisely
+what Person's precedence logic is built to consume — which is why the shared
+`device_tracker.MAC` unique ID is not a convenience but a requirement (R1).
+A Person consuming a ubus tracker should be sure the tracker is enabled — a
+disabled tracker publishes no state (R10).
+
+### 3.4 The registry already gives one entity per MAC
+
+The shared identity is not new machinery — it is the entity registry's default
+behavior, preserved by *not* letting multiple entries each create their own
+tracker for the same MAC:
+
+- The registry keys entities by `(domain, platform, unique_id)` with no entry
+  scoping (`entity_registry.py`), so `device_tracker.<mac>` is one entity per
+  device regardless of which entry feeds it.
+- `async_get_or_create` returns the *existing* entity when the unique ID
+  matches and reassigns its `config_entry_id`, keeping entity ID and unique
+  ID — the cross-entry “seizure” that core issue #190563 exposed as an
+  uncontrolled race. The zone model ends the
+  race by having the engine *route* creation (§4): exactly one owning entry
+  stands each MAC's entity up at a time, and an ownership move is a directed
+  hand-off — the old owner's live object is retired first, then the new owner's
+  create seizes the registry entry on purpose — not every entry racing to
+  create it.
+- Seizure moves the entry's `config_entry_id` but never touches
+  `disabled_by` — the registry's own contract: `disabled_by` “disables the
+  entity if it gets created, does not affect an existing entity”
+  (`entity_registry.py`). Reparenting therefore cannot change enablement
+  (R10), and a disabled tracker has no live entity behind it: reparenting it
+  is registry reuse only — no lifecycle events, and a release direction
+  against it is a no-op.
+- Deletion is not protected: a tracker the user deletes is created again when
+  the device is next spotted — and in the enabled state it had when deleted,
+  not the state the creating entry's setting would give it. Core remembers
+  deletions persistently (`deleted_entities`, saved in the registry store),
+  and `async_get_or_create` restores the tombstone's `disabled_by` over the
+  creating entry's `pref_disable_new_entities` (`entity_registry.py`) — so
+  the user's at-deletion choice survives, across restarts too, with no ubus
+  work. Suppressing recreation altogether would leave no UI path to bring the
+  entity back. A user who wants a client tracked but quiet disables its
+  tracker instead — a disabled tracker survives reparenting and being
+  spotted again untouched (R10).
+- `aioubus` normalizes every MAC the router reports — hostapd clients and
+  both lease stores — to a canonical lowercase, colon-separated form at parse
+  time, and the base `ScannerEntity.unique_id` is that MAC address, so the
+  identity scheme is unchanged — only *which entry* creates the entity is now
+  decided, from “whichever entry happens to create it” to “the single entry the
+  engine directs”.
+
+### 3.5 The state contract
+
+- **Time-based, and `in_zones` is a single entity ID.** A device's zone is the
+  zone of its *latest* sighting — never a smallest-radius choice.
+  Core's `TrackerEntity` sorts `in_zones` by radius and takes the smallest
+  non-passive zone; a router reports a sighting, not a radius, and ubus
+  reports one zone, so that selection never engages. `in_zones` is a
+  single-item list — the entity ID of the zone bound to the latest reporter's
+  config entry — and it is **empty whenever there is no fresh sighting**: it
+  names the zone only while the device is `home`, and is empty for `not_home`
+  and `unavailable`. A stale `in_zones` on a `not_home` tracker would be
+  adopted by Person's `latest_connected` path and attribute the person to a
+  zone they have left, so the emptiness is load-bearing, not cosmetic.
+  Nothing more: every loaded entry carries a zone (§3.1).
+- **The state is the zone's friendly name; home is `STATE_HOME`.** In a
+  non-home zone the state is that zone's friendly name (“Vacation Home”) —
+  what Core's `ScannerEntity` returns and Person copies verbatim, so
+  name-matching automations see one consistent string. The home zone is the
+  fixed exception: its state is `STATE_HOME` (`home`, lowercase) exactly as in
+  Core, and its `in_zones` entry is `zone.home`.
+
+## 4. The main players
+
+```
+   hass.data (outlives every config entry): PollQueue + presence engine.
+   Each zone entry's runtime_data: its zone data coordinator.
+
+   zone config entry
+        │  runtime_data
+        ▼
+   zone data coordinator ◄──► PollQueue
+        │                      (shared, global; sole owner of in-flight
+        │                      polls and of the deferred FIFO; skipped
+        │                      submits are spent here on settle)
+        │
+        │  publishes the zone's ClientPresence
+        ▼
+   presence engine
+        (global; merges the zones; directs creation and movement)
+        │
+        │  scoped signal (changed clients)
+        ▼
+   UbusScannerEntity
+        (device_tracker.py — one per device, installation-wide)
+```
+
+### PollQueue — the only place that knows what is in flight, and what waits
+
+A singleton per Home Assistant instance, created lazily on first use and never
+replaced; it is stored in `hass.data`, so it outlives every config entry and
+every coordinator. It owns two structures and nothing else: the in-flight
+polls, and the **deferred FIFO** of submits the cap turned down. It knows no
+routers, no presence, no coordinators, no deadlines. Its whole interface is
+“start a poll for this address with this callback”, “which poll, if any, is
+running for this address”, and “which polls are running” — the drain below is
+internal to the queue.
+
+Its rules: at most one poll per router address (a second concurrent poll of
+the same router would only duplicate work the running poll already answers),
+at most `MAX_CONCURRENT_POLLS` (8) polls in flight installation-wide, and
+at most one deferred entry per address. An address belongs to exactly one
+entry installation-wide (§6, `RouterSubentryFlow`), so an in-flight skip can
+never starve a *different* zone's coordinator: the only second submitter of
+an address in flight is a later round of the same coordinator, answered by
+the running poll's result all the same. Every skipped submit is logged with
+the reason: a cap-reached skip joins the FIFO; an address-already-in-flight
+skip needs no FIFO entry, but it is *recorded* — address, submitter, time —
+and dropped when that address's in-flight poll settles. The record is what
+makes the follow-up chase possible (§4, coordinator; §8): a round whose
+re-submit was skipped past an in-flight poll reads the record to learn what
+it missed, and the settle of that address tells it when to re-submit. With
+polling enabled the next 30-second round recovers a miss anyway; with
+polling off the record and the settle are the only recovery, so the chase is
+built on them, not on hope.
+
+A cap-rejected submit joins the FIFO's tail — *arrival order*: the order
+skips entered the queue, and arrival order is the waiting order, across every
+zone. No dupes, one entry per address: an equal re-submit keeps the existing
+entry's slot, now carrying the new submit's callback; a re-submit under a
+different signature — the router was reconfigured while deferred — costs the
+existing entry its spot, and the new entry joins at the tail, since the wait
+belonged to work that no longer exists. An address sits in at most one of the
+two structures — starting a poll drops the address's deferred entry — so they
+can never contradict each other, and one drain spends each freed slot on the
+FIFO's head, the longest-waiting submit.
+
+When a poll finishes — it *settles* — the queue drops the address from its
+in-flight set, hands the result (or the error) to the callback of whoever
+submitted it, and then spends the freed slot itself: it pops the FIFO's head
+and starts that router's poll. One entry per settle, longest-waiting first.
+Because the drain hangs off the queue and not off any coordinator, a slot
+freed by a poll whose coordinator has since shut down — a result nobody
+applies — is still spent on deferred work.
+
+The queue knows no routers, so it cannot know when a deferred router is gone
+or changed: a subentry removed, a coordinator shut down, a router rehosted or
+reconfigured while its entry waits in the FIFO. The entry drains like any
+other — the poll runs, and the submitter's callback guards discard the
+result (§6). The waste is bounded: one poll per stale entry, each
+drained exactly once. That
+is the price of a queue that stays router-agnostic.
+
+Why shared and long-lived: polls survive entry unload and reload, and the cap
+is global across *all* zone entries. Deferred work lives here for the same
+reason — the queue outlives every coordinator, so a freed slot always goes to
+the FIFO's head, the installation's longest-waiting submit, whoever submitted
+the poll that freed it.
+
+### The zone data coordinator — per-entry presence
+
+One per zone config entry, kept as the entry's runtime data; a standard
+`DataUpdateCoordinator` with a 30-second interval. It is the successor to the
+old hub coordinator, scoped to a single zone. It owns:
+
+- **Its routers** — one `_RouterState` per subentry (§4, next), holding the
+  retained client table, health, and last success/failure.
+- **Its zone's presence** — it computes *this zone's* `ClientPresence` — the
+  zone's merged client views (which clients the zone sees, and when), pruned
+  to *this entry's* `consider_home` window, plus the zone's `complete` flag —
+  and publishes it to the engine at every answer and every reconcile. It
+  deliberately does not go through `async_set_updated_data`, which would
+  re-arm the interval on every answer, deferring the next fleet poll
+  instead of letting it land on schedule.
+- **Rounds** — each refresh (interval tick, manual refresh, or follow-up) is
+  one *round*: reconcile, submit every router to the queue. The ones the cap
+  turns down join the queue's deferred FIFO, and the queue's drain spends
+  them on freed slots (§4). Nothing waits on a round (§7), so a round keeps
+  no record of the polls it started.
+- **The expiry timer** — re-armed at every publication; it fires when the last
+  usable sighting in this zone ages out of the keep-home window, so a tracker
+  can change state with no poll in flight.
+- **The follow-up refresh** — one pending task that runs a round right away
+  after a subentry change; with polling disabled it also runs the first
+  refresh and chases any change a poll's skip missed, through the queue's
+  skip record (§4, PollQueue; §8). Further changes coalesce into the one
+  pending task.
+
+It owns none of: in-flight polls, the deferred FIFO and the drain (all the
+queue's), the merged cross-zone verdict (the engine), entity state writes
+(the entities, on signal).
+
+### `_RouterState` and `_UbusHost` — per-router bookkeeping
+
+`_RouterState` is the record the coordinator keeps for one router:
+
+- `host` — the `_UbusHost` (below);
+- `view` — the retained client table (MAC → most recent sighting), which
+  the zone's presence is computed from; `None` until the router's first
+  poll answers, and again after a rehost, because the old address's
+  sightings are not evidence for the new one;
+- `healthy` — whether the last poll under the current settings succeeded; a
+  new or rehosted router starts unhealthy;
+- `last_success` / `last_failure` — when the router last answered, and the
+  class of the last error (failures are logged again only when the class
+  changes).
+
+`_UbusHost` is the client and lease state of one router address: the
+`aioubus` client (per-request timeout of 30 seconds) and the lease-reading
+state, plus `poll()` — read the client tables and the lease store. The
+client owns the ubus session: it logs in lazily, and when the session
+lapses or the router rejects it (a reboot, typically) it logs in once more
+and retries the call — `poll()` never handles authentication itself.
+Every WiFi client in the client table is stamped at the moment its own
+interface was read. The lease store contributes hostnames only — a lease is not
+a sighting, since it outlives disconnection and would otherwise hold the device
+`home` for the whole remaining lease time. The host also carries the *signature*:
+a fingerprint of the subentry's data, title, and unique ID, so a result that
+arrives after the subentry was reconfigured can be recognized and discarded.
+
+Views are merged across polls (per MAC, the later sighting wins) and pruned to
+the keep-home window. A router's retained view feeds presence whether or not
+the router is healthy right now — a router whose last poll failed still holds
+its frozen table, and a sighting on it stays fresh and keeps claiming its zone
+until it ages out (§8). Health decides something else: a router counts toward
+its zone's `complete` — its ability to vouch for absence — only while
+`last_success` is within the window.
+
+### The data model — stamps, views, presence
+
+- `ClientStamp` — one router's most recent sighting of one MAC: the time and
+  the hostname.
+- `ClientView` — one router's whole table (MAC → stamp), with the merge and
+  prune operations above.
+- `ClientPresence` — one zone's published map: MAC → subentry → stamp, every
+  router's fresh view merged over its retained sightings. A router that has
+  never polled contributes nothing; a router whose last poll failed still
+  contributes its frozen table, because the engine needs a dead router's last
+  sighting to know where the device was. One extra field carries the rule
+  machinery: `complete` (every configured router in the zone has answered a
+  poll within the window — the zone can vouch for absence). A zone with zero
+  configured routers satisfies this vacuously — it lists no devices, so it
+  never blocks an absence claim — which matches the removal ruling: deleting
+  routers stops tracking through them rather than freezing their devices. The
+  per-client rule machinery — the active sighting, the last absence
+  attestation, and `Seen(D)` — lives in the engine, not here (§8).
+
+The engine consumes each zone's `ClientPresence` and applies the §8 rule: the
+active sighting — the globally latest stamp, whatever its router's health —
+names the device's zone, `in_zones` carries that zone alone as a single item,
+and the attestation and scoped-veto machinery decides `not_home` and
+`unavailable`.
+
+### The presence engine — the global merger
+
+One per installation, stored in `hass.data` so it outlives every zone entry.
+This is the piece the single-hub design did not need (one hub coordinator
+merged routers directly) and the zone model does. It:
+
+- **Subscribes** to every zone coordinator's published `ClientPresence`.
+- **Merges** the per-zone evidence into one installation-wide presence map and
+  applies the §8 rule: for each MAC, the zone of the most recent sighting —
+  whatever its router's health — is that device's zone, and `in_zones` carries
+  that zone alone — a single-item list (§3.5). The engine keeps the per-client
+  rule machinery the rule needs — the active sighting, the last absence
+  attestation, and `Seen(D)` — and evaluates `home`, `not_home`, `unavailable`
+  from them.
+- **Directs entity creation and ownership** — the engine has no platform of its own,
+  so it cannot create an entity; instead, when the merge produces a MAC with
+  no entity behind it, or a MAC whose latest sighting has moved to
+  another zone, the engine *directs the owning config entry* to create or
+  re-parent the entity (Ownership, below). Removing a zone entry withdraws
+  that zone's contribution; the engine moves the trackers that entry owned
+  to a surviving entry, so nothing orphans while at least one zone entry
+  remains.
+- **Publishes** the merged verdict on a scoped “clients updated” signal
+  carrying the MACs whose state changed, exactly as the old hub coordinator
+  did.
+
+The engine deliberately does not poll, does not own in-flight state (the
+queue), does not create or own entities, and does not write entry structure.
+It is a pure merger: it holds the per-device provenance — `Seen(D)`, which
+entry's routers have seen each MAC since the last start, and the active
+sighting, which saw it last — so it is the only actor that can answer “which
+entry owns this device,” and it routes creation and movement to the owning
+entry.
+
+**Engine host stored in `hass.data[DOMAIN]`.** The engine is
+component-scoped state: it lives in the component's `hass.data` mapping and
+is never the runtime data of a config entry. Entry-scoped storage
+(`entry.runtime_data`, `hass.data[entry_id]`) dies with the entry, and the
+requirement is fixed: the engine — the merged presence map and the routing
+that depends on it — must survive the removal of any zone entry while at
+least one zone entry remains, so it can move the trackers the removed entry
+owned. A synthetic never-removed “zone manager” entry was considered and
+rejected — it would surface in the UI's integrations list, ride along in
+configuration backups, and stay user-deletable, so “never removed” would be
+a convention, not an enforcement.
+
+### The engine↔entry protocol
+
+The split above forces a bidirectional interface, so both directions are
+named explicitly — a protocol, not an ad-hoc back-and-forth.
+
+**Downlink — engine to entries.** Two messages: a *creation direction*
+("create and own MAC X"; "release MAC X") and the *presence publication* (the
+scoped “clients updated” signal). The engine reaches an entry through the
+coordinator reference it holds from the `ClientPresence` subscription —
+`coordinator.config_entry` is the entry — but Core has no cross-entry “create
+an entity” call: an entity is added only by `async_add_entities`
+(`AddConfigEntryEntitiesCallback`), a callback scoped to that entry's own
+`async_setup_entry`, and removed only by that entry's platform. So each entry
+carries a small controller — ubus code, not Core — wrapping
+`async_add_entities` and `EntityPlatform.async_remove_entity`; a creation
+direction is a direct call into it, `controller.create(mac)` /
+`controller.release(mac)`.
+
+**Uplink — entity to engine.** The engine is a singleton in
+`hass.data[DOMAIN]`, and an entity reaches it there — Core's `ScannerEntity`
+has no registration hook (the real `UbusScannerEntity` only reads
+`self.coordinator.data`). So ubus wires the uplink itself: the entity calls
+`engine.subscribe(mac)` on `async_added_to_hass` and `engine.unsubscribe(mac)`
+on `async_will_remove_from_hass`. `subscribe` is also the bootstrap — the
+engine hands the entity its current merged presence for that MAC at once, so
+a fresh entity does not wait for the next publication. These are ubus methods,
+not Core APIs; the entity unsubscribes when its device is gone for good.
+
+**Creation precedes reporting.** An entity can only report presence that
+already exists, so the order is fixed: the engine directs creation, the entry
+creates the entity, the entity registers and bootstraps, and only then does a
+publication reach it. Publishing before the entity exists would give the
+scoped signal no recipient and lose the first sighting; the bootstrap pull is
+what closes that gap.
+
+### `UbusScannerEntity` — the device tracker
+
+One per client device, created by the entry that owns it and directed by the
+engine from the merged presence — so a device that roams between routers and
+zones keeps a single tracker. It reports
+the state and availability rules of §8, exposes `source` (the host of the
+subentry with the freshest usable sighting), `hostname` (from that stamp,
+with a fallback to the most recent known hostname inside the window), and
+`in_zones`
+(the single zone holding the device, §3.5). It overrides Core's static
+`associated_zone` / empty-`in_zones` behavior with the dynamic, engine-fed
+values of §3.2.
+
+**Enabled-ness.** `UbusScannerEntity` overrides
+`_attr_entity_registry_enabled_default = True`. The base `ScannerEntity`
+default is `False` — “most scanned network clients are not worth tracking”
+(`device_tracker/entity.py`) — but ubus is a presence integration, and the
+base default also makes the entry's “Enable newly added entities” setting
+inert: the platform derives `disabled_by` from the entity's own default and
+passes it explicitly (`entity_platform.py`), while the registry consults the
+setting only when the platform passed nothing (`entity_registry.py`). With
+the override the setting works exactly as labeled (R10): on — the default —
+a newly spotted client gets an enabled, fed tracker; off — new trackers are
+still created in the registry, with their device, but born disabled: no
+state, and no `async_added_to_hass`, so no subscription either, because a
+disabled entity is never added to the platform. The setting is consulted
+once, at creation — flipping it never touches trackers that already exist.
+Enabling a disabled tracker is a per-entity action in the UI, after which
+Core reloads the entry (§9); the tracker is added, and the subscribe
+bootstrap below hands over the current merged presence, so a present client
+is fed immediately. Engine-side nothing changes: presence, provenance, and
+§8 verdicts exist for every client; a disabled tracker simply has no
+publisher. One cascade to know — when a device's disabled state changes,
+Core re-derives the `disabled_by` of its entities, unless they were disabled
+by the integration or by the user (`entity_registry.py`): an enabled tracker
+can follow its device's state. That is user action on the device, not
+reparenting; R10 is unaffected.
+
+**Ownership.** Each tracker is owned, in the entity registry, by the config
+entry of the most up-to-date reporter that has seen the device — the entry
+whose zone `in_zones` names (§3.5). Ownership is the engine's to move: when a
+router from another entry reports the device, the engine directs the current
+owner to release its live object and then the new owner to stand the entity
+up, seizing the registry entry by the shared MAC unique_id. The release
+completes before the create — Core rejects a create that overlaps the old
+owner's live object — and a tracker never keeps a live object on a platform
+that no longer owns it. The registry entry is re-parented to the new config
+entry first, then the client device's; the order is load-bearing, because
+moving a device cascade-deletes the entity entries linked to it under the
+old entry. The tracker keeps its entity ID and unique ID — the registry
+entry is seized, not replaced — but reads `unavailable` across the hand-off;
+Core offers no zero-gap move, and that brief flicker, roaming or removal
+alike, is the honest cost. When a config entry is deleted, the engine moves
+the trackers that entry owned, directing a surviving entry to stand each one
+up; the move runs in the entry-removal hook and awaits the survivor's
+registry seizure completing there, before the deletion's registry cleanup
+purges the removed entry's entities — else the purge wins and the survivor
+is left with a new entity ID. When no survivor remains, the last entry's
+trackers are removed with it, the normal fate of any entity of a deleted
+entry.
+
+It subscribes to the scoped “clients updated” signal and rewrites its own
+state only when its client is among them. It registers and unregisters with
+the engine through `hass.data[DOMAIN]` — `engine.subscribe(mac)` on
+`async_added_to_hass`, `engine.unsubscribe(mac)` on
+`async_will_remove_from_hass` (ubus code; Core's `ScannerEntity` has no such
+hook) — so a device no router currently sees still receives its state
+changes, for example when its sighting ages out. `subscribe` is also the
+bootstrap: the engine hands the entity its current merged presence for its MAC
+at registration, so it reports the present verdict immediately rather than
+waiting for the next publication (the engine↔entry protocol, above).
+
+Its `async_update` — the body behind `homeassistant.update_entity` — is the
+thin non-blocking request described in §7: it nudges the debounced refreshes
+of the zone coordinators that feed it and returns. The platform module also
+carries the legacy YAML import path (importing a pre-config-entry YAML setup
+into the entry) and the repair issues that belong to it.
+
+### The config flows
+
+- `UbusConfigFlow` — creates a zone entry, and reconfigures an existing
+  entry's zone (`SOURCE_RECONFIGURE`), so users can move an entry to a
+  different zone. The flow requires the user to pick the entry's zone
+  (defaulting to `home` when creating, to the entry's current zone when
+  reconfiguring) and aborts if the zone is already bound to another entry.
+- `RouterSubentryFlow` — adds or reconfigures a router as a subentry of the
+  zone entry; validates the connection while typing; one router per address
+  within the entry is enforced by core's subentry uniqueness, and the flow
+  rejects an address another entry already configures — an address lives in
+  exactly one entry installation-wide, so the queue's one-poll-per-address
+  rule never has to choose between two zones' submitters (§4, PollQueue).
+- `UbusOptionsFlow` — the keep-home window option for the zone.
+
+### The wiring (`__init__.py`)
+
+Entry setup gives the zone entry: its data coordinator (which polls its own
+routers and publishes the zone's ClientPresence to the engine); the
+device-tracker platform; a first refresh — or, with polling disabled, a
+follow-up task that runs the first refresh and chases any change a poll's
+skip missed (§4, PollQueue); and the entry's update listener, which routes
+router changes to an immediate reconcile plus re-poll, and option-only
+changes to an immediate recompute-and-publish of that zone. Entity updates
+are not driven by the coordinator's own listeners at all — they are driven by
+the engine's scoped presence signal (§4). Entry removal withdraws the zone's
+contribution from the engine; the engine keeps the merged presence map and
+moves the trackers the removed entry owned to a survivor, while each
+tracker stays owned by its own entry. A client device may be removed only
+while the client is not currently connected.
+
+## 5. Ownership at a glance
+
+| Thing | Owner | Notes |
+|---|---|---|
+| In-flight polls: which address, which poll, when it settles | `PollQueue` | sole owner; submitters learn results through their callbacks |
+| Per-router state: retained table, health | zone coordinator | one `_RouterState` per subentry, reconciled live |
+| Per-zone presence computation and publication | zone coordinator | published to the engine at every answer, every reconcile, every expiry |
+| Deferred FIFO: cap-rejected submits, in arrival order | `PollQueue` | the queue's drain pops the head on every settle (§6); nothing waits on a round, so there is no round record |
+| Cross-zone merge, §8 verdict computation, creation routing, `in_zones` | presence engine | one per installation; outlives every zone entry; holds `Seen(D)`, the last attestation and its zone; directs which entry stands each entity up |
+| Entity/device creation and registry ownership | the owning config entry | created, re-parented, and released as the engine directs; the engine never owns them; re-parenting never changes enablement (R10) — a release against a disabled tracker (no live entity behind it) is a no-op |
+| Zone binding: which zone an entry is — picker, reconfigure, defaults | the config flows | creation defaults to `home`, reconfigure to the entry's current zone; both abort if another entry holds the zone |
+| Zone-uniqueness enforcement | load-time validation + migration repairs | no-zone, dead-zone, or contested zone fails to load (`SETUP_ERROR`); migration refuses to complete without a zone decision (`MIGRATION_ERROR`) |
+| Subentry and option data | the config flows | effects (re-poll, stamp invalidation) are the coordinator's to handle |
+| Entity state writes | each `UbusScannerEntity` | only on the scoped signal, only for its own client |
+| Repair issues | the module that produced the state | credentials, router-unreachable → coordinator; zone assignment → migration; missing zone → migration + load-time validation; YAML import → platform; the reconfigure flow alone deletes across modules — the collision repair, on resolving it |
+| Slots freed by any poll's settle | `PollQueue` | its own drain spends each on the FIFO head — the longest-waiting submit, installation-wide |
+
+## 6. A polling round, step by step
+
+A round is a zone coordinator's pass over its own routers. Every zone
+coordinator runs rounds the same way; the queue is shared.
+
+1. **A round starts** — on the 30-second interval, on a manual refresh (§7),
+   or on a follow-up after a subentry change.
+2. **Reconcile** — the routers align with the entry's subentries: a removed
+   subentry's router is dropped (its stamps go with it, its
+   repair issue closes); a new subentry appears (unpolled, unhealthy); a
+   reconfigured subentry is replaced — a changed address starts a fresh
+   session and clears the retained table, a same-address settings change keeps
+   the table until the next poll answers under the new settings.
+3. **Submit** — every router goes to the queue. The queue starts the poll
+   unless the global cap is full — the submit joins the deferred FIFO,
+   arrival order, no dupes (§4) — or unless a poll for that address is
+   already in flight, in which case the submit is skipped and recorded, and
+   the running poll answers for the router (§4, PollQueue).
+4. **Publish what is known** — the round publishes the current zone
+   presence to the engine immediately; it does not wait for answers.
+5. **Each poll settles on the event loop**:
+   - the queue frees the address and hands the result to the coordinator's
+     callback;
+   - the callback discards the result if the coordinator has shut down, if the
+     router's subentry was removed, or if the signature is stale (the router
+     was reconfigured mid-poll); otherwise it applies it — merges the fresh
+     table into the retained one (or replaces it outright when polling is
+     disabled), marks the router healthy or not, opens or closes the
+     credentials and router-unreachable repairs — then prunes,
+     recomputes the zone's presence, publishes it to the engine, signals the
+     changed clients, and re-arms the expiry;
+   - the queue's drain spends the freed slot: it pops the deferred FIFO's
+     head — the longest-waiting submit — and starts that router's poll;
+     one entry per settle.
+6. **The expiry timer fires** when the last usable sighting in the zone leaves
+   the keep-home window — the zone's presence is recomputed and published with
+   no poll in flight, which is how a tracker's state changes on schedule.
+
+Why it is shaped this way:
+
+- **One owner of in-flight state.** The predecessor design's four owners raced
+  (see §4, PollQueue). The queue's interface is too small to race with.
+- **Publish per answer.** A slow router must not delay the others, so there is
+  no tick deadline and no waiting for the fleet's slowest answer; a slow
+  router simply holds its slot until it answers. The 30-second per-request
+  timeout bounds each ubus call, not the whole poll: `aioubus` applies its
+  timeout per request, with no total-I/O deadline across a poll's calls —
+  one would be a follow-up in the library — so a hung router's slot frees
+  only when its requests time out one by one.
+- **Never cancel.** A cancelled poll wastes the work already done and forces
+  every owner to handle a half-finished world; results are applied or
+  discarded instead, and the guards in the callback make discarding safe.
+- **One drain, on the queue.** The cap is installation-wide, so freed slots
+  are installation-wide property: a single drain on the queue spends every
+  one — including slots freed by a shut-down coordinator's polls whose
+  results nobody applies — and spends each deterministically, on the
+  longest-waiting submit. Per-zone spenders over one global cap would let
+  each freed slot go to whichever drain fires first; one queue-owned drain
+  removes the race.
+- **Arrival order is the fairness.** The submit that waited longest takes the
+  freed slot, so skips rotate instead of concentrating. The key is the
+  queue's own arrival record — one queue, one order, nothing to compare
+  across zones — and an equal re-submit keeps its place, so the order a
+  round submits in does not matter.
+
+## 7. The manual refresh
+
+`homeassistant.update_entity` calls the tracker's `async_update`, which
+requests a refresh and returns. It does not wait for the round's answers.
+
+The service is thin: `homeassistant.update_entity` rewrites the entity's state
+with `force_refresh`, which first calls the `async_update` hook when the
+entity has one, then writes the state from whatever data the entity holds.
+Core's standard implementation of that hook — `CoordinatorEntity.async_update`
+— is the nudge this design keeps: a debounced `async_request_refresh()` that
+“waits a bit to see if it can batch” requests, is a no-op inside its cooldown
+or while a refresh is already scheduled or running, and serializes against
+interval ticks through the debouncer's lock. The device-tracker bases
+(`TrackerEntity`, `ScannerEntity`, `BaseScannerEntity`) never override the
+hook, so across integrations the service nudges a debounced, non-blocking
+refresh at most — the classic “really fetch fresh data in `async_update`”
+pattern lives in the sensor world (executor `_update` entities), not here.
+
+ubus follows the convention. The tracker belongs to one entry but spans every
+zone, so it is not a `CoordinatorEntity` and cannot inherit the standard hook;
+it keeps its own thin `async_update` that mirrors it — nudging the debounced
+refresh of every zone coordinator that feeds the tracker, each a no-op when
+that zone already has one scheduled or in flight — and returns at once. A
+burst of calls, or a call while a round is running, coalesces into the
+refresh that is already pending; the queue's one-poll-per-address rule keeps
+overlapping rounds from double-polling a router.
+
+What this drops from the earlier design: the blocking override — the
+immediate `async_refresh()` that skipped the debouncer, plus the
+`async_wait_for_router_polls` wait — the five wait rules, and the round's
+poll record, whose only consumer was the wait. The old reason for skipping
+the debouncer died with the blocking contract: a blocking caller inside the
+cooldown would have waited on the previous round's data, so it needed an
+immediate round. A non-blocking caller has no such need — the debounced
+request *is* the standard behavior, and the coalescing it provides is a
+feature.
+
+The trade, stated plainly: an automation that calls `update_entity` and
+immediately reads the tracker can still see the previous round's values.
+Freshness arrives by publication, not by a wait contract — every answer is
+applied and published the moment it lands (§6), the drain spends freed slots
+on deferred routers, and the interval re-polls every 30 seconds. That is true
+of every coordinator-backed integration today; ubus gains nothing by being
+the one device_tracker that blocks, and the wait machinery it carried was
+written from scratch in this PR with no precedent to inherit.
+
+## 8. How presence is decided
+
+The rule R4 promises, and the reasoning behind every case. A device is
+associated with exactly one Wi-Fi network at a time — it cannot sit on two
+routers at once — so its sightings form a trajectory (home at t0, then
+vacation at t30 after it roams) and only the most recent sighting describes
+where it is now. That single fact drives the whole rule: presence is the
+latest sighting, absence is what every router that has recently seen the
+device confirms, and everything else is `unavailable`.
+
+**Time constants.** W = `consider_home` (default 180 seconds, R2); the poll
+interval is 30 seconds. W is the single time constant for three things:
+sighting freshness, absence stickiness, and router liveness. The keep-home
+window is what “recently” means: it absorbs the gaps that are not absence — a
+phone that roamed to another router between two polls, a client that
+re-authenticated, a router that rebooted — so a temporary absence does not
+immediately become a costly `not_home`. The window is read live: an options
+change recomputes that zone and republishes against it, and re-arms the expiry
+timer on the new deadlines. Windows are per entry — the `home` entry may carry
+180 seconds and the `vacation_home` entry 60 — and the engine applies each
+zone's own window when it judges that zone's sightings, so per-zone presence
+tuning is preserved, not lost. Absence stickiness is the attestation's own
+zone's W: the attestation carries the zone it was attested in, and a
+`not_home` holds for that zone's window after its last attestation — the same
+departure lasts 180 seconds under the home entry and 60 under the vacation
+entry. An attestation with no zone — stamped for a device with no active
+sighting, never sighted or not yet re-sighted after a restart — is sticky for
+the default window (180 seconds), the one window value the design fixes
+independently of tuning. Router liveness also uses W: a router
+is a valid witness — its zone counts as `complete` — only while it has
+answered a poll within W, so a zone with a longer `consider_home` keeps a
+router that has gone quiet counted as a witness longer, exactly as it keeps
+that zone's sightings fresh longer — one window, one trust horizon. The
+router-unreachable repair threshold (~10 minutes, R6) is a separate clock that
+only raises the repair; it never feeds completeness and never writes a router
+off. Because completeness fails at W and the repair waits for ~10 minutes, a
+zone can sit `incomplete` — stalling absence claims and leaving affected
+devices `unavailable` — for several minutes before any repair appears. That gap
+is deliberate: the repair is a user-notification clock, not a verdict input,
+and it does land.
+
+**Evidence kept per device.** The engine keeps exactly three things per MAC.
+The *active sighting*: the most recent `(router, time)` pair across all
+routers — a sighting is a WiFi association in the router's client table (§1). A
+newer sighting supersedes the old one, and a superseded sighting never
+re-claims the device. The *last absence attestation*: the timestamp of the
+most recent attestation **and the zone it was attested in** — the zone named
+by the active sighting at the moment it was stamped — or none.
+And `Seen(D)`: the set of zones that have sighted the device since the last
+Home Assistant start, held only in RAM, cleared on restart, and never
+persisted.
+
+**The state.** Evaluated at every poll and expiry, in priority order:
+
+1. `home` — the active sighting exists and `now − t` is within the keep-home
+   window of the zone the sighting came from. The state is that zone (§3.5),
+   `source` names that router. The router's current health is irrelevant: a
+   fresh sighting holds its zone through the seer's death.
+2. `not_home` — otherwise, an attestation exists and `now − attestation` is
+   within the keep-home window of the attestation's zone — the default 180
+   seconds when the attestation carries no zone.
+3. `unavailable` — otherwise.
+
+**Attestation and the scoped veto.** The engine stamps or refreshes the
+attestation — its timestamp and the zone named by the active sighting at that
+moment — at a poll or expiry event where (a) no fresh active sighting claims
+the device — it has aged out, or the device has not been re-sighted since a
+restart, and a superseded stamp, however fresh under its own zone's window,
+does not claim — and (b) every zone in the device's veto scope is `complete`
+and does not hold the device's active sighting. A zone that holds only
+superseded stamps does not hold the device: the superseded sighting is a
+memory, not a location, and carries no veto (Most-recent-wins below), which
+is what keeps a long-window zone from delaying the `not_home` of a device
+that has already left it. The veto scope is `Seen(D)` when the device has
+been seen since the last start; when it has not — a never-seen device, or one
+not yet re-sighted after a restart — the scope is every *loaded* zone, the
+conservative fallback, because there is no recent history to scope with. A
+zone outside the scope is ignored even when its router is dead: a router that
+has never seen the device cannot be holding it. This is the rule's heart. A
+dead router only vetoes *new* absence for devices it has actually seen; it
+cannot freeze a device it never saw, and it cannot erase an absence it
+attested before it died. The cost asymmetry drives the fallback: a false
+`not_home` breaks Persons, “everybody away” automations, and security logic,
+so whenever the evidence is ambiguous the tracker says `unavailable` rather
+than guess.
+
+**Rulings.**
+
+- *Most-recent-wins across zones.* The globally latest sighting is the active
+  one; a larger window on an older sighting never re-claims it. The device
+  physically left, so the older sighting is a memory, not a location.
+- *A fresh sighting claims `home` regardless of router health.* Grace rides
+  through the seer's death.
+- *A dead router vetoes new absence, not old absence.* An attestation already
+  stamped stays sticky for W even after the router dies.
+- *No write-off.* A dead router blocks completeness until the user fixes or
+  removes it — that is what the repair is for. The algorithm never decides a
+  router is irrelevant on its own.
+- *Recovery from `unavailable` is always a fresh sighting* — the seer is
+  fixed, the device roams to a live router or zone, or a peer sees it. There
+  is no path that restores a superseded sighting.
+- *Removal leads to `not_home`, never `home`.* Removing a router drops its
+  stamps, and its zone's completeness no longer waits on it, so a device last
+  seen on it attests absence. Removal means “stop tracking through this
+  router”, not “this device is home”.
+
+**Restart behavior.** `Seen(D)` lives only in RAM, so a restart forgets which
+zones hosted each device. Until current-uptime sightings rebuild it, every
+device has an empty `Seen(D)` and the veto scope falls back to every *loaded*
+zone — "loaded" meaning a live coordinator, because the engine merges only
+loaded zones (§9); a withdrawn zone is out of the fallback scope, and its
+`Seen(D)` veto — RAM — dies with the restart. The fallback is a *wider*
+scope, not a retired veto: it is a superset of any `Seen(D)`, so it can only
+add vetoing zones, never remove one. A restart therefore does not free a
+device from a dead router's veto — it re-scopes it, and installation-wide at
+that: one loaded zone with a dead router is not `complete`, and its
+incompleteness vetoes *every* device's absence until each device is re-sighted
+(narrowing its scope back to its `Seen(D)`) or the router is fixed or
+removed. Within a single uptime the stale-visit veto is narrower but just as
+real, and the spec owns it: `Seen(D)` only ever grows, so a device that
+visited the vacation zone once keeps `vacation_home` in its `Seen(D)` until
+the next restart, and a vacation router that dies afterward vetoes that
+device's absence for the rest of the uptime. The honest alternatives are
+worse: persisting `Seen(D)` would carry a stale visit across restarts into a
+permanent, unescapable veto — `Seen(D)` never shrinks, so a visit from years
+ago would pin the device through that zone's dead router forever — and
+bounding `Seen(D)` by a multiple of W would reintroduce the very time
+parameter the single-W design exists to avoid. RAM-only keeps the veto
+escapable by re-sighting and costs no storage lifecycle; its price is the
+post-restart slowdown, which is conservative — `unavailable`, never a wrong
+`not_home` — and named by the router-unreachable repair (R6).
+
+**Expiry without polls.** Every publication re-arms a timer for the moment the
+last usable sighting in the zone leaves the window; when it fires, the zone's
+presence is recomputed and published, and an attestation is stamped if the veto
+is satisfied — so `home → not_home` arrives on time even when nothing is being
+polled. The reverse decay is not on this timer: a `not_home` attestation ages
+into `unavailable` only when the next poll re-evaluates it. If every router
+goes dark no poll can run, and a device holds its last attested `not_home`
+until a poll succeeds again or Home Assistant restarts.
+
+**Provenance.** There is no separate trajectory list. The engine's active
+sighting *is* the provenance — it names the router, its zone, and the hostname
+the device last reported — and `Seen(D)` records which zones have seen the
+device since the last Home Assistant start. The latest sighting is the
+trajectory's current point; everything older is superseded and kept nowhere.
+
+**Polling disabled.** With the entry's polling preference off there is no
+interval tick to anchor a window, so the window is inert — an “indefinite”
+sentinel makes every lapse check read a window that never elapses, and nothing
+ages out on a timer. Presence moves only when a poll completes, and each
+completed poll *replaces* the router's table instead of merging into it: the
+latest answer is the current truth, and a client the latest poll did not see
+must not count as in the zone on a stale sighting. Because the inert window
+never prunes, the zone's last table keeps holding every device it saw — but
+holding a stamp is not listing: a zone vetoes absence only by being
+incomplete or by holding the device's *active* sighting (§8, attestation),
+and a superseded stamp in an unpruned table is neither. So a polling-disabled
+zone cannot freeze the absence of a device whose active sighting lives
+elsewhere; it holds its own devices until its next poll replaces the table.
+The follow-up refresh chases any change a poll's skip missed through the
+queue's skip record (§4, PollQueue), re-submitting each missed address once
+the in-flight poll it skipped past has settled and a free slot is available,
+so the chase neither spins nor waits on unrelated slow routers.
+
+**Attributes.** `source` is the host of the subentry with the freshest
+sighting — "usable" here means *fresh* (within the window), not "from a healthy
+router": a fresh stamp from a dead router still claims `home` and still names
+its router, per the Rulings above. It disappears with the stamp. `hostname`
+comes from that stamp, falling back to the most recent hostname known inside
+the window — that fallback is read from the zone's retained `ClientView`, which
+holds the router's stamps and their hostnames pruned to the window. `in_zones`
+is the single zone recorded in that stamp, and is empty whenever there is no
+fresh sighting (§3.5).
+
+**Publishing.** A verdict reaches the state machine only through a live
+tracker: state updates publish only when the entity is enabled, its device
+has not been disabled, and its config entry has not been disabled. The
+engine decides presence for every client regardless — a client whose
+tracker is disabled or absent simply has no publisher (R10).
+
+## 9. Error handling
+
+The fact that ties every failure behavior together: **an entry that is not
+loaded informs the global presence with nothing.** A disabled entry, an entry
+waiting on a setup retry, one that failed to load (`SETUP_ERROR`), and one
+whose migration refused to complete (`MIGRATION_ERROR`, §11) have no
+coordinator, poll no routers, and publish no verdict; the engine merges only
+the loaded zones (§8). When a loaded entry stops being loaded, the engine
+withdraws its zone: its routers publish nothing, and its trackers — live
+objects on the unloaded entry's platform — go unavailable. The withdrawn
+entry keeps registry ownership of its trackers: the unload itself moves
+nothing; ownership moves only on a latest-sighting change while both entries
+are loaded (§4, Ownership) or on permanent removal (§4), so Core's own reload
+cycles (enabling a tracker reloads the entry, below) restore the same
+ownership on reload instead of churning every device installation-wide. A
+device whose only witnesses were in the failed zone has no loaded evidence
+behind it and goes `unavailable`; a device a surviving zone also sees
+recovers that zone's verdict through the subscribe bootstrap when the entry
+loads again. The withdrawn zone also stays in the `Seen(D)` of the devices it
+sighted: `Seen(D)` is a historical record, and a withdrawn zone is not
+`complete` — it may still be holding the device — so it keeps vetoing new
+absence claims for those devices until the zone loads again and answers a
+poll. A restart retires the withdrawn zone's veto twice over: its `Seen(D)`
+entries are RAM and cleared, and the post-restart fallback covers loaded
+zones only, so the withdrawn zone is out of scope until it loads again (§8,
+Restart behavior) — a loaded zone with a dead router is the opposite case:
+restart widens its veto rather than retiring it. No failure state may invent
+a verdict (R4), and no failure state may darken a verdict the surviving zones
+still stand behind.
+
+- **A persistently failing router raises a repair, not just a log.** Logging
+  a failed poll is requisite but not sufficient — a log line is not
+  discoverable. A router that has not answered a poll successfully for more
+  than 10 minutes raises the router-unreachable repair bound to its
+  subentry; a successful poll deletes it; a router that never answered is
+  measured from when the entry came to know it; persistently rejected
+  credentials raise their own repair the same way (R6). The zone coordinator
+  owns both issues (R8).
+- **Non-polling entries are the peculiar case.** With polling disabled there
+  is no interval tick (§8), so the 10-minute clock has nothing to run
+  against: an entry the user polls on his own schedule can legitimately go
+  hours without a poll, and that is not a failure. There, failure is only
+  observable on a triggered poll — a manual refresh (§7) or a follow-up chase
+  after a subentry change (§6) — so a triggered poll that fails raises the
+  same router-unreachable repair at once, with no grace window: there is no
+  background retry that might heal the router on its own, and the user is
+  standing right at the trigger. The next successful triggered poll deletes
+  it.
+- **Entry-level failures keep their own repairs.** The zone-binding repairs
+  (no zone, dead zone, contested zone) are raised alongside the load or
+  migration failure that produced them and stay visible until resolved
+  (§3.1, §11); the entry's own setup deletes them once it loads cleanly, and
+  Core deletes them with the entry. No failure state above is silent: each
+  one has a repair or a visible entry state behind it.
+
+**Enabling a tracker reloads its entry.** Core requires it — the registry
+update handler's own comment: “Enabling an entity requires a config entry
+reload, or HA restart” (`components/config/entity_registry.py`). The reload
+is Core-side and automatic: `EntityRegistryDisabledHandler`
+(`config_entries.py`) hears registry updates that change an entity's
+`disabled_by`, skips entities that are still disabled, and schedules a
+batched reload of the entry after `RELOAD_AFTER_UPDATE_DELAY` (30 seconds)
+for the ones just enabled — a user clicking through several entities gets
+one reload at the end. ubus supports unload (`async_unload_entry`), so the
+reload path applies — never a restart. On reload the platform recreates the
+entry's trackers; the one just enabled is added, and its subscribe bootstrap
+hands over current merged presence. While the entry reloads it is, briefly,
+an unloaded entry: the rules above apply for those seconds, and devices only
+it witnessed may read `unavailable` until the bootstraps restore them.
+Ownership is unchanged by the cycle — the same entry, the same sightings.
+
+## 10. Test plan
+
+The design's claims are only as good as the tests that pin them. At the very
+least, the rewrite's suite must establish:
+
+- **Every case of §8's rule, provably.** Unit tests for the
+  presence engine drive synthetic sightings and assert the resulting state,
+  `in_zones`, `source`, and `hostname` for each case — a fresh sighting holding
+  its zone through the seer's death; a scoped veto stamping `not_home`;
+  attestation stickiness holding `not_home` for the attestation's zone's W
+  after the router dies, then decaying to `unavailable`, measured under two
+  entries with different windows (the attestation carries its zone); a
+  superseded-but-fresh stamp in a longer-window zone delaying no `not_home`
+  (only the active sighting vetoes); a zone that has never seen the device
+  failing to veto even while its router is dead, while a zone that has seen it
+  does veto; the never-seen and post-restart fallbacks requiring every
+  *loaded* zone to be complete, and one loaded zone with a dead router
+  pinning absence installation-wide until each device is re-sighted; a
+  larger window never re-claiming a superseded sighting; and
+  the polling-disabled variant — so no case rests on inspection alone. The
+  cases are the spec; an untested case can rot silently.
+- **The engine's merge and ownership rules:** cross-zone merge carries the
+  latest sighting's zone, ownership moves with the latest sighting,
+  and `engine.subscribe` keeps a device publishing its state while no router
+  sees it (age-out still fires).
+- **The engine↔entry protocol (§4):** creation is routed to the owning entry
+  (the engine directs, the entry creates and owns), an entity bootstraps its
+  current state on `engine.subscribe` at `async_added_to_hass`, creation
+  precedes reporting, and an owner failure moves its devices to a surviving
+  zone that still sees them or leaves them `unavailable`.
+- **The poll queue:** the global cap, the deferred FIFO's arrival order, the
+  no-dupe rules, mutual exclusion between in-flight and deferred, and
+  settle-drains-FIFO (§4, §6); an in-flight skip is recorded, and the chase
+  re-submits the missed address on the settle; the subentry flow rejects an
+  address another entry configures.
+- **Live reconfiguration and manual refresh (R5, R7):** the signature guard
+  discards an in-flight poll under old settings, a change re-polls right
+  away, and `homeassistant.update_entity` debounces into a non-blocking
+  nudge.
+- **Error handling (§9):** a failed entry contributes nothing while a
+  surviving zone's verdict stands; the 10-minute repair raises at the
+  threshold and deletes on success; the non-polling immediate-repair rule.
+- **Migration (§11):** first-enabled-entry keeps `home`; subsequent entries
+  refuse to complete and land in `MIGRATION_ERROR`; a CEV 1 entry arriving
+  after a CEV 2 entry already holds `zone.home` refuses instead of contesting
+  the binding; dedupe-first removes identical duplicates; the repair flows'
+  consolidate and zone-assignment paths — including `async_retry_migration`
+  completing the migration, the first production use of that API (§13, item
+  2); the YAML path still creating config entry version (CEV) 1 entries that
+  the CEV 1 → CEV 2 machinery migrates at once, on the same startup.
+- **Flows and repairs:** zone-picker defaults and uniqueness abort;
+  reconfigure rejection; load-time validation (no-zone, dead-zone, contested
+  → `SETUP_ERROR`); the deleted-zone repair's two ways out; the entry's own
+  setup clearing its repairs on a clean load.
+- **The state contract (§3.5):** time-based zones, the single-item
+  `in_zones`, the friendly-name state, and the `STATE_HOME` exception.
+- **Enabled-ness (R10):** a default entry's newly spotted client gets an
+  enabled tracker with state and a subscription; an entry with “Enable newly
+  added entities” off gets its tracker created disabled — registry entry and
+  device exist, no state, no subscription — while the engine still tracks the
+  client; enabling it reloads the entry and the bootstrap feeds current
+  presence; flipping the setting leaves existing trackers untouched in both
+  directions; a user-disabled tracker survives reparenting still disabled; a
+  user-deleted tracker is recreated when spotted again, in the enabled state
+  it had at deletion — an enabled one returns enabled even with “Enable newly
+  added entities” off, a disabled one returns disabled; migrated trackers
+  keep their enabled state.
+
+## 11. How the migration works
+
+There are two migrations we must support:
+
+* The existing path of migrating YAML to config entry version (CEV) 1 —
+  kept as-is: the import flow that `device_tracker.py`'s
+  `async_setup_scanner` triggers creates one CEV 1 entry per YAML router,
+  exactly as today.
+* The new path of migrating from CEV 1 to CEV 2 — machinery we add. It runs
+  at integration load and again whenever the YAML import creates an entry,
+  which hands each one it creates straight to the machinery; it migrates
+  every CEV 1 entry, including the ones the import created. This is the
+  tricky one, and we describe it here at length.
+
+### Migrating from CEV 1 to CEV 2
+
+At component startup — before any entry is set up, the migration from CEV 1
+to CEV 2 needs to assign a zone to a config entry, then deal with the rest
+of the config:
+
+- **The first enabled entry keeps `home`.** The migration sorts the entries
+  by ID and takes the lowest enabled one: it becomes the `home` zone and keeps
+  its title; its router becomes its only subentry at entry schema version 2.
+  During migration, this entry gains a `CONF_ZONE` equal to `zone.home`.
+  The pass also respects zones already bound: `zone.home` is offered to the
+  entry only while no other entry — CEV 2 or CEV 1 — holds it; when a CEV 2
+  entry already bound `zone.home`, the entry does not take `home` and follows
+  the subsequent-entry rule instead — refuse, `MIGRATION_ERROR`, repair —
+  never a contested binding that §3.1's load-time validation would reject.
+  `aioubus` normalizes every MAC the router reports to a canonical lowercase,
+  colon-separated form at parse time, and the tracker's unique ID *is* that
+  MAC address — Core's `ScannerEntity.unique_id` is the MAC address — so one
+  MAC resolves to one tracker entity across entries via the registry's
+  seizure. The entity ID is Core's slugified form of it (underscores as
+  separators). Both forms are already in place when this migration runs: the
+  normalization shipped with `aioubus` before any CEV 2 entry exists, so the
+  migration adds no identity step. The device registry needs none either: it
+  already lowercases MAC connections, so duplicate *devices* need reconciling
+  by the migration on their own account. Entity IDs stay exactly as they were,
+  so Persons, automations, and scripts keep working; the migration never edits
+  them.
+- **Subsequent config entries are not migrated.**
+  Each additional entry's migration **refuses to complete**: the migration
+  handler raises the repair and then fails the migration by raising
+  `ConfigEntryError` without writing anything, so the entry stays at
+  version 1 with its data untouched and lands in Core's `MIGRATION_ERROR` —
+  the non-recoverable state for entries whose migration cannot finish.  The
+  exception is patterned on Cookidoo's migration
+  (`cookidoo/__init__.py`): carry `translation_domain`, `translation_key`,
+  and `translation_placeholders`, and return nothing — `None` is success,
+  and a core integration must not return a boolean from
+  `async_migrate_entry`; for a built-in integration Core turns that into a
+  bug-report `RuntimeError` instead (`config_entries.py`, architecture
+  discussion #1463).  Alongside the failure, we raise a **repair issue**
+  for the user to either (a) **consolidate** this config entry into the
+  first config
+  entry assigned to `zone.home` (move its router into the first config entry
+  and delete this one — Core deletes the repair with the entry), or (b)
+  **select a unique zone** for it: the repair flow writes `CONF_ZONE` into
+  the entry's data and calls `async_retry_migration`, which re-runs the
+  migration — it now sees a zone, completes at version 2 (its router converts
+  into a subentry, `CONF_ZONE` is set), the entry loads, and its own setup
+  deletes the repair.  Until the user resolves the repair, the failed entry
+  contributes nothing: its routers do not poll and it publishes no verdict.
+  This is the one place the
+  zone model needs a migration rule, because zone uniqueness (R2) cannot be
+  assumed for an install that predates it.  Fortunately for us, installs with
+  two+ config entries are very rare — they malfunction horribly — so we can
+  expect this corner case of multiple config entries to be very, very rare.
+- **Duplicates** (two entries pointing at the same router): dedupe runs
+  first — the startup pass removes identical duplicates globally, before the
+  subsequent-entry rule is applied to what remains, so fail-and-repair only
+  ever meets entries that differ.  When the two configurations are identical
+  the duplicate carries nothing to retain — it is removed like any other
+  merged entry (logged at INFO level, no repair), and the router keeps being
+  tracked through the surviving subentry.  When they differ, the duplicate
+  is kept in place instead and its config entry fails to migrate with
+  `MIGRATION_ERROR`; a repair on the failed entry records the differences
+  (never a password or any secret value) until the conflict is resolved:
+  match the settings and retry the migration from the repair flow — the
+  duplicate is now identical, so the migration merges it into the surviving
+  entry — or remove the duplicate entry outright.
+- **Disabled entries** of the old model: handled by the subsequent config
+  entries algorithm above; the minute they are enabled their migration runs
+  and refuses to complete — `MIGRATION_ERROR` — and the repair to address
+  the issue will be raised.
+- **Expected failures** (an entry that cannot be unloaded, say): the entry is
+  left in place whole, a repair is raised, and the rest of the migration
+  continues. **Unexpected failures**: the entry is likewise left in place
+  whole and stays visibly at version 1 — a visible entry state, not a silent
+  log line (§9: “a log line is not discoverable”) — and the pass continues
+  with the remaining entries; one entry's bug must not block the others.
+
+**Conflict handling** lives outside this section: the load-time uniqueness
+check, the reconfigure rejection, and the deleted-zone repair flow are
+runtime policy, documented with the zone binding in §3.1. This section
+covers only the migration-time defect.
+
+### YAML entries join the CEV 1 → CEV 2 migration
+
+The YAML import path is kept as-is: it still creates one CEV 1 entry per
+router in YAML, and the host-level uniqueness abort still applies.  Those
+entries are not special, but their arrival is: the CEV 1 → CEV 2 pass is not
+a one-shot startup ritual — the import hands each entry it creates straight
+to the CEV 1 → CEV 2 machinery at once, so a late import is migrated on the
+same startup instead of waiting for the next restart. The machinery migrates
+them by the same rules — the first enabled entry keeps `zone.home` only while
+no entry already holds it (a CEV 2 entry that bound `zone.home` on an earlier
+startup keeps it; the late CEV 1 entry then refuses to complete and raises
+the repair, whose consolidation option subsumes it into the `zone.home`
+entry — a unique zone is the alternative).
+
+Enabled-ness needs no migration action: the registry consults the setting
+only when a tracker is created, so existing trackers keep whatever enabled
+state they have, and entries whose migration completes carry the default
+setting — their new trackers are born enabled (§4, R10).
+
+## 12. Why — quick answers
+
+**Why is an entry a zone, not a router?** Because the consumer that matters —
+Person — reasons about *places*. A tracker whose state names the zone is a
+zone detector; a tracker whose state is a bare `home` is not. Binding entries
+to zones makes the state meaningful without inventing a new state vocabulary:
+Core's device-tracker base already returns a zone's identity, and Person
+already consumes it.
+
+**Why one entity per device instead of one per device per zone?** Because two
+entities for one phone split Person's `latest_connected` selection into a race
+between duplicates (§3.3). One entity per device, carrying the zone of the
+latest sighting, is what Person's precedence logic is built to consume. The
+shared `device_tracker.MAC` unique ID is the registry's default for this — the
+machinery is *keeping* one creator, not building a new identity scheme.
+
+**Why a global engine instead of one entry owning everything?** Because
+entries are now zones the user creates and removes freely, and presence is an
+installation-wide fact. A per-entry owner would orphan the trackers when its
+entry went away; a global engine keeps them pinned to the device. The engine
+is where the installation-wide verdict is computed, yet it stays passive — it
+does not poll and does not own entry structure.
+
+**Why do per-entry `consider_home` windows survive?** Because the engine judges
+each sighting under its own zone's window, and the active sighting is the
+globally latest one (§8). A `vacation_home` sighting at 60 seconds ages out on
+its own window; the `home` sighting it superseded does not re-claim the device
+even though home's window is 180 seconds — the device physically left, so the
+older sighting is a memory, not a location. The state and `in_zones` both
+follow the latest sighting (§3.5). The same ruling carries the veto: a
+superseded stamp, however fresh under its own zone's window, holds no claim
+on the device, so a long-window zone never delays the `not_home` of a device
+that has already left it (§8, attestation).
+
+**Why is the poll queue shared across the whole installation and long-lived?**
+The cap is global because the budget it enforces — concurrent connections and
+event-loop pressure on the routers — is installation-wide, not per entry; and
+polls outlive entries — a poll started by a coordinator that has since shut
+down still settles, and its slot must not go unspent. The queue already spans
+entries, so the deferred FIFO the zone model adds lives in one place instead of
+per coordinator.
+
+**Why are results discarded instead of polls cancelled?** Cancellation forces
+every owner of in-flight state to handle a half-finished world. Polls always
+settle; the result callback discards what is no longer valid (shut down,
+router removed, settings changed mid-poll) and applies the rest.
+
+**Why doesn't the manual refresh block until fresh?** Because that is not
+what the service is for anywhere else: the device-tracker bases leave the
+`async_update` hook alone, and coordinator-backed entities nudge a debounced,
+non-blocking refresh at most — `CoordinatorEntity` implements exactly this.
+The blocking semantics ubus carried were written from scratch in this PR
+(five wait rules, a round record, a reconfigure-mid-wait case) with no
+precedent to inherit. Freshness arrives by publication instead: every answer
+is published the moment it lands, so a nudged round refreshes the tracker
+within seconds without any caller waiting for it (§7).
+
+**Why arrival order?** With a global cap, somebody is always skipped. Serving
+the submit that has waited longest makes the skips rotate instead of
+permanently starving whichever routers the config order happens to put last,
+and the key is globally comparable by construction: one queue, one arrival
+record, nothing to reconcile across zones.
+
+**Why does each module own only its own repair issues?** So every issue the
+interface shows describes state the very module that created it produced —
+issues can never outlive or contradict the state behind them.
+
+**Why does the clients-updated signal carry the changed MACs?** Trackers
+rewrite their state only when their own client's state actually changed; one
+signal for the whole fleet would make every tracker wake on every answer.
+
+**Why does a reconfigured router keep its retained table until the next poll
+answers?** The old settings' sightings are still the best available evidence
+for one tick; the signature guard makes sure the in-flight poll under the old
+settings is discarded rather than applied, and the next poll refreshes under
+the new settings.
+
+**What does a router's health actually decide?** Not presence — a fresh
+sighting claims its zone regardless of whether the seer is still up, because
+the sighting is evidence the device *was* there and the grace window holds it
+while fresh; a router's death does not retroactively un-see it. Health decides
+*witnesshood*: a router counts toward its zone's `complete` only while
+`last_success` is within the window, and a zone that is not `complete` cannot
+vouch for absence. So a dead router holds its last sighting's freshness, then
+blocks new `not_home` claims for the devices it has seen (§8).
+
+**Why doesn't a dead router's device become `not_home` once `consider_home`
+passes?** Because the router's failure is evidence about the router, not the
+device — the client may still be associated beside it, and nobody can ask. The
+dead router's zone is in the device's `Seen(D)` (it was seen there) but is not
+`complete`, so the scoped veto blocks the absence claim (R4): `not_home` would
+assert an absence no live router confirmed, and Persons and away automations
+read that flip as real (§8). The device stays `unavailable`, and the
+router-unreachable repair (R6) names the cause. Recovery is always a fresh
+sighting — the router is fixed, the device roams to a live router, or a peer in
+the zone sees it.
+
+**Why do second-and-later entries fail to migrate with a repair instead of
+being merged automatically, or disabled?** Because zone uniqueness is a user
+decision, not a fact the migration can infer: two home-router entries might
+both belong to
+`home` (consolidate) or one might be a second home (assign a zone). Failing
+the entry and asking is the only honest move — and it must fail rather than
+disable, because Core hides every repair bound to a disabled entry, leaving
+the user with no visible path back. It carries none of the hub manager's
+merge machinery.
+
+**Why does ubus override the scanner's disabled default?** Because the base
+default makes the entry's “Enable newly added entities” setting inert: the
+platform derives `disabled_by` from the entity's own default before the
+registry would consult the setting, so the switch does nothing for ubus.
+Presence is the product — an integration whose trackers are all born
+disabled publishes nothing until every one is enabled by hand. Overriding to
+enabled restores the setting: on, new trackers work; off, they are
+registered with their device but disabled (R10). Users who want
+scanned-client quiet flip the setting or disable individual trackers; the
+direction R10 defers — subentry-level wireless ignores — would go further.
+
+## 13. Open questions
+
+Recorded so the rewrite does not paper over them. None blocks the design; each
+is an implementation decision.
+
+1. **Legacy multi-home installs.** An install whose extra entries are
+   genuinely more home routers: does the consolidation repair default to
+   merging them into `home`, or always ask? The repair asks; whether a
+   sensible default can be offered is open.
+2. **First consumer of `async_retry_migration`.** No core integration calls
+   the retry API yet — only Core's own tests do — so ubus's repair flows will
+   be the first production callers; the full repair-flow / retry / load
+   sequence needs its own tests.
+3. **The direction channel.** §4 now fixes it: the engine delivers a creation
+   direction as a direct call into the entry's controller — ubus code wrapping
+   `async_add_entities` / `EntityPlatform.async_remove_entity`, reached via
+   `coordinator.config_entry` — not as a signal. What remains is the
+   controller's exact shape (where it hangs off the entry and its method
+   signatures), an implementation detail.
+
+## 14. Where to look
+
+The module layout below is the **target** for the rewrite. The implementation
+it adapts lives on the pull-request branch — the single-hub design, built on
+the pre-`aioubus` integration; `upstream/dev` has since moved to the
+`aioubus` library beneath it. Files marked *removed* die with the pivot;
+files marked *new* are yet to be written.
+
+| File | What lives there | Status |
+|---|---|---|
+| `__init__.py` | entry lifecycle wiring; the CEV 1 → CEV 2 migration handler and startup pass; the update listener's routing; engine bootstrap | adapted |
+| `coordinator.py` | the per-zone data coordinator, router state, the data model, per-zone presence computation and publication, rounds, `consider_home` | adapted |
+| `poll_queue.py` | the shared poll queue — the sole owner of in-flight polls and of the deferred FIFO, and the installation's one drain | adapted |
+| `device_tracker.py` | the tracker platform: tracker creation, the entity (state, availability, attributes, the thin non-blocking `async_update`, the dynamic zone override), the legacy YAML import | adapted |
+| engine module | the global presence merger: cross-zone merge, §8 verdict computation (active sighting, `Seen(D)`, attestation, scoped veto), directing entries to create/move entities, `in_zones` | *new* (name TBD) |
+| `config_flow.py` | the zone-entry flow (zone picker, uniqueness abort, zone reconfigure), the router subentry flow, the options flow | adapted |
+| `const.py` | domain, storage keys, schema version, defaults, the signal name, the zone option | adapted |
+| `hub.py` | the hub lifecycle manager: hub identity, migration, merging, device consolidation and re-parenting | *removed* |
