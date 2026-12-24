@@ -168,18 +168,23 @@ async def test_commission_waits_for_device(
 
     @callback
     def node_added() -> None:
-        """Create an unrelated device, then signal the node added event."""
-        device_registry.async_get_or_create(
-            config_entry_id=unrelated_entry.entry_id,
-            identifiers={("test", "unrelated")},
-        )
+        """Signal the node added event."""
         for sub in matter_client.subscribe_events.call_args_list:
             if sub.kwargs.get("event_filter") == EventType.NODE_ADDED:
                 sub.kwargs["callback"](EventType.NODE_ADDED, node)
 
+    @callback
+    def unrelated_device_added() -> None:
+        """Create an unrelated device, the node is added once that is handled."""
+        device_registry.async_get_or_create(
+            config_entry_id=unrelated_entry.entry_id,
+            identifiers={("test", "unrelated")},
+        )
+        hass.loop.call_soon(node_added)
+
     async def commission(*args: Any, **kwargs: Any) -> MatterNodeData:
         """Return the node before its node added event is handled."""
-        hass.loop.call_soon(node_added)
+        hass.loop.call_soon(unrelated_device_added)
         return node.node_data
 
     getattr(matter_client, client_method).side_effect = commission
