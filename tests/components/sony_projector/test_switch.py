@@ -172,6 +172,7 @@ async def test_power_command_failure(
             SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
         )
 
+    assert exc_info.value.translation_domain == DOMAIN
     assert exc_info.value.translation_key == "set_power_failed"
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == STATE_ON

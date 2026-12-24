@@ -95,12 +95,13 @@ class SonyProjector(SwitchEntity):
             _LOGGER.error("Projector connection refused")
             self._attr_available = False
 
-    def _set_power(self, on: bool) -> None:
+    def _set_power(self, *, on: bool) -> None:
         """Send a power command to the projector."""
         try:
             self._sdcp.set_power(on)
         # pySDCP raises bare Exception for timeouts and projector error replies.
         except Exception as err:
+            _LOGGER.debug("Full exception:", exc_info=True)
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="set_power_failed"
             ) from err
@@ -109,7 +110,7 @@ class SonyProjector(SwitchEntity):
     @override
     def turn_on(self, **kwargs: Any) -> None:
         """Turn the projector on."""
-        self._set_power(True)
+        self._set_power(on=True)
 
     @override
     def turn_off(self, **kwargs: Any) -> None:
