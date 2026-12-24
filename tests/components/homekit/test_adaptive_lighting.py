@@ -3825,6 +3825,46 @@ async def test_a_replacement_that_starts_off_does_not_stay_blocked_by_an_old_off
     assert call_turn_on
 
 
+@pytest.mark.parametrize("seconds_after_the_call", [None, 10])
+async def test_an_on_behind_a_slow_off_stays_pending_until_it_is_sent(
+    hass: HomeAssistant, hk_driver: HomeDriver, seconds_after_the_call: int | None
+) -> None:
+    """A colour written long after an On that waits for its turn is kept."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_ON)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    off_returns = asyncio.Event()
+
+    async def turn_off(call: ServiceCall) -> None:
+        await off_returns.wait()
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_off", turn_off)
+    await _send_chars(hk_driver, acc, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    _report_the_light(hass, STATE_OFF)
+    await asyncio.sleep(0)
+    await _send_chars(hk_driver, acc, {"on": 1})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    _let_time_pass(hass, 16)
+    await asyncio.sleep(0)
+
+    if seconds_after_the_call is not None:
+        off_returns.set()
+        await hass.async_block_till_done()
+        _let_time_pass(hass, seconds_after_the_call)
+        await asyncio.sleep(0)
+    await _send_chars(hk_driver, acc, {"color_temp": 300})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    off_returns.set()
+    await hass.async_block_till_done()
+
+    assert call_turn_on[-1].data[
+        LightServiceArgument.COLOR_TEMP_KELVIN
+    ] == color_temperature_mired_to_kelvin(300)
+
+
 async def _hang_every_turn_on(
     hass: HomeAssistant, acc: Light
 ) -> tuple[list[ServiceCall], asyncio.Event]:

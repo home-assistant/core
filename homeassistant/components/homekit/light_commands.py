@@ -129,6 +129,8 @@ class LightCommandSlot:
         # Unconfirmed power requests live here to survive a reload. The tokens
         # tell a request from a newer one when its call ends.
         self.pending_turn_on = _ExpiringFlag(hass, POWER_CONFIRM_TIMEOUT)
+        # The newest turn-on has not returned, it may still wait for its turn.
+        self.on_in_flight = _ExpiringFlag(hass, CURVE_HOLD_AFTER_OFF)
         self.turn_on_token = 0
         self.pending_turn_off = _ExpiringFlag(hass, POWER_CONFIRM_TIMEOUT)
         self.curve_hold = _ExpiringFlag(hass, CURVE_HOLD_AFTER_OFF)
@@ -152,10 +154,15 @@ class LightCommandSlot:
         return bool(
             self.busy
             or self._abandoned
-            or self.pending_turn_on
+            or self.turn_on_unconfirmed
             or self.turn_off_blocks_colour
             or self.turn_off_blocks_curve
         )
+
+    @property
+    def turn_on_unconfirmed(self) -> bool:
+        """Whether a turn-on may still switch on a light that reads off."""
+        return bool(self.pending_turn_on or self.on_in_flight)
 
     @property
     def turn_off_blocks_colour(self) -> bool:
@@ -182,9 +189,10 @@ class LightCommandSlot:
         # A light already on confirms nothing, unless an Off that was sent
         # still makes its state stale. A repeated On keeps what is pending.
         if entity_on and self.holds_unsent_turn_off_only:
-            self.pending_turn_on.clear()
-        elif self.pending_turn_on or not entity_on or self.turn_off_blocks_curve:
+            self.forget_turn_on()
+        elif self.turn_on_unconfirmed or not entity_on or self.turn_off_blocks_curve:
             self.pending_turn_on.set()
+            self.on_in_flight.set()
         # An on state never clears an Off that waits for its confirmation.
         self.forget_turn_off()
         self.turn_on_token += 1
@@ -196,7 +204,7 @@ class LightCommandSlot:
 
         A light already off confirms nothing, so it holds no colour back.
         """
-        self.pending_turn_on.clear()
+        self.forget_turn_on()
         self.pending_turn_off.clear()
         if confirmable:
             self.pending_turn_off.set()
@@ -204,6 +212,19 @@ class LightCommandSlot:
         self.off_in_flight.set()
         self.turn_off_token += 1
         return self.turn_off_token
+
+    @callback
+    def forget_turn_on(self) -> None:
+        """Drop the guards of a turn-on that no longer waits."""
+        self.pending_turn_on.clear()
+        self.on_in_flight.clear()
+
+    @callback
+    def turn_on_returned(self) -> None:
+        """Count the wait for the confirmation from the end of the call."""
+        if self.turn_on_unconfirmed:
+            self.on_in_flight.clear()
+            self.pending_turn_on.set()
 
     @callback
     def forget_turn_off(self) -> None:

@@ -316,7 +316,7 @@ class Light(HomeAccessory):
                 self._light_commands.pending_turn_off.clear()
                 self._light_commands.curve_hold.clear()
             elif old_state is None or old_state.state != STATE_ON:
-                self._light_commands.pending_turn_on.clear()
+                self._light_commands.forget_turn_on()
         if new_state and new_state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
             if self._adaptive_lighting_enabled:
                 # The base class does not compare across an unavailable spell,
@@ -413,7 +413,7 @@ class Light(HomeAccessory):
     @property
     def turn_on_pending(self) -> bool:
         """Whether a requested turn-on still waits for the entity to confirm."""
-        return bool(self._light_commands.pending_turn_on)
+        return self._light_commands.turn_on_unconfirmed
 
     @callback
     def async_set_adaptive_color_temperature(self, mireds: int) -> None:
@@ -504,7 +504,7 @@ class Light(HomeAccessory):
             wants_turn_on = True
         slot = self._light_commands
         # Read before an On in this batch arms the flag again.
-        turn_on_was_pending = bool(slot.pending_turn_on)
+        turn_on_was_pending = slot.turn_on_unconfirmed
         if wants_turn_on:
             turn_on_token = slot.request_turn_on(entity_on=entity_on)
 
@@ -568,7 +568,7 @@ class Light(HomeAccessory):
             else self._light_commands.turn_off_blocks_colour
         )
         return turn_off_blocks or (
-            not entity_on and not self._light_commands.pending_turn_on
+            not entity_on and not self._light_commands.turn_on_unconfirmed
         )
 
     def _has_a_member_off(self) -> bool:
@@ -748,17 +748,17 @@ class Light(HomeAccessory):
             and self._light_commands.turn_off_token == turn_off_token
         ):
             self._light_commands.turn_off_returned()
+        if (
+            turn_on_token is not None
+            and self._light_commands.turn_on_token == turn_on_token
+        ):
+            if succeeded:
+                self._light_commands.turn_on_returned()
+            else:
+                self._light_commands.forget_turn_on()
         if not succeeded:
-            # Only the request that set the pending turn-on may clear it: a
-            # newer On=1 written while this call was in flight bumps the
-            # token and must survive the stale failure.
-            if (
-                turn_on_token is not None
-                and self._light_commands.turn_on_token == turn_on_token
-            ):
-                self._light_commands.pending_turn_on.clear()
-            # Same for the pending turn-off: an older Off that fails after a
-            # newer one was accepted must not unblock the curve.
+            # Only the newest turn-off may drop its guards: an older Off that
+            # fails after a newer one was accepted must not unblock the curve.
             if (
                 turn_off_token is not None
                 and self._light_commands.turn_off_token == turn_off_token
