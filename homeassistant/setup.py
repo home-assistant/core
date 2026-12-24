@@ -134,14 +134,16 @@ def async_notify_setup_error(
     )
 
 
-async def async_component_setup_failed(hass: core.HomeAssistant, domain: str) -> bool:
-    """Wait for any ongoing setup and check for a cached failure."""
+async def async_get_component_setup_result(
+    hass: core.HomeAssistant, domain: str
+) -> bool | None:
+    """Wait for an existing setup attempt. Return None if none is pending or cached."""
     if (future := hass.data.get(_DATA_SETUP, {}).get(domain)) is None:
-        return False
+        return None
     # A previous caller's cancellation must not cancel this caller.
     if not future.done():
         await asyncio.wait((future,))
-    return future.cancelled() or future.exception() is not None or not future.result()
+    return not future.cancelled() and future.exception() is None and future.result()
 
 
 @callback

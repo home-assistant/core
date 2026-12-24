@@ -685,6 +685,46 @@ async def test_enable_retry_after_component_setup_failure(
     setup.assert_awaited_once()
 
 
+async def test_enable_during_component_setup(
+    hass: HomeAssistant, llm_api: llm.APIInstance
+) -> None:
+    """Enabling an entry while its integration starts must not unload it."""
+    started = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def setup_component(hass: HomeAssistant, config: dict[str, Any]) -> bool:
+        started.set()
+        await finish.wait()
+        return True
+
+    setup_entry = AsyncMock(return_value=None)
+    mock_integration(
+        hass,
+        MockModule(
+            TEST_DOMAIN, async_setup=setup_component, async_setup_entry=setup_entry
+        ),
+    )
+    mock_platform(hass, f"{TEST_DOMAIN}.config_flow", None)
+    entry = MockConfigEntry(
+        domain=TEST_DOMAIN, entry_id=ENTRY_ID, disabled_by=ConfigEntryDisabler.USER
+    )
+    entry.add_to_hass(hass)
+    enable = llm.ToolInput(
+        "config__set_config_entry_enabled",
+        {"entry_id": f"{TEST_DOMAIN}:1001", "enabled": True},
+    )
+    with mock_config_flow(TEST_DOMAIN, config_entries.ConfigFlow):
+        setup = hass.async_create_task(async_setup_component(hass, TEST_DOMAIN, {}))
+        await started.wait()
+        request = hass.async_create_task(llm_api.async_call_tool(enable))
+        finish.set()
+        assert await setup
+        result = await request
+    assert entry.state is ConfigEntryState.LOADED
+    assert result.data["result"]["require_restart"] is False
+    setup_entry.assert_awaited_once()
+
+
 async def test_enable_retry_after_cancelled_setup(
     hass: HomeAssistant, llm_api: llm.APIInstance
 ) -> None:

@@ -59,7 +59,7 @@ from homeassistant.loader import (
     async_get_integration,
     async_get_integration_descriptions,
 )
-from homeassistant.setup import async_component_setup_failed
+from homeassistant.setup import async_get_component_setup_result
 from homeassistant.util.json import JsonObjectType, JsonValueType
 
 from .const import DOMAIN, SUPPORTED_LABEL_THEME_COLORS
@@ -454,7 +454,7 @@ class SetConfigEntryEnabledTool(Tool):
             setup_failed = (
                 disabled_by is None
                 and entry.state is ConfigEntryState.NOT_LOADED
-                and await async_component_setup_failed(hass, entry.domain)
+                and await async_get_component_setup_result(hass, entry.domain) is False
             )
             async with entry.setup_lock:
                 entry = hass.config_entries.async_get_known_entry(entry.entry_id)
