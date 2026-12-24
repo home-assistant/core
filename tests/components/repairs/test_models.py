@@ -37,7 +37,7 @@ from homeassistant.data_entry_flow import FlowError, FlowResultType
 from homeassistant.helpers.frame import IntegrationFrame
 import homeassistant.helpers.issue_registry as ir
 
-from .test_websocket_api import MockFixFlowNextFlowRepairsFlow
+from .common import MockFixFlowNextFlowRepairsFlow
 
 
 @pytest.fixture(autouse=True)
