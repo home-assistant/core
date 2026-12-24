@@ -3,27 +3,24 @@
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call
 
+from music_assistant_client.exceptions import InvalidServerVersion
 from music_assistant_client.helpers import LinkedUser
 from music_assistant_models.auth import AuthProviderType
 from music_assistant_models.enums import MediaType
-from music_assistant_models.errors import ProviderUnavailableError, UserNotFoundError
+from music_assistant_models.errors import UserNotFoundError
 from music_assistant_models.media_items import Playlist, SearchResults
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, MockUser
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.music_assistant.const import (
-    ATTR_FAVORITE,
-    ATTR_MEDIA_TYPE,
-    DOMAIN,
-)
+from homeassistant.components.music_assistant.const import DOMAIN
 from homeassistant.components.music_assistant.services import (
     MusicAssistantService,
     MusicAssistantServiceArgument,
 )
 from homeassistant.const import CommonServiceArgument
 from homeassistant.core import Context, HomeAssistant
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import ServiceValidationError
 
 from .common import create_library_albums_from_fixture, setup_integration_from_fixtures
 
@@ -242,7 +239,7 @@ async def test_get_library_action(
         MusicAssistantService.GET_LIBRARY,
         {
             CommonServiceArgument.CONFIG_ENTRY_ID: entry.entry_id,
-            ATTR_MEDIA_TYPE: media_type,
+            MusicAssistantServiceArgument.MEDIA_TYPE: media_type,
         },
         blocking=True,
         return_response=True,
@@ -264,10 +261,10 @@ async def test_get_library_action_favorite_filter(
     entry = await setup_integration_from_fixtures(hass, music_assistant_client)
     data = {
         CommonServiceArgument.CONFIG_ENTRY_ID: entry.entry_id,
-        ATTR_MEDIA_TYPE: "album",
+        MusicAssistantServiceArgument.MEDIA_TYPE: "album",
     }
     if favorite is not None:
-        data[ATTR_FAVORITE] = favorite
+        data[MusicAssistantServiceArgument.FAVORITE] = favorite
 
     await hass.services.async_call(
         DOMAIN,
@@ -311,7 +308,7 @@ async def test_get_library_action_with_username(
         MusicAssistantService.GET_LIBRARY,
         {
             CommonServiceArgument.CONFIG_ENTRY_ID: entry.entry_id,
-            ATTR_MEDIA_TYPE: media_type,
+            MusicAssistantServiceArgument.MEDIA_TYPE: media_type,
             MusicAssistantServiceArgument.USERNAME: "user_user",
         },
         blocking=True,
@@ -337,7 +334,7 @@ async def test_get_library_action_with_unknown_username(
             MusicAssistantService.GET_LIBRARY,
             {
                 CommonServiceArgument.CONFIG_ENTRY_ID: entry.entry_id,
-                ATTR_MEDIA_TYPE: "track",
+                MusicAssistantServiceArgument.MEDIA_TYPE: "track",
                 MusicAssistantServiceArgument.USERNAME: "nobody",
             },
             blocking=True,
@@ -348,33 +345,42 @@ async def test_get_library_action_with_unknown_username(
 
 
 @pytest.mark.parametrize(
-    ("extra_data", "expected_user"),
+    ("schema_version", "extra_data", "expected_kwargs"),
     [
         pytest.param(
-            {MusicAssistantServiceArgument.USERNAME: "john"}, "john", id="given_user"
+            101,
+            {MusicAssistantServiceArgument.USERNAME: "john"},
+            {"require_schema": 101, "user": "john"},
+            id="given_user",
         ),
         pytest.param(
+            101,
             {},
-            {"provider": "homeassistant", "user_id": "ha_user_1", "required": False},
+            {
+                "require_schema": 101,
+                "user": {
+                    "provider": "homeassistant",
+                    "user_id": "ha_user_1",
+                    "required": False,
+                },
+            },
             id="calling_user",
         ),
+        pytest.param(100, {}, {"require_schema": None}, id="older_server"),
     ],
 )
 async def test_create_playlist_action(
     hass: HomeAssistant,
     music_assistant_client: MagicMock,
+    schema_version: int,
     extra_data: dict[str, Any],
-    expected_user: str | dict[str, Any],
-    snapshot: SnapshotAssertion,
+    expected_kwargs: dict[str, Any],
 ) -> None:
     """Test create_playlist creates the playlist as the user and returns it."""
-    music_assistant_client.server_info.schema_version = 101
+    music_assistant_client.server_info.schema_version = schema_version
     entry = await setup_integration_from_fixtures(hass, music_assistant_client)
     music_assistant_client.send_command.return_value = Playlist(
-        item_id="playlist_1",
-        provider="library",
-        name="Party mix",
-        provider_mappings=set(),
+        item_id="12", provider="library", name="Party mix", provider_mappings=set()
     ).to_dict()
     MockUser(id="ha_user_1", is_owner=True).add_to_hass(hass)
     response = await hass.services.async_call(
@@ -383,7 +389,7 @@ async def test_create_playlist_action(
         {
             CommonServiceArgument.CONFIG_ENTRY_ID: entry.entry_id,
             MusicAssistantServiceArgument.NAME: "Party mix",
-            MusicAssistantServiceArgument.PROVIDER: "builtin",
+            MusicAssistantServiceArgument.PROVIDER: "spotify",
         }
         | extra_data,
         blocking=True,
@@ -393,35 +399,52 @@ async def test_create_playlist_action(
     assert music_assistant_client.send_command.call_args == call(
         "music/playlists/create_playlist",
         name="Party mix",
-        provider_instance_or_domain="builtin",
+        provider_instance_or_domain="spotify",
         media_types=None,
         strict_provider_instance=None,
-        require_schema=101,
-        user=expected_user,
+        **expected_kwargs,
     )
-    assert response == snapshot
+    assert response["name"] == "Party mix"
+    assert response["uri"] == "library://playlist/12"
 
 
-async def test_create_playlist_action_older_server_error(
+@pytest.mark.parametrize(
+    ("error", "translation_key", "translation_placeholders"),
+    [
+        pytest.param(
+            InvalidServerVersion("Command requires schema 101"),
+            "server_too_old",
+            None,
+            id="older_server",
+        ),
+        pytest.param(
+            UserNotFoundError("A user with user id or name john is not available."),
+            "invalid_username",
+            {"username": "john"},
+            id="unknown_username",
+        ),
+    ],
+)
+async def test_create_playlist_action_errors(
     hass: HomeAssistant,
     music_assistant_client: MagicMock,
+    error: Exception,
+    translation_key: str,
+    translation_placeholders: dict[str, str] | None,
 ) -> None:
-    """Test create_playlist sends no user to an older server and converts its errors."""
-    music_assistant_client.server_info.schema_version = 100
+    """Test create_playlist raises translated errors for a given username."""
     entry = await setup_integration_from_fixtures(hass, music_assistant_client)
-    music_assistant_client.send_command.side_effect = ProviderUnavailableError(
-        "Provider spotify is not available"
-    )
-    with pytest.raises(HomeAssistantError, match="Provider spotify is not available"):
+    music_assistant_client.send_command.side_effect = error
+    with pytest.raises(ServiceValidationError) as err:
         await hass.services.async_call(
             DOMAIN,
             MusicAssistantService.CREATE_PLAYLIST,
             {
                 CommonServiceArgument.CONFIG_ENTRY_ID: entry.entry_id,
                 MusicAssistantServiceArgument.NAME: "Party mix",
-                MusicAssistantServiceArgument.PROVIDER: "spotify",
+                MusicAssistantServiceArgument.USERNAME: "john",
             },
             blocking=True,
-            return_response=True,
         )
-    assert "user" not in music_assistant_client.send_command.call_args.kwargs
+    assert err.value.translation_key == translation_key
+    assert err.value.translation_placeholders == translation_placeholders

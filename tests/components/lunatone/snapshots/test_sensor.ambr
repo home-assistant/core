@@ -255,7 +255,7 @@
     'device_id': <DeviceEntry identifiers=[('lunatone', 'be37ca9c47c24498a38bc62c7c711840')]>,
     'disabled_by': None,
     'domain': 'sensor',
-    'entity_category': None,
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
     'entity_id': 'sensor.test_cpu_temperature',
     'has_entity_name': True,
     'hidden_by': None,

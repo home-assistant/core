@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Callable, Coroutine
 from contextlib import suppress
+from enum import StrEnum
 import logging
 import shlex
 from typing import Any
@@ -10,7 +11,6 @@ from typing import Any
 import probatio
 
 import homeassistant.config as conf_util
-from homeassistant.const import SERVICE_RELOAD
 from homeassistant.core import (
     HomeAssistant,
     ServiceCall,
@@ -36,6 +36,12 @@ _LOGGER = logging.getLogger(__package__)
 _DATA_CACHE: HassKey[dict[str, tuple[str, str | None, template.Template | None]]] = (
     HassKey(f"{DOMAIN}_cache")
 )
+
+
+class ShellCommandService(StrEnum):
+    """Store keys for shell command services."""
+
+    RELOAD = "reload"
 
 
 def _make_handler(
@@ -95,12 +101,11 @@ def _make_handler(
             async with asyncio.timeout(COMMAND_TIMEOUT):
                 stdout_data, stderr_data = await process.communicate()
         except TimeoutError as err:
-            if process:
-                with suppress(TypeError):
-                    process.kill()
-                    # https://bugs.python.org/issue43884
-                    process._transport.close()  # type: ignore[attr-defined]  # noqa: SLF001
-                del process
+            with suppress(TypeError):
+                process.kill()
+                # https://bugs.python.org/issue43884
+                process._transport.close()  # type: ignore[attr-defined]  # noqa: SLF001
+            del process
 
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
@@ -158,11 +163,11 @@ def async_register_shell_commands(hass: HomeAssistant, conf: dict[str, str]) -> 
     """Register an action for each shell command."""
     cache = hass.data.setdefault(_DATA_CACHE, {})
     for name, command in conf.items():
-        if name == SERVICE_RELOAD:
+        if name == ShellCommandService.RELOAD:
             ir.async_create_issue(
                 hass,
                 DOMAIN,
-                f"reserved_{SERVICE_RELOAD}",
+                f"reserved_{ShellCommandService.RELOAD}",
                 is_fixable=False,
                 severity=ir.IssueSeverity.ERROR,
                 translation_key="reserved_reload_name",
@@ -197,11 +202,11 @@ async def _async_reload_service_handler(service_call: ServiceCall) -> None:
         return
 
     for svc in list(hass.services.async_services_for_domain(DOMAIN)):
-        if svc != SERVICE_RELOAD:
+        if svc != ShellCommandService.RELOAD:
             hass.services.async_remove(DOMAIN, svc)
     hass.data.setdefault(_DATA_CACHE, {}).clear()
     with ir.async_refresh_issues(
-        hass, DOMAIN, issue_ids=[f"reserved_{SERVICE_RELOAD}"]
+        hass, DOMAIN, issue_ids=[f"reserved_{ShellCommandService.RELOAD}"]
     ):
         async_register_shell_commands(hass, new_conf)
 
@@ -212,6 +217,6 @@ def async_setup_services(hass: HomeAssistant) -> None:
     service_helper.async_register_admin_service(
         hass,
         DOMAIN,
-        SERVICE_RELOAD,
+        ShellCommandService.RELOAD,
         _async_reload_service_handler,
     )

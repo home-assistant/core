@@ -2,10 +2,16 @@
 
 from collections.abc import Generator
 from dataclasses import replace
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 from systembridgeconnector.const import EventType
 from systembridgeconnector.models.audio_control import AudioControl
@@ -18,15 +24,7 @@ from systembridgeconnector.models.response import Response
 from systembridgeconnector.models.system_control import KeepAwakeRequest
 
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_UNAVAILABLE,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -88,11 +86,58 @@ async def test_display_power_added_later(
     assert state.state == STATE_OFF
 
 
+@pytest.mark.usefixtures("mock_version")
+async def test_display_power_removed_on_reconnect(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a display's power switch stays until it's still gone after reconnecting."""
+    mock_websocket_client.listen.side_effect = None
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    coordinator = mock_config_entry.runtime_data
+    # Unplugged before the first pushed display list
+    await coordinator.async_handle_module(Module.DISPLAYS, [])
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.state == STATE_UNAVAILABLE
+
+    # System Bridge reconnects, here after a lost connection
+    freezer.tick(timedelta(minutes=2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    await coordinator.async_handle_module(Module.DISPLAYS, [])
+    await hass.async_block_till_done()
+
+    assert hass.states.get(ENTITY_ID) is None
+    assert entity_registry.async_get(ENTITY_ID) is None
+
+    # Plugged in again, it waits for the system data, which names it
+    system = coordinator.data.system
+    await coordinator.async_handle_module(Module.SYSTEM, None)
+    await coordinator.async_handle_module(Module.DISPLAYS, FIXTURE_DISPLAYS)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get(ENTITY_ID) is None
+
+    # It comes back once the system data is back
+    await coordinator.async_handle_module(Module.SYSTEM, system)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(ENTITY_ID)
+
+
 @pytest.mark.parametrize(
     ("service", "power_state"),
     [
-        pytest.param(SERVICE_TURN_ON, DisplayPowerState.ON, id="turn_on"),
-        pytest.param(SERVICE_TURN_OFF, DisplayPowerState.OFF, id="turn_off"),
+        pytest.param(SwitchService.TURN_ON, DisplayPowerState.ON, id="turn_on"),
+        pytest.param(SwitchService.TURN_OFF, DisplayPowerState.OFF, id="turn_off"),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -106,7 +151,7 @@ async def test_display_power(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 
@@ -118,8 +163,8 @@ async def test_display_power(
 @pytest.mark.parametrize(
     ("service", "muted"),
     [
-        pytest.param(SERVICE_TURN_ON, True, id="mute"),
-        pytest.param(SERVICE_TURN_OFF, False, id="unmute"),
+        pytest.param(SwitchService.TURN_ON, True, id="mute"),
+        pytest.param(SwitchService.TURN_OFF, False, id="unmute"),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -133,7 +178,7 @@ async def test_input_mute(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "switch.hostname_microphone_input_mute"},
+        {TargetKey.ENTITY_ID: "switch.hostname_microphone_input_mute"},
         blocking=True,
     )
 
@@ -170,8 +215,8 @@ async def test_display_power_error(
 @pytest.mark.parametrize(
     ("service", "enabled"),
     [
-        pytest.param(SERVICE_TURN_ON, True, id="turn_on"),
-        pytest.param(SERVICE_TURN_OFF, False, id="turn_off"),
+        pytest.param(SwitchService.TURN_ON, True, id="turn_on"),
+        pytest.param(SwitchService.TURN_OFF, False, id="turn_off"),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -185,7 +230,7 @@ async def test_keep_awake(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: KEEP_AWAKE_ENTITY_ID},
+        {TargetKey.ENTITY_ID: KEEP_AWAKE_ENTITY_ID},
         blocking=True,
     )
 

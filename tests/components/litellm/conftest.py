@@ -10,7 +10,7 @@ from openai.types.chat.chat_completion import Choice
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.litellm.const import CONF_PROMPT, DOMAIN
+from homeassistant.components.litellm.const import CONF_PROMPT, CONF_WEB_SEARCH, DOMAIN
 from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.const import CONF_API_KEY, CONF_LLM_HASS_API, CONF_MODEL, CONF_URL
 from homeassistant.core import HomeAssistant
@@ -43,11 +43,18 @@ def enable_assist() -> bool:
 
 
 @pytest.fixture
-def conversation_subentry_data(enable_assist: bool) -> dict[str, Any]:
+def web_search() -> bool:
+    """Return whether web search is enabled for the conversation agent."""
+    return False
+
+
+@pytest.fixture
+def conversation_subentry_data(enable_assist: bool, web_search: bool) -> dict[str, Any]:
     """Mock conversation subentry data."""
     res: dict[str, Any] = {
         CONF_MODEL: "gpt-3.5-turbo",
         CONF_PROMPT: "You are a helpful assistant.",
+        CONF_WEB_SEARCH: web_search,
     }
     if enable_assist:
         res[CONF_LLM_HASS_API] = [llm.LLM_API_ASSIST]
@@ -114,14 +121,36 @@ async def mock_openai_client() -> AsyncGenerator[AsyncMock]:
 
 
 @pytest.fixture
-def mock_models() -> Generator[AsyncMock]:
+def proxy_models() -> tuple[str, ...]:
+    """Return the model names the proxy lists on `/v1/models`."""
+    return ("gpt-3.5-turbo", "gpt-4")
+
+
+@pytest.fixture
+def proxy_model_modes() -> dict[str, str | None]:
+    """Return the LiteLLM mode of each model the proxy reports on `/model/info`."""
+    return {}
+
+
+@pytest.fixture
+def mock_models(
+    proxy_models: tuple[str, ...], proxy_model_modes: dict[str, str | None]
+) -> Generator[AsyncMock]:
     """Mock the OpenAI client the config flow uses to list proxy models."""
     with patch(
         "homeassistant.components.litellm.config_flow.AsyncOpenAI"
     ) as mock_client:
-        client = mock_client.return_value
-        client.with_options.return_value.models.list.side_effect = (
-            lambda *args, **kwargs: models_response("gpt-3.5-turbo", "gpt-4")
+        client = mock_client.return_value.with_options.return_value
+        client.models.list.side_effect = lambda *args, **kwargs: models_response(
+            *proxy_models
+        )
+        client.get = AsyncMock(
+            return_value={
+                "data": [
+                    {"model_name": model, "model_info": {"mode": mode}}
+                    for model, mode in proxy_model_modes.items()
+                ]
+            }
         )
         yield client
 

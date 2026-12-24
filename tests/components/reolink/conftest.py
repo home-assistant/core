@@ -1,6 +1,7 @@
 """Setup the Reolink tests."""
 
 from collections.abc import Generator
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -53,7 +54,22 @@ TEST_CAM_MODEL = "RLC-123"
 TEST_DUO_MODEL = "Reolink Duo PoE"
 TEST_PRIVACY = True
 TEST_BC_PORT = 5678
+TEST_RTSP_URL = f"rtsp://{TEST_HOST}:554/Preview_01_sub"
 TEST_BC_CON = ConnectionEnum.tcp.value
+
+
+@pytest.fixture(autouse=True)
+def mock_hls_temp_dir(tmp_path: Path) -> Generator[None]:
+    """Use a separate temporary directory per test for the HLS playback files.
+
+    Setting up a config entry removes the leftover HLS files, which would also
+    remove the files of a test running in parallel in another pytest worker.
+    """
+    with patch(
+        "homeassistant.components.reolink.hls.tempfile.gettempdir",
+        return_value=str(tmp_path),
+    ):
+        yield
 
 
 @pytest.fixture
@@ -77,7 +93,7 @@ def _init_host_mock(host_mock: MagicMock) -> None:
     host_mock.reboot = AsyncMock()
     host_mock.set_ptz_command = AsyncMock()
     host_mock.get_motion_state_all_ch = AsyncMock(return_value=False)
-    host_mock.get_stream_source = AsyncMock()
+    host_mock.get_stream_source = AsyncMock(return_value=TEST_RTSP_URL)
     host_mock.get_snapshot = AsyncMock()
     host_mock.get_encoding = AsyncMock(return_value="h264")
     host_mock.pull_point_request = AsyncMock()
@@ -88,7 +104,6 @@ def _init_host_mock(host_mock: MagicMock) -> None:
     host_mock.set_whiteled = AsyncMock()
     host_mock.set_state_light = AsyncMock()
     host_mock.renew = AsyncMock()
-    host_mock.get_vod_source = AsyncMock()
     host_mock.request_vod_files = AsyncMock()
     host_mock.expire_session = AsyncMock()
     host_mock.set_volume = AsyncMock()
@@ -221,6 +236,7 @@ def _init_host_mock(host_mock: MagicMock) -> None:
     host_mock.baichuan.events_active = False
     host_mock.baichuan.webhook_subscribed = False
     host_mock.baichuan.login_sucess = True
+    host_mock.baichuan.lens_type.return_value = None
     host_mock.baichuan.subscribe_events = AsyncMock()
     host_mock.baichuan.unsubscribe_events = AsyncMock()
     host_mock.baichuan.check_subscribe_events = AsyncMock()

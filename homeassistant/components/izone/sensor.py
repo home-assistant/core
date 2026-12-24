@@ -19,9 +19,8 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
-from .const import DOMAIN
 from .coordinator import IZoneConfigEntry, IZoneCoordinator
-from .entity import IZoneCoordinatorEntity, zone_device_info
+from .entity import IZoneCoordinatorEntity, controller_device_info, zone_device_info
 
 PARALLEL_UPDATES = 0
 
@@ -133,12 +132,7 @@ async def async_setup_entry(
                     description,
                     controller,
                     unique_id=f"{controller.device_uid}_{description.key}",
-                    device_info=DeviceInfo(
-                        identifiers={(DOMAIN, controller.device_uid)},
-                        manufacturer="IZone",
-                        model=controller.sys_type,
-                        name=f"iZone Controller {controller.device_uid}",
-                    ),
+                    device_info=controller_device_info(controller),
                 )
                 for description in CONTROLLER_SENSOR_DESCRIPTIONS
             ),
@@ -173,7 +167,6 @@ async def async_setup_entry(
 class IZoneSensor[SourceT: IZoneSensorSource](IZoneCoordinatorEntity, SensorEntity):
     """Sensor backed by a pizone Controller, Zone, or Power* object."""
 
-    _attr_has_entity_name = True
     entity_description: IZoneSensorEntityDescription[SourceT]
 
     def __init__(

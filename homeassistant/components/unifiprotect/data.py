@@ -21,6 +21,7 @@ from uiprotect.data import (
     ProtectAdoptableDeviceModel,
     PTZPatrol,
     PublicDeviceModel,
+    PublicStoreChange,
     Relay,
     WSAction,
     WSSubscriptionMessage,
@@ -49,6 +50,7 @@ from .const import (
     DISPATCH_ADOPT,
     DISPATCH_CHANNELS,
     DISPATCH_CHIMES,
+    DISPATCH_EXTERNAL_ARM,
     DISPATCH_PUBLIC_ADD,
     DISPATCH_RELAYS,
     DOMAIN,
@@ -164,6 +166,7 @@ class ProtectData:
         self.add_signal = _async_dispatch_id(entry, DISPATCH_ADD)
         self.channels_signal = _async_dispatch_id(entry, DISPATCH_CHANNELS)
         self.chime_signal = _async_dispatch_id(entry, DISPATCH_CHIMES)
+        self.external_arm_signal = _async_dispatch_id(entry, DISPATCH_EXTERNAL_ARM)
         self.relay_signal = _async_dispatch_id(entry, DISPATCH_RELAYS)
         self.public_add_signal = _async_dispatch_id(entry, DISPATCH_PUBLIC_ADD)
         # PTZ patrol cache: camera_id -> list of patrols
@@ -192,10 +195,7 @@ class ProtectData:
         write-through), so the integration reads it synchronously and stores
         nothing itself.
         """
-        api = self.api
-        if not api.has_public_bootstrap:
-            return None
-        camera = api.public_bootstrap.cameras.get(camera_id)
+        camera = self.api.public_bootstrap.cameras.get(camera_id)
         return camera.rtsps_streams if camera is not None else None
 
     @callback
@@ -227,17 +227,10 @@ class ProtectData:
     def get_public_devices(
         self, model_type: ModelType, *, ignore_unadopted: bool = True
     ) -> Generator[tuple[PublicDeviceModel | None, ProtectAdoptableDeviceModel | None]]:
-        """Yield ``(public, private)`` pairs of a model type (see _pair_public_private).
-
-        Without a public bootstrap every private device is yielded unpaired, so
-        hybrid enumeration is unchanged when the public API is unavailable.
-        """
+        """Yield ``(public, private)`` pairs of a model type (see _pair_public_private)."""
         api = self.api
         public_devices: dict[str, PublicDeviceModel] = {}
-        if (
-            api.has_public_bootstrap
-            and (store := api.public_bootstrap.store_for(model_type)) is not None
-        ):
+        if (store := api.public_bootstrap.store_for(model_type)) is not None:
             public_devices = cast(dict[str, PublicDeviceModel], store)
         # An API-key-only client never initializes the private bootstrap;
         # accessing it would raise.
@@ -255,8 +248,6 @@ class ProtectData:
     ) -> Generator[tuple[PublicCamera | None, Camera | None]]:
         """Yield ``(public, private)`` camera pairs (see _pair_public_private)."""
         api = self.api
-        if not api.has_public_bootstrap:
-            return
         # An API-key-only client never initializes the private bootstrap;
         # accessing it would raise.
         private_cameras: dict[str, Camera] = (
@@ -269,8 +260,6 @@ class ProtectData:
     ) -> Generator[tuple[PublicLight | None, Light | None]]:
         """Yield ``(public, private)`` light pairs (see _pair_public_private)."""
         api = self.api
-        if not api.has_public_bootstrap:
-            return
         # An API-key-only client never initializes the private bootstrap;
         # accessing it would raise.
         private_lights: dict[str, Light] = (
@@ -322,6 +311,10 @@ class ProtectData:
                 self._async_process_public_devices_ws_message
             ),
             api.subscribe_public_resync(self._async_public_resync_done),
+            api.subscribe_external_arm_profiles_live(
+                self._async_external_arm_live_changed
+            ),
+            api.subscribe_public_store_changes(self._async_public_store_changed),
         ]
         if api.is_public_only:
             # No private session: the private websocket and the private poll
@@ -362,12 +355,9 @@ class ProtectData:
         if self._public_baseline_taken:
             return
         self._public_baseline_taken = True
-        api = self.api
-        if not api.has_public_bootstrap:
-            return
         self._known_public_macs.update(
             device.mac
-            for device in api.public_bootstrap.all_devices()
+            for device in self.api.public_bootstrap.all_devices()
             if isinstance(device, PublicDeviceModel)
             and self._async_uses_public_add(device)
         )
@@ -401,10 +391,8 @@ class ProtectData:
         platform. Dedup happens here so platforms can add without their own
         duplicate checks.
         """
-        api = self.api
         if (
-            not api.has_public_bootstrap
-            or not self._async_uses_public_add(device)
+            not self._async_uses_public_add(device)
             or device.mac in self._known_public_macs
         ):
             return
@@ -447,7 +435,6 @@ class ProtectData:
             self._async_signal_public_update(new_obj.mac, new_obj)
             if (
                 isinstance(new_obj, Relay)
-                and self.api.has_public_bootstrap
                 and new_obj.id in self.api.public_bootstrap.relays
             ):
                 async_dispatcher_send(self._hass, self.relay_signal, new_obj)
@@ -465,8 +452,6 @@ class ProtectData:
     @callback
     def _async_offer_chimes(self) -> None:
         """Offer every public chime so its missing ring volumes are added."""
-        if not self.api.has_public_bootstrap:
-            return
         for chime in list(self.api.public_bootstrap.chimes.values()):
             async_dispatcher_send(self._hass, self.chime_signal, chime)
 
@@ -565,6 +550,17 @@ class ProtectData:
         self._async_offer_chimes()
 
     @callback
+    def _async_public_store_changed(self, change: PublicStoreChange) -> None:
+        """Signal the alarm panels when the external arm profiles changed."""
+        if change.store == "external_arm_profiles":
+            async_dispatcher_send(self._hass, self.external_arm_signal)
+
+    @callback
+    def _async_external_arm_live_changed(self, live: bool) -> None:
+        """Signal the alarm panels when the external arm profiles go stale or live."""
+        async_dispatcher_send(self._hass, self.external_arm_signal)
+
+    @callback
     def _async_signal_public_doorbell_settings(self) -> None:
         """Signal the public cameras so the doorbell text options follow the NVR."""
         for camera in list(self.api.public_bootstrap.cameras.values()):
@@ -601,6 +597,7 @@ class ProtectData:
     @callback
     def _async_process_public_updates(self) -> None:
         """Re-signal public-API entities after a public websocket state change."""
+        # The websocket can connect before the first public fetch completes.
         if not self.api.has_public_bootstrap:
             return
         self._async_signal_nvr_update()
@@ -867,12 +864,11 @@ class ProtectData:
         self, device: ProtectDeviceType
     ) -> PublicDeviceModel | None:
         """Return the public-API object matching a device, if available."""
-        api = self.api
-        if not api.has_public_bootstrap or device.model is None:
+        if device.model is None:
             return None
         # Migrated entities target dedicated public device models, which all
         # inherit from PublicDeviceModel (carrying mac/state).
-        public_bootstrap = api.public_bootstrap
+        public_bootstrap = self.api.public_bootstrap
         if (public := public_bootstrap.get(device.model, device.id)) is None and (
             store := public_bootstrap.store_for(device.model)
         ):

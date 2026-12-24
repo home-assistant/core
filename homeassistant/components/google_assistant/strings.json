@@ -12,6 +12,9 @@
     },
     "restart_required": {
       "message": "Changing `{option}` requires a restart of Home Assistant."
+    },
+    "yaml_config_removed": {
+      "message": "Google Assistant is no longer in configuration.yaml, the entry will be removed"
     }
   },
   "services": {
