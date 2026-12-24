@@ -66,7 +66,7 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
         """Return an empty config for a missing file."""
 
     @abstractmethod
-    def _get_value(self, data: _DataT, key: str) -> Config | None:
+    def _get_value(self, data: _DataT, key: str, *, for_edit: bool) -> Config | None:
         """Find a config item."""
 
     @abstractmethod
@@ -84,24 +84,18 @@ class ConfigEditor[_DataT: (dict[str, Config], list[Config])](ABC):
         )
         if current is None or (not for_edit and not current):
             return self._empty_config()
-        # An update visits every item, even those after the requested ID.
-        if (
-            for_edit
-            and isinstance(current, list)
-            and not all(isinstance(item, dict) for item in current)
-        ):
-            raise HomeAssistantError(f"Expected a list of mappings in {self.path}.")
         return cast(_DataT, current)
 
     async def async_get(self, key: str, *, for_edit: bool = False) -> Config | None:
         """Return a stored item, optionally checking the collection for edits."""
         async with self._lock:
-            return self._get_value(await self._async_read(for_edit=for_edit), key)
+            current = await self._async_read(for_edit=for_edit)
+            return self._get_value(current, key, for_edit=for_edit)
 
     def _check_revision(
         self, current: _DataT, key: str, expected_hash: str | None
     ) -> None:
-        stored = self._get_value(current, key)
+        stored = self._get_value(current, key, for_edit=True)
         if expected_hash is None:
             if stored is not None or (isinstance(current, dict) and key in current):
                 raise HomeAssistantError(f"'{key}' already exists.")
@@ -211,7 +205,9 @@ class KeyBasedConfigEditor(ConfigEditor[dict[str, Config]]):
         return {}
 
     @override
-    def _get_value(self, data: dict[str, Config], key: str) -> Config | None:
+    def _get_value(
+        self, data: dict[str, Config], key: str, *, for_edit: bool
+    ) -> Config | None:
         if not isinstance(data, dict):
             raise HomeAssistantError(f"Expected a mapping in {self.path}.")
         return data.get(key)
@@ -236,15 +232,24 @@ class IdBasedConfigEditor(ConfigEditor[list[Config]]):
         return []
 
     @override
-    def _get_value(self, data: list[Config], key: str) -> Config | None:
+    def _get_value(
+        self, data: list[Config], key: str, *, for_edit: bool
+    ) -> Config | None:
         if not isinstance(data, list):
             raise HomeAssistantError(f"Expected a list in {self.path}.")
+        match = None
         for item in data:
             if not isinstance(item, dict):
                 raise HomeAssistantError(f"Expected a mapping in {self.path}.")
-            if item.get(CONF_ID) == key:
+            if item.get(CONF_ID) != key:
+                continue
+            if not for_edit:
                 return item
-        return None
+            # A save replaces every matching ID, but a version covers only one item.
+            if match is not None:
+                raise HomeAssistantError(f"Duplicate ID '{key}' in {self.path}.")
+            match = item
+        return match
 
     @override
     def _write_value(self, data: list[Config], key: str, value: Config) -> None:
