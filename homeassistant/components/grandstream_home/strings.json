@@ -47,7 +47,7 @@
             "state": {
               "abnormal_sound": "Abnormal sound alarm",
               "admin_auth_failure": "Backend admin continuous authentication failure alarm",
-              "door_close_timeout": "Door close timeout alarm",
+              "door_close_timeout": "Door open timeout alarm",
               "high_temperature": "High temperature alarm",
               "hostage": "Hostage alarm",
               "keypad_error": "Keypad input error alarm",
@@ -59,7 +59,7 @@
               "sd_card_formatted": "SD card formatted alarm",
               "sd_card_unavailable": "SD card unavailable alarm",
               "tamper": "Tamper alarm",
-              "unauthorized_rfid": "Non-authorized RFID card access alarm"
+              "unauthorized_rfid": "Unauthorized access alarm"
             }
           }
         }
