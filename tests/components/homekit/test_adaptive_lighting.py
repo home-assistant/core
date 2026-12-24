@@ -2897,7 +2897,12 @@ async def test_a_manual_temperature_kept_across_a_reload_is_held_to_the_new_rang
         pytest.param(
             ColorMode.COLOR_TEMP,
             {CHAR_HUE: 120, CHAR_BRIGHTNESS: 30},
-            [{CommonServiceArgument.ENTITY_ID: "light.demo", "brightness_pct": 30}],
+            [
+                {
+                    CommonServiceArgument.ENTITY_ID: "light.demo",
+                    LightServiceArgument.BRIGHTNESS_PCT: 30,
+                }
+            ],
             id="hue and brightness for a light that lost colour",
         ),
         pytest.param(
