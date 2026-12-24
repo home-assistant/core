@@ -30,6 +30,14 @@
       }
     }
   },
+  "exceptions": {
+    "gateway_not_found": {
+      "message": "No loaded Dynalite gateway has host {host}."
+    },
+    "no_gateway_loaded": {
+      "message": "No Dynalite gateway is loaded."
+    }
+  },
   "services": {
     "request_area_preset": {
       "description": "Requests Dynalite to report the preset for an area.",
