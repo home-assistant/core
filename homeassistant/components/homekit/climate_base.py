@@ -233,13 +233,21 @@ class HomeKitClimateAccessory(HomeAccessory):
         Fills the unchanged side from the current characteristic value and
         enforces the deadband, so the entity always gets a consistent pair.
         """
+        min_temp = cool_char.properties[PROP_MIN_VALUE]
+        max_temp = cool_char.properties[PROP_MAX_VALUE]
+        if (state := self.hass.states.get(self.entity_id)) is not None:
+            # Clamp to the exact limits, not the ones rounded for HomeKit, so a
+            # range moved against a limit keeps its full deadband.
+            min_temp, max_temp = get_temperature_range_from_state(
+                state, self._unit, min_temp, max_temp, round_to_step=False
+            )
         high, low = resolve_target_temp_range(
             cool_char.value,
             heat_char.value,
             new_high,
             new_low,
-            cool_char.properties[PROP_MIN_VALUE],
-            cool_char.properties[PROP_MAX_VALUE],
+            min_temp,
+            max_temp,
         )
         return {
             ClimateServiceArgument.TARGET_TEMP_HIGH: self._temperature_to_states(high),

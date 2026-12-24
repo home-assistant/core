@@ -1,6 +1,7 @@
 """Shared fan, swing, and temperature helpers for the climate accessory types."""
 
 from collections.abc import Iterable
+import math
 from typing import Any
 
 from homeassistant.components.climate import (
@@ -123,7 +124,11 @@ def is_swing_on(swing_mode: Any) -> bool:
 
 
 def get_temperature_range_from_state(
-    state: State, unit: str, default_min: float, default_max: float
+    state: State,
+    unit: str,
+    default_min: float,
+    default_max: float,
+    round_to_step: bool = True,
 ) -> tuple[float, float]:
     """Return the HomeKit min and max temperature range for a climate state.
 
@@ -153,11 +158,10 @@ def get_temperature_range_from_state(
     # would turn a limit of 78 °F (25.56 °C) into 25.5 °C, while the Home app
     # sends 78 °F as 25.6 °C and refuses it as over the maximum. A write that
     # lands just past a limit is clamped back by clamp_temperature_to_state.
-    # A range too narrow to hold a step keeps the exact limits.
-    rounded_min = round(min_temp, 1)
-    rounded_max = round(max_temp, 1)
-    if rounded_min < rounded_max:
-        min_temp, max_temp = rounded_min, rounded_max
+    # A range too narrow to hold a step keeps the exact limits, and so does
+    # round_to_step=False, which a write uses to clamp to the exact limits.
+    if round_to_step and math.ceil(min_temp * 10) <= math.floor(max_temp * 10):
+        min_temp, max_temp = round(min_temp, 1), round(max_temp, 1)
 
     min_temp = max(min_temp, 0)
     max_temp = max(max_temp, min_temp)
@@ -174,13 +178,14 @@ def clamp_temperature_to_state(state: State | None, temperature: float) -> float
     """
     if state is None:
         return temperature
-    if (
-        min_temp := state.attributes.get(ClimateEntityCapabilityAttribute.MIN_TEMP)
-    ) is not None:
+    min_temp = state.attributes.get(ClimateEntityCapabilityAttribute.MIN_TEMP)
+    max_temp = state.attributes.get(ClimateEntityCapabilityAttribute.MAX_TEMP)
+    if min_temp is not None and max_temp is not None:
+        # Order a reversed range the same way as the advertised one
+        min_temp, max_temp = get_min_max(min_temp, max_temp)
+    if min_temp is not None:
         temperature = max(temperature, min_temp)
-    if (
-        max_temp := state.attributes.get(ClimateEntityCapabilityAttribute.MAX_TEMP)
-    ) is not None:
+    if max_temp is not None:
         temperature = min(temperature, max_temp)
     return temperature
 

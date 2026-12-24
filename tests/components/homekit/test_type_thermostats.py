@@ -1046,6 +1046,56 @@ async def test_thermostat_fahrenheit_set_to_max_temp(
     assert call_set_temperature[0].data[ClimateServiceArgument.TEMPERATURE] == 78
 
 
+async def test_thermostat_fahrenheit_range_against_max_keeps_deadband(
+    hass: HomeAssistant, hk_driver
+) -> None:
+    """Test a range moved against a Fahrenheit maximum keeps its full deadband."""
+    entity_id = "climate.test"
+    attrs = {
+        ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
+        ClimateEntityCapabilityAttribute.MIN_TEMP: 50,
+        ClimateEntityCapabilityAttribute.MAX_TEMP: 78,
+        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+            HVACMode.HEAT_COOL,
+            HVACMode.OFF,
+        ],
+        ClimateEntityStateAttribute.TARGET_TEMP_HIGH: 75,
+        ClimateEntityStateAttribute.TARGET_TEMP_LOW: 68,
+        EntityStateAttribute.SUPPORTED_FEATURES: (
+            ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
+        ),
+    }
+    hass.states.async_set(entity_id, HVACMode.HEAT_COOL, attrs)
+    await hass.async_block_till_done()
+    acc = Thermostat(hass, hk_driver, "Climate", entity_id, 1, None)
+    hk_driver.add_accessory(acc)
+    acc.run()
+    await hass.async_block_till_done()
+    assert acc.char_cooling_thresh_temp.properties[PROP_MAX_VALUE] == 25.6
+
+    call_set_temperature = async_mock_service(hass, CLIMATE_DOMAIN, "set_temperature")
+    char_heating_thresh_temp_iid = acc.char_heating_thresh_temp.to_HAP()[HAP_REPR_IID]
+    await hk_driver.async_set_characteristics(
+        {
+            HAP_REPR_CHARS: [
+                {
+                    HAP_REPR_AID: acc.aid,
+                    HAP_REPR_IID: char_heating_thresh_temp_iid,
+                    HAP_REPR_VALUE: 25.6,
+                },
+            ]
+        },
+        "mock_addr",
+    )
+    await hass.async_block_till_done()
+
+    # The low setpoint above the high one pushes the high to the maximum, and
+    # the low stays a full 5 °C (9 °F) below it.
+    assert call_set_temperature
+    assert call_set_temperature[0].data[ClimateServiceArgument.TARGET_TEMP_HIGH] == 78
+    assert call_set_temperature[0].data[ClimateServiceArgument.TARGET_TEMP_LOW] == 69
+
+
 async def test_thermostat_get_temperature_range(hass: HomeAssistant, hk_driver) -> None:
     """Test if temperature range is evaluated correctly."""
     entity_id = "climate.test"

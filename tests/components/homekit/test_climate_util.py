@@ -106,6 +106,48 @@ def test_get_temperature_range_from_state_rounds_to_nearest_step(
     )
 
 
+@pytest.mark.parametrize(
+    ("min_temp", "max_temp"),
+    [
+        # Neither 20.1 nor 20.2 lies in the range, so rounding would widen it.
+        (20.14, 20.17),
+        (20.11, 20.14),
+    ],
+)
+def test_get_temperature_range_from_state_keeps_range_without_step(
+    min_temp: float, max_temp: float
+) -> None:
+    """Test a range that holds no 0.1 step keeps its exact limits."""
+    state = State(
+        "climate.test",
+        "cool",
+        {
+            ClimateEntityCapabilityAttribute.MIN_TEMP: min_temp,
+            ClimateEntityCapabilityAttribute.MAX_TEMP: max_temp,
+        },
+    )
+    assert get_temperature_range_from_state(
+        state, UnitOfTemperature.CELSIUS, 7.0, 35.0
+    ) == (min_temp, max_temp)
+
+
+def test_get_temperature_range_from_state_without_rounding() -> None:
+    """Test round_to_step=False returns the exact converted limits."""
+    state = State(
+        "climate.test",
+        "cool",
+        {
+            ClimateEntityCapabilityAttribute.MIN_TEMP: 66,
+            ClimateEntityCapabilityAttribute.MAX_TEMP: 78,
+        },
+    )
+    min_temp, max_temp = get_temperature_range_from_state(
+        state, UnitOfTemperature.FAHRENHEIT, 7.0, 35.0, round_to_step=False
+    )
+    assert min_temp == pytest.approx(18.889, abs=0.001)
+    assert max_temp == pytest.approx(25.556, abs=0.001)
+
+
 def test_clamp_temperature_to_state() -> None:
     """Test a temperature is clamped to the entity's own min and max."""
     state = State(
@@ -121,6 +163,21 @@ def test_clamp_temperature_to_state() -> None:
     assert clamp_temperature_to_state(state, 72.5) == 72.5
     assert clamp_temperature_to_state(State("climate.test", "cool"), 90) == 90
     assert clamp_temperature_to_state(None, 90) == 90
+
+
+def test_clamp_temperature_to_state_reversed_range() -> None:
+    """Test a reversed min and max are ordered before clamping."""
+    state = State(
+        "water_heater.test",
+        "eco",
+        {
+            ClimateEntityCapabilityAttribute.MIN_TEMP: 65,
+            ClimateEntityCapabilityAttribute.MAX_TEMP: 50,
+        },
+    )
+    assert clamp_temperature_to_state(state, 55) == 55
+    assert clamp_temperature_to_state(state, 70) == 65
+    assert clamp_temperature_to_state(state, 40) == 50
 
 
 def test_get_fan_modes_and_speeds_ignores_non_string() -> None:
