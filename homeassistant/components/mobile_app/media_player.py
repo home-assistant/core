@@ -201,7 +201,8 @@ class MobileAppMediaPlayer(MediaPlayerEntity):
             result=[
                 item
                 for item in result.result
-                if item.can_expand or _is_audio_media(item)
+                if (not query.media_filter_classes or item.media_class in classes)
+                and (item.can_expand or _is_audio_media(item))
             ],
         )
 

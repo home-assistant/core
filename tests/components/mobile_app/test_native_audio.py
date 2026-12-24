@@ -772,6 +772,50 @@ async def test_search_supports_directory_class_filter(
     assert [item.title for item in result.result] == expected_titles
 
 
+@pytest.mark.parametrize(
+    ("filter_classes", "expected_titles"),
+    [
+        ([MediaClass.DIRECTORY], ["album"]),
+        ([MediaClass.MUSIC, MediaClass.DIRECTORY], ["album", "station"]),
+    ],
+)
+async def test_search_enforces_filter_classes_when_source_ignores_them(
+    native_player: tuple[MediaPlayerEntity, NativeAudioChannel],
+    filter_classes: list[MediaClass],
+    expected_titles: list[str],
+) -> None:
+    """Keep sources that ignore the requested media classes from leaking results."""
+    player, _ = native_player
+    result = SearchMedia(
+        result=[
+            BrowseMedia(
+                media_class=MediaClass.DIRECTORY,
+                media_content_id="album",
+                media_content_type="",
+                title="album",
+                can_play=False,
+                can_expand=True,
+            ),
+            BrowseMedia(
+                media_class=MediaClass.MUSIC,
+                media_content_id="station",
+                media_content_type="audio",
+                title="station",
+                can_play=True,
+                can_expand=False,
+            ),
+        ]
+    )
+    query = SearchMediaQuery(search_query="music", media_filter_classes=filter_classes)
+    with patch(
+        "homeassistant.components.mobile_app.media_player.media_source.async_search_media",
+        return_value=result,
+    ):
+        filtered = await player.async_search_media(query)
+
+    assert [item.title for item in filtered.result] == expected_titles
+
+
 async def test_search_non_audio_filter_does_not_query_source(
     native_player: tuple[MediaPlayerEntity, NativeAudioChannel],
 ) -> None:
