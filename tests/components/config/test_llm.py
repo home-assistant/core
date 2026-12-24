@@ -709,6 +709,15 @@ async def test_enable_retry_after_cancelled_setup(
     result = await llm_api.async_call_tool(enable)
     assert result.data["result"]["require_restart"] is True
 
+    disable = llm.ToolInput(
+        "config__set_config_entry_enabled",
+        {"entry_id": f"{TEST_DOMAIN}:1001", "enabled": False},
+    )
+    disabled = await llm_api.async_call_tool(disable)
+    assert disabled.data["result"]["disabled_by"] == "user"
+    assert disabled.data["result"]["require_restart"] is False
+    assert await llm_api.async_call_tool(enable) == result
+
 
 async def test_enable_retry_after_migration_failure(
     hass: HomeAssistant, llm_api: llm.APIInstance

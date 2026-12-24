@@ -99,6 +99,7 @@ from .helpers.typing import ConfigType, DiscoveryInfoType, NoEventData, Undefine
 from .loader import async_suggest_report_issue
 from .setup import (
     SetupPhases,
+    async_component_setup_failed,
     async_pause_setup,
     async_process_deps_reqs,
     async_setup_component,
@@ -2894,7 +2895,15 @@ class ConfigEntries:
             er.async_config_entry_disabled_by_changed(ent_reg, entry)
 
         try:
-            success = await self.async_reload(entry_id)
+            # Reload would re-raise the cached exception from a failed setup.
+            if (
+                include_restart_info
+                and entry.domain not in self.hass.config.components
+                and await async_component_setup_failed(self.hass, entry.domain)
+            ):
+                success = False
+            else:
+                success = await self.async_reload(entry_id)
         except OperationNotAllowed:
             if not include_restart_info:
                 raise
