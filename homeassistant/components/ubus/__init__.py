@@ -6,12 +6,8 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import AnyDeviceEntry
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from .coordinator import (
-    SIGNAL_CLIENTS_UPDATED,
-    UbusConfigEntry,
-    UbusDataUpdateCoordinator,
-    async_get_ubus_data,
-)
+from .const import SIGNAL_CLIENTS_UPDATED
+from .coordinator import UbusConfigEntry, UbusDataUpdateCoordinator, async_get_ubus_data
 
 PLATFORMS = [Platform.DEVICE_TRACKER]
 

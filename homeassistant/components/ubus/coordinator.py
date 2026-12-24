@@ -31,8 +31,6 @@ _LOGGER = logging.getLogger(__name__)
 UPDATE_INTERVAL = timedelta(seconds=30)
 LEASE_REREAD_INTERVAL = timedelta(minutes=10)
 
-SIGNAL_CLIENTS_UPDATED = f"{DOMAIN}_clients_updated"
-
 type UbusConfigEntry = ConfigEntry[UbusDataUpdateCoordinator]
 
 
@@ -40,16 +38,20 @@ type UbusConfigEntry = ConfigEntry[UbusDataUpdateCoordinator]
 class UbusData:
     """Clients seen by all loaded entries, so a roaming client keeps one tracker."""
 
+    hass: HomeAssistant
     coordinators: dict[str, UbusDataUpdateCoordinator] = field(default_factory=dict)
     # MAC address -> ID of the entry which created its tracker.
     owners: dict[str, str] = field(default_factory=dict)
 
     @property
     def complete(self) -> bool:
-        """Return whether every loaded entry has current data."""
+        """Return whether every enabled entry is loaded and has current data."""
         return all(
-            coordinator.last_update_success
-            for coordinator in self.coordinators.values()
+            (coordinator := self.coordinators.get(entry.entry_id)) is not None
+            and coordinator.last_update_success
+            for entry in self.hass.config_entries.async_entries(
+                DOMAIN, include_ignore=False, include_disabled=False
+            )
         )
 
     @property
@@ -71,7 +73,9 @@ DATA_UBUS: HassKey[UbusData] = HassKey(DOMAIN)
 @callback
 def async_get_ubus_data(hass: HomeAssistant) -> UbusData:
     """Return the data shared by all entries of the domain."""
-    return hass.data.setdefault(DATA_UBUS, UbusData())
+    if (data := hass.data.get(DATA_UBUS)) is None:
+        data = hass.data[DATA_UBUS] = UbusData(hass)
+    return data
 
 
 def async_create_client(hass: HomeAssistant, data: Mapping[str, Any]) -> UbusClient:

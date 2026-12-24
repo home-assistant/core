@@ -8,3 +8,5 @@ DHCP_SOFTWARES = ["dnsmasq", "odhcpd", "none"]
 
 DEFAULT_SSL = False
 DEFAULT_VERIFY_SSL = True
+
+SIGNAL_CLIENTS_UPDATED = f"{DOMAIN}_clients_updated"

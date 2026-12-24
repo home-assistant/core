@@ -1,5 +1,6 @@
 """Support for OpenWrt (ubus) routers as a device tracker."""
 
+import asyncio
 from typing import TYPE_CHECKING, override
 
 import probatio
@@ -43,8 +44,9 @@ from .const import (
     DEFAULT_VERIFY_SSL,
     DHCP_SOFTWARES,
     DOMAIN,
+    SIGNAL_CLIENTS_UPDATED,
 )
-from .coordinator import SIGNAL_CLIENTS_UPDATED, UbusConfigEntry, async_get_ubus_data
+from .coordinator import UbusConfigEntry, async_get_ubus_data
 
 PLATFORM_SCHEMA = DEVICE_TRACKER_PLATFORM_SCHEMA.extend(
     {
@@ -174,12 +176,19 @@ async def async_setup_entry(
         ]:
             del data.owners[mac]
 
+    async def _async_take_over() -> None:
+        _async_update_devices()
+
     @callback
     def _async_tracker_removed(
         event: Event[er.EventEntityRegistryUpdatedData],
     ) -> None:
         """Take over a client once a removed entry's tracker left the registry."""
-        _async_update_devices()
+        # Deferred, so the device registry has orphaned the removed entry's
+        # devices and restores them for the new tracker.
+        config_entry.async_create_task(
+            hass, _async_take_over(), "ubus take over clients", eager_start=False
+        )
 
     @callback
     def _is_tracker_removed(event_data: er.EventEntityRegistryUpdatedData) -> bool:
@@ -242,6 +251,15 @@ class UbusScannerEntity(ScannerEntity):
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass, SIGNAL_CLIENTS_UPDATED, self.async_write_ha_state
+            )
+        )
+
+    async def async_update(self) -> None:
+        """Refresh every loaded router, as any of them may see the client."""
+        await asyncio.gather(
+            *(
+                coordinator.async_request_refresh()
+                for coordinator in self._data.coordinators.values()
             )
         )
 
