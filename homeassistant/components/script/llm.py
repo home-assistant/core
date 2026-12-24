@@ -176,7 +176,7 @@ class GetConfigTool(Tool):
         "Get the configuration of a script: its fields and sequence of actions, or "
         "the blueprint it uses with its inputs. Use script__list_scripts or "
         "search__search to find the entity_id. "
-        "Editable configurations include the config_version required for updates."
+        "Editable configurations include the config_version required to update or delete them."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
@@ -215,7 +215,17 @@ class GetConfigTool(Tool):
         )
 
 
+_CONFIG_VERSION = probatio.Required(
+    "config_version",
+    description=(
+        "The config_version returned by script__get_config. "
+        "Pass it unchanged. If the configuration has changed "
+        "since you read it, the operation will fail."
+    ),
+)
+
 _CONFIG_DESCRIPTION = (
+    "The complete configuration as a JSON object encoded as a string. "
     "Use alias, sequence and optional fields, or alias and use_blueprint with "
     "path and input."
 )
@@ -233,11 +243,11 @@ class CreateScriptTool(Tool):
     integration = DOMAIN
     parameters = probatio.Schema(
         {
-            probatio.Required("config", description=_CONFIG_DESCRIPTION): dict,
+            probatio.Required("config", description=_CONFIG_DESCRIPTION): str,
             probatio.Optional(
                 "script_id",
                 description="Unique slug. Defaults to the slug of the alias.",
-            ): cv.slug,
+            ): probatio.All(cv.slug, probatio.Length(min=1)),
         }
     )
 
@@ -247,10 +257,11 @@ class CreateScriptTool(Tool):
     ) -> ToolResult:
         """Validate and store the new script."""
         args = self.parameters(tool_input.tool_args)
+        config = config_editor.parse_config(args["config"])
         key: str
         if "script_id" in args:
             key = args["script_id"]
-        elif isinstance(alias := args["config"].get(CONF_ALIAS), str) and alias:
+        elif isinstance(alias := config.get(CONF_ALIAS), str) and alias:
             key = slugify(alias)
         else:
             raise HomeAssistantError("Set an alias or provide script_id.")
@@ -261,7 +272,7 @@ class CreateScriptTool(Tool):
         ):
             raise HomeAssistantError(f"Script ID '{key}' is already in use.")
         return await config_editor.async_create_config(
-            async_get_config_editor(hass), DOMAIN, DOMAIN, key, args["config"]
+            async_get_config_editor(hass), DOMAIN, DOMAIN, key, config
         )
 
 
@@ -282,15 +293,8 @@ class UpdateScriptTool(Tool):
     parameters = probatio.Schema(
         {
             probatio.Required("entity_id"): cv.entity_domain(DOMAIN),
-            probatio.Required("config", description=_CONFIG_DESCRIPTION): dict,
-            probatio.Required(
-                "config_version",
-                description=(
-                    "The config_version returned by script__get_config. "
-                    "Pass it unchanged. If the configuration has changed "
-                    "since you read it, the update will fail."
-                ),
-            ): str,
+            probatio.Required("config", description=_CONFIG_DESCRIPTION): str,
+            _CONFIG_VERSION: str,
         }
     )
 
@@ -300,11 +304,12 @@ class UpdateScriptTool(Tool):
     ) -> ToolResult:
         """Replace the revision read by the caller."""
         args = self.parameters(tool_input.tool_args)
+        config = config_editor.parse_config(args["config"])
         return await config_editor.async_update_config(
             async_get_config_editor(hass),
             DOMAIN,
             args["entity_id"],
-            args["config"],
+            config,
             args["config_version"],
         )
 
@@ -320,7 +325,7 @@ class DeleteScriptTool(Tool):
     )
     integration = DOMAIN
     parameters = probatio.Schema(
-        {probatio.Required("entity_id"): cv.entity_domain(DOMAIN)}
+        {probatio.Required("entity_id"): cv.entity_domain(DOMAIN), _CONFIG_VERSION: str}
     )
 
     @override
@@ -330,7 +335,10 @@ class DeleteScriptTool(Tool):
         """Delete the script and remove its entity."""
         args = self.parameters(tool_input.tool_args)
         return await config_editor.async_delete_config(
-            async_get_config_editor(hass), DOMAIN, args["entity_id"]
+            async_get_config_editor(hass),
+            DOMAIN,
+            args["entity_id"],
+            args["config_version"],
         )
 
 
