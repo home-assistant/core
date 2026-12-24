@@ -3,6 +3,7 @@
 from pathlib import Path
 from unittest.mock import AsyncMock
 
+import probatio
 import pytest
 
 from homeassistant.components.llm.config_editor import (
@@ -157,3 +158,17 @@ async def test_read_only_yaml(
     ).entity_id
     (tmp_path / "items.yaml").write_text(yaml)
     assert await async_get_stored_config(editor, entity_id, "homeassistant") is None
+
+
+async def test_scene_error_path(editor: IdBasedConfigEditor, tmp_path: Path) -> None:
+    """Point to the submitted scene field without the platform wrapper."""
+    editor.path = "scenes.yaml"
+    (tmp_path / "configuration.yaml").write_text("scene: !include scenes.yaml\n")
+    editor.async_validate = AsyncMock(
+        side_effect=probatio.Invalid("invalid icon", path=["states", 0, "icon"])
+    )
+    with pytest.raises(HomeAssistantError, match="wrong_icon") as exc:
+        await async_create_config(
+            editor, "scene", "homeassistant", "new", {"icon": "wrong_icon"}
+        )
+    assert "states[0]" not in str(exc.value)

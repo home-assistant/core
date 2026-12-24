@@ -6,7 +6,7 @@ from typing import Any
 import probatio
 import yaml
 
-from homeassistant.config import YAML_CONFIG_FILE
+from homeassistant.config import SCENE_CONFIG_PATH, YAML_CONFIG_FILE
 from homeassistant.const import CONF_ID
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -19,8 +19,10 @@ from homeassistant.helpers.config_editor import (
 from homeassistant.helpers.json import json_dumps
 from homeassistant.helpers.llm import ToolResult
 from homeassistant.helpers.validation_errors import (
+    ValidationErrorInfo,
     ValidationErrors,
     humanize_validation_errors,
+    iter_validation_errors,
 )
 from homeassistant.util.json import json_loads_object
 
@@ -94,6 +96,14 @@ async def _async_save_config(
     try:
         await editor.async_save(key, config, expected_hash=expected_hash)
     except (probatio.Invalid, ValidationErrors) as err:
+        # The scene platform validates a list containing the submitted scene.
+        if editor.path == SCENE_CONFIG_PATH:
+            err = ValidationErrors(
+                ValidationErrorInfo(error.exception, error.path[2:])
+                if error.path[:2] == ("states", 0)
+                else error
+                for error in iter_validation_errors(err)
+            )
         raise HomeAssistantError(humanize_validation_errors(config, err)) from err
 
 
