@@ -326,10 +326,10 @@ class GetRelatedTool(Tool):
         "For an automation, script or scene: the entities, devices and areas that "
         "it uses. For a config entry or an integration: its devices and entities. "
         "Before renaming or deleting an entity, use item_type='entity' and "
-        "include_disabled=true to find references, even for an automation, "
-        "script or scene. "
-        "Dashboards are not searched. Returns the ID and name of each related "
-        "item, grouped by type."
+        "include_disabled=true to look for references, even for an automation, "
+        "script or scene. The search skips dashboards and automations disabled "
+        "in the entity registry. An empty result does not rule out references. "
+        "Returns the ID and name of each related item, grouped by type."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
