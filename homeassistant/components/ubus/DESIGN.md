@@ -828,10 +828,17 @@ bootstrap: the engine hands the entity its current merged presence for its MAC
 at registration, so it reports the present verdict immediately rather than
 waiting for the next publication (the engine↔entry protocol, above).
 
-Its `async_update` — the body behind `homeassistant.update_entity` — is the
-thin request described in §7: it requests the refresh of every zone
-coordinator that feeds it and returns at once, the round being submit-only
-(§6). The platform module also
+Its `_attr_should_poll = False` disables entity-platform polling while
+keeping `async_update` available for `homeassistant.update_entity`. The
+reversal is load-bearing because the zone model drops the old entity's
+`CoordinatorEntity` base — whose `should_poll` was what kept the platform off
+it — and `ScannerEntity` itself inherits Core's polling default: the
+device-tracker platform would poll every tracker on its 12-second interval
+and call this hook, a refresh request for every zone coordinator that feeds
+it, on that schedule instead of the 30-second coordinator round (§6, §7).
+The hook is the thin request described in §7: it requests the refresh of
+every zone coordinator that feeds it and returns at once, the round being
+submit-only (§6). The platform module also
 carries the legacy YAML import path (importing a pre-config-entry YAML setup
 into the entry) and the repair issues that belong to it.
 
