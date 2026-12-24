@@ -650,7 +650,7 @@ class Light(HomeAccessory):
             command.sets_colour,
             command.turn_on_token,
             command.turn_off_token,
-            fire_event=not command.curve_only,
+            fire_event=not (command.curve_only or command.repeat),
         )
 
     def _async_light_params(

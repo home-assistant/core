@@ -82,6 +82,7 @@ from homeassistant.components.light import (
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     ATTR_GROUP_ENTITIES,
+    ATTR_SERVICE,
     CONF_NAME,
     CONF_PORT,
     STATE_OFF,
@@ -3568,6 +3569,63 @@ async def test_a_queued_curve_point_is_dropped_when_the_light_stops_being_availa
     assert len(landed) == 2
     assert landed[1].data[LightServiceArgument.BRIGHTNESS_PCT] == 30
     assert LightServiceArgument.COLOR_TEMP_KELVIN not in landed[1].data
+
+
+async def test_a_command_repeated_after_a_late_call_is_reported_once(
+    hass: HomeAssistant, hk_driver: HomeDriver, events: list[Event]
+) -> None:
+    """The person asked for the Off once, however often it is sent."""
+    acc = await _setup_light(hass, hk_driver)
+    hung_call = asyncio.Event()
+    await _start_a_slow_curve_write(hass, acc, [hung_call])
+    call_turn_off = async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
+    await _send_chars(hk_driver, acc, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    _let_time_pass(hass, LIGHT_CALL_ABANDON_TIMEOUT)
+    await asyncio.sleep(0)
+    assert len(call_turn_off) == 1
+    assert len(events) == 1
+
+    hung_call.set()
+    await hass.async_block_till_done()
+
+    assert len(call_turn_off) == 2
+    assert len(events) == 1
+
+
+async def test_a_new_write_that_joins_a_repeated_command_is_reported(
+    hass: HomeAssistant, hk_driver: HomeDriver, events: list[Event]
+) -> None:
+    """Only what the person already asked for goes unreported."""
+    acc = await _setup_light(hass, hk_driver)
+    hung_call = asyncio.Event()
+    next_gate = asyncio.Event()
+    next_gate.set()
+    landed = await _start_a_slow_curve_write(hass, acc, [hung_call, next_gate])
+    off_gate = asyncio.Event()
+
+    async def turn_off(call: ServiceCall) -> None:
+        await off_gate.wait()
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_off", turn_off)
+    await _send_chars(hk_driver, acc, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    _let_time_pass(hass, LIGHT_CALL_ABANDON_TIMEOUT)
+    await asyncio.sleep(0)
+    # The Off is to be repeated once the first one returns.
+    hung_call.set()
+    await asyncio.sleep(0)
+
+    await _send_chars(hk_driver, acc, {"brightness": 50})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    off_gate.set()
+    await hass.async_block_till_done()
+
+    assert landed[1].data[LightServiceArgument.BRIGHTNESS_PCT] == 50
+    assert [event.data[ATTR_SERVICE] for event in events] == ["turn_off", "turn_on"]
 
 
 async def test_a_curve_point_still_coalescing_is_dropped_when_the_light_goes_off(
