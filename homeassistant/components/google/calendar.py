@@ -17,6 +17,7 @@ from gcal_sync.model import (
     ResponseStatus,
 )
 from gcal_sync.sync import CalendarEventSyncManager
+from ical.types.recur import Recur
 
 from homeassistant.components.calendar import (
     ENTITY_ID_FORMAT,
@@ -471,7 +472,7 @@ class GoogleCalendarEntity(
         if location := kwargs.get(EVENT_LOCATION):
             event.location = location
         if rrule := kwargs.get(EVENT_RRULE):
-            event.recurrence = [f"{RRULE_PREFIX}{rrule}"]
+            event.recurrence = [f"{RRULE_PREFIX}{_until_as_utc(rrule)}"]
 
         try:
             await cast(
@@ -500,6 +501,15 @@ class GoogleCalendarEntity(
             recurrence_range=range_value,
         )
         await self.coordinator.async_refresh()
+
+
+def _until_as_utc(rrule: str) -> str:
+    """Return the rule with a local UNTIL time in UTC, as required by the API."""
+    recur = Recur.from_rrule(rrule)
+    if not isinstance(recur.until, datetime) or recur.until.tzinfo is not None:
+        return rrule
+    recur.until = dt_util.as_utc(recur.until)
+    return recur.as_rrule_str()
 
 
 def _get_calendar_event(event: Event) -> CalendarEvent:
