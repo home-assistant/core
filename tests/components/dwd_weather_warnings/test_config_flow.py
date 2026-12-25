@@ -192,7 +192,7 @@ async def test_config_flow_already_configured_by_tracker_unique_id(
     )
     entry = MockConfigEntry(
         domain=DOMAIN,
-        data=DEMO_CONFIG_ENTRY_GPS,
+        data={CONF_REGION_DEVICE_TRACKER: registry_entry.id},
         unique_id=registry_entry.id,
         version=2,
     )
