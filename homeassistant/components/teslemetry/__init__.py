@@ -832,24 +832,23 @@ async def _async_rediscover_gateway(
         site_id,
         error,
     )
-    # Keep an existing issue (including an ignored or inactive restored one) alive
-    # across reloads; only skip deferred recreation when it is already active.
-    if (issue := ir.async_get(hass).async_get_issue(DOMAIN, issue_id)) is not None:
-        ir.async_keep_issue(hass, DOMAIN, issue_id)
-        if issue.active:
-            return stale_client, None
-    return (
-        stale_client,
-        partial(
-            _async_create_gateway_not_found_issue,
-            hass,
-            entry,
-            subentry.subentry_id,
-            subentry.title,
-            site_id,
-            gateway_din,
-        ),
+    create_issue = partial(
+        _async_create_gateway_not_found_issue,
+        hass,
+        entry,
+        subentry.subentry_id,
+        subentry.title,
+        site_id,
+        gateway_din,
     )
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
+    if issue is not None and issue.active:
+        # The gateway may have been replaced since, so store its current DIN.
+        create_issue()
+        return stale_client, None
+    # Keep the dismissal of an inactive issue restored after a restart.
+    ir.async_keep_issue(hass, DOMAIN, issue_id)
+    return stale_client, create_issue
 
 
 async def _async_setup_charge_on_solar(
