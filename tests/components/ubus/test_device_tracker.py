@@ -212,15 +212,16 @@ async def test_tracker_subscription_lifecycle(
     assert await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    engine = hass.data[DOMAIN]
-    assert len(engine._subscribers[MAC_PHONE]) == 1
-    # The bootstrap fed the current verdict: the state is already correct.
+    # The subscription bootstrapped the current verdict: the tracker is
+    # already reporting the correct state.
     assert _state(hass, MAC_PHONE).state == STATE_HOME
 
     assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert not engine._subscribers.get(MAC_PHONE)
+    # The platform took the tracker down with the entry: it stopped
+    # reporting and fell to unavailable.
+    assert _state(hass, MAC_PHONE).state == STATE_UNAVAILABLE
 
 
 async def test_manual_refresh_requests_every_zone(
@@ -329,7 +330,6 @@ async def test_pref_disable_new_entities_creates_disabled_tracker(
     # The engine still tracks the client behind the disabled tracker.
     engine = hass.data[DOMAIN]
     assert engine.async_get_verdict(MAC_PHONE).state == STATE_HOME
-    assert not engine._subscribers.get(MAC_PHONE)
 
     # Re-sighting the client does not stand the tracker up: the direction
     # stays registry reuse only — no state, no lifecycle, no duplicate.

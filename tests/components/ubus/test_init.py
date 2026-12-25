@@ -38,7 +38,13 @@ from homeassistant.config_entries import (
     ConfigEntryDisabler,
     ConfigEntryState,
 )
-from homeassistant.const import CONF_HOST, CONF_PASSWORD, STATE_HOME, STATE_NOT_HOME
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_PASSWORD,
+    STATE_HOME,
+    STATE_NOT_HOME,
+    STATE_UNAVAILABLE,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import (
@@ -143,8 +149,6 @@ async def test_setup_and_unload(
     await hass.async_block_till_done(wait_background_tasks=True)
     assert mock_config_entry.state is ConfigEntryState.LOADED
 
-    engine = hass.data[DOMAIN]
-    assert mock_config_entry.entry_id in engine._zones
     for mac in (MAC_PHONE, MAC_LAPTOP):
         entity_id = entity_registry.async_get_entity_id(
             DEVICE_TRACKER_DOMAIN, DOMAIN, mac
@@ -157,7 +161,17 @@ async def test_setup_and_unload(
     assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
-    assert mock_config_entry.entry_id not in engine._zones
+    # Unload takes the trackers down: they stop reporting and fall to
+    # unavailable. The registry records stay — the entry still owns them,
+    # and a reload stands them up again.
+    for mac in (MAC_PHONE, MAC_LAPTOP):
+        entity_id = entity_registry.async_get_entity_id(
+            DEVICE_TRACKER_DOMAIN, DOMAIN, mac
+        )
+        assert entity_id is not None
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_UNAVAILABLE
 
 
 async def test_unreachable_router_at_setup_still_loads(

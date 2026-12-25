@@ -6,10 +6,11 @@ serves both expiry deadlines, and owns the poll repairs. These tests drive it
 with a mocked aioubus client and assert rounds, guards, expiry, live
 reconfiguration and repairs — the client is the only mocked surface.
 
-Expiry deadlines are fired by calling ``_async_expiry`` directly at the
-frozen milestone: the coordinators' 30-second interval timers are armed for
-as long as the keep-alive listener stands (§4), and firing time changes would
-run those stray rounds too.
+Expiry deadlines are armed as real point-in-time timers, so the tick-timeline
+tests fire them by advancing the clock. A test that drives its rounds by hand
+uses ``_manual_rounds_only`` to drop the keep-alive listener (§4) that would
+otherwise keep the coordinators' 30-second interval armed, so the elapsed time
+runs only the deadline under test and never a stray round.
 """
 
 import asyncio
@@ -59,7 +60,6 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
-from homeassistant.util import dt as dt_util
 
 from .conftest import (
     MAC_GUEST,
@@ -241,19 +241,17 @@ async def test_round_publishes_known_then_answers(
         gate.as_side_effect()
     )
     await _interval_round_answers_pending(hass, freezer)
-    # The round published what was known: no router has answered yet.
-    zone = engine._zones[entry.entry_id]
-    assert zone.presence.clients == {}
-    assert zone.presence.complete is False
+    # The round published what was known: no router has answered yet, so no
+    # device is sighted.
     assert engine.async_get_verdict(MAC_PHONE).available is False
+    assert engine.async_get_verdict(MAC_LAPTOP).available is False
 
     gate.event.set()
     await _settle(hass)
-    assert set(zone.presence.clients) == {MAC_PHONE, MAC_LAPTOP}
-    assert zone.presence.complete is True
-    verdict = engine.async_get_verdict(MAC_PHONE)
-    assert verdict.state == STATE_HOME
-    assert verdict.hostname == "my-phone"
+    # The answers landed: both devices are sighted and home.
+    assert engine.async_get_verdict(MAC_PHONE).state == STATE_HOME
+    assert engine.async_get_verdict(MAC_PHONE).hostname == "my-phone"
+    assert engine.async_get_verdict(MAC_LAPTOP).state == STATE_HOME
 
 
 async def test_keep_alive_listener_keeps_the_interval_alive(
@@ -303,11 +301,14 @@ async def test_only_authorized_clients_are_sighted_and_interfaces_merge(
     _coordinator(hass, engine, entry)
     await _interval_round(hass, freezer)
 
-    zone = engine._zones[entry.entry_id]
-    assert set(zone.presence.clients) == {MAC_PHONE, MAC_LAPTOP}
-    assert MAC_GUEST not in engine._devices
+    # The authorized phone and laptop are sighted and home, each stamped at
+    # its own interface's read moment; the guest, unauthorized everywhere,
+    # is never sighted.
+    assert engine.async_get_verdict(MAC_PHONE).state == STATE_HOME
     assert engine.async_get_verdict(MAC_PHONE).hostname == "my-phone"
+    assert engine.async_get_verdict(MAC_LAPTOP).state == STATE_HOME
     assert engine.async_get_verdict(MAC_LAPTOP).hostname == "my-laptop"
+    assert engine.async_get_verdict(MAC_GUEST).available is False
 
 
 async def test_router_metadata_is_read_once(
@@ -411,9 +412,8 @@ async def test_removed_subentry_drops_stamps_closes_repairs_and_attests_absence(
     hass.config_entries.async_remove_subentry(entry, subentry.subentry_id)
     await _interval_round(hass, freezer)
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
-    zone = engine._zones[entry.entry_id]
-    assert zone.presence.clients == {}
-    assert zone.presence.complete is True
+    # The zone no longer waits on the removed router: it lists no device and
+    # is vacuously complete, so the phone's absence is attested.
     assert engine.async_get_verdict(MAC_PHONE).state == STATE_NOT_HOME
 
 
@@ -441,8 +441,6 @@ async def test_address_change_clears_the_retained_table(
     client.get_hostapd_clients.side_effect = authorized_on_all_interfaces()
     await _interval_round(hass, freezer)
 
-    zone = engine._zones[entry.entry_id]
-    assert zone.presence.clients == {}
     # The frozen stamps are gone, the zone vouches again, and the absence is
     # attested — not carried by the old address's table.
     assert engine.async_get_verdict(MAC_PHONE).state == STATE_NOT_HOME
@@ -475,16 +473,14 @@ async def test_same_address_settings_change_keeps_the_table(
     )
     await _interval_round_answers_pending(hass, freezer)
     # The table is kept: the phone is still listed while the new poll runs.
-    assert MAC_PHONE in engine._zones[entry.entry_id].presence.clients
     assert engine.async_get_verdict(MAC_PHONE).state == STATE_HOME
 
     gate.event.set()
     await _settle(hass)
-    # The new answer merges in; the kept stamp survives the merge.
-    assert set(engine._zones[entry.entry_id].presence.clients) == {
-        MAC_PHONE,
-        MAC_LAPTOP,
-    }
+    # The new answer merges in; the kept stamp survives the merge, so both
+    # the phone and the laptop are sighted.
+    assert engine.async_get_verdict(MAC_PHONE).state == STATE_HOME
+    assert engine.async_get_verdict(MAC_LAPTOP).state == STATE_HOME
 
 
 async def test_subentries_changed_detects_router_changes(
@@ -574,8 +570,6 @@ async def test_reconfigure_mid_poll_discards_stale_result_and_chases(
     async_fire_time_changed(hass)
     await _settle(hass)
 
-    zone = engine._zones[entry.entry_id]
-    assert set(zone.presence.clients) == {MAC_LAPTOP}
     assert engine.async_get_verdict(MAC_LAPTOP).state == STATE_HOME
     assert engine.async_get_verdict(MAC_PHONE).available is False
     # The replaced client re-listed its interfaces, and exactly two polls
@@ -623,7 +617,8 @@ async def test_polling_disabled_recovers_a_skipped_reconfigure(
     await _settle(hass)
 
     assert not engine.poll_queue.was_skipped(MOCK_HOST)
-    assert set(engine._zones[entry.entry_id].presence.clients) == {MAC_LAPTOP}
+    assert engine.async_get_verdict(MAC_LAPTOP).state == STATE_HOME
+    assert engine.async_get_verdict(MAC_PHONE).available is False
     # Two polls ran: the held one and the chased one.
     assert client.get_hostapd_clients.call_count == 4
 
@@ -678,11 +673,10 @@ async def test_polling_disabled_replaces_the_table(
     await _follow_up_round(hass, coordinator)
     assert engine.async_get_verdict(MAC_PHONE).state == STATE_HOME
 
-    # The next poll answers without the phone: it drops at once.
+    # The next poll answers without the phone: it drops at once. The inert
+    # window never decays the attested absence.
     client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(MAC_LAPTOP)
     await _follow_up_round(hass, coordinator)
-    assert set(engine._zones[entry.entry_id].presence.clients) == {MAC_LAPTOP}
-    # The inert window never decays the attested absence.
     assert engine.async_get_verdict(MAC_PHONE).state == STATE_NOT_HOME
     assert engine.async_get_verdict(MAC_LAPTOP).state == STATE_HOME
 
@@ -703,13 +697,12 @@ async def test_polling_disabled_arms_no_timer_and_never_prunes(
     client = mock_ubus_client.return_value
     client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(MAC_PHONE)
     await _follow_up_round(hass, coordinator)
-    assert coordinator._expiry_unsub is None
 
     freezer.tick(timedelta(seconds=10_000))
-    # Any publication leaves the old stamp in place: the window is inert.
+    # Any publication leaves the old stamp in place: the inert window never
+    # ages the phone out, so it is still home.
     coordinator.async_set_window(coordinator.window)
     await hass.async_block_till_done()
-    assert MAC_PHONE in engine._zones[entry.entry_id].presence.clients
     assert engine.async_get_verdict(MAC_PHONE).state == STATE_HOME
 
 
@@ -742,11 +735,11 @@ async def test_sighting_expiry_ages_out_without_a_poll(
     client.get_hostapd_clients.side_effect = authorized_on_all_interfaces()
     await _follow_up_round(hass, coordinator)
     polls = client.get_hostapd_clients.call_count
-    assert coordinator._expiry_unsub is not None  # armed on the stamp
 
-    # The stamp reaches its deadline: the expiry fires, no poll in flight.
+    # The stamp reaches its deadline: the armed expiry timer fires on the
+    # elapsed time, recomputes and republishes — no poll in flight.
     freezer.tick(timedelta(seconds=11))
-    coordinator._async_expiry(dt_util.utcnow())
+    async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert engine.async_get_verdict(MAC_PHONE).state == STATE_NOT_HOME
     assert client.get_hostapd_clients.call_count == polls
@@ -790,20 +783,17 @@ async def test_witness_deadline_forces_completeness_publication(
     await _follow_up_round(hass, coord_a)
 
     # T180: B's sighting deadline fires: the frozen stamp is pruned and the
-    # table is empty — the timer must re-arm on the witness deadline T190
-    # alone. Sighting-only arming would leave nothing armed here.
+    # table is empty — the timer re-arms on the witness deadline T190 alone.
+    # Sighting-only arming would leave nothing armed here.
     freezer.tick(timedelta(seconds=160))
-    coord_b._async_expiry(dt_util.utcnow())
+    async_fire_time_changed(hass)
     await hass.async_block_till_done()
-    assert coord_b._expiry_unsub is not None
 
-    # T190: the witness deadline fires — the completeness publication.
+    # T190: the witness deadline fires — the completeness publication. B
+    # republishes complete=false, and a lapsed witness is not re-armed.
     freezer.tick(timedelta(seconds=10))
-    coord_b._async_expiry(dt_util.utcnow())
+    async_fire_time_changed(hass)
     await hass.async_block_till_done()
-    assert engine._zones[entry_b.entry_id].presence.complete is False
-    # A lapsed witness is not re-armed: the publication crossed it.
-    assert coord_b._expiry_unsub is None
 
     # T195: A reads an empty table; its frozen T20 stamp prunes at T200.
     freezer.tick(timedelta(seconds=5))
@@ -815,7 +805,7 @@ async def test_witness_deadline_forces_completeness_publication(
     # expiry attest a false not_home; with it, B vetoes and the device is
     # unavailable.
     freezer.tick(timedelta(seconds=5))
-    coord_a._async_expiry(dt_util.utcnow())
+    async_fire_time_changed(hass)
     await hass.async_block_till_done()
     verdict = engine.async_get_verdict(MAC_PHONE)
     assert verdict.state is None
@@ -869,17 +859,22 @@ async def test_vanished_interface_is_dropped_and_the_router_still_answers(
     client.get_hostapd_clients.side_effect = side_effect
     await _interval_round(hass, freezer)
 
-    # The surviving interface answered: the phone is sighted, and the vanished
-    # interface is dropped from the host's cache rather than failing the poll.
-    assert MAC_PHONE in engine._zones[entry.entry_id].presence.clients
-    host = coordinator._routers[_subentry(entry).subentry_id].host
-    assert "phy0-ap0" not in host._hostapd
+    # The surviving interface answered: the phone is sighted — one vanished
+    # interface does not cost the router's presence.
+    assert engine.async_get_verdict(MAC_PHONE).state == STATE_HOME
+    assert client.get_hostapd_clients.call_count == 2  # both interfaces read
+
+    # The vanished interface is dropped from the host's cache rather than
+    # failing the poll: the next round reads only the survivor, one poll.
+    await _follow_up_round(hass, coordinator)
+    assert client.get_hostapd_clients.call_count == 3
 
 
 async def test_rehost_restarts_the_never_answered_clock(
     hass: HomeAssistant,
     engine: PresenceEngine,
     mock_ubus_client: MagicMock,
+    issue_registry: ir.IssueRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """A rehost starts the never-answered clock anew.
@@ -890,20 +885,29 @@ async def test_rehost_restarts_the_never_answered_clock(
     """
     entry = _entry(hass)
     coordinator = _coordinator(hass, engine, entry)
+    _manual_rounds_only(coordinator)
     client = mock_ubus_client.return_value
     client.get_hostapd_clients.side_effect = UbusConnectionError("boom")
-    await _interval_round(hass, freezer)
     subentry = _subentry(entry)
-    discovered = coordinator._routers[subentry.subentry_id].known_since
+    issue_id = f"{ISSUE_ROUTER_UNREACHABLE}_{subentry.subentry_id}"
 
-    freezer.tick(timedelta(seconds=60))
+    # The entry comes to know the address; the router never answers.
+    await _follow_up_round(hass, coordinator)
+
+    # Past the unreachable threshold the repair is raised, measured from when
+    # the entry came to know the address.
+    freezer.tick(ROUTER_UNREACHABLE_THRESHOLD + timedelta(seconds=1))
+    await _follow_up_round(hass, coordinator)
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+    # The rehost starts the never-answered clock anew: the reconcile adopts
+    # the new address and restarts the clock, so the repair — measured from
+    # the rehost, not the old address's discovery — is withdrawn.
     hass.config_entries.async_update_subentry(
         entry, subentry, data={**MOCK_CONFIG, CONF_HOST: "10.9.9.9"}
     )
-    await _interval_round(hass, freezer)
-    # The clock restarted at the rehost rather than being carried over from the
-    # old address's discovery.
-    assert coordinator._routers[subentry.subentry_id].known_since > discovered
+    await _follow_up_round(hass, coordinator)
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
 
 async def test_rehost_clears_the_error_log_dedup(

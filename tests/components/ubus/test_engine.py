@@ -810,16 +810,17 @@ async def test_rebinding_an_entry_retires_its_old_zone_from_seen(
     coord = _FakeCoordinator("e", "10.0.0.1")
     engine.async_register_zone(coord, "zone.work", W180)
     engine.async_publish_zone(coord, _listing(ClientStamp(dt_util.utcnow(), "phone")))
-    assert engine._devices[MAC].seen == {"zone.work"}
+    # The device is home in zone.work, so zone.work is in its Seen(D).
+    assert engine.async_get_verdict(MAC).state == "Work"
 
     # The entry reconfigures to a different zone: the old zone retires from
     # every device's Seen(D) at once.
     engine.async_register_zone(coord, "zone.home", W180)
-    assert engine._devices[MAC].seen == set()
 
     # Permanent retirement, not withdrawal: with the new zone complete and
     # the device unlisted, the absence is attested — the retired zone does
-    # not veto.
+    # not veto. (Had zone.work stayed in Seen(D), its withdrawal would keep
+    # vetoing and the verdict would fall to unavailable.)
     engine.async_publish_zone(coord, _not_listing())
     assert engine.async_get_verdict(MAC).state == STATE_NOT_HOME
 
@@ -843,9 +844,10 @@ async def test_forget_entry_retires_the_removed_zone_from_seen(
     engine.async_publish_zone(coord_b, _not_listing())
     assert engine.async_get_verdict(MAC).state is None
 
-    # The removal retires it for good: the surviving complete zone vouches.
+    # The removal retires it for good: the surviving complete zone vouches,
+    # so the absence is now attested. (While zone.work stayed in Seen(D), its
+    # withdrawal above kept vetoing and the verdict was unavailable.)
     engine.async_forget_entry("e")
-    assert engine._devices[MAC].seen == set()
     assert engine.async_get_verdict(MAC).state == STATE_NOT_HOME
 
 
@@ -877,9 +879,6 @@ async def test_registry_bootstrap_seeds_the_merge(
     # The stand-up needs no sighting: the registered MAC is known to the
     # engine and directed to its owning entry's controller.
     assert log == [("a", "create", MAC)]
-    device = engine._devices[MAC]
-    assert device.seen == set()
-    assert device.owner_entry_id == "a"
     # With no evidence yet the device is judged unavailable, not unknown.
     assert engine.async_get_verdict(MAC).available is False
 
