@@ -2060,17 +2060,27 @@ async def test_remove_child_device_after_failed_parent_update(
     mqtt_mock.async_publish.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "parent_components",
+    [
+        pytest.param(
+            {"cmps": {"sw2": {**DISCOVERY_SWITCH, "uniq_id": "sw2"}}},
+            id="topic_with_parent_component",
+        ),
+        pytest.param({}, id="topic_with_child_device_only"),
+    ],
+)
 async def test_remove_child_device_to_move_it_to_new_parent(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     mqtt_mock_entry: MqttMockHAClientGenerator,
     device_registry: dr.DeviceRegistry,
-    entity_registry: er.EntityRegistry,
     caplog: pytest.LogCaptureFixture,
+    parent_components: dict[str, Any],
 ) -> None:
     """Test removing a child device to move it to a new parent device.
 
-    The device discovery topic also describes the new parent device, so it is kept.
+    The device discovery topic describes the new parent device, so it is kept.
     """
     mqtt_mock = await mqtt_mock_entry()
     entry = hass.config_entries.async_entries(DOMAIN)[0]
@@ -2078,26 +2088,23 @@ async def test_remove_child_device_to_move_it_to_new_parent(
         "dev": {"ids": ["parent"], "name": "Parent"},
         "o": {"name": "Foo2Mqtt"},
         "cdevs": [{"ids": ["sub"], "name": "Sub", "cmps": {"sw1": DISCOVERY_SWITCH}}],
-        "cmps": {"sw2": {**DISCOVERY_SWITCH, "uniq_id": "sw2"}},
+        **parent_components,
     }
     async_fire_mqtt_message(hass, DEVICE_TOPIC, json.dumps(payload))
     await hass.async_block_till_done()
     child_device = _get_child_device(hass, device_registry, "sub")
     assert child_device is not None
 
-    # Only the component on the parent device moves to the new parent device
+    # The child device can not be moved, so its update is rejected
     payload["dev"] = {"ids": ["new_parent"], "name": "New parent"}
     async_fire_mqtt_message(hass, DEVICE_TOPIC, json.dumps(payload))
     await hass.async_block_till_done()
     assert REGISTRATION_WARNING in caplog.text
-    new_parent = _get_device(hass, device_registry, "new_parent")
-    assert new_parent is not None
     mqtt_mock.async_publish.reset_mock()
 
     assert (await _remove_device(hass, hass_ws_client, child_device.id))["success"]
     assert _get_device(hass, device_registry, "parent") is None
-    assert device_registry.async_get(new_parent.id) is not None
-    # Clearing the topic would also remove the component of the new parent device
+    # Clearing the topic would remove the config with the new parent device
     mqtt_mock.async_publish.assert_not_called()
 
     with patch("homeassistant.components.mqtt.client.AsyncMQTTClient"):
@@ -2105,7 +2112,9 @@ async def test_remove_child_device_to_move_it_to_new_parent(
         await hass.async_block_till_done()
     async_fire_mqtt_message(hass, DEVICE_TOPIC, json.dumps(payload), retain=True)
     await hass.async_block_till_done()
+    new_parent = _get_device(hass, device_registry, "new_parent")
     moved_child_device = _get_child_device(hass, device_registry, "sub")
+    assert new_parent is not None
     assert moved_child_device is not None
     assert moved_child_device.id == child_device.id
     assert moved_child_device.parent_device_id == new_parent.id

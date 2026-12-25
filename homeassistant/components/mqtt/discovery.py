@@ -40,6 +40,7 @@ from .client import async_publish, async_subscribe_internal
 from .const import (
     ATTR_DISCOVERY_HASH,
     ATTR_DISCOVERY_PAYLOAD,
+    ATTR_DISCOVERY_REJECTED_PAYLOAD,
     ATTR_DISCOVERY_TOPIC,
     CONF_AVAILABILITY,
     CONF_CHILD_DEVICE,
@@ -365,8 +366,10 @@ async def async_clear_removed_device_discovery_topics(
             for disabled in mqtt_data.discovery_discovered_and_disabled.values()
         ),
         (
-            discovery_data[ATTR_DISCOVERY_PAYLOAD]
+            discovery_data[key]
             for discovery_data in mqtt_data.discovery_already_discovered.values()
+            for key in (ATTR_DISCOVERY_PAYLOAD, ATTR_DISCOVERY_REJECTED_PAYLOAD)
+            if key in discovery_data
         ),
         (
             payload
