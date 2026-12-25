@@ -22,6 +22,8 @@ from . import setup_integration
         "airos_NanoStation_M5_sta_v6.3.16.json",  # v6 XW
         "airos_GigaBeam_ap-ptp_v1.4.5.json",  # GigaBeam AP
         "airos_GigaBeam_sta-ptp_v1.5.1.json",  # GigaBeam station
+        "airos_wave_nano_ap-ptp.json",  # Wave AP
+        "airos_wave_nano_sta-ptp.json",  # Wave station
     ],
     indirect=True,
 )

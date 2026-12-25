@@ -33,6 +33,7 @@ async def test_sensors(
     [
         ("upload_speed", "sensor.fast_com_upload"),
         ("unloaded_ping", "sensor.fast_com_unloaded_ping"),
+        ("loaded_ping", "sensor.fast_com_loaded_ping"),
     ],
 )
 async def test_failed_measurement(

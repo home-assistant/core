@@ -2,7 +2,7 @@
   "domain": "slack",
   "name": "Slack",
   "categories": ["messaging_notifications.chat_apps"],
-  "codeowners": ["@tkdrob", "@fletcherau"],
+  "codeowners": ["@tkdrob", "@FletcherAU"],
   "config_flow": true,
   "connectivity": ["cloud"],
   "documentation": "https://www.home-assistant.io/integrations/slack",

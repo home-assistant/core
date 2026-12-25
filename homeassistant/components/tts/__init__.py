@@ -122,6 +122,7 @@ __all__ = [
     "async_get_media_source_audio",
     "generate_media_source_id",
     "get_engine_instance",
+    "parse_media_source_id",
 ]
 
 _LOGGER = logging.getLogger(__name__)
@@ -144,6 +145,7 @@ _PREFFERED_FORMAT_OPTIONS: Final[set[str]] = {
     TextToSpeechCommonOption.PREFERRED_SAMPLE_CHANNELS,
     TextToSpeechCommonOption.PREFERRED_SAMPLE_BYTES,
     TextToSpeechCommonOption.PREFERRED_BITRATE,
+    TextToSpeechCommonOption.PREFERRED_GAIN,
 }
 
 CONF_LANG = "language"
@@ -1162,6 +1164,7 @@ class SpeechManager:
             ),
             to_bitrate=options.get(TextToSpeechCommonOption.PREFERRED_BITRATE),
             from_pcm_format=pcm_format,
+            gain_db=options.get(TextToSpeechCommonOption.PREFERRED_GAIN),
         )
 
         cache = TTSCache(
@@ -1262,6 +1265,7 @@ class SpeechManager:
                 TextToSpeechCommonOption.PREFERRED_SAMPLE_CHANNELS,
                 TextToSpeechCommonOption.PREFERRED_SAMPLE_BYTES,
                 TextToSpeechCommonOption.PREFERRED_BITRATE,
+                TextToSpeechCommonOption.PREFERRED_GAIN,
             )
             if options.get(option) is not None and option not in supported_options
         }
@@ -1322,6 +1326,14 @@ class SpeechManager:
 
         if bitrate is not None:
             bitrate = int(bitrate)
+
+        # An engine that supports the gain applies it itself.
+        gain_db: float | None = None
+        if TextToSpeechCommonOption.PREFERRED_GAIN not in supported_options:
+            gain_db = options.pop(TextToSpeechCommonOption.PREFERRED_GAIN, None)
+
+        if gain_db is not None:
+            gain_db = float(gain_db)
 
         if engine_instance.name is None or engine_instance.name is Undefined:
             raise HomeAssistantError("TTS engine name is not set.")
@@ -1387,6 +1399,7 @@ class SpeechManager:
                 to_sample_channels=sample_channels,
                 to_sample_bytes=sample_bytes,
                 to_bitrate=bitrate,
+                gain_db=gain_db,
             )
 
         async for chunk in data_gen:

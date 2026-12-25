@@ -4,6 +4,9 @@
       "download": {
         "default": "mdi:download-network"
       },
+      "loaded_ping": {
+        "default": "mdi:timer-alert-outline"
+      },
       "unloaded_ping": {
         "default": "mdi:timer-outline"
       },
