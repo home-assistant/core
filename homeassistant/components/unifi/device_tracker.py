@@ -1,5 +1,6 @@
 """Track both clients and devices using UniFi Network."""
 
+from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -26,6 +27,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from . import UnifiConfigEntry
+from .const import DEFAULT_DETECTION_TIME
 from .entity import (
     UnifiEntity,
     UnifiEntityDescription,
@@ -221,7 +223,8 @@ class UnifiScannerEntity[HandlerT: APIHandler, ApiItemT: ApiItem](
     _ignore_events: bool
     _connected_by_event = False
     _is_connected: bool
-    _latest_raw_sighting: datetime | None = None
+    _future_sightings: deque[datetime] | None = None
+    _first_evicted_sighting: datetime | None = None
     _latest_sighting: datetime | None = None
 
     @callback
@@ -247,16 +250,37 @@ class UnifiScannerEntity[HandlerT: APIHandler, ApiItemT: ApiItem](
         description = self.entity_description
         start = description.heartbeat_start_fn(self.hub, self._obj_id)
         now = dt_util.utcnow()
-        # Compare controller timestamps before capping clock skew so replayed
-        # records cannot extend the deadline once the local clock catches up.
-        if self._latest_raw_sighting is None or start > self._latest_raw_sighting:
-            self._latest_raw_sighting = start
-            start = min(start, now)
-            if self._latest_sighting is None or start > self._latest_sighting:
+        # Keep capped timestamps separate so a corrected clock can advance
+        # presence without accepting replays when local time catches up.
+        future = self._future_sightings
+        if start > now:
+            if future is None:
+                # Bound replay history to one default window of per-second sightings.
+                future = self._future_sightings = deque(maxlen=DEFAULT_DETECTION_TIME)
+            if not future or start > future[-1]:
+                # Treat evicted timestamps as a range rather than allowing an
+                # old record to revive the client once local time catches up.
+                if (
+                    len(future) == future.maxlen
+                    and self._first_evicted_sighting is None
+                ):
+                    self._first_evicted_sighting = future[0]
+                future.append(start)
+                self._latest_sighting = now
+        elif self._latest_sighting is None or start > self._latest_sighting:
+            first_evicted = self._first_evicted_sighting
+            if not future or (
+                start not in future
+                and (first_evicted is None or not first_evicted <= start < future[0])
+            ):
                 self._latest_sighting = start
 
         assert self._latest_sighting is not None
         start = self._latest_sighting
+        # Future sightings were added in order. Older ones are now stale anyway.
+        while future and future[0] <= start:
+            future.popleft()
+            self._first_evicted_sighting = None
 
         expires = start + description.heartbeat_timedelta_fn(self.hub, self._obj_id)
         self._is_connected = expires >= now

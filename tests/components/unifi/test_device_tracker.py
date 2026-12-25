@@ -784,6 +784,85 @@ async def test_future_client_sighting_expires_from_now(
 
 
 @pytest.mark.usefixtures("disable_polling", "entity_registry_enabled_by_default")
+async def test_client_sighting_after_clock_correction(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_websocket_message: WebsocketMessageMock,
+    config_entry_factory: ConfigEntryFactoryType,
+    client_payload: list[dict[str, Any]],
+) -> None:
+    """Corrected sightings renew presence, but replaying the skewed one does not."""
+    future = dt_util.utcnow() + timedelta(minutes=10)
+    client = WIRELESS_CLIENT_1 | {"last_seen": future.timestamp()}
+    client_payload.append(client)
+    await config_entry_factory()
+
+    freezer.tick(timedelta(minutes=4))
+    mock_websocket_message(
+        message=MessageKey.CLIENT,
+        data=client | {"last_seen": dt_util.utcnow().timestamp()},
+    )
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=DEFAULT_DETECTION_TIME - 240 + 1))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert hass.states.get("device_tracker.ws_client_1").state == STATE_HOME
+
+    freezer.tick(timedelta(minutes=4))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert hass.states.get("device_tracker.ws_client_1").state == STATE_NOT_HOME
+
+    freezer.tick(timedelta(minutes=1))
+    mock_websocket_message(message=MessageKey.CLIENT, data=client)
+    await hass.async_block_till_done()
+    assert hass.states.get("device_tracker.ws_client_1").state == STATE_NOT_HOME
+
+
+@pytest.mark.usefixtures("disable_polling", "entity_registry_enabled_by_default")
+async def test_client_sustained_clock_skew(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_websocket_message: WebsocketMessageMock,
+    config_entry_factory: ConfigEntryFactoryType,
+    client_payload: list[dict[str, Any]],
+) -> None:
+    """Sustained skew must not prevent correction or revive an expired client."""
+    future = dt_util.utcnow() + timedelta(hours=1)
+    client = WIRELESS_CLIENT_1 | {"last_seen": future.timestamp()}
+    client_payload.append(client)
+    await config_entry_factory()
+
+    for second in range(1, DEFAULT_DETECTION_TIME + 2):
+        freezer.tick(timedelta(seconds=1))
+        mock_websocket_message(
+            message=MessageKey.CLIENT,
+            data=client | {"last_seen": future.timestamp() + second},
+        )
+        await hass.async_block_till_done()
+
+    freezer.tick(timedelta(seconds=DEFAULT_DETECTION_TIME - 1))
+    mock_websocket_message(
+        message=MessageKey.CLIENT,
+        data=client | {"last_seen": dt_util.utcnow().timestamp()},
+    )
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=2))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert hass.states.get("device_tracker.ws_client_1").state == STATE_HOME
+
+    freezer.move_to(future + timedelta(seconds=1))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert hass.states.get("device_tracker.ws_client_1").state == STATE_NOT_HOME
+
+    mock_websocket_message(message=MessageKey.CLIENT, data=client)
+    await hass.async_block_till_done()
+    assert hass.states.get("device_tracker.ws_client_1").state == STATE_NOT_HOME
+
+
+@pytest.mark.usefixtures("disable_polling", "entity_registry_enabled_by_default")
 @pytest.mark.parametrize("offline_seconds", [301, 361])
 async def test_client_expires_during_controller_outage(
     hass: HomeAssistant,
