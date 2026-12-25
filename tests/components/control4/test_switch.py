@@ -1,11 +1,12 @@
 """Test Control4 Switch."""
 
 from collections.abc import Generator
+import logging
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
-from pyControl4.error_handling import BadToken, C4Exception
+from pyControl4.error_handling import BadToken, C4CorruptResponse, C4Exception
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -454,6 +455,33 @@ async def test_first_scene_poll_failure_does_not_block_setup(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_OFF
+
+
+@pytest.mark.usefixtures("mock_c4_account", "mock_agent_items")
+async def test_corrupt_scene_response_body_not_logged(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_advanced_lighting: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the body of an unparseable scene response stays out of the log.
+
+    Only the opt-in debug traceback still carries the original exception.
+    """
+    mock_advanced_lighting.get_scenes.side_effect = C4CorruptResponse(
+        "Could not parse JSON response (Expecting value): <html>secret-body</html>"
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert "Could not parse the scenes from the Control4 director" in caplog.text
+    logged = [
+        record
+        for record in caplog.records
+        if record.levelno >= logging.INFO and record.name.startswith("homeassistant")
+    ]
+    assert not any("secret-body" in record.getMessage() for record in logged)
+    assert not any(record.exc_info for record in logged)
 
 
 @pytest.mark.usefixtures(

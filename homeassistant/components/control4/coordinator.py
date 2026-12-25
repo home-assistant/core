@@ -95,5 +95,10 @@ class Control4SceneDataUpdateCoordinator(
             return await get_scenes_for_config_entry(
                 self.hass, self.config_entry, self._agent_id
             )
+        except C4CorruptResponse as err:
+            # The message includes the full response body, so keep it out of the log
+            raise UpdateFailed(
+                "Could not parse the scenes from the Control4 director"
+            ) from err
         except C4Exception as err:
             raise UpdateFailed(f"Error communicating with API: {err}") from err
