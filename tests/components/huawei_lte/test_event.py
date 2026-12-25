@@ -145,6 +145,13 @@ async def test_unauthenticated_mode(
             [],
             id="old_message_slides_into_full_page",
         ),
+        # The parts of a long SMS share their date
+        pytest.param(
+            FULL_PAGE,
+            [*FULL_PAGE[1:], _message(2, FULL_PAGE[0]["Date"])],
+            [],
+            id="same_date_as_oldest_slides_into_full_page",
+        ),
         pytest.param(
             FULL_PAGE,
             [_message(2, "2026-01-03 10:00:00"), *FULL_PAGE[:-1]],

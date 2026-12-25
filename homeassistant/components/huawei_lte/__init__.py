@@ -196,7 +196,7 @@ class Router:
             self.subscriptions.pop(key)
         finally:
             self.inflight_gets.discard(key)
-            # SMS contents and phone numbers must not end up in logs
+            # Keep SMS contents and phone numbers out of the integration's logs
             if key != KEY_SMS_SMS_LIST:
                 _LOGGER.debug("%s=%s", key, self.data.get(key))
 
