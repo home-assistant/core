@@ -20,7 +20,6 @@ from homeassistant.components.google_wifi import const
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     ATTR_FRIENDLY_NAME,
-    CONF_ENTITY_NAMESPACE,
     CONF_HOST,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
@@ -50,15 +49,12 @@ async def setup_sensor_platform(
     hass: HomeAssistant,
     *,
     name: str | None = None,
-    entity_namespace: str | None = None,
     monitored_conditions: list[str] | None = None,
 ) -> None:
     """Set up the Google Wifi sensor platform with mocked data."""
     sensor_config: dict[str, Any] = {"platform": "google_wifi"}
     if name is not None:
         sensor_config["name"] = name
-    if entity_namespace is not None:
-        sensor_config["entity_namespace"] = entity_namespace
     if monitored_conditions is not None:
         sensor_config["monitored_conditions"] = monitored_conditions
 
@@ -169,22 +165,6 @@ async def test_config_entries_keep_separate_unique_ids(
 
 
 @pytest.mark.usefixtures("mock_default_status_response")
-async def test_yaml_import_keeps_entity_namespace(
-    hass: HomeAssistant, entity_registry: er.EntityRegistry
-) -> None:
-    """Test entity_namespace stays on the migrated entity ids."""
-    await setup_sensor_platform(hass, entity_namespace="lab")
-
-    assert hass.states.get("sensor.lab_google_wifi_uptime") is not None
-    assert hass.states.get("sensor.google_wifi_uptime") is None
-    entry = hass.config_entries.async_entries(const.DOMAIN)[0]
-    entity = entity_registry.async_get("sensor.lab_google_wifi_uptime")
-    assert entity is not None
-    assert entity.unique_id == f"{entry.entry_id}_uptime"
-    assert entity.config_entry_id == entry.entry_id
-
-
-@pytest.mark.usefixtures("mock_default_status_response")
 async def test_setup_get(hass: HomeAssistant) -> None:
     """Test setup with full configuration."""
     await setup_sensor_platform(
@@ -200,7 +180,7 @@ async def test_unreachable_yaml_import_recovers(
     aioclient_mock: AiohttpClientMocker,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test an unreachable YAML import retries, then loads the legacy entity ids."""
+    """Test an unreachable YAML import retries, then loads the entities."""
     aioclient_mock.get(
         RESOURCE_URL, exc=aiohttp.ClientConnectionError("connection refused")
     )
@@ -210,7 +190,6 @@ async def test_unreachable_yaml_import_recovers(
         {
             "sensor": {
                 "platform": "google_wifi",
-                "entity_namespace": "lab",
             }
         },
     )
@@ -218,8 +197,7 @@ async def test_unreachable_yaml_import_recovers(
 
     entry = hass.config_entries.async_entries(const.DOMAIN)[0]
     assert entry.state is ConfigEntryState.SETUP_RETRY
-    assert entry.data[CONF_ENTITY_NAMESPACE] == "lab"
-    assert hass.states.get("sensor.lab_google_wifi_uptime") is None
+    assert hass.states.get("sensor.google_wifi_uptime") is None
 
     aioclient_mock.clear_requests()
     aioclient_mock.get(RESOURCE_URL, json=DEFAULT_RESPONSE)
@@ -227,9 +205,8 @@ async def test_unreachable_yaml_import_recovers(
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.LOADED
-    assert hass.states.get("sensor.lab_google_wifi_uptime") is not None
-    assert hass.states.get("sensor.google_wifi_uptime") is None
-    entity = entity_registry.async_get("sensor.lab_google_wifi_uptime")
+    assert hass.states.get("sensor.google_wifi_uptime") is not None
+    entity = entity_registry.async_get("sensor.google_wifi_uptime")
     assert entity is not None
     assert entity.unique_id == f"{entry.entry_id}_uptime"
     assert (
@@ -243,7 +220,7 @@ async def test_unload_reload_keeps_entity_ids(
     hass: HomeAssistant, entity_registry: er.EntityRegistry
 ) -> None:
     """Test unload clears runtime data and reload restores the same entity ids."""
-    await setup_sensor_platform(hass, entity_namespace="lab")
+    await setup_sensor_platform(hass)
 
     entry = hass.config_entries.async_entries(const.DOMAIN)[0]
     assert entry.state is ConfigEntryState.LOADED
@@ -251,7 +228,7 @@ async def test_unload_reload_keeps_entity_ids(
         entity.entity_id: entity.unique_id
         for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
     }
-    assert "sensor.lab_google_wifi_uptime" in original_ids
+    assert "sensor.google_wifi_uptime" in original_ids
     assert len(original_ids) == SENSOR_COUNT
 
     assert await hass.config_entries.async_unload(entry.entry_id)
@@ -259,12 +236,12 @@ async def test_unload_reload_keeps_entity_ids(
 
     assert entry.state is ConfigEntryState.NOT_LOADED
     assert not hasattr(entry, "runtime_data")
-    unloaded = hass.states.get("sensor.lab_google_wifi_uptime")
+    unloaded = hass.states.get("sensor.google_wifi_uptime")
     assert unloaded is not None
     assert unloaded.state == STATE_UNAVAILABLE
     assert unloaded.attributes["restored"] is True
     await fire_polling_update(hass, 31)
-    unloaded = hass.states.get("sensor.lab_google_wifi_uptime")
+    unloaded = hass.states.get("sensor.google_wifi_uptime")
     assert unloaded is not None
     assert unloaded.state == STATE_UNAVAILABLE
     assert unloaded.attributes["restored"] is True
@@ -278,7 +255,7 @@ async def test_unload_reload_keeps_entity_ids(
         for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
     }
     assert restored_ids == original_ids
-    restored = hass.states.get("sensor.lab_google_wifi_uptime")
+    restored = hass.states.get("sensor.google_wifi_uptime")
     assert restored is not None
     assert restored.state == "1.0"
     assert "restored" not in restored.attributes
