@@ -179,21 +179,31 @@ def async_entry_for_router_address(
     *,
     exclude_entry_id: str | None = None,
 ) -> UbusConfigEntry | None:
-    """Return the lowest-ID entry configuring the router address, if any.
+    """Return the entry that should hold the router address, if any.
 
     A CEV 1 entry carries the address in its data, a CEV 2 entry in a router
-    subentry. Returning the lowest ID makes the migration's duplicate rule
-    deterministic regardless of the entry iteration order.
+    subentry. A migrated owner outranks any pending entry, an enabled entry
+    outranks a disabled one, and the lowest ID breaks ties — the migration's
+    duplicate rule and the repair flows' survivor choice stay deterministic
+    regardless of the entry iteration order.
     """
-    match: UbusConfigEntry | None = None
-    for entry in hass.config_entries.async_entries(DOMAIN):
-        if entry.entry_id == exclude_entry_id:
-            continue
-        if not _entry_configures_address(entry, address):
-            continue
-        if match is None or entry.entry_id < match.entry_id:
-            match = entry
-    return match
+    candidates = [
+        entry
+        for entry in hass.config_entries.async_entries(DOMAIN)
+        if entry.entry_id != exclude_entry_id
+        and _entry_configures_address(entry, address)
+    ]
+    if not candidates:
+        return None
+    # Migrated owner first, then enabled, then lowest ID.
+    return min(
+        candidates,
+        key=lambda entry: (
+            entry.version != CEV_1,
+            entry.disabled_by is not None,
+            entry.entry_id,
+        ),
+    )
 
 
 def _entry_configures_address(entry: UbusConfigEntry, address: str) -> bool:
@@ -255,7 +265,8 @@ async def async_migrate_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> No
             hass, host, exclude_entry_id=entry.entry_id
         )
         if other is not None and (
-            other.version != CEV_1 or other.entry_id < entry.entry_id
+            other.version != CEV_1
+            or (other.disabled_by is None and other.entry_id < entry.entry_id)
         ):
             _raise_migration_conflict_issue(hass, entry, other)
             raise ConfigEntryError(
@@ -266,11 +277,13 @@ async def async_migrate_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> No
 
     # (2) Another entry configures the same router address. An address lives in
     # exactly one entry installation-wide: an already-migrated owner is honored
-    # regardless of ID; between pending legacy entries the lowest ID migrates
-    # and a later duplicate refuses here.
+    # regardless of ID; among pending legacy entries the lowest-ID enabled one
+    # migrates — a disabled pending entry cannot block an enabled one — and a
+    # later duplicate refuses here.
     other = async_entry_for_router_address(hass, host, exclude_entry_id=entry.entry_id)
     if other is not None and (
-        other.version != CEV_1 or other.entry_id < entry.entry_id
+        other.version != CEV_1
+        or (other.disabled_by is None and other.entry_id < entry.entry_id)
     ):
         _raise_migration_conflict_issue(hass, entry, other)
         raise ConfigEntryError(

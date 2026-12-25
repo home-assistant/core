@@ -1592,7 +1592,10 @@ of the config:
   re-parent its offline clients' records before the purge. That transfer is
   registry-driven (re-parent by
   `config_entry_id`), not sighting-driven: dedupe runs before any entry loads,
-  so the engine's `Seen(D)` is still empty.  When they differ, the duplicate
+  so the engine's `Seen(D)` is still empty.  The address goes to an
+  already-migrated owner regardless of ID or enabled state; among pending
+  entries the lowest-ID enabled one takes it — a disabled pending entry is
+  dormant and cannot block an enabled one.  When they differ, the duplicate
   is kept in place instead and its config entry fails to migrate with
   `MIGRATION_ERROR`; a repair on the failed entry records the differences
   (never a password or any secret value) until the conflict is resolved:
@@ -1604,9 +1607,10 @@ of the config:
   same non-reentrant lock and deadlocks the repair; the flow does the
   update-verify-remove directly, outside the migration callback.
 - **Disabled entries** of the old model: handled by the subsequent config
-  entries algorithm above; the minute they are enabled their migration runs
-  and refuses to complete — `MIGRATION_ERROR` — and the repair to address
-  the issue will be raised.
+  entries algorithm above; a disabled pending entry cannot block an enabled
+  one, so the enabled sibling migrates while this stays dormant. The minute
+  the dormant entry is enabled its migration runs and refuses to complete —
+  `MIGRATION_ERROR` — and the repair to address the issue will be raised.
 - **Expected failures** (an entry that cannot be unloaded, say): the entry is
   left in place whole, a repair is raised, and the rest of the migration
   continues. **Unexpected failures**: the entry is likewise left in place

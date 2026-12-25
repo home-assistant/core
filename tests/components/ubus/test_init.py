@@ -754,6 +754,37 @@ async def test_migration_duplicate_address_conflict(
     assert "omega-secret" not in str(issue.translation_placeholders)
 
 
+async def test_migration_disabled_duplicate_does_not_block_the_enabled_entry(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """A disabled lower-ID duplicate cannot block the enabled entry (§11).
+
+    The enabled entry migrates and keeps the address; the disabled one stays
+    dormant, and no conflict issue is raised against the enabled one.
+    """
+    disabled = _cev1_entry(
+        hass,
+        entry_id="a_disabled",
+        data={**MOCK_CONFIG, CONF_PASSWORD: "disabled-secret"},
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    enabled = _cev1_entry(hass, entry_id="b_enabled")
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert enabled.state is ConfigEntryState.LOADED
+    assert disabled.state is ConfigEntryState.NOT_LOADED
+    assert (
+        issue_registry.async_get_issue(
+            DOMAIN, f"{ISSUE_MIGRATION_CONFLICT}_{enabled.entry_id}"
+        )
+        is None
+    )
+
+
 async def test_migration_recorded_zone_still_answers_to_the_address_rule(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,
