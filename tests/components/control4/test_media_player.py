@@ -296,6 +296,8 @@ async def test_media_player_turn_off(
         pytest.param("NaN", None, id="nan"),
         pytest.param("Infinity", None, id="infinity"),
         pytest.param("-Infinity", None, id="negative_infinity"),
+        pytest.param("101", None, id="above_range"),
+        pytest.param("-1", None, id="below_range"),
         pytest.param(None, None, id="none"),
     ],
 )

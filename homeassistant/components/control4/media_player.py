@@ -3,7 +3,6 @@
 from dataclasses import asdict, dataclass
 import enum
 import logging
-import math
 from typing import Any, override
 
 from pyControl4.room import C4Room
@@ -369,7 +368,7 @@ class Control4Room(Control4Entity, MediaPlayerEntity, RestoreEntity):
             volume = float(self.coordinator.data[self._idx][CONTROL4_VOLUME_STATE])
         except TypeError, ValueError:
             return None
-        return volume / 100 if math.isfinite(volume) else None
+        return volume / 100 if 0 <= volume <= 100 else None
 
     @property
     @override
