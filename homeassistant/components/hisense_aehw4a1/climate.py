@@ -60,14 +60,18 @@ SWING_MODES = [
     SWING_BOTH,
 ]
 
-PRESET_MODES = [
-    PRESET_NONE,
-    PRESET_ECO,
-    PRESET_BOOST,
+SLEEP_PRESET_MODES = [
     PRESET_SLEEP,
     "sleep_2",
     "sleep_3",
     "sleep_4",
+]
+
+PRESET_MODES = [
+    PRESET_NONE,
+    PRESET_ECO,
+    PRESET_BOOST,
+    *SLEEP_PRESET_MODES,
 ]
 
 AC_TO_HA_STATE = {
@@ -328,7 +332,13 @@ class ClimateAehW4a1(ClimateEntity):
         elif preset_mode == "sleep_4":
             await self._device.command("sleep_4")
             self._previous_state = self._attr_hvac_mode
-        elif self._previous_state is not None:
+        else:
+            # The reported preset wins over the stored one, since it can be changed
+            # on the device itself (e.g. with its remote control)
+            if self._attr_preset_mode in (PRESET_ECO, PRESET_BOOST):
+                self._previous_state = self._attr_preset_mode
+            elif self._attr_preset_mode in SLEEP_PRESET_MODES:
+                self._previous_state = self._attr_hvac_mode
             if self._previous_state == PRESET_ECO:
                 await self._device.command("energysave_off")
             elif self._previous_state == PRESET_BOOST:

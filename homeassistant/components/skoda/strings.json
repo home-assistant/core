@@ -52,6 +52,9 @@
       "charging_cable": {
         "name": "Charging cable"
       },
+      "charging_cable_lock": {
+        "name": "Charging cable lock"
+      },
       "doors": {
         "name": "Doors"
       },
@@ -76,6 +79,11 @@
     "number": {
       "charge_limit": {
         "name": "Charge limit"
+      }
+    },
+    "select": {
+      "max_charging_current": {
+        "name": "Maximum charging current"
       }
     },
     "sensor": {
@@ -147,6 +155,9 @@
       },
       "charging": {
         "name": "Charging"
+      },
+      "reduced_charging_current": {
+        "name": "Reduced charging current"
       }
     }
   },

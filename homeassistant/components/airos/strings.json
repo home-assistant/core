@@ -12,8 +12,7 @@
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
       "key_data_missing": "Expected data not returned from the device, check the documentation for supported devices",
-      "unknown": "[%key:common::config_flow::error::unknown%]",
-      "unsupported_device": "This device is not supported yet, check the documentation for supported devices"
+      "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "flow_title": "Ubiquiti airOS device",
     "progress": {
@@ -183,11 +182,23 @@
       "radio_60ghz_connected_time": {
         "name": "60 GHz connected time"
       },
+      "radio_60ghz_dl_link_score": {
+        "name": "60 GHz download link score"
+      },
+      "radio_60ghz_eirp": {
+        "name": "60 GHz radiated power"
+      },
+      "radio_60ghz_remote_signal": {
+        "name": "60 GHz remote signal"
+      },
       "radio_60ghz_signal": {
         "name": "60 GHz signal"
       },
       "radio_60ghz_snr": {
         "name": "60 GHz signal-to-noise ratio"
+      },
+      "radio_60ghz_ul_link_score": {
+        "name": "60 GHz upload link score"
       },
       "radio_60ghz_uptime": {
         "name": "60 GHz link uptime"

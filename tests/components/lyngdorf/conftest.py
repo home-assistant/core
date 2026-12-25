@@ -141,18 +141,7 @@ def mock_receiver(mock_create_receiver: MagicMock) -> MagicMock:
     remote.keys = receiver.available_remote_keys
     receiver.remote = remote
 
-    # Diagnostics reports the whole receiver, so every property it reads
-    # needs a value here; an unset one is a mock the response cannot encode.
     receiver.model = LyngdorfModel.MP_60
-    receiver.room_perfect_position = "Focus 1"
-    receiver.available_room_perfect_positions = ["Global", "Focus 1"]
-    receiver.room_perfect_positions = ["Global", "Focus 1"]
-    receiver.voicing = "Neutral"
-    receiver.available_voicings = ["Neutral", "Music", "Movie"]
-    receiver.voicings = ["Neutral", "Music", "Movie"]
-    # Sync on the pinned library: they return None rather than a coroutine.
-    receiver.set_voicing.return_value = None
-    receiver.set_room_perfect_position.return_value = None
     receiver.lipsync = None
     for _t in ("bass", "treble"):
         setattr(receiver, f"trim_{_t}", None)
@@ -178,28 +167,7 @@ def mock_receiver(mock_create_receiver: MagicMock) -> MagicMock:
     receiver.volume_range = NumericRange(-99.9, 24.0, 0.1)
     receiver.zone_b_volume_range = NumericRange(-99.9, 24.0, 0.1)
 
-    receiver.power_on = False
     receiver.volume = _volume_control(-40.0, NumericRange(-99.9, 24.0, 0.1))
-    receiver.muted = False
-    receiver.sources = []
-    receiver.sound_modes = []
-    receiver.mute_enabled = False
-    receiver.source = None
-    receiver.available_sources = []
-    receiver.sound_mode = None
-    receiver.available_sound_modes = []
-
-    receiver.audio_information = "Stereo"
-    receiver.video_information = "4K HDR"
-    receiver.audio_input = "optical"
-    receiver.video_input = "hdmi"
-    receiver.streaming_source = "AirPlay"
-    receiver.available_audio_inputs = ["optical", "aux"]
-    receiver.audio_inputs = ["optical", "aux"]
-    receiver.available_video_inputs = ["hdmi"]
-    receiver.video_inputs = ["hdmi"]
-    receiver.available_stream_types = ["AirPlay", "DLNA"]
-    receiver.stream_types = ["AirPlay", "DLNA"]
 
     receiver.now_playing = None
     receiver.has_position = False
@@ -228,27 +196,6 @@ def mock_receiver(mock_create_receiver: MagicMock) -> MagicMock:
     for _trim in ("centre", "height", "lfe", "surround"):
         setattr(receiver, f"trim_{_trim}_range", NumericRange(-10.0, 10.0, 0.1))
 
-    receiver.zone_b_power_on = False
-    receiver.zone_b_volume = -40.0
-    receiver.zone_b_mute_enabled = False
-    receiver.zone_b_source = None
-    receiver.zone_b_available_sources = []
-    receiver.zone_b_audio_input = "aux"
-    zone_b = MagicMock(spec=ZoneB)
-    zone_b.audio_input = "aux"
-    zone_b.streaming_source = "DLNA"
-    receiver.zone_b = zone_b
-    receiver.zone_b_streaming_source = "DLNA"
-
-    receiver.volume = _volume_control(-40.0, NumericRange(-99.9, 24.0, 0.1))
-    receiver.muted = False
-    receiver.sources = []
-    receiver.sound_modes = []
-    receiver.audio_inputs = ["optical", "aux"]
-    receiver.video_inputs = ["hdmi"]
-    receiver.stream_types = ["AirPlay", "DLNA"]
-    receiver.room_perfect_positions = ["Global", "Focus 1"]
-    receiver.voicings = ["Neutral", "Music", "Movie"]
     player = MagicMock(spec=Player)
     player.now_playing = None
     player.position_ms = None
@@ -260,12 +207,6 @@ def mock_receiver(mock_create_receiver: MagicMock) -> MagicMock:
     receiver.player = player
 
     zone_b = MagicMock(spec=ZoneB)
-    zone_b.power_on = False
-    zone_b.muted = False
-    zone_b.source = None
-    zone_b.audio_input = "aux"
-    zone_b.streaming_source = "DLNA"
-    zone_b.sources = []
     zone_b.volume = _steppable(-40.0, NumericRange(-99.9, 24.0, 0.1))
     zone_b.power = _switch(False)
     zone_b.mute = _switch(False)
