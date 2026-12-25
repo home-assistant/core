@@ -122,7 +122,8 @@ state is the zone of its most recent sighting — whatever that router's current
 health — and `in_zones` carries that zone alone as a single-item list (§3.5). A
 short per-entry grace window absorbs brief gaps (roaming, re-authentication,
 reboots) before absence is declared, and absence is claimed only when every
-zone that has recently seen the device confirms it.
+zone that has recently seen the device confirms it. A poll that read nothing
+confirms nothing: it publishes no presence and stamps no absence.
 The full rule and the reasoning behind every case: §8.
 
 **R5 — Live reconfiguration, no reloads.** Adding, changing, or removing a
@@ -639,8 +640,12 @@ cache is self-healing: an interface that disappears mid-life (a radio
 removed or disabled) answers NOT_FOUND on its read, and the poll drops that
 interface and reads the survivors rather than failing the whole router — one
 vanished interface must not cost the router's entire presence or raise a
-misleading unreachable repair; an emptied cache is re-listed on the next
-poll, so an added radio is picked up too. If that re-list is empty too —
+misleading unreachable repair; if *every* interface fails that way in a
+single poll — the cache emptying mid-poll — the poll raises that
+no-interfaces state at once instead of publishing an empty client table:
+total read failure is not evidence of absence, so the devices keep their
+last honest state until real evidence returns; an emptied cache is re-listed
+on the next poll, so an added radio is picked up too. If that re-list is empty too —
 every radio gone — the router still answers ubus but has no interface to
 read: a distinct *no-interfaces* state, not unreachability. R6's clock still
 runs, but the repair it raises must be worded for a reachable router with no

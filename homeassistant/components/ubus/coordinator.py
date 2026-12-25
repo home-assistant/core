@@ -261,6 +261,8 @@ class _UbusHost:
             if not interfaces:
                 raise UbusNoInterfacesError("no hostapd interfaces reported")
             self._hostapd = interfaces
+        had_interfaces = bool(self._hostapd)
+        successful_reads = 0
         for interface in self._hostapd:
             interface_read_at = dt_util.utcnow()
             try:
@@ -273,10 +275,18 @@ class _UbusHost:
                 # subclasses this.
                 self._hostapd = tuple(i for i in self._hostapd if i != interface)
                 continue
+            successful_reads += 1
             for mac, client in result.clients.items():
                 if client.authorized and mac not in authorized:
                     authorized[mac] = interface_read_at
 
+        if had_interfaces and not successful_reads:
+            # Every interface vanished mid-poll: an empty table is not
+            # evidence of absence, so publish nothing and raise the
+            # no-interfaces state instead (§4, _UbusHost; §8).
+            raise UbusNoInterfacesError(
+                "every hostapd interface vanished during the poll"
+            )
         await self._async_refresh_hostnames(set(authorized))
         clients = {
             mac: ClientStamp(time=stamp, hostname=self._mac2name.get(mac))

@@ -871,6 +871,58 @@ async def test_vanished_interface_is_dropped_and_the_router_still_answers(
     assert client.get_hostapd_clients.call_count == 3
 
 
+async def test_every_interface_vanishing_mid_poll_raises_no_interfaces(
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+    mock_ubus_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """A poll in which every interface vanishes publishes nothing (§4, _UbusHost).
+
+    An empty table from total read failure is not evidence of absence: the
+    no-interfaces repair is raised instead, and the device keeps its last
+    honest state rather than being stamped away.
+    """
+    entry = _entry(hass)
+    _coordinator(hass, engine, entry)
+    client = mock_ubus_client.return_value
+
+    await _interval_round(hass, freezer)
+    assert engine.async_get_verdict(MAC_PHONE).state == STATE_HOME
+
+    def side_effect(interface: str) -> HostapdClients:
+        raise UbusNotFoundError("no such interface")
+
+    client.get_hostapd_clients.side_effect = side_effect
+    await _interval_round(hass, freezer)
+
+    assert client.get_hostapd_clients.call_count == 4  # two reads, then two again
+    # Nothing was published: the failed poll's empty table is not a view, so
+    # the phone keeps its last honest state.
+    assert engine.async_get_verdict(MAC_PHONE).state == STATE_HOME
+
+    # The failure is recorded; the clock raises the repair at the threshold,
+    # worded for the no-interfaces state rather than unreachability (§4,
+    # _UbusHost; §9, R6).
+    freezer.tick(ROUTER_UNREACHABLE_THRESHOLD + timedelta(seconds=1))
+    await _interval_round(hass, freezer)
+
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"{ISSUE_ROUTER_NO_INTERFACES}_{_subentry(entry).subentry_id}"
+    )
+    assert issue is not None
+    assert (
+        issue_registry.async_get_issue(
+            DOMAIN, f"{ISSUE_ROUTER_UNREACHABLE}_{_subentry(entry).subentry_id}"
+        )
+        is None
+    )
+    # The sighting aged out with no successful read in between, and no
+    # absence was ever attested: the device is unavailable, not stamped away.
+    assert engine.async_get_verdict(MAC_PHONE).state != STATE_NOT_HOME
+
+
 async def test_rehost_restarts_the_never_answered_clock(
     hass: HomeAssistant,
     engine: PresenceEngine,
