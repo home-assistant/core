@@ -140,24 +140,39 @@ class PollQueue:
             outcome: Any = await submit.poll()
         except Exception as err:  # noqa: BLE001 — the error is delivered to the callback
             outcome = err
-        self._settle(submit, outcome)
+        try:
+            self._settle(submit, outcome)
+        except Exception:
+            _LOGGER.exception("Error settling the poll for %s", submit.address)
 
     def _settle(self, submit: _Submit, outcome: Any) -> None:
-        """Hand the outcome to the submitter, answer any skip, then spend the slot."""
+        """Hand the outcome to the submitter, answer any skip, then spend the slot.
+
+        A callback that raises must not strand the skip record or the freed
+        slot: the record is popped up front, and the skip's answer and the
+        drainage run in nested finallys.
+        """
         if self._in_flight.get(submit.address) is submit:
             del self._in_flight[submit.address]
-        submit.callback(outcome)
         # The running poll answers for the skipped submitter too — but only with
         # an outcome that belongs to *its* settings. A skip recorded under a
         # different signature gets the stale marker, never the superseded poll's
         # result or exception, so a reconfigure mid-poll is discarded and chased
         # instead of applied to the new settings (§4, PollQueue). The settle is
         # what tells the follow-up chase it may re-submit.
-        if (skipped := self._skips.pop(submit.address, None)) is not None:
-            skipped.callback(
-                outcome if skipped.signature == submit.signature else STALE_OUTCOME
-            )
-        self._drain()
+        skipped = self._skips.pop(submit.address, None)
+        try:
+            submit.callback(outcome)
+        finally:
+            try:
+                if skipped is not None:
+                    skipped.callback(
+                        outcome
+                        if skipped.signature == submit.signature
+                        else STALE_OUTCOME
+                    )
+            finally:
+                self._drain()
 
     def _drain(self) -> None:
         """Spend the freed slot on the FIFO head, the longest-waiting submit."""

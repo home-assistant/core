@@ -170,6 +170,51 @@ async def test_skip_across_signature_change_is_answered_stale(
     assert not queue.was_skipped("10.0.0.1")
 
 
+def _raising_callback(outcome: Any) -> None:
+    """A result callback that raises on settlement."""
+    raise RuntimeError("callback blew up")
+
+
+async def test_a_raising_callback_still_answers_the_skip_and_drains(
+    hass: HomeAssistant,
+) -> None:
+    """A result callback that raises must not strand the skip record or the slot.
+
+    The skip is answered and the freed slot spent on the FIFO head whatever
+    the primary callback does — a broken callback must not stall the deferred
+    polls behind it (§4, PollQueue).
+    """
+    queue = PollQueue(hass)
+    gates: list[Gate] = []
+    for index in range(MAX_CONCURRENT_POLLS):
+        gate = Gate()
+        gates.append(gate)
+        callback = _raising_callback if index == 0 else MagicMock()
+        queue.submit(f"10.0.0.{index}", "sig", gate, callback)
+    await hass.async_block_till_done()
+
+    skipped_callback = MagicMock()
+    queue.submit("10.0.0.0", "sig", Gate("never"), skipped_callback)
+    await hass.async_block_till_done()
+    assert queue.was_skipped("10.0.0.0")
+
+    extra = Gate()
+    queue.submit("10.0.1.9", "sig", extra, MagicMock())
+    await hass.async_block_till_done()
+    assert queue.deferred("10.0.1.9")
+
+    gates[0].event.set()
+    await hass.async_block_till_done()
+
+    # The skip is answered and the slot spent on the FIFO head, though the
+    # primary callback raised.
+    skipped_callback.assert_called_once_with("result")
+    assert not queue.was_skipped("10.0.0.0")
+    assert queue.in_flight("10.0.1.9")
+    assert not queue.deferred("10.0.1.9")
+    assert extra.calls == 1
+
+
 async def test_poll_error_is_delivered_to_the_callback(hass: HomeAssistant) -> None:
     """Test a raising poll settles with its exception."""
     queue = PollQueue(hass)
