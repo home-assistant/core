@@ -133,7 +133,13 @@ class MigrationZoneRepairFlow(_MigrationRepairFlow):
             self.hass, DEFAULT_ZONE, exclude_entry_id=self.entry_id
         )
         if holder is None:
-            # zone.home is free now: let the migration re-decide for this entry.
+            # zone.home is free now: this entry becomes its holder. Record
+            # the decision before retrying — the trackers' options caused the
+            # refusal, and a retry on unchanged data would infer the same
+            # mixed or dead zone and refuse again (§11).
+            self.hass.config_entries.async_update_entry(
+                entry, data={**entry.data, CONF_ZONE: DEFAULT_ZONE}
+            )
             await self.hass.config_entries.async_retry_migration(self.entry_id)
             entry = self._entry()
             if entry is None or entry.state is not ConfigEntryState.LOADED:

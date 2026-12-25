@@ -16,6 +16,7 @@ from pytest_homeassistant.components.repairs import (
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components.device_tracker.const import (
+    CONF_ASSOCIATED_ZONE,
     DOMAIN as DEVICE_TRACKER_DOMAIN,
 )
 from homeassistant.components.ubus.const import (
@@ -36,7 +37,7 @@ from homeassistant.helpers import (
 )
 from homeassistant.setup import async_setup_component
 
-from .conftest import MOCK_CONFIG, MOCK_HOST
+from .conftest import MAC_LAPTOP, MAC_PHONE, MOCK_CONFIG, MOCK_HOST
 
 OTHER_HOST = "10.0.0.2"
 
@@ -76,6 +77,21 @@ async def _start_flow(
     assert await async_setup_component(hass, "repairs", {})
     client = await hass_client()
     return client, await start_repair_fix_flow(client, DOMAIN, issue_id)
+
+
+def _add_tracker_entity(
+    hass: HomeAssistant, entry: MockConfigEntry, mac: str, *, associated_zone: str
+) -> er.RegistryEntry:
+    """Create a registry tracker owned by the entry with a zone association."""
+    entity = er.async_get(hass).async_get_or_create(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, mac, config_entry=entry
+    )
+    er.async_get(hass).async_update_entity_options(
+        entity.entity_id,
+        DEVICE_TRACKER_DOMAIN,
+        {CONF_ASSOCIATED_ZONE: associated_zone},
+    )
+    return entity
 
 
 # ---------------------------------------------------------------------------
@@ -212,6 +228,49 @@ async def test_zone_repair_consolidate_home_free_retries(
     assert second.state is ConfigEntryState.LOADED
     assert second.version == CEV_2
     assert second.data == {CONF_ZONE: "zone.home"}
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_zone_repair_consolidate_home_free_resolves_mixed_tracker_zones(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Consolidate records the decision when tracker options caused the refusal.
+
+    A retry on unchanged data would re-run the tracker inference and refuse
+    again: the mixed ``associated_zone`` options that caused the refusal are
+    not a zone decision, so the consolidate choice is written into the entry
+    before the migration retries (§11).
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        entry_id="first",
+        version=1,
+        data=dict(MOCK_CONFIG),
+        title="First",
+    )
+    entry.add_to_hass(hass)
+    _add_tracker_entity(hass, entry, MAC_PHONE, associated_zone="zone.work")
+    _add_tracker_entity(hass, entry, MAC_LAPTOP, associated_zone="zone.home")
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.MIGRATION_ERROR
+    issue_id = f"{ISSUE_MIGRATION_ZONE}_{entry.entry_id}"
+
+    client, result = await _start_flow(hass, hass_client, issue_id)
+    result = await process_repair_fix_flow(
+        client, result["flow_id"], {"resolution": "consolidate"}
+    )
+
+    assert result["type"] == "create_entry"
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.version == CEV_2
+    assert entry.data == {CONF_ZONE: "zone.home"}
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
 
