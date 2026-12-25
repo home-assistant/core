@@ -3,6 +3,9 @@
     "binary_sensor": {
       "epex_tomorrow_available": {
         "default": "mdi:calendar-clock"
+      },
+      "happy_hours_active": {
+        "default": "mdi:sun-clock"
       }
     },
     "sensor": {
@@ -176,6 +179,12 @@
       },
       "gas_price_offtake_per_m3_excl_vat": {
         "default": "mdi:meter-gas"
+      },
+      "happy_hours_next_end": {
+        "default": "mdi:sun-clock-outline"
+      },
+      "happy_hours_next_start": {
+        "default": "mdi:sun-clock"
       },
       "network_injection_slot": {
         "default": "mdi:transmission-tower-import"

@@ -16,6 +16,9 @@ from aioengiebelgium import (
     EngieBeError,
     EpexGranularity,
     EpexSlot,
+    FeatureFlagKey,
+    HappyHourEvent,
+    HappyHourWindow,
     MonthlyPeaks,
     Peak,
     PriceSlot,
@@ -38,6 +41,7 @@ from .const import (
     BRUSSELS_TIME_ZONE,
     DOMAIN,
     EPEX_SCAN_INTERVAL,
+    HAPPY_HOURS_SCAN_INTERVAL,
     LOGGER,
     PEAKS_SCAN_INTERVAL,
     PRICES_SCAN_INTERVAL,
@@ -529,6 +533,73 @@ class EngieBeTouCoordinator(_EngieBeBoundaryCoordinator[EngieBeTouData]):
                     if transition is not None:
                         transitions.append(transition)
         return min(transitions, default=None)
+
+
+@dataclass(frozen=True)
+class EngieBeHappyHoursData:
+    """Happy Hours enrollment and windows of one business agreement."""
+
+    enrolled: bool
+    event: HappyHourEvent
+
+    def current_or_next_window(self, now: datetime) -> HappyHourWindow | None:
+        """Return the window running at the given moment, or else the next one."""
+        return next((window for window in self.event.windows if window.end > now), None)
+
+
+class EngieBeHappyHoursCoordinator(_EngieBeBoundaryCoordinator[EngieBeHappyHoursData]):
+    """Coordinator that fetches the Happy Hours of one business agreement."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: EngieBeConfigEntry,
+        client: EngieBeClient,
+        ban: str,
+    ) -> None:
+        """Initialize the Happy Hours coordinator for one business agreement."""
+        super().__init__(
+            hass,
+            config_entry,
+            client,
+            ban,
+            name="happy_hours",
+            update_interval=HAPPY_HOURS_SCAN_INTERVAL,
+        )
+
+    def unique_id(self, key: str) -> str:
+        """Return the unique ID of the Happy Hours entity with the given key."""
+        return f"{self.ban}_{key}"
+
+    @override
+    async def _async_update_data(self) -> EngieBeHappyHoursData:
+        """Fetch the enrollment flag and, when enrolled, the Happy Hours windows."""
+        with _raise_update_errors():
+            flag = await self.client.async_get_feature_flag(
+                self.ban, FeatureFlagKey.HAPPY_HOURS_SERVICE_ENABLED
+            )
+            event = (
+                await self.client.async_get_happy_hour_event(self.ban)
+                if flag.value
+                else HappyHourEvent()
+            )
+        data = EngieBeHappyHoursData(enrolled=flag.value, event=event)
+        self._async_arm_next_boundary(data)
+        return data
+
+    @override
+    def _next_transition(self, data: EngieBeHappyHoursData) -> datetime | None:
+        """Return the earliest window start or end after now."""
+        now = dt_util.utcnow()
+        return min(
+            (
+                boundary
+                for window in data.event.windows
+                for boundary in (window.start, window.end)
+                if boundary > now
+            ),
+            default=None,
+        )
 
 
 class EngieBeEpexCoordinator(DataUpdateCoordinator[EngieBeEpexData]):

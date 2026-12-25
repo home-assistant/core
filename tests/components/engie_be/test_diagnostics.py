@@ -24,6 +24,8 @@ from homeassistant.core import HomeAssistant
 from .conftest import (
     build_bi_horaire_tou_schedule,
     build_epex_payload,
+    build_happy_hour_event,
+    build_happy_hours_flag,
     build_monthly_peaks,
     build_peak,
     build_tou_schedules,
@@ -74,6 +76,33 @@ async def test_diagnostics_dynamic_tariff(
 
 
 @pytest.mark.usefixtures("frozen_afternoon")
+async def test_diagnostics_happy_hours(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the diagnostics of a household enrolled in Happy Hours."""
+    client = mock_engie_client.return_value
+    client.async_get_feature_flag.return_value = build_happy_hours_flag(enrolled=True)
+    client.async_get_happy_hour_event.return_value = build_happy_hour_event(
+        (
+            datetime(2026, 10, 3, 15, 0, tzinfo=BRUSSELS_TIME_ZONE),
+            datetime(2026, 10, 3, 17, 0, tzinfo=BRUSSELS_TIME_ZONE),
+        )
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    diagnostics = await get_diagnostics_for_config_entry(
+        hass, hass_client, mock_config_entry
+    )
+    assert [
+        household["happy_hours"] for household in diagnostics["households"].values()
+    ] == snapshot
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
 async def test_diagnostics_setup_retry(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
@@ -103,6 +132,7 @@ async def test_diagnostics_setup_retry(
         pytest.param("async_get_prices", id="prices"),
         pytest.param("async_get_monthly_peaks", id="peaks"),
         pytest.param("async_get_tou_schedules", id="tou"),
+        pytest.param("async_get_feature_flag", id="happy_hours"),
     ],
 )
 async def test_diagnostics_fetch_failure(

@@ -24,7 +24,7 @@ from homeassistant.exceptions import (
     ConfigEntryNotReady,
     HomeAssistantError,
 )
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
@@ -32,6 +32,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from .const import CONF_REFRESH_TOKEN, CONTRACTS_RETRY_INTERVAL, DOMAIN, LOGGER
 from .coordinator import (
     EngieBeEpexCoordinator,
+    EngieBeHappyHoursCoordinator,
     EngieBePeaksCoordinator,
     EngieBePricesCoordinator,
     EngieBeRelationsCoordinator,
@@ -64,6 +65,7 @@ class EngieBeHouseholdCoordinators:
 
     prices: EngieBePricesCoordinator
     peaks: EngieBePeaksCoordinator
+    happy_hours: EngieBeHappyHoursCoordinator
     is_dynamic: bool | None
     ban_device_id: str
     canonical_eans: dict[str, set[str]] | None = None
@@ -76,7 +78,7 @@ class EngieBeHouseholdCoordinators:
         """Return the coordinators the household runs."""
         return tuple(
             coordinator
-            for coordinator in (self.prices, self.peaks, self.tou)
+            for coordinator in (self.prices, self.peaks, self.happy_hours, self.tou)
             if coordinator is not None
         )
 
@@ -285,6 +287,61 @@ class EngieBeRuntimeData:
         return self._async_add_entities_for_new_bans(_tou_bans, add_entities)
 
     @callback
+    def async_add_happy_hours_entities(
+        self,
+        entity_registry: er.EntityRegistry,
+        platform: Platform,
+        keys: tuple[str, ...],
+        add_entities: Callable[[list[str]], None],
+    ) -> Callable[[], None]:
+        """Add Happy Hours entities when a household enrolls and remove them when it leaves."""
+        enrolled_bans: set[str] = set()
+        unsubs: list[Callable[[], None]] = []
+
+        @callback
+        def _async_update_households() -> None:
+            """Add or remove the entities of each household to match its last fetch."""
+            enrolled_bans.intersection_update(self.households)
+            new_bans: list[str] = []
+            for ban, household in self.households.items():
+                coordinator = household.happy_hours
+                if not coordinator.last_update_success:
+                    continue
+                if coordinator.data.enrolled:
+                    if ban not in enrolled_bans:
+                        new_bans.append(ban)
+                    continue
+                enrolled_bans.discard(ban)
+                _async_remove_happy_hours_entities(
+                    entity_registry, platform, keys, coordinator
+                )
+            if new_bans:
+                enrolled_bans.update(new_bans)
+                add_entities(new_bans)
+
+        @callback
+        def _async_follow_households(bans: list[str]) -> None:
+            """Follow the Happy Hours of new households."""
+            enrolled_bans.difference_update(bans)
+            unsubs.extend(
+                self.households[ban].happy_hours.async_add_listener(
+                    _async_update_households
+                )
+                for ban in bans
+            )
+            _async_update_households()
+
+        unsubs.append(self.async_add_household_entities(_async_follow_households))
+
+        @callback
+        def _async_unsubscribe() -> None:
+            """Stop following the households and their Happy Hours."""
+            for unsub in unsubs:
+                unsub()
+
+        return _async_unsubscribe
+
+    @callback
     def _async_add_entities_for_new_bans(
         self,
         select_bans: Callable[[], list[str]],
@@ -309,6 +366,27 @@ class EngieBeRuntimeData:
 
 
 type EngieBeConfigEntry = ConfigEntry[EngieBeRuntimeData]
+
+
+@callback
+def _async_remove_happy_hours_entities(
+    entity_registry: er.EntityRegistry,
+    platform: Platform,
+    keys: tuple[str, ...],
+    coordinator: EngieBeHappyHoursCoordinator,
+) -> None:
+    """Remove the Happy Hours entities of a household that this entry owns."""
+    for key in keys:
+        entity_id = entity_registry.async_get_entity_id(
+            platform, DOMAIN, coordinator.unique_id(key)
+        )
+        if entity_id is None:
+            continue
+        entity_entry = entity_registry.async_get(entity_id)
+        if TYPE_CHECKING:
+            assert entity_entry is not None
+        if entity_entry.config_entry_id == coordinator.config_entry.entry_id:
+            entity_registry.async_remove(entity_id)
 
 
 def _is_loaded(entry: EngieBeConfigEntry) -> bool:
@@ -395,6 +473,7 @@ async def _async_create_households(
         household = EngieBeHouseholdCoordinators(
             prices=prices,
             peaks=EngieBePeaksCoordinator(hass, entry, client, ban),
+            happy_hours=EngieBeHappyHoursCoordinator(hass, entry, client, ban),
             is_dynamic=is_dynamic,
             ban_device_id=ban_device.id,
             tou=_new_tou_coordinator(hass, entry, client, ban, is_dynamic),
