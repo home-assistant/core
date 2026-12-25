@@ -675,7 +675,6 @@ async def test_stream_tts_with_request_ids(
     [
         pytest.param("eleven_v3", id="eleven_v3"),
         pytest.param("eleven_v3_conversational", id="eleven_v3_conversational"),
-        pytest.param("eleven_v4", id="eleven_v4"),
         pytest.param("eleven_v4_turbo", id="eleven_v4_turbo"),
     ],
 )

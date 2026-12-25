@@ -31,7 +31,6 @@ MAX_REQUEST_IDS = 3
 MODELS_PREVIOUS_INFO_NOT_SUPPORTED = (
     "eleven_v3",
     "eleven_v3_conversational",
-    "eleven_v4",
     "eleven_v4_turbo",
 )
 
