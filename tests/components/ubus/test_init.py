@@ -675,6 +675,37 @@ async def test_migration_duplicate_address_conflict(
     assert "omega-secret" not in str(issue.translation_placeholders)
 
 
+async def test_migration_recorded_zone_still_answers_to_the_address_rule(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """The recorded-zone path refuses a router another entry wins (§11).
+
+    A CEV 1 entry whose data already carries a zone decision completes
+    through the migration's first path; the address rule guards that path
+    too, so an entry cannot take a router an already-migrated entry owns
+    and report the same router from a different zone.
+    """
+    _cev2_entry(hass, entry_id="alpha", zone_id="zone.home", host=MOCK_HOST)
+    refused = _cev1_entry(
+        hass,
+        entry_id="omega",
+        data={**MOCK_CONFIG, CONF_ZONE: "zone.work"},
+    )
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert refused.state is ConfigEntryState.MIGRATION_ERROR
+    assert (
+        issue_registry.async_get_issue(
+            DOMAIN, f"{ISSUE_MIGRATION_CONFLICT}_{refused.entry_id}"
+        )
+        is not None
+    )
+
+
 async def test_yaml_import_migrates_on_the_same_startup(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,

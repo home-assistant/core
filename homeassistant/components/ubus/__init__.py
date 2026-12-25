@@ -247,6 +247,20 @@ async def async_migrate_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> No
             raise ConfigEntryError(
                 translation_domain=DOMAIN, translation_key="migration_refused"
             )
+        # The address rule guards every completion path: a recorded zone
+        # decision does not entitle this entry to a router another entry wins
+        # by the duplicate rule, so two entries never report one router from
+        # different zones.
+        other = async_entry_for_router_address(
+            hass, host, exclude_entry_id=entry.entry_id
+        )
+        if other is not None and (
+            other.version != CEV_1 or other.entry_id < entry.entry_id
+        ):
+            _raise_migration_conflict_issue(hass, entry, other)
+            raise ConfigEntryError(
+                translation_domain=DOMAIN, translation_key="migration_refused"
+            )
         _complete_migration(hass, entry, zone_id)
         return
 
