@@ -303,11 +303,8 @@ def _infer_zone_from_trackers(
     entity_registry = er.async_get(hass)
     zones: set[str] = set()
     for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id):
-        scanner_options = entity.options.get(DEVICE_TRACKER_DOMAIN)
-        if scanner_options and (
-            associated_zone := scanner_options.get(CONF_ASSOCIATED_ZONE)
-        ):
-            zones.add(associated_zone)
+        scanner_options = entity.options.get(DEVICE_TRACKER_DOMAIN, {})
+        zones.add(scanner_options.get(CONF_ASSOCIATED_ZONE) or DEFAULT_ZONE)
     if not zones:
         return DEFAULT_ZONE
     if len(zones) > 1:

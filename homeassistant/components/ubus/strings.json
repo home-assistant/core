@@ -139,11 +139,11 @@
       "title": "Zone decision needed for {entry}"
     },
     "router_no_interfaces": {
-      "description": "The OpenWrt (ubus) router at {router} answers ubus but reports no WiFi interfaces, so no WiFi clients can be tracked. Presence tracking may be inaccurate until the router reports an interface again.",
+      "description": "The OpenWrt (ubus) router at {router} answers ubus but reports no WiFi interfaces. Check that WiFi is enabled and hostapd exposes its interfaces over ubus. If interval polling is disabled, refresh a tracker after correcting the problem. This issue clears after the next successful poll.",
       "title": "Router reports no WiFi interfaces"
     },
     "router_unreachable": {
-      "description": "The OpenWrt (ubus) router at {router} has not answered a poll successfully for more than 10 minutes. Presence tracking may be inaccurate until it answers again.",
+      "description": "The OpenWrt (ubus) router at {router} is not answering polls successfully. Check that the router is powered on, reachable from Home Assistant, and serving ubus. Reconfigure the router subentry if its address has changed. If interval polling is disabled, refresh a tracker after correcting the problem. This issue clears after the next successful poll.",
       "title": "Router unreachable"
     },
     "yaml_import_cannot_connect": {
@@ -159,7 +159,7 @@
       "title": "Zone already tracked"
     },
     "zone_missing": {
-      "description": "The OpenWrt (ubus) entry is bound to {zone}, which does not exist. Recreate the zone or reconfigure the entry to an existing zone.",
+      "description": "The OpenWrt (ubus) entry is bound to {zone}, which does not exist. Either reconfigure the entry to an existing zone, or recreate the zone and then reload this OpenWrt (ubus) entry from its integration page.",
       "title": "Zone missing"
     }
   },

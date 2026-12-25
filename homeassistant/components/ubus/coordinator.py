@@ -263,21 +263,24 @@ class _UbusHost:
             if not interfaces:
                 raise UbusNoInterfacesError("no hostapd interfaces reported")
             self._hostapd = interfaces
+        interfaces_changed = False
+        successful_read = False
         for interface in self._hostapd:
             interface_read_at = dt_util.utcnow()
             try:
                 result = await self.client.get_hostapd_clients(interface)
             except UbusNotFoundError:
-                # The interface vanished mid-life (a radio removed or
-                # disabled): drop it and read the survivors rather than
-                # failing the whole router; an emptied cache is re-listed on
-                # the next poll (§4, _UbusHost). UbusObjectNotFoundError
-                # subclasses this.
-                self._hostapd = tuple(i for i in self._hostapd if i != interface)
+                interfaces_changed = True
                 continue
+            successful_read = True
             for mac, client in result.clients.items():
                 if client.authorized and mac not in authorized:
                     authorized[mac] = interface_read_at
+
+        if interfaces_changed:
+            self._hostapd = ()
+        if not successful_read:
+            raise UbusNoInterfacesError("no hostapd interfaces reported")
 
         await self._async_refresh_hostnames(set(authorized))
         clients = {
@@ -544,7 +547,12 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
         # or if the router was reconfigured mid-poll (stale signature).
         if state is None or state.host is not host:
             return
-        if host.signature != expected_signature:
+        subentry = self.config_entry.subentries.get(subentry_id)
+        if subentry is None or (
+            _signature(subentry.data, subentry.title, subentry.unique_id)
+            != expected_signature
+        ):
+            self.async_schedule_follow_up()
             return
         if outcome is STALE_OUTCOME or (
             not isinstance(outcome, Exception)
