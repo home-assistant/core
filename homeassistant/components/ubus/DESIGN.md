@@ -299,8 +299,12 @@ disable would strand the user with an unreachable fix. Core fires
 notification `BaseScannerEntity` already uses to track its own associated
 zone — so the entry notices a deletion immediately: it tracks its bound
 zone's state changes the same way (`zone.home` always exists, so only a
-non-home binding can be deleted out from under an entry) and schedules its
-own reload on the removal. The reconcile's zone-existence check stays as a
+non-home binding can be deleted out from under an entry) and re-checks a
+removal before acting on it: a YAML zone reload removes and re-adds the zone
+entity within a blink, and reloading into that gap would fail validation
+with the zone missing and strand a healthy entry in `SETUP_ERROR`. The
+reload — and its repair — fires only when the zone is still gone at the
+re-check. The reconcile's zone-existence check stays as a
 backstop for a removal the entry never saw: it runs on the poll interval for
 a polling entry and on each follow-up for a polling-disabled one, so the
 state-change listener above remains the immediate detector, and a deletion in

@@ -317,6 +317,7 @@ async def test_zone_entity_removal_fails_the_load_and_heals(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,
     zone_entities: None,
+    freezer: FrozenDateTimeFactory,
     issue_registry: ir.IssueRegistry,
 ) -> None:
     """Removing the bound zone entity schedules the reload that fails the entry.
@@ -330,6 +331,11 @@ async def test_zone_entity_removal_fails_the_load_and_heals(
 
     hass.states.async_remove("zone.work")
     await hass.async_block_till_done()
+    # The removal re-checks before reloading: a real deletion reloads once
+    # the re-check lands (§3.1).
+    freezer.tick(timedelta(seconds=6))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert entry.state is ConfigEntryState.SETUP_ERROR
     issue_id = f"{ISSUE_ZONE_MISSING}_{entry.entry_id}"
@@ -353,10 +359,53 @@ async def test_zone_entity_removal_fails_the_load_and_heals(
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
 
+async def test_transient_zone_removal_stands_down(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    freezer: FrozenDateTimeFactory,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """A YAML zone blink does not strand a healthy entry in SETUP_ERROR (§3.1).
+
+    A YAML zone reload removes and re-adds the zone entity within a blink;
+    the re-check finds the zone back and stands down — no reload, no repair.
+    """
+    entry = _cev2_entry(hass, entry_id="blink", zone_id="zone.work", host=OTHER_HOST)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.state is ConfigEntryState.LOADED
+
+    hass.states.async_remove("zone.work")
+    await hass.async_block_till_done()
+    hass.states.async_set(
+        "zone.work",
+        "work",
+        {
+            "friendly_name": "Work",
+            "latitude": 33.0,
+            "longitude": -117.0,
+            "radius": 100.0,
+            "passive": False,
+        },
+    )
+
+    freezer.tick(timedelta(seconds=6))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert (
+        issue_registry.async_get_issue(DOMAIN, f"{ISSUE_ZONE_MISSING}_{entry.entry_id}")
+        is None
+    )
+
+
 async def test_zone_removal_reconfigure_picks_a_new_zone(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,
     zone_entities: None,
+    freezer: FrozenDateTimeFactory,
     issue_registry: ir.IssueRegistry,
 ) -> None:
     """The deleted-zone repair's first way out.
@@ -371,6 +420,9 @@ async def test_zone_removal_reconfigure_picks_a_new_zone(
 
     hass.states.async_remove("zone.work")
     await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=6))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert entry.state is ConfigEntryState.SETUP_ERROR
     issue_id = f"{ISSUE_ZONE_MISSING}_{entry.entry_id}"
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
@@ -477,6 +529,33 @@ async def test_migration_mixed_tracker_zones_refuse(
     entry = _cev1_entry(hass, entry_id="first")
     _add_tracker_entity(hass, entry, MAC_PHONE, associated_zone="zone.work")
     _add_tracker_entity(hass, entry, MAC_LAPTOP, associated_zone="zone.home")
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.MIGRATION_ERROR
+    assert (
+        issue_registry.async_get_issue(
+            DOMAIN, f"{ISSUE_MIGRATION_ZONE}_{entry.entry_id}"
+        )
+        is not None
+    )
+
+
+async def test_migration_mixed_named_and_default_tracker_zones_refuse(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """A named zone mixed with a tracker inheriting zone.home is mixed (§11).
+
+    A tracker whose options name no zone reports for zone.home by default, so
+    it counts alongside the named zone and leaves the decision to the repair
+    instead of the entry taking the named zone.
+    """
+    entry = _cev1_entry(hass, entry_id="first")
+    _add_tracker_entity(hass, entry, MAC_PHONE, associated_zone="zone.work")
+    _add_tracker_entity(hass, entry, MAC_LAPTOP)
     assert await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done()
 

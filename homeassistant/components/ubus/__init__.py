@@ -10,6 +10,7 @@ the entries whose zone or router binding cannot be decided.
 """
 
 from collections.abc import Mapping
+from datetime import datetime
 import logging
 from types import MappingProxyType
 from typing import Any
@@ -29,7 +30,7 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 from homeassistant.helpers.device_registry import AnyDeviceEntry
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
@@ -199,6 +200,11 @@ def _entry_configures_address(entry: UbusConfigEntry, address: str) -> bool:
         and subentry.data.get(CONF_HOST) == address
         for subentry in entry.subentries.values()
     )
+
+
+# A YAML zone reload removes and re-adds the zone entity within a blink; the
+# zone-removal re-check waits this long before reloading for a removal (§3.1).
+_ZONE_RECHECK_SECONDS = 5.0
 
 
 # ---------------------------------------------------------------------------
@@ -508,15 +514,30 @@ async def async_setup_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None
     # to a live window update (§4, wiring).
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
 
-    # The bound zone entity's removal schedules this entry's reload, whose
+    # The bound zone entity's removal re-checks before reloading, whose
     # validation fails and raises the zone-missing repair (§3.1). zone.home
     # always exists, so only a non-home binding can be deleted out from under
     # an entry; the reconcile's zone-existence check stays as a backstop.
     @callback
-    def _async_zone_removed(event: Event[EventStateChangedData]) -> None:
-        """Schedule a reload when the bound zone entity is removed."""
-        if event.data["new_state"] is None:
+    def _async_recheck_zone_removed(now: datetime) -> None:
+        """Reload only when the zone is still gone at the re-check."""
+        if hass.states.get(zone_id) is None:
             hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    @callback
+    def _async_zone_removed(event: Event[EventStateChangedData]) -> None:
+        """Re-check a zone removal before reloading for it (§3.1).
+
+        A YAML zone reload removes and re-adds the zone entity within a
+        blink; reloading into that gap fails validation with the zone
+        missing and strands a healthy entry in SETUP_ERROR.
+        """
+        if event.data["new_state"] is None:
+            entry.async_on_unload(
+                async_call_later(
+                    hass, _ZONE_RECHECK_SECONDS, _async_recheck_zone_removed
+                )
+            )
 
     entry.async_on_unload(
         async_track_state_change_event(hass, [zone_id], _async_zone_removed)
