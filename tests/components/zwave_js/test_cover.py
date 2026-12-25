@@ -1268,10 +1268,38 @@ async def test_window_covering_device_class(
 
 
 @pytest.mark.parametrize(
-    ("service", "level_change_property"),
+    ("slat_property_key", "slat_property_key_name", "keep_cover", "features"),
     [
-        (CoverService.OPEN_TILT, "levelChangeUp"),
-        (CoverService.CLOSE_TILT, "levelChangeDown"),
+        pytest.param(
+            WindowCoveringPropertyKey.HORIZONTAL_SLATS_ANGLE_NO_POSITION,
+            "Horizontal Slats Angle (no position)",
+            True,
+            CoverEntityFeature.OPEN
+            | CoverEntityFeature.CLOSE
+            | CoverEntityFeature.SET_POSITION
+            | CoverEntityFeature.STOP
+            | CoverEntityFeature.OPEN_TILT
+            | CoverEntityFeature.CLOSE_TILT
+            | CoverEntityFeature.STOP_TILT,
+            id="cover_with_slats",
+        ),
+        pytest.param(
+            WindowCoveringPropertyKey.VERTICAL_SLATS_ANGLE_NO_POSITION,
+            "Vertical Slats Angle (no position)",
+            False,
+            CoverEntityFeature.OPEN_TILT
+            | CoverEntityFeature.CLOSE_TILT
+            | CoverEntityFeature.STOP_TILT,
+            id="slats_only",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("service", "level_change_property", "level_change_value"),
+    [
+        (CoverService.OPEN_TILT, "levelChangeUp", True),
+        (CoverService.CLOSE_TILT, "levelChangeDown", True),
+        (CoverService.STOP_TILT, "levelChangeUp", False),
     ],
 )
 async def test_window_covering_no_position_tilt(
@@ -1279,25 +1307,37 @@ async def test_window_covering_no_position_tilt(
     client: MagicMock,
     window_covering_outbound_bottom_state: dict[str, Any],
     integration: MockConfigEntry,
+    slat_property_key: WindowCoveringPropertyKey,
+    slat_property_key_name: str,
+    keep_cover: bool,
+    features: CoverEntityFeature,
     service: CoverService,
     level_change_property: str,
+    level_change_value: bool,
 ) -> None:
     """Test slats without position support are moved with level changes.
 
-    Their target value is read-only, so writing it would fail.
+    Their target value is read-only, so writing it would fail. The slats are
+    either the tilt of a cover or, when they are the node's only parameter, the
+    primary value of a tilt-only cover.
     """
     node_state = copy.deepcopy(window_covering_outbound_bottom_state)
-    slat_values = [
-        _rekey_window_covering_value(
-            value, WindowCoveringPropertyKey.HORIZONTAL_SLATS_ANGLE_NO_POSITION
-        )
+    cover_values = [
+        value
         for value in node_state["values"]
         if value.get("commandClass") == CommandClass.WINDOW_COVERING
     ]
+    slat_values = [
+        _rekey_window_covering_value(value, slat_property_key) for value in cover_values
+    ]
     for value in slat_values:
-        value["propertyKeyName"] = "Horizontal Slats Angle (no position)"
+        value["propertyKeyName"] = slat_property_key_name
         if value["property"] == "targetValue":
             value["metadata"]["writeable"] = False
+    if not keep_cover:
+        node_state["values"] = [
+            value for value in node_state["values"] if value not in cover_values
+        ]
     node_state["values"].extend(slat_values)
     node = Node(client, node_state)
     client.driver.controller.emit("node added", {"node": node})
@@ -1307,15 +1347,7 @@ async def test_window_covering_no_position_tilt(
     assert len(states) == 1
     entity_id = states[0].entity_id
     # The tilt has no position to set, but can still be opened and closed
-    assert states[0].attributes[EntityStateAttribute.SUPPORTED_FEATURES] == (
-        CoverEntityFeature.OPEN
-        | CoverEntityFeature.CLOSE
-        | CoverEntityFeature.SET_POSITION
-        | CoverEntityFeature.STOP
-        | CoverEntityFeature.OPEN_TILT
-        | CoverEntityFeature.CLOSE_TILT
-        | CoverEntityFeature.STOP_TILT
-    )
+    assert states[0].attributes[EntityStateAttribute.SUPPORTED_FEATURES] == features
     client.async_send_command.reset_mock()
 
     await hass.services.async_call(
@@ -1330,9 +1362,9 @@ async def test_window_covering_no_position_tilt(
             "commandClass": CommandClass.WINDOW_COVERING,
             "endpoint": 0,
             "property": level_change_property,
-            "propertyKey": WindowCoveringPropertyKey.HORIZONTAL_SLATS_ANGLE_NO_POSITION,
+            "propertyKey": slat_property_key,
         },
-        "value": True,
+        "value": level_change_value,
     }
 
 

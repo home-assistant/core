@@ -500,7 +500,8 @@ class ZWaveWindowCovering(CoverPositionMixin, CoverTiltMixin):
                     self._attr_supported_features ^= set_position_feature
 
         # Slats without position support have a read-only target value and can
-        # only be moved with level changes, so open and close them with those
+        # only be moved with level changes. Both ends of their range are closed,
+        # so open tilt moves past the open angle and keeps going until stopped
         self._tilt_up_value: ZwaveValue | None = None
         self._tilt_down_value: ZwaveValue | None = None
         if tilt_value and tilt_value.property_key in NO_POSITION_PROPERTY_KEYS:
