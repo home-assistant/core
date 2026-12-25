@@ -1370,7 +1370,13 @@ async def test_ephemeral_key_command_rejected_once_unloading(
         msg = await websocket_client.receive_json()
 
     assert not msg["success"]
-    assert msg["error"]["code"] == error_code
+    assert msg["error"] == {
+        "code": error_code,
+        "message": (
+            "The request was not sent because the integration is unloading. "
+            "Try again in a moment"
+        ),
+    }
     assert aioclient_mock.mock_calls[calls_before:] == []
 
 

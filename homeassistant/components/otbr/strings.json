@@ -52,6 +52,9 @@
     },
     "router_has_no_dataset": {
       "message": "The OTBR is not part of a Thread network"
+    },
+    "unloading": {
+      "message": "The request was not sent because the integration is unloading. Try again in a moment."
     }
   },
   "issues": {

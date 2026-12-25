@@ -260,7 +260,9 @@ class OTBRData:
     async def _activate_ephemeral_key(self, lifetime: int) -> tuple[str, int, float]:
         """Activate ephemeral key mode while holding the lock."""
         if self.unloading:
-            raise HomeAssistantError("OTBR entry is unloading")
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="unloading"
+            )
         # A key handed out by this instance may still be shown in a dialog, so
         # don't silently replace it for a second caller
         if self.active_ephemeral_key is not None:
@@ -312,7 +314,9 @@ class OTBRData:
             # Only the cleanup on unload may still run, a late request could revoke
             # a key created through the reloaded entry
             if self.unloading and not only_if_active:
-                raise HomeAssistantError("OTBR entry is unloading")
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN, translation_key="unloading"
+                )
             # The router dropped an expired key on its own; deleting now could
             # revoke a key another controller activated since
             if (
