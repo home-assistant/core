@@ -1,7 +1,8 @@
 """Test the Switch config flow."""
 
+import asyncio
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import probatio
 import pytest
@@ -1621,6 +1622,61 @@ async def test_options_climate_temperature_limits_migrated(
     assert state.attributes["max_temp"] == 25.0
 
 
+async def test_options_cover_supported_speeds(hass: HomeAssistant) -> None:
+    """Test the cover speeds are shown in the position section."""
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "name": "My template",
+            "template_type": "cover",
+            "state": "{{ 'open' }}",
+            "set_cover_position": [],
+            "supported_speeds": ["slow", "fast"],
+        },
+        title="My template",
+        version=3,
+        minor_version=1,
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("cover.my_template")
+    assert state.attributes["supported_speeds"] == ["slow", "fast"]
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    position_section = result["data_schema"].schema["position_options"]
+    assert get_schema_suggested_value(
+        position_section.schema.schema, "supported_speeds"
+    ) == ["slow", "fast"]
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "state": "{{ 'open' }}",
+            "position_options": {
+                "set_cover_position": [],
+                "supported_speeds": ["slow", "medium", "fast"],
+            },
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "name": "My template",
+        "template_type": "cover",
+        "state": "{{ 'open' }}",
+        "set_cover_position": [],
+        "supported_speeds": ["slow", "medium", "fast"],
+    }
+    await hass.async_block_till_done()
+
+    # The entry is reloaded with the edited speeds
+    state = hass.states.get("cover.my_template")
+    assert state.attributes["supported_speeds"] == ["slow", "medium", "fast"]
+
+
 LIGHT_OPTIONS = {
     "name": "My template",
     "template_type": "light",
@@ -2157,6 +2213,49 @@ async def test_options_light_deprecated_temperature(
         "turn_off": [],
         **expected_options,
     }
+
+
+async def test_options_light_deprecated_temperature_rejected_input(
+    hass: HomeAssistant,
+) -> None:
+    """Test a rejected input keeps the deprecated light temperature for the retry."""
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={**LIGHT_OPTIONS, "temperature": "{{ 500 }}"},
+        title="My template",
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "turn_on": INVALID_ACTION,
+            "turn_off": [],
+            "color_temperature_options": {
+                "set_temperature": [],
+                "temperature_kelvin": "{{ 2000 }}",
+            },
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "invalid_action"}
+    section_schema = _color_temperature_schema(result["data_schema"])
+    assert _get_schema_key(section_schema, "temperature") is not None
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "turn_on": [],
+            "turn_off": [],
+            "color_temperature_options": {"set_temperature": []},
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {**LIGHT_OPTIONS, "temperature": "{{ 500 }}"}
 
 
 async def test_options_media_player_sections(hass: HomeAssistant) -> None:
@@ -2967,6 +3066,15 @@ WATER_HEATER_REQUIRED = {
 CLIMATE_HVAC_MODE_INPUT = {
     "hvac_mode_options": {"hvac_modes": "{{ ['off', 'heat'] }}", "set_hvac_mode": []}
 }
+INVALID_ACTION = [{}]
+UNKNOWN_DEVICE_ACTION = [
+    {
+        "device_id": "unknown_device",
+        "domain": "light",
+        "entity_id": "light.one",
+        "type": "turn_off",
+    }
+]
 REQUIRED_OPTION_ERROR = (
     "Required option: '{0}' is missing for option '{1}'. "
     "Remove '{1}' from your config or add '{0}'."
@@ -2976,6 +3084,27 @@ REQUIRED_OPTION_ERROR = (
 @pytest.mark.parametrize(
     ("template_type", "state_template", "extra_user_input", "error"),
     [
+        pytest.param(
+            "cover",
+            "{{ 'open' }}",
+            {"open_cover": INVALID_ACTION, "close_cover": []},
+            {"open_cover": "Unable to determine action at '[0]'"},
+            id="cover_invalid_action",
+        ),
+        pytest.param(
+            "cover",
+            "{{ 'open' }}",
+            {"position_options": {"set_cover_position": INVALID_ACTION}},
+            {"set_cover_position": "Unable to determine action at '[0]'"},
+            id="cover_invalid_action_in_section",
+        ),
+        pytest.param(
+            "lock",
+            "{{ 'locked' }}",
+            {"lock": [], "unlock": UNKNOWN_DEVICE_ACTION},
+            {"unlock": "Unknown device 'unknown_device' at '[0]'"},
+            id="lock_unknown_device",
+        ),
         ("binary_sensor", "{{", {}, {"state": EARLY_END_ERROR}),
         ("sensor", "{{", {}, {"state": EARLY_END_ERROR}),
         (
@@ -4578,3 +4707,256 @@ async def test_preview_this_variable_options_flow(
 
     msg = await client.receive_json()
     assert msg["event"]["state"] == expected_state
+
+
+@pytest.mark.parametrize(
+    ("template_type", "invalid_input", "valid_input", "options"),
+    [
+        pytest.param(
+            "button",
+            {"press": INVALID_ACTION},
+            {"press": []},
+            {"press": []},
+            id="button",
+        ),
+        pytest.param(
+            "cover",
+            {"position_options": {"set_cover_position": INVALID_ACTION}},
+            {"position_options": {"set_cover_position": []}},
+            {"set_cover_position": []},
+            id="cover_action_in_section",
+        ),
+        pytest.param(
+            "lock",
+            {"lock": [], "unlock": UNKNOWN_DEVICE_ACTION},
+            {"lock": [], "unlock": []},
+            {"lock": [], "unlock": []},
+            id="lock_unknown_device",
+        ),
+    ],
+)
+async def test_config_flow_invalid_action(
+    hass: HomeAssistant,
+    template_type: str,
+    invalid_input: dict[str, Any],
+    valid_input: dict[str, Any],
+    options: dict[str, Any],
+) -> None:
+    """Test the config flow rejects an action the entity cannot set up."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": template_type}
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"name": "My template", **invalid_input}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "invalid_action"}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"name": "My template", **valid_input}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["options"] == {
+        "name": "My template",
+        "template_type": template_type,
+        **options,
+    }
+
+
+async def test_options_flow_invalid_action(hass: HomeAssistant) -> None:
+    """Test the options flow rejects an invalid action and stores a valid one as entered."""
+    options = {
+        "name": "My template",
+        "template_type": "switch",
+        "value_template": "{{ true }}",
+        "turn_on": [],
+        "turn_off": [],
+    }
+    config_entry = MockConfigEntry(
+        data={}, domain=DOMAIN, options=options, title="My template"
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "value_template": "{{ true }}",
+            "turn_on": INVALID_ACTION,
+            "turn_off": [],
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "invalid_action"}
+    assert config_entry.options == options
+
+    turn_on = [{"action": "light.turn_on", "target": {"entity_id": "light.one"}}]
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={"value_template": "{{ true }}", "turn_on": turn_on, "turn_off": []},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        **options,
+        "turn_on": [{"action": "light.turn_on", "target": {"entity_id": "light.one"}}],
+    }
+
+
+async def test_option_flow_preview_invalid_action(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test the option flow preview shows an invalid action on its field."""
+    client = await hass_ws_client(hass)
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "name": "My template",
+            "template_type": "switch",
+            "value_template": "{{ true }}",
+            "turn_on": [],
+            "turn_off": [],
+        },
+        title="My template",
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+
+    await client.send_json_auto_id(
+        {
+            "type": "template/start_preview",
+            "flow_id": result["flow_id"],
+            "flow_type": "options_flow",
+            "user_input": {
+                "value_template": "{{ true }}",
+                "turn_on": INVALID_ACTION,
+                "turn_off": [],
+            },
+        }
+    )
+    msg = await client.receive_json()
+    assert not msg["success"]
+    assert msg["error"] == {
+        "code": "invalid_user_input",
+        "message": {"turn_on": "Unable to determine action at '[0]'"},
+    }
+
+
+async def test_config_flow_preview_closed_during_validation(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test the preview does not start when the connection closes during validation."""
+    client = await hass_ws_client(hass)
+    validating = asyncio.Event()
+    release = asyncio.Event()
+
+    async def blocked_validation(hass: HomeAssistant, actions: Any) -> list[Any]:
+        validating.set()
+        await release.wait()
+        return actions
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "switch"}
+    )
+
+    preview_entity = Mock()
+    with (
+        patch(
+            "homeassistant.components.template.config_flow.async_validate_actions",
+            blocked_validation,
+        ),
+        patch.dict(
+            "homeassistant.components.template.config_flow.CREATE_PREVIEW_ENTITY",
+            {"switch": preview_entity},
+        ),
+    ):
+        await client.send_json_auto_id(
+            {
+                "type": "template/start_preview",
+                "flow_id": result["flow_id"],
+                "flow_type": "config_flow",
+                "user_input": {
+                    "name": "My template",
+                    "value_template": "{{ true }}",
+                    "turn_on": [],
+                    "turn_off": [],
+                },
+            }
+        )
+        await validating.wait()
+        await client.close()
+        release.set()
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    preview_entity.assert_not_called()
+
+
+async def test_config_flow_preview_unsubscribed_during_validation(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test the preview ends with a result when it is unsubscribed during validation."""
+    client = await hass_ws_client(hass)
+    validating = asyncio.Event()
+    release = asyncio.Event()
+
+    async def blocked_validation(hass: HomeAssistant, actions: Any) -> list[Any]:
+        validating.set()
+        await release.wait()
+        return actions
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "switch"}
+    )
+
+    preview_entity = Mock()
+    start_preview = {
+        "type": "template/start_preview",
+        "flow_id": result["flow_id"],
+        "flow_type": "config_flow",
+        "user_input": {
+            "name": "My template",
+            "value_template": "{{ true }}",
+            "turn_on": [],
+            "turn_off": [],
+        },
+    }
+    with (
+        patch(
+            "homeassistant.components.template.config_flow.async_validate_actions",
+            blocked_validation,
+        ),
+        patch.dict(
+            "homeassistant.components.template.config_flow.CREATE_PREVIEW_ENTITY",
+            {"switch": preview_entity},
+        ),
+    ):
+        await client.send_json_auto_id(start_preview)
+        await validating.wait()
+        await client.send_json_auto_id(
+            {"type": "unsubscribe_events", "subscription": start_preview["id"]}
+        )
+        msg = await client.receive_json()
+        assert msg["id"] == start_preview["id"] + 1
+        assert msg["success"]
+
+        release.set()
+        msg = await client.receive_json()
+        assert msg["id"] == start_preview["id"]
+        assert msg["success"]
+
+    preview_entity.assert_not_called()

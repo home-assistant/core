@@ -45,6 +45,9 @@
   "device": {
     "intrusion_system": {
       "name": "Alarm system"
+    },
+    "water_alarm_system": {
+      "name": "Water alarm system"
     }
   },
   "entity": {
@@ -110,6 +113,9 @@
       },
       "smoke_test": {
         "name": "Start self-test"
+      },
+      "water_alarm_mute": {
+        "name": "Mute alarm"
       }
     },
     "event": {
@@ -373,6 +379,19 @@
       },
       "humidity_rating": {
         "name": "Humidity rating"
+      },
+      "next_operation_mode": {
+        "name": "Next operation mode",
+        "state": {
+          "automatic": "[%key:common::state::auto%]",
+          "manual": "[%key:common::state::manual%]"
+        }
+      },
+      "next_setpoint_change": {
+        "name": "Next setpoint change"
+      },
+      "next_setpoint_temperature": {
+        "name": "Next setpoint temperature"
       },
       "open_windows_doors": {
         "name": "Open doors and windows"
