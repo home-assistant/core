@@ -77,7 +77,7 @@ async def test_corrupt_response_body_not_logged(
     mock_c4_director: MagicMock,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test the body of an unparseable response stays out of the log.
+    """Test the body of an unparsable response stays out of the log.
 
     Only the opt-in debug traceback still carries the original exception.
     """
