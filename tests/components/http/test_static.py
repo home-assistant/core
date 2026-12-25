@@ -44,6 +44,26 @@ async def test_static_resource_show_index(
     assert resp.content_type == "text/html"
 
 
+async def test_caching_static_resource_does_not_cache_missing_file(
+    hass: HomeAssistant, mock_http_client: TestClient, tmp_path: Path
+) -> None:
+    """Test missing static files are not cached by browsers."""
+    app = hass.http.app
+    (tmp_path / "exists.js").write_text("export {};", encoding="utf-8")
+
+    resource = CachingStaticResource("/static-test", tmp_path)
+    app.router.register_resource(resource)
+    app[KEY_ALLOW_CONFIGURED_CORS](resource)
+
+    resp = await mock_http_client.get("/static-test/exists.js")
+    assert resp.status == HTTPStatus.OK
+    assert resp.headers["Cache-Control"] == "public, max-age=2678400"
+
+    resp = await mock_http_client.get("/static-test/missing.js")
+    assert resp.status == HTTPStatus.NOT_FOUND
+    assert resp.headers["Cache-Control"] == "no-store"
+
+
 async def test_async_register_static_paths(
     hass: HomeAssistant, hass_client: ClientSessionGenerator
 ) -> None:

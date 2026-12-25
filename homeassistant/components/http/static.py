@@ -1,5 +1,6 @@
 """Static file handling for HTTP component."""
 
+import asyncio
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Final, override
@@ -32,12 +33,22 @@ class CachingStaticResource(StaticResource):
             file_path, content_type = RESPONSE_CACHE[key]
             response = FileResponse(file_path, chunk_size=self._chunk_size)
             response.headers[CONTENT_TYPE] = content_type
+            cache_miss = False
         else:
             response = await super()._handle(request)
             if not isinstance(response, FileResponse):
                 # Must be directory index; ignore caching
                 return response
             file_path = response._path  # noqa: SLF001
+            cache_miss = True
+
+        loop = asyncio.get_running_loop()
+        if not await loop.run_in_executor(None, file_path.is_file):
+            RESPONSE_CACHE.pop(key, None)
+            response.headers[CACHE_CONTROL] = "no-store"
+            return response
+
+        if cache_miss:
             response.content_type = _GUESSER(file_path)[0] or FALLBACK_CONTENT_TYPE
             # Cache actual header after setter construction.
             content_type = response.headers[CONTENT_TYPE]
