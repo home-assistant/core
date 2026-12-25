@@ -1,6 +1,7 @@
 "Test SMLIGHT SLZB device integration initialization."
 
 import asyncio
+from dataclasses import replace
 from datetime import timedelta
 from unittest.mock import MagicMock, call
 
@@ -377,8 +378,11 @@ async def test_legacy_firmware_issue_per_entry(
         data=mock_config_entry.data,
         unique_id="aa:bb:cc:dd:ee:00",
     )
-    other_entry.add_to_hass(hass)
     await setup_integration(hass, mock_config_entry)
+    mock_smlight_client.get_info.return_value = Info(
+        legacy_api=2, sw_version="v0.9.9", MAC="AA:BB:CC:DD:EE:00"
+    )
+    await setup_integration(hass, other_entry)
 
     for entry in (mock_config_entry, other_entry):
         issue = issue_registry.async_get_issue(
@@ -448,3 +452,34 @@ async def test_async_execute_command_auth_failed(
     assert len(progress) == 1
     assert progress[0]["step_id"] == "reauth_confirm"
     assert progress[0]["context"]["unique_id"] == "aa:bb:cc:dd:ee:ff"
+
+
+async def test_setup_retry_other_device_at_host(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_smlight_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test another device at the configured host is not added to the entry."""
+    get_info = mock_smlight_client.get_info.side_effect
+    mock_smlight_client.get_info.side_effect = lambda: replace(
+        get_info(), MAC="AA:BB:CC:11:22:33"
+    )
+
+    entry = await setup_integration(hass, mock_config_entry)
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == "unexpected_device"
+    assert not dr.async_entries_for_config_entry(device_registry, entry.entry_id)
+
+    mock_smlight_client.get_info.side_effect = get_info
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.state is ConfigEntryState.LOADED
+    devices = dr.async_entries_for_config_entry(device_registry, entry.entry_id)
+    assert [device.connections for device in devices] == [
+        {(dr.CONNECTION_NETWORK_MAC, "aa:bb:cc:dd:ee:ff")}
+    ]

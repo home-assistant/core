@@ -112,6 +112,17 @@ class SmBaseDataUpdateCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
             raise ConfigEntryAuthFailed from err
 
         self.unique_id = format_mac(info.MAC)
+        if self.unique_id != self.config_entry.unique_id:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="unexpected_device",
+                translation_placeholders={
+                    "host": self.config_entry.data[CONF_HOST],
+                    "expected": str(self.config_entry.unique_id),
+                    "found": self.unique_id,
+                },
+            )
+
         self.legacy_api = info.legacy_api
 
         issue_id = f"unsupported_firmware_{self.config_entry.entry_id}"
