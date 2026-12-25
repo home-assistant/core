@@ -110,12 +110,16 @@ class TemplatePlatformOptions:
     def with_hidden_options(
         self, user_input: Mapping[str, Any], stored_options: Mapping[str, Any]
     ) -> dict[str, Any]:
-        """Add the stored options the options flow form does not show."""
+        """Add the stored options the options flow form does not show or send."""
         hidden = {
             key: stored_options[key]
             for key, option in self.options.items()
             if key in stored_options
-            and (option.selector is None or not option.reconfigurable)
+            and (
+                option.selector is None
+                or not option.reconfigurable
+                or option.deprecated
+            )
         }
         return hidden | dict(user_input)
 

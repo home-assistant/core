@@ -962,6 +962,22 @@ async def _action_errors(
     return errors
 
 
+def _removed_options(template_type: str, user_input: Mapping[str, Any]) -> list[str]:
+    """Return the stored options the input removes without omitting them."""
+    removed_options: list[str] = []
+    if template_type == Platform.LIGHT and (
+        CONF_TEMPERATURE_KELVIN in user_input
+        or CONF_TEMPERATURE_ACTION not in user_input
+    ):
+        # The deprecated temperature is read only, it is removed by replacing it
+        # with temperature_kelvin or by removing the color temperature action
+        removed_options.append(CONF_TEMPERATURE)
+    if template_type == Platform.VACUUM and not user_input.get(CONF_FAN_SPEED_LIST):
+        # The frontend sends an empty list when all fan speeds are removed
+        removed_options.append(CONF_FAN_SPEED_LIST)
+    return removed_options
+
+
 def validate_user_input(
     template_type: str,
 ) -> Callable[
@@ -989,24 +1005,21 @@ def validate_user_input(
         if template_type == Platform.SENSOR:
             _validate_unit(user_input)
             _validate_state_class(user_input)
-        removed_options: list[str] = []
-        if template_type == Platform.LIGHT and (
-            CONF_TEMPERATURE_KELVIN in user_input
-            or CONF_TEMPERATURE_ACTION not in user_input
-        ):
-            # The deprecated temperature is read only, it is removed by replacing it
-            # with temperature_kelvin or by removing the color temperature action
-            removed_options.append(CONF_TEMPERATURE)
-        if template_type == Platform.VACUUM and not user_input.get(CONF_FAN_SPEED_LIST):
-            # The frontend sends an empty list when all fan speeds are removed
-            removed_options.append(CONF_FAN_SPEED_LIST)
+        removed_options = _removed_options(template_type, user_input)
         for option in removed_options:
             user_input.pop(option, None)
         for option, required_option, error in _REQUIRED_OPTIONS.get(template_type, ()):
             if option in user_input and required_option not in user_input:
                 raise SchemaFlowError(error)
         if (platform_options := _PLATFORM_OPTIONS.get(template_type)) is not None:
-            platform_options.validate_flow_input(user_input, handler.options)
+            platform_options.validate_flow_input(
+                user_input,
+                {
+                    key: value
+                    for key, value in handler.options.items()
+                    if key not in removed_options
+                },
+            )
         if await _action_errors(handler.parent_handler.hass, schema, user_input):
             raise SchemaFlowError("invalid_action")
         # Removed only now, so a rejected input keeps the options for the retry
@@ -1413,8 +1426,15 @@ async def ws_start_preview(
             raise HomeAssistantError
         template_type = config_entry.options["template_type"]
         name = config_entry.options["name"]
-        stored_options = config_entry.options
         schema = options_schema(template_type, options=config_entry.options)
+        removed_options = _removed_options(
+            template_type, _flatten_sections(schema, msg["user_input"])
+        )
+        stored_options = {
+            key: value
+            for key, value in config_entry.options.items()
+            if key not in removed_options
+        }
         entity_registry = er.async_get(hass)
         entries = er.async_entries_for_config_entry(
             entity_registry, flow_status["handler"]

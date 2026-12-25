@@ -84,6 +84,39 @@ def test_invalid_option(option: dict[str, Any], error: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("user_input", "stored_options", "expected_config"),
+    [
+        pytest.param(
+            {},
+            {"first": "{{ 1 }}", "optional_in_section": "{{ 2 }}"},
+            {},
+            id="shown_options",
+        ),
+        pytest.param({}, {"middle": True}, {"middle": True}, id="not_reconfigurable"),
+        pytest.param(
+            {}, {"yaml_only": "value"}, {"yaml_only": "value"}, id="yaml_only"
+        ),
+        pytest.param(
+            {}, {"deprecated": "{{ 3 }}"}, {"deprecated": "{{ 3 }}"}, id="deprecated"
+        ),
+        pytest.param(
+            {"deprecated": "{{ 4 }}"},
+            {"deprecated": "{{ 3 }}"},
+            {"deprecated": "{{ 4 }}"},
+            id="input_replaces_stored",
+        ),
+    ],
+)
+def test_with_hidden_options(
+    user_input: dict[str, str],
+    stored_options: dict[str, str | bool],
+    expected_config: dict[str, str | bool],
+) -> None:
+    """Test omitted options are only kept when the form does not send them."""
+    assert _OPTIONS.with_hidden_options(user_input, stored_options) == expected_config
+
+
+@pytest.mark.parametrize(
     ("user_input", "stored_options"),
     [
         pytest.param({"first": "{{ 1 }}"}, {}, id="shown_option"),
