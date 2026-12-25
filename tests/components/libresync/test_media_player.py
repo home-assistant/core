@@ -552,13 +552,35 @@ async def test_mute_failure_changes_nothing(
 async def test_unmute_when_muted_by_device(
     hass: HomeAssistant, mock_client: MagicMock
 ) -> None:
-    """Test unmuting a hub muted by its remote is reported."""
+    """Test unmuting a hub muted only by its remote does nothing."""
     push(mock_client, STATE.evolve(muted=True))
     await hass.async_block_till_done()
-    with pytest.raises(ServiceValidationError) as err:
-        await mute(hass, False)
-    assert err.value.translation_key == "muted_by_device"
+    await mute(hass, False)
     mock_client.async_set_volume.assert_not_awaited()
+    assert muted_shown(hass) is True
+
+
+@pytest.mark.usefixtures("hub_volume")
+async def test_unmuted_scene_when_muted_by_device(
+    hass: HomeAssistant, mock_client: MagicMock
+) -> None:
+    """Test a scene saved while not muted is restored in full on a muted hub."""
+    push(
+        mock_client,
+        STATE.evolve(play_state=PlayState.PLAYING, audio_state=PlayState.PLAYING),
+    )
+    await hass.async_block_till_done()
+    scene = hass.states.get(ENTITY_ID)
+    push(
+        mock_client,
+        STATE.evolve(
+            play_state=PlayState.PAUSED, audio_state=PlayState.PAUSED, muted=True
+        ),
+    )
+    await hass.async_block_till_done()
+
+    await async_reproduce_state(hass, scene)
+    mock_client.async_media_play.assert_awaited_once_with()
 
 
 async def test_mute_when_muted_by_device(

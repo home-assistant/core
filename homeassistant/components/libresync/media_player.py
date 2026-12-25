@@ -343,15 +343,18 @@ class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity, RestoreEntity):
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="volume_unknown"
             )
+        if (restore := self._muted_volume) is None:
+            # Not muted by us. A hub muted by its remote or the vendor's app
+            # stays muted: an error here would stop a scene halfway.
+            return
         if self.snapshot.muted:
-            # Muted by the remote or the vendor's app: no command clears it.
+            # Also muted by the remote or the vendor's app: no command clears it.
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="muted_by_device"
             )
-        if (restore := self._muted_volume) is not None:
-            await self._client.async_set_volume(restore)
-            self._muted_volume = None
-            self.async_write_ha_state()
+        await self._client.async_set_volume(restore)
+        self._muted_volume = None
+        self.async_write_ha_state()
 
     @handle_errors
     @override
