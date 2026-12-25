@@ -387,21 +387,24 @@ async def test_set_number(
 
 
 @pytest.mark.parametrize(
-    ("error", "message"),
+    ("error", "message", "disconnects"),
     [
         pytest.param(
             BleakError("Some error"),
             "Communication failed with the device",
+            0,
             id="bleak",
         ),
         pytest.param(
             TimeoutError(),
             "Communication failed with the device",
+            1,
             id="timeout",
         ),
         pytest.param(
             BaseError("Some error"),
             "Data was rejected by device",
+            0,
             id="base",
         ),
     ],
@@ -412,6 +415,7 @@ async def test_set_number_write_error(
     mock_client: Mock,
     error,
     message,
+    disconnects: int,
 ) -> None:
     """Test the number set."""
 
@@ -440,6 +444,8 @@ async def test_set_number_write_error(
             },
             blocking=True,
         )
+
+    assert mock_client.disconnect.await_count == disconnects
 
 
 async def test_set_number_disconnected(

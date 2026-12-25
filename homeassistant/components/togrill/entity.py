@@ -38,8 +38,14 @@ class ToGrillEntity(CoordinatorEntity[ToGrillCoordinator]):
         client = self._get_client()
         try:
             await client.write(packet)
-        except (BleakError, TimeoutError) as exc:
+        except BleakError as exc:
             LOGGER.debug("Failed to write", exc_info=True)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="communication_failed"
+            ) from exc
+        except TimeoutError as exc:
+            LOGGER.debug("Failed to write", exc_info=True)
+            await self.coordinator.async_disconnect()
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="communication_failed"
             ) from exc
