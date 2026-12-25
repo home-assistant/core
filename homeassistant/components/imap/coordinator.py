@@ -492,7 +492,11 @@ class ImapPushDataUpdateCoordinator(ImapDataUpdateCoordinator):
         """Update the number of unread emails."""
         if self.auth_errors >= MAX_ERRORS:
             raise ConfigEntryAuthFailed
+        # Read before starting the loop, the first refresh must not fail the setup
+        recovering = not self.last_update_success
         await self.async_start()
+        if recovering:
+            raise UpdateFailed
         return self.number_of_messages
 
     @override

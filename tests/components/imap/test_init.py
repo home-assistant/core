@@ -560,6 +560,8 @@ async def test_update_entity_during_login_backoff(
     await hass.async_block_till_done()
 
     assert mock_imap_protocol.login.await_count == 1
+    state = hass.states.get("sensor.imap_email_email_com_messages")
+    assert state.state == STATE_UNAVAILABLE
 
 
 @pytest.mark.parametrize("imap_has_capability", [True, False], ids=["push", "poll"])
