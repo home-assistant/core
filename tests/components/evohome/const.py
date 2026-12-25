@@ -7,6 +7,7 @@ REFRESH_TOKEN: Final = "rf_jg68ZCKYdxEI3fF..."
 SESSION_ID: Final = "F7181186..."
 USERNAME: Final = "test_user@gmail.com"
 USER_ID: Final = "2263181"  # of the default install
+TOKEN_STORE_KEY: Final = f"evohome.{USER_ID}"
 
 # The h-numbers refer to issues in HA's core repo
 TEST_INSTALLS: Final = (
@@ -27,7 +28,7 @@ TEST_INSTALLS_WITH_DHW: Final = ("default", "botched", "sys_006")
 CACHED_TOKENS: Final[dict[str, Any]] = {
     "version": 1,
     "minor_version": 1,
-    "key": "evohome",
+    "key": TOKEN_STORE_KEY,
     "data": {
         "username": USERNAME,
         "refresh_token": "refresh_token",
