@@ -1338,7 +1338,7 @@ async def test_create_entity_registry_options(
     result = await _call_api(
         hass,
         hass_admin_user,
-        "validate_entity",
+        "knx__validate_entity",
         config | {"registry": {"area": {"area_id": "unknown"}}},
     )
     assert result["success"] is False
@@ -1347,7 +1347,7 @@ async def test_create_entity_registry_options(
     result = await _call_api(
         hass,
         hass_admin_user,
-        "create_entity",
+        "knx__create_entity",
         config | {"registry": {"area": {"area_id": area.id}, "device_class": "outlet"}},
     )
     assert result == {"success": True, "entity_id": "switch.kitchen_socket"}

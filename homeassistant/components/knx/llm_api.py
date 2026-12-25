@@ -882,11 +882,11 @@ _ENTITY_MARKERS: dict[Any, Any] = {
         CONF_REGISTRY,
         description=(
             "Settings applied once to the new entity, as described by "
-            'get_entity_schema: `area` as {"area_id": ...} for a Home Assistant '
-            'area or {"area_from_space": space_id} for the area of an ETS room, '
-            "which is created if missing, and `device_class` where the platform "
-            "has one. An area given here replaces the suggested one. The main "
-            "entity of a device takes the area of its device."
+            'knx__get_entity_schema: `area` as {"area_id": ...} for a Home '
+            'Assistant area or {"area_from_space": space_id} for the area of an '
+            "ETS room, which is created if missing, and `device_class` where the "
+            "platform has one. An area given here replaces the suggested one. "
+            "The main entity of a device takes the area of its device."
         ),
     ): dict,
 }
