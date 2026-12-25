@@ -1,5 +1,8 @@
 {
   "config": {
+    "error": {
+      "unit_of_measurement_invalid": "Select a unit of measurement that matches the selected device class."
+    },
     "step": {
       "binary_sensor": {
         "data": {
@@ -29,6 +32,9 @@
     }
   },
   "options": {
+    "error": {
+      "unit_of_measurement_invalid": "[%key:component::random::config::error::unit_of_measurement_invalid%]"
+    },
     "step": {
       "binary_sensor": {
         "description": "This helper does not have any options.",

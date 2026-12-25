@@ -309,6 +309,11 @@ class TeslemetryEnergySiteLiveCoordinator(DataUpdateCoordinator[dict[str, Any]])
         self._local_reached = False
         self.data = _index_wall_connectors(data)
 
+    @property
+    def local_live_available(self) -> bool:
+        """Return if the last LAN gateway read succeeded."""
+        return self._local_live is not None
+
     def enable_local_polling(
         self,
         local: PowerwallEnergySite,
@@ -381,10 +386,7 @@ class TeslemetryEnergySiteLiveCoordinator(DataUpdateCoordinator[dict[str, Any]])
                 self._local_backoff_ticks = 1
                 self._local_failures = 0
                 self._on_gateway_not_found = None
-                # The gateway omits unmeasured AC-coupled solar, so its load can go
-                # negative; Tesla's cloud never reports a load below 0.
-                if (local_live.get("load_power") or 0) < 0:
-                    local_live = {**local_live, "load_power": 0}
+                # load_power goes negative when the gateway omits AC-coupled solar.
                 self._local_live = local_live
                 if not self._local_reached:
                     self._local_reached = True

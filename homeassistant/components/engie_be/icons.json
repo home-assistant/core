@@ -177,6 +177,12 @@
       "gas_price_offtake_per_m3_excl_vat": {
         "default": "mdi:meter-gas"
       },
+      "network_injection_slot": {
+        "default": "mdi:transmission-tower-import"
+      },
+      "network_offtake_slot": {
+        "default": "mdi:transmission-tower-export"
+      },
       "supplier_injection_slot": {
         "default": "mdi:transmission-tower-import"
       },

@@ -15,7 +15,6 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import (
-    CONF_ENTITY_NAMESPACE,
     CONF_HOST,
     CONF_MONITORED_CONDITIONS,
     CONF_NAME,
@@ -29,7 +28,6 @@ from homeassistant.helpers.entity_platform import (
     AddEntitiesCallback,
 )
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import GoogleWifiConfigEntry
 from .const import (
@@ -43,7 +41,7 @@ from .const import (
     DEFAULT_NAME,
     DOMAIN,
 )
-from .coordinator import GoogleWifiCoordinator
+from .entity import GoogleWifiEntity
 
 PARALLEL_UPDATES = 0  # Coordinator fetches the data
 
@@ -170,33 +168,11 @@ async def async_setup_platform(
     )
 
 
-class GoogleWifiSensor(CoordinatorEntity[GoogleWifiCoordinator], SensorEntity):
+class GoogleWifiSensor(GoogleWifiEntity, SensorEntity):
     """Representation of a Google Wifi sensor."""
 
     # pyrefly: ignore[bad-override-mutable-attribute]
     entity_description: GoogleWifiSensorEntityDescription
-
-    def __init__(
-        self,
-        coordinator: GoogleWifiCoordinator,
-        description: GoogleWifiSensorEntityDescription,
-    ) -> None:
-        """Initialize a Google Wifi sensor."""
-        super().__init__(coordinator)
-        self.entity_description = description
-        self._attr_name = f"{coordinator.config_entry.title} {description.name}"
-        self._attr_unique_id = f"{coordinator.config_entry.entry_id}_{description.key}"
-
-    @property
-    @override
-    def suggested_object_id(self) -> str | None:
-        """Return the entity id, including a legacy YAML namespace."""
-        if namespace := self.coordinator.config_entry.data.get(CONF_ENTITY_NAMESPACE):
-            return (
-                f"{namespace} {self.coordinator.config_entry.title}_"
-                f"{self.entity_description.key}"
-            )
-        return super().suggested_object_id
 
     @property
     @override
