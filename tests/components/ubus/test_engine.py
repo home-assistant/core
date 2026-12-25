@@ -11,7 +11,7 @@ from datetime import timedelta
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.ubus.const import (
     CONF_ZONE,
@@ -623,6 +623,50 @@ async def test_removal_does_not_resurrect_a_deleted_tracker(
     # the removal moves nothing instead of standing the deleted entity up.
     await engine.async_move_trackers_from("x")
     assert log == [("x", "create", MAC)]
+
+
+async def test_lapsed_witness_vetoes_despite_stale_complete_flag(
+    hass: HomeAssistant, engine: PresenceEngine, freezer: FrozenDateTimeFactory
+) -> None:
+    """A witness that lapsed in real time vetoes through a stale flag (§8).
+
+    The completeness flag is only as fresh as its publish: between the witness
+    lapsing and the completeness publication landing, an evaluation must not
+    vouch through the old ``complete`` — otherwise a false not_home is stamped
+    and sticks until a newer sighting clears it.
+    """
+    coord_a = _register(engine, "a", "zone.work", W180, "10.0.0.1")
+    coord_b = _register(engine, "b", "zone.home", W180, "10.0.0.2")
+    now = dt_util.utcnow()
+    # B's sighting is the newer one, so it is the active claim; A's is older.
+    engine.async_publish_zone(
+        coord_a, _listing(ClientStamp(now - timedelta(seconds=1), "phone"))
+    )
+    engine.async_publish_zone(coord_b, _listing(ClientStamp(now, "phone")))
+    await hass.async_block_till_done()
+
+    # Both zones drop the device from their view. A stays a live witness;
+    # b's witness horizon has already passed, but its flag has not been
+    # republished yet — the stale-flag window §8's expiry must cover.
+    engine.async_publish_zone(
+        coord_a, ClientPresence({}, True, now + timedelta(seconds=300))
+    )
+    engine.async_publish_zone(
+        coord_b, ClientPresence({}, True, now - timedelta(seconds=1))
+    )
+    await hass.async_block_till_done()
+
+    # The claim has aged out with b no longer listing the device; with b
+    # vetoing on its lapsed witness, nothing is attested: unavailable, not
+    # a false not_home.
+    assert engine.async_get_verdict(MAC).available is False
+
+    # Even after the sighting deadline fires, b still cannot vouch: the
+    # lapsed witness keeps vetoing until a newer completeness publication.
+    freezer.tick(timedelta(seconds=200))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert engine.async_get_verdict(MAC).available is False
 
 
 async def test_move_trackers_without_survivor_dies_with_the_entry(

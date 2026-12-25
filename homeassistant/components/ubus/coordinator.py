@@ -206,6 +206,11 @@ class ClientPresence:
 
     clients: Mapping[str, Mapping[str, ClientStamp]]
     complete: bool
+    # When the oldest router's witness leaves the keep-home window, or None
+    # when the window is inert (polling disabled) or no router has answered.
+    # An evaluation reads this to re-check liveness live against the current
+    # clock: `complete` is only as fresh as its publish (§8).
+    witness_expires_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -625,7 +630,20 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
                 state.view.prune(self._window, now)
             for mac, stamp in state.view.stamps.items():
                 clients.setdefault(mac, {})[subentry_id] = stamp
-        presence = ClientPresence(clients, self._compute_complete(now))
+        oldest = min(
+            (
+                state.last_success
+                for state in self._routers.values()
+                if state.last_success is not None
+            ),
+            default=None,
+        )
+        witness_expires_at = (
+            None if not self._polling or oldest is None else oldest + self._window
+        )
+        presence = ClientPresence(
+            clients, self._compute_complete(now), witness_expires_at
+        )
         self._engine.async_publish_zone(self, presence)
         self._async_arm_expiry(presence)
         self._async_check_unreachable(now)

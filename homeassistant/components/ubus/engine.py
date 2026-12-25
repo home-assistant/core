@@ -514,7 +514,7 @@ class PresenceEngine:
         # No fresh claim. At a poll or expiry event, stamp or refresh the
         # attestation when the scoped veto is satisfied (§8); the bootstrap
         # path (stamp=False) never stamps.
-        if stamp and self._veto_satisfied(device, mac):
+        if stamp and self._veto_satisfied(device, mac, now):
             active = device.active
             device.attestation = Attestation(
                 time=now, zone_id=active.zone_id if active is not None else None
@@ -573,7 +573,7 @@ class PresenceEngine:
             return None
         return active, name
 
-    def _veto_satisfied(self, device: _Device, mac: str) -> bool:
+    def _veto_satisfied(self, device: _Device, mac: str, now: datetime) -> bool:
         """Condition (b) of an attestation: every zone in scope vouches (§8).
 
         The scope is ``Seen(D)`` when the device has been seen since the last
@@ -594,6 +594,14 @@ class PresenceEngine:
                     return False  # withdrawn: not complete, still vetoing (§9)
                 continue
             if not zone.presence.complete:
+                return False
+            if (
+                zone.presence.witness_expires_at is not None
+                and now >= zone.presence.witness_expires_at
+            ):
+                # The witness lapsed in real time after this publish: the
+                # cached flag is stale, and a lapsed witness never vouches
+                # (§8, Expiry without polls).
                 return False
             if (
                 active is not None

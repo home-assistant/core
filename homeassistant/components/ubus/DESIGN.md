@@ -1248,7 +1248,10 @@ presence and stamps an attestation if the veto is satisfied — so `home →
 not_home` arrives on time even when nothing is being polled. A witness
 deadline fires a *completeness publication*: it recomputes `complete`, because
 the router that left the witness horizon ends the zone's ability to vouch for
-absence. That deadline is load-bearing for an empty-table read — `complete` is
+absence. An evaluation re-checks that horizon live against the current clock:
+the published `complete` flag is only as fresh as its publish, and a witness
+that has lapsed in real time vetoes even while a stale flag has not yet been
+republished. That deadline is load-bearing for an empty-table read — `complete` is
 true but no sighting is retained, so no sighting deadline arms the timer — and
 for the gap between a router going dark and its failed polls republishing:
 without it another zone's expiry could attest `not_home` through a stale
