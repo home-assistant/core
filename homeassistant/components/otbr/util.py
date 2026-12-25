@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Concatenate, cast
 import aiohttp
 import python_otbr_api
 from python_otbr_api import PENDING_DATASET_DELAY_TIMER, tlv_parser
+from python_otbr_api.models import EphemeralKeyState
 from python_otbr_api.pskc import compute_pskc
 from python_otbr_api.tlv_parser import MeshcopTLVType
 
@@ -260,14 +261,16 @@ class OTBRData:
         """Activate ephemeral key mode while holding the lock."""
         if self.unloading:
             raise HomeAssistantError("OTBR entry is unloading")
-        # A key handed out by this instance stays valid until its dialog is
-        # closed, so don't silently replace it for a second caller
-        if (
-            self.active_ephemeral_key is not None
-            and self.active_ephemeral_key_expires is not None
-            and self.active_ephemeral_key_expires > monotonic()
-        ):
-            raise EphemeralKeyInUse
+        # A key handed out by this instance may still be shown in a dialog, so
+        # don't silently replace it for a second caller
+        if self.active_ephemeral_key is not None:
+            # The router drops a key once it has been used, not only on expiry
+            status = await self.api.get_ephemeral_key_status()
+            if status.state not in (
+                EphemeralKeyState.DISABLED,
+                EphemeralKeyState.STOPPED,
+            ):
+                raise EphemeralKeyInUse
 
         # The feature has to be enabled before a key can be activated
         await self.api.set_ephemeral_key_enabled(True)

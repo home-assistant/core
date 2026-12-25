@@ -1159,25 +1159,27 @@ async def test_create_ephemeral_key_not_supported(
 
 
 @pytest.mark.parametrize(
-    ("elapsed", "success", "error_code"),
+    ("key_state", "error_code", "keys_requested"),
     [
-        pytest.param(
-            timedelta(minutes=1), False, "ephemeral_key_in_use", id="key_still_valid"
-        ),
-        pytest.param(timedelta(minutes=6), True, None, id="key_expired"),
+        pytest.param("started", "ephemeral_key_in_use", 1, id="not_used"),
+        pytest.param("accepted", "ephemeral_key_in_use", 1, id="being_used"),
+        pytest.param("stopped", None, 2, id="used_or_expired"),
+        pytest.param("disabled", None, 2, id="router_restarted"),
     ],
 )
 @pytest.mark.usefixtures("otbr_config_entry_multipan")
 async def test_create_ephemeral_key_twice(
     aioclient_mock: AiohttpClientMocker,
     websocket_client: MockHAClientWebSocket,
-    freezer: FrozenDateTimeFactory,
-    elapsed: timedelta,
-    success: bool,
+    key_state: str,
     error_code: str | None,
+    keys_requested: int,
 ) -> None:
-    """Test a key handed out by this instance is not replaced until it expires."""
+    """Test a key handed out by this instance is not replaced while it is active."""
     aioclient_mock.put(f"{BASE_URL}/node/ba-epskc/state")
+    aioclient_mock.get(
+        f"{BASE_URL}/node/ba-epskc/key", json={"state": key_state, "port": 49154}
+    )
     aioclient_mock.post(
         f"{BASE_URL}/node/ba-epskc/key", json={"tap": "700855744", "port": 49154}
     )
@@ -1193,8 +1195,6 @@ async def test_create_ephemeral_key_twice(
             }
         )
         assert (await websocket_client.receive_json())["success"]
-        posts = aioclient_mock.call_count
-        freezer.tick(elapsed)
         await websocket_client.send_json_auto_id(
             {
                 "type": "otbr/create_ephemeral_key",
@@ -1203,10 +1203,9 @@ async def test_create_ephemeral_key_twice(
         )
         msg = await websocket_client.receive_json()
 
-    assert msg["success"] is success
     assert msg.get("error", {}).get("code") == error_code
-    # The router is only asked for another key once the first one has expired
-    assert (aioclient_mock.call_count > posts) is success
+    posts = [call for call in aioclient_mock.mock_calls if call[0] == "POST"]
+    assert len(posts) == keys_requested
 
 
 @pytest.mark.usefixtures("otbr_config_entry_multipan")
@@ -1216,6 +1215,9 @@ async def test_create_ephemeral_key_concurrently(
 ) -> None:
     """Test only one of two concurrent requests gets a key."""
     aioclient_mock.put(f"{BASE_URL}/node/ba-epskc/state")
+    aioclient_mock.get(
+        f"{BASE_URL}/node/ba-epskc/key", json={"state": "started", "port": 49154}
+    )
     release = asyncio.Event()
     requests: asyncio.Queue[None] = asyncio.Queue()
 
