@@ -34,7 +34,11 @@ from homeassistant.helpers.device_registry import (
     ChildDeviceInfo,
     DeviceInfo,
 )
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 from homeassistant.util import dt as dt_util
 
 from .const import CONF_HAS_AMBIENT, CONF_PROBE_COUNT, DOMAIN
@@ -58,7 +62,7 @@ class DeviceFailed(UpdateFailed):
     """Update failed due to device disconnected."""
 
 
-class DeviceFailedUnavailable(DeviceFailed):
+class DeviceFailedUnavailable(DeviceFailed, UpdateFailedUnreachable):
     """Update failed due to device not responding."""
 
 
