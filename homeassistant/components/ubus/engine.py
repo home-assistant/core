@@ -394,11 +394,14 @@ class PresenceEngine:
     async def async_move_trackers_from(self, entry_id: str) -> None:
         """Move the trackers a removed entry owned to a surviving entry (§4).
 
-        Runs in the entry-removal hook (``async_remove_entry``), awaited by
-        Core before the deletion's registry cleanup purges the removed entry's
-        entities — else the purge wins and the survivor is left with a new
-        entity ID. When no survivor remains, the removed entry's trackers die
-        with it, the normal fate of any entity of a deleted entry.
+        The transfer list is the departing entry's registry records: a tracker
+        the user deleted is not resurrected, and one the engine never sighted
+        still moves (R10). Runs in the entry-removal hook
+        (``async_remove_entry``), awaited by Core before the deletion's
+        registry cleanup purges the removed entry's entities — else the purge
+        wins and the survivor is left with a new entity ID. When no survivor
+        remains, the removed entry's trackers die with it, the normal fate of
+        any entity of a deleted entry.
         """
         survivors = [
             zone
@@ -407,9 +410,8 @@ class PresenceEngine:
         ]
         if not survivors:
             return
-        for mac, device in list(self._devices.items()):
-            if device.owner_entry_id != entry_id:
-                continue
+        for mac in self._registry_macs(entry_id):
+            device = self._device(mac)
             # Prefer the survivor whose zone last sighted the device; any
             # loaded survivor may stand it up.
             survivor = next(

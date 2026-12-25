@@ -866,7 +866,9 @@ entry is seized, not replaced — but reads `unavailable` across the hand-off;
 Core offers no zero-gap move, and that brief flicker, roaming or removal
 alike, is the honest cost. When a config entry is deleted, the engine moves
 the trackers that entry owned, directing a surviving entry to stand each one
-up; the move runs in the entry-removal hook and awaits the survivor's
+up; the transfer list is the departing entry's registry records, so a tracker
+the user deleted is not resurrected (R10) and one the engine never sighted
+still moves; the move runs in the entry-removal hook and awaits the survivor's
 registry seizure completing there, before the deletion's registry cleanup
 purges the removed entry's entities — else the purge wins and the survivor
 is left with a new entity ID. The move also transfers each client device to

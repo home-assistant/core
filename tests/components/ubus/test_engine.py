@@ -533,9 +533,23 @@ async def test_async_is_connected(
 
 
 async def test_move_trackers_prefers_the_survivor_that_sees_it(
-    hass: HomeAssistant, engine: PresenceEngine, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """A removed entry's trackers move to the survivor that last saw them (§4)."""
+    entry_x = MockConfigEntry(
+        domain=DOMAIN, entry_id="x", data={CONF_ZONE: "zone.work"}
+    )
+    entry_s = MockConfigEntry(
+        domain=DOMAIN, entry_id="s", data={CONF_ZONE: "zone.home"}
+    )
+    entry_x.add_to_hass(hass)
+    entry_s.add_to_hass(hass)
+    entity_registry.async_get_or_create(
+        "device_tracker", DOMAIN, MAC, config_entry=entry_x
+    )
     log: list[tuple[str, str, str]] = []
     coord_x = _register(
         engine, "x", "zone.work", W180, "10.0.0.1", _FakeController("x", log)
@@ -562,9 +576,22 @@ async def test_move_trackers_prefers_the_survivor_that_sees_it(
 
 
 async def test_move_trackers_any_loaded_survivor_stands_them_up(
-    hass: HomeAssistant, engine: PresenceEngine
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+    entity_registry: er.EntityRegistry,
 ) -> None:
     """With no seeing survivor, any loaded survivor stands the trackers up (§4)."""
+    entry_x = MockConfigEntry(
+        domain=DOMAIN, entry_id="x", data={CONF_ZONE: "zone.work"}
+    )
+    entry_s = MockConfigEntry(
+        domain=DOMAIN, entry_id="s", data={CONF_ZONE: "zone.home"}
+    )
+    entry_x.add_to_hass(hass)
+    entry_s.add_to_hass(hass)
+    entity_registry.async_get_or_create(
+        "device_tracker", DOMAIN, MAC, config_entry=entry_x
+    )
     log: list[tuple[str, str, str]] = []
     coord_x = _register(
         engine, "x", "zone.work", W180, "10.0.0.1", _FakeController("x", log)
@@ -577,6 +604,25 @@ async def test_move_trackers_any_loaded_survivor_stands_them_up(
     # The survivor never saw the device; it still stands the tracker up, and
     # the entity bootstraps the device's current (absent) verdict.
     assert log == [("x", "create", MAC), ("s", "create", MAC)]
+
+
+async def test_removal_does_not_resurrect_a_deleted_tracker(
+    hass: HomeAssistant, engine: PresenceEngine
+) -> None:
+    """A tracker the user deleted dies with its removed entry, not recreated."""
+    log: list[tuple[str, str, str]] = []
+    coord_x = _register(
+        engine, "x", "zone.work", W180, "10.0.0.1", _FakeController("x", log)
+    )
+    _register(engine, "s", "zone.home", W180, "10.0.0.2", _FakeController("s", log))
+    engine.async_publish_zone(coord_x, _listing(ClientStamp(dt_util.utcnow(), "phone")))
+    await hass.async_block_till_done()
+    assert log == [("x", "create", MAC)]
+
+    # No registry record for the MAC under "x" — the user deleted the tracker:
+    # the removal moves nothing instead of standing the deleted entity up.
+    await engine.async_move_trackers_from("x")
+    assert log == [("x", "create", MAC)]
 
 
 async def test_move_trackers_without_survivor_dies_with_the_entry(
