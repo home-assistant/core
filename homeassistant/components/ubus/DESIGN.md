@@ -768,7 +768,10 @@ active, still-listed sighting of. A device the entry owns whose registry
 entry is gone and whose sighting is no longer listed is not stood up: R10
 recreates a tracker the user deleted on the device's *next spotting*, and an
 unrelated reload — enabling another tracker, a reconfigure — must not
-resurrect it.
+resurrect it. A transfer that re-parents records into an already-bootstrapped
+survivor re-runs this seeding as adoption (§11), so transferred offline
+trackers stand up and attest their absence instead of standing as registry
+ghosts until re-sighted.
 
 The engine deliberately does not poll, does not own in-flight state (the
 queue), does not create or own entities, and does not write entry structure.
@@ -1461,7 +1464,8 @@ least, the rewrite's suite must establish:
   subsequent entries refuse to complete and land in `MIGRATION_ERROR`; a CEV
   1 entry arriving after a CEV 2 entry already holds `zone.home` refuses
   instead of contesting the binding; dedupe-first removes identical
-  duplicates; the repair flows'
+  duplicates; transfers adopt the survivor's engine when it has already
+  bootstrapped; the repair flows'
   consolidate and zone-assignment paths — including `async_retry_migration`
   completing the migration, the first production use of that API (§13, item
   2); the YAML path still creating config entry version (CEV) 1 entries that
@@ -1599,7 +1603,13 @@ of the config:
   re-parent its offline clients' records before the purge. That transfer is
   registry-driven (re-parent by
   `config_entry_id`), not sighting-driven: dedupe runs before any entry loads,
-  so the engine's `Seen(D)` is still empty.  The address goes to an
+  so the engine's `Seen(D)` is still empty.  The repair transfers run after
+  the survivor has bootstrapped, so they also adopt the records into the
+  survivor's engine — re-running §4's registry seeding so the transferred
+  offline trackers stand up and attest their absence instead of standing as
+  registry ghosts; the adoption is a no-op while the survivor has no zone,
+  because the dedupe pass runs before any entry loads and that entry's
+  bootstrap seeds the records then.  The address goes to an
   already-migrated owner regardless of ID or enabled state; among pending
   entries the lowest-ID enabled one takes it — a disabled pending entry is
   dormant and cannot block an enabled one.  When they differ, the duplicate

@@ -301,44 +301,70 @@ class PresenceEngine:
         """
         if (zone := self._zones.get(entry_id)) is not None:
             zone.controller = controller
-            # Bootstrapping from the registry (§4): a registered MAC absent
-            # from every router's first table would never enter the merge, and
-            # the never-seen / post-restart fallback would have nothing to
-            # judge. Each registered MAC enters with an empty ``Seen(D)`` and
-            # this entry as owner, so the fallback can attest its absence — or
-            # home it on the first sighting — instead of leaving it unknown
-            # until it is re-sighted.
-            registry_macs = set(self._registry_macs(entry_id))
-            for mac in registry_macs:
-                device = self._device(mac)
-                if device.owner_entry_id is None:
-                    device.owner_entry_id = entry_id
-            for mac, device in list(self._devices.items()):
-                active = device.active
-                if (
-                    device.owner_entry_id is None
-                    and active is not None
-                    and active.entry_id == entry_id
-                ):
-                    # Sighted while this entry's platform was still coming up
-                    # (§4, creation precedes reporting): the entry of the
-                    # latest sighting owns the tracker, and this bootstrap is
-                    # what stands it up.
-                    device.owner_entry_id = entry_id
-                if device.owner_entry_id != entry_id:
-                    continue
-                # Stand up the entry's registered trackers and the devices it
-                # currently holds an active, still-listed sighting of. Owned but
-                # stale — registry entry gone, sighting no longer listed — is
-                # left for the device's next spotting to recreate (R10): an
-                # unrelated reload must not resurrect a tracker the user
-                # deleted (§4, registry bootstrap).
-                if mac in registry_macs or (
-                    active is not None
-                    and active.entry_id == entry_id
-                    and active.subentry_id in zone.presence.clients.get(mac, {})
-                ):
-                    self._ensure_entity(entry_id, mac)
+            self._seed_registry(entry_id)
+
+    @callback
+    def async_adopt_registry(self, entry_id: str) -> None:
+        """Adopt registry trackers an entry gained after its bootstrap (§11).
+
+        The migration repairs run after the loaded survivor has bootstrapped,
+        and a transfer re-parents the refused entry's trackers into its
+        registry: without adoption those offline MACs would enter no merge and
+        stand as registry ghosts — no verdict, no live tracker — until
+        re-sighted or reloaded. Re-running the bootstrap's seeding adopts them
+        exactly as the load-time seed did, and the evaluation attests their
+        absence from the current tables. A no-op while the entry has no zone:
+        the dedupe pass runs before any entry loads, and that entry's
+        bootstrap seeds the records when it does.
+        """
+        if self._zones.get(entry_id) is None:
+            return
+        self._seed_registry(entry_id)
+        self._evaluate()
+
+    def _seed_registry(self, entry_id: str) -> None:
+        """Seed the merge from the entry's registry trackers and stand them up.
+
+        Bootstrapping from the registry (§4): a registered MAC absent
+        from every router's first table would never enter the merge, and
+        the never-seen / post-restart fallback would have nothing to
+        judge. Each registered MAC enters with an empty ``Seen(D)`` and
+        this entry as owner, so the fallback can attest its absence — or
+        home it on the first sighting — instead of leaving it unknown
+        until it is re-sighted.
+        """
+        zone = self._zones[entry_id]
+        registry_macs = set(self._registry_macs(entry_id))
+        for mac in registry_macs:
+            device = self._device(mac)
+            if device.owner_entry_id is None:
+                device.owner_entry_id = entry_id
+        for mac, device in list(self._devices.items()):
+            active = device.active
+            if (
+                device.owner_entry_id is None
+                and active is not None
+                and active.entry_id == entry_id
+            ):
+                # Sighted while this entry's platform was still coming up
+                # (§4, creation precedes reporting): the entry of the
+                # latest sighting owns the tracker, and this bootstrap is
+                # what stands it up.
+                device.owner_entry_id = entry_id
+            if device.owner_entry_id != entry_id:
+                continue
+            # Stand up the entry's registered trackers and the devices it
+            # currently holds an active, still-listed sighting of. Owned but
+            # stale — registry entry gone, sighting no longer listed — is
+            # left for the device's next spotting to recreate (R10): an
+            # unrelated reload must not resurrect a tracker the user
+            # deleted (§4, registry bootstrap).
+            if mac in registry_macs or (
+                active is not None
+                and active.entry_id == entry_id
+                and active.subentry_id in zone.presence.clients.get(mac, {})
+            ):
+                self._ensure_entity(entry_id, mac)
 
     def _registry_macs(self, entry_id: str) -> list[str]:
         """Return the MACs of the device trackers registered to an entry."""

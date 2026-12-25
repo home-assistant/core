@@ -1009,6 +1009,61 @@ async def test_registry_bootstrap_seeds_the_merge(
     assert engine.async_get_verdict(MAC).state == "Work"
 
 
+async def test_adopt_registry_seeds_post_bootstrap_transfers(
+    hass: HomeAssistant, engine: PresenceEngine, entity_registry: er.EntityRegistry
+) -> None:
+    """A transfer re-parenting trackers into a loaded survivor adopts them (§11).
+
+    The migration repairs run after the survivor has bootstrapped, so without
+    adoption the transferred offline MACs would stand as registry ghosts — no
+    verdict, no live tracker — until re-sighted or reloaded.
+    """
+    entry = MockConfigEntry(domain=DOMAIN, entry_id="a", data={CONF_ZONE: "zone.work"})
+    entry.add_to_hass(hass)
+    log: list[tuple[str, str, str]] = []
+    coord = _register(
+        engine, "a", "zone.work", W180, "10.0.0.1", _FakeController("a", log)
+    )
+    await hass.async_block_till_done()
+
+    # The bootstrap ran before this record existed — a post-bootstrap registry
+    # growth, exactly what a repair transfer re-parents into the survivor.
+    entity_registry.async_get_or_create(
+        "device_tracker", DOMAIN, MAC, config_entry=entry
+    )
+
+    engine.async_adopt_registry("a")
+    await hass.async_block_till_done()
+
+    # The stand-up is directed and the device enters the merge owned by the
+    # survivor, judged on the evidence it has instead of standing unknown.
+    assert log == [("a", "create", MAC)]
+    assert engine._devices[MAC].owner_entry_id == "a"
+    assert engine.async_get_verdict(MAC).available is False
+
+    # The first sighting homes it, as for any bootstrapped tracker.
+    engine.async_publish_zone(coord, _listing(ClientStamp(dt_util.utcnow(), "phone")))
+    assert engine.async_get_verdict(MAC).state == "Work"
+
+
+async def test_adopt_registry_is_a_noop_while_the_entry_has_no_zone(
+    hass: HomeAssistant, engine: PresenceEngine
+) -> None:
+    """The dedupe pass runs before any entry loads; its bootstrap seeds later.
+
+    Adoption for an entry with no registered zone must neither raise nor
+    invent devices (§4, §11).
+    """
+    log: list[tuple[str, str, str]] = []
+    _register(engine, "a", "zone.work", W180, "10.0.0.1", _FakeController("a", log))
+    await hass.async_block_till_done()
+
+    engine.async_adopt_registry("b")
+
+    assert engine._devices == {}
+    assert log == []
+
+
 async def test_handoff_reparents_the_registry_entry_before_moving_the_device(
     hass: HomeAssistant,
     engine: PresenceEngine,

@@ -139,11 +139,19 @@ def transfer_registry_records(
     dedupe runs before any entry loads, so the engine's ``Seen(D)`` is empty
     and a sighting-driven move would be a no-op (§11). Each tracker's device
     moves to the survivor, reconciling a same-MAC device it already owns.
+    The survivor's engine adopts the records when it has already bootstrapped;
+    before any entry loads the adoption is a no-op and that entry's bootstrap
+    seeds the records.
     """
     entity_registry = er.async_get(hass)
     for entity in er.async_entries_for_config_entry(entity_registry, from_entry_id):
         if entity.platform == DOMAIN and entity.unique_id is not None:
             transfer_client_device(hass, entity.unique_id, from_entry_id, to_entry_id)
+    # The repair transfers run after the survivor has bootstrapped, so the
+    # re-parented records also need the engine — the adoption re-runs the
+    # bootstrap's registry seeding for it and is a no-op before any entry
+    # loads (the dedupe pass runs there).
+    hass.data[DATA_KEY].async_adopt_registry(to_entry_id)
 
 
 # ---------------------------------------------------------------------------

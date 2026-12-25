@@ -22,13 +22,15 @@ from homeassistant.components.device_tracker.const import (
 from homeassistant.components.ubus.const import (
     CEV_2,
     CONF_ZONE,
+    DATA_KEY,
     DOMAIN,
     ISSUE_MIGRATION_CONFLICT,
     ISSUE_MIGRATION_ZONE,
     SUBENTRY_TYPE_ROUTER,
 )
+from homeassistant.components.ubus.engine import PresenceEngine
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_HOST, CONF_PASSWORD
+from homeassistant.const import CONF_HOST, CONF_PASSWORD, STATE_NOT_HOME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     device_registry as dr,
@@ -321,6 +323,63 @@ async def test_conflict_repair_merge(
     )
     assert survivor_router.data[CONF_PASSWORD] == "password"
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_conflict_repair_merge_adopts_transferred_trackers(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """The merge adopts the survivor's engine, not just its registries (§11).
+
+    The refused entry's offline tracker — a MAC the survivor's router never
+    answers with — is re-parented and adopted into the loaded survivor's
+    engine: it stands up with a verdict instead of remaining a registry
+    ghost until the client is re-sighted.
+    """
+    first, second = await _setup_conflicting_pair(hass)
+    mac = "02:11:22:33:44:55"
+    device = device_registry.async_get_or_create(
+        config_entry_id=second.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, mac)},
+    )
+    entity = entity_registry.async_get_or_create(
+        DEVICE_TRACKER_DOMAIN,
+        DOMAIN,
+        mac,
+        config_entry=second,
+        device_id=device.id,
+    )
+    entity_id = entity.entity_id
+    device_id = device.id
+    issue_id = f"{ISSUE_MIGRATION_CONFLICT}_{second.entry_id}"
+
+    client, result = await _start_flow(hass, hass_client, issue_id)
+    result = await process_repair_fix_flow(
+        client, result["flow_id"], {"resolution": "merge"}
+    )
+
+    assert result["type"] == "create_entry"
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.config_entries.async_get_entry(second.entry_id) is None
+    moved = entity_registry.async_get(entity_id)
+    assert moved is not None
+    assert moved.config_entry_id == first.entry_id
+    moved_device = device_registry.async_get(device_id)
+    assert moved_device is not None
+    assert moved_device.config_entry_id == first.entry_id
+    # The engine adopted the transfer: the device is in the merge, owned by
+    # the survivor — whose published tables attest its absence at once,
+    # restoring not_home instead of a registry ghost.
+    engine: PresenceEngine = hass.data[DATA_KEY]
+    assert engine._devices[mac].owner_entry_id == first.entry_id
+    assert engine.async_get_verdict(mac).state == STATE_NOT_HOME
+    assert hass.states.get(entity_id) is not None
 
 
 async def test_conflict_repair_remove(
