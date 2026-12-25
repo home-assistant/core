@@ -544,7 +544,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "location",
     "locative",
     "logi_circle",
-    "london_air",
     "london_underground",
     "lookin",
     "luftdaten",
