@@ -4,7 +4,7 @@ rules:
     status: exempt
     comment: The integration does not provide actions.
   appropriate-polling: done
-  brands: todo
+  brands: done
   common-modules: done
   config-flow: done
   config-flow-test-coverage: done
@@ -47,7 +47,7 @@ rules:
   reauthentication-flow:
     status: exempt
     comment: The integration does not require authentication.
-  test-coverage: todo
+  test-coverage: done
 
   # Gold
   devices: todo
