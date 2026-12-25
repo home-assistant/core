@@ -2906,11 +2906,13 @@ async def test_node_removed_during_config_check(
 ) -> None:
     """A late config response must not recreate an excluded node."""
     entry, state = excluded_switch
-    started = asyncio.Event()
+    started = asyncio.Future[asyncio.Task[Any]]()
     resume = asyncio.Event()
 
     async def check_config() -> bool:
-        started.set()
+        task = asyncio.current_task()
+        assert task is not None
+        started.set_result(task)
         await resume.wait()
         return True
 
@@ -2928,7 +2930,7 @@ async def test_node_removed_during_config_check(
                 },
             )
         )
-        await started.wait()
+        repair_task = await started
         node = client.driver.controller.nodes[state["nodeId"]]
         device = device_registry.async_get_device_by_identifier(
             get_device_id(client.driver, node), entry.entry_id
@@ -2946,6 +2948,7 @@ async def test_node_removed_during_config_check(
             )
         )
         resume.set()
+        await repair_task
         await hass.async_block_till_done()
 
     assert not device_registry.async_get_device_by_identifier(

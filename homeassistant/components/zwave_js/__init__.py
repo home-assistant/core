@@ -1301,9 +1301,9 @@ class NodeEvents:
                 node,
             )
 
-        # Dispatch node-level entities before a config request can yield to removal.
+        # Run the optional repair check in the background so node setup can continue.
         if not node.is_controller_node:
-            self.config_entry.async_create_task(
+            self.config_entry.async_create_background_task(
                 self.hass,
                 self._async_check_device_config(node, device),
                 f"Check device config for node {node.node_id}",
