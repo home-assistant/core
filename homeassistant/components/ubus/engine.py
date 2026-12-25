@@ -160,7 +160,18 @@ def transfer_client_device(
     if to_device is not None:
         # Reconcile: point the tracker at the surviving device and re-owner it
         # before the duplicate is removed, so the removal's cascade cannot
-        # unlink or delete it.
+        # unlink or delete it. A user-disabled departing device carries its
+        # disable over: the surviving device is disabled *before* the tracker's
+        # link changes, so the user's choice survives the re-link instead of
+        # being cleared as a derived disabler (§4, Ownership).
+        if (
+            from_device is not None
+            and from_device.disabled_by is not None
+            and to_device.disabled_by is None
+        ):
+            dev_reg.async_update_device(
+                to_device.id, disabled_by=from_device.disabled_by
+            )
         if entity_id is not None:
             ent_reg.async_update_entity(
                 entity_id, config_entry_id=to_entry_id, device_id=to_device.id

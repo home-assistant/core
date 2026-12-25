@@ -1097,3 +1097,58 @@ async def test_handoff_reconciles_a_same_mac_device_the_target_owns(
     assert folded.name_by_user == "Phone (renamed)"
     assert folded.area_id == area.id
     assert folded.labels == {label_a.label_id, label_b.label_id}
+
+
+async def test_handoff_preserves_the_departing_device_user_disable(
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """A user-disabled departing device carries its disable into the reconcile.
+
+    When the target entry already owns an enabled device for the MAC, the
+    fold must not drop the user's disable: the surviving device is disabled
+    before the tracker's link changes, so the user's choice survives the
+    re-link instead of being cleared (§4, Ownership).
+    """
+    entry_a = MockConfigEntry(
+        domain=DOMAIN, entry_id="a", data={CONF_ZONE: "zone.work"}
+    )
+    entry_b = MockConfigEntry(
+        domain=DOMAIN, entry_id="b", data={CONF_ZONE: "zone.home"}
+    )
+    entry_a.add_to_hass(hass)
+    entry_b.add_to_hass(hass)
+    departing = device_registry.async_get_or_create(
+        config_entry_id="a", connections={(dr.CONNECTION_NETWORK_MAC, MAC)}
+    )
+    device_registry.async_update_device(
+        departing.id, disabled_by=dr.DeviceEntryDisabler.USER
+    )
+    entity = entity_registry.async_get_or_create(
+        "device_tracker", DOMAIN, MAC, config_entry=entry_a, device_id=departing.id
+    )
+    surviving = device_registry.async_get_or_create(
+        config_entry_id="b", connections={(dr.CONNECTION_NETWORK_MAC, MAC)}
+    )
+    log: list[tuple[str, str, str]] = []
+    _register(engine, "a", "zone.work", W180, "10.0.0.1", _FakeController("a", log))
+    coord_b = _register(
+        engine, "b", "zone.home", W180, "10.0.0.2", _FakeController("b", log)
+    )
+    await hass.async_block_till_done()
+
+    # A newer sighting in the other entry moves ownership: the departing
+    # device is user-disabled, the surviving one is enabled.
+    engine.async_publish_zone(coord_b, _listing(ClientStamp(dt_util.utcnow(), "phone")))
+    await hass.async_block_till_done()
+
+    moved = entity_registry.async_get(entity.entity_id)
+    assert moved is not None
+    assert moved.config_entry_id == "b"
+    assert moved.device_id == surviving.id
+    assert device_registry.async_get(departing.id) is None
+    carried = device_registry.async_get(surviving.id)
+    assert carried is not None
+    assert carried.disabled_by is dr.DeviceEntryDisabler.USER
