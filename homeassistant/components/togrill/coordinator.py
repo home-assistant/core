@@ -192,6 +192,10 @@ class ToGrillCoordinator(DataUpdateCoordinator[dict[tuple[int, int | None], Pack
             await client.disconnect()
         except BleakError, TimeoutError:
             self.logger.debug("Failed to disconnect", exc_info=True)
+
+    @callback
+    def async_schedule_refresh(self) -> None:
+        """Schedule a refresh, so that the device is connected again."""
         self._debounced_refresh.async_schedule_call()
 
     async def _get_connected_client(self) -> Client:

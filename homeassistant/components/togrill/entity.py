@@ -46,6 +46,7 @@ class ToGrillEntity(CoordinatorEntity[ToGrillCoordinator]):
         except TimeoutError as exc:
             LOGGER.debug("Failed to write", exc_info=True)
             await self.coordinator.async_disconnect(client)
+            self.coordinator.async_schedule_refresh()
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="communication_failed"
             ) from exc
