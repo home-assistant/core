@@ -510,6 +510,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None
     holder = async_entry_for_zone(
         hass, zone_id, exclude_entry_id=entry.entry_id, loaded_only=True
     )
+    if holder is None:
+        # Core sets entries up concurrently: a peer can have registered its
+        # zone with the engine — mid-setup, not yet loaded — by the time this
+        # check runs, and the loaded-only lookup misses it. Two zones bound to
+        # one zone id would attest conflicting presence, so the engine's
+        # registrations contest too, before setup yields (§3.1).
+        peer = hass.data[DATA_KEY].async_zone_holder(
+            zone_id, exclude_entry_id=entry.entry_id
+        )
+        if peer is not None:
+            holder = peer.config_entry
     if holder is not None:
         ir.async_create_issue(
             hass,

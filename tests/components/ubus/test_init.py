@@ -259,6 +259,38 @@ async def test_load_contested_zone(
     assert issue is not None
 
 
+async def test_concurrent_setup_contests_the_zone_once(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Concurrent setups cannot both pass the zone check (§3.1).
+
+    Core sets entries up concurrently: a peer that has not finished loading
+    yet is not a loaded holder. Its engine registration — built before setup
+    yields — contests the second claimant, so only one entry ever publishes
+    the zone.
+    """
+    _cev2_entry(hass, entry_id="aaa", zone_id="zone.work", host=OTHER_HOST)
+    _cev2_entry(hass, entry_id="bbb", zone_id="zone.work", host=MOCK_HOST)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert sum(entry.state is ConfigEntryState.LOADED for entry in entries) == 1
+    assert sum(entry.state is ConfigEntryState.SETUP_ERROR for entry in entries) == 1
+    loser = next(
+        entry for entry in entries if entry.state is ConfigEntryState.SETUP_ERROR
+    )
+    assert (
+        issue_registry.async_get_issue(
+            DOMAIN, f"{ISSUE_ZONE_CONTESTED}_{loser.entry_id}"
+        )
+        is not None
+    )
+
+
 async def test_clean_load_deletes_the_entrys_repairs(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,

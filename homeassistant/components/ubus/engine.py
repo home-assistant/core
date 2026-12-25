@@ -235,6 +235,22 @@ class PresenceEngine:
             self._retire_zone_id(previous)
 
     @callback
+    def async_zone_holder(
+        self, zone_id: str, *, exclude_entry_id: str
+    ) -> UbusZoneCoordinator | None:
+        """Return another entry's coordinator registered for the zone, if any.
+
+        Load-time zone validation consults this before setup yields: Core
+        sets entries up concurrently, so a peer can hold the zone in the
+        engine before it finishes loading, which a loaded-only entry lookup
+        misses.
+        """
+        for zone in self._zones.values():
+            if zone.zone_id == zone_id and zone.entry_id != exclude_entry_id:
+                return zone.coordinator
+        return None
+
+    @callback
     def async_forget_entry(self, entry_id: str) -> None:
         """Retire a removed entry's zone from ``Seen(D)`` permanently (§9).
 
