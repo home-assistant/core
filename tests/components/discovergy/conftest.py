@@ -5,15 +5,13 @@ from unittest.mock import AsyncMock, patch
 
 from pydiscovergy.models import Reading
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.discovergy.const import DOMAIN
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 
 from .const import GET_METERS, LAST_READING, LAST_READING_GAS
-
-from tests.common import MockConfigEntry
 
 
 def _meter_last_reading(meter_id: str) -> Reading:
@@ -62,5 +60,5 @@ async def mock_setup_integration(
     """Fixture for setting up the component."""
     config_entry.add_to_hass(hass)
 
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()

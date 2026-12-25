@@ -1,7 +1,9 @@
 {
   "domain": "atome",
   "name": "Atome Linky",
-  "codeowners": ["@baqs"],
+  "categories": ["energy.meters_monitoring"],
+  "codeowners": ["@BaQs"],
+  "connectivity": ["cloud"],
   "documentation": "https://www.home-assistant.io/integrations/atome",
   "iot_class": "cloud_polling",
   "loggers": ["pyatome"],

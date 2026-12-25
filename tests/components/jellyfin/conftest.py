@@ -8,6 +8,7 @@ from jellyfin_apiclient_python.api import API
 from jellyfin_apiclient_python.configuration import Config
 from jellyfin_apiclient_python.connection_manager import ConnectionManager
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.jellyfin.const import DOMAIN
 from homeassistant.const import CONF_PASSWORD, CONF_URL, CONF_USERNAME
@@ -15,8 +16,6 @@ from homeassistant.core import HomeAssistant
 
 from . import load_json_fixture
 from .const import TEST_PASSWORD, TEST_URL, TEST_USERNAME
-
-from tests.common import MockConfigEntry
 
 
 @pytest.fixture
@@ -31,6 +30,7 @@ def mock_config_entry() -> MockConfigEntry:
             CONF_PASSWORD: TEST_PASSWORD,
         },
         unique_id="USER-UUID",
+        minor_version=2,
     )
 
 
@@ -38,7 +38,7 @@ def mock_config_entry() -> MockConfigEntry:
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Mock setting up a config entry."""
     with patch(
-        "homeassistant.components.jellyfin.async_setup_entry", return_value=True
+        "homeassistant.components.jellyfin.async_setup_entry", return_value=None
     ) as setup_mock:
         yield setup_mock
 
@@ -71,6 +71,7 @@ def mock_api() -> MagicMock:
     jf_api = create_autospec(API)
     jf_api.get_user_settings.return_value = load_json_fixture("get-user-settings.json")
     jf_api.sessions.return_value = load_json_fixture("sessions.json")
+    jf_api.get_sessions.return_value = []
 
     jf_api.artwork.side_effect = api_artwork_side_effect
     jf_api.audio_url.side_effect = api_audio_url_side_effect
@@ -78,6 +79,7 @@ def mock_api() -> MagicMock:
     jf_api.user_items.side_effect = api_user_items_side_effect
     jf_api.get_item.side_effect = api_get_item_side_effect
     jf_api.get_media_folders.return_value = load_json_fixture("get-media-folders.json")
+    jf_api.get_album_artists.return_value = {"Items": []}
     jf_api.user_items.side_effect = api_user_items_side_effect
     jf_api.search_media_items.return_value = load_json_fixture("user-items.json")
 

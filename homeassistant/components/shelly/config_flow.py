@@ -4,9 +4,11 @@ import asyncio
 from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+import re
 from typing import TYPE_CHECKING, Any, Final, cast, override
 
 from aioshelly.ble import get_name_from_model_id
+from aioshelly.ble.const import BLE_MAX_ALLOWED_ADDRESSES
 from aioshelly.ble.manufacturer_data import (
     has_rpc_over_ble,
     parse_shelly_manufacturer_data,
@@ -31,7 +33,7 @@ from aioshelly.rpc_device import RpcDevice
 from aioshelly.rpc_device.models import ShellyWiFiNetwork
 from aioshelly.zeroconf import async_discover_devices, async_lookup_device_by_name
 from bleak.backends.device import BLEDevice
-import voluptuous as vol
+import probatio
 from zeroconf import IPVersion
 
 from homeassistant.components import zeroconf
@@ -40,13 +42,14 @@ from homeassistant.components.bluetooth import (
     async_ble_device_from_address,
     async_clear_address_from_match_history,
     async_discovered_service_info,
+    async_scanner_by_source,
 )
 from homeassistant.config_entries import (
     SOURCE_BLUETOOTH,
     SOURCE_ZEROCONF,
     ConfigFlow,
     ConfigFlowResult,
-    OptionsFlow,
+    OptionsFlowWithReload,
 )
 from homeassistant.const import (
     CONF_DEVICE,
@@ -57,18 +60,26 @@ from homeassistant.const import (
     CONF_PORT,
     CONF_USERNAME,
     CONF_VERIFY_SSL,
+    SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.data_entry_flow import AbortFlow
+from homeassistant.data_entry_flow import AbortFlow, SectionConfig, section
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.selector import (
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
 )
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
+from homeassistant.util.network import is_ip_address
 
 from .ble_provisioning import (
     ProvisioningState,
@@ -76,6 +87,9 @@ from .ble_provisioning import (
     async_register_zeroconf_discovery,
 )
 from .const import (
+    CONF_BLE_ALLOWED_ADDRESSES,
+    CONF_BLE_FILTER,
+    CONF_BLE_MIN_RSSI,
     CONF_BLE_SCANNER_MODE,
     CONF_GEN,
     CONF_SLEEP_PERIOD,
@@ -90,23 +104,28 @@ from .utils import (
     get_block_device_sleep_period,
     get_coap_context,
     get_device_entry_gen,
+    get_device_from_manufacturer_data,
+    get_device_url,
     get_http_port,
     get_info_auth,
     get_info_gen,
     get_model_name,
     get_rpc_device_wakeup_period,
     get_ws_context,
+    is_device_supported,
     mac_address_from_name,
 )
 
-CONFIG_SCHEMA: Final = vol.Schema(
+CONFIG_SCHEMA: Final = probatio.Schema(
     {
-        vol.Required(CONF_HOST): str,
-        vol.Required(CONF_PORT, default=DEFAULT_HTTP_PORT): vol.Coerce(int),
-        vol.Optional(CONF_VERIFY_SSL, default=False): bool,
+        probatio.Required(CONF_HOST): TextSelector(),
+        probatio.Required(CONF_PORT, default=DEFAULT_HTTP_PORT): probatio.Coerce(int),
+        probatio.Optional(CONF_VERIFY_SSL, default=False): bool,
     }
 )
 
+
+BLE_ADDRESS_RE: Final = re.compile(r"^([0-9A-F]{2}:){5}[0-9A-F]{2}$")
 
 BLE_SCANNER_OPTIONS = [
     BLEScannerMode.DISABLED,
@@ -228,8 +247,6 @@ class ShellyConfigFlow(ConfigFlow, domain=DOMAIN):
     selected_ssid: str = ""
     _provision_task: asyncio.Task | None = None
     _provision_result: ConfigFlowResult | None = None
-    disable_ap_after_provision: bool = True
-    disable_ble_rpc_after_provision: bool = True
     _discovered_devices: dict[str, DiscoveredDeviceZeroconf | DiscoveredDeviceBluetooth]
     _ble_rpc_device: RpcDevice | None = None
 
@@ -239,14 +256,6 @@ class ShellyConfigFlow(ConfigFlow, domain=DOMAIN):
         if port != DEFAULT_HTTPS_PORT:
             return {}
         return {CONF_VERIFY_SSL: verify_ssl}
-
-    @staticmethod
-    def _check_enhanced_security(info: dict[str, Any], port: int) -> int:
-        """Return HTTPS port if device reports enhanced_security is enabled."""
-        if info.get("enhanced_security"):
-            return DEFAULT_HTTPS_PORT
-
-        return port
 
     @staticmethod
     def _get_name_from_mac_and_ble_model(
@@ -448,8 +457,14 @@ class ShellyConfigFlow(ConfigFlow, domain=DOMAIN):
         await self.async_set_unique_id(self.info[CONF_MAC], raise_on_progress=False)
         self._abort_if_unique_id_configured({CONF_HOST: host})
 
+        if not is_device_supported(self.info):
+            return self.async_abort(
+                reason="unsupported_device",
+                description_placeholders={"model": get_model_name(self.info)},
+            )
+
         self.host = host
-        self.port = self._check_enhanced_security(self.info, port)
+        self.port = port
         self.verify_ssl = verify_ssl
 
         if get_info_auth(self.info):
@@ -511,6 +526,15 @@ class ShellyConfigFlow(ConfigFlow, domain=DOMAIN):
             self.device_name = device_data.name
             await self.async_set_unique_id(device_data.mac, raise_on_progress=False)
             self._abort_if_unique_id_configured()
+            if (
+                device := get_device_from_manufacturer_data(
+                    device_data.discovery_info.manufacturer_data
+                )
+            ) and not device.supported:
+                return self.async_abort(
+                    reason="unsupported_device",
+                    description_placeholders={"model": device.name},
+                )
             self.context.update(
                 {
                     "title_placeholders": {"name": self.device_name},
@@ -557,9 +581,9 @@ class ShellyConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="user",
-            data_schema=vol.Schema(
+            data_schema=probatio.Schema(
                 {
-                    vol.Required(CONF_DEVICE): SelectSelector(
+                    probatio.Required(CONF_DEVICE): SelectSelector(
                         SelectSelectorConfig(
                             options=device_options,
                             translation_key=CONF_DEVICE,
@@ -651,22 +675,32 @@ class ShellyConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if get_info_gen(self.info) in RPC_GENERATIONS:
             schema = {
-                vol.Required(
-                    CONF_PASSWORD, default=user_input.get(CONF_PASSWORD, "")
-                ): str,
+                probatio.Required(
+                    probatio.Secret(CONF_PASSWORD),
+                    default=user_input.get(CONF_PASSWORD, ""),
+                ): TextSelector(
+                    TextSelectorConfig(
+                        type=TextSelectorType.PASSWORD, autocomplete="current-password"
+                    )
+                ),
             }
         else:
             schema = {
-                vol.Required(
+                probatio.Required(
                     CONF_USERNAME, default=user_input.get(CONF_USERNAME, "")
-                ): str,
-                vol.Required(
-                    CONF_PASSWORD, default=user_input.get(CONF_PASSWORD, "")
-                ): str,
+                ): TextSelector(TextSelectorConfig(autocomplete="username")),
+                probatio.Required(
+                    probatio.Secret(CONF_PASSWORD),
+                    default=user_input.get(CONF_PASSWORD, ""),
+                ): TextSelector(
+                    TextSelectorConfig(
+                        type=TextSelectorType.PASSWORD, autocomplete="current-password"
+                    )
+                ),
             }
 
         return self.async_show_form(
-            step_id="credentials", data_schema=vol.Schema(schema), errors=errors
+            step_id="credentials", data_schema=probatio.Schema(schema), errors=errors
         )
 
     @callback
@@ -726,12 +760,16 @@ class ShellyConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def _async_discovered_mac(self, mac: str, host: str) -> None:
         """Abort and reconnect soon if the device with the mac is already configured."""
-        if (
-            current_entry := await self.async_set_unique_id(mac)
-        ) and current_entry.data.get(CONF_HOST) == host:
+        current_entry = await self.async_set_unique_id(mac)
+        current_host = current_entry.data.get(CONF_HOST) if current_entry else None
+        # A user-configured hostname must not be replaced by the resolved IP
+        keep_hostname = current_host is not None and not is_ip_address(current_host)
+        if current_entry and (current_host == host or keep_hostname):
             LOGGER.debug("async_reconnect_soon: host: %s, mac: %s", host, mac)
             await async_reconnect_soon(self.hass, current_entry)
-        if host == INTERNAL_WIFI_AP_IP:
+        if keep_hostname:
+            self._abort_if_unique_id_configured()
+        elif host == INTERNAL_WIFI_AP_IP:
             # If the device is broadcasting the internal wifi ap ip
             # we can't connect to it, so we should not update the
             # entry with the new host as it will be unreachable
@@ -772,6 +810,15 @@ class ShellyConfigFlow(ConfigFlow, domain=DOMAIN):
         # Check if already configured - abort if device is already set up
         await self.async_set_unique_id(mac)
         self._abort_if_unique_id_configured()
+        if (
+            device := get_device_from_manufacturer_data(
+                discovery_info.manufacturer_data
+            )
+        ) and not device.supported:
+            return self.async_abort(
+                reason="unsupported_device",
+                description_placeholders={"model": device.name},
+            )
 
         # Store BLE device and name for WiFi provisioning
         self.ble_device = async_ble_device_from_address(
@@ -794,20 +841,10 @@ class ShellyConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Confirm bluetooth provisioning."""
         if user_input is not None:
-            self.disable_ap_after_provision = user_input.get("disable_ap", True)
-            self.disable_ble_rpc_after_provision = user_input.get(
-                "disable_ble_rpc", True
-            )
             return await self.async_step_wifi_scan()
 
         return self.async_show_form(
             step_id="bluetooth_confirm",
-            data_schema=vol.Schema(
-                {
-                    vol.Optional("disable_ap", default=True): bool,
-                    vol.Optional("disable_ble_rpc", default=True): bool,
-                }
-            ),
             description_placeholders={
                 "name": self.context["title_placeholders"]["name"]
             },
@@ -854,16 +891,21 @@ class ShellyConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="wifi_scan",
             data_schema=self.add_suggested_values_to_schema(
-                vol.Schema(
+                probatio.Schema(
                     {
-                        vol.Required(CONF_SSID): SelectSelector(
+                        probatio.Required(CONF_SSID): SelectSelector(
                             SelectSelectorConfig(
                                 options=ssid_options,
                                 mode=SelectSelectorMode.DROPDOWN,
                                 custom_value=True,
                             )
                         ),
-                        vol.Required(CONF_PASSWORD): str,
+                        probatio.Required(probatio.Secret(CONF_PASSWORD)): TextSelector(
+                            TextSelectorConfig(
+                                type=TextSelectorType.PASSWORD,
+                                autocomplete="current-password",
+                            )
+                        ),
                     }
                 ),
                 suggested_values,
@@ -895,16 +937,10 @@ class ShellyConfigFlow(ConfigFlow, domain=DOMAIN):
             provisioning_registry.pop(normalized_mac, None)
 
     async def _async_secure_device_after_provision(self, host: str, port: int) -> None:
-        """Disable AP and/or BLE RPC after successful WiFi provisioning.
+        """Disable AP and BLE RPC after successful WiFi provisioning.
 
         Must be called via IP after device is on WiFi, not via BLE.
         """
-        if (
-            not self.disable_ap_after_provision
-            and not self.disable_ble_rpc_after_provision
-        ):
-            return
-
         # Connect to device via IP
         options = ConnectionOptions(
             host,
@@ -921,23 +957,17 @@ class ShellyConfigFlow(ConfigFlow, domain=DOMAIN):
             )
             await device.initialize()
 
-            restart_required = False
+            # Disable WiFi AP
+            wifi_result = await device.wifi_setconfig(ap_enable=False)
+            LOGGER.debug("Disabled WiFi AP on %s", host)
 
-            # Disable WiFi AP if requested
-            if self.disable_ap_after_provision:
-                result = await device.wifi_setconfig(ap_enable=False)
-                LOGGER.debug("Disabled WiFi AP on %s", host)
-                restart_required = restart_required or result.get(
-                    "restart_required", False
-                )
+            # Disable BLE RPC (keep BLE enabled for sensors/buttons)
+            ble_result = await device.ble_setconfig(enable=True, enable_rpc=False)
+            LOGGER.debug("Disabled BLE RPC on %s", host)
 
-            # Disable BLE RPC if requested (keep BLE enabled for sensors/buttons)
-            if self.disable_ble_rpc_after_provision:
-                result = await device.ble_setconfig(enable=True, enable_rpc=False)
-                LOGGER.debug("Disabled BLE RPC on %s", host)
-                restart_required = restart_required or result.get(
-                    "restart_required", False
-                )
+            restart_required = wifi_result.get(
+                "restart_required", False
+            ) or ble_result.get("restart_required", False)
 
             # Restart device once if either operation requires it
             if restart_required:
@@ -1044,8 +1074,6 @@ class ShellyConfigFlow(ConfigFlow, domain=DOMAIN):
             # Device appeared on network but can't connect - allow retry
             return None
 
-        self.port = self._check_enhanced_security(self.info, self.port)
-
         if get_info_auth(self.info):
             # Device requires authentication - show credentials step
             return await self.async_step_credentials()
@@ -1067,7 +1095,7 @@ class ShellyConfigFlow(ConfigFlow, domain=DOMAIN):
         if not device_info[CONF_MODEL]:
             return self.async_abort(reason="firmware_not_fully_provisioned")
 
-        # Secure device after provisioning if requested (disable AP/BLE)
+        # Secure device after provisioning (disable AP/BLE RPC)
         await self._async_secure_device_after_provision(self.host, self.port)
 
         # Clear match history so device can be rediscovered if factory reset
@@ -1189,16 +1217,19 @@ class ShellyConfigFlow(ConfigFlow, domain=DOMAIN):
             mac = self.info[CONF_MAC]
             await self._async_handle_zeroconf_mac_discovery(mac, host, port)
 
+        if not is_device_supported(self.info):
+            return self.async_abort(
+                reason="unsupported_device",
+                description_placeholders={"model": get_model_name(self.info)},
+            )
+
         self.host = host
-        self.port = self._check_enhanced_security(self.info, port)
+        self.port = port
         self.verify_ssl = verify_ssl
         self.context.update(
             {
                 "title_placeholders": {"name": discovery_info.name.split(".")[0]},
-                "configuration_url": (
-                    f"{'https' if self.port == DEFAULT_HTTPS_PORT else 'http'}://"
-                    f"{discovery_info.host}"
-                ),
+                "configuration_url": get_device_url({CONF_HOST: host, CONF_PORT: port}),
             }
         )
 
@@ -1240,13 +1271,12 @@ class ShellyConfigFlow(ConfigFlow, domain=DOMAIN):
                     **self._get_ssl_entry_data(self.port, self.verify_ssl),
                 },
             )
-        self._set_confirm_only()
 
         return self.async_show_form(
             step_id="confirm_discovery",
             description_placeholders={
-                CONF_MODEL: model,
-                CONF_HOST: self.host,
+                "model": model,
+                "host": self.host,
             },
             errors=errors,
         )
@@ -1276,8 +1306,6 @@ class ShellyConfigFlow(ConfigFlow, domain=DOMAIN):
             if get_device_entry_gen(reauth_entry) != 1:
                 user_input[CONF_USERNAME] = "admin"
 
-            port = self._check_enhanced_security(info, port)
-
             try:
                 await validate_input(
                     self.hass, host, port, info, user_input, verify_ssl
@@ -1296,15 +1324,27 @@ class ShellyConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if get_device_entry_gen(reauth_entry) in BLOCK_GENERATIONS:
             schema = {
-                vol.Required(CONF_USERNAME): str,
-                vol.Required(CONF_PASSWORD): str,
+                probatio.Required(CONF_USERNAME): TextSelector(
+                    TextSelectorConfig(autocomplete="username")
+                ),
+                probatio.Required(probatio.Secret(CONF_PASSWORD)): TextSelector(
+                    TextSelectorConfig(
+                        type=TextSelectorType.PASSWORD, autocomplete="current-password"
+                    )
+                ),
             }
         else:
-            schema = {vol.Required(CONF_PASSWORD): str}
+            schema = {
+                probatio.Required(probatio.Secret(CONF_PASSWORD)): TextSelector(
+                    TextSelectorConfig(
+                        type=TextSelectorType.PASSWORD, autocomplete="current-password"
+                    )
+                )
+            }
 
         return self.async_show_form(
             step_id="reauth_confirm",
-            data_schema=vol.Schema(schema),
+            data_schema=probatio.Schema(schema),
             errors=errors,
         )
 
@@ -1332,8 +1372,6 @@ class ShellyConfigFlow(ConfigFlow, domain=DOMAIN):
                 await self.async_set_unique_id(info[CONF_MAC])
                 self._abort_if_unique_id_mismatch(reason="another_device")
 
-                port = self._check_enhanced_security(info, port)
-
                 data_updates: dict[str, Any] = {
                     CONF_HOST: host,
                     CONF_PORT: port,
@@ -1351,11 +1389,13 @@ class ShellyConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=vol.Schema(
+            data_schema=probatio.Schema(
                 {
-                    vol.Required(CONF_HOST, default=self.host): str,
-                    vol.Required(CONF_PORT, default=self.port): vol.Coerce(int),
-                    vol.Optional(CONF_VERIFY_SSL, default=self.verify_ssl): bool,
+                    probatio.Required(CONF_HOST, default=self.host): TextSelector(),
+                    probatio.Required(CONF_PORT, default=self.port): probatio.Coerce(
+                        int
+                    ),
+                    probatio.Optional(CONF_VERIFY_SSL, default=self.verify_ssl): bool,
                 }
             ),
             description_placeholders={"device_name": reconfigure_entry.title},
@@ -1399,7 +1439,7 @@ class ShellyConfigFlow(ConfigFlow, domain=DOMAIN):
         ) in RPC_GENERATIONS and not config_entry.data.get(CONF_SLEEP_PERIOD)
 
 
-class OptionsFlowHandler(OptionsFlow):
+class OptionsFlowHandler(OptionsFlowWithReload):
     """Handle the option flow for shelly."""
 
     async def async_step_init(
@@ -1414,25 +1454,112 @@ class OptionsFlowHandler(OptionsFlow):
             return self.async_abort(reason="no_scripts_support")
         if self.config_entry.runtime_data.rpc_zigbee_firmware:
             return self.async_abort(reason="zigbee_firmware")
+        if (coordinator := self.config_entry.runtime_data.rpc) is None:
+            return self.async_abort(reason="cannot_connect")
 
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
+            ble_filter = user_input.get(CONF_BLE_FILTER, {}).copy()
+            addresses: list[str] = []
+            for address in ble_filter.pop(CONF_BLE_ALLOWED_ADDRESSES, []):
+                formatted = format_mac(address.strip()).upper()
+                if not BLE_ADDRESS_RE.match(formatted):
+                    errors["base"] = "invalid_ble_address"
+                    break
+                if formatted not in addresses:
+                    addresses.append(formatted)
+            if not errors and len(addresses) > BLE_MAX_ALLOWED_ADDRESSES:
+                errors["base"] = "too_many_ble_addresses"
+            if not errors:
+                options = {CONF_BLE_SCANNER_MODE: user_input[CONF_BLE_SCANNER_MODE]}
+                # Leave unset filter options out of the entry so the
+                # scanner keeps its default forward-everything behavior.
+                if addresses:
+                    ble_filter[CONF_BLE_ALLOWED_ADDRESSES] = addresses
+                if ble_filter:
+                    options[CONF_BLE_FILTER] = ble_filter
+                return self.async_create_entry(data=options)
 
+        current = user_input or self.config_entry.options
+        current_filter = current.get(CONF_BLE_FILTER, {})
+        data_schema = probatio.Schema(
+            {
+                probatio.Required(
+                    CONF_BLE_SCANNER_MODE,
+                    default=self.config_entry.options.get(
+                        CONF_BLE_SCANNER_MODE, BLEScannerMode.DISABLED
+                    ),
+                ): SelectSelector(
+                    SelectSelectorConfig(
+                        options=BLE_SCANNER_OPTIONS,
+                        translation_key=CONF_BLE_SCANNER_MODE,
+                        mode=SelectSelectorMode.DROPDOWN,
+                    ),
+                ),
+                probatio.Optional(CONF_BLE_FILTER): section(
+                    probatio.Schema(
+                        {
+                            probatio.Optional(
+                                CONF_BLE_ALLOWED_ADDRESSES
+                            ): SelectSelector(
+                                SelectSelectorConfig(
+                                    options=self._async_ble_address_options(
+                                        coordinator.bluetooth_source,
+                                        current_filter.get(
+                                            CONF_BLE_ALLOWED_ADDRESSES, []
+                                        ),
+                                    ),
+                                    multiple=True,
+                                    custom_value=True,
+                                    mode=SelectSelectorMode.DROPDOWN,
+                                ),
+                            ),
+                            probatio.Optional(CONF_BLE_MIN_RSSI): NumberSelector(
+                                NumberSelectorConfig(
+                                    min=-100,
+                                    max=-30,
+                                    step=1,
+                                    mode=NumberSelectorMode.BOX,
+                                    unit_of_measurement=(
+                                        SIGNAL_STRENGTH_DECIBELS_MILLIWATT
+                                    ),
+                                ),
+                            ),
+                        }
+                    ),
+                    SectionConfig(collapsed=True),
+                ),
+            }
+        )
         return self.async_show_form(
             step_id="init",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(
-                        CONF_BLE_SCANNER_MODE,
-                        default=self.config_entry.options.get(
-                            CONF_BLE_SCANNER_MODE, BLEScannerMode.DISABLED
-                        ),
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=BLE_SCANNER_OPTIONS,
-                            translation_key=CONF_BLE_SCANNER_MODE,
-                        ),
-                    ),
-                }
-            ),
+            data_schema=self.add_suggested_values_to_schema(data_schema, current),
+            errors=errors or None,
+            description_placeholders={"max_addresses": str(BLE_MAX_ALLOWED_ADDRESSES)},
         )
+
+    @callback
+    def _async_ble_address_options(
+        self, source: str, selected: list[str]
+    ) -> list[SelectOptionDict]:
+        """Return the Bluetooth devices this Shelly currently hears.
+
+        Addresses that are already selected are always included, so a
+        device that is temporarily out of range stays in the list.
+        """
+        names: dict[str, str] = dict.fromkeys(selected, "")
+        # Use this scanner's own cache: the global discovery list keeps only
+        # one source per address and would hide devices another adapter hears.
+        if scanner := async_scanner_by_source(self.hass, source):
+            for address, (
+                device,
+                advertisement,
+            ) in scanner.discovered_devices_and_advertisement_data.items():
+                names[address] = advertisement.local_name or device.name or ""
+        return [
+            SelectOptionDict(
+                value=address,
+                label=f"{name} ({address})" if name and name != address else address,
+            )
+            for address, name in sorted(names.items())
+        ]

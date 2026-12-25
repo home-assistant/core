@@ -18,6 +18,8 @@ from .const import (
     ERROR_MSG_NO_DEVICE_FOUND,
 )
 
+DISCOVERY_TIMEOUT = 10
+
 
 async def _async_can_discover_devices() -> bool:
     """Return if there are devices that can be discovered."""
@@ -30,10 +32,11 @@ async def _async_can_discover_devices() -> bool:
         if not future_event.done():
             future_event.set_result(None)
 
-    async with WeatherFlowListener() as client, asyncio.timeout(10):
+    async with WeatherFlowListener() as client:
         try:
             client.on(EVENT_DEVICE_DISCOVERED, _async_found)
-            await future_event
+            async with asyncio.timeout(DISCOVERY_TIMEOUT):
+                await future_event
         except TimeoutError:
             return False
 
@@ -50,12 +53,6 @@ class WeatherFlowConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Handle a flow initialized by the user."""
-
-        # Only allow a single instance of integration since the listener
-        # will pick up all devices on the network and we don't want to
-        # create multiple entries.
-        if self._async_current_entries():
-            return self.async_abort(reason="single_instance_allowed")
         found = False
         errors = {}
         try:

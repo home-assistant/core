@@ -5,35 +5,11 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-
-from homeassistant.components import number
-from homeassistant.components.mqtt.const import DOMAIN
-from homeassistant.components.mqtt.number import (
-    CONF_MAX,
-    CONF_MIN,
-    MQTT_NUMBER_ATTRIBUTES_BLOCKED,
+from pytest_homeassistant.common import (
+    async_fire_mqtt_message,
+    mock_restore_cache_with_extra_data,
 )
-from homeassistant.components.number import (
-    ATTR_MAX,
-    ATTR_MIN,
-    ATTR_STEP,
-    ATTR_VALUE,
-    DOMAIN as NUMBER_DOMAIN,
-    SERVICE_SET_VALUE,
-)
-from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
-    ATTR_DEVICE_CLASS,
-    ATTR_ENTITY_ID,
-    ATTR_MODE,
-    ATTR_UNIT_OF_MEASUREMENT,
-    UnitOfElectricPotential,
-    UnitOfTemperature,
-)
-from homeassistant.core import HomeAssistant, State
-from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
-
-from .common import (
+from pytest_homeassistant.components.mqtt.common import (
     help_custom_config,
     help_test_availability_when_connection_lost,
     help_test_availability_without_topic,
@@ -65,9 +41,29 @@ from .common import (
     help_test_update_with_json_attrs_bad_json,
     help_test_update_with_json_attrs_not_dict,
 )
+from pytest_homeassistant.typing import MqttMockHAClientGenerator, MqttMockPahoClient
 
-from tests.common import async_fire_mqtt_message, mock_restore_cache_with_extra_data
-from tests.typing import MqttMockHAClientGenerator, MqttMockPahoClient
+from homeassistant.components import number
+from homeassistant.components.mqtt.const import DOMAIN
+from homeassistant.components.mqtt.number import (
+    CONF_MAX,
+    CONF_MIN,
+    MQTT_NUMBER_ATTRIBUTES_BLOCKED,
+)
+from homeassistant.components.number import (
+    DOMAIN as NUMBER_DOMAIN,
+    NumberEntityCapabilityAttribute,
+    NumberService,
+    NumberServiceArgument,
+)
+from homeassistant.const import (
+    EntityStateAttribute,
+    TargetKey,
+    UnitOfElectricPotential,
+    UnitOfTemperature,
+)
+from homeassistant.core import HomeAssistant, State
+from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 DEFAULT_CONFIG = {
     DOMAIN: {number.DOMAIN: {"name": "test", "command_topic": "test-topic"}}
@@ -147,8 +143,11 @@ async def test_run_number_setup(
 
         state = hass.states.get("number.test_number")
         assert state.state == value
-        assert state.attributes.get(ATTR_DEVICE_CLASS) == device_class
-        assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == unit_of_measurement
+        assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == device_class
+        assert (
+            state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+            == unit_of_measurement
+        )
 
     async_fire_mqtt_message(hass, "test/state_number", "reset!")
 
@@ -156,8 +155,11 @@ async def test_run_number_setup(
 
     state = hass.states.get("number.test_number")
     assert state.state == "unknown"
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == device_class
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == unit_of_measurement
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == device_class
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == unit_of_measurement
+    )
 
 
 @pytest.mark.parametrize(
@@ -189,10 +191,10 @@ async def test_native_value_validation(
     async_fire_mqtt_message(hass, "test/state_number", "23.5")
     state = hass.states.get("number.test_number")
     assert state is not None
-    assert state.attributes.get(ATTR_MIN) == 15
-    assert state.attributes.get(ATTR_MAX) == 28
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MIN) == 15
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MAX) == 28
     assert (
-        state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
         == UnitOfTemperature.CELSIUS.value
     )
     assert state.state == "23.5"
@@ -201,10 +203,10 @@ async def test_native_value_validation(
     async_fire_mqtt_message(hass, "test/state_number", "29.5")
     state = hass.states.get("number.test_number")
     assert state is not None
-    assert state.attributes.get(ATTR_MIN) == 15
-    assert state.attributes.get(ATTR_MAX) == 28
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MIN) == 15
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MAX) == 28
     assert (
-        state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
         == UnitOfTemperature.CELSIUS.value
     )
     assert state.state == "23.5"
@@ -220,10 +222,10 @@ async def test_native_value_validation(
     async_fire_mqtt_message(hass, "test/state_number", "24.5")
     state = hass.states.get("number.test_number")
     assert state is not None
-    assert state.attributes.get(ATTR_MIN) == 59.0
-    assert state.attributes.get(ATTR_MAX) == 82.4
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MIN) == 59.0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MAX) == 82.4
     assert (
-        state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
         == UnitOfTemperature.FAHRENHEIT.value
     )
     assert state.state == "76.1"
@@ -232,10 +234,10 @@ async def test_native_value_validation(
     async_fire_mqtt_message(hass, "test/state_number", "29.5")
     state = hass.states.get("number.test_number")
     assert state is not None
-    assert state.attributes.get(ATTR_MIN) == 59.0
-    assert state.attributes.get(ATTR_MAX) == 82.4
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MIN) == 59.0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MAX) == 82.4
     assert (
-        state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
         == UnitOfTemperature.FAHRENHEIT.value
     )
     assert state.state == "76.1"
@@ -246,8 +248,11 @@ async def test_native_value_validation(
 
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: "number.test_number", ATTR_VALUE: 68},
+        NumberService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: "number.test_number",
+            NumberServiceArgument.VALUE: 68,
+        },
         blocking=True,
     )
 
@@ -285,7 +290,7 @@ async def test_equivalent_unit_of_measurement(
     assert state is not None
     assert state.state == "100"
     assert (
-        state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
         is UnitOfElectricPotential.MICROVOLT
     )
 
@@ -308,7 +313,7 @@ async def test_equivalent_unit_of_measurement(
     assert state is not None
     assert state.state == "21"
     assert (
-        state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
         is UnitOfElectricPotential.MICROVOLT
     )
 
@@ -400,7 +405,7 @@ async def test_restore_native_value(
 
     state = hass.states.get("number.test_number")
     assert state.state == "37.8"
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
 
 @pytest.mark.parametrize(
@@ -438,13 +443,16 @@ async def test_run_number_service_optimistic(
 
     state = hass.states.get("number.test_number")
     assert state.state == "3"
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     # Integer
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: "number.test_number", ATTR_VALUE: 30},
+        NumberService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: "number.test_number",
+            NumberServiceArgument.VALUE: 30,
+        },
         blocking=True,
     )
 
@@ -458,8 +466,11 @@ async def test_run_number_service_optimistic(
     # Float with no decimal -> integer
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: "number.test_number", ATTR_VALUE: 42.0},
+        NumberService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: "number.test_number",
+            NumberServiceArgument.VALUE: 42.0,
+        },
         blocking=True,
     )
 
@@ -473,8 +484,11 @@ async def test_run_number_service_optimistic(
     # Float with decimal -> float
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: "number.test_number", ATTR_VALUE: 42.1},
+        NumberService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: "number.test_number",
+            NumberServiceArgument.VALUE: 42.1,
+        },
         blocking=True,
     )
 
@@ -521,13 +535,16 @@ async def test_run_number_service_optimistic_with_command_template(
 
     state = hass.states.get("number.test_number")
     assert state.state == "3"
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     # Integer
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: "number.test_number", ATTR_VALUE: 30},
+        NumberService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: "number.test_number",
+            NumberServiceArgument.VALUE: 30,
+        },
         blocking=True,
     )
 
@@ -541,8 +558,11 @@ async def test_run_number_service_optimistic_with_command_template(
     # Float with no decimal -> integer
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: "number.test_number", ATTR_VALUE: 42.0},
+        NumberService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: "number.test_number",
+            NumberServiceArgument.VALUE: 42.0,
+        },
         blocking=True,
     )
 
@@ -556,8 +576,11 @@ async def test_run_number_service_optimistic_with_command_template(
     # Float with decimal -> float
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: "number.test_number", ATTR_VALUE: 42.1},
+        NumberService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: "number.test_number",
+            NumberServiceArgument.VALUE: 42.1,
+        },
         blocking=True,
     )
 
@@ -598,8 +621,11 @@ async def test_run_number_service(
 
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: "number.test_number", ATTR_VALUE: 30},
+        NumberService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: "number.test_number",
+            NumberServiceArgument.VALUE: 30,
+        },
         blocking=True,
     )
     mqtt_mock.async_publish.assert_called_once_with(
@@ -639,8 +665,11 @@ async def test_run_number_service_with_command_template(
 
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: "number.test_number", ATTR_VALUE: 30},
+        NumberService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: "number.test_number",
+            NumberServiceArgument.VALUE: 30,
+        },
         blocking=True,
     )
     mqtt_mock.async_publish.assert_called_once_with(
@@ -899,8 +928,8 @@ async def test_entity_debug_info_message(
         mqtt_mock_entry,
         number.DOMAIN,
         DEFAULT_CONFIG,
-        SERVICE_SET_VALUE,
-        service_parameters={ATTR_VALUE: 45},
+        NumberService.SET_VALUE,
+        service_parameters={NumberServiceArgument.VALUE: 45},
         command_payload="45",
         state_payload="1",
     )
@@ -955,9 +984,9 @@ async def test_min_max_step_attributes(
     await mqtt_mock_entry()
 
     state = hass.states.get("number.test_number")
-    assert state.attributes.get(ATTR_MIN) == min_number
-    assert state.attributes.get(ATTR_MAX) == max_number
-    assert state.attributes.get(ATTR_STEP) == step
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MIN) == min_number
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MAX) == max_number
+    assert state.attributes.get(NumberEntityCapabilityAttribute.STEP) == step
 
 
 @pytest.mark.parametrize(
@@ -1006,7 +1035,7 @@ async def test_default_mode(
     await mqtt_mock_entry()
 
     state = hass.states.get("number.test_number")
-    assert state.attributes.get(ATTR_MODE) == "auto"
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MODE) == "auto"
 
 
 @pytest.mark.parametrize(
@@ -1062,7 +1091,7 @@ async def test_mode(
     await mqtt_mock_entry()
 
     state = hass.states.get("number.test_number")
-    assert state.attributes.get(ATTR_MODE) == mode
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MODE) == mode
 
 
 @pytest.mark.parametrize(
@@ -1178,9 +1207,9 @@ async def test_mqtt_payload_out_of_range_error(
     ("service", "topic", "parameters", "payload", "template"),
     [
         (
-            SERVICE_SET_VALUE,
+            NumberService.SET_VALUE,
             "command_topic",
-            {ATTR_VALUE: "45"},
+            {NumberServiceArgument.VALUE: "45"},
             45,
             "command_template",
         ),

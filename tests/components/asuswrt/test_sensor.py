@@ -3,9 +3,14 @@
 from datetime import timedelta
 
 from asusrouter import AsusRouterError
-from asusrouter.modules.data import AsusData
+from asusrouter.modules.clock import ARClockSource
+from asusrouter.modules.sysinfo import ARSysInfoSource
+from asusrouter.modules.system_status import ARSystemStatusSource, ARSystemType
+from asusrouter.modules.temperature import ARTemperatureSource
+from asusrouter.modules.traffic import ARTrafficSource
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components import device_tracker, sensor
 from homeassistant.components.asuswrt.const import (
@@ -40,9 +45,7 @@ from .common import (
     ROUTER_MAC_ADDR,
     new_device,
 )
-from .conftest import make_async_get_data_side_effect
-
-from tests.common import MockConfigEntry, async_fire_time_changed
+from .conftest import MOCK_DATA_SYSTEM_STATUS, make_async_fetch_data_side_effect
 
 SENSORS_DEFAULT = [*SENSORS_BYTES, *SENSORS_LOAD_AVG, *SENSORS_RATES]
 
@@ -54,22 +57,6 @@ SENSORS_ALL_HTTP = [
     *SENSORS_TEMPERATURES,
     *SENSORS_UPTIME,
 ]
-
-
-@pytest.fixture(name="create_device_registry_devices")
-def create_device_registry_devices_fixture(
-    hass: HomeAssistant, device_registry: dr.DeviceRegistry
-):
-    """Create device registry devices so device tracker entities are enabled."""
-    config_entry = MockConfigEntry(domain="something_else")
-    config_entry.add_to_hass(hass)
-
-    for idx, device in enumerate((MOCK_MACS[2], MOCK_MACS[3])):
-        device_registry.async_get_or_create(
-            name=f"Device {idx}",
-            config_entry_id=config_entry.entry_id,
-            connections={(dr.CONNECTION_NETWORK_MAC, dr.format_mac(device))},
-        )
 
 
 def _setup_entry(hass: HomeAssistant, config, sensors, unique_id=None):
@@ -183,8 +170,26 @@ async def _test_sensors(
     # consider home option set to 0, device "test" not home
     assert hass.states.get(f"{device_tracker.DOMAIN}.test").state == STATE_NOT_HOME
     assert hass.states.get(f"{device_tracker.DOMAIN}.testtwo").state == STATE_HOME
-    assert hass.states.get(f"{device_tracker.DOMAIN}.testthree").state == STATE_HOME
     assert hass.states.get(f"{sensor_prefix}_devices_connected").state == "3"
+
+    # trackers for new devices are disabled by default
+    entity_id = entity_reg.async_get_entity_id(
+        device_tracker.DOMAIN, DOMAIN, dr.format_mac(MOCK_MACS[2])
+    )
+    assert entity_id is not None
+    assert (
+        entity_reg.async_get(entity_id).disabled_by
+        is er.RegistryEntryDisabler.INTEGRATION
+    )
+    assert hass.states.get(entity_id) is None
+
+    # The tracker describes its device even when disabled
+    device = dr.async_get(hass).async_get(entity_reg.async_get(entity_id).device_id)
+    assert device is not None
+    assert device.name == "TestThree"
+    assert device.connections == {
+        (dr.CONNECTION_NETWORK_MAC, dr.format_mac(MOCK_MACS[2]))
+    }
 
 
 @pytest.mark.parametrize(
@@ -197,7 +202,6 @@ async def test_sensors_legacy(
     mock_devices_legacy,
     entry_unique_id,
     connect_legacy,
-    create_device_registry_devices,
 ) -> None:
     """Test creating AsusWRT default sensors and tracker with legacy protocol."""
     await _test_sensors(
@@ -215,7 +219,6 @@ async def test_sensors_http(
     mock_devices_http,
     entry_unique_id,
     connect_http,
-    create_device_registry_devices,
 ) -> None:
     """Test creating AsusWRT default sensors and tracker with http protocol."""
     await _test_sensors(
@@ -264,8 +267,8 @@ async def test_loadavg_sensors_unaivalable_http(
     config_entry, sensor_prefix = _setup_entry(hass, CONFIG_DATA_HTTP, SENSORS_LOAD_AVG)
     config_entry.add_to_hass(hass)
 
-    connect_http.return_value.async_get_data.side_effect = (
-        make_async_get_data_side_effect([AsusData.SYSINFO])
+    connect_http.return_value.async_fetch_data.side_effect = (
+        make_async_fetch_data_side_effect([ARSysInfoSource])
     )
 
     # initial devices setup
@@ -285,7 +288,7 @@ async def test_temperature_sensors_http_fail(
     hass: HomeAssistant, connect_http_sens_fail
 ) -> None:
     """Test fail creating AsusWRT temperature sensors."""
-    _ = connect_http_sens_fail([AsusData.TEMPERATURE])
+    _ = connect_http_sens_fail([ARTemperatureSource])
     config_entry, sensor_prefix = _setup_entry(
         hass, CONFIG_DATA_HTTP, SENSORS_TEMPERATURES
     )
@@ -352,7 +355,7 @@ async def test_cpu_sensors_http_fail(
     hass: HomeAssistant, connect_http_sens_fail
 ) -> None:
     """Test fail creating AsusWRT cpu sensors."""
-    _ = connect_http_sens_fail([AsusData.CPU])
+    _ = connect_http_sens_fail([ARSystemStatusSource])
     config_entry, sensor_prefix = _setup_entry(hass, CONFIG_DATA_HTTP, SENSORS_CPU)
     config_entry.add_to_hass(hass)
 
@@ -398,6 +401,37 @@ async def test_cpu_sensors_http(
     assert hass.states.get(f"{sensor_prefix}_cpu6_usage").state == "0.6"
     assert hass.states.get(f"{sensor_prefix}_cpu7_usage").state == "0.7"
     assert hass.states.get(f"{sensor_prefix}_cpu8_usage").state == "0.8"
+    assert hass.states.get(f"{sensor_prefix}_cpu_total_usage").state == "0.9"
+
+
+async def test_cpu_sensors_http_first_sample(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    connect_http,
+) -> None:
+    """Test creating AsusWRT cpu sensors when the first sample has no usage."""
+    fetch = connect_http.return_value.async_fetch_data
+    default = fetch.side_effect
+    ram = MOCK_DATA_SYSTEM_STATUS[ROUTER_MAC_ADDR][ARSystemType.RAM]
+    status_calls = 0
+
+    def _side_effect(source, *args, **kwargs):
+        nonlocal status_calls
+        if isinstance(source, ARSystemStatusSource):
+            status_calls += 1
+            if status_calls == 1:
+                return {source: {ROUTER_MAC_ADDR: {ARSystemType.RAM: ram}}}
+        return default(source, *args, **kwargs)
+
+    fetch.side_effect = _side_effect
+    config_entry, sensor_prefix = _setup_entry(hass, CONFIG_DATA_HTTP, SENSORS_CPU)
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
     assert hass.states.get(f"{sensor_prefix}_cpu_total_usage").state == "0.9"
 
 
@@ -533,14 +567,13 @@ async def test_sensors_polling_fails_http(
     connect_http_sens_detect,
 ) -> None:
     """Test AsusWRT sensors are unavailable when polling fails."""
-    # Fail all relevant AsusData types for HTTP sensors
+    # Fail all relevant sources for HTTP sensors
     fail_types = [
-        AsusData.NETWORK,
-        AsusData.CPU,
-        AsusData.SYSINFO,
-        AsusData.RAM,
-        AsusData.TEMPERATURE,
-        AsusData.BOOTTIME,
+        ARTrafficSource,
+        ARSystemStatusSource,
+        ARSysInfoSource,
+        ARTemperatureSource,
+        ARClockSource,
     ]
     _ = connect_http_sens_fail(fail_types)
     await _test_sensors_polling_fails(hass, freezer, CONFIG_DATA_HTTP, SENSORS_ALL_HTTP)

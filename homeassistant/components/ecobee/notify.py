@@ -1,6 +1,6 @@
 """Support for Ecobee Send Message service."""
 
-from typing import override
+from typing import Any, override
 
 from homeassistant.components.notify import NotifyEntity
 from homeassistant.core import HomeAssistant
@@ -30,11 +30,14 @@ class EcobeeNotifyEntity(EcobeeBaseEntity, NotifyEntity):
     def __init__(self, data: EcobeeData, thermostat_index: int) -> None:
         """Initialize the thermostat."""
         super().__init__(data, thermostat_index)
+        # Legacy format, kept as migrating existing unique IDs is not worth the risk
         self._attr_unique_id = (
             f"{self.thermostat['identifier']}_notify_{thermostat_index}"  # pylint: disable=home-assistant-entity-unique-id-redundant-platform
         )
 
     @override
-    def send_message(self, message: str, title: str | None = None) -> None:
+    def send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a message."""
         self.data.ecobee.send_message(self.thermostat_index, message)

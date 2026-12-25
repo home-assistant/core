@@ -3,10 +3,11 @@
 import logging
 from typing import cast
 
-import voluptuous as vol
+import probatio
 
 from homeassistant.components.device_automation import DEVICE_TRIGGER_BASE_SCHEMA
 from homeassistant.components.homeassistant.triggers import event as event_trigger
+from homeassistant.components.homeassistant.triggers.event import EventTriggerArgument
 from homeassistant.const import (
     CONF_DEVICE_ID,
     CONF_DOMAIN,
@@ -55,7 +56,7 @@ TRIGGER_REQUIRED_BRIDGE_TYPES: dict[str, frozenset[str]] = {
 
 LUTRON_BUTTON_TRIGGER_SCHEMA = DEVICE_TRIGGER_BASE_SCHEMA.extend(
     {
-        vol.Required(CONF_TYPE): vol.In(SUPPORTED_INPUTS_EVENTS_TYPES),
+        probatio.Required(CONF_TYPE): probatio.In(SUPPORTED_INPUTS_EVENTS_TYPES),
     }
 )
 
@@ -84,7 +85,7 @@ PICO_2_BUTTON_BUTTON_TYPES_TO_LEAP = {
 }
 PICO_2_BUTTON_TRIGGER_SCHEMA = LUTRON_BUTTON_TRIGGER_SCHEMA.extend(
     {
-        vol.Required(CONF_SUBTYPE): vol.In(PICO_2_BUTTON_BUTTON_TYPES_TO_LIP),
+        probatio.Required(CONF_SUBTYPE): probatio.In(PICO_2_BUTTON_BUTTON_TYPES_TO_LIP),
     }
 )
 
@@ -103,7 +104,7 @@ PICO_2_BUTTON_RAISE_LOWER_BUTTON_TYPES_TO_LEAP = {
 }
 PICO_2_BUTTON_RAISE_LOWER_TRIGGER_SCHEMA = LUTRON_BUTTON_TRIGGER_SCHEMA.extend(
     {
-        vol.Required(CONF_SUBTYPE): vol.In(
+        probatio.Required(CONF_SUBTYPE): probatio.In(
             PICO_2_BUTTON_RAISE_LOWER_BUTTON_TYPES_TO_LIP
         ),
     }
@@ -122,7 +123,7 @@ PICO_3_BUTTON_BUTTON_TYPES_TO_LEAP = {
 }
 PICO_3_BUTTON_TRIGGER_SCHEMA = LUTRON_BUTTON_TRIGGER_SCHEMA.extend(
     {
-        vol.Required(CONF_SUBTYPE): vol.In(PICO_3_BUTTON_BUTTON_TYPES_TO_LIP),
+        probatio.Required(CONF_SUBTYPE): probatio.In(PICO_3_BUTTON_BUTTON_TYPES_TO_LIP),
     }
 )
 
@@ -142,7 +143,7 @@ PICO_3_BUTTON_RAISE_LOWER_BUTTON_TYPES_TO_LEAP = {
 }
 PICO_3_BUTTON_RAISE_LOWER_TRIGGER_SCHEMA = LUTRON_BUTTON_TRIGGER_SCHEMA.extend(
     {
-        vol.Required(CONF_SUBTYPE): vol.In(
+        probatio.Required(CONF_SUBTYPE): probatio.In(
             PICO_3_BUTTON_RAISE_LOWER_BUTTON_TYPES_TO_LIP
         ),
     }
@@ -165,7 +166,7 @@ LEAP_TO_PICO_4_BUTTON_BUTTON_TYPES = {
 }
 PICO_4_BUTTON_TRIGGER_SCHEMA = LUTRON_BUTTON_TRIGGER_SCHEMA.extend(
     {
-        vol.Required(CONF_SUBTYPE): vol.In(PICO_4_BUTTON_BUTTON_TYPES_TO_LIP),
+        probatio.Required(CONF_SUBTYPE): probatio.In(PICO_4_BUTTON_BUTTON_TYPES_TO_LIP),
     }
 )
 
@@ -187,7 +188,9 @@ LEAP_TO_PICO_4_BUTTON_ZONE_BUTTON_TYPES = {
 }
 PICO_4_BUTTON_ZONE_TRIGGER_SCHEMA = LUTRON_BUTTON_TRIGGER_SCHEMA.extend(
     {
-        vol.Required(CONF_SUBTYPE): vol.In(PICO_4_BUTTON_ZONE_BUTTON_TYPES_TO_LIP),
+        probatio.Required(CONF_SUBTYPE): probatio.In(
+            PICO_4_BUTTON_ZONE_BUTTON_TYPES_TO_LIP
+        ),
     }
 )
 
@@ -206,7 +209,9 @@ PICO_4_BUTTON_SCENE_BUTTON_TYPES_TO_LEAP = {
 }
 PICO_4_BUTTON_SCENE_TRIGGER_SCHEMA = LUTRON_BUTTON_TRIGGER_SCHEMA.extend(
     {
-        vol.Required(CONF_SUBTYPE): vol.In(PICO_4_BUTTON_SCENE_BUTTON_TYPES_TO_LIP),
+        probatio.Required(CONF_SUBTYPE): probatio.In(
+            PICO_4_BUTTON_SCENE_BUTTON_TYPES_TO_LIP
+        ),
     }
 )
 
@@ -225,7 +230,9 @@ PICO_4_BUTTON_2_GROUP_BUTTON_TYPES_TO_LEAP = {
 }
 PICO_4_BUTTON_2_GROUP_TRIGGER_SCHEMA = LUTRON_BUTTON_TRIGGER_SCHEMA.extend(
     {
-        vol.Required(CONF_SUBTYPE): vol.In(PICO_4_BUTTON_2_GROUP_BUTTON_TYPES_TO_LIP),
+        probatio.Required(CONF_SUBTYPE): probatio.In(
+            PICO_4_BUTTON_2_GROUP_BUTTON_TYPES_TO_LIP
+        ),
     }
 )
 
@@ -285,7 +292,9 @@ FOUR_GROUP_REMOTE_BUTTON_TYPES_TO_LEAP = {
 }
 FOUR_GROUP_REMOTE_TRIGGER_SCHEMA = LUTRON_BUTTON_TRIGGER_SCHEMA.extend(
     {
-        vol.Required(CONF_SUBTYPE): vol.In(FOUR_GROUP_REMOTE_BUTTON_TYPES_TO_LIP),
+        probatio.Required(CONF_SUBTYPE): probatio.In(
+            FOUR_GROUP_REMOTE_BUTTON_TYPES_TO_LIP
+        ),
     }
 )
 
@@ -300,7 +309,9 @@ PADDLE_SWITCH_PICO_BUTTON_TYPES_TO_LEAP = {
 }
 PADDLE_SWITCH_PICO_TRIGGER_SCHEMA = LUTRON_BUTTON_TRIGGER_SCHEMA.extend(
     {
-        vol.Required(CONF_SUBTYPE): vol.In(PADDLE_SWITCH_PICO_BUTTON_TYPES_TO_LIP),
+        probatio.Required(CONF_SUBTYPE): probatio.In(
+            PADDLE_SWITCH_PICO_BUTTON_TYPES_TO_LIP
+        ),
     }
 )
 
@@ -348,15 +359,12 @@ LEAP_TO_DEVICE_TYPE_SUBTYPE_MAP: dict[str, dict[int, str]] = {
     k: _reverse_dict(v) for k, v in DEVICE_TYPE_SUBTYPE_MAP_TO_LEAP.items()
 }
 
-TRIGGER_SCHEMA = vol.Any(
-    PICO_2_BUTTON_TRIGGER_SCHEMA,
-    PICO_3_BUTTON_RAISE_LOWER_TRIGGER_SCHEMA,
-    PICO_4_BUTTON_TRIGGER_SCHEMA,
-    PICO_4_BUTTON_SCENE_TRIGGER_SCHEMA,
-    PICO_4_BUTTON_ZONE_TRIGGER_SCHEMA,
-    PICO_4_BUTTON_2_GROUP_TRIGGER_SCHEMA,
-    FOUR_GROUP_REMOTE_TRIGGER_SCHEMA,
-    PADDLE_SWITCH_PICO_TRIGGER_SCHEMA,
+# Button names of keypads are only known from the bridge, so any subtype is
+# accepted; async_validate_trigger_config narrows it when the bridge is loaded.
+TRIGGER_SCHEMA = LUTRON_BUTTON_TRIGGER_SCHEMA.extend(
+    {
+        probatio.Required(CONF_SUBTYPE): str,
+    }
 )
 
 
@@ -364,14 +372,15 @@ async def async_validate_trigger_config(
     hass: HomeAssistant, config: ConfigType
 ) -> ConfigType:
     """Validate trigger config."""
+    validated = TRIGGER_SCHEMA(config)
 
-    device_id = config[CONF_DEVICE_ID]
-    subtype = config[CONF_SUBTYPE]
+    device_id = validated[CONF_DEVICE_ID]
+    subtype = validated[CONF_SUBTYPE]
 
     if not (data := get_lutron_data_by_dr_id(hass, device_id)) or not (
         keypad := data.keypad_data.dr_device_id_to_keypad.get(device_id)
     ):
-        return config
+        return validated
 
     keypad_trigger_schemas = data.keypad_data.trigger_schemas
     keypad_button_names_to_leap = data.keypad_data.button_names_to_leap
@@ -388,7 +397,7 @@ async def async_validate_trigger_config(
             "Cannot validate trigger %s because the trigger schema was not found",
             config,
         )
-        return config
+        return validated
 
     # Retrieve list of valid buttons, preferring
     # hard-coded triggers from device_trigger.py
@@ -403,8 +412,9 @@ async def async_validate_trigger_config(
         _LOGGER.error(
             "Cannot validate trigger %s because subtype %s is invalid", config, subtype
         )
-        return config
+        return validated
 
+    # Validation converts values the schemas reject when they see them again
     return schema(config)
 
 
@@ -459,9 +469,9 @@ async def async_attach_trigger(
         hass,
         event_trigger.TRIGGER_SCHEMA(
             {
-                event_trigger.CONF_PLATFORM: CONF_EVENT,
-                event_trigger.CONF_EVENT_TYPE: LUTRON_CASETA_BUTTON_EVENT,
-                event_trigger.CONF_EVENT_DATA: {
+                EventTriggerArgument.PLATFORM: CONF_EVENT,
+                EventTriggerArgument.EVENT_TYPE: LUTRON_CASETA_BUTTON_EVENT,
+                EventTriggerArgument.EVENT_DATA: {
                     CONF_DEVICE_ID: config[CONF_DEVICE_ID],
                     ATTR_ACTION: config[CONF_TYPE],
                     ATTR_BUTTON_TYPE: config[CONF_SUBTYPE],

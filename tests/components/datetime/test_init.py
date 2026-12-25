@@ -1,18 +1,28 @@
 """The tests for the datetime component."""
 
 from datetime import UTC, datetime
+from enum import StrEnum
+from types import ModuleType
 from zoneinfo import ZoneInfo
 
 import pytest
+from pytest_homeassistant.common import (
+    import_and_test_deprecated_constant_enum,
+    setup_test_component_platform,
+)
 
-from homeassistant.components.datetime import ATTR_DATETIME, DOMAIN, SERVICE_SET_VALUE
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_FRIENDLY_NAME, CONF_PLATFORM
+from homeassistant.components import datetime as datetime_module
+from homeassistant.components.datetime import (
+    DOMAIN,
+    DateTimeService,
+    DateTimeServiceArgument,
+    const as datetime_const,
+)
+from homeassistant.const import CONF_PLATFORM, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
 from .common import MockDateTimeEntity
-
-from tests.common import setup_test_component_platform
 
 DEFAULT_VALUE = datetime(2020, 1, 1, 12, 0, 0, tzinfo=UTC)
 
@@ -37,13 +47,16 @@ async def test_datetime(hass: HomeAssistant) -> None:
 
     state = hass.states.get("datetime.test")
     assert state.state == "2020-01-01T01:02:03+00:00"
-    assert state.attributes == {ATTR_FRIENDLY_NAME: "test"}
+    assert state.attributes == {EntityStateAttribute.FRIENDLY_NAME: "test"}
 
     # Test updating datetime
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_DATETIME: datetime(2022, 3, 3, 3, 4, 5), ATTR_ENTITY_ID: "datetime.test"},
+        DateTimeService.SET_VALUE,
+        {
+            DateTimeServiceArgument.DATETIME: datetime(2022, 3, 3, 3, 4, 5),
+            TargetKey.ENTITY_ID: "datetime.test",
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -54,8 +67,11 @@ async def test_datetime(hass: HomeAssistant) -> None:
     # Test updating datetime with UTC timezone
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_DATETIME: "2022-03-03T03:04:05+00:00", ATTR_ENTITY_ID: "datetime.test"},
+        DateTimeService.SET_VALUE,
+        {
+            DateTimeServiceArgument.DATETIME: "2022-03-03T03:04:05+00:00",
+            TargetKey.ENTITY_ID: "datetime.test",
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -66,8 +82,11 @@ async def test_datetime(hass: HomeAssistant) -> None:
     # Test updating datetime with non UTC timezone
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_DATETIME: "2022-03-03T03:04:05-05:00", ATTR_ENTITY_ID: "datetime.test"},
+        DateTimeService.SET_VALUE,
+        {
+            DateTimeServiceArgument.DATETIME: "2022-03-03T03:04:05-05:00",
+            TargetKey.ENTITY_ID: "datetime.test",
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -93,3 +112,23 @@ async def test_datetime(hass: HomeAssistant) -> None:
         assert MockDateTimeEntity(
             native_value=datetime(2020, 1, 2, 3, 4, 5, tzinfo=None)
         ).state
+
+
+@pytest.mark.parametrize("module", [datetime_module, datetime_const])
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(DateTimeServiceArgument.DATETIME, "ATTR_", id="ATTR_DATETIME"),
+        pytest.param(DateTimeService.SET_VALUE, "SERVICE_", id="SERVICE_SET_VALUE"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: StrEnum,
+    constant_prefix: str,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, constant_prefix, "2028.2.0"
+    )

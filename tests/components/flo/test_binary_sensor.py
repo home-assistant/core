@@ -1,11 +1,10 @@
 """Test Flo by Moen binary sensor entities."""
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.const import ATTR_FRIENDLY_NAME, STATE_OFF, STATE_ON
+from homeassistant.const import STATE_OFF, STATE_ON, EntityStateAttribute
 from homeassistant.core import HomeAssistant
-
-from tests.common import MockConfigEntry
 
 
 @pytest.mark.usefixtures("aioclient_mock_fixture")
@@ -25,7 +24,7 @@ async def test_binary_sensors(
     assert valve_state.attributes.get("warning") == 2
     assert valve_state.attributes.get("critical") == 0
     assert (
-        valve_state.attributes.get(ATTR_FRIENDLY_NAME)
+        valve_state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
         == "Smart water shutoff Pending system alerts"
     )
 

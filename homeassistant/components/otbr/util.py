@@ -1,4 +1,4 @@
-"""Utility functions for the Open Thread Border Router integration."""
+"""Utility functions for the OpenThread Border Router integration."""
 
 from collections.abc import Callable, Coroutine
 import dataclasses
@@ -26,10 +26,12 @@ from homeassistant.helpers import issue_registry as ir
 from .const import DOMAIN
 
 if TYPE_CHECKING:
-    from . import OTBRConfigEntry
+    from .types import OTBRConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
+
+type Dataset = dict[MeshcopTLVType | int, tlv_parser.MeshcopTLVItem]
 
 INSECURE_NETWORK_KEYS = (
     # Thread web UI default
@@ -59,6 +61,32 @@ def generate_random_pan_id() -> int:
     return random.randint(0, 0xFFFE)
 
 
+def new_network_dataset_tlvs(channel: int) -> bytes:
+    """Return the TLVs of an active dataset for a new Thread network."""
+    pan_id = generate_random_pan_id()
+    dataset = tlv_parser.new_network_dataset(
+        compose_default_network_name(pan_id), channel, pan_id
+    )
+    return bytes.fromhex(tlv_parser.encode_tlv(dataset))
+
+
+def parse_dataset(dataset_tlvs: bytes) -> Dataset:
+    """Parse dataset TLVs."""
+    try:
+        return tlv_parser.parse_tlv(dataset_tlvs.hex())
+    except tlv_parser.TLVError as exc:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="router_dataset_invalid"
+        ) from exc
+
+
+def get_dataset_channel(dataset: Dataset) -> int | None:
+    """Return the channel of a dataset, or None if it has none."""
+    if (channel := dataset.get(MeshcopTLVType.CHANNEL)) is None:
+        return None
+    return cast(tlv_parser.Channel, channel).channel
+
+
 def _handle_otbr_error[**_P, _R](
     func: Callable[Concatenate[OTBRData, _P], Coroutine[Any, Any, _R]],
 ) -> Callable[Concatenate[OTBRData, _P], Coroutine[Any, Any, _R]]:
@@ -68,8 +96,27 @@ def _handle_otbr_error[**_P, _R](
     async def _func(self: OTBRData, *args: _P.args, **kwargs: _P.kwargs) -> _R:
         try:
             return await func(self, *args, **kwargs)
-        except (python_otbr_api.OTBRError, aiohttp.ClientError, TimeoutError) as exc:
-            raise HomeAssistantError("Failed to call OTBR API") from exc
+        except python_otbr_api.PendingDatasetConflictError as exc:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="pending_dataset_in_place"
+            ) from exc
+        except python_otbr_api.PendingDatasetRejectedError as exc:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="pending_dataset_rejected"
+            ) from exc
+        except python_otbr_api.PendingDatasetOutcomeUnknownError as exc:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="pending_dataset_unanswered"
+            ) from exc
+        except (
+            python_otbr_api.OTBRError,
+            tlv_parser.TLVError,
+            aiohttp.ClientError,
+            TimeoutError,
+        ) as exc:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="api_error"
+            ) from exc
 
     return _func
 
@@ -111,10 +158,11 @@ class OTBRData:
         """Enable or disable the router."""
         return await self.api.set_enabled(enabled)
 
-    @_handle_otbr_error
-    async def get_active_dataset(self) -> python_otbr_api.ActiveDataSet | None:
-        """Get current active operational dataset, or None."""
-        return await self.api.get_active_dataset()
+    async def get_active_dataset(self) -> Dataset | None:
+        """Get current active operational dataset parsed from TLVs, or None."""
+        if (dataset_tlvs := await self.get_active_dataset_tlvs()) is None:
+            return None
+        return parse_dataset(dataset_tlvs)
 
     @_handle_otbr_error
     async def get_active_dataset_tlvs(self) -> bytes | None:
@@ -125,13 +173,6 @@ class OTBRData:
     async def get_pending_dataset_tlvs(self) -> bytes | None:
         """Get current pending operational dataset in TLVS format, or None."""
         return await self.api.get_pending_dataset_tlvs()
-
-    @_handle_otbr_error
-    async def create_active_dataset(
-        self, dataset: python_otbr_api.ActiveDataSet
-    ) -> None:
-        """Create an active operational dataset."""
-        return await self.api.create_active_dataset(dataset)
 
     @_handle_otbr_error
     async def delete_active_dataset(self) -> None:
@@ -148,7 +189,20 @@ class OTBRData:
         self, channel: int, delay: float = PENDING_DATASET_DELAY_TIMER / 1000
     ) -> None:
         """Set current channel."""
-        await self.api.set_channel(channel, delay=int(delay * 1000))
+        if not await self.api.registers_pending_dataset_with_leader():
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="pending_dataset_unsupported",
+            )
+        if (dataset := await self.get_active_dataset()) is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="router_has_no_dataset"
+            )
+        dataset[MeshcopTLVType.CHANNEL] = tlv_parser.Channel.from_channel(channel)
+        pending_dataset = tlv_parser.pending_dataset(dataset, int(delay * 1000))
+        await self.api.set_pending_dataset_tlvs(
+            bytes.fromhex(tlv_parser.encode_tlv(pending_dataset))
+        )
 
     @_handle_otbr_error
     async def get_extended_address(self) -> bytes:
@@ -191,10 +245,9 @@ async def _warn_on_channel_collision(
 
     dataset = tlv_parser.parse_tlv(dataset_tlvs.hex())
 
-    if (channel_s := dataset.get(MeshcopTLVType.CHANNEL)) is None:
+    if (channel := get_dataset_channel(dataset)) is None:
         delete_issue()
         return
-    channel = cast(tlv_parser.Channel, channel_s).channel
 
     if channel == allowed_channel:
         delete_issue()
@@ -204,6 +257,7 @@ async def _warn_on_channel_collision(
         hass,
         DOMAIN,
         f"otbr_zha_channel_collision_{otbrdata.entry_id}",
+        config_entry_id=otbrdata.entry_id,
         is_fixable=False,
         is_persistent=False,
         severity=ir.IssueSeverity.WARNING,
@@ -245,6 +299,7 @@ def _warn_on_default_network_settings(
             hass,
             DOMAIN,
             f"insecure_thread_network_{otbrdata.entry_id}",
+            config_entry_id=otbrdata.entry_id,
             is_fixable=False,
             is_persistent=False,
             severity=ir.IssueSeverity.WARNING,

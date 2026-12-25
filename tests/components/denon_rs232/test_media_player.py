@@ -6,6 +6,8 @@ from unittest.mock import call
 
 from denon_rs232 import InputSource
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.denon_rs232.media_player import (
@@ -13,39 +15,20 @@ from homeassistant.components.denon_rs232.media_player import (
     TUNER_PRESETS_ROOT,
 )
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_CHANNEL,
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MP_DOMAIN,
-    SERVICE_PLAY_MEDIA,
-    SERVICE_SELECT_SOURCE,
+    MediaPlayerEntityCapabilityAttribute,
+    MediaPlayerEntityStateAttribute,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
     MediaType,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_SET,
-    SERVICE_VOLUME_UP,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNAVAILABLE,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.json import load_json
 
 from .conftest import MockReceiver, MockState, _default_state
-
-from tests.common import MockConfigEntry, snapshot_platform
-from tests.typing import WebSocketGenerator
 
 type ZoneName = Literal["main", "zone_2", "zone_3"]
 
@@ -137,16 +120,16 @@ async def test_power_controls(
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: entity_id},
+        MediaPlayerService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     assert mock_receiver._send_command.await_args == call(*power_on_command)
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: entity_id},
+        MediaPlayerService.TURN_OFF,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     assert mock_receiver._send_command.await_args == call(*power_off_command)
@@ -193,28 +176,34 @@ async def test_volume_controls(
     """Test volume state and controls for each zone."""
     state = hass.states.get(entity_id)
 
-    assert abs(state.attributes[ATTR_MEDIA_VOLUME_LEVEL] - initial_volume_level) < 0.001
+    assert (
+        abs(
+            state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL]
+            - initial_volume_level
+        )
+        < 0.001
+    )
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_VOLUME_SET,
-        {ATTR_ENTITY_ID: entity_id, ATTR_MEDIA_VOLUME_LEVEL: 0.5},
+        MediaPlayerService.VOLUME_SET,
+        {TargetKey.ENTITY_ID: entity_id, MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5},
         blocking=True,
     )
     assert mock_receiver._send_command.await_args == call(*set_command)
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_VOLUME_UP,
-        {ATTR_ENTITY_ID: entity_id},
+        MediaPlayerService.VOLUME_UP,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     assert mock_receiver._send_command.await_args == call(*volume_up_command)
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_VOLUME_DOWN,
-        {ATTR_ENTITY_ID: entity_id},
+        MediaPlayerService.VOLUME_DOWN,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     assert mock_receiver._send_command.await_args == call(*volume_down_command)
@@ -226,20 +215,26 @@ async def test_main_mute_controls(
     """Test mute state and controls for the main zone."""
     state = hass.states.get(MAIN_ENTITY_ID)
 
-    assert state.attributes[ATTR_MEDIA_VOLUME_MUTED] is False
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is False
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_VOLUME_MUTE,
-        {ATTR_ENTITY_ID: MAIN_ENTITY_ID, ATTR_MEDIA_VOLUME_MUTED: True},
+        MediaPlayerService.VOLUME_MUTE,
+        {
+            TargetKey.ENTITY_ID: MAIN_ENTITY_ID,
+            MediaPlayerServiceArgument.IS_VOLUME_MUTED: True,
+        },
         blocking=True,
     )
     assert mock_receiver._send_command.await_args == call("MU", "ON")
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_VOLUME_MUTE,
-        {ATTR_ENTITY_ID: MAIN_ENTITY_ID, ATTR_MEDIA_VOLUME_MUTED: False},
+        MediaPlayerService.VOLUME_MUTE,
+        {
+            TargetKey.ENTITY_ID: MAIN_ENTITY_ID,
+            MediaPlayerServiceArgument.IS_VOLUME_MUTED: False,
+        },
         blocking=True,
     )
     assert mock_receiver._send_command.await_args == call("MU", "OFF")
@@ -280,9 +275,14 @@ async def test_source_state_and_controls(
     """Test source state and selection for each zone."""
     entity_state = hass.states.get(entity_id)
 
-    assert entity_state.attributes.get(ATTR_INPUT_SOURCE) == initial_source
+    assert (
+        entity_state.attributes.get(MediaPlayerEntityStateAttribute.INPUT_SOURCE)
+        == initial_source
+    )
 
-    source_list = entity_state.attributes[ATTR_INPUT_SOURCE_LIST]
+    source_list = entity_state.attributes[
+        MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST
+    ]
     assert "cd" in source_list
     assert "dvd" in source_list
     assert "tuner" in source_list
@@ -295,12 +295,20 @@ async def test_source_state_and_controls(
     mock_receiver.mock_state(state)
     await hass.async_block_till_done()
 
-    assert hass.states.get(entity_id).attributes[ATTR_INPUT_SOURCE] == expected_source
+    assert (
+        hass.states.get(entity_id).attributes[
+            MediaPlayerEntityStateAttribute.INPUT_SOURCE
+        ]
+        == expected_source
+    )
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_SELECT_SOURCE,
-        {ATTR_ENTITY_ID: entity_id, ATTR_INPUT_SOURCE: expected_source},
+        MediaPlayerService.SELECT_SOURCE,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            MediaPlayerServiceArgument.SOURCE: expected_source,
+        },
         blocking=True,
     )
     assert mock_receiver._send_command.await_args == call(*select_source_command)
@@ -313,10 +321,10 @@ async def test_main_invalid_source_raises(
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             MP_DOMAIN,
-            SERVICE_SELECT_SOURCE,
+            MediaPlayerService.SELECT_SOURCE,
             {
-                ATTR_ENTITY_ID: MAIN_ENTITY_ID,
-                ATTR_INPUT_SOURCE: "NONEXISTENT",
+                TargetKey.ENTITY_ID: MAIN_ENTITY_ID,
+                MediaPlayerServiceArgument.SOURCE: "NONEXISTENT",
             },
             blocking=True,
         )
@@ -352,11 +360,11 @@ async def test_main_tuner_play_media(
     """
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: MAIN_ENTITY_ID,
-            ATTR_MEDIA_CONTENT_TYPE: MediaType.CHANNEL,
-            ATTR_MEDIA_CONTENT_ID: media_id,
+            TargetKey.ENTITY_ID: MAIN_ENTITY_ID,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.CHANNEL,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: media_id,
         },
         blocking=True,
     )
@@ -436,11 +444,11 @@ async def test_main_tuner_play_media_invalid_input_raises(
     with pytest.raises(ServiceValidationError) as err:
         await hass.services.async_call(
             MP_DOMAIN,
-            SERVICE_PLAY_MEDIA,
+            MediaPlayerService.PLAY_MEDIA,
             {
-                ATTR_ENTITY_ID: MAIN_ENTITY_ID,
-                ATTR_MEDIA_CONTENT_TYPE: media_type,
-                ATTR_MEDIA_CONTENT_ID: media_id,
+                TargetKey.ENTITY_ID: MAIN_ENTITY_ID,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: media_type,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: media_id,
             },
             blocking=True,
         )
@@ -457,11 +465,11 @@ async def test_zones_do_not_support_play_media(
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             MP_DOMAIN,
-            SERVICE_PLAY_MEDIA,
+            MediaPlayerService.PLAY_MEDIA,
             {
-                ATTR_ENTITY_ID: entity_id,
-                ATTR_MEDIA_CONTENT_TYPE: MediaType.CHANNEL,
-                ATTR_MEDIA_CONTENT_ID: "A1",
+                TargetKey.ENTITY_ID: entity_id,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.CHANNEL,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "A1",
             },
             blocking=True,
         )
@@ -494,7 +502,10 @@ async def test_tuner_frequency_media_channel(
     await hass.async_block_till_done()
 
     entity_state = hass.states.get(MAIN_ENTITY_ID)
-    assert entity_state.attributes.get(ATTR_MEDIA_CHANNEL) == expected_channel
+    assert (
+        entity_state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_CHANNEL)
+        == expected_channel
+    )
 
 
 async def test_tuner_frequency_not_reported_for_other_sources(
@@ -506,7 +517,12 @@ async def test_tuner_frequency_not_reported_for_other_sources(
     mock_receiver.mock_state(state)
     await hass.async_block_till_done()
 
-    assert hass.states.get(MAIN_ENTITY_ID).attributes[ATTR_MEDIA_CHANNEL] == "99.30"
+    assert (
+        hass.states.get(MAIN_ENTITY_ID).attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_CHANNEL
+        ]
+        == "99.30"
+    )
 
     state = _default_state()
     state.main_zone.input_source = InputSource.CD
@@ -514,7 +530,7 @@ async def test_tuner_frequency_not_reported_for_other_sources(
     await hass.async_block_till_done()
 
     entity_state = hass.states.get(MAIN_ENTITY_ID)
-    assert ATTR_MEDIA_CHANNEL not in entity_state.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_CHANNEL not in entity_state.attributes
 
 
 async def test_tuner_frequency_shared_by_zones(
@@ -527,7 +543,10 @@ async def test_tuner_frequency_shared_by_zones(
     await hass.async_block_till_done()
 
     entity_state = hass.states.get(ZONE_2_ENTITY_ID)
-    assert entity_state.attributes[ATTR_MEDIA_CHANNEL] == "101.10"
+    assert (
+        entity_state.attributes[MediaPlayerEntityStateAttribute.MEDIA_CHANNEL]
+        == "101.10"
+    )
 
 
 async def test_browse_media_lists_tuner_presets(
@@ -609,11 +628,11 @@ async def test_browsed_preset_tunes_when_played(
     for preset in TUNER_PRESETS:
         await hass.services.async_call(
             MP_DOMAIN,
-            SERVICE_PLAY_MEDIA,
+            MediaPlayerService.PLAY_MEDIA,
             {
-                ATTR_ENTITY_ID: MAIN_ENTITY_ID,
-                ATTR_MEDIA_CONTENT_TYPE: MediaType.CHANNEL,
-                ATTR_MEDIA_CONTENT_ID: preset,
+                TargetKey.ENTITY_ID: MAIN_ENTITY_ID,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.CHANNEL,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: preset,
             },
             blocking=True,
         )

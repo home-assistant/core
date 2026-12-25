@@ -1,20 +1,26 @@
 {
   "domain": "vesync",
   "name": "VeSync",
+  "categories": [
+    "climate.air_purifiers_humidifiers",
+    "plugs_switches",
+    "appliances_cleaning.cooking"
+  ],
   "codeowners": [
     "@markperdue",
     "@webdjoe",
-    "@thegardenmonkey",
+    "@TheGardenMonkey",
     "@cdnninja",
     "@iprak",
-    "@sapuseven"
+    "@SapuSeven"
   ],
   "config_flow": true,
-  "dhcp": [{ "hostname": "levoit-*" }],
+  "connectivity": ["cloud"],
+  "dhcp": [{ "hostname": "levoit-*" }, { "hostname": "cosori-*" }],
   "documentation": "https://www.home-assistant.io/integrations/vesync",
   "integration_type": "hub",
   "iot_class": "cloud_polling",
   "loggers": ["pyvesync"],
-  "quality_scale": "bronze",
-  "requirements": ["pyvesync==3.4.2"]
+  "quality_scale": "silver",
+  "requirements": ["pyvesync==3.6.0"]
 }

@@ -12,7 +12,7 @@ from boschshcpy.exceptions import (
     SHCRegistrationError,
     SHCSessionError,
 )
-import voluptuous as vol
+import probatio
 
 from homeassistant.components import zeroconf
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
@@ -31,9 +31,9 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
-HOST_SCHEMA = vol.Schema(
+HOST_SCHEMA = probatio.Schema(
     {
-        vol.Required(CONF_HOST): str,
+        probatio.Required(CONF_HOST): str,
     }
 )
 
@@ -96,7 +96,7 @@ def get_info_from_host(
 class BoschSHCConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Bosch SHC."""
 
-    VERSION = 1
+    VERSION = 2
     info: dict[str, str | None]
     host: str
 
@@ -204,10 +204,11 @@ class BoschSHCConfigFlow(ConfigFlow, domain=DOMAIN):
         else:
             user_input = {}
 
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Required(
-                    CONF_PASSWORD, default=user_input.get(CONF_PASSWORD, "")
+                probatio.Required(
+                    probatio.Secret(CONF_PASSWORD),
+                    default=user_input.get(CONF_PASSWORD, ""),
                 ): str,
             }
         )

@@ -1,4 +1,15 @@
 {
+  "conditions": {
+    "config_parameter": {
+      "condition": "mdi:cog"
+    },
+    "node_status": {
+      "condition": "mdi:heart-pulse"
+    },
+    "value": {
+      "condition": "mdi:update"
+    }
+  },
   "entity": {
     "button": {
       "ping": {
@@ -53,6 +64,11 @@
       },
       "timeout_response": {
         "default": "mdi:timer-sand-empty"
+      }
+    },
+    "switch": {
+      "beta_firmware": {
+        "default": "mdi:test-tube"
       }
     }
   },
@@ -119,6 +135,14 @@
     },
     "set_value": {
       "service": "mdi:form-textbox"
+    }
+  },
+  "triggers": {
+    "event": {
+      "trigger": "mdi:z-wave"
+    },
+    "value_updated": {
+      "trigger": "mdi:update"
     }
   }
 }

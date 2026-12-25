@@ -17,11 +17,10 @@ from aiopvapi.helpers.constants import (
 from aiopvapi.resources.shade import BaseShade, ShadePosition
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -213,7 +212,7 @@ class PowerViewShadeBase(ShadeEntity, CoverEntity):
     @override
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the shade to a specific position."""
-        await self._async_set_cover_position(kwargs[ATTR_POSITION])
+        await self._async_set_cover_position(kwargs[CoverServiceArgument.POSITION])
 
     @callback
     def _get_shade_move(self, target_hass_position: int) -> ShadePosition:
@@ -307,14 +306,6 @@ class PowerViewShadeBase(ShadeEntity, CoverEntity):
         self.async_write_ha_state()
 
     @override
-    # pylint: disable-next=home-assistant-missing-super-call
-    async def async_added_to_hass(self) -> None:
-        """When entity is added to hass."""
-        self.async_on_remove(
-            self.coordinator.async_add_listener(self._async_update_shade_from_group)
-        )
-
-    @override
     async def async_will_remove_from_hass(self) -> None:
         """Cancel any pending refreshes."""
         self._async_cancel_scheduled_transition_update()
@@ -325,7 +316,8 @@ class PowerViewShadeBase(ShadeEntity, CoverEntity):
         return bool(self._scheduled_transition_update or self._forced_resync)
 
     @callback
-    def _async_update_shade_from_group(self) -> None:
+    @override
+    def _handle_coordinator_update(self) -> None:
         """Update with new data from the coordinator."""
         if self._update_in_progress:
             # If a transition is in progress the data will be wrong
@@ -392,12 +384,12 @@ class PowerViewShadeWithTiltBase(PowerViewShadeBase):
         return self.positions.primary + self.positions.tilt
 
     @property
-    def open_tilt_position(self) -> ShadePosition:
+    def open_tilt_shade_position(self) -> ShadePosition:
         """Return the open tilt position and required additional positions."""
         return replace(self._shade.open_position_tilt, velocity=self.positions.velocity)
 
     @property
-    def close_tilt_position(self) -> ShadePosition:
+    def close_tilt_shade_position(self) -> ShadePosition:
         """Return the close tilt position and required additional positions."""
         return replace(
             self._shade.close_position_tilt, velocity=self.positions.velocity
@@ -407,20 +399,22 @@ class PowerViewShadeWithTiltBase(PowerViewShadeBase):
     async def async_close_cover_tilt(self, **kwargs: Any) -> None:
         """Close the cover tilt."""
         self._async_schedule_update_for_transition(self.transition_steps)
-        await self._async_execute_move(self.close_tilt_position)
+        await self._async_execute_move(self.close_tilt_shade_position)
         self.async_write_ha_state()
 
     @override
     async def async_open_cover_tilt(self, **kwargs: Any) -> None:
         """Open the cover tilt."""
         self._async_schedule_update_for_transition(100 - self.transition_steps)
-        await self._async_execute_move(self.open_tilt_position)
+        await self._async_execute_move(self.open_tilt_shade_position)
         self.async_write_ha_state()
 
     @override
     async def async_set_cover_tilt_position(self, **kwargs: Any) -> None:
         """Move the tilt to a specific position."""
-        await self._async_set_cover_tilt_position(kwargs[ATTR_TILT_POSITION])
+        await self._async_set_cover_tilt_position(
+            kwargs[CoverServiceArgument.TILT_POSITION]
+        )
 
     async def _async_set_cover_tilt_position(
         self, target_hass_tilt_position: int
@@ -481,13 +475,13 @@ class PowerViewShadeWithTiltOnClosed(PowerViewShadeWithTiltBase):
 
     @property
     @override
-    def open_tilt_position(self) -> ShadePosition:
+    def open_tilt_shade_position(self) -> ShadePosition:
         """Return the open tilt position and required additional positions."""
         return replace(self._shade.open_position_tilt, velocity=self.positions.velocity)
 
     @property
     @override
-    def close_tilt_position(self) -> ShadePosition:
+    def close_tilt_shade_position(self) -> ShadePosition:
         """Return the close tilt position and required additional positions."""
         return replace(
             self._shade.close_position_tilt, velocity=self.positions.velocity
@@ -599,7 +593,9 @@ class PowerViewShadeTopDown(PowerViewShadeBase):
     @override
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the shade to a specific position."""
-        await self._async_set_cover_position(MAX_POSITION - kwargs[ATTR_POSITION])
+        await self._async_set_cover_position(
+            MAX_POSITION - kwargs[CoverServiceArgument.POSITION]
+        )
 
     @property
     @override

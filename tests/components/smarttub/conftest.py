@@ -4,14 +4,12 @@ from typing import Any
 from unittest.mock import create_autospec, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 import smarttub
 
 from homeassistant.components.smarttub.const import DOMAIN
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
-
-from tests.common import MockConfigEntry
 
 
 @pytest.fixture
@@ -29,12 +27,6 @@ def config_entry(config_data: dict[str, Any], account) -> MockConfigEntry:
         options={},
         unique_id=account.id,
     )
-
-
-@pytest.fixture
-async def setup_component(hass: HomeAssistant) -> None:
-    """Set up the component."""
-    assert await async_setup_component(hass, DOMAIN, {}) is True
 
 
 @pytest.fixture(name="spa")

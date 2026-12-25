@@ -1,8 +1,7 @@
 {
   "config": {
     "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
-      "reauth_successful": "[%key:common::config_flow::abort::reauth_successful%]"
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
     },
     "error": {
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
@@ -58,11 +57,11 @@
       },
       "zeroconf_setup": {
         "data": {
-          "panel_pin": "Panel PIN code",
-          "use_ssl": "Use SSL"
+          "panel_pin": "[%key:component::elmax::config::step::direct::data::panel_pin%]",
+          "use_ssl": "[%key:component::elmax::config::step::direct::data::use_ssl%]"
         },
         "data_description": {
-          "use_ssl": "Whether or not using strict SSL checks. Disable if the panel does not expose a valid SSL certificate or if SSL communication is unsupported by the panel you are connecting to."
+          "use_ssl": "[%key:component::elmax::config::step::direct::data_description::use_ssl%]"
         },
         "description": "Configure discovered local Elmax panel"
       }

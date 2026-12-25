@@ -2,18 +2,19 @@
 
 from typing import Any, override
 
+from nhc.controller import NHCController
 from nhc.light import NHCLight
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     ColorMode,
     LightEntity,
+    LightServiceArgument,
     brightness_supported,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import NHCController, NikoHomeControlConfigEntry
+from . import NikoHomeControlConfigEntry
 from .entity import NikoHomeControlEntity
 
 
@@ -52,7 +53,7 @@ class NikoHomeControlLight(NikoHomeControlEntity, LightEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Instruct the light to turn on."""
-        await self._action.turn_on(kwargs.get(ATTR_BRIGHTNESS))
+        await self._action.turn_on(kwargs.get(LightServiceArgument.BRIGHTNESS))
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:

@@ -11,8 +11,9 @@ from homeassistant.components.water_heater import (
     STATE_PERFORMANCE,
     WaterHeaterEntity,
     WaterHeaterEntityFeature,
+    WaterHeaterServiceArgument,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 
 from ..entity import OverkizEntity
 
@@ -20,7 +21,7 @@ from ..entity import OverkizEntity
 class AtlanticPassAPCDHW(OverkizEntity, WaterHeaterEntity):
     """Representation of Atlantic Pass APC DHW."""
 
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_supported_features = (
         WaterHeaterEntityFeature.TARGET_TEMPERATURE
         | WaterHeaterEntityFeature.OPERATION_MODE
@@ -30,7 +31,7 @@ class AtlanticPassAPCDHW(OverkizEntity, WaterHeaterEntity):
 
     @property
     @override
-    def target_temperature(self) -> float:
+    def native_target_temperature(self) -> float:
         """Return the temperature corresponding to the PRESET."""
         if self.is_boost_mode_on:
             return cast(
@@ -56,7 +57,7 @@ class AtlanticPassAPCDHW(OverkizEntity, WaterHeaterEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new temperature."""
-        temperature = kwargs[ATTR_TEMPERATURE]
+        temperature = kwargs[WaterHeaterServiceArgument.TEMPERATURE]
 
         if self.is_eco_mode_on:
             await self.executor.async_execute_command(

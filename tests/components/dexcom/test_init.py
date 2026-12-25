@@ -1,20 +1,21 @@
 """Test the Dexcom config flow."""
 
+from datetime import timedelta
 from unittest.mock import patch
 
+from freezegun.api import FrozenDateTimeFactory
 from pydexcom.errors import AccountError, SessionError
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.dexcom.const import DOMAIN
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.core import HomeAssistant
 
 from . import CONFIG, init_integration
 
-from tests.common import MockConfigEntry
-
 
 async def test_setup_entry_account_error(hass: HomeAssistant) -> None:
-    """Test entry setup failed due to account error."""
+    """Test entry setup failed due to account error starts reauth."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         title="test_username",
@@ -31,6 +32,15 @@ async def test_setup_entry_account_error(hass: HomeAssistant) -> None:
         await hass.async_block_till_done()
 
     assert result is False
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert (
+        entry.reason
+        == "Failed to log in to Dexcom, the account credentials are invalid"
+    )
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+    assert flows[0]["context"]["entry_id"] == entry.entry_id
 
 
 async def test_setup_entry_session_error(hass: HomeAssistant) -> None:
@@ -65,3 +75,23 @@ async def test_unload_entry(hass: HomeAssistant) -> None:
 
     assert entry.state is ConfigEntryState.NOT_LOADED
     assert not hass.data.get(DOMAIN)
+
+
+async def test_update_account_error_starts_reauth(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test an account error during a data update starts reauth."""
+    entry = await init_integration(hass)
+
+    with patch(
+        "homeassistant.components.dexcom.Dexcom.get_current_glucose_reading",
+        side_effect=AccountError,
+    ):
+        freezer.tick(timedelta(seconds=180))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+    assert flows[0]["context"]["entry_id"] == entry.entry_id

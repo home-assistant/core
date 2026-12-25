@@ -13,14 +13,13 @@ from pysmartthings import (
     DeviceStatus,
 )
 from pysmartthings.models import HealthStatus
+from pytest_homeassistant.common import MockConfigEntry, load_fixture
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.smartthings.const import DOMAIN, MAIN
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-
-from tests.common import MockConfigEntry, load_fixture
 
 DEVICE_FIXTURES = [
     "aq_sensor_3_ikea",
@@ -88,6 +87,7 @@ DEVICE_FIXTURES = [
     "da_ks_hood_01001",
     "hue_color_temperature_bulb",
     "hue_rgbw_color_bulb",
+    "zwave_rgbw_controller",
     "c2c_shade",
     "sonos_player",
     "aeotec_home_energy_meter_gen5",

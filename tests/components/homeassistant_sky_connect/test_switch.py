@@ -4,23 +4,16 @@ from unittest.mock import Mock, call, patch
 
 from ha_silabs_firmware_client import FirmwareManifest, FirmwareMetadata
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, mock_restore_cache
 from yarl import URL
 
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, STATE_ON, TargetKey
 from homeassistant.core import HomeAssistant, State
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from .common import USB_DATA_ZBT1
-
-from tests.common import MockConfigEntry, mock_restore_cache
 
 SWITCH_ENTITY_ID = "switch.home_assistant_connect_zbt_1_9e2adbd7_beta_firmware_updates"
 
@@ -52,8 +45,8 @@ TEST_MANIFEST = FirmwareManifest(
 @pytest.mark.parametrize(
     ("service", "target_state", "expected_prerelease"),
     [
-        (SERVICE_TURN_ON, STATE_ON, True),
-        (SERVICE_TURN_OFF, STATE_OFF, False),
+        (SwitchService.TURN_ON, STATE_ON, True),
+        (SwitchService.TURN_OFF, STATE_OFF, False),
     ],
 )
 async def test_switch_turn_on_off(
@@ -71,7 +64,7 @@ async def test_switch_turn_on_off(
         [
             State(
                 SWITCH_ENTITY_ID,
-                STATE_ON if service == SERVICE_TURN_OFF else STATE_OFF,
+                STATE_ON if service == SwitchService.TURN_OFF else STATE_OFF,
             )
         ],
     )
@@ -117,7 +110,7 @@ async def test_switch_turn_on_off(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: SWITCH_ENTITY_ID},
+            {TargetKey.ENTITY_ID: SWITCH_ENTITY_ID},
             blocking=True,
         )
 

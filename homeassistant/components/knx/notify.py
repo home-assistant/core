@@ -1,6 +1,6 @@
 """Support for KNX notify entities."""
 
-from typing import override
+from typing import Any, override
 
 from xknx.devices import Notification as XknxNotification
 
@@ -14,7 +14,7 @@ from homeassistant.helpers.entity_platform import (
 )
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN, KNX_ADDRESS, KNX_MODULE_KEY
+from .const import KNX_ADDRESS, KNX_MODULE_KEY
 from .entity import (
     KnxUiEntity,
     KnxUiEntityPlatformController,
@@ -22,8 +22,7 @@ from .entity import (
     build_yaml_unique_id,
 )
 from .knx_module import KNXModule
-from .storage.const import CONF_ENTITY, CONF_GA_SEND
-from .storage.util import ConfigExtractor
+from .storage.entity_store_schema import KnxEntityData, NotifyKnxConfig
 
 
 async def async_setup_entry(
@@ -49,7 +48,9 @@ async def async_setup_entry(
             KnxYamlNotify(knx_module, entity_config)
             for entity_config in yaml_platform_config
         )
-    if ui_config := knx_module.config_store.data["entities"].get(Platform.NOTIFY):
+    if ui_config := knx_module.config_store.get_entity_configs(
+        Platform.NOTIFY, NotifyKnxConfig
+    ):
         entities.extend(
             KnxUiNotify(knx_module, unique_id, config)
             for unique_id, config in ui_config.items()
@@ -64,7 +65,9 @@ class _KnxNotify(NotifyEntity):
     _device: XknxNotification
 
     @override
-    async def async_send_message(self, message: str, title: str | None = None) -> None:
+    async def async_send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a notification to knx bus."""
         await self._device.set(message)
 
@@ -95,18 +98,22 @@ class KnxUiNotify(_KnxNotify, KnxUiEntity):
     _device: XknxNotification
 
     def __init__(
-        self, knx_module: KNXModule, unique_id: str, config: ConfigType
+        self,
+        knx_module: KNXModule,
+        unique_id: str,
+        config: KnxEntityData[NotifyKnxConfig],
     ) -> None:
         """Initialize a KNX notification."""
         super().__init__(
             knx_module=knx_module,
             unique_id=unique_id,
-            entity_config=config[CONF_ENTITY],
+            entity_config=config.entity,
         )
-        knx_conf = ConfigExtractor(config[DOMAIN])
+        knx_conf = config.knx
+        assert knx_conf.ga_send.dpt is not None  # required for notify
         self._device = XknxNotification(
             knx_module.xknx,
-            name=config[CONF_ENTITY][CONF_NAME],
-            group_address=knx_conf.get_write(CONF_GA_SEND),
-            value_type=knx_conf.get_dpt(CONF_GA_SEND),
+            name=config.entity.name,
+            group_address=knx_conf.ga_send.write,
+            value_type=knx_conf.ga_send.dpt,
         )

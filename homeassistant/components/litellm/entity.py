@@ -17,7 +17,7 @@ from openai.types.chat import (
 )
 from openai.types.chat.chat_completion_message_function_tool_call_param import Function
 from openai.types.shared_params import FunctionDefinition
-from voluptuous_openapi import convert
+from probatio import to_openapi
 
 from homeassistant.components import conversation
 from homeassistant.config_entries import ConfigSubentry
@@ -27,7 +27,7 @@ from homeassistant.helpers import device_registry as dr, llm
 from homeassistant.helpers.json import json_dumps
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN, LOGGER
+from .const import CONF_WEB_SEARCH, DOMAIN, LOGGER
 from .coordinator import LiteLLMConfigEntry, LiteLLMDataUpdateCoordinator
 
 MAX_TOOL_ITERATIONS = 10
@@ -38,8 +38,10 @@ def _format_tool(
     custom_serializer: Callable[[Any], Any] | None,
 ) -> ChatCompletionFunctionToolParam:
     """Format tool specification."""
-    unsupported_keys = {"oneOf", "anyOf", "allOf"}
-    schema = convert(tool.parameters, custom_serializer=custom_serializer)
+    unsupported_keys = {"oneOf", "anyOf", "allOf", "enum", "not"}
+    schema = to_openapi(
+        tool.parameters, custom_serializer=custom_serializer, openapi_version="3.1.0"
+    )
     schema = {k: v for k, v in schema.items() if k not in unsupported_keys}
 
     tool_spec = FunctionDefinition(
@@ -60,7 +62,9 @@ def _convert_content_to_chat_message(
         return ChatCompletionToolMessageParam(
             role="tool",
             tool_call_id=content.tool_call_id,
-            content=json_dumps(content.tool_result),
+            content=json_dumps(
+                {"data": content.result.data, "error": content.result.error}
+            ),
         )
 
     role: Literal["user", "assistant", "system"] = content.role
@@ -149,12 +153,18 @@ class LiteLLMEntity(CoordinatorEntity[LiteLLMDataUpdateCoordinator]):
             "user": chat_log.conversation_id,
         }
 
-        tools: list[ChatCompletionFunctionToolParam] | None = None
+        tools: list[ChatCompletionFunctionToolParam | dict[str, Any]] | None = None
         if chat_log.llm_api:
             tools = [
                 _format_tool(tool, chat_log.llm_api.custom_serializer)
                 for tool in chat_log.llm_api.tools
             ]
+
+        if self.subentry.data.get(CONF_WEB_SEARCH):
+            tools = tools or []
+            # LiteLLM runs this tool server-side through `websearch_interception`.
+            # It has no `function` key, so it is not a `ChatCompletionFunctionToolParam`.
+            tools.append({"type": "web_search"})
 
         if tools:
             model_args["tools"] = tools
@@ -174,19 +184,23 @@ class LiteLLMEntity(CoordinatorEntity[LiteLLMDataUpdateCoordinator]):
             except (openai.AuthenticationError, openai.PermissionDeniedError) as err:
                 # Re-check so the proxy is marked unavailable for the auth failure.
                 await coordinator.async_request_refresh()
+                # pylint: disable-next=home-assistant-log-and-raise
                 LOGGER.error("Error talking to API: %s", err)
                 raise HomeAssistantError("Error talking to API") from err
             except openai.APIConnectionError as err:
                 coordinator.mark_connection_error()
+                # pylint: disable-next=home-assistant-log-and-raise
                 LOGGER.error("Error talking to API: %s", err)
                 raise HomeAssistantError("Error talking to API") from err
             except openai.OpenAIError as err:
                 # Reachable but the request failed; keep the entity available.
                 coordinator.async_set_updated_data(None)
+                # pylint: disable-next=home-assistant-log-and-raise
                 LOGGER.error("Error talking to API: %s", err)
                 raise HomeAssistantError("Error talking to API") from err
 
             if not result.choices:
+                # pylint: disable-next=home-assistant-log-and-raise
                 LOGGER.error("API returned empty choices")
                 raise HomeAssistantError("API returned empty response")
 

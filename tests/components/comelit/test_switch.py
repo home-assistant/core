@@ -2,26 +2,24 @@
 
 from unittest.mock import AsyncMock, patch
 
-from aiocomelit.api import ComelitSerialBridgeObject
+from aiocomelit.api import ComelitDeviceObject
 from aiocomelit.const import IRRIGATION, WATT
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.comelit.const import SCAN_INTERVAL
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TOGGLE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, Platform
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from . import setup_integration
-
-from tests.common import MockConfigEntry, async_fire_time_changed, snapshot_platform
 
 ENTITY_ID = "switch.switch0"
 
@@ -48,9 +46,9 @@ async def test_all_entities(
 @pytest.mark.parametrize(
     ("service", "status"),
     [
-        (SERVICE_TURN_OFF, STATE_OFF),
-        (SERVICE_TURN_ON, STATE_ON),
-        (SERVICE_TOGGLE, STATE_ON),
+        (SwitchService.TURN_OFF, STATE_OFF),
+        (SwitchService.TURN_ON, STATE_ON),
+        (SwitchService.TOGGLE, STATE_ON),
     ],
 )
 async def test_switch_set_state(
@@ -71,7 +69,7 @@ async def test_switch_set_state(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     mock_serial_bridge.set_device_status.assert_called()
@@ -96,7 +94,7 @@ async def test_switch_dynamic(
     assert hass.states.get(entity_id)
 
     mock_serial_bridge.get_all_devices.return_value[IRRIGATION] = {
-        0: ComelitSerialBridgeObject(
+        0: ComelitDeviceObject(
             index=0,
             name="Switch0",
             status=0,
@@ -108,7 +106,7 @@ async def test_switch_dynamic(
             power=0.0,
             power_unit=WATT,
         ),
-        1: ComelitSerialBridgeObject(
+        1: ComelitDeviceObject(
             index=1,
             name="Switch1",
             status=0,

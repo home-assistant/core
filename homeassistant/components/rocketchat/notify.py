@@ -4,17 +4,17 @@ from http import HTTPStatus
 import logging
 from typing import Any, override
 
+import probatio
 from rocketchat_API.APIExceptions.RocketExceptions import (
     RocketAuthenticationException,
     RocketConnectionException,
 )
 from rocketchat_API.rocketchat import RocketChat
-import voluptuous as vol
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
     PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
 from homeassistant.const import CONF_PASSWORD, CONF_ROOM, CONF_URL, CONF_USERNAME
 from homeassistant.core import HomeAssistant
@@ -25,10 +25,10 @@ _LOGGER = logging.getLogger(__name__)
 
 PLATFORM_SCHEMA = NOTIFY_PLATFORM_SCHEMA.extend(
     {
-        vol.Required(CONF_URL): vol.Url(),
-        vol.Required(CONF_USERNAME): cv.string,
-        vol.Required(CONF_PASSWORD): cv.string,
-        vol.Required(CONF_ROOM): cv.string,
+        probatio.Required(CONF_URL): probatio.Url(),
+        probatio.Required(CONF_USERNAME): cv.string,
+        probatio.Required(probatio.Secret(CONF_PASSWORD)): cv.string,
+        probatio.Required(CONF_ROOM): cv.string,
     }
 )
 
@@ -72,7 +72,7 @@ class RocketChatNotificationService(BaseNotificationService):
     @override
     def send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send a message to Rocket.Chat."""
-        data = kwargs.get(ATTR_DATA) or {}
+        data = kwargs.get(NotifyServiceArgument.DATA) or {}
         resp = self._server.chat_post_message(message, channel=self._room, **data)
         if resp.status_code == HTTPStatus.OK:
             if not resp.json()["success"]:

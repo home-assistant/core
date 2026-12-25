@@ -1,6 +1,5 @@
 """Network helpers."""
 
-from collections.abc import Callable
 from contextlib import suppress
 from ipaddress import ip_address
 import logging
@@ -82,22 +81,21 @@ def is_hass_url(hass: HomeAssistant, url: str) -> bool:
             )
         )
 
-    def cloud_url() -> str | None:
+    def cloud_urls() -> list[str]:
         try:
-            return _get_cloud_url(hass)
+            return _get_cloud_urls(hass)
         except NoURLAvailableError:
-            return None
+            return []
 
-    potential_base_factory: Callable[[], str | None]
-    for potential_base_factory in (
-        lambda: hass.config.internal_url,
-        lambda: hass.config.external_url,
-        cloud_url,
-        host_ip,
-        lambda: get_supervisor_network_url(hass, allow_ssl=True),
-    ):
-        potential_base = potential_base_factory()
+    potential_bases: list[str | None] = [
+        hass.config.internal_url,
+        hass.config.external_url,
+        *cloud_urls(),
+        host_ip(),
+        get_supervisor_network_url(hass, allow_ssl=True),
+    ]
 
+    for potential_base in potential_bases:
         if potential_base is None:
             continue
 
@@ -269,6 +267,14 @@ def _match_request_host_port(url: yarl.URL) -> bool:
     return url.host == req_host and _get_url_port(url) == req_port
 
 
+def _parse_configured_url(url: str) -> yarl.URL | None:
+    """Parse a configured URL, returning None if it is malformed."""
+    try:
+        return yarl.URL(url)
+    except ValueError:
+        return None
+
+
 def _get_internal_url(
     hass: HomeAssistant,
     *,
@@ -278,8 +284,9 @@ def _get_internal_url(
     require_standard_port: bool = False,
 ) -> str:
     """Get internal URL of this instance."""
-    if hass.config.internal_url:
-        internal_url = yarl.URL(hass.config.internal_url)
+    if hass.config.internal_url and (
+        internal_url := _parse_configured_url(hass.config.internal_url)
+    ):
         if (
             (not require_current_request or _match_request_host_port(internal_url))
             and (not require_ssl or internal_url.scheme == "https")
@@ -325,8 +332,9 @@ def _get_external_url(
         with suppress(NoURLAvailableError):
             return _get_cloud_url(hass)
 
-    if hass.config.external_url:
-        external_url = yarl.URL(hass.config.external_url)
+    if hass.config.external_url and (
+        external_url := _parse_configured_url(hass.config.external_url)
+    ):
         if (
             (allow_ip or not is_ip_address(str(external_url.host)))
             and (not require_current_request or _match_request_host_port(external_url))
@@ -348,20 +356,23 @@ def _get_external_url(
     raise NoURLAvailableError
 
 
+def _get_cloud_urls(hass: HomeAssistant) -> list[str]:
+    """Get the Home Assistant Cloud URLs of this instance, custom domains first."""
+    if "cloud" not in hass.config.components:
+        raise NoURLAvailableError
+
+    # Local import to avoid circular dependencies
+    from homeassistant.components.cloud import CloudNotAvailable, async_remote_ui_urls  # noqa: PLC0415
+
+    try:
+        return async_remote_ui_urls(hass)
+    except CloudNotAvailable as err:
+        raise NoURLAvailableError from err
+
+
 def _get_cloud_url(hass: HomeAssistant, require_current_request: bool = False) -> str:
     """Get external Home Assistant Cloud URL of this instance."""
-    if "cloud" in hass.config.components:
-        # Local import to avoid circular dependencies
-        from homeassistant.components.cloud import (  # noqa: PLC0415
-            CloudNotAvailable,
-            async_remote_ui_url,
-        )
-
-        try:
-            cloud_url = yarl.URL(async_remote_ui_url(hass))
-        except CloudNotAvailable as err:
-            raise NoURLAvailableError from err
-
+    for cloud_url in map(yarl.URL, _get_cloud_urls(hass)):
         if not require_current_request or _match_request_host_port(cloud_url):
             return normalize_url(str(cloud_url))
 

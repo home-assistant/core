@@ -5,19 +5,19 @@ from collections.abc import Generator
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixture
+from pyweatherflowudp.aioudp import LocalEndpoint
 from pyweatherflowudp.client import EVENT_DEVICE_DISCOVERED
 from pyweatherflowudp.device import WeatherFlowDevice
 
 from homeassistant.components.weatherflow.const import DOMAIN
-
-from tests.common import MockConfigEntry, load_json_object_fixture
 
 
 @pytest.fixture
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Mock setting up a config entry."""
     with patch(
-        "homeassistant.components.weatherflow.async_setup_entry", return_value=True
+        "homeassistant.components.weatherflow.async_setup_entry", return_value=None
     ) as mock_setup:
         yield mock_setup
 
@@ -29,13 +29,11 @@ def mock_config_entry() -> MockConfigEntry:
 
 
 @pytest.fixture
-def mock_has_devices() -> Generator[AsyncMock]:
-    """Return a mock has_devices function."""
-    with patch(
-        "homeassistant.components.weatherflow.config_flow.WeatherFlowListener.on",
-        return_value=True,
-    ) as mock_has_devices:
-        yield mock_has_devices
+def mock_udp_endpoint() -> Generator[LocalEndpoint]:
+    """Replace the UDP socket with an endpoint the tests feed packets into."""
+    endpoint = LocalEndpoint()
+    with patch("pyweatherflowudp.client.open_local_endpoint", return_value=endpoint):
+        yield endpoint
 
 
 @pytest.fixture

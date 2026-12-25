@@ -1,11 +1,11 @@
 """Tests for Greencell EVSE config flow."""
 
-from __future__ import annotations
-
 import time
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.typing import MqttMockHAClient
 
 from homeassistant import config_entries
 from homeassistant.components.greencell.const import (
@@ -20,9 +20,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
 from .conftest import TEST_SERIAL_NUMBER, TEST_SERIAL_NUMBER_2
-
-from tests.common import MockConfigEntry
-from tests.typing import MqttMockHAClient
 
 OTHER_DEVICE_SERIAL = "OTHER12345678"
 
@@ -246,6 +243,7 @@ async def test_device_naming(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == f"{expected_name} {serial}"
+    assert result["result"].unique_id == serial
 
 
 async def test_broadcast_message_published(
@@ -331,6 +329,7 @@ async def test_mqtt_discovery_other_device(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == f"{GREENCELL_OTHER_DEVICE} {OTHER_DEVICE_SERIAL}"
+    assert result["result"].unique_id == OTHER_DEVICE_SERIAL
 
 
 async def test_mqtt_discovery_duplicate_aborts(

@@ -20,6 +20,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import DOMAIN, LOGGER
 from .coordinator import (
+    PaperlessAsnCoordinator,
     PaperlessConfigEntry,
     PaperlessData,
     PaperlessStatisticCoordinator,
@@ -29,13 +30,14 @@ from .coordinator import (
 PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.UPDATE]
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: PaperlessConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: PaperlessConfigEntry) -> None:
     """Set up Paperless-ngx from a config entry."""
 
     api = await _get_paperless_api(hass, entry)
 
     statistics_coordinator = PaperlessStatisticCoordinator(hass, entry, api)
     status_coordinator = PaperlessStatusCoordinator(hass, entry, api)
+    next_asn_coordinator = PaperlessAsnCoordinator(hass, entry, api)
 
     await statistics_coordinator.async_config_entry_first_refresh()
 
@@ -46,19 +48,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: PaperlessConfigEntry) ->
         # just because status coordinator fails.
         LOGGER.warning("Could not initialize status coordinator: %s", err)
 
+    try:
+        await next_asn_coordinator.async_config_entry_first_refresh()
+    except ConfigEntryNotReady as err:
+        LOGGER.warning("Could not initialize next ASN coordinator: %s", err)
+
     entry.runtime_data = PaperlessData(
         status=status_coordinator,
         statistics=statistics_coordinator,
+        next_asn=next_asn_coordinator,
     )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    return True
 
-
-async def async_unload_entry(hass: HomeAssistant, entry: PaperlessConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: PaperlessConfigEntry) -> None:
     """Unload paperless-ngx config entry."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
 
 async def _get_paperless_api(

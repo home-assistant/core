@@ -4,31 +4,8 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-
-from homeassistant.components import valve
-from homeassistant.components.mqtt.const import DOMAIN
-from homeassistant.components.mqtt.valve import (
-    MQTT_VALVE_ATTRIBUTES_BLOCKED,
-    ValveEntityFeature,
-)
-from homeassistant.components.valve import (
-    ATTR_CURRENT_POSITION,
-    ATTR_POSITION,
-    SERVICE_SET_VALVE_POSITION,
-    ValveState,
-)
-from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
-    SERVICE_CLOSE_VALVE,
-    SERVICE_OPEN_VALVE,
-    SERVICE_STOP_VALVE,
-    STATE_UNKNOWN,
-)
-from homeassistant.core import HomeAssistant
-
-from .common import (
+from pytest_homeassistant.common import async_fire_mqtt_message
+from pytest_homeassistant.components.mqtt.common import (
     help_custom_config,
     help_test_availability_when_connection_lost,
     help_test_availability_without_topic,
@@ -58,9 +35,22 @@ from .common import (
     help_test_update_with_json_attrs_bad_json,
     help_test_update_with_json_attrs_not_dict,
 )
+from pytest_homeassistant.typing import MqttMockHAClientGenerator, MqttMockPahoClient
 
-from tests.common import async_fire_mqtt_message
-from tests.typing import MqttMockHAClientGenerator, MqttMockPahoClient
+from homeassistant.components import valve
+from homeassistant.components.mqtt.const import DOMAIN
+from homeassistant.components.mqtt.valve import (
+    MQTT_VALVE_ATTRIBUTES_BLOCKED,
+    ValveEntityFeature,
+)
+from homeassistant.components.valve import (
+    ValveEntityStateAttribute,
+    ValveService,
+    ValveServiceArgument,
+    ValveState,
+)
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, TargetKey
+from homeassistant.core import HomeAssistant
 
 DEFAULT_CONFIG = {
     DOMAIN: {
@@ -122,7 +112,7 @@ async def test_state_via_state_topic_no_position(
 
     state = hass.states.get("valve.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "state-topic", message)
 
@@ -170,7 +160,7 @@ async def test_state_via_state_topic_with_template(
 
     state = hass.states.get("valve.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "state-topic", message)
 
@@ -216,7 +206,7 @@ async def test_state_via_state_topic_with_position_template(
 
     state = hass.states.get("valve.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "state-topic", message)
 
@@ -280,13 +270,16 @@ async def test_state_via_state_topic_through_position(
 
     state = hass.states.get("valve.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "state-topic", message)
 
     state = hass.states.get("valve.test")
     assert state.state == asserted_state
-    assert state.attributes.get(ATTR_CURRENT_POSITION) == valve_position
+    assert (
+        state.attributes.get(ValveEntityStateAttribute.CURRENT_POSITION)
+        == valve_position
+    )
 
 
 @pytest.mark.parametrize(
@@ -316,7 +309,7 @@ async def test_opening_closing_state_is_reset(
 
     state = hass.states.get("valve.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     messages = [
         ('{"position": 0, "state": "opening"}', ValveState.OPENING, 0),
@@ -340,7 +333,10 @@ async def test_opening_closing_state_is_reset(
 
         state = hass.states.get("valve.test")
         assert state.state == asserted_state
-        assert state.attributes.get(ATTR_CURRENT_POSITION) == valve_position
+        assert (
+            state.attributes.get(ValveEntityStateAttribute.CURRENT_POSITION)
+            == valve_position
+        )
 
 
 @pytest.mark.parametrize(
@@ -392,7 +388,7 @@ async def test_invalid_state_updates(
 
     state = hass.states.get("valve.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "state-topic", message)
     state = hass.states.get("valve.test")
@@ -452,13 +448,16 @@ async def test_state_via_state_trough_position_with_alt_range(
 
     state = hass.states.get("valve.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "state-topic", message)
 
     state = hass.states.get("valve.test")
     assert state.state == asserted_state
-    assert state.attributes.get(ATTR_CURRENT_POSITION) == valve_position
+    assert (
+        state.attributes.get(ValveEntityStateAttribute.CURRENT_POSITION)
+        == valve_position
+    )
 
 
 @pytest.mark.parametrize(
@@ -481,9 +480,9 @@ async def test_state_via_state_trough_position_with_alt_range(
 @pytest.mark.parametrize(
     ("service", "asserted_message"),
     [
-        (SERVICE_CLOSE_VALVE, "CLOsE"),
-        (SERVICE_OPEN_VALVE, "OPeN"),
-        (SERVICE_STOP_VALVE, "SToP"),
+        (ValveService.CLOSE, "CLOsE"),
+        (ValveService.OPEN, "OPeN"),
+        (ValveService.STOP, "SToP"),
     ],
 )
 async def test_controlling_valve_by_state(
@@ -501,7 +500,7 @@ async def test_controlling_valve_by_state(
     await hass.services.async_call(
         valve.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "valve.test"},
+        {TargetKey.ENTITY_ID: "valve.test"},
         blocking=True,
     )
 
@@ -572,7 +571,10 @@ async def test_supported_features(
 
     state = hass.states.get("valve.test")
     assert state is not None
-    assert state.attributes.get(ATTR_SUPPORTED_FEATURES) == supported_features
+    assert (
+        state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
+        == supported_features
+    )
 
 
 @pytest.mark.parametrize(
@@ -636,8 +638,8 @@ async def test_open_close_payload_config_not_allowed(
 @pytest.mark.parametrize(
     ("service", "asserted_message", "asserted_state"),
     [
-        (SERVICE_CLOSE_VALVE, "CLOSE", ValveState.CLOSED),
-        (SERVICE_OPEN_VALVE, "OPEN", ValveState.OPEN),
+        (ValveService.CLOSE, "CLOSE", ValveState.CLOSED),
+        (ValveService.OPEN, "OPEN", ValveState.OPEN),
     ],
 )
 async def test_controlling_valve_by_state_optimistic(
@@ -656,7 +658,7 @@ async def test_controlling_valve_by_state_optimistic(
     await hass.services.async_call(
         valve.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "valve.test"},
+        {TargetKey.ENTITY_ID: "valve.test"},
         blocking=True,
     )
 
@@ -687,9 +689,9 @@ async def test_controlling_valve_by_state_optimistic(
 @pytest.mark.parametrize(
     ("service", "asserted_message"),
     [
-        (SERVICE_CLOSE_VALVE, "0"),
-        (SERVICE_OPEN_VALVE, "100"),
-        (SERVICE_STOP_VALVE, "-1"),
+        (ValveService.CLOSE, "0"),
+        (ValveService.OPEN, "100"),
+        (ValveService.STOP, "-1"),
     ],
 )
 async def test_controlling_valve_by_position(
@@ -707,7 +709,7 @@ async def test_controlling_valve_by_position(
     await hass.services.async_call(
         valve.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "valve.test"},
+        {TargetKey.ENTITY_ID: "valve.test"},
         blocking=True,
     )
 
@@ -753,8 +755,8 @@ async def test_controlling_valve_by_set_valve_position(
 
     await hass.services.async_call(
         valve.DOMAIN,
-        SERVICE_SET_VALVE_POSITION,
-        {ATTR_ENTITY_ID: "valve.test", ATTR_POSITION: position},
+        ValveService.SET_POSITION,
+        {TargetKey.ENTITY_ID: "valve.test", ValveServiceArgument.POSITION: position},
         blocking=True,
     )
 
@@ -807,8 +809,8 @@ async def test_controlling_valve_optimistic_by_set_valve_position(
 
     await hass.services.async_call(
         valve.DOMAIN,
-        SERVICE_SET_VALVE_POSITION,
-        {ATTR_ENTITY_ID: "valve.test", ATTR_POSITION: position},
+        ValveService.SET_POSITION,
+        {TargetKey.ENTITY_ID: "valve.test", ValveServiceArgument.POSITION: position},
         blocking=True,
     )
 
@@ -818,7 +820,10 @@ async def test_controlling_valve_optimistic_by_set_valve_position(
 
     state = hass.states.get("valve.test")
     assert state.state == asserted_state
-    assert state.attributes.get(ATTR_CURRENT_POSITION) == asserted_position
+    assert (
+        state.attributes.get(ValveEntityStateAttribute.CURRENT_POSITION)
+        == asserted_position
+    )
 
 
 @pytest.mark.parametrize(
@@ -857,8 +862,8 @@ async def test_controlling_valve_with_alt_range_by_set_valve_position(
 
     await hass.services.async_call(
         valve.DOMAIN,
-        SERVICE_SET_VALVE_POSITION,
-        {ATTR_ENTITY_ID: "valve.test", ATTR_POSITION: position},
+        ValveService.SET_POSITION,
+        {TargetKey.ENTITY_ID: "valve.test", ValveServiceArgument.POSITION: position},
         blocking=True,
     )
 
@@ -890,8 +895,8 @@ async def test_controlling_valve_with_alt_range_by_set_valve_position(
 @pytest.mark.parametrize(
     ("service", "asserted_message"),
     [
-        (SERVICE_CLOSE_VALVE, "-128"),
-        (SERVICE_OPEN_VALVE, "127"),
+        (ValveService.CLOSE, "-128"),
+        (ValveService.OPEN, "127"),
     ],
 )
 async def test_controlling_valve_with_alt_range_by_position(
@@ -909,7 +914,7 @@ async def test_controlling_valve_with_alt_range_by_position(
     await hass.services.async_call(
         valve.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "valve.test"},
+        {TargetKey.ENTITY_ID: "valve.test"},
         blocking=True,
     )
 
@@ -951,8 +956,8 @@ async def test_controlling_valve_with_alt_range_by_position(
 @pytest.mark.parametrize(
     ("service", "asserted_message", "asserted_state", "asserted_position"),
     [
-        (SERVICE_CLOSE_VALVE, "0", ValveState.CLOSED, 0),
-        (SERVICE_OPEN_VALVE, "100", ValveState.OPEN, 100),
+        (ValveService.CLOSE, "0", ValveState.CLOSED, 0),
+        (ValveService.OPEN, "100", ValveState.OPEN, 100),
     ],
 )
 async def test_controlling_valve_by_position_optimistic(
@@ -968,12 +973,12 @@ async def test_controlling_valve_by_position_optimistic(
 
     state = hass.states.get("valve.test")
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_CURRENT_POSITION) is None
+    assert state.attributes.get(ValveEntityStateAttribute.CURRENT_POSITION) is None
 
     await hass.services.async_call(
         valve.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "valve.test"},
+        {TargetKey.ENTITY_ID: "valve.test"},
         blocking=True,
     )
 
@@ -983,7 +988,10 @@ async def test_controlling_valve_by_position_optimistic(
 
     state = hass.states.get("valve.test")
     assert state.state == asserted_state
-    assert state.attributes[ATTR_CURRENT_POSITION] == asserted_position
+    assert (
+        state.attributes[ValveEntityStateAttribute.CURRENT_POSITION]
+        == asserted_position
+    )
 
 
 @pytest.mark.parametrize(
@@ -1030,8 +1038,8 @@ async def test_controlling_valve_optimistic_alt_range_by_set_valve_position(
 
     await hass.services.async_call(
         valve.DOMAIN,
-        SERVICE_SET_VALVE_POSITION,
-        {ATTR_ENTITY_ID: "valve.test", ATTR_POSITION: position},
+        ValveService.SET_POSITION,
+        {TargetKey.ENTITY_ID: "valve.test", ValveServiceArgument.POSITION: position},
         blocking=True,
     )
 
@@ -1041,7 +1049,10 @@ async def test_controlling_valve_optimistic_alt_range_by_set_valve_position(
 
     state = hass.states.get("valve.test")
     assert state.state == asserted_state
-    assert state.attributes.get(ATTR_CURRENT_POSITION) == asserted_position
+    assert (
+        state.attributes.get(ValveEntityStateAttribute.CURRENT_POSITION)
+        == asserted_position
+    )
 
 
 @pytest.mark.parametrize("hass_config", [DEFAULT_CONFIG])
@@ -1323,7 +1334,7 @@ async def test_entity_debug_info_message(
         mqtt_mock_entry,
         valve.DOMAIN,
         DEFAULT_CONFIG,
-        SERVICE_OPEN_VALVE,
+        ValveService.OPEN,
         command_payload="OPEN",
     )
 
@@ -1332,7 +1343,7 @@ async def test_entity_debug_info_message(
     ("service", "topic", "parameters", "payload", "template"),
     [
         (
-            SERVICE_OPEN_VALVE,
+            ValveService.OPEN,
             "command_topic",
             None,
             "OPEN",

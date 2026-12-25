@@ -1,9 +1,7 @@
 {
   "config": {
     "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_account%]",
-      "reauth_successful": "[%key:common::config_flow::abort::reauth_successful%]",
-      "reconfigure_successful": "[%key:common::config_flow::abort::reconfigure_successful%]"
+      "already_configured": "[%key:common::config_flow::abort::already_configured_account%]"
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
@@ -55,9 +53,6 @@
     },
     "cannot_connect": {
       "message": "Cannot connect to storage account {account_name}"
-    },
-    "container_not_found": {
-      "message": "Storage container {container_name} not found"
     },
     "invalid_auth": {
       "message": "Authentication failed for storage account {account_name}"

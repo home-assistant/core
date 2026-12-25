@@ -5,9 +5,10 @@ import base64
 import codecs
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from dataclasses import dataclass, replace
-import datetime
+import datetime as dt
 import mimetypes
 from pathlib import Path
+import re
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from google.genai import Client
@@ -32,8 +33,7 @@ from google.genai.types import (
     Tool,
     ToolListUnion,
 )
-import voluptuous as vol
-from voluptuous_openapi import convert
+import probatio
 
 from homeassistant.components import conversation
 from homeassistant.config_entries import ConfigSubentry
@@ -96,19 +96,131 @@ SUPPORTED_SCHEMA_KEYS = {
 }
 
 
-def _is_thinking_model(model: str) -> bool:
-    """Check if the model supports thinking configuration."""
+_GEMINI_VERSION = re.compile(r"^gemini-(\d+)(?:\.(\d+))?(?=-|$)")
+_GEMINI_TEXT_ALIASES = {
+    "gemini-flash-latest",
+    "gemini-pro-latest",
+    "gemini-flash-lite-latest",
+}
+_GEMINI_ELEMENTAL_MODELS = {
+    "helium",
+    "hydrogen",
+    "neon",
+    "carbon",
+    "argon",
+}
+_NON_TEXT_MODEL_TOKENS = {"tts", "image", "live", "transcribe", "embedding"}
+
+
+def _gemini_version(name: str) -> tuple[int, int] | None:
+    """Parse the numeric Gemini version without confusing 3.10 with 3.1."""
+    if match := _GEMINI_VERSION.match(name):
+        return int(match[1]), int(match[2] or 0)
+    return None
+
+
+def supports_speech_metadata(model: str) -> bool:
+    """Return whether a TTS model accepts per-turn speech metadata like style."""
+    version = _gemini_version(model.removeprefix("models/"))
+    return version is not None and version >= (3, 8)
+
+
+def supports_custom_sampling(model: str) -> bool:
+    """Keep sampling for older models and omit it for newer Gemini models."""
     name = model.removeprefix("models/")
-    # Exclude non-text models (TTS, image generation)
+    if not name.startswith("gemini-"):
+        return True
+    # These newer families are exceptions to numeric version ordering.
+    for stem in ("gemini-3.5-flash-lite", "gemini-3.5-transcribe"):
+        if name == stem or name.startswith(f"{stem}-"):
+            return False
+    if version := _gemini_version(name):
+        return version < (3, 6)
+    # Preserve sampling behavior for the established older Robotics family.
+    stem = "gemini-robotics-er-1.6"
+    return name == stem or name.startswith(f"{stem}-")
+
+
+def supports_voice_library(model: str) -> bool:
+    """Return whether a TTS model can use the voices from the voices API."""
+    version = _gemini_version(model.removeprefix("models/"))
+    return version is not None and version >= (3, 8)
+
+
+def _gemini_elemental_family(name: str) -> str | None:
+    """Return the elemental family for a Gemini 4+ elemental text model."""
+    if (version := _gemini_version(name)) is not None:
+        if version[0] < 4:
+            return None
+        tokens = name.split("-")[2:]
+    elif name.startswith("gemini-"):
+        tokens = name.split("-")[1:]
+    else:
+        return None
+    if (
+        tokens
+        and tokens[0] in _GEMINI_ELEMENTAL_MODELS
+        and not _NON_TEXT_MODEL_TOKENS.intersection(tokens[1:])
+    ):
+        return tokens[0]
+    return None
+
+
+def _supports_minimal_thinking(name: str) -> bool:
+    """Return whether a thinking-level Gemini model supports minimal thinking."""
+    if "pro" in name or name in _GEMINI_TEXT_ALIASES:
+        return False
+    if (elemental_family := _gemini_elemental_family(name)) is not None:
+        return elemental_family == "helium"
+    version = _gemini_version(name)
+    return version is not None and (
+        version < (3, 6)
+        or (
+            version == (3, 6)
+            and name.startswith("gemini-3.6-flash")
+            and "lite" not in name.split("-")
+        )
+    )
+
+
+def _is_thinking_model(model: str) -> bool:
+    """Check if the model uses the integration's thinking configuration."""
+    name = model.removeprefix("models/")
+    # Preserve existing Gemini 2.5/3 handling of non-text models.
     if name.endswith(("tts", "image", "image-preview")):
         return False
-    return name.startswith(("gemini-2.5", "gemini-3"))
+    if name in _GEMINI_TEXT_ALIASES:
+        return True
+    if _gemini_elemental_family(name) is not None:
+        return True
+    if (version := _gemini_version(name)) is None:
+        return False
+    if version == (2, 5) or version[0] == 3:
+        return True
+    # Only extend thinking to ordinary text families, not new specialized APIs.
+    tokens = name.split("-")[2:]
+    return (
+        version[0] > 3
+        and bool(tokens)
+        and tokens[0] in {"flash", "pro"}
+        and not _NON_TEXT_MODEL_TOKENS.intersection(tokens)
+    )
 
 
 def _is_gemini_3_model(model: str) -> bool:
-    """Check if the model is a Gemini 3 series model."""
+    """Check if the model uses thinking levels rather than numeric budgets."""
     name = model.removeprefix("models/")
-    return name.startswith("gemini-3")
+    return (
+        name in _GEMINI_TEXT_ALIASES
+        or _gemini_elemental_family(name) is not None
+        or ((version := _gemini_version(name)) is not None and version[0] >= 3)
+    )
+
+
+def _is_gemma_4_model(model: str) -> bool:
+    """Check if the model is a Gemma 4 series model."""
+    name = model.removeprefix("models/")
+    return name.startswith("gemma-4")
 
 
 def _create_thinking_config(
@@ -124,10 +236,21 @@ def _create_thinking_config(
             -1 = automatic (default behavior),
             0 = disable thinking,
             >0 = custom token budget (Gemini 2.5 only).
-        thinking_level: The user-configured thinking level for Gemini 3 models:
-            "auto" = automatic (default), "minimal", "low", "medium", "high".
+        thinking_level: The user-configured thinking level for Gemini 3,
+            Gemini 4, and Gemma 4 models: "auto" = automatic (default),
+            "minimal", "low", "medium", "high".
 
     """
+    if _is_gemma_4_model(model):
+        # Gemma 4 only supports the minimal and high thinking levels
+        gemma_level_map: dict[str, ThinkingLevel] = {
+            "minimal": ThinkingLevel.MINIMAL,
+            "high": ThinkingLevel.HIGH,
+        }
+        if thinking_level and thinking_level in gemma_level_map:
+            return ThinkingConfig(thinking_level=gemma_level_map[thinking_level])
+        return None
+
     if not _is_thinking_model(model):
         return None
 
@@ -139,7 +262,7 @@ def _create_thinking_config(
             "medium": ThinkingLevel.MEDIUM,
             "high": ThinkingLevel.HIGH,
         }
-        if name.startswith("gemini-3") and "pro" in name:
+        if not _supports_minimal_thinking(name):
             level_map.pop("minimal")
         if thinking_level and thinking_level in level_map:
             return ThinkingConfig(
@@ -198,6 +321,8 @@ def _format_schema(schema: dict[str, Any]) -> Schema:
                 continue
             if schema.get("type") not in ("string", "number", "integer"):
                 continue
+        elif key == "enum":
+            val = [item for item in val if item is not None]
         elif key == "items":
             val = _format_schema(val)
         elif key == "properties":
@@ -206,8 +331,8 @@ def _format_schema(schema: dict[str, Any]) -> Schema:
 
     if result.get("enum") and result.get("type") != "STRING":
         # enum is only allowed for STRING type. This is safe as long as the schema
-        # contains vol.Coerce for the respective type, for example:
-        # vol.All(vol.Coerce(int), vol.In([1, 2, 3]))
+        # contains probatio.Coerce for the respective type, for example:
+        # probatio.All(probatio.Coerce(int), probatio.In([1, 2, 3]))
         result["type"] = "STRING"
         result["enum"] = [str(item) for item in result["enum"]]
 
@@ -227,7 +352,7 @@ def _format_tool(
 
     if tool.parameters.schema:
         parameters = _format_schema(
-            convert(tool.parameters, custom_serializer=custom_serializer)
+            probatio.to_openapi(tool.parameters, custom_serializer=custom_serializer)
         )
     else:
         parameters = None
@@ -256,7 +381,7 @@ def _escape_decode(value: Any) -> Any:
 
 def _validate_tool_results(value: Any) -> Any:
     """Recursively convert non-json-serializable types."""
-    if isinstance(value, (datetime.time, datetime.date)):
+    if isinstance(value, (dt.time, dt.date)):
         return value.isoformat()
     if isinstance(value, list):
         return [_validate_tool_results(item) for item in value]
@@ -272,7 +397,12 @@ def _create_google_tool_response_parts(
     return [
         Part.from_function_response(
             name=tool_result.tool_name,
-            response=_validate_tool_results(tool_result.tool_result),
+            response=_validate_tool_results(
+                {
+                    "data": tool_result.result.data,
+                    "error": tool_result.result.error,
+                }
+            ),
         )
         for tool_result in parts
     ]
@@ -463,6 +593,7 @@ async def _transform_stream(
                 and candidate.finish_reason != "STOP"
             ):
                 # The message ended due to a content error as explained in: https://ai.google.dev/api/generate-content#FinishReason
+                # pylint: disable-next=home-assistant-log-and-raise
                 LOGGER.error(
                     "Error in Google Generative AI response: %s, see: https://ai.google.dev/api/generate-content#FinishReason",
                     candidate.finish_reason,
@@ -483,32 +614,25 @@ async def _transform_stream(
                 if part.text:
                     if part.thought:
                         chunk["thinking_content"] = part.text
-                        if part.thought_signature:
-                            part_details.append(
-                                PartDetails(
-                                    part_type="thought",
-                                    index=thinking_content_index,
-                                    length=len(part.text),
-                                    thought_signature=base64.b64encode(
-                                        part.thought_signature
-                                    ).decode("utf-8"),
-                                )
-                            )
+                        part_type: Literal["thought", "text"] = "thought"
+                        part_index = thinking_content_index
                         thinking_content_index += len(part.text)
                     else:
                         chunk["content"] = part.text
-                        if part.thought_signature:
-                            part_details.append(
-                                PartDetails(
-                                    part_type="text",
-                                    index=content_index,
-                                    length=len(part.text),
-                                    thought_signature=base64.b64encode(
-                                        part.thought_signature
-                                    ).decode("utf-8"),
-                                )
-                            )
+                        part_type = "text"
+                        part_index = content_index
                         content_index += len(part.text)
+                    if part.thought_signature:
+                        part_details.append(
+                            PartDetails(
+                                part_type=part_type,
+                                index=part_index,
+                                length=len(part.text),
+                                thought_signature=base64.b64encode(
+                                    part.thought_signature
+                                ).decode("utf-8"),
+                            )
+                        )
 
                 if part.function_call:
                     tool_call = part.function_call
@@ -537,6 +661,7 @@ async def _transform_stream(
         APIError,
         ValueError,
     ) as err:
+        # pylint: disable-next=home-assistant-log-and-raise
         LOGGER.error("Error sending message: %s %s", type(err), err)
         if isinstance(err, APIError):
             message = err.message
@@ -573,7 +698,7 @@ class GoogleGenerativeAILLMBaseEntity(Entity):
     async def _async_handle_chat_log(
         self,
         chat_log: conversation.ChatLog,
-        structure: vol.Schema | None = None,
+        structure: probatio.Schema | None = None,
         default_max_tokens: int | None = None,
         max_iterations: int = MAX_TOOL_ITERATIONS,
     ) -> None:
@@ -623,10 +748,7 @@ class GoogleGenerativeAILLMBaseEntity(Entity):
                 tool_results.append(chat_content)
                 continue
 
-            if (
-                not isinstance(chat_content, conversation.ToolResultContent)
-                and chat_content.content == ""
-            ):
+            if chat_content.content == "":
                 # Skipping is not possible since the number of
                 # function calls need to match the number of
                 # function responses and skipping one would
@@ -665,7 +787,7 @@ class GoogleGenerativeAILLMBaseEntity(Entity):
         if structure:
             generate_content_config.response_mime_type = "application/json"
             generate_content_config.response_schema = _format_schema(
-                convert(
+                probatio.to_openapi(
                     structure,
                     custom_serializer=(
                         chat_log.llm_api.custom_serializer
@@ -707,6 +829,7 @@ class GoogleGenerativeAILLMBaseEntity(Entity):
                 ClientError,
                 ValueError,
             ) as err:
+                # pylint: disable-next=home-assistant-log-and-raise
                 LOGGER.error("Error sending message: %s %s", type(err), err)
                 error = ERROR_GETTING_RESPONSE
                 raise HomeAssistantError(error) from err
@@ -727,6 +850,15 @@ class GoogleGenerativeAILLMBaseEntity(Entity):
             if not chat_log.unresponded_tool_results:
                 break
 
+            if not chat_request:
+                # The model replied to the tool results without any content.
+                # A chat only sends the new parts of a turn, so there is
+                # nothing to send: end the turn with a silent response.
+                chat_log.async_add_assistant_content_without_tools(
+                    conversation.AssistantContent(agent_id=self.entity_id, content="")
+                )
+                break
+
     def create_generate_content_config(
         self, default_max_tokens: int | None = None
     ) -> GenerateContentConfig:
@@ -739,10 +871,7 @@ class GoogleGenerativeAILLMBaseEntity(Entity):
             options.get(CONF_THINKING_LEVEL, RECOMMENDED_THINKING_LEVEL),
         )
 
-        return GenerateContentConfig(
-            temperature=options.get(CONF_TEMPERATURE, RECOMMENDED_TEMPERATURE),
-            top_k=options.get(CONF_TOP_K, RECOMMENDED_TOP_K),
-            top_p=options.get(CONF_TOP_P, RECOMMENDED_TOP_P),
+        config = GenerateContentConfig(
             max_output_tokens=options.get(
                 CONF_MAX_TOKENS,
                 default_max_tokens
@@ -778,6 +907,11 @@ class GoogleGenerativeAILLMBaseEntity(Entity):
             ],
             thinking_config=thinking_config,
         )
+        if supports_custom_sampling(model):
+            config.temperature = options.get(CONF_TEMPERATURE, RECOMMENDED_TEMPERATURE)
+            config.top_k = options.get(CONF_TOP_K, RECOMMENDED_TOP_K)
+            config.top_p = options.get(CONF_TOP_P, RECOMMENDED_TOP_P)
+        return config
 
 
 async def async_prepare_files_for_prompt(

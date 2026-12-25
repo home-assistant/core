@@ -5,14 +5,15 @@ from typing import Any, override
 import pyvera as veraApi
 
 from homeassistant.components.climate import (
-    ENTITY_ID_FORMAT,
     FAN_AUTO,
     FAN_ON,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
+    HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, Platform, UnitOfTemperature
+from homeassistant.const import Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -57,7 +58,6 @@ class VeraThermostat(VeraEntity[veraApi.VeraThermostat], ClimateEntity):
     ) -> None:
         """Initialize the Vera device."""
         VeraEntity.__init__(self, vera_device, controller_data)
-        self.entity_id = ENTITY_ID_FORMAT.format(self.vera_id)
 
     @property
     @override
@@ -95,7 +95,7 @@ class VeraThermostat(VeraEntity[veraApi.VeraThermostat], ClimateEntity):
 
     @property
     @override
-    def temperature_unit(self) -> str:
+    def native_temperature_unit(self) -> str:
         """Return the unit of measurement."""
         vera_temp_units = self.vera_device.vera_controller.temperature_units
 
@@ -106,7 +106,7 @@ class VeraThermostat(VeraEntity[veraApi.VeraThermostat], ClimateEntity):
 
     @property
     @override
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         return self.vera_device.get_current_temperature()
 
@@ -117,17 +117,38 @@ class VeraThermostat(VeraEntity[veraApi.VeraThermostat], ClimateEntity):
 
     @property
     @override
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         """Return the temperature we try to reach."""
         return self.vera_device.get_current_goal_temperature()
 
     @override
     def set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperatures."""
-        if kwargs.get(ATTR_TEMPERATURE) is not None:
-            self.vera_device.set_temperature(kwargs.get(ATTR_TEMPERATURE))
+        if kwargs.get(ClimateServiceArgument.TEMPERATURE) is not None:
+            self.vera_device.set_temperature(
+                kwargs.get(ClimateServiceArgument.TEMPERATURE)
+            )
 
         self.schedule_update_ha_state()
+
+    @property
+    @override
+    def hvac_action(self) -> HVACAction | None:
+        mode = self.vera_device.get_hvac_state()
+        if mode == "Heating":
+            result = HVACAction.HEATING
+        elif mode == "Cooling":
+            result = HVACAction.COOLING
+        elif mode in {"Idle", "PendingCool", "PendingHeat", "PendingIdle"}:
+            result = HVACAction.IDLE
+        elif mode in {"FanOnly", "Vent"}:
+            result = HVACAction.FAN
+        elif mode == "Off":
+            result = HVACAction.OFF
+        else:
+            result = None
+
+        return result
 
     @override
     def set_hvac_mode(self, hvac_mode: HVACMode) -> None:

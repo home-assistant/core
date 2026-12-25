@@ -7,13 +7,14 @@ from tuya_device_handlers.definition.event import (
     EventDefinition,
     get_default_definition,
 )
+from tuya_device_handlers.device import TuyaDevice
 from tuya_device_handlers.device_wrapper.common import DPCodeTypeInformationWrapper
 from tuya_device_handlers.device_wrapper.event import (
     Base64Utf8RawEventWrapper,
     Base64Utf8StringEventWrapper,
     SimpleEventEnumWrapper,
 )
-from tuya_sharing import CustomerDevice, Manager
+from tuya_sharing import Manager
 
 from homeassistant.components.event import (
     EventDeviceClass,
@@ -26,11 +27,11 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import TUYA_DISCOVERY_NEW, DeviceCategory, DPCode
 from .coordinator import TuyaConfigEntry
-from .entity import TuyaEntity
+from .entity import TuyaEntity, TuyaEntityDescription
 
 
 @dataclass(frozen=True)
-class TuyaEventEntityDescription(EventEntityDescription):
+class TuyaEventEntityDescription(TuyaEntityDescription, EventEntityDescription):
     """Describe a Tuya Event entity."""
 
     wrapper_class: type[DPCodeTypeInformationWrapper] = SimpleEventEnumWrapper
@@ -39,17 +40,17 @@ class TuyaEventEntityDescription(EventEntityDescription):
 # All descriptions can be found here. Mostly the Enum data types in the
 # default status set of each category (that don't have a set instruction)
 # end up being events.
-EVENTS: dict[DeviceCategory, tuple[TuyaEventEntityDescription, ...]] = {
+EVENTS: dict[str, tuple[TuyaEventEntityDescription, ...]] = {
     DeviceCategory.SP: (
+        # Neither of these reports the doorbell being rung, which is what the
+        # doorbell device class stands for; they carry what it sent along
         TuyaEventEntityDescription(
             key=DPCode.ALARM_MESSAGE,
-            device_class=EventDeviceClass.DOORBELL,
             translation_key="doorbell_message",
             wrapper_class=Base64Utf8StringEventWrapper,
         ),
         TuyaEventEntityDescription(
             key=DPCode.DOORBELL_PIC,
-            device_class=EventDeviceClass.DOORBELL,
             translation_key="doorbell_picture",
             wrapper_class=Base64Utf8RawEventWrapper,
         ),
@@ -119,14 +120,15 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Tuya events dynamically through Tuya discovery."""
-    manager = entry.runtime_data.manager
+    listener = entry.runtime_data
+    manager = listener.manager
 
     @callback
     def async_discover_device(device_ids: list[str]) -> None:
         """Discover and add a discovered Tuya binary sensor."""
         entities: list[TuyaEventEntity] = []
         for device_id in device_ids:
-            device = manager.device_map[device_id]
+            device = listener.devices[device_id]
             if descriptions := EVENTS.get(device.category):
                 entities.extend(
                     TuyaEventEntity(device, manager, description, definition)
@@ -140,7 +142,7 @@ async def async_setup_entry(
 
         async_add_entities(entities)
 
-    async_discover_device([*manager.device_map])
+    async_discover_device([*listener.devices])
 
     entry.async_on_unload(
         async_dispatcher_connect(hass, TUYA_DISCOVERY_NEW, async_discover_device)
@@ -150,13 +152,13 @@ async def async_setup_entry(
 class TuyaEventEntity(TuyaEntity, EventEntity):
     """Tuya Event Entity."""
 
-    entity_description: EventEntityDescription
+    entity_description: TuyaEventEntityDescription
 
     def __init__(
         self,
-        device: CustomerDevice,
+        device: TuyaDevice,
         device_manager: Manager,
-        description: EventEntityDescription,
+        description: TuyaEventEntityDescription,
         definition: EventDefinition,
     ) -> None:
         """Init Tuya event entity."""

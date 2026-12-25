@@ -5,24 +5,18 @@ from unittest.mock import MagicMock, Mock
 
 from aiohttp import ClientResponseError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.fan import (
-    ATTR_PERCENTAGE,
     DOMAIN as FAN_DOMAIN,
-    SERVICE_SET_PERCENTAGE,
+    FanService,
+    FanServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    Platform,
-)
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-
-from tests.common import MockConfigEntry, snapshot_platform
 
 pytestmark = pytest.mark.parametrize("platforms", [(Platform.FAN,)])
 
@@ -60,8 +54,8 @@ async def test_fan_states_api_push(
 @pytest.mark.parametrize(
     ("service", "expected_argument"),
     [
-        (SERVICE_TURN_ON, {"powerOn": True}),
-        (SERVICE_TURN_OFF, {"powerOff": True}),
+        (FanService.TURN_ON, {"powerOn": True}),
+        (FanService.TURN_OFF, {"powerOff": True}),
     ],
 )
 async def test_fan_control(
@@ -76,7 +70,7 @@ async def test_fan_control(
     await hass.services.async_call(
         FAN_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     mock_miele_client.send_action.assert_called_once_with(
@@ -105,7 +99,7 @@ async def test_fan_set_speed(
     await hass.services.async_call(
         FAN_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_PERCENTAGE: percentage},
+        {TargetKey.ENTITY_ID: ENTITY_ID, FanServiceArgument.PERCENTAGE: percentage},
         blocking=True,
     )
     mock_miele_client.send_action.assert_called_once_with(
@@ -121,8 +115,8 @@ async def test_fan_set_percentage_no_op_when_already_at_target(
     """Test that set_percentage is a no-op when already at the target step."""
     await hass.services.async_call(
         FAN_DOMAIN,
-        SERVICE_SET_PERCENTAGE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_PERCENTAGE: 50},
+        FanService.SET_PERCENTAGE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, FanServiceArgument.PERCENTAGE: 50},
         blocking=True,
     )
     mock_miele_client.send_action.assert_called_once_with(
@@ -132,8 +126,8 @@ async def test_fan_set_percentage_no_op_when_already_at_target(
 
     await hass.services.async_call(
         FAN_DOMAIN,
-        SERVICE_SET_PERCENTAGE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_PERCENTAGE: 50},
+        FanService.SET_PERCENTAGE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, FanServiceArgument.PERCENTAGE: 50},
         blocking=True,
     )
     mock_miele_client.send_action.assert_not_called()
@@ -148,8 +142,8 @@ async def test_fan_turn_on_w_percentage(
 
     await hass.services.async_call(
         FAN_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_PERCENTAGE: 50},
+        FanService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID, FanServiceArgument.PERCENTAGE: 50},
         blocking=True,
     )
     mock_miele_client.send_action.assert_called_with(
@@ -160,8 +154,8 @@ async def test_fan_turn_on_w_percentage(
 @pytest.mark.parametrize(
     ("service"),
     [
-        (SERVICE_TURN_ON),
-        (SERVICE_TURN_OFF),
+        (FanService.TURN_ON),
+        (FanService.TURN_OFF),
     ],
 )
 async def test_api_failure(
@@ -175,7 +169,7 @@ async def test_api_failure(
 
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
-            FAN_DOMAIN, service, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+            FAN_DOMAIN, service, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
         )
     mock_miele_client.send_action.assert_called_once()
 
@@ -193,8 +187,8 @@ async def test_set_percentage(
     ):
         await hass.services.async_call(
             FAN_DOMAIN,
-            SERVICE_SET_PERCENTAGE,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_PERCENTAGE: 50},
+            FanService.SET_PERCENTAGE,
+            {TargetKey.ENTITY_ID: ENTITY_ID, FanServiceArgument.PERCENTAGE: 50},
             blocking=True,
         )
     mock_miele_client.send_action.assert_called_once()

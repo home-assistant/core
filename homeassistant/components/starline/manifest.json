@@ -1,8 +1,10 @@
 {
   "domain": "starline",
   "name": "StarLine",
-  "codeowners": ["@anonym-tsk"],
+  "categories": ["vehicles_transport.cars_evs"],
+  "codeowners": ["@Anonym-tsk"],
   "config_flow": true,
+  "connectivity": ["cloud"],
   "documentation": "https://www.home-assistant.io/integrations/starline",
   "integration_type": "hub",
   "iot_class": "cloud_polling",

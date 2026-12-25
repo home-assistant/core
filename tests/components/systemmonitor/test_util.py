@@ -4,10 +4,9 @@ from unittest.mock import Mock
 
 from psutil._ntuples import sdiskpart
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.core import HomeAssistant
-
-from tests.common import MockConfigEntry
 
 
 @pytest.mark.parametrize(
@@ -49,7 +48,7 @@ async def test_disk_util(
 ) -> None:
     """Test the disk failures."""
 
-    mock_psutil.psutil.disk_partitions.return_value = [
+    mock_psutil.disk_partitions.return_value = [
         sdiskpart("test", "/", "ext4", ""),  # Should be ok
         sdiskpart("test2", "/media/share", "ext4", ""),  # Should be ok
         sdiskpart(
@@ -61,6 +60,9 @@ async def test_disk_util(
             "tmpfs",
             "",
         ),  # Should be skipped as in skipped disk types
+        sdiskpart(
+            "/dev/loop0", "/snap/core/1", "squashfs", ""
+        ),  # Should be skipped as in skipped disk types
     ]
 
     mock_config_entry.add_to_hass(hass)
@@ -71,7 +73,9 @@ async def test_disk_util(
     disk_sensor2 = hass.states.get("sensor.system_monitor_disk_free_media_share")
     disk_sensor3 = hass.states.get("sensor.system_monitor_disk_free_proc_run")
     disk_sensor4 = hass.states.get("sensor.system_monitor_disk_free_tmpfs")
+    disk_sensor5 = hass.states.get("sensor.system_monitor_disk_free_snap_core_1")
     assert disk_sensor1 is not None
     assert disk_sensor2 is not None
     assert disk_sensor3 is None
     assert disk_sensor4 is None
+    assert disk_sensor5 is None

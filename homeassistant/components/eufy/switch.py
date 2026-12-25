@@ -44,16 +44,16 @@ class EufyHomeSwitch(SwitchEntity):
     def turn_on(self, **kwargs: Any) -> None:
         """Turn the specified switch on."""
         try:
-            self._switch.set_state(True)
+            self._switch.set_state(1)
         except BrokenPipeError:
             self._switch.connect()
-            self._switch.set_state(power=True)
+            self._switch.set_state(power=1)
 
     @override
     def turn_off(self, **kwargs: Any) -> None:
         """Turn the specified switch off."""
         try:
-            self._switch.set_state(False)
+            self._switch.set_state(0)
         except BrokenPipeError:
             self._switch.connect()
-            self._switch.set_state(False)
+            self._switch.set_state(0)

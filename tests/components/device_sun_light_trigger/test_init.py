@@ -6,6 +6,10 @@ from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import (
+    async_fire_time_changed,
+    setup_test_component_platform,
+)
 
 from homeassistant.components import (
     device_sun_light_trigger,
@@ -14,8 +18,8 @@ from homeassistant.components import (
     light,
 )
 from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
+from homeassistant.components.light import LightService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_PLATFORM,
     EVENT_HOMEASSISTANT_START,
     STATE_HOME,
@@ -23,12 +27,12 @@ from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
+    TargetKey,
 )
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
-from tests.common import async_fire_time_changed, setup_test_component_platform
 from tests.components.device_tracker.common import MockScanner
 from tests.components.light.common import MockLight
 
@@ -91,8 +95,8 @@ async def test_lights_on_when_sun_sets(
 
     await hass.services.async_call(
         light.DOMAIN,
-        light.SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: "test.light"},
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "test.light"},
         blocking=True,
     )
 
@@ -115,8 +119,8 @@ async def test_lights_turn_off_when_everyone_leaves(hass: HomeAssistant) -> None
     )
     await hass.services.async_call(
         light.DOMAIN,
-        light.SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "test.light"},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: "test.light"},
         blocking=True,
     )
     hass.states.async_set("device_tracker.bla", STATE_HOME)
@@ -143,7 +147,7 @@ async def test_lights_turn_on_when_coming_home_after_sun_set(
     test_time = datetime(2017, 4, 5, 3, 2, 3, tzinfo=dt_util.UTC)
     freezer.move_to(test_time)
     await hass.services.async_call(
-        light.DOMAIN, light.SERVICE_TURN_OFF, {ATTR_ENTITY_ID: "all"}, blocking=True
+        light.DOMAIN, LightService.TURN_OFF, {TargetKey.ENTITY_ID: "all"}, blocking=True
     )
 
     assert await async_setup_component(
@@ -186,7 +190,7 @@ async def test_lights_turn_on_when_coming_home_after_sun_set_person(
     test_time = datetime(2017, 4, 5, 3, 2, 3, tzinfo=dt_util.UTC)
     freezer.move_to(test_time)
     await hass.services.async_call(
-        light.DOMAIN, light.SERVICE_TURN_OFF, {ATTR_ENTITY_ID: "all"}, blocking=True
+        light.DOMAIN, LightService.TURN_OFF, {TargetKey.ENTITY_ID: "all"}, blocking=True
     )
     hass.states.async_set(device_1, STATE_NOT_HOME)
     hass.states.async_set(device_2, STATE_NOT_HOME)
@@ -216,6 +220,7 @@ async def test_lights_turn_on_when_coming_home_after_sun_set_person(
         mode=None,
         object_id=None,
         order=None,
+        context=None,
     )
 
     assert await async_setup_component(

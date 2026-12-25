@@ -1,32 +1,33 @@
 """The tests for the text component."""
 
+from enum import StrEnum
+from types import ModuleType
 from typing import Any
 
 import pytest
-
-from homeassistant.components.text import (
-    ATTR_MAX,
-    ATTR_MIN,
-    ATTR_MODE,
-    ATTR_PATTERN,
-    ATTR_VALUE,
-    DOMAIN,
-    SERVICE_SET_VALUE,
-    TextMode,
-    _async_set_value,
+from pytest_homeassistant.common import (
+    async_mock_restore_state_shutdown_restart,
+    import_and_test_deprecated_constant_enum,
+    mock_restore_cache_with_extra_data,
+    setup_test_component_platform,
 )
-from homeassistant.const import MAX_LENGTH_STATE_STATE
+
+from homeassistant.components import text as text_module
+from homeassistant.components.text import (
+    DOMAIN,
+    TextEntityCapabilityAttribute,
+    TextMode,
+    TextService,
+    TextServiceArgument,
+)
+from homeassistant.components.text.services import _async_set_value
+from homeassistant.const import MAX_LENGTH_STATE_STATE, TargetKey
 from homeassistant.core import HomeAssistant, ServiceCall, State
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.restore_state import STORAGE_KEY as RESTORE_STATE_KEY
 from homeassistant.setup import async_setup_component
 
 from .common import MockRestoreText, MockTextEntity
-
-from tests.common import (
-    async_mock_restore_state_shutdown_restart,
-    mock_restore_cache_with_extra_data,
-    setup_test_component_platform,
-)
 
 
 async def test_text_default(hass: HomeAssistant) -> None:
@@ -35,10 +36,10 @@ async def test_text_default(hass: HomeAssistant) -> None:
     text.hass = hass
 
     assert text.capability_attributes == {
-        ATTR_MIN: 0,
-        ATTR_MAX: MAX_LENGTH_STATE_STATE,
-        ATTR_MODE: TextMode.TEXT,
-        ATTR_PATTERN: None,
+        TextEntityCapabilityAttribute.MIN: 0,
+        TextEntityCapabilityAttribute.MAX: MAX_LENGTH_STATE_STATE,
+        TextEntityCapabilityAttribute.MODE: TextMode.TEXT,
+        TextEntityCapabilityAttribute.PATTERN: None,
     }
     assert text.pattern is None
     assert text.state == "test"
@@ -50,10 +51,10 @@ async def test_text_new_min_max_pattern(hass: HomeAssistant) -> None:
     text.hass = hass
 
     assert text.capability_attributes == {
-        ATTR_MIN: 0,
-        ATTR_MAX: MAX_LENGTH_STATE_STATE,
-        ATTR_MODE: TextMode.TEXT,
-        ATTR_PATTERN: r"[a-z]",
+        TextEntityCapabilityAttribute.MIN: 0,
+        TextEntityCapabilityAttribute.MAX: MAX_LENGTH_STATE_STATE,
+        TextEntityCapabilityAttribute.MODE: TextMode.TEXT,
+        TextEntityCapabilityAttribute.PATTERN: r"[a-z]",
     }
 
 
@@ -62,27 +63,61 @@ async def test_text_set_value(hass: HomeAssistant) -> None:
     text = MockTextEntity(native_min=1, native_max=5, pattern=r"[a-z]")
     text.hass = hass
 
-    with pytest.raises(ValueError):
-        await _async_set_value(
-            text, ServiceCall(hass, DOMAIN, SERVICE_SET_VALUE, {ATTR_VALUE: ""})
-        )
-
-    with pytest.raises(ValueError):
-        await _async_set_value(
-            text,
-            ServiceCall(hass, DOMAIN, SERVICE_SET_VALUE, {ATTR_VALUE: "hello world!"}),
-        )
-
-    with pytest.raises(ValueError):
-        await _async_set_value(
-            text, ServiceCall(hass, DOMAIN, SERVICE_SET_VALUE, {ATTR_VALUE: "HELLO"})
-        )
-
     await _async_set_value(
-        text, ServiceCall(hass, DOMAIN, SERVICE_SET_VALUE, {ATTR_VALUE: "test2"})
+        text,
+        ServiceCall(
+            hass, DOMAIN, TextService.SET_VALUE, {TextServiceArgument.VALUE: "test2"}
+        ),
     )
 
     assert text.state == "test2"
+
+
+@pytest.mark.parametrize(
+    ("value", "translation_key", "message"),
+    [
+        pytest.param(
+            "",
+            "value_too_short",
+            "Value  for text.test is too short (minimum length 1)",
+            id="too_short",
+        ),
+        pytest.param(
+            "hello world!",
+            "value_too_long",
+            "Value hello world! for text.test is too long (maximum length 5)",
+            id="too_long",
+        ),
+        pytest.param(
+            "HELLO",
+            "value_pattern_mismatch",
+            "Value HELLO for text.test doesn't match pattern [a-z]",
+            id="pattern_mismatch",
+        ),
+    ],
+)
+async def test_text_set_value_invalid(
+    hass: HomeAssistant, value: str, translation_key: str, message: str
+) -> None:
+    """Test set_value service raises a translated error for invalid values."""
+    entity = MockTextEntity(native_min=1, native_max=5, pattern=r"[a-z]")
+    entity._attr_name = "Test"
+    setup_test_component_platform(hass, DOMAIN, [entity])
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {"platform": "test"}})
+    await hass.async_block_till_done()
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN,
+            TextService.SET_VALUE,
+            {TargetKey.ENTITY_ID: "text.test", TextServiceArgument.VALUE: value},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == translation_key
+    assert str(exc_info.value) == message
+    assert hass.states.get("text.test").state == "test"
 
 
 async def test_text_value_outside_bounds(hass: HomeAssistant) -> None:
@@ -174,3 +209,41 @@ async def test_restore_number_restore_state(
     assert entity0.pattern is None
     assert entity0.native_value == native_value
     assert isinstance(entity0.native_value, native_value_type)
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(text_module, id="text"),
+        pytest.param(text_module.const, id="text.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(TextEntityCapabilityAttribute.MAX, "ATTR_", id="ATTR_MAX"),
+        pytest.param(TextEntityCapabilityAttribute.MIN, "ATTR_", id="ATTR_MIN"),
+        pytest.param(TextEntityCapabilityAttribute.PATTERN, "ATTR_", id="ATTR_PATTERN"),
+        pytest.param(TextServiceArgument.VALUE, "ATTR_", id="ATTR_VALUE"),
+        pytest.param(TextService.SET_VALUE, "SERVICE_", id="SERVICE_SET_VALUE"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: StrEnum,
+    constant_prefix: str,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, constant_prefix, "2028.2.0"
+    )
+
+
+def test_deprecated_core_constant_reexports(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, text_module, TextEntityCapabilityAttribute.MODE, "ATTR_", "2028.2.0"
+    )

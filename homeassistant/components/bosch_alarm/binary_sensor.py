@@ -15,8 +15,8 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import BoschAlarmConfigEntry
 from .entity import BoschAlarmAreaEntity, BoschAlarmEntity, BoschAlarmPointEntity
+from .types import BoschAlarmConfigEntry
 
 
 @dataclass(kw_only=True, frozen=True)
@@ -193,7 +193,12 @@ class AreaReadyToArmSensor(BoschAlarmAreaEntity, BinarySensorEntity):
     ) -> None:
         """Set up a binary sensor for arming status in a bosch panel."""
         super().__init__(
-            hass, panel, area_id, unique_id, config_entry_id, False, False, True
+            hass,
+            panel,
+            area_id,
+            unique_id,
+            config_entry_id,
+            observe_ready=True,
         )
         self.panel = panel
         self._arm_type = arm_type

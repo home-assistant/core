@@ -4,7 +4,7 @@ import logging
 from typing import Any, override
 
 from devialet.devialet_api import DevialetApi
-import voluptuous as vol
+import probatio
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_NAME
@@ -64,7 +64,7 @@ class DevialetFlowHandler(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="user",
-            data_schema=vol.Schema({vol.Required(CONF_HOST): str}),
+            data_schema=probatio.Schema({probatio.Required(CONF_HOST): str}),
             errors=self._errors,
         )
 
@@ -90,8 +90,6 @@ class DevialetFlowHandler(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Handle user-confirmation of discovered node."""
-        title = f"{self._name} ({self._model})"
-
         if user_input is not None:
             result = await self.async_validate_input()
             if result is not None:
@@ -99,7 +97,7 @@ class DevialetFlowHandler(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="confirm",
-            description_placeholders={"device": self._model, "title": title},
+            description_placeholders={"device": self._model},
             errors=self._errors,
             last_step=True,
         )

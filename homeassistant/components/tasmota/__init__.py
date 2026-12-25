@@ -19,7 +19,6 @@ from homeassistant.components.mqtt import (
     async_subscribe_topics,
     async_unsubscribe_topics,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceRegistry
@@ -31,11 +30,16 @@ from .const import (
     DATA_UNSUB,
     PLATFORMS,
 )
+from .coordinator import (
+    TasmotaConfigEntry,
+    TasmotaData,
+    TasmotaLatestReleaseUpdateCoordinator,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: TasmotaConfigEntry) -> None:
     """Set up Tasmota from a config entry."""
     hass.data[DATA_UNSUB] = []
 
@@ -63,6 +67,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     device_registry = dr.async_get(hass)
 
+    entry.runtime_data = TasmotaData(
+        coordinator=TasmotaLatestReleaseUpdateCoordinator(hass, entry),
+        mqtt_client=tasmota_mqtt,
+    )
+
     async def async_discover_device(config: TasmotaDeviceConfig, mac: str) -> None:
         """Discover and add a Tasmota device."""
         await async_setup_device(
@@ -76,16 +85,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass, discovery_prefix, entry, tasmota_mqtt, async_discover_device
     )
 
-    return True
 
-
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: TasmotaConfigEntry) -> None:
     """Unload a config entry."""
 
     # cleanup platforms
-    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
-    if not unload_ok:
-        return False
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
     # disable discovery
     await discovery.async_stop(hass)
@@ -103,12 +108,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     for device in devices:
         await device_automation.async_remove_automations(hass, device.id)
 
-    return True
-
 
 async def _remove_device(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: TasmotaConfigEntry,
     mac: str,
     tasmota_mqtt: TasmotaMQTTClient,
     device_registry: DeviceRegistry,
@@ -127,7 +130,7 @@ async def _remove_device(
 
 def _update_device(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: TasmotaConfigEntry,
     config: TasmotaDeviceConfig,
     device_registry: DeviceRegistry,
 ) -> None:
@@ -148,7 +151,7 @@ async def async_setup_device(
     hass: HomeAssistant,
     mac: str,
     config: TasmotaDeviceConfig,
-    config_entry: ConfigEntry,
+    config_entry: TasmotaConfigEntry,
     tasmota_mqtt: TasmotaMQTTClient,
     device_registry: DeviceRegistry,
 ) -> None:
@@ -160,7 +163,9 @@ async def async_setup_device(
 
 
 async def async_remove_config_entry_device(
-    hass: HomeAssistant, config_entry: ConfigEntry, device_entry: dr.AnyDeviceEntry
+    hass: HomeAssistant,
+    config_entry: TasmotaConfigEntry,
+    device_entry: dr.AnyDeviceEntry,
 ) -> bool:
     """Remove Tasmota config entry from a device."""
     if not isinstance(device_entry, dr.DeviceEntry):

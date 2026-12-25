@@ -3,19 +3,19 @@
 import logging
 from typing import Any, override
 
-from simplepush import BadRequest, UnknownError, send
+from simplepush.legacy import BadRequest, UnknownError, send
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_TITLE,
     ATTR_TITLE_DEFAULT,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
 from homeassistant.const import CONF_EVENT, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
-from .const import ATTR_ATTACHMENTS, ATTR_EVENT, CONF_DEVICE_KEY, CONF_SALT
+from .const import ATTR_ATTACHMENTS, ATTR_EVENT, CONF_DEVICE_KEY, CONF_SALT, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -44,12 +44,12 @@ class SimplePushNotificationService(BaseNotificationService):
     @override
     def send_message(self, message: str, **kwargs: Any) -> None:
         """Send a message to a Simplepush user."""
-        title = kwargs.get(ATTR_TITLE, ATTR_TITLE_DEFAULT)
+        title = kwargs.get(NotifyServiceArgument.TITLE, ATTR_TITLE_DEFAULT)
 
         attachments = None
         # event can now be passed in the service data
         event = None
-        if data := kwargs.get(ATTR_DATA):
+        if data := kwargs.get(NotifyServiceArgument.DATA):
             event = data.get(ATTR_EVENT)
 
             attachments_data = data.get(ATTR_ATTACHMENTS)
@@ -97,8 +97,13 @@ class SimplePushNotificationService(BaseNotificationService):
                     event=event,
                 )
 
-        # pylint: disable-next=home-assistant-action-swallowed-exception
-        except BadRequest:
-            _LOGGER.error("Bad request. Title or message are too long")
-        except UnknownError:
-            _LOGGER.error("Failed to send the notification")
+        except BadRequest as err:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="title_or_message_too_long",
+            ) from err
+        except UnknownError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="send_message_failed",
+            ) from err

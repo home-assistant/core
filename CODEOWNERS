@@ -24,7 +24,9 @@ requirements_test.txt @home-assistant/core
 /homeassistant/helpers/ @home-assistant/core
 /homeassistant/scripts/ @home-assistant/core
 /homeassistant/util/ @home-assistant/core
-/pylint/ @home-assistant/core
+/packages/hassfest/ @home-assistant/core
+/packages/pylint-homeassistant/ @home-assistant/core
+/packages/pytest-homeassistant/ @home-assistant/core
 /script/ @home-assistant/core
 
 # Home Assistant Supervisor
@@ -39,14 +41,15 @@ build.json @home-assistant/supervisor
 
 # Agent Configurations
 AGENTS.md @home-assistant/core
-CLAUDE.md @home-assistant/core
-/.agent/ @home-assistant/core
+/.agents/ @home-assistant/core
 /.claude/ @home-assistant/core
 /.gemini/ @home-assistant/core
 
 # Integrations
 /homeassistant/components/abode/ @shred86
 /tests/components/abode/ @shred86
+/homeassistant/components/abrp/ @mtandersson
+/tests/components/abrp/ @mtandersson
 /homeassistant/components/acaia/ @zweckj
 /tests/components/acaia/ @zweckj
 /homeassistant/components/accuweather/ @bieniu
@@ -55,15 +58,18 @@ CLAUDE.md @home-assistant/core
 /tests/components/acmeda/ @atmurray
 /homeassistant/components/actron_air/ @kclif9 @JagadishDhanamjayam
 /tests/components/actron_air/ @kclif9 @JagadishDhanamjayam
-/homeassistant/components/adax/ @danielhiversen @lazytarget
-/tests/components/adax/ @danielhiversen @lazytarget
+/homeassistant/components/adax/ @Danielhiversen @lazytarget
+/tests/components/adax/ @Danielhiversen @lazytarget
 /homeassistant/components/adguard/ @frenck
 /tests/components/adguard/ @frenck
 /homeassistant/components/ads/ @mrpasztoradam
+/tests/components/ads/ @mrpasztoradam
 /homeassistant/components/advantage_air/ @Bre77
 /tests/components/advantage_air/ @Bre77
 /homeassistant/components/aemet/ @Noltari
 /tests/components/aemet/ @Noltari
+/homeassistant/components/aerosmart/ @kayloehmann
+/tests/components/aerosmart/ @kayloehmann
 /homeassistant/components/agent_dvr/ @ispysoftware
 /tests/components/agent_dvr/ @ispysoftware
 /homeassistant/components/ai_task/ @home-assistant/core
@@ -86,10 +92,10 @@ CLAUDE.md @home-assistant/core
 /tests/components/airpatrol/ @antondalgren
 /homeassistant/components/airq/ @Sibgatulin @dl2080
 /tests/components/airq/ @Sibgatulin @dl2080
-/homeassistant/components/airthings/ @danielhiversen @LaStrada
-/tests/components/airthings/ @danielhiversen @LaStrada
-/homeassistant/components/airthings_ble/ @vincegio @LaStrada
-/tests/components/airthings_ble/ @vincegio @LaStrada
+/homeassistant/components/airthings/ @Danielhiversen @LaStrada
+/tests/components/airthings/ @Danielhiversen @LaStrada
+/homeassistant/components/airthings_ble/ @LaStrada
+/tests/components/airthings_ble/ @LaStrada
 /homeassistant/components/airtouch4/ @samsinnamon
 /tests/components/airtouch4/ @samsinnamon
 /homeassistant/components/airtouch5/ @danzel
@@ -106,15 +112,20 @@ CLAUDE.md @home-assistant/core
 /tests/components/aladdin_connect/ @swcloudgenie
 /homeassistant/components/alarm_control_panel/ @home-assistant/core
 /tests/components/alarm_control_panel/ @home-assistant/core
+/homeassistant/components/alarmdecoder/ @pleasantone
+/tests/components/alarmdecoder/ @pleasantone
 /homeassistant/components/alert/ @home-assistant/core @frenck
 /tests/components/alert/ @home-assistant/core @frenck
 /homeassistant/components/alexa/ @home-assistant/cloud @ochlocracy @jbouwh
 /tests/components/alexa/ @home-assistant/cloud @ochlocracy @jbouwh
-/homeassistant/components/alexa_devices/ @chemelli74
-/tests/components/alexa_devices/ @chemelli74
+/homeassistant/components/alexa_devices/ @chemelli74 @jamesonuk
+/tests/components/alexa_devices/ @chemelli74 @jamesonuk
+/homeassistant/components/alpha_bidet_infrared/ @eseverson
+/tests/components/alpha_bidet_infrared/ @eseverson
 /homeassistant/components/altruist/ @airalab @LoSk-p
 /tests/components/altruist/ @airalab @LoSk-p
 /homeassistant/components/amazon_polly/ @jschlyter
+/tests/components/amazon_polly/ @jschlyter
 /homeassistant/components/amberelectric/ @madpilot
 /tests/components/amberelectric/ @madpilot
 /homeassistant/components/ambient_network/ @thomaskistler
@@ -136,10 +147,12 @@ CLAUDE.md @home-assistant/core
 /tests/components/anglian_water/ @pantherale0
 /homeassistant/components/anova/ @Lash-L
 /tests/components/anova/ @Lash-L
-/homeassistant/components/anthemav/ @hyralex
-/tests/components/anthemav/ @hyralex
+/homeassistant/components/anthemav/ @Hyralex
+/tests/components/anthemav/ @Hyralex
 /homeassistant/components/anthropic/ @Shulyaka
 /tests/components/anthropic/ @Shulyaka
+/homeassistant/components/any_list/ @BookCatKid
+/tests/components/any_list/ @BookCatKid
 /homeassistant/components/aosmith/ @bdr99
 /tests/components/aosmith/ @bdr99
 /homeassistant/components/apache_kafka/ @bachya
@@ -164,8 +177,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/aquacell/ @Jordi1990
 /homeassistant/components/aqvify/ @astrandb
 /tests/components/aqvify/ @astrandb
-/homeassistant/components/aranet/ @aschmitz @thecode @anrijs
-/tests/components/aranet/ @aschmitz @thecode @anrijs
+/homeassistant/components/aranet/ @aschmitz @thecode @Anrijs
+/tests/components/aranet/ @aschmitz @thecode @Anrijs
 /homeassistant/components/arcam_fmj/ @elupus
 /tests/components/arcam_fmj/ @elupus
 /homeassistant/components/arris_tg2492lg/ @vanbalken
@@ -179,9 +192,9 @@ CLAUDE.md @home-assistant/core
 /tests/components/assist_satellite/ @home-assistant/core @synesthesiam @arturpragacz
 /homeassistant/components/asuswrt/ @kennedyshead @ollo69 @Vaskivskyi
 /tests/components/asuswrt/ @kennedyshead @ollo69 @Vaskivskyi
-/homeassistant/components/atag/ @MatsNL
-/tests/components/atag/ @MatsNL
-/homeassistant/components/atome/ @baqs
+/homeassistant/components/atag/ @MatsNl
+/tests/components/atag/ @MatsNl
+/homeassistant/components/atome/ @BaQs
 /homeassistant/components/august/ @bdraco
 /tests/components/august/ @bdraco
 /homeassistant/components/aurora/ @djtimca
@@ -206,6 +219,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/aws_s3/ @tomasbedrich
 /homeassistant/components/axis/ @Kane610
 /tests/components/axis/ @Kane610
+/homeassistant/components/axle_energy/ @Herbertmt978
+/tests/components/axle_energy/ @Herbertmt978
 /homeassistant/components/azure_data_explorer/ @kaareseras
 /tests/components/azure_data_explorer/ @kaareseras
 /homeassistant/components/azure_devops/ @timmo001
@@ -223,15 +238,26 @@ CLAUDE.md @home-assistant/core
 /tests/components/baf/ @bdraco @jfroy
 /homeassistant/components/balboa/ @garbled1 @natekspencer
 /tests/components/balboa/ @garbled1 @natekspencer
+/homeassistant/components/bambu_lab/ @joostlek @piitaya
+/tests/components/bambu_lab/ @joostlek @piitaya
 /homeassistant/components/bang_olufsen/ @mj23000
 /tests/components/bang_olufsen/ @mj23000
 /homeassistant/components/battery/ @home-assistant/core
 /tests/components/battery/ @home-assistant/core
 /homeassistant/components/bayesian/ @HarvsG
 /tests/components/bayesian/ @HarvsG
+/homeassistant/components/benq_projector_infrared/ @rrooggiieerr
+/tests/components/benq_projector_infrared/ @rrooggiieerr
+/homeassistant/components/besen/ @moryoav
+/tests/components/besen/ @moryoav
 /homeassistant/components/binary_sensor/ @home-assistant/core
 /tests/components/binary_sensor/ @home-assistant/core
+/homeassistant/components/bitcoin/ @Nihvel
+/tests/components/bitcoin/ @Nihvel
+/homeassistant/components/bitvis/ @MandusBorjesson @real-tintin @simontegelid
+/tests/components/bitvis/ @MandusBorjesson @real-tintin @simontegelid
 /homeassistant/components/bizkaibus/ @UgaitzEtxebarria
+/tests/components/bizkaibus/ @UgaitzEtxebarria
 /homeassistant/components/blebox/ @bbx-a @swistakm @bkobus-bbx
 /tests/components/blebox/ @bbx-a @swistakm @bkobus-bbx
 /homeassistant/components/blink/ @fronzbot
@@ -248,26 +274,28 @@ CLAUDE.md @home-assistant/core
 /tests/components/bluetooth/ @bdraco
 /homeassistant/components/bluetooth_adapters/ @bdraco
 /tests/components/bluetooth_adapters/ @bdraco
+/homeassistant/components/bluetti_modbus/ @chpego
+/tests/components/bluetti_modbus/ @chpego
 /homeassistant/components/bond/ @bdraco @prystupa @joshs85 @marciogranzotto
 /tests/components/bond/ @bdraco @prystupa @joshs85 @marciogranzotto
 /homeassistant/components/bosch_alarm/ @mag1024 @sanjay900
 /tests/components/bosch_alarm/ @mag1024 @sanjay900
 /homeassistant/components/bosch_shc/ @tschamm @mosandlt
 /tests/components/bosch_shc/ @tschamm @mosandlt
+/homeassistant/components/bosch_smart_camera/ @mosandlt
+/tests/components/bosch_smart_camera/ @mosandlt
 /homeassistant/components/brands/ @home-assistant/core
 /tests/components/brands/ @home-assistant/core
 /homeassistant/components/braviatv/ @bieniu @Drafteed
 /tests/components/braviatv/ @bieniu @Drafteed
 /homeassistant/components/bring/ @miaucl @tr4nt0r
 /tests/components/bring/ @miaucl @tr4nt0r
-/homeassistant/components/broadlink/ @danielhiversen @felipediel @L-I-Am
-/tests/components/broadlink/ @danielhiversen @felipediel @L-I-Am
+/homeassistant/components/broadlink/ @Danielhiversen @felipediel @L-I-Am @DAB-LABS
+/tests/components/broadlink/ @Danielhiversen @felipediel @L-I-Am @DAB-LABS
 /homeassistant/components/brother/ @bieniu
 /tests/components/brother/ @bieniu
 /homeassistant/components/brottsplatskartan/ @gjohansson-ST
 /tests/components/brottsplatskartan/ @gjohansson-ST
-/homeassistant/components/brunt/ @eavanvalkenburg
-/tests/components/brunt/ @eavanvalkenburg
 /homeassistant/components/bryant_evolution/ @danielsmyers
 /tests/components/bryant_evolution/ @danielsmyers
 /homeassistant/components/bsblan/ @liudger
@@ -275,8 +303,10 @@ CLAUDE.md @home-assistant/core
 /homeassistant/components/bt_smarthub/ @typhoon2099
 /homeassistant/components/bthome/ @Ernst79 @thecode
 /tests/components/bthome/ @Ernst79 @thecode
-/homeassistant/components/buienradar/ @mjj4791 @ties @Robbie1221
-/tests/components/buienradar/ @mjj4791 @ties @Robbie1221
+/homeassistant/components/buienradar/ @mjj4791 @ties @RobBie1221
+/tests/components/buienradar/ @mjj4791 @ties @RobBie1221
+/homeassistant/components/busybar/ @truetug @gornekich
+/tests/components/busybar/ @truetug @gornekich
 /homeassistant/components/button/ @home-assistant/core
 /tests/components/button/ @home-assistant/core
 /homeassistant/components/calendar/ @home-assistant/core
@@ -301,6 +331,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/chef_iq/ @Invader444
 /homeassistant/components/chess_com/ @joostlek
 /tests/components/chess_com/ @joostlek
+/homeassistant/components/chirpstack/ @balloob
+/tests/components/chirpstack/ @balloob
 /homeassistant/components/cielo_home/ @ihsan-cielo @mudasar-cielo
 /tests/components/cielo_home/ @ihsan-cielo @mudasar-cielo
 /homeassistant/components/cisco_ios/ @fbradyirl
@@ -316,8 +348,10 @@ CLAUDE.md @home-assistant/core
 /tests/components/cloudflare_r2/ @corrreia
 /homeassistant/components/co2signal/ @jpbede @VIKTORVAV99
 /tests/components/co2signal/ @jpbede @VIKTORVAV99
-/homeassistant/components/coinbase/ @tombrien
-/tests/components/coinbase/ @tombrien
+/homeassistant/components/coinbase/ @TomBrien
+/tests/components/coinbase/ @TomBrien
+/homeassistant/components/collection_image/ @karwosts
+/tests/components/collection_image/ @karwosts
 /homeassistant/components/color_extractor/ @GenericStudent
 /tests/components/color_extractor/ @GenericStudent
 /homeassistant/components/comelit/ @chemelli74
@@ -348,20 +382,26 @@ CLAUDE.md @home-assistant/core
 /tests/components/cover/ @home-assistant/core
 /homeassistant/components/cpuspeed/ @fabaff
 /tests/components/cpuspeed/ @fabaff
-/homeassistant/components/crownstone/ @Crownstone @RicArch97
-/tests/components/crownstone/ @Crownstone @RicArch97
+/homeassistant/components/croma_infrared/ @Dr-Blank
+/tests/components/croma_infrared/ @Dr-Blank
 /homeassistant/components/cync/ @Kinachi249
 /tests/components/cync/ @Kinachi249
 /homeassistant/components/daikin/ @fredrike
 /tests/components/daikin/ @fredrike
+/homeassistant/components/daikin_infrared/ @javitonino
+/tests/components/daikin_infrared/ @javitonino
 /homeassistant/components/data_grand_lyon/ @Crocmagnon
 /tests/components/data_grand_lyon/ @Crocmagnon
+/homeassistant/components/datadog/ @bm1549
+/tests/components/datadog/ @bm1549
 /homeassistant/components/date/ @home-assistant/core
 /tests/components/date/ @home-assistant/core
 /homeassistant/components/datetime/ @home-assistant/core
 /tests/components/datetime/ @home-assistant/core
-/homeassistant/components/deako/ @sebirdman @balake @deakolights
-/tests/components/deako/ @sebirdman @balake @deakolights
+/homeassistant/components/deako/ @sebirdman @Balake @DeakoLights @iulianmac
+/tests/components/deako/ @sebirdman @Balake @DeakoLights @iulianmac
+/homeassistant/components/debug_console/ @frenck
+/tests/components/debug_console/ @frenck
 /homeassistant/components/debugpy/ @frenck
 /tests/components/debugpy/ @frenck
 /homeassistant/components/deconz/ @Kane610
@@ -369,6 +409,7 @@ CLAUDE.md @home-assistant/core
 /homeassistant/components/default_config/ @home-assistant/core
 /tests/components/default_config/ @home-assistant/core
 /homeassistant/components/delijn/ @bollewolle @Emilv2
+/tests/components/delijn/ @bollewolle @Emilv2
 /homeassistant/components/deluge/ @tkdrob
 /tests/components/deluge/ @tkdrob
 /homeassistant/components/demo/ @home-assistant/core
@@ -397,6 +438,7 @@ CLAUDE.md @home-assistant/core
 /tests/components/diagnostics/ @home-assistant/core
 /homeassistant/components/digital_ocean/ @fabaff
 /homeassistant/components/discogs/ @thibmaek
+/tests/components/discogs/ @thibmaek
 /homeassistant/components/discord/ @tkdrob
 /tests/components/discord/ @tkdrob
 /homeassistant/components/discovergy/ @jpbede
@@ -427,22 +469,26 @@ CLAUDE.md @home-assistant/core
 /tests/components/dropbox/ @bdr99
 /homeassistant/components/droplet/ @sarahseidman
 /tests/components/droplet/ @sarahseidman
-/homeassistant/components/dsmr/ @Robbie1221
-/tests/components/dsmr/ @Robbie1221
-/homeassistant/components/dsmr_reader/ @sorted-bits @glodenox @erwindouna
-/tests/components/dsmr_reader/ @sorted-bits @glodenox @erwindouna
+/homeassistant/components/dsmr/ @RobBie1221
+/tests/components/dsmr/ @RobBie1221
+/homeassistant/components/dsmr_reader/ @sorted-bits @Glodenox @erwindouna
+/tests/components/dsmr_reader/ @sorted-bits @Glodenox @erwindouna
 /homeassistant/components/duckdns/ @tr4nt0r
 /tests/components/duckdns/ @tr4nt0r
 /homeassistant/components/duco/ @ronaldvdmeer
 /tests/components/duco/ @ronaldvdmeer
-/homeassistant/components/duotecno/ @cereal2nd
-/tests/components/duotecno/ @cereal2nd
+/homeassistant/components/duotecno/ @cereal2nd @coorenskevin
+/tests/components/duotecno/ @cereal2nd @coorenskevin
+/homeassistant/components/dvla/ @jampez77
+/tests/components/dvla/ @jampez77
 /homeassistant/components/dwd_weather_warnings/ @runningman84 @stephan192
 /tests/components/dwd_weather_warnings/ @runningman84 @stephan192
-/homeassistant/components/dynalite/ @ziv1234
-/tests/components/dynalite/ @ziv1234
+/homeassistant/components/dynalite/ @ziv1234 @sdunster
+/tests/components/dynalite/ @ziv1234 @sdunster
 /homeassistant/components/dyson_infrared/ @elax46
 /tests/components/dyson_infrared/ @elax46
+/homeassistant/components/e3dc/ @AlCalzone
+/tests/components/e3dc/ @AlCalzone
 /homeassistant/components/eafm/ @Jc2k
 /tests/components/eafm/ @Jc2k
 /homeassistant/components/earn_e_p1/ @Miggets7
@@ -453,6 +499,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/ecoforest/ @pjanuario
 /homeassistant/components/econet/ @w1ll1am23
 /tests/components/econet/ @w1ll1am23
+/homeassistant/components/ecosmart/ @Daryn-L
+/tests/components/ecosmart/ @Daryn-L
 /homeassistant/components/ecovacs/ @mib1185 @edenhaus @Augar
 /tests/components/ecovacs/ @mib1185 @edenhaus @Augar
 /homeassistant/components/ecowitt/ @pvizeli
@@ -468,10 +516,12 @@ CLAUDE.md @home-assistant/core
 /tests/components/eheimdigital/ @autinerd
 /homeassistant/components/ekeybionyx/ @richardpolzer
 /tests/components/ekeybionyx/ @richardpolzer
-/homeassistant/components/electrasmart/ @jafar-atili
-/tests/components/electrasmart/ @jafar-atili
+/homeassistant/components/electrasmart/ @jafar-atili @noamokman
+/tests/components/electrasmart/ @jafar-atili @noamokman
 /homeassistant/components/electric_kiwi/ @mikey0000
 /tests/components/electric_kiwi/ @mikey0000
+/homeassistant/components/electrolux/ @electrolux-oss
+/tests/components/electrolux/ @electrolux-oss
 /homeassistant/components/elevenlabs/ @sorgfresser
 /tests/components/elevenlabs/ @sorgfresser
 /homeassistant/components/elgato/ @frenck
@@ -484,6 +534,7 @@ CLAUDE.md @home-assistant/core
 /homeassistant/components/elvia/ @ludeeus
 /tests/components/elvia/ @ludeeus
 /homeassistant/components/emby/ @mezz64
+/tests/components/emby/ @mezz64
 /homeassistant/components/emoncms/ @borpin @alexandrecuer
 /tests/components/emoncms/ @borpin @alexandrecuer
 /homeassistant/components/emoncms_history/ @alexandrecuer
@@ -496,16 +547,20 @@ CLAUDE.md @home-assistant/core
 /tests/components/emulated_kasa/ @kbickar
 /homeassistant/components/energenie_power_sockets/ @gnumpi
 /tests/components/energenie_power_sockets/ @gnumpi
-/homeassistant/components/energieleser/ @AjinkyaGokhale @amitkio
-/tests/components/energieleser/ @AjinkyaGokhale @amitkio
-/homeassistant/components/energy/ @home-assistant/core
-/tests/components/energy/ @home-assistant/core
+/homeassistant/components/energieleser/ @AjinkyaGokhale @NiccoFink @rohit0407org
+/tests/components/energieleser/ @AjinkyaGokhale @NiccoFink @rohit0407org
+/homeassistant/components/energy/ @home-assistant/frontend
+/tests/components/energy/ @home-assistant/frontend
 /homeassistant/components/energyid/ @JrtPec @Molier
 /tests/components/energyid/ @JrtPec @Molier
 /homeassistant/components/energyzero/ @klaasnicolaas
 /tests/components/energyzero/ @klaasnicolaas
+/homeassistant/components/engie_be/ @DaanVervacke
+/tests/components/engie_be/ @DaanVervacke
 /homeassistant/components/enigma2/ @autinerd
 /tests/components/enigma2/ @autinerd
+/homeassistant/components/enocean/ @henningkerstan
+/tests/components/enocean/ @henningkerstan
 /homeassistant/components/enphase_envoy/ @bdraco @cgarwood @catsmanac
 /tests/components/enphase_envoy/ @bdraco @cgarwood @catsmanac
 /homeassistant/components/entur_public_transport/ @hfurubotten @SanderBlom
@@ -514,18 +569,19 @@ CLAUDE.md @home-assistant/core
 /homeassistant/components/environment_canada/ @gwww @michaeldavie
 /tests/components/environment_canada/ @gwww @michaeldavie
 /homeassistant/components/ephember/ @ttroy50 @roberty99
+/tests/components/ephember/ @ttroy50 @roberty99
 /homeassistant/components/epic_games_store/ @Quentame
 /tests/components/epic_games_store/ @Quentame
 /homeassistant/components/epion/ @lhgravendeel
 /tests/components/epion/ @lhgravendeel
 /homeassistant/components/epson/ @pszafer
 /tests/components/epson/ @pszafer
-/homeassistant/components/eq3btsmart/ @eulemitkeule @dbuezas
-/tests/components/eq3btsmart/ @eulemitkeule @dbuezas
+/homeassistant/components/eq3btsmart/ @EuleMitKeule @dbuezas
+/tests/components/eq3btsmart/ @EuleMitKeule @dbuezas
 /homeassistant/components/escea/ @lazdavila
 /tests/components/escea/ @lazdavila
-/homeassistant/components/esphome/ @jesserockz @kbx81 @bdraco
-/tests/components/esphome/ @jesserockz @kbx81 @bdraco
+/homeassistant/components/esphome/ @jesserockz @kbx81 @bdraco @arturpragacz
+/tests/components/esphome/ @jesserockz @kbx81 @bdraco @arturpragacz
 /homeassistant/components/essent/ @jaapp
 /tests/components/essent/ @jaapp
 /homeassistant/components/eufylife_ble/ @bdr99
@@ -536,6 +592,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/event/ @home-assistant/core
 /homeassistant/components/evohome/ @zxdavb
 /tests/components/evohome/ @zxdavb
+/homeassistant/components/exicom_spin_ble/ @Dr-Blank
+/tests/components/exicom_spin_ble/ @Dr-Blank
 /homeassistant/components/ezviz/ @RenierM26
 /tests/components/ezviz/ @RenierM26
 /homeassistant/components/faa_delays/ @ntilley905
@@ -566,16 +624,16 @@ CLAUDE.md @home-assistant/core
 /tests/components/firmata/ @DaAwesomeP
 /homeassistant/components/fish_audio/ @noambav
 /tests/components/fish_audio/ @noambav
-/homeassistant/components/fitbit/ @allenporter
-/tests/components/fitbit/ @allenporter
 /homeassistant/components/fivem/ @Sander0542
 /tests/components/fivem/ @Sander0542
 /homeassistant/components/fjaraskupan/ @elupus
 /tests/components/fjaraskupan/ @elupus
+/homeassistant/components/flexit/ @troelde
+/tests/components/flexit/ @troelde
 /homeassistant/components/flexit_bacnet/ @lellky @piotrbulinski
 /tests/components/flexit_bacnet/ @lellky @piotrbulinski
-/homeassistant/components/flipr/ @cnico
-/tests/components/flipr/ @cnico
+/homeassistant/components/flic_button/ @50ButtonsEach
+/tests/components/flic_button/ @50ButtonsEach
 /homeassistant/components/flo/ @dmulcahey
 /tests/components/flo/ @dmulcahey
 /homeassistant/components/flow_it/ @albertogeniola
@@ -586,6 +644,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/fluss/ @fluss @Marcello17
 /homeassistant/components/flux_led/ @icemanch
 /tests/components/flux_led/ @icemanch
+/homeassistant/components/foreca/ @EetuPelkonen @hyvatti-foreca
+/tests/components/foreca/ @EetuPelkonen @hyvatti-foreca
 /homeassistant/components/forecast_solar/ @klaasnicolaas @frenck
 /tests/components/forecast_solar/ @klaasnicolaas @frenck
 /homeassistant/components/forked_daapd/ @uvjustin
@@ -593,8 +653,8 @@ CLAUDE.md @home-assistant/core
 /homeassistant/components/fortios/ @kimfrellsen
 /homeassistant/components/foscam/ @Foscam-wangzhengyu
 /tests/components/foscam/ @Foscam-wangzhengyu
-/homeassistant/components/freebox/ @hacf-fr/reviewers @Quentame
-/tests/components/freebox/ @hacf-fr/reviewers @Quentame
+/homeassistant/components/freebox/ @Quentame
+/tests/components/freebox/ @Quentame
 /homeassistant/components/freedompro/ @stefano055415
 /tests/components/freedompro/ @stefano055415
 /homeassistant/components/freshr/ @SierraNL
@@ -615,6 +675,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/fuelprices_dk/ @MTrab
 /homeassistant/components/fujitsu_fglair/ @crevetor
 /tests/components/fujitsu_fglair/ @crevetor
+/homeassistant/components/fujitsu_infrared/ @Dr-Blank
+/tests/components/fujitsu_infrared/ @Dr-Blank
 /homeassistant/components/fully_kiosk/ @cgarwood
 /tests/components/fully_kiosk/ @cgarwood
 /homeassistant/components/fumis/ @frenck
@@ -655,8 +717,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/geonetnz_volcano/ @exxamalte
 /homeassistant/components/geosphere_austria_warnings/ @tklecka
 /tests/components/geosphere_austria_warnings/ @tklecka
-/homeassistant/components/ghost/ @johnonolan
-/tests/components/ghost/ @johnonolan
+/homeassistant/components/ghost/ @JohnONolan
+/tests/components/ghost/ @JohnONolan
 /homeassistant/components/gios/ @bieniu
 /tests/components/gios/ @bieniu
 /homeassistant/components/github/ @timmo001 @ludeeus
@@ -683,8 +745,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/google_cloud/ @lufton @tronikos
 /homeassistant/components/google_drive/ @tronikos
 /tests/components/google_drive/ @tronikos
-/homeassistant/components/google_generative_ai_conversation/ @tronikos @ivanlh
-/tests/components/google_generative_ai_conversation/ @tronikos @ivanlh
+/homeassistant/components/google_generative_ai_conversation/ @tronikos @IvanLH
+/tests/components/google_generative_ai_conversation/ @tronikos @IvanLH
 /homeassistant/components/google_health/ @allenporter
 /tests/components/google_health/ @allenporter
 /homeassistant/components/google_mail/ @tkdrob
@@ -695,18 +757,24 @@ CLAUDE.md @home-assistant/core
 /tests/components/google_sheets/ @tkdrob
 /homeassistant/components/google_tasks/ @allenporter
 /tests/components/google_tasks/ @allenporter
-/homeassistant/components/google_travel_time/ @eifinger
-/tests/components/google_travel_time/ @eifinger
+/homeassistant/components/google_travel_time/ @eifinger @tronikos
+/tests/components/google_travel_time/ @eifinger @tronikos
 /homeassistant/components/google_weather/ @tronikos
 /tests/components/google_weather/ @tronikos
+/homeassistant/components/google_wifi/ @EReaso
+/tests/components/google_wifi/ @EReaso
 /homeassistant/components/govee_ble/ @bdraco
 /tests/components/govee_ble/ @bdraco
 /homeassistant/components/govee_light_local/ @Galorhallen
 /tests/components/govee_light_local/ @Galorhallen
 /homeassistant/components/gpsd/ @fabaff @jrieger
 /tests/components/gpsd/ @fabaff @jrieger
+/homeassistant/components/grandstream_home/ @wtxu-gs
+/tests/components/grandstream_home/ @wtxu-gs
 /homeassistant/components/gree/ @cmroche
 /tests/components/gree/ @cmroche
+/homeassistant/components/gree_infrared/ @Dr-Blank
+/tests/components/gree_infrared/ @Dr-Blank
 /homeassistant/components/green_planet_energy/ @petschni
 /tests/components/green_planet_energy/ @petschni
 /homeassistant/components/greencell/ @BrzezowskiGC
@@ -735,8 +803,12 @@ CLAUDE.md @home-assistant/core
 /tests/components/harman_luxury/ @sbesh91
 /homeassistant/components/harmony/ @ehendrix23 @bdraco @mkeesey @Aohzan
 /tests/components/harmony/ @ehendrix23 @bdraco @mkeesey @Aohzan
+/homeassistant/components/hase_iq/ @bbayszczak
+/tests/components/hase_iq/ @bbayszczak
 /homeassistant/components/hassio/ @home-assistant/supervisor
 /tests/components/hassio/ @home-assistant/supervisor
+/homeassistant/components/haven_iaq/ @krhtzoa
+/tests/components/haven_iaq/ @krhtzoa
 /homeassistant/components/hdfury/ @glenndehaan
 /tests/components/hdfury/ @glenndehaan
 /homeassistant/components/hdmi_cec/ @inytar
@@ -746,6 +818,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/hegel/ @boazca
 /homeassistant/components/helty/ @ebaschiera
 /tests/components/helty/ @ebaschiera
+/homeassistant/components/helty_cloud/ @ebaschiera
+/tests/components/helty_cloud/ @ebaschiera
 /homeassistant/components/heos/ @andrewsayre
 /tests/components/heos/ @andrewsayre
 /homeassistant/components/here_travel_time/ @eifinger
@@ -791,8 +865,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/homematic/ @pvizeli
 /homeassistant/components/homematicip_cloud/ @hahn-th @lackas
 /tests/components/homematicip_cloud/ @hahn-th @lackas
-/homeassistant/components/homevolt/ @danielhiversen @liudger
-/tests/components/homevolt/ @danielhiversen @liudger
+/homeassistant/components/homevolt/ @Danielhiversen @liudger
+/tests/components/homevolt/ @Danielhiversen @liudger
 /homeassistant/components/homewizard/ @DCSBL @lexpostma
 /tests/components/homewizard/ @DCSBL @lexpostma
 /homeassistant/components/honeywell/ @mkmer
@@ -803,6 +877,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/hortimax/ @wildekek
 /homeassistant/components/hotspring/ @Moustachauve
 /tests/components/hotspring/ @Moustachauve
+/homeassistant/components/hp_printer/ @chemelli74
+/tests/components/hp_printer/ @chemelli74
 /homeassistant/components/hr_energy_qube/ @MattieGit
 /tests/components/hr_energy_qube/ @MattieGit
 /homeassistant/components/html5/ @alexyao2015 @tr4nt0r
@@ -815,14 +891,14 @@ CLAUDE.md @home-assistant/core
 /tests/components/hue/ @marcelveldt
 /homeassistant/components/hue_ble/ @flip-dots
 /tests/components/hue_ble/ @flip-dots
-/homeassistant/components/huisbaasje/ @dennisschroer
-/tests/components/huisbaasje/ @dennisschroer
+/homeassistant/components/huisbaasje/ @dennisschroer @DieEneSchrodinger
+/tests/components/huisbaasje/ @dennisschroer @DieEneSchrodinger
 /homeassistant/components/humidifier/ @home-assistant/core @Shulyaka
 /tests/components/humidifier/ @home-assistant/core @Shulyaka
 /homeassistant/components/humidity/ @home-assistant/core
 /tests/components/humidity/ @home-assistant/core
-/homeassistant/components/hunterdouglas_powerview/ @bdraco @kingy444 @trullock
-/tests/components/hunterdouglas_powerview/ @bdraco @kingy444 @trullock
+/homeassistant/components/hunterdouglas_powerview/ @bdraco @kingy444
+/tests/components/hunterdouglas_powerview/ @bdraco @kingy444
 /homeassistant/components/husqvarna_automower/ @Thomas55555
 /tests/components/husqvarna_automower/ @Thomas55555
 /homeassistant/components/husqvarna_automower_ble/ @alistair23
@@ -831,19 +907,21 @@ CLAUDE.md @home-assistant/core
 /tests/components/huum/ @frwickst @vincentwolsink
 /homeassistant/components/hvv_departures/ @vigonotion
 /tests/components/hvv_departures/ @vigonotion
-/homeassistant/components/hydrawise/ @dknowles2 @thomaskistler @ptcryan
-/tests/components/hydrawise/ @dknowles2 @thomaskistler @ptcryan
+/homeassistant/components/hydrawise/ @dknowles2 @thomaskistler @ptcryan @frenck
+/tests/components/hydrawise/ @dknowles2 @thomaskistler @ptcryan @frenck
+/homeassistant/components/hydroquebec_peak/ @Beat-YT
+/tests/components/hydroquebec_peak/ @Beat-YT
 /homeassistant/components/hyperion/ @dermotduffy
 /tests/components/hyperion/ @dermotduffy
 /homeassistant/components/hypontech/ @jcisio
 /tests/components/hypontech/ @jcisio
-/homeassistant/components/ialarm/ @RyuzakiKK
-/tests/components/ialarm/ @RyuzakiKK
-/homeassistant/components/iammeter/ @lewei50
+/homeassistant/components/ialarm/ @RyuzakiKK @bigmoby
+/tests/components/ialarm/ @RyuzakiKK @bigmoby
+/homeassistant/components/iammeter/ @lewei50 @IAMMETER @miwyf
 /homeassistant/components/iaqualink/ @flz
 /tests/components/iaqualink/ @flz
-/homeassistant/components/icloud/ @Quentame @nzapponi
-/tests/components/icloud/ @Quentame @nzapponi
+/homeassistant/components/icloud/ @Quentame @nzapponi @timlaing
+/tests/components/icloud/ @Quentame @nzapponi @timlaing
 /homeassistant/components/idasen_desk/ @abmantis
 /tests/components/idasen_desk/ @abmantis
 /homeassistant/components/idrive_e2/ @patrickvorgers
@@ -874,12 +952,14 @@ CLAUDE.md @home-assistant/core
 /tests/components/improv_ble/ @emontnemery
 /homeassistant/components/incomfort/ @jbouwh
 /tests/components/incomfort/ @jbouwh
-/homeassistant/components/indevolt/ @xirt
-/tests/components/indevolt/ @xirt
+/homeassistant/components/indevolt/ @Xirt @INDEVOLT @indevolt-y
+/tests/components/indevolt/ @Xirt @INDEVOLT @indevolt-y
+/homeassistant/components/indi_allsky/ @TN-1
+/tests/components/indi_allsky/ @TN-1
 /homeassistant/components/inels/ @epdevlab
 /tests/components/inels/ @epdevlab
-/homeassistant/components/influxdb/ @mdegat01 @Robbie1221
-/tests/components/influxdb/ @mdegat01 @Robbie1221
+/homeassistant/components/influxdb/ @mdegat01 @RobBie1221
+/tests/components/influxdb/ @mdegat01 @RobBie1221
 /homeassistant/components/infrared/ @home-assistant/core
 /tests/components/infrared/ @home-assistant/core
 /homeassistant/components/inkbird/ @bdraco
@@ -908,32 +988,37 @@ CLAUDE.md @home-assistant/core
 /tests/components/intent/ @home-assistant/core @synesthesiam @arturpragacz
 /homeassistant/components/intent_script/ @arturpragacz
 /tests/components/intent_script/ @arturpragacz
+/homeassistant/components/intesis_modbus/ @TimoPtr
+/tests/components/intesis_modbus/ @TimoPtr
 /homeassistant/components/intesishome/ @jnimmo
 /tests/components/intesishome/ @jnimmo
 /homeassistant/components/iometer/ @jukrebs
 /tests/components/iometer/ @jukrebs
 /homeassistant/components/ios/ @robbiet480
 /tests/components/ios/ @robbiet480
-/homeassistant/components/iotawatt/ @gtdiehl @jyavenard
-/tests/components/iotawatt/ @gtdiehl @jyavenard
+/homeassistant/components/iotawatt/ @gtdiehl @jyavenard @agners
+/tests/components/iotawatt/ @gtdiehl @jyavenard @agners
 /homeassistant/components/iotty/ @shapournemati-iotty
 /tests/components/iotty/ @shapournemati-iotty
 /homeassistant/components/iperf3/ @rohankapoorcom
+/tests/components/iperf3/ @rohankapoorcom
 /homeassistant/components/ipma/ @dgomes
 /tests/components/ipma/ @dgomes
-/homeassistant/components/ipp/ @ctalkington
-/tests/components/ipp/ @ctalkington
+/homeassistant/components/ipp/ @ctalkington @brianegge
+/tests/components/ipp/ @ctalkington @brianegge
 /homeassistant/components/iqvia/ @bachya
 /tests/components/iqvia/ @bachya
 /homeassistant/components/irish_rail_transport/ @ttroy50
-/homeassistant/components/irm_kmi/ @jdejaegh
-/tests/components/irm_kmi/ @jdejaegh
+/homeassistant/components/irm_kmi/ @jdejaegh @YP30
+/tests/components/irm_kmi/ @jdejaegh @YP30
 /homeassistant/components/iron_os/ @tr4nt0r
 /tests/components/iron_os/ @tr4nt0r
 /homeassistant/components/isal/ @bdraco
 /tests/components/isal/ @bdraco
-/homeassistant/components/iskra/ @iskramis
-/tests/components/iskra/ @iskramis
+/homeassistant/components/iseo_argo_ble/ @FezVrasta
+/tests/components/iseo_argo_ble/ @FezVrasta
+/homeassistant/components/iskra/ @Iskramis
+/tests/components/iskra/ @Iskramis
 /homeassistant/components/islamic_prayer_times/ @engrbm87 @cpfair
 /tests/components/islamic_prayer_times/ @engrbm87 @cpfair
 /homeassistant/components/israel_rail/ @shaiu
@@ -956,18 +1041,24 @@ CLAUDE.md @home-assistant/core
 /tests/components/justnimbus/ @kvanzuijlen
 /homeassistant/components/jvc_projector/ @SteveEasley
 /tests/components/jvc_projector/ @SteveEasley
+/homeassistant/components/kaco_modbus/ @g4bri3lDev
+/tests/components/kaco_modbus/ @g4bri3lDev
+/homeassistant/components/kaco_rs485/ @g4bri3lDev
+/tests/components/kaco_rs485/ @g4bri3lDev
 /homeassistant/components/kaiterra/ @Michsior14
 /homeassistant/components/kaleidescape/ @SteveEasley
 /tests/components/kaleidescape/ @SteveEasley
 /homeassistant/components/karakeep/ @sli-cka
 /tests/components/karakeep/ @sli-cka
 /homeassistant/components/keba/ @dannerph
+/tests/components/keba/ @dannerph
 /homeassistant/components/keenetic_ndms2/ @foxel
 /tests/components/keenetic_ndms2/ @foxel
 /homeassistant/components/kef/ @basnijholt
 /homeassistant/components/kegtron/ @Ernst79
 /tests/components/kegtron/ @Ernst79
 /homeassistant/components/keyboard_remote/ @bendavid @lanrat
+/tests/components/keyboard_remote/ @bendavid @lanrat
 /homeassistant/components/keymitt_ble/ @spycle
 /tests/components/keymitt_ble/ @spycle
 /homeassistant/components/kiosker/ @Claeysson
@@ -982,8 +1073,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/knocki/ @joostlek @jgatto1 @JakeBosh
 /homeassistant/components/knx/ @Julius2342 @farmio @marvin-w
 /tests/components/knx/ @Julius2342 @farmio @marvin-w
-/homeassistant/components/kodi/ @OnFreund
-/tests/components/kodi/ @OnFreund
+/homeassistant/components/kodi/ @OnFreund @olympia @kel-mo
+/tests/components/kodi/ @OnFreund @olympia @kel-mo
 /homeassistant/components/kostal_plenticore/ @stegm
 /tests/components/kostal_plenticore/ @stegm
 /homeassistant/components/kraken/ @eifinger
@@ -1032,6 +1123,10 @@ CLAUDE.md @home-assistant/core
 /tests/components/lg_tv_rs232/ @balloob
 /homeassistant/components/libre_hardware_monitor/ @Sab44
 /tests/components/libre_hardware_monitor/ @Sab44
+/homeassistant/components/librenms/ @mib1185
+/tests/components/librenms/ @mib1185
+/homeassistant/components/libresync/ @drsound
+/tests/components/libresync/ @drsound
 /homeassistant/components/lichess/ @aryanhasgithub
 /tests/components/lichess/ @aryanhasgithub
 /homeassistant/components/lidarr/ @tkdrob
@@ -1045,6 +1140,7 @@ CLAUDE.md @home-assistant/core
 /homeassistant/components/linkplay/ @Velleman
 /tests/components/linkplay/ @Velleman
 /homeassistant/components/linux_battery/ @fabaff
+/tests/components/linux_battery/ @fabaff
 /homeassistant/components/litejet/ @joncar
 /tests/components/litejet/ @joncar
 /homeassistant/components/litellm/ @luismalves
@@ -1071,12 +1167,16 @@ CLAUDE.md @home-assistant/core
 /tests/components/logger/ @home-assistant/core
 /homeassistant/components/lojack/ @devinslick
 /tests/components/lojack/ @devinslick
+/homeassistant/components/london_air/ @MichaelMKKelly
+/tests/components/london_air/ @MichaelMKKelly
 /homeassistant/components/london_underground/ @jpbede
 /tests/components/london_underground/ @jpbede
 /homeassistant/components/lookin/ @ANMalko @bdraco
 /tests/components/lookin/ @ANMalko @bdraco
 /homeassistant/components/loqed/ @mikewoudenberg
 /tests/components/loqed/ @mikewoudenberg
+/homeassistant/components/lorawan/ @balloob
+/tests/components/lorawan/ @balloob
 /homeassistant/components/lovelace/ @home-assistant/frontend
 /tests/components/lovelace/ @home-assistant/frontend
 /homeassistant/components/luci/ @mzdrale
@@ -1087,8 +1187,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/lunatone/ @MoonDevLT
 /homeassistant/components/lupusec/ @majuss @suaveolent
 /tests/components/lupusec/ @majuss @suaveolent
-/homeassistant/components/lutron/ @cdheiser @wilburCForce
-/tests/components/lutron/ @cdheiser @wilburCForce
+/homeassistant/components/lutron/ @cdheiser @wilburCforce
+/tests/components/lutron/ @cdheiser @wilburCforce
 /homeassistant/components/lutron_caseta/ @swails @danaues @eclair4151
 /tests/components/lutron_caseta/ @swails @danaues @eclair4151
 /homeassistant/components/lyngdorf/ @fishloa
@@ -1097,8 +1197,14 @@ CLAUDE.md @home-assistant/core
 /tests/components/lyric/ @timmo001
 /homeassistant/components/madvr/ @iloveicedgreentea
 /tests/components/madvr/ @iloveicedgreentea
+/homeassistant/components/map_tiles/ @home-assistant/core
+/tests/components/map_tiles/ @home-assistant/core
 /homeassistant/components/marantz_infrared/ @balloob
 /tests/components/marantz_infrared/ @balloob
+/homeassistant/components/marantz_rs232/ @balloob
+/tests/components/marantz_rs232/ @balloob
+/homeassistant/components/marketplace/ @home-assistant/core
+/tests/components/marketplace/ @home-assistant/core
 /homeassistant/components/mastodon/ @fabaff @andrew-codechimp
 /tests/components/mastodon/ @fabaff @andrew-codechimp
 /homeassistant/components/matrix/ @PaarthShah
@@ -1119,8 +1225,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/media_extractor/ @joostlek
 /homeassistant/components/media_player/ @home-assistant/core
 /tests/components/media_player/ @home-assistant/core
-/homeassistant/components/media_source/ @hunterjm
-/tests/components/media_source/ @hunterjm
+/homeassistant/components/media_source/ @home-assistant/core @hunterjm
+/tests/components/media_source/ @home-assistant/core @hunterjm
 /homeassistant/components/mediaroom/ @dgomes
 /homeassistant/components/melcloud/ @erwindouna
 /tests/components/melcloud/ @erwindouna
@@ -1130,29 +1236,36 @@ CLAUDE.md @home-assistant/core
 /tests/components/melissa/ @kennedyshead
 /homeassistant/components/melnor/ @vanstinator
 /tests/components/melnor/ @vanstinator
-/homeassistant/components/met/ @danielhiversen
-/tests/components/met/ @danielhiversen
+/homeassistant/components/meraki/ @felixblang
+/tests/components/meraki/ @felixblang
+/homeassistant/components/met/ @Danielhiversen
+/tests/components/met/ @Danielhiversen
 /homeassistant/components/met_eireann/ @DylanGore
 /tests/components/met_eireann/ @DylanGore
-/homeassistant/components/meteo_france/ @hacf-fr/reviewers @oncleben31 @Quentame
-/tests/components/meteo_france/ @hacf-fr/reviewers @oncleben31 @Quentame
+/homeassistant/components/meteo_france/ @oncleben31 @Quentame
+/tests/components/meteo_france/ @oncleben31 @Quentame
 /homeassistant/components/meteo_lt/ @xE1H
 /tests/components/meteo_lt/ @xE1H
-/homeassistant/components/meteoalarm/ @rolfberkenbosch
+/homeassistant/components/meteoalarm/ @rolfberkenbosch @mastermc0 @jjprz
+/tests/components/meteoalarm/ @rolfberkenbosch @mastermc0 @jjprz
 /homeassistant/components/meteoclimatic/ @adrianmo
 /tests/components/meteoclimatic/ @adrianmo
 /homeassistant/components/metoffice/ @MrHarcombe @avee87
 /tests/components/metoffice/ @MrHarcombe @avee87
 /homeassistant/components/microbees/ @microBeesTech
 /tests/components/microbees/ @microBeesTech
-/homeassistant/components/midea/ @chemelli74 @rokam @caibinqing
-/tests/components/midea/ @chemelli74 @rokam @caibinqing
+/homeassistant/components/microsoft/ @mib1185
+/tests/components/microsoft/ @mib1185
+/homeassistant/components/midea/ @chemelli74 @rokam
+/tests/components/midea/ @chemelli74 @rokam
 /homeassistant/components/miele/ @astrandb
 /tests/components/miele/ @astrandb
+/homeassistant/components/mijn_farmad_apotheek/ @DaanVervacke
+/tests/components/mijn_farmad_apotheek/ @DaanVervacke
 /homeassistant/components/mikrotik/ @engrbm87 @chemelli74
 /tests/components/mikrotik/ @engrbm87 @chemelli74
-/homeassistant/components/mill/ @danielhiversen
-/tests/components/mill/ @danielhiversen
+/homeassistant/components/mill/ @Danielhiversen
+/tests/components/mill/ @Danielhiversen
 /homeassistant/components/min_max/ @gjohansson-ST
 /tests/components/min_max/ @gjohansson-ST
 /homeassistant/components/minecraft_server/ @elmurato @zachdeibert
@@ -1177,8 +1290,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/monarch_money/ @jeeftor @bradleyseanf
 /homeassistant/components/monoprice/ @etsinko @OnFreund
 /tests/components/monoprice/ @etsinko @OnFreund
-/homeassistant/components/monzo/ @jakemartin-icl
-/tests/components/monzo/ @jakemartin-icl
+/homeassistant/components/monzo/ @JakeMartin-ICL
+/tests/components/monzo/ @JakeMartin-ICL
 /homeassistant/components/moon/ @fabaff @frenck
 /tests/components/moon/ @fabaff @frenck
 /homeassistant/components/mopeka/ @bdraco
@@ -1189,10 +1302,10 @@ CLAUDE.md @home-assistant/core
 /tests/components/motion_blinds/ @starkillerOG
 /homeassistant/components/motionblinds_ble/ @LennP @jerrybboy
 /tests/components/motionblinds_ble/ @LennP @jerrybboy
-/homeassistant/components/motioneye/ @dermotduffy
-/tests/components/motioneye/ @dermotduffy
-/homeassistant/components/motionmount/ @laiho-vogels
-/tests/components/motionmount/ @laiho-vogels
+/homeassistant/components/motioneye/ @dermotduffy @mkrawcz1
+/tests/components/motioneye/ @dermotduffy @mkrawcz1
+/homeassistant/components/motionmount/ @Wernes-vogels
+/tests/components/motionmount/ @Wernes-vogels
 /homeassistant/components/mqtt/ @emontnemery @jbouwh @bdraco
 /tests/components/mqtt/ @emontnemery @jbouwh @bdraco
 /homeassistant/components/mta/ @OnFreund
@@ -1205,6 +1318,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/mutesync/ @currentoor
 /homeassistant/components/my/ @home-assistant/core
 /tests/components/my/ @home-assistant/core
+/homeassistant/components/my_pv/ @my-PV @rrooggiieerr
+/tests/components/my_pv/ @my-PV @rrooggiieerr
 /homeassistant/components/myneomitis/ @Epyes
 /tests/components/myneomitis/ @Epyes
 /homeassistant/components/mysensors/ @MartinHjelmare @functionpointer
@@ -1213,6 +1328,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/mystrom/ @fabaff
 /homeassistant/components/myuplink/ @pajzo @astrandb
 /tests/components/myuplink/ @pajzo @astrandb
+/homeassistant/components/nad_infrared/ @rrooggiieerr
+/tests/components/nad_infrared/ @rrooggiieerr
 /homeassistant/components/nam/ @bieniu
 /tests/components/nam/ @bieniu
 /homeassistant/components/namecheapdns/ @tr4nt0r
@@ -1221,12 +1338,14 @@ CLAUDE.md @home-assistant/core
 /tests/components/nanoleaf/ @milanmeu @joostlek @loebi-ch @JaspervRijbroek @jonathanrobichaud4
 /homeassistant/components/nasweb/ @nasWebio
 /tests/components/nasweb/ @nasWebio
+/homeassistant/components/nature_remo/ @tnj
+/tests/components/nature_remo/ @tnj
 /homeassistant/components/nederlandse_spoorwegen/ @YarmoM @heindrichpaul
 /tests/components/nederlandse_spoorwegen/ @YarmoM @heindrichpaul
 /homeassistant/components/neopool/ @svasek
 /tests/components/neopool/ @svasek
-/homeassistant/components/ness_alarm/ @nickw444 @poshy163
-/tests/components/ness_alarm/ @nickw444 @poshy163
+/homeassistant/components/ness_alarm/ @nickw444 @Poshy163
+/tests/components/ness_alarm/ @nickw444 @Poshy163
 /homeassistant/components/nest/ @allenporter
 /tests/components/nest/ @allenporter
 /homeassistant/components/netatmo/ @cgtobi
@@ -1236,12 +1355,16 @@ CLAUDE.md @home-assistant/core
 /tests/components/netgear/ @Quentame @starkillerOG
 /homeassistant/components/netgear_lte/ @tkdrob
 /tests/components/netgear_lte/ @tkdrob
+/homeassistant/components/netio/ @agners
+/tests/components/netio/ @agners
 /homeassistant/components/network/ @home-assistant/core
 /tests/components/network/ @home-assistant/core
+/homeassistant/components/nexblue/ @nexblue-maintainer
+/tests/components/nexblue/ @nexblue-maintainer
 /homeassistant/components/nexia/ @bdraco
 /tests/components/nexia/ @bdraco
-/homeassistant/components/nextbus/ @vividboarder
-/tests/components/nextbus/ @vividboarder
+/homeassistant/components/nextbus/ @ViViDboarder
+/tests/components/nextbus/ @ViViDboarder
 /homeassistant/components/nextcloud/ @mib1185
 /tests/components/nextcloud/ @mib1185
 /homeassistant/components/nextdns/ @bieniu
@@ -1263,6 +1386,7 @@ CLAUDE.md @home-assistant/core
 /tests/components/nintendo_parental_controls/ @pantherale0
 /homeassistant/components/nissan_leaf/ @filcole
 /homeassistant/components/noaa_tides/ @jdelaney72
+/tests/components/noaa_tides/ @jdelaney72
 /homeassistant/components/nobo_hub/ @echoromeo @oyvindwe
 /tests/components/nobo_hub/ @echoromeo @oyvindwe
 /homeassistant/components/nordpool/ @gjohansson-ST
@@ -1295,6 +1419,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/nut/ @bdraco @ollo69 @pestevez @tdfountain
 /homeassistant/components/nws/ @MatthewFlamm @kamiyo
 /tests/components/nws/ @MatthewFlamm @kamiyo
+/homeassistant/components/nx584/ @chrodriguez
+/tests/components/nx584/ @chrodriguez
 /homeassistant/components/nyt_games/ @joostlek
 /tests/components/nyt_games/ @joostlek
 /homeassistant/components/nzbget/ @chriscla
@@ -1308,8 +1434,10 @@ CLAUDE.md @home-assistant/core
 /homeassistant/components/ohmconnect/ @robbiet480
 /homeassistant/components/ohme/ @dan-r
 /tests/components/ohme/ @dan-r
-/homeassistant/components/ollama/ @synesthesiam
-/tests/components/ollama/ @synesthesiam
+/homeassistant/components/okok_scale/ @rrooggiieerr
+/tests/components/okok_scale/ @rrooggiieerr
+/homeassistant/components/ollama/ @home-assistant/core
+/tests/components/ollama/ @home-assistant/core
 /homeassistant/components/ombi/ @larssont
 /homeassistant/components/omie/ @luuuis
 /tests/components/omie/ @luuuis
@@ -1341,8 +1469,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/openevse/ @c00w @firstof9
 /homeassistant/components/openexchangerates/ @MartinHjelmare
 /tests/components/openexchangerates/ @MartinHjelmare
-/homeassistant/components/opengarage/ @danielhiversen
-/tests/components/opengarage/ @danielhiversen
+/homeassistant/components/opengarage/ @Danielhiversen
+/tests/components/opengarage/ @Danielhiversen
 /homeassistant/components/openhome/ @bazwilliams
 /tests/components/openhome/ @bazwilliams
 /homeassistant/components/openrgb/ @felipecrs
@@ -1363,17 +1491,18 @@ CLAUDE.md @home-assistant/core
 /tests/components/opower/ @tronikos
 /homeassistant/components/oralb/ @bdraco @Lash-L
 /tests/components/oralb/ @bdraco @Lash-L
-/homeassistant/components/oru/ @bvlaicu
 /homeassistant/components/osoenergy/ @osohotwateriot
 /tests/components/osoenergy/ @osohotwateriot
+/homeassistant/components/osram_infrared/ @freeDom-
+/tests/components/osram_infrared/ @freeDom-
 /homeassistant/components/otbr/ @home-assistant/core
 /tests/components/otbr/ @home-assistant/core
 /homeassistant/components/ouman_eh_800/ @Markus98
 /tests/components/ouman_eh_800/ @Markus98
 /homeassistant/components/ourgroceries/ @OnFreund
 /tests/components/ourgroceries/ @OnFreund
-/homeassistant/components/overkiz/ @imicknl
-/tests/components/overkiz/ @imicknl
+/homeassistant/components/overkiz/ @iMicknl
+/tests/components/overkiz/ @iMicknl
 /homeassistant/components/overseerr/ @joostlek @AmGarera @felixschndr
 /tests/components/overseerr/ @joostlek @AmGarera @felixschndr
 /homeassistant/components/ovhcloud_ai_endpoints/ @Crocmagnon
@@ -1386,6 +1515,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/paj_gps/ @skipperro
 /homeassistant/components/palazzetti/ @dotvav
 /tests/components/palazzetti/ @dotvav
+/homeassistant/components/panasonic_viera/ @jerome-pouiller
+/tests/components/panasonic_viera/ @jerome-pouiller
 /homeassistant/components/panel_custom/ @home-assistant/frontend
 /tests/components/panel_custom/ @home-assistant/frontend
 /homeassistant/components/paperless_ngx/ @fvgarrel
@@ -1396,24 +1527,28 @@ CLAUDE.md @home-assistant/core
 /tests/components/peco/ @IceBotYT
 /homeassistant/components/pegel_online/ @mib1185
 /tests/components/pegel_online/ @mib1185
+/homeassistant/components/persang_infrared/ @Dr-Blank
+/tests/components/persang_infrared/ @Dr-Blank
 /homeassistant/components/persistent_notification/ @home-assistant/core
 /tests/components/persistent_notification/ @home-assistant/core
 /homeassistant/components/pglab/ @pglab-electronics
 /tests/components/pglab/ @pglab-electronics
+/homeassistant/components/philips_infrared/ @javitonino
+/tests/components/philips_infrared/ @javitonino
 /homeassistant/components/philips_js/ @elupus
 /tests/components/philips_js/ @elupus
 /homeassistant/components/pi_hole/ @shenxn
 /tests/components/pi_hole/ @shenxn
 /homeassistant/components/picnic/ @corneyl @codesalatdev
 /tests/components/picnic/ @corneyl @codesalatdev
-/homeassistant/components/picotts/ @rooggiieerr
-/tests/components/picotts/ @rooggiieerr
+/homeassistant/components/picotts/ @rrooggiieerr
+/tests/components/picotts/ @rrooggiieerr
 /homeassistant/components/ping/ @jpbede
 /tests/components/ping/ @jpbede
 /homeassistant/components/plaato/ @JohNan
 /tests/components/plaato/ @JohNan
-/homeassistant/components/playstation_network/ @jackjpowell @tr4nt0r
-/tests/components/playstation_network/ @jackjpowell @tr4nt0r
+/homeassistant/components/playstation_network/ @JackJPowell @tr4nt0r
+/tests/components/playstation_network/ @JackJPowell @tr4nt0r
 /homeassistant/components/plex/ @jjlawren
 /tests/components/plex/ @jjlawren
 /homeassistant/components/plugwise/ @CoMPaTech @bouwew
@@ -1432,6 +1567,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/powerfox/ @klaasnicolaas
 /homeassistant/components/powerfox_local/ @klaasnicolaas
 /tests/components/powerfox_local/ @klaasnicolaas
+/homeassistant/components/powersensor_au/ @jasaw @alex-romanenko
+/tests/components/powersensor_au/ @jasaw @alex-romanenko
 /homeassistant/components/powerwall/ @bdraco @jrester @daniel-simpson
 /tests/components/powerwall/ @bdraco @jrester @daniel-simpson
 /homeassistant/components/prana/ @prana-dev-official
@@ -1442,8 +1579,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/probe_plus/ @pantherale0
 /homeassistant/components/profiler/ @bdraco
 /tests/components/profiler/ @bdraco
-/homeassistant/components/progettihwsw/ @ardaseremet
-/tests/components/progettihwsw/ @ardaseremet
+/homeassistant/components/progettihwsw/ @ArdaSeremet
+/tests/components/progettihwsw/ @ArdaSeremet
 /homeassistant/components/prometheus/ @knyar
 /tests/components/prometheus/ @knyar
 /homeassistant/components/prosegur/ @dgomes
@@ -1478,8 +1615,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/qbittorrent/ @geoffreylagaisse @finder39
 /homeassistant/components/qbus/ @Qbus-iot @thomasddn
 /tests/components/qbus/ @Qbus-iot @thomasddn
-/homeassistant/components/qingping/ @bdraco
-/tests/components/qingping/ @bdraco
+/homeassistant/components/qingping/ @bdraco @tengfeili-qingping
+/tests/components/qingping/ @bdraco @tengfeili-qingping
 /homeassistant/components/qld_bushfire/ @exxamalte
 /tests/components/qld_bushfire/ @exxamalte
 /homeassistant/components/qnap/ @disforw
@@ -1505,9 +1642,10 @@ CLAUDE.md @home-assistant/core
 /tests/components/radiotherm/ @vinnyfuria
 /homeassistant/components/rainbird/ @konikvranik @allenporter
 /tests/components/rainbird/ @konikvranik @allenporter
-/homeassistant/components/raincloud/ @vanstinator
-/homeassistant/components/rainforest_eagle/ @gtdiehl @jcalbert @hastarin
-/tests/components/rainforest_eagle/ @gtdiehl @jcalbert @hastarin
+/homeassistant/components/rainbowminer/ @El1t3Mult1pl3x0r
+/tests/components/rainbowminer/ @El1t3Mult1pl3x0r
+/homeassistant/components/rainforest_eagle/ @gtdiehl @jcalbert
+/tests/components/rainforest_eagle/ @gtdiehl @jcalbert
 /homeassistant/components/rainforest_raven/ @cottsay
 /tests/components/rainforest_raven/ @cottsay
 /homeassistant/components/rainmachine/ @bachya
@@ -1526,12 +1664,16 @@ CLAUDE.md @home-assistant/core
 /tests/components/recorder/ @home-assistant/core
 /homeassistant/components/recovery_mode/ @home-assistant/core
 /tests/components/recovery_mode/ @home-assistant/core
-/homeassistant/components/redgtech/ @jonhsady @luan-nvg
-/tests/components/redgtech/ @jonhsady @luan-nvg
+/homeassistant/components/redgtech/ @Jonhsady @luan-nvg
+/tests/components/redgtech/ @Jonhsady @luan-nvg
 /homeassistant/components/refoss/ @ashionky
 /tests/components/refoss/ @ashionky
-/homeassistant/components/rehlko/ @bdraco @peterager
-/tests/components/rehlko/ @bdraco @peterager
+/homeassistant/components/rehlko/ @bdraco @PeteRager
+/tests/components/rehlko/ @bdraco @PeteRager
+/homeassistant/components/rejseplanen/ @Jawar19
+/tests/components/rejseplanen/ @Jawar19
+/homeassistant/components/remember_the_milk/ @MartinHjelmare
+/tests/components/remember_the_milk/ @MartinHjelmare
 /homeassistant/components/remote/ @home-assistant/core
 /tests/components/remote/ @home-assistant/core
 /homeassistant/components/remote_calendar/ @Thomas55555 @allenporter
@@ -1549,8 +1691,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/rest_command/ @jpbede
 /homeassistant/components/rflink/ @javicalle
 /tests/components/rflink/ @javicalle
-/homeassistant/components/rfxtrx/ @danielhiversen @elupus @RobBie1221
-/tests/components/rfxtrx/ @danielhiversen @elupus @RobBie1221
+/homeassistant/components/rfxtrx/ @Danielhiversen @elupus @RobBie1221
+/tests/components/rfxtrx/ @Danielhiversen @elupus @RobBie1221
 /homeassistant/components/rhasspy/ @synesthesiam
 /tests/components/rhasspy/ @synesthesiam
 /homeassistant/components/ridwell/ @bachya
@@ -1594,6 +1736,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/sabnzbd/ @shaiu @jpbede
 /homeassistant/components/saj/ @fredericvl @edurenye
 /tests/components/saj/ @fredericvl @edurenye
+/homeassistant/components/samsung_exlink/ @balloob
+/tests/components/samsung_exlink/ @balloob
 /homeassistant/components/samsung_infrared/ @lmaertin
 /tests/components/samsung_infrared/ @lmaertin
 /homeassistant/components/samsungtv/ @chemelli74
@@ -1619,6 +1763,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/screenlogic/ @dieselrabbit @bdraco
 /homeassistant/components/script/ @home-assistant/core
 /tests/components/script/ @home-assistant/core
+/homeassistant/components/seafile/ @erwindouna
+/tests/components/seafile/ @erwindouna
 /homeassistant/components/search/ @home-assistant/core
 /tests/components/search/ @home-assistant/core
 /homeassistant/components/season/ @frenck
@@ -1627,6 +1773,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/select/ @home-assistant/core
 /homeassistant/components/sense/ @kbickar
 /tests/components/sense/ @kbickar
+/homeassistant/components/sensecap_lorawan/ @balloob
+/tests/components/sensecap_lorawan/ @balloob
 /homeassistant/components/sensibo/ @andrey-git @gjohansson-ST
 /tests/components/sensibo/ @andrey-git @gjohansson-ST
 /homeassistant/components/sensirion_ble/ @akx
@@ -1653,8 +1801,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/sfr_box/ @epenet
 /homeassistant/components/sftp_storage/ @maretodoric
 /tests/components/sftp_storage/ @maretodoric
-/homeassistant/components/sharkiq/ @JeffResc @funkybunch @TheOneOgre
-/tests/components/sharkiq/ @JeffResc @funkybunch @TheOneOgre
+/homeassistant/components/sharkiq/ @JeffResc @funkybunch
+/tests/components/sharkiq/ @JeffResc @funkybunch
 /homeassistant/components/shell_command/ @home-assistant/core
 /tests/components/shell_command/ @home-assistant/core
 /homeassistant/components/shelly/ @bieniu @thecode @chemelli74 @bdraco
@@ -1666,8 +1814,12 @@ CLAUDE.md @home-assistant/core
 /tests/components/sighthound/ @robmarkcole
 /homeassistant/components/signal_messenger/ @bbernhard
 /tests/components/signal_messenger/ @bbernhard
-/homeassistant/components/simplefin/ @scottg489 @jeeftor
-/tests/components/simplefin/ @scottg489 @jeeftor
+/homeassistant/components/silla_prism/ @ebaschiera
+/tests/components/silla_prism/ @ebaschiera
+/homeassistant/components/silvercrest_infrared/ @tr4nt0r
+/tests/components/silvercrest_infrared/ @tr4nt0r
+/homeassistant/components/simplefin/ @ScottG489 @jeeftor
+/tests/components/simplefin/ @ScottG489 @jeeftor
 /homeassistant/components/simplepush/ @engrbm87
 /tests/components/simplepush/ @engrbm87
 /homeassistant/components/simplisafe/ @bachya
@@ -1676,12 +1828,14 @@ CLAUDE.md @home-assistant/core
 /homeassistant/components/siren/ @home-assistant/core @raman325
 /tests/components/siren/ @home-assistant/core @raman325
 /homeassistant/components/sisyphus/ @jkeljo
+/homeassistant/components/skoda/ @TomVSB @DavidMagyarics @dvx76
+/tests/components/skoda/ @TomVSB @DavidMagyarics @dvx76
 /homeassistant/components/sky_remote/ @dunnmj @saty9
 /tests/components/sky_remote/ @dunnmj @saty9
 /homeassistant/components/skybell/ @tkdrob
 /tests/components/skybell/ @tkdrob
-/homeassistant/components/slack/ @tkdrob @fletcherau
-/tests/components/slack/ @tkdrob @fletcherau
+/homeassistant/components/slack/ @tkdrob @FletcherAU
+/tests/components/slack/ @tkdrob @FletcherAU
 /homeassistant/components/sleep_as_android/ @tr4nt0r
 /tests/components/sleep_as_android/ @tr4nt0r
 /homeassistant/components/sleepiq/ @mfugate1 @kbickar
@@ -1703,29 +1857,38 @@ CLAUDE.md @home-assistant/core
 /tests/components/smartthings/ @joostlek
 /homeassistant/components/smarttub/ @mdz
 /tests/components/smarttub/ @mdz
-/homeassistant/components/smarty/ @z0mbieprocess
-/tests/components/smarty/ @z0mbieprocess
+/homeassistant/components/smarty/ @z0mbieprocess @marcodutto
+/tests/components/smarty/ @z0mbieprocess @marcodutto
+/homeassistant/components/smartyplants/ @bigbimbs
+/tests/components/smartyplants/ @bigbimbs
 /homeassistant/components/smhi/ @gjohansson-ST
 /tests/components/smhi/ @gjohansson-ST
 /homeassistant/components/smlight/ @tl-sl
 /tests/components/smlight/ @tl-sl
+/homeassistant/components/smtp/ @tr4nt0r
+/tests/components/smtp/ @tr4nt0r
 /homeassistant/components/snapcast/ @luar123
 /tests/components/snapcast/ @luar123
-/homeassistant/components/snmp/ @nmaggioni
-/tests/components/snmp/ @nmaggioni
+/homeassistant/components/snmp/ @IsaccoBenedetti
+/tests/components/snmp/ @IsaccoBenedetti
 /homeassistant/components/snoo/ @Lash-L
 /tests/components/snoo/ @Lash-L
 /homeassistant/components/snooz/ @AustinBrunkhorst
 /tests/components/snooz/ @AustinBrunkhorst
-/homeassistant/components/solaredge/ @frenck @bdraco @tronikos
-/tests/components/solaredge/ @frenck @bdraco @tronikos
-/homeassistant/components/solaredge_local/ @drobtravels @scheric
+/homeassistant/components/sofar/ @darkrain-nl
+/tests/components/sofar/ @darkrain-nl
+/homeassistant/components/solaredge/ @bdraco @tronikos
+/tests/components/solaredge/ @bdraco @tronikos
+/homeassistant/components/solaredge_modbus/ @frenck
+/tests/components/solaredge_modbus/ @frenck
 /homeassistant/components/solarlog/ @Ernst79 @dontinelli
 /tests/components/solarlog/ @Ernst79 @dontinelli
 /homeassistant/components/solarman/ @solarmanpv
 /tests/components/solarman/ @solarmanpv
 /homeassistant/components/solax/ @squishykid @Darsstar
 /tests/components/solax/ @squishykid @Darsstar
+/homeassistant/components/solyx_energy_cloud/ @MartinaeyNL
+/tests/components/solyx_energy_cloud/ @MartinaeyNL
 /homeassistant/components/soma/ @ratsept
 /tests/components/soma/ @ratsept
 /homeassistant/components/somfy_mylink/ @sslivins
@@ -1734,12 +1897,20 @@ CLAUDE.md @home-assistant/core
 /tests/components/sonarr/ @ctalkington
 /homeassistant/components/songpal/ @rytilahti @shenxn
 /tests/components/songpal/ @rytilahti @shenxn
-/homeassistant/components/sonos/ @peterager @jjlawren
-/tests/components/sonos/ @peterager @jjlawren
+/homeassistant/components/sonos/ @PeteRager @jjlawren
+/tests/components/sonos/ @PeteRager @jjlawren
+/homeassistant/components/sony_infrared/ @googanhiem
+/tests/components/sony_infrared/ @googanhiem
+/homeassistant/components/sony_projector/ @johnmschoonover
+/tests/components/sony_projector/ @johnmschoonover
+/homeassistant/components/sony_tv_rs232/ @bbangert
+/tests/components/sony_tv_rs232/ @bbangert
 /homeassistant/components/soundtouch/ @kroimon
 /tests/components/soundtouch/ @kroimon
 /homeassistant/components/spaceapi/ @fabaff
 /tests/components/spaceapi/ @fabaff
+/homeassistant/components/specialized_turbo/ @JamieMagee
+/tests/components/specialized_turbo/ @JamieMagee
 /homeassistant/components/speedtestdotnet/ @rohankapoorcom @engrbm87
 /tests/components/speedtestdotnet/ @rohankapoorcom @engrbm87
 /homeassistant/components/splunk/ @Bre77
@@ -1752,14 +1923,16 @@ CLAUDE.md @home-assistant/core
 /tests/components/squeezebox/ @rajlaud @pssc @peteS-UK
 /homeassistant/components/srp_energy/ @briglx @ammmze
 /tests/components/srp_energy/ @briglx @ammmze
-/homeassistant/components/starline/ @anonym-tsk
-/tests/components/starline/ @anonym-tsk
+/homeassistant/components/starline/ @Anonym-tsk
+/tests/components/starline/ @Anonym-tsk
 /homeassistant/components/statistics/ @ThomDietrich @gjohansson-ST
 /tests/components/statistics/ @ThomDietrich @gjohansson-ST
 /homeassistant/components/steam_online/ @tr4nt0r @tkdrob
 /tests/components/steam_online/ @tr4nt0r @tkdrob
 /homeassistant/components/steamist/ @bdraco
 /tests/components/steamist/ @bdraco
+/homeassistant/components/steamvr_base_station/ @g4bri3lDev
+/tests/components/steamvr_base_station/ @g4bri3lDev
 /homeassistant/components/stiebel_eltron/ @fucm @ThyMYthOS
 /tests/components/stiebel_eltron/ @fucm @ThyMYthOS
 /homeassistant/components/stookwijzer/ @fwestenberg
@@ -1768,17 +1941,20 @@ CLAUDE.md @home-assistant/core
 /tests/components/stream/ @hunterjm @uvjustin @allenporter
 /homeassistant/components/stt/ @home-assistant/core
 /tests/components/stt/ @home-assistant/core
-/homeassistant/components/subaru/ @G-Two
-/tests/components/subaru/ @G-Two
+/homeassistant/components/subaru/ @G-Two @jpettitt
+/tests/components/subaru/ @G-Two @jpettitt
 /homeassistant/components/suez_water/ @ooii @jb101010-2
 /tests/components/suez_water/ @ooii @jb101010-2
 /homeassistant/components/sun/ @home-assistant/core
 /tests/components/sun/ @home-assistant/core
 /homeassistant/components/sunricher_dali/ @niracler
 /tests/components/sunricher_dali/ @niracler
+/homeassistant/components/sunsynk/ @jamesridgway
+/tests/components/sunsynk/ @jamesridgway
 /homeassistant/components/supla/ @mwegrzynek
-/homeassistant/components/surepetcare/ @benleb @danielhiversen
-/tests/components/surepetcare/ @benleb @danielhiversen
+/tests/components/supla/ @mwegrzynek
+/homeassistant/components/surepetcare/ @benleb @Danielhiversen
+/tests/components/surepetcare/ @benleb @Danielhiversen
 /homeassistant/components/swiss_hydrological_data/ @fabaff
 /homeassistant/components/swiss_public_transport/ @fabaff @miaucl
 /tests/components/swiss_public_transport/ @fabaff @miaucl
@@ -1788,13 +1964,13 @@ CLAUDE.md @home-assistant/core
 /tests/components/switch_as_x/ @home-assistant/core
 /homeassistant/components/switchbee/ @jafar-atili
 /tests/components/switchbee/ @jafar-atili
-/homeassistant/components/switchbot/ @danielhiversen @RenierM26 @murtas @Eloston @dsypniewski @zerzhang
-/tests/components/switchbot/ @danielhiversen @RenierM26 @murtas @Eloston @dsypniewski @zerzhang
+/homeassistant/components/switchbot/ @Danielhiversen @RenierM26 @murtas @Eloston @dsypniewski @zerzhang
+/tests/components/switchbot/ @Danielhiversen @RenierM26 @murtas @Eloston @dsypniewski @zerzhang
 /homeassistant/components/switchbot_cloud/ @SeraphicRav @laurence-presland @Gigatrappeur @XiaoLing-git
 /tests/components/switchbot_cloud/ @SeraphicRav @laurence-presland @Gigatrappeur @XiaoLing-git
 /homeassistant/components/switcher_kis/ @thecode @YogevBokobza
 /tests/components/switcher_kis/ @thecode @YogevBokobza
-/homeassistant/components/switchmate/ @danielhiversen @qiz-li
+/homeassistant/components/switchmate/ @Danielhiversen @qiz-li
 /homeassistant/components/syncthing/ @zhulik
 /tests/components/syncthing/ @zhulik
 /homeassistant/components/syncthru/ @nielstron
@@ -1808,8 +1984,6 @@ CLAUDE.md @home-assistant/core
 /tests/components/systemmonitor/ @gjohansson-ST
 /homeassistant/components/systemnexa2/ @konsulten
 /tests/components/systemnexa2/ @konsulten
-/homeassistant/components/tado/ @erwindouna
-/tests/components/tado/ @erwindouna
 /homeassistant/components/tag/ @home-assistant/core
 /tests/components/tag/ @home-assistant/core
 /homeassistant/components/tailscale/ @frenck
@@ -1818,6 +1992,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/tailwind/ @frenck
 /homeassistant/components/tami4/ @Guy293
 /tests/components/tami4/ @Guy293
+/homeassistant/components/tank_utility/ @krismolendyke
+/tests/components/tank_utility/ @krismolendyke
 /homeassistant/components/tankerkoenig/ @guillempages @mib1185 @jpbede
 /tests/components/tankerkoenig/ @guillempages @mib1185 @jpbede
 /homeassistant/components/tapsaff/ @bazwilliams
@@ -1847,22 +2023,30 @@ CLAUDE.md @home-assistant/core
 /tests/components/tesla_wall_connector/ @einarhauks @sarabveer
 /homeassistant/components/teslemetry/ @Bre77
 /tests/components/teslemetry/ @Bre77
-/homeassistant/components/tessie/ @Bre77
-/tests/components/tessie/ @Bre77
+/homeassistant/components/tessie/ @Bre77 @stx
+/tests/components/tessie/ @Bre77 @stx
 /homeassistant/components/text/ @home-assistant/core
 /tests/components/text/ @home-assistant/core
+/homeassistant/components/theben_conexa/ @mdluhosch
+/tests/components/theben_conexa/ @mdluhosch
 /homeassistant/components/thermobeacon/ @bdraco
 /tests/components/thermobeacon/ @bdraco
 /homeassistant/components/thermopro/ @bdraco @h3ss
 /tests/components/thermopro/ @bdraco @h3ss
 /homeassistant/components/thethingsnetwork/ @angelnu
 /tests/components/thethingsnetwork/ @angelnu
+/homeassistant/components/thethingsnetwork_lorawan/ @balloob
+/tests/components/thethingsnetwork_lorawan/ @balloob
 /homeassistant/components/thread/ @home-assistant/core
 /tests/components/thread/ @home-assistant/core
-/homeassistant/components/tibber/ @danielhiversen
-/tests/components/tibber/ @danielhiversen
+/homeassistant/components/threema/ @LukasQ
+/tests/components/threema/ @LukasQ
+/homeassistant/components/tibber/ @Danielhiversen
+/tests/components/tibber/ @Danielhiversen
 /homeassistant/components/tile/ @bachya
 /tests/components/tile/ @bachya
+/homeassistant/components/tile_ble/ @joostlek
+/tests/components/tile_ble/ @joostlek
 /homeassistant/components/tilt_ble/ @apt-itude
 /tests/components/tilt_ble/ @apt-itude
 /homeassistant/components/tilt_pi/ @michaelheyman
@@ -1871,6 +2055,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/time/ @home-assistant/core
 /homeassistant/components/time_date/ @fabaff
 /tests/components/time_date/ @fabaff
+/homeassistant/components/timer_list/ @home-assistant/core @synesthesiam
+/tests/components/timer_list/ @home-assistant/core @synesthesiam
 /homeassistant/components/tmb/ @alemuro
 /homeassistant/components/todo/ @home-assistant/core
 /tests/components/todo/ @home-assistant/core
@@ -1882,6 +2068,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/tolo/ @MatthiasLohr
 /homeassistant/components/tomorrowio/ @raman325 @lymanepp
 /tests/components/tomorrowio/ @raman325 @lymanepp
+/homeassistant/components/tonewinner/ @emma-sg
+/tests/components/tonewinner/ @emma-sg
 /homeassistant/components/totalconnect/ @austinmroczek
 /tests/components/totalconnect/ @austinmroczek
 /homeassistant/components/touchline/ @mnordseth
@@ -1914,18 +2102,22 @@ CLAUDE.md @home-assistant/core
 /tests/components/trend/ @jpbede
 /homeassistant/components/triggercmd/ @rvmey
 /tests/components/triggercmd/ @rvmey
+/homeassistant/components/trimlight/ @spdevpro @bsholy
+/tests/components/trimlight/ @spdevpro @bsholy
 /homeassistant/components/trmnl/ @joostlek
 /tests/components/trmnl/ @joostlek
 /homeassistant/components/tts/ @home-assistant/core
 /tests/components/tts/ @home-assistant/core
-/homeassistant/components/tuya/ @Tuya @zlinoliver
-/tests/components/tuya/ @Tuya @zlinoliver
+/homeassistant/components/tuya/ @tuya @zlinoliver
+/tests/components/tuya/ @tuya @zlinoliver
 /homeassistant/components/twentemilieu/ @frenck
 /tests/components/twentemilieu/ @frenck
-/homeassistant/components/twinkly/ @dr1rrb @Robbie1221 @Olen
-/tests/components/twinkly/ @dr1rrb @Robbie1221 @Olen
+/homeassistant/components/twinkly/ @dr1rrb @RobBie1221 @Olen
+/tests/components/twinkly/ @dr1rrb @RobBie1221 @Olen
 /homeassistant/components/twitch/ @joostlek
 /tests/components/twitch/ @joostlek
+/homeassistant/components/ubus/ @kristbaum
+/tests/components/ubus/ @kristbaum
 /homeassistant/components/uhoo/ @getuhoo @joshsmonta
 /tests/components/uhoo/ @getuhoo @joshsmonta
 /homeassistant/components/ukraine_alarm/ @PaulAnnekov
@@ -1957,8 +2149,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/uptimerobot/ @ludeeus @chemelli74
 /homeassistant/components/usage_prediction/ @home-assistant/core
 /tests/components/usage_prediction/ @home-assistant/core
-/homeassistant/components/usb/ @bdraco
-/tests/components/usb/ @bdraco
+/homeassistant/components/usb/ @bdraco @puddly
+/tests/components/usb/ @bdraco @puddly
 /homeassistant/components/usgs_earthquakes_feed/ @exxamalte
 /tests/components/usgs_earthquakes_feed/ @exxamalte
 /homeassistant/components/utility_meter/ @dgomes
@@ -1971,10 +2163,10 @@ CLAUDE.md @home-assistant/core
 /tests/components/vallox/ @andre-richter @slovdahl @viiru- @yozik04
 /homeassistant/components/valve/ @home-assistant/core
 /tests/components/valve/ @home-assistant/core
-/homeassistant/components/vegehub/ @thulrus
-/tests/components/vegehub/ @thulrus
-/homeassistant/components/velbus/ @Cereal2nd @brefra
-/tests/components/velbus/ @Cereal2nd @brefra
+/homeassistant/components/vegehub/ @Thulrus
+/tests/components/vegehub/ @Thulrus
+/homeassistant/components/velbus/ @cereal2nd @brefra
+/tests/components/velbus/ @cereal2nd @brefra
 /homeassistant/components/velux/ @Julius2342 @pawlizio @wollew
 /tests/components/velux/ @Julius2342 @pawlizio @wollew
 /homeassistant/components/venstar/ @garbled1 @jhollowe
@@ -1982,8 +2174,8 @@ CLAUDE.md @home-assistant/core
 /homeassistant/components/versasense/ @imstevenxyz
 /homeassistant/components/version/ @ludeeus
 /tests/components/version/ @ludeeus
-/homeassistant/components/vesync/ @markperdue @webdjoe @thegardenmonkey @cdnninja @iprak @sapuseven
-/tests/components/vesync/ @markperdue @webdjoe @thegardenmonkey @cdnninja @iprak @sapuseven
+/homeassistant/components/vesync/ @markperdue @webdjoe @TheGardenMonkey @cdnninja @iprak @SapuSeven
+/tests/components/vesync/ @markperdue @webdjoe @TheGardenMonkey @cdnninja @iprak @SapuSeven
 /homeassistant/components/vibration/ @home-assistant/core
 /tests/components/vibration/ @home-assistant/core
 /homeassistant/components/vicare/ @CFenner @lackas
@@ -1998,6 +2190,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/vilfo/ @ManneW
 /homeassistant/components/vistapool/ @fdebrus
 /tests/components/vistapool/ @fdebrus
+/homeassistant/components/vitesy/ @chemelli74
+/tests/components/vitesy/ @chemelli74
 /homeassistant/components/vivotek/ @HarlemSquirrel
 /tests/components/vivotek/ @HarlemSquirrel
 /homeassistant/components/vizio/ @raman325
@@ -2006,14 +2200,18 @@ CLAUDE.md @home-assistant/core
 /tests/components/vlc_telnet/ @rodripf @MartinHjelmare
 /homeassistant/components/vodafone_station/ @paoloantinori @chemelli74
 /tests/components/vodafone_station/ @paoloantinori @chemelli74
-/homeassistant/components/voip/ @synesthesiam @jaminh
-/tests/components/voip/ @synesthesiam @jaminh
+/homeassistant/components/voice_support/ @synesthesiam @arturpragacz
+/tests/components/voice_support/ @synesthesiam @arturpragacz
+/homeassistant/components/voip/ @home-assistant/core @jaminh
+/tests/components/voip/ @home-assistant/core @jaminh
+/homeassistant/components/volkszaehler/ @StefanSchoof
+/tests/components/volkszaehler/ @StefanSchoof
 /homeassistant/components/volumio/ @OnFreund
 /tests/components/volumio/ @OnFreund
 /homeassistant/components/volvo/ @thomasddn
 /tests/components/volvo/ @thomasddn
-/homeassistant/components/wake_on_lan/ @ntilley905
-/tests/components/wake_on_lan/ @ntilley905
+/homeassistant/components/wake_on_lan/ @Jump-333
+/tests/components/wake_on_lan/ @Jump-333
 /homeassistant/components/wake_word/ @home-assistant/core @synesthesiam
 /tests/components/wake_word/ @home-assistant/core @synesthesiam
 /homeassistant/components/wallbox/ @hesselonline
@@ -2068,6 +2266,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/wiim/ @Linkplay2020
 /homeassistant/components/wilight/ @leofig-rj
 /tests/components/wilight/ @leofig-rj
+/homeassistant/components/willow/ @PaxPrz
+/tests/components/willow/ @PaxPrz
 /homeassistant/components/window/ @home-assistant/core
 /tests/components/window/ @home-assistant/core
 /homeassistant/components/wirelesstag/ @sergeymaysak
@@ -2094,13 +2294,15 @@ CLAUDE.md @home-assistant/core
 /tests/components/wyoming/ @synesthesiam
 /homeassistant/components/xbox/ @tr4nt0r
 /tests/components/xbox/ @tr4nt0r
-/homeassistant/components/xiaomi_aqara/ @danielhiversen @syssi
-/tests/components/xiaomi_aqara/ @danielhiversen @syssi
+/homeassistant/components/xiaomi_aqara/ @Danielhiversen @syssi
+/tests/components/xiaomi_aqara/ @Danielhiversen @syssi
 /homeassistant/components/xiaomi_ble/ @Jc2k @Ernst79
 /tests/components/xiaomi_ble/ @Jc2k @Ernst79
 /homeassistant/components/xiaomi_miio/ @rytilahti @syssi @starkillerOG
 /tests/components/xiaomi_miio/ @rytilahti @syssi @starkillerOG
 /homeassistant/components/xiaomi_tv/ @simse
+/homeassistant/components/xiaomi_weather/ @shirok1
+/tests/components/xiaomi_weather/ @shirok1
 /homeassistant/components/xmpp/ @fabaff @flowolf
 /homeassistant/components/xthings_cloud/ @XthingsJacobs
 /tests/components/xthings_cloud/ @XthingsJacobs
@@ -2116,8 +2318,8 @@ CLAUDE.md @home-assistant/core
 /tests/components/yandex_transport/ @rishatik92 @devbis
 /homeassistant/components/yardian/ @aeon-matrix
 /tests/components/yardian/ @aeon-matrix
-/homeassistant/components/yeelight/ @zewelor @shenxn @starkillerOG @alexyao2015
-/tests/components/yeelight/ @zewelor @shenxn @starkillerOG @alexyao2015
+/homeassistant/components/yeelight/ @shenxn @starkillerOG @alexyao2015
+/tests/components/yeelight/ @shenxn @starkillerOG @alexyao2015
 /homeassistant/components/yeelightsunflower/ @lindsaymarkward
 /homeassistant/components/yi/ @bachya
 /homeassistant/components/yolink/ @matrixd2
@@ -2131,6 +2333,8 @@ CLAUDE.md @home-assistant/core
 /homeassistant/components/zabbix/ @kruton
 /homeassistant/components/zamg/ @killer0071234
 /tests/components/zamg/ @killer0071234
+/homeassistant/components/zendure/ @shinecodes-lala
+/tests/components/zendure/ @shinecodes-lala
 /homeassistant/components/zengge/ @emontnemery
 /homeassistant/components/zeroconf/ @bdraco
 /tests/components/zeroconf/ @bdraco
@@ -2138,9 +2342,10 @@ CLAUDE.md @home-assistant/core
 /tests/components/zerproc/ @emlove
 /homeassistant/components/zeversolar/ @kvanzuijlen @mhuiskes
 /tests/components/zeversolar/ @kvanzuijlen @mhuiskes
-/homeassistant/components/zha/ @dmulcahey @adminiuga @puddly @TheJulianJES
-/tests/components/zha/ @dmulcahey @adminiuga @puddly @TheJulianJES
+/homeassistant/components/zha/ @dmulcahey @Adminiuga @puddly @TheJulianJES
+/tests/components/zha/ @dmulcahey @Adminiuga @puddly @TheJulianJES
 /homeassistant/components/zhong_hong/ @crhan
+/tests/components/zhong_hong/ @crhan
 /homeassistant/components/zimi/ @markhannon
 /tests/components/zimi/ @markhannon
 /homeassistant/components/zinvolt/ @joostlek
@@ -2149,8 +2354,10 @@ CLAUDE.md @home-assistant/core
 /tests/components/zodiac/ @JulienTant
 /homeassistant/components/zone/ @home-assistant/core
 /tests/components/zone/ @home-assistant/core
-/homeassistant/components/zoneminder/ @rohankapoorcom @nabbi
-/tests/components/zoneminder/ @rohankapoorcom @nabbi
+/homeassistant/components/zoneminder/ @SteveGilvarry @nabbi @rohankapoorcom
+/tests/components/zoneminder/ @SteveGilvarry @nabbi @rohankapoorcom
+/homeassistant/components/zonneplan/ @erwindouna
+/tests/components/zonneplan/ @erwindouna
 /homeassistant/components/zwave_js/ @home-assistant/z-wave
 /tests/components/zwave_js/ @home-assistant/z-wave
 /homeassistant/components/zwave_me/ @lawfulchaos @Z-Wave-Me @PoltoS

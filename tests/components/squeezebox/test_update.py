@@ -5,24 +5,23 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.squeezebox.const import (
     SENSOR_UPDATE_INTERVAL,
     STATUS_UPDATE_NEWPLUGINS,
 )
 from homeassistant.components.update import (
-    ATTR_IN_PROGRESS,
     DOMAIN as UPDATE_DOMAIN,
-    SERVICE_INSTALL,
+    UpdateEntityStateAttribute,
+    UpdateService,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, Platform
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
 from .conftest import FAKE_QUERY_RESPONSE
-
-from tests.common import MockConfigEntry, async_fire_time_changed
 
 
 async def test_update_lms(
@@ -88,16 +87,16 @@ async def test_update_plugins_install_fallback(
     ):
         await hass.services.async_call(
             UPDATE_DOMAIN,
-            SERVICE_INSTALL,
+            UpdateService.INSTALL,
             {
-                ATTR_ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
             },
             blocking=True,
         )
 
     state = hass.states.get(entity_id)
     attrs = state.attributes
-    assert attrs[ATTR_IN_PROGRESS]
+    assert attrs[UpdateEntityStateAttribute.IN_PROGRESS]
 
     with (
         patch(
@@ -116,7 +115,7 @@ async def test_update_plugins_install_fallback(
     assert state.state == STATE_ON
 
     attrs = state.attributes
-    assert not attrs[ATTR_IN_PROGRESS]
+    assert not attrs[UpdateEntityStateAttribute.IN_PROGRESS]
 
 
 async def test_update_plugins_install_restart_fail(
@@ -149,9 +148,9 @@ async def test_update_plugins_install_restart_fail(
     ):
         await hass.services.async_call(
             UPDATE_DOMAIN,
-            SERVICE_INSTALL,
+            UpdateService.INSTALL,
             {
-                ATTR_ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
             },
             blocking=True,
         )
@@ -160,7 +159,7 @@ async def test_update_plugins_install_restart_fail(
     assert state.state == STATE_ON
 
     attrs = state.attributes
-    assert not attrs[ATTR_IN_PROGRESS]
+    assert not attrs[UpdateEntityStateAttribute.IN_PROGRESS]
 
 
 async def test_update_plugins_install_ok(
@@ -192,9 +191,9 @@ async def test_update_plugins_install_ok(
     ):
         await hass.services.async_call(
             UPDATE_DOMAIN,
-            SERVICE_INSTALL,
+            UpdateService.INSTALL,
             {
-                ATTR_ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
             },
             blocking=True,
         )
@@ -203,7 +202,7 @@ async def test_update_plugins_install_ok(
     assert state.state == STATE_ON
 
     attrs = state.attributes
-    assert attrs[ATTR_IN_PROGRESS]
+    assert attrs[UpdateEntityStateAttribute.IN_PROGRESS]
 
     resp = copy.deepcopy(FAKE_QUERY_RESPONSE)
     del resp[STATUS_UPDATE_NEWPLUGINS]
@@ -229,4 +228,4 @@ async def test_update_plugins_install_ok(
     assert state.state == STATE_OFF
 
     attrs = state.attributes
-    assert not attrs[ATTR_IN_PROGRESS]
+    assert not attrs[UpdateEntityStateAttribute.IN_PROGRESS]

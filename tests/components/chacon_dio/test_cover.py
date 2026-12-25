@@ -3,27 +3,23 @@
 from collections.abc import Callable
 from unittest.mock import AsyncMock
 
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
-    ATTR_POSITION,
     DOMAIN as COVER_DOMAIN,
-    SERVICE_CLOSE_COVER,
-    SERVICE_OPEN_COVER,
-    SERVICE_SET_COVER_POSITION,
-    SERVICE_STOP_COVER,
+    CoverEntityStateAttribute,
+    CoverService,
+    CoverServiceArgument,
     CoverState,
 )
-from homeassistant.components.homeassistant import SERVICE_UPDATE_ENTITY
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.components.homeassistant import HomeAssistantService
+from homeassistant.const import CommonServiceArgument, TargetKey
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 
 from . import setup_integration
-
-from tests.common import MockConfigEntry, snapshot_platform
 
 COVER_ENTITY_ID = "cover.shutter_mock_1"
 
@@ -63,14 +59,14 @@ async def test_update(
     await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: COVER_ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: COVER_ENTITY_ID},
         blocking=True,
     )
 
     state = hass.states.get(COVER_ENTITY_ID)
     assert state
-    assert state.attributes.get(ATTR_CURRENT_POSITION) == 51
+    assert state.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION) == 51
     assert state.state == CoverState.OPEN
 
 
@@ -87,8 +83,8 @@ async def test_cover_actions(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_CLOSE_COVER,
-        {ATTR_ENTITY_ID: COVER_ENTITY_ID},
+        CoverService.CLOSE,
+        {TargetKey.ENTITY_ID: COVER_ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -97,8 +93,8 @@ async def test_cover_actions(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_STOP_COVER,
-        {ATTR_ENTITY_ID: COVER_ENTITY_ID},
+        CoverService.STOP,
+        {TargetKey.ENTITY_ID: COVER_ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -107,8 +103,8 @@ async def test_cover_actions(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_OPEN_COVER,
-        {ATTR_ENTITY_ID: COVER_ENTITY_ID},
+        CoverService.OPEN,
+        {TargetKey.ENTITY_ID: COVER_ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -117,8 +113,8 @@ async def test_cover_actions(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_SET_COVER_POSITION,
-        {ATTR_POSITION: 25, ATTR_ENTITY_ID: COVER_ENTITY_ID},
+        CoverService.SET_POSITION,
+        {CoverServiceArgument.POSITION: 25, TargetKey.ENTITY_ID: COVER_ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -158,19 +154,19 @@ async def test_cover_callbacks(
     await _callback_device_state_function(79, "stop")
     state = hass.states.get(COVER_ENTITY_ID)
     assert state
-    assert state.attributes.get(ATTR_CURRENT_POSITION) == 79
+    assert state.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION) == 79
     assert state.state == CoverState.OPEN
 
     await _callback_device_state_function(90, "up")
     state = hass.states.get(COVER_ENTITY_ID)
     assert state
-    assert state.attributes.get(ATTR_CURRENT_POSITION) == 90
+    assert state.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION) == 90
     assert state.state == CoverState.OPENING
 
     await _callback_device_state_function(60, "down")
     state = hass.states.get(COVER_ENTITY_ID)
     assert state
-    assert state.attributes.get(ATTR_CURRENT_POSITION) == 60
+    assert state.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION) == 60
     assert state.state == CoverState.CLOSING
 
 

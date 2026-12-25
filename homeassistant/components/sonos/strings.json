@@ -1,10 +1,8 @@
 {
   "config": {
     "abort": {
-      "no_devices_found": "[%key:common::config_flow::abort::no_devices_found%]",
       "not_ipv4_address": "No IPv4 address in SSDP discovery information",
-      "not_sonos_device": "Discovered device is not a Sonos device",
-      "single_instance_allowed": "[%key:common::config_flow::abort::single_instance_allowed%]"
+      "not_sonos_device": "Discovered device is not a Sonos device"
     },
     "step": {
       "confirm": {
@@ -147,6 +145,15 @@
     "invalid_sonos_playlist": {
       "message": "Could not find Sonos playlist: {name}"
     },
+    "join_different_household": {
+      "message": "Cannot join {entity_id} to {target_entity_id} because they belong to different Sonos households."
+    },
+    "media_not_found": {
+      "message": "Media not found: {media_content_type} / {media_content_id}"
+    },
+    "restore_missing_snapshots": {
+      "message": "Restore failed, speakers are missing snapshots: {speakers}"
+    },
     "speaker_not_found": {
       "message": "{entity_id} is not a known Sonos speaker."
     },
@@ -164,12 +171,19 @@
     },
     "upnp_call_failed_music_service_unavailable": {
       "message": "Error on {target} (UPnP error code {error_code}): {error}. This may indicate the selected music service is not available on the speaker."
+    },
+    "websocket_error": {
+      "message": "An error occurred while communicating with the Sonos speaker"
     }
   },
   "issues": {
     "subscriptions_failed": {
-      "description": "Falling back to polling, functionality may be limited.\n\nSonos device at {device_ip} cannot reach Home Assistant at {listener_address}.\n\nSee our [documentation]({sub_fail_url}) for more information on how to solve this issue.",
-      "title": "Networking error: subscriptions failed"
+      "description": "Falling back to polling for {speaker_name}, functionality may be limited.\n\nSonos device at {device_ip} cannot reach Home Assistant at {listener_address}.\n\nSee our [documentation]({sub_fail_url}) for more information on how to solve this issue.",
+      "title": "Networking error: subscriptions failed for {speaker_name}"
+    },
+    "subscriptions_failed_advertise": {
+      "description": "Falling back to polling for {speaker_name}, functionality may be limited.\n\nSonos device at {device_ip} cannot reach Home Assistant at {listener_address} (advertising as {advertise_ip}).\n\nSee our [documentation]({sub_fail_url}) for more information on how to solve this issue.",
+      "title": "[%key:component::sonos::issues::subscriptions_failed::title%]"
     },
     "upnp_disabled": {
       "description": "Unable to connect to Sonos speaker at {device_ip}.\n\nPlease ensure UPnP is enabled on your Sonos system.\n\nOpen the Sonos app on your phone or tablet. Go to Account > Privacy and Security > UPnP. Enable the UPnP setting. Once UPnP is enabled, return to Home Assistant and reload the Sonos integration. The connection should now succeed. See our [documentation]({documentation_url}) for steps to resolve this issue.",
@@ -178,8 +192,8 @@
   },
   "services": {
     "clear_sleep_timer": {
-      "description": "Clears a Sonos timer.",
-      "name": "Clear timer"
+      "description": "Clears the sleep timer on a speaker.",
+      "name": "Clear sleep timer"
     },
     "get_queue": {
       "description": "Returns the contents of the queue.",
@@ -216,14 +230,14 @@
       "name": "Restore"
     },
     "set_sleep_timer": {
-      "description": "Sets a Sonos timer.",
+      "description": "Sets a sleep timer that gradually fades out a speaker.",
       "fields": {
         "sleep_time": {
-          "description": "Number of seconds to set the timer.",
-          "name": "Sleep Time"
+          "description": "Sleep timer duration in seconds.",
+          "name": "Sleep time"
         }
       },
-      "name": "Set timer"
+      "name": "Set sleep timer"
     },
     "snapshot": {
       "description": "Takes a snapshot of a media player.",

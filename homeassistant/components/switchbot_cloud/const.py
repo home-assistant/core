@@ -24,8 +24,6 @@ VACUUM_FAN_SPEED_MAX = "max"
 
 CLIMATE_PRESET_SCHEDULE = "schedule"
 
-AI_ART_FRAME_UPLOAD_IMAGE_SERVICE = "upload_art_frame_image"
-
 AFTER_COMMAND_REFRESH = 5
 COVER_ENTITY_AFTER_COMMAND_REFRESH = 10
 SMART_RADIATOR_THERMOSTAT_AFTER_COMMAND_REFRESH = 30
@@ -36,6 +34,34 @@ HUMIDITY_LEVELS = {
     100: 103,  # High humidity mode
 }
 
+NIGHT_LIGHT_ON = "on"
+NIGHT_LIGHT_OFF = "off"
+NIGHT_LIGHT_BRIGHT = "bright"
+NIGHT_LIGHT_SOFT = "soft"
+
+STANDING_FAN_NIGHT_LIGHT_PARAMETERS_MAP = {
+    NIGHT_LIGHT_ON: "on",
+    NIGHT_LIGHT_OFF: "off",
+    NIGHT_LIGHT_BRIGHT: "1",
+    NIGHT_LIGHT_SOFT: "2",
+}
+
+BATTERY_CIRCULATOR_FAN_2_PRO_NIGHT_LIGHT_PARAMETERS_MAP = {
+    NIGHT_LIGHT_ON: "on",
+    NIGHT_LIGHT_OFF: "off",
+    NIGHT_LIGHT_BRIGHT: "0",
+    NIGHT_LIGHT_SOFT: "1",
+}
+
+
+CURTAIN_MODE_NORMAL = "normal"
+CURTAIN_MODE_SILENT = "silent"
+
+CURTAIN_MODE_MAP = {
+    CURTAIN_MODE_NORMAL: "0",
+    CURTAIN_MODE_SILENT: "1",
+}
+
 
 @dataclass(frozen=True)
 class SwitchbotCloudDeviceConfig:
@@ -43,6 +69,7 @@ class SwitchbotCloudDeviceConfig:
 
     webhook: bool
     entity_config: tuple[Platform, ...]
+    poll_with_webhook: bool = False
 
 
 DEVICE_SUPPORT_MAP: Final[dict[str, SwitchbotCloudDeviceConfig]] = {
@@ -56,6 +83,9 @@ DEVICE_SUPPORT_MAP: Final[dict[str, SwitchbotCloudDeviceConfig]] = {
         True, entity_config=(Platform.BINARY_SENSOR, Platform.SENSOR)
     ),
     "Hub 3": SwitchbotCloudDeviceConfig(
+        True, entity_config=(Platform.BINARY_SENSOR, Platform.SENSOR)
+    ),
+    "Hub 4": SwitchbotCloudDeviceConfig(
         True, entity_config=(Platform.BINARY_SENSOR, Platform.SENSOR)
     ),
     "Home Climate Panel": SwitchbotCloudDeviceConfig(
@@ -73,6 +103,9 @@ DEVICE_SUPPORT_MAP: Final[dict[str, SwitchbotCloudDeviceConfig]] = {
         True, entity_config=(Platform.BINARY_SENSOR, Platform.SENSOR, Platform.LOCK)
     ),
     "Smart Lock Ultra": SwitchbotCloudDeviceConfig(
+        True, entity_config=(Platform.SENSOR, Platform.BINARY_SENSOR, Platform.LOCK)
+    ),
+    "Smart Lock Ultra Max": SwitchbotCloudDeviceConfig(
         True, entity_config=(Platform.SENSOR, Platform.BINARY_SENSOR, Platform.LOCK)
     ),
     "Smart Lock Vision": SwitchbotCloudDeviceConfig(
@@ -96,6 +129,19 @@ DEVICE_SUPPORT_MAP: Final[dict[str, SwitchbotCloudDeviceConfig]] = {
     "Smart Lock Pro Wifi": SwitchbotCloudDeviceConfig(
         True, entity_config=(Platform.SENSOR, Platform.BINARY_SENSOR, Platform.LOCK)
     ),
+    "Smart Lock Nano": SwitchbotCloudDeviceConfig(
+        True, entity_config=(Platform.SENSOR, Platform.BINARY_SENSOR, Platform.LOCK)
+    ),
+    "Smart SwitchBot UWB Lock": SwitchbotCloudDeviceConfig(
+        True, entity_config=(Platform.SENSOR, Platform.BINARY_SENSOR, Platform.LOCK)
+    ),
+    "Keypad Touch": SwitchbotCloudDeviceConfig(False, entity_config=(Platform.SENSOR,)),
+    "Keypad Vision": SwitchbotCloudDeviceConfig(
+        False, entity_config=(Platform.SENSOR,)
+    ),
+    "Keypad Vision Pro": SwitchbotCloudDeviceConfig(
+        False, entity_config=(Platform.SENSOR,)
+    ),
     "Strip Light": SwitchbotCloudDeviceConfig(True, entity_config=(Platform.LIGHT,)),
     "Strip Light 3": SwitchbotCloudDeviceConfig(True, entity_config=(Platform.LIGHT,)),
     "Floor Lamp": SwitchbotCloudDeviceConfig(True, entity_config=(Platform.LIGHT,)),
@@ -113,6 +159,9 @@ DEVICE_SUPPORT_MAP: Final[dict[str, SwitchbotCloudDeviceConfig]] = {
     "Ceiling Light Pro": SwitchbotCloudDeviceConfig(
         True, entity_config=(Platform.LIGHT,)
     ),
+    "RGBICWW Ceiling Light": SwitchbotCloudDeviceConfig(
+        True, entity_config=(Platform.LIGHT,)
+    ),
     "RGBIC Neon Wire Rope Light": SwitchbotCloudDeviceConfig(
         True, entity_config=(Platform.LIGHT,)
     ),
@@ -126,15 +175,23 @@ DEVICE_SUPPORT_MAP: Final[dict[str, SwitchbotCloudDeviceConfig]] = {
     "AI Art Frame": SwitchbotCloudDeviceConfig(
         True, entity_config=(Platform.SENSOR, Platform.BUTTON, Platform.IMAGE)
     ),
+    "AI Art Frame 2": SwitchbotCloudDeviceConfig(
+        True,
+        entity_config=(Platform.SENSOR, Platform.BUTTON, Platform.IMAGE),
+        poll_with_webhook=True,
+    ),
+    "Robot Vacuum Cleaner K11 Plus Pro": SwitchbotCloudDeviceConfig(
+        True, entity_config=(Platform.VACUUM, Platform.SENSOR)
+    ),
     "Circulator Fan": SwitchbotCloudDeviceConfig(True, entity_config=(Platform.FAN,)),
     "Standing Fan": SwitchbotCloudDeviceConfig(
-        True, entity_config=(Platform.SENSOR, Platform.FAN)
+        True, entity_config=(Platform.SENSOR, Platform.FAN, Platform.SELECT)
     ),
     "Battery Circulator Fan": SwitchbotCloudDeviceConfig(
-        True, entity_config=(Platform.SENSOR, Platform.FAN)
+        True, entity_config=(Platform.SENSOR, Platform.FAN, Platform.SELECT)
     ),
     "Battery Circulator Fan 2 Pro": SwitchbotCloudDeviceConfig(
-        True, entity_config=(Platform.SENSOR, Platform.FAN)
+        True, entity_config=(Platform.SENSOR, Platform.FAN, Platform.SELECT)
     ),
     "Water Detector": SwitchbotCloudDeviceConfig(
         True, entity_config=(Platform.SENSOR, Platform.BINARY_SENSOR)
@@ -145,6 +202,9 @@ DEVICE_SUPPORT_MAP: Final[dict[str, SwitchbotCloudDeviceConfig]] = {
     "Curtain3": SwitchbotCloudDeviceConfig(
         True, entity_config=(Platform.SENSOR, Platform.BINARY_SENSOR, Platform.COVER)
     ),
+    "Curtain4": SwitchbotCloudDeviceConfig(
+        True, entity_config=(Platform.SENSOR, Platform.BINARY_SENSOR, Platform.COVER)
+    ),
     "Roller Shade": SwitchbotCloudDeviceConfig(
         True, entity_config=(Platform.SENSOR, Platform.BINARY_SENSOR, Platform.COVER)
     ),
@@ -153,5 +213,36 @@ DEVICE_SUPPORT_MAP: Final[dict[str, SwitchbotCloudDeviceConfig]] = {
     ),
     "Garage Door Opener": SwitchbotCloudDeviceConfig(
         True, entity_config=(Platform.BINARY_SENSOR, Platform.COVER)
+    ),
+    "Plug": SwitchbotCloudDeviceConfig(False, entity_config=(Platform.SWITCH,)),
+    "Plug Mini (US)": SwitchbotCloudDeviceConfig(
+        True, entity_config=(Platform.SWITCH, Platform.SENSOR)
+    ),
+    "Plug Mini (JP)": SwitchbotCloudDeviceConfig(
+        True, entity_config=(Platform.SWITCH, Platform.SENSOR)
+    ),
+    "Plug Mini (EU)": SwitchbotCloudDeviceConfig(
+        True, entity_config=(Platform.SWITCH, Platform.SENSOR, Platform.BINARY_SENSOR)
+    ),
+    "Plug Mini (IT)": SwitchbotCloudDeviceConfig(
+        True, entity_config=(Platform.SWITCH, Platform.SENSOR, Platform.BINARY_SENSOR)
+    ),
+    "Smart Radiator Thermostat": SwitchbotCloudDeviceConfig(
+        False, entity_config=(Platform.CLIMATE, Platform.SENSOR)
+    ),
+    "Relay Switch 1": SwitchbotCloudDeviceConfig(
+        False, entity_config=(Platform.SWITCH,)
+    ),
+    "Relay Switch 1PM": SwitchbotCloudDeviceConfig(
+        False, entity_config=(Platform.SWITCH, Platform.SENSOR)
+    ),
+    "Relay Switch 2PM": SwitchbotCloudDeviceConfig(
+        False, entity_config=(Platform.SWITCH, Platform.SENSOR)
+    ),
+    "Humidifier": SwitchbotCloudDeviceConfig(
+        False, entity_config=(Platform.HUMIDIFIER, Platform.SENSOR)
+    ),
+    "Humidifier2": SwitchbotCloudDeviceConfig(
+        False, entity_config=(Platform.HUMIDIFIER,)
     ),
 }

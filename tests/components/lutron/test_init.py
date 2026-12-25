@@ -2,26 +2,28 @@
 
 from typing import Any, cast
 from unittest.mock import MagicMock
+from urllib.error import URLError
 
 from pylutron import LutronException
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.lutron.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.setup import async_setup_component
-
-from tests.common import MockConfigEntry
 
 
 async def test_setup_entry(
-    hass: HomeAssistant, mock_lutron: MagicMock, mock_config_entry: MockConfigEntry
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_lutron: MagicMock,
+    mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test setting up the integration."""
     mock_config_entry.add_to_hass(hass)
 
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     assert mock_config_entry.runtime_data.client is mock_lutron
@@ -29,7 +31,6 @@ async def test_setup_entry(
 
     # Verify that the unique ID is generated correctly.
     # This prevents regression in unique ID generation which would be a breaking change.
-    entity_registry = er.async_get(hass)  # pylint: disable=home-assistant-tests-registry-fixtures
     # The light from mock_lutron has uuid="light_uuid" and guid="12345678901"
     expected_unique_id = "12345678901_light_uuid"
     entry = entity_registry.async_get("light.test_area_test_light")
@@ -42,24 +43,44 @@ async def test_unload_entry(
     """Test unloading the integration."""
     mock_config_entry.add_to_hass(hass)
 
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
 
-@pytest.mark.parametrize("method", ["load_xml_db", "connect"])
+@pytest.mark.parametrize(
+    ("method", "error"),
+    [
+        pytest.param(
+            "load_xml_db",
+            LutronException("load_xml_db failed"),
+            id="load_xml_db_lutron",
+        ),
+        pytest.param(
+            "load_xml_db",
+            URLError(OSError(111, "Connection refused")),
+            id="load_xml_db_urlerror",
+        ),
+        pytest.param(
+            "load_xml_db", TimeoutError("timed out"), id="load_xml_db_timeout"
+        ),
+        pytest.param("connect", LutronException("connect failed"), id="connect_lutron"),
+        pytest.param("connect", OSError(113, "No route to host"), id="connect_oserror"),
+    ],
+)
 async def test_setup_entry_not_ready(
     hass: HomeAssistant,
     mock_lutron: MagicMock,
     mock_config_entry: MockConfigEntry,
     method: str,
+    error: Exception,
 ) -> None:
-    """Test setting up the integration when Lutron repeater is not ready."""
+    """Test that transient connection failures retry setup."""
     mock_config_entry.add_to_hass(hass)
 
-    getattr(mock_lutron, method).side_effect = LutronException(f"{method} failed")
+    getattr(mock_lutron, method).side_effect = error
 
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
@@ -68,7 +89,11 @@ async def test_setup_entry_not_ready(
 
 
 async def test_unique_id_migration(
-    hass: HomeAssistant, mock_lutron: MagicMock, mock_config_entry: MockConfigEntry
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    mock_lutron: MagicMock,
+    mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test migration of legacy unique IDs to the newer UUID-based format.
 
@@ -81,9 +106,6 @@ async def test_unique_id_migration(
 
     # Setup registries with an entry using the "legacy" unique ID format.
     # This simulates a user who had configured the integration in an older version.
-    entity_registry = er.async_get(hass)  # pylint: disable=home-assistant-tests-registry-fixtures
-    device_registry = dr.async_get(hass)  # pylint: disable=home-assistant-tests-registry-fixtures
-
     legacy_unique_id = "12345678901_light_legacy_uuid"
     new_unique_id = "12345678901_light_uuid"
 
@@ -111,7 +133,7 @@ async def test_unique_id_migration(
     # Trigger the integration setup.
     # The async_setup_entry logic will detect the legacy IDs in the registry
     # and update them to the new UUIDs provided by the mock_lutron fixture.
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     # Verify that the entity's unique ID has been updated to the new format.
@@ -258,7 +280,7 @@ async def test_via_device_id(
     """Test that devices are linked to the main repeater via via_device_id."""
     mock_config_entry.add_to_hass(hass)
 
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     controller_guid = mock_lutron.guid
@@ -295,7 +317,7 @@ async def test_via_device_id_main_repeater_keypad(
     mock_config_entry.add_to_hass(hass)
     mock_lutron.areas[0].keypads[0].type = "MAIN_REPEATER"
 
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     controller_guid = mock_lutron.guid

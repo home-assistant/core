@@ -10,7 +10,8 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from . import SwitchbotCloudConfigEntry, SwitchBotCoordinator
+from . import SwitchbotCloudConfigEntry
+from .coordinator import SwitchBotCoordinator
 from .entity import SwitchBotCloudEntity
 
 
@@ -58,7 +59,7 @@ class SwitchBotCloudImage(SwitchBotCloudEntity, ImageEntity):
     @override
     def _set_attributes(self) -> None:
         """Set attributes from coordinator data."""
-        if self.coordinator.data is None:
+        if self.coordinator.data is None or "imageUrl" not in self.coordinator.data:
             return
         self._attr_image_last_updated = dt_util.utcnow()
         self._attr_image_url = self.coordinator.data.get("imageUrl")

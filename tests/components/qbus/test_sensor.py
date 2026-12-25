@@ -3,13 +3,16 @@
 from collections.abc import Awaitable, Callable
 from unittest.mock import patch
 
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_mqtt_message,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, Platform
+from homeassistant.const import EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-
-from tests.common import MockConfigEntry, async_fire_mqtt_message, snapshot_platform
 
 _TOPIC_WEATHER_STATE = "cloudapp/QBUSMQTTGW/UL1/UL60/state"
 
@@ -36,7 +39,7 @@ async def test_sensor_gauge_unit_applied(
 
     entity = hass.states.get("sensor.garage_energie")
     assert entity
-    assert entity.attributes[ATTR_UNIT_OF_MEASUREMENT] == "Wh"
+    assert entity.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "Wh"
 
 
 async def test_sensor_gauge_unit_missing(
@@ -46,7 +49,7 @@ async def test_sensor_gauge_unit_missing(
 
     entity = hass.states.get("sensor.tuin_luchtkwaliteit")
     assert entity
-    assert entity.attributes[ATTR_UNIT_OF_MEASUREMENT] == "ppm"
+    assert entity.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "ppm"
 
 
 async def test_weather_lux_uses_scale_factor(

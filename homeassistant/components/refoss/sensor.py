@@ -23,8 +23,9 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
-from .bridge import RefossConfigEntry, RefossDataUpdateCoordinator
+from .bridge import RefossConfigEntry
 from .const import CHANNEL_DISPLAY_NAME, DISPATCH_DEVICE_DISCOVERED, LOGGER, SENSOR_EM
+from .coordinator import RefossDataUpdateCoordinator
 from .entity import RefossEntity
 
 
@@ -163,6 +164,20 @@ class RefossSensor(RefossEntity, SensorEntity):
         device_type = coordinator.device.device_type
         channel_name = CHANNEL_DISPLAY_NAME[device_type][channel]
         self._attr_translation_placeholders = {"channel_name": channel_name}
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the device sent a valid reading.
+
+        Right after a reboot the device reports 0 for every value, voltage
+        included. Treat that frame as unavailable, so the monthly energy
+        counter is not read as a reset and counted twice.
+        """
+        device = self.coordinator.device
+        return super().available and any(
+            device.get_value(channel, "voltage") for channel in device.channels
+        )
 
     @property
     @override

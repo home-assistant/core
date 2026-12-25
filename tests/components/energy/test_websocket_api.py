@@ -4,6 +4,12 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, flush_store, mock_platform
+from pytest_homeassistant.components.recorder.common import (
+    async_recorder_block_till_done,
+    async_wait_recording_done,
+)
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.energy import DOMAIN, data, is_configured
 from homeassistant.components.recorder import Recorder
@@ -13,18 +19,23 @@ from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
-from tests.common import MockConfigEntry, flush_store, mock_platform
-from tests.components.recorder.common import (
-    async_recorder_block_till_done,
-    async_wait_recording_done,
-)
-from tests.typing import WebSocketGenerator
-
 
 @pytest.fixture(autouse=True)
 async def setup_integration(recorder_mock: Recorder, hass: HomeAssistant) -> None:
     """Set up the integration."""
     assert await async_setup_component(hass, DOMAIN, {})
+
+
+def _without_legacy_keys(result: dict[str, Any]) -> dict[str, Any]:
+    """Return the preferences in a result, without the deprecated keys."""
+    return {
+        "sources": result["sources"],
+        "devices": result["devices"],
+        "fixed_costs": [
+            {key: value for key, value in fixed_cost.items() if key != "type"}
+            for fixed_cost in result["fixed_costs"]
+        ],
+    }
 
 
 @pytest.fixture
@@ -81,7 +92,16 @@ async def test_get_preferences_default(
 
     assert msg["id"] == 5
     assert msg["success"]
-    assert msg["result"] == data.EnergyManager.default_preferences()
+    assert msg["result"] == {
+        "sources": [],
+        "devices": [],
+        "fixed_costs": [],
+        "energy_sources": [],
+        "device_consumption": [],
+        "device_consumption_gas": [],
+        "device_consumption_water": [],
+        "device_consumption_heat": [],
+    }
 
 
 async def test_save_preferences(
@@ -89,6 +109,7 @@ async def test_save_preferences(
     hass_ws_client: WebSocketGenerator,
     hass_storage: dict[str, Any],
     mock_energy_platform,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test we can save preferences."""
     await hass.async_block_till_done()
@@ -103,13 +124,14 @@ async def test_save_preferences(
 
     assert msg["id"] == 5
     assert msg["success"]
-    assert msg["result"] == default_prefs
+    assert _without_legacy_keys(msg["result"]) == default_prefs
 
     new_prefs = {
-        "energy_sources": [
+        "sources": [
             # Grid 1: heat_pump_meter paired with return_to_grid_peak + power
             {
-                "type": "grid",
+                "resource": "electricity",
+                "type": "meter",
                 "stat_energy_from": "sensor.heat_pump_meter",
                 "stat_energy_to": "sensor.return_to_grid_peak",
                 "stat_cost": "heat_pump_kwh_cost",
@@ -119,12 +141,12 @@ async def test_save_preferences(
                 "entity_energy_price_export": None,
                 "number_energy_price_export": None,
                 "stat_rate": "sensor.grid_power",
-                "cost_adjustment_day": 1.2,
                 "name": "Main Grid",
             },
             # Grid 2: heat_pump_meter_2 paired with return_to_grid_offpeak
             {
-                "type": "grid",
+                "resource": "electricity",
+                "type": "meter",
                 "stat_energy_from": "sensor.heat_pump_meter_2",
                 "stat_energy_to": "sensor.return_to_grid_offpeak",
                 "stat_cost": None,
@@ -133,39 +155,95 @@ async def test_save_preferences(
                 "number_energy_price": 0.20,
                 "entity_energy_price_export": None,
                 "number_energy_price_export": 0.20,
-                "cost_adjustment_day": 1.2,
             },
             {
-                "type": "solar",
+                "resource": "electricity",
+                "type": "production",
                 "stat_energy_from": "my_solar_production",
                 "stat_rate": "my_solar_power",
                 "config_entry_solar_forecast": ["predicted_config_entry"],
                 "name": "Panels",
             },
             {
-                "type": "battery",
+                "resource": "electricity",
+                "type": "storage",
                 "stat_energy_from": "my_battery_draining",
                 "stat_energy_to": "my_battery_charging",
                 "stat_rate": "my_battery_power",
                 "stat_soc": "sensor.my_battery_state_of_charge",
+                "entity_capacity": "sensor.my_battery_capacity",
                 "name": "Battery",
             },
-            {"type": "gas", "stat_energy_from": "sensor.gas", "name": "My gas"},
-            {"type": "water", "stat_energy_from": "sensor.water", "name": "My water"},
-        ],
-        "device_consumption": [
             {
+                "resource": "gas",
+                "type": "meter",
+                "stat_energy_from": "sensor.gas",
+                "stat_cost": None,
+                "entity_energy_price": None,
+                "number_energy_price": None,
+                "name": "My gas",
+            },
+            {
+                "resource": "water",
+                "type": "meter",
+                "stat_energy_from": "sensor.water",
+                "stat_cost": None,
+                "entity_energy_price": None,
+                "number_energy_price": None,
+                "name": "My water",
+            },
+            {
+                "resource": "heat",
+                "type": "meter",
+                "stat_energy_from": "sensor.heat",
+                "stat_cost": None,
+                "entity_energy_price": None,
+                "number_energy_price": None,
+                "name": "My heat",
+            },
+        ],
+        "devices": [
+            {
+                "resource": "electricity",
                 "stat_consumption": "some_device_usage",
                 "name": "My Device",
                 "included_in_stat": "sensor.some_other_device",
                 "stat_rate": "sensor.some_device_power",
-            }
-        ],
-        "device_consumption_water": [
+            },
             {
+                "resource": "gas",
+                "stat_consumption": "sensor.gas_meter",
+                "name": "Gas Meter",
+            },
+            {
+                "resource": "water",
                 "stat_consumption": "sensor.water_meter",
                 "name": "Water Meter",
-            }
+            },
+            {
+                "resource": "heat",
+                "stat_consumption": "sensor.heat_meter",
+                "stat_rate": "sensor.heat_meter_power",
+                "name": "Heat Meter",
+            },
+        ],
+        "fixed_costs": [
+            {
+                "id": "standing_charge",
+                "resource": "electricity",
+                "name": "Standing charge",
+                "number_amount": 0.62,
+                "entity_amount": None,
+                "period": "day",
+            },
+            {
+                "id": "gas_standing_charge",
+                "resource": "gas",
+                "name": "Gas standing charge",
+                "number_amount": None,
+                "entity_amount": "sensor.gas_standing_charge",
+                "period": "month",
+            },
         ],
     }
 
@@ -175,7 +253,7 @@ async def test_save_preferences(
 
     assert msg["id"] == 6
     assert msg["success"]
-    assert msg["result"] == new_prefs
+    assert _without_legacy_keys(msg["result"]) == new_prefs
 
     assert data.STORAGE_KEY not in hass_storage, "expected not to be written yet"
 
@@ -199,14 +277,19 @@ async def test_save_preferences(
                 "sensor.return_to_grid_offpeak_compensation"
             ),
         },
+        "fixed_cost_sensors": {
+            "standing_charge": "sensor.standing_charge_fixed_cost",
+            "gas_standing_charge": "sensor.gas_standing_charge_fixed_cost",
+        },
         "solar_forecast_domains": ["some_domain"],
     }
 
     # Prefs with limited options (defaults will be applied by schema)
     new_prefs_2 = {
-        "energy_sources": [
+        "sources": [
             {
-                "type": "grid",
+                "resource": "electricity",
+                "type": "meter",
                 "stat_energy_from": "sensor.heat_pump_meter",
                 "stat_energy_to": None,
                 "stat_cost": None,
@@ -215,10 +298,10 @@ async def test_save_preferences(
                 "number_energy_price": None,
                 "entity_energy_price_export": None,
                 "number_energy_price_export": None,
-                "cost_adjustment_day": 1.2,
             },
             {
-                "type": "solar",
+                "resource": "electricity",
+                "type": "production",
                 "stat_energy_from": "my_solar_production",
                 "config_entry_solar_forecast": None,
             },
@@ -231,7 +314,87 @@ async def test_save_preferences(
 
     assert msg["id"] == 8
     assert msg["success"]
-    assert msg["result"] == {**new_prefs, **new_prefs_2}
+    assert _without_legacy_keys(msg["result"]) == {**new_prefs, **new_prefs_2}
+    assert "deprecated" not in caplog.text
+
+
+async def test_save_preferences_drops_cost_adjustment_day(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test cost_adjustment_day is still accepted but not stored."""
+    client = await hass_ws_client(hass)
+
+    await client.send_json(
+        {
+            "id": 5,
+            "type": "energy/save_prefs",
+            "sources": [
+                {
+                    "resource": "electricity",
+                    "type": "meter",
+                    "stat_energy_from": "sensor.heat_pump_meter",
+                    "cost_adjustment_day": 0,
+                }
+            ],
+        }
+    )
+
+    msg = await client.receive_json()
+
+    assert msg["id"] == 5
+    assert msg["success"]
+    assert msg["result"]["sources"] == [
+        {
+            "resource": "electricity",
+            "type": "meter",
+            "stat_energy_from": "sensor.heat_pump_meter",
+            "stat_energy_to": None,
+            "stat_cost": None,
+            "stat_compensation": None,
+            "entity_energy_price": None,
+            "number_energy_price": None,
+            "entity_energy_price_export": None,
+            "number_energy_price_export": None,
+        }
+    ]
+
+
+async def test_save_preferences_meter_cost_defaults(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test gas and water meters store the cost keys they leave out as None."""
+    client = await hass_ws_client(hass)
+
+    await client.send_json(
+        {
+            "id": 5,
+            "type": "energy/save_prefs",
+            "sources": [
+                {
+                    "resource": resource,
+                    "type": "meter",
+                    "stat_energy_from": f"sensor.{resource}",
+                    "number_energy_price": 0.5,
+                }
+                for resource in ("gas", "water")
+            ],
+        }
+    )
+
+    msg = await client.receive_json()
+
+    assert msg["success"]
+    assert msg["result"]["sources"] == [
+        {
+            "resource": resource,
+            "type": "meter",
+            "stat_energy_from": f"sensor.{resource}",
+            "stat_cost": None,
+            "entity_energy_price": None,
+            "number_energy_price": 0.5,
+        }
+        for resource in ("gas", "water")
+    ]
 
 
 async def test_handle_duplicate_from_stat(
@@ -245,16 +408,16 @@ async def test_handle_duplicate_from_stat(
         {
             "id": 5,
             "type": "energy/save_prefs",
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_energy_from": "sensor.heat_pump_meter",
-                    "cost_adjustment_day": 0,
                 },
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_energy_from": "sensor.heat_pump_meter",
-                    "cost_adjustment_day": 0,
                 },
             ],
         }
@@ -280,9 +443,14 @@ async def test_validate(
     assert msg["id"] == 5
     assert msg["success"]
     assert msg["result"] == {
+        "sources": [],
+        "devices": [],
+        "fixed_costs": [],
         "energy_sources": [],
         "device_consumption": [],
+        "device_consumption_gas": [],
         "device_consumption_water": [],
+        "device_consumption_heat": [],
     }
 
 
@@ -296,9 +464,10 @@ async def test_get_solar_forecast(
     manager = await data.async_get_manager(hass)
 
     manager.data = data.EnergyManager.default_preferences()
-    manager.data["energy_sources"].append(
+    manager.data["sources"].append(
         {
-            "type": "solar",
+            "resource": "electricity",
+            "type": "production",
             "stat_energy_from": "my_solar_production",
             "config_entry_solar_forecast": [entry.entry_id],
         }
@@ -1009,6 +1178,151 @@ async def test_fossil_energy_consumption(
     }
 
 
+@pytest.mark.freeze_time("2021-08-01 00:00:00+00:00")
+async def test_fossil_energy_consumption_partial_month(
+    recorder_mock: Recorder, hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test fossil_energy_consumption includes a trailing partial month."""
+    now = dt_util.utcnow()
+    later = dt_util.as_utc(dt_util.parse_datetime("2022-09-01 00:00:00"))
+
+    await async_setup_component(hass, "history", {})
+    await async_setup_component(hass, "sensor", {})
+    await async_recorder_block_till_done(hass)
+
+    period1 = dt_util.as_utc(dt_util.parse_datetime("2021-09-01 00:00:00"))
+    period2 = dt_util.as_utc(dt_util.parse_datetime("2021-09-15 12:00:00"))
+
+    external_energy_statistics = (
+        {
+            "start": period1,
+            "last_reset": None,
+            "state": 0,
+            "sum": 2,
+        },
+        {
+            "start": period2,
+            "last_reset": None,
+            "state": 1,
+            "sum": 5,
+        },
+    )
+    external_energy_metadata = {
+        "has_sum": True,
+        "mean_type": StatisticMeanType.NONE,
+        "name": "Total imported energy",
+        "source": "test",
+        "statistic_id": "test:total_energy_import",
+        "unit_class": "energy",
+        "unit_of_measurement": "kWh",
+    }
+
+    async_add_external_statistics(
+        hass, external_energy_metadata, external_energy_statistics
+    )
+    await async_wait_recording_done(hass)
+
+    client = await hass_ws_client()
+    await client.send_json(
+        {
+            "id": 1,
+            "type": "energy/fossil_energy_consumption",
+            "start_time": now.isoformat(),
+            "end_time": later.isoformat(),
+            "energy_statistic_ids": ["test:total_energy_import"],
+            "co2_statistic_id": "test:co2_ratio_missing",
+            "period": "month",
+        }
+    )
+    response = await client.receive_json()
+    assert response["success"]
+    # The data ends mid-month, the partial month must still be reported
+    assert response["result"] == {period1.isoformat(): pytest.approx(5.0)}
+
+
+@pytest.mark.freeze_time("2021-08-01 00:00:00+00:00")
+@pytest.mark.parametrize(
+    ("period", "first_stat", "last_stat", "first_bucket"),
+    [
+        # A fixed 1-day offset from the first hour of the 25h day 2021-10-31
+        # would still be on that day
+        ("day", "2021-10-30 12:00:00", "2021-10-31 00:00:00", "2021-10-30 00:00:00"),
+        # A fixed 31-day offset from the first hour of October would still be
+        # in October because the clocks go back on 2021-10-31
+        ("month", "2021-09-15 00:00:00", "2021-10-01 00:00:00", "2021-09-01 00:00:00"),
+    ],
+)
+async def test_fossil_energy_consumption_trailing_period_dst(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    period: str,
+    first_stat: str,
+    last_stat: str,
+    first_bucket: str,
+) -> None:
+    """Test the trailing period is kept when a DST change follows the last hour."""
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    now = dt_util.utcnow()
+    later = dt_util.as_utc(dt_util.parse_datetime("2022-09-01 00:00:00"))
+
+    await async_setup_component(hass, "history", {})
+    await async_setup_component(hass, "sensor", {})
+    await async_recorder_block_till_done(hass)
+
+    period1 = dt_util.as_utc(dt_util.parse_datetime(first_stat))
+    period2 = dt_util.as_utc(dt_util.parse_datetime(last_stat))
+    first_period_start = dt_util.as_utc(dt_util.parse_datetime(first_bucket))
+
+    external_energy_statistics = (
+        {
+            "start": period1,
+            "last_reset": None,
+            "state": 0,
+            "sum": 2,
+        },
+        {
+            "start": period2,
+            "last_reset": None,
+            "state": 1,
+            "sum": 5,
+        },
+    )
+    external_energy_metadata = {
+        "has_sum": True,
+        "mean_type": StatisticMeanType.NONE,
+        "name": "Total imported energy",
+        "source": "test",
+        "statistic_id": "test:total_energy_import",
+        "unit_class": "energy",
+        "unit_of_measurement": "kWh",
+    }
+
+    async_add_external_statistics(
+        hass, external_energy_metadata, external_energy_statistics
+    )
+    await async_wait_recording_done(hass)
+
+    client = await hass_ws_client()
+    await client.send_json(
+        {
+            "id": 1,
+            "type": "energy/fossil_energy_consumption",
+            "start_time": now.isoformat(),
+            "end_time": later.isoformat(),
+            "energy_statistic_ids": ["test:total_energy_import"],
+            "co2_statistic_id": "test:co2_ratio_missing",
+            "period": period,
+        }
+    )
+    response = await client.receive_json()
+    assert response["success"]
+    assert response["result"] == {
+        first_period_start.isoformat(): pytest.approx(2.0),
+        period2.isoformat(): pytest.approx(3.0),
+    }
+
+
 async def test_fossil_energy_consumption_checks(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator
 ) -> None:
@@ -1236,3 +1550,626 @@ async def test_fossil_energy_consumption_missing_sum(
     response = await client.receive_json()
     assert response["success"]
     assert response["result"] == {}
+
+
+async def test_save_home_source(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test a whole-home consumption meter can be saved."""
+    client = await hass_ws_client(hass)
+    sources = [
+        {
+            "resource": "electricity",
+            "type": "production",
+            "stat_energy_from": "sensor.solar_production",
+            "config_entry_solar_forecast": None,
+        },
+        {
+            "resource": "electricity",
+            "type": "home",
+            "stat_energy_to": "sensor.home_energy",
+            "stat_rate": "sensor.home_power",
+            "name": "Main meter",
+        },
+    ]
+
+    await client.send_json({"id": 5, "type": "energy/save_prefs", "sources": sources})
+    msg = await client.receive_json()
+
+    assert msg["id"] == 5
+    assert msg["success"]
+    assert msg["result"]["sources"] == sources
+
+    await client.send_json({"id": 6, "type": "energy/get_prefs"})
+    msg = await client.receive_json()
+
+    assert msg["result"]["sources"] == sources
+
+
+@pytest.mark.parametrize(
+    "energy_sources",
+    [
+        pytest.param(
+            [
+                {
+                    "resource": "electricity",
+                    "type": "home",
+                    "stat_energy_to": "sensor.home_a",
+                },
+                {
+                    "resource": "electricity",
+                    "type": "home",
+                    "stat_energy_to": "sensor.home_b",
+                },
+            ],
+            id="two_home_sources",
+        ),
+        pytest.param(
+            [{"resource": "electricity", "type": "home"}], id="missing_stat_energy_to"
+        ),
+    ],
+)
+async def test_save_home_source_invalid(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    energy_sources: list[dict[str, Any]],
+) -> None:
+    """Test invalid home source configurations are rejected."""
+    client = await hass_ws_client(hass)
+
+    await client.send_json(
+        {"id": 5, "type": "energy/save_prefs", "sources": energy_sources}
+    )
+    msg = await client.receive_json()
+
+    assert msg["id"] == 5
+    assert not msg["success"]
+    assert msg["error"]["code"] == "invalid_format"
+
+
+async def test_save_battery_directions(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test a battery measured per direction next to one measured in total."""
+    client = await hass_ws_client(hass)
+    total_battery = {
+        "resource": "electricity",
+        "type": "storage",
+        "stat_energy_from": "sensor.battery_energy_from",
+        "stat_energy_to": "sensor.battery_energy_to",
+    }
+    directions_battery = {
+        "resource": "electricity",
+        "type": "storage",
+        "stat_energy_from_grid": "sensor.battery_from_grid",
+        "stat_energy_from_solar": "sensor.battery_from_solar",
+        "stat_energy_to_home": "sensor.battery_to_home",
+        "rate_config": {
+            "stat_rate_from_solar": "sensor.battery_from_solar_power",
+            "stat_rate_to_home": "sensor.battery_to_home_power",
+        },
+    }
+
+    await client.send_json(
+        {
+            "id": 5,
+            "type": "energy/save_prefs",
+            "sources": [total_battery, directions_battery],
+        }
+    )
+    msg = await client.receive_json()
+
+    assert msg["success"]
+    saved = [
+        total_battery,
+        {
+            **directions_battery,
+            "stat_rate": "sensor.energy_battery_battery_from_solar_power"
+            "_battery_to_home_power_net_power",
+        },
+    ]
+    assert msg["result"]["sources"] == saved
+
+    # Saving the stored preferences again keeps them
+    await client.send_json({"id": 6, "type": "energy/save_prefs", "sources": saved})
+    msg = await client.receive_json()
+
+    assert msg["success"]
+    assert msg["result"]["sources"] == saved
+
+
+async def test_save_battery_directions_invalid(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test a battery mixing total and direction energy is rejected."""
+    client = await hass_ws_client(hass)
+
+    await client.send_json(
+        {
+            "id": 5,
+            "type": "energy/save_prefs",
+            "sources": [
+                {
+                    "resource": "electricity",
+                    "type": "storage",
+                    "stat_energy_from": "sensor.battery_energy_from",
+                    "stat_energy_to": "sensor.battery_energy_to",
+                    "stat_energy_to_home": "sensor.battery_to_home",
+                }
+            ],
+        }
+    )
+    msg = await client.receive_json()
+
+    assert not msg["success"]
+    assert msg["error"]["code"] == "invalid_format"
+
+
+_GRID = {
+    "stat_energy_from": "sensor.grid_import",
+    "stat_energy_to": None,
+    "stat_cost": None,
+    "entity_energy_price": None,
+    "number_energy_price": None,
+    "stat_compensation": None,
+    "entity_energy_price_export": None,
+    "number_energy_price_export": None,
+    "stat_rate": "sensor.grid_power",
+}
+GRID_SOURCE = {
+    "resource": "electricity",
+    "type": "meter",
+    **_GRID,
+    "rate_config": {"stat_rate": "sensor.grid_power"},
+}
+LEGACY_GRID_SOURCE = {
+    "type": "grid",
+    **_GRID,
+    "power_config": {"stat_rate": "sensor.grid_power"},
+}
+_BATTERY = {
+    "stat_energy_from": "sensor.battery_from",
+    "stat_energy_to": "sensor.battery_to",
+    "stat_rate": "sensor.battery_power_inverted",
+}
+BATTERY_SOURCE = {
+    "resource": "electricity",
+    "type": "storage",
+    **_BATTERY,
+    "rate_config": {"stat_rate_inverted": "sensor.battery_power"},
+}
+LEGACY_BATTERY_SOURCE = {
+    "type": "battery",
+    **_BATTERY,
+    "power_config": {"stat_rate_inverted": "sensor.battery_power"},
+}
+_SOLAR = {"stat_energy_from": "sensor.solar"}
+SOLAR_SOURCE = {"resource": "electricity", "type": "production", **_SOLAR}
+LEGACY_SOLAR_SOURCE = {"type": "solar", **_SOLAR}
+_GAS = {
+    "stat_energy_from": "sensor.gas",
+    "stat_cost": None,
+    "entity_energy_price": None,
+    "number_energy_price": None,
+}
+GAS_SOURCE = {"resource": "gas", "type": "meter", **_GAS}
+LEGACY_GAS_SOURCE = {"type": "gas", **_GAS}
+SOURCES = [GRID_SOURCE, BATTERY_SOURCE, GAS_SOURCE]
+LEGACY_SOURCES = [LEGACY_GRID_SOURCE, LEGACY_BATTERY_SOURCE, LEGACY_GAS_SOURCE]
+FRIDGE = {"stat_consumption": "sensor.fridge"}
+STOVE = {"stat_consumption": "sensor.stove"}
+SHOWER = {"stat_consumption": "sensor.shower"}
+STANDING_CHARGE = {
+    "id": "standing_charge",
+    "name": "Standing charge",
+    "number_amount": 0.5,
+    "entity_amount": None,
+    "period": "day",
+}
+GAS_STANDING_CHARGE = {**STANDING_CHARGE, "id": "gas_standing_charge"}
+
+
+async def test_get_preferences_legacy_keys(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test the preferences include the deprecated keys of the 2026 format."""
+    manager = await data.async_get_manager(hass)
+    await manager.async_update(
+        {
+            "sources": SOURCES,
+            "devices": [
+                {"resource": "gas", **STOVE},
+                {"resource": "electricity", **FRIDGE},
+                {"resource": "water", **SHOWER},
+            ],
+            "fixed_costs": [
+                {"resource": "electricity", **STANDING_CHARGE},
+                {"resource": "gas", **GAS_STANDING_CHARGE},
+            ],
+        }
+    )
+    client = await hass_ws_client(hass)
+
+    await client.send_json({"id": 5, "type": "energy/get_prefs"})
+    msg = await client.receive_json()
+
+    assert msg["success"]
+    assert msg["result"] == {
+        "sources": SOURCES,
+        "devices": [
+            {"resource": "gas", **STOVE},
+            {"resource": "electricity", **FRIDGE},
+            {"resource": "water", **SHOWER},
+        ],
+        "fixed_costs": [
+            {"resource": "electricity", "type": "grid", **STANDING_CHARGE},
+            {"resource": "gas", "type": "gas", **GAS_STANDING_CHARGE},
+        ],
+        "energy_sources": LEGACY_SOURCES,
+        "device_consumption": [FRIDGE],
+        "device_consumption_gas": [STOVE],
+        "device_consumption_water": [SHOWER],
+        "device_consumption_heat": [],
+    }
+
+
+async def test_save_preferences_legacy_keys(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test saving the deprecated keys replaces only the given resources."""
+    manager = await data.async_get_manager(hass)
+    await manager.async_update(
+        {
+            "devices": [
+                {"resource": "electricity", **FRIDGE},
+                {"resource": "water", **SHOWER},
+                {"resource": "gas", **STOVE},
+            ]
+        }
+    )
+    client = await hass_ws_client(hass)
+    bath = {"stat_consumption": "sensor.bath"}
+
+    await client.send_json(
+        {
+            "id": 5,
+            "type": "energy/save_prefs",
+            "energy_sources": LEGACY_SOURCES,
+            "device_consumption_water": [bath],
+            "fixed_costs": [
+                {"type": "grid", **STANDING_CHARGE},
+                {"resource": "gas", **GAS_STANDING_CHARGE},
+            ],
+        }
+    )
+    msg = await client.receive_json()
+
+    assert msg["success"]
+    assert manager.data == {
+        "sources": SOURCES,
+        "devices": [
+            {"resource": "electricity", **FRIDGE},
+            {"resource": "gas", **STOVE},
+            {"resource": "water", **bath},
+        ],
+        "fixed_costs": [
+            {"resource": "electricity", **STANDING_CHARGE},
+            {"resource": "gas", **GAS_STANDING_CHARGE},
+        ],
+    }
+    assert msg["result"]["energy_sources"] == LEGACY_SOURCES
+    assert msg["result"]["device_consumption_water"] == [bath]
+    assert msg["result"]["fixed_costs"][0]["type"] == "grid"
+    assert (
+        "Saving the energy preferences with energy_sources, device_consumption_water,"
+        " fixed_costs[].type is deprecated and will be removed in Home Assistant"
+        " 2028.1"
+    ) in caplog.text
+
+
+async def test_save_preferences_legacy_round_trip(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a legacy client spreading get_prefs output back into save_prefs."""
+    manager = await data.async_get_manager(hass)
+    await manager.async_update(
+        {
+            "sources": SOURCES,
+            "devices": [
+                {"resource": "electricity", **FRIDGE},
+                {"resource": "water", **SHOWER},
+            ],
+            "fixed_costs": [{"resource": "electricity", **STANDING_CHARGE}],
+        }
+    )
+    client = await hass_ws_client(hass)
+
+    await client.send_json({"id": 5, "type": "energy/get_prefs"})
+    prefs = (await client.receive_json())["result"]
+
+    bath = {"stat_consumption": "sensor.bath"}
+    await client.send_json(
+        {
+            "id": 6,
+            "type": "energy/save_prefs",
+            **prefs,
+            "device_consumption_water": [SHOWER, bath],
+        }
+    )
+    msg = await client.receive_json()
+
+    assert msg["success"]
+    assert manager.data == {
+        "sources": SOURCES,
+        "devices": [
+            {"resource": "electricity", **FRIDGE},
+            {"resource": "water", **SHOWER},
+            {"resource": "water", **bath},
+        ],
+        "fixed_costs": [{"resource": "electricity", **STANDING_CHARGE}],
+    }
+    assert "deprecated" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("changes", "sources"),
+    [
+        pytest.param(
+            {"energy_sources": [*LEGACY_SOURCES, LEGACY_SOLAR_SOURCE]},
+            [*SOURCES, SOLAR_SOURCE],
+            id="energy_sources",
+        ),
+        pytest.param(
+            {"sources": [*SOURCES, SOLAR_SOURCE]},
+            [*SOURCES, SOLAR_SOURCE],
+            id="sources",
+        ),
+    ],
+)
+async def test_save_preferences_round_trip_sources(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    changes: dict[str, Any],
+    sources: list[dict[str, Any]],
+) -> None:
+    """Test spreading get_prefs output saves a change to either key of the sources."""
+    manager = await data.async_get_manager(hass)
+    await manager.async_update({"sources": SOURCES})
+    client = await hass_ws_client(hass)
+
+    await client.send_json({"id": 5, "type": "energy/get_prefs"})
+    prefs = (await client.receive_json())["result"]
+
+    await client.send_json({"id": 6, "type": "energy/save_prefs", **prefs, **changes})
+    msg = await client.receive_json()
+
+    assert msg["success"]
+    assert manager.data["sources"] == sources
+
+
+@pytest.mark.parametrize(
+    "prefs",
+    [
+        {"sources": [GRID_SOURCE], "energy_sources": [LEGACY_SOLAR_SOURCE]},
+        {"sources": [LEGACY_GRID_SOURCE]},
+        {"energy_sources": [GRID_SOURCE]},
+        {
+            "devices": [{"resource": "electricity", **FRIDGE}],
+            "device_consumption_gas": [STOVE],
+        },
+        {"fixed_costs": [{"resource": "gas", "type": "water", **STANDING_CHARGE}]},
+        {"fixed_costs": [{"type": "electricity", **STANDING_CHARGE}]},
+    ],
+)
+async def test_save_preferences_conflicting_legacy_keys(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, prefs: dict[str, Any]
+) -> None:
+    """Test conflicting or mixed up formats of a key and its deprecated key."""
+    client = await hass_ws_client(hass)
+
+    await client.send_json({"id": 5, "type": "energy/save_prefs", **prefs})
+    msg = await client.receive_json()
+
+    assert not msg["success"]
+    assert msg["error"]["code"] == "invalid_format"
+    assert (await data.async_get_manager(hass)).data is None
+
+
+async def test_validate_legacy_keys(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test the device issues are also split per deprecated key."""
+    manager = await data.async_get_manager(hass)
+    await manager.async_update(
+        {
+            "devices": [
+                {"resource": "water", **SHOWER},
+                {"resource": "electricity", **FRIDGE},
+                {"resource": "water", "stat_consumption": "sensor.bath"},
+            ]
+        }
+    )
+    client = await hass_ws_client(hass)
+
+    await client.send_json({"id": 5, "type": "energy/validate"})
+    msg = await client.receive_json()
+
+    assert msg["success"]
+    result = msg["result"]
+
+    def issues(entity_id: str) -> list[dict[str, Any]]:
+        return [
+            {
+                "type": issue_type,
+                "affected_entities": [[entity_id, None]],
+                "translation_placeholders": None,
+            }
+            for issue_type in ("statistics_not_defined", "entity_not_defined")
+        ]
+
+    assert result["devices"] == [
+        issues("sensor.shower"),
+        issues("sensor.fridge"),
+        issues("sensor.bath"),
+    ]
+    assert result["device_consumption"] == [issues("sensor.fridge")]
+    assert result["device_consumption_water"] == [
+        issues("sensor.shower"),
+        issues("sensor.bath"),
+    ]
+    assert result["device_consumption_gas"] == []
+    assert result["device_consumption_heat"] == []
+    assert result["energy_sources"] == result["sources"] == []
+
+
+PELLETS_SOURCE = {
+    "resource": "pellets",
+    "type": "meter",
+    "stat_energy_from": "sensor.pellets",
+}
+
+
+async def test_custom_resource_without_legacy_format(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test a source without a deprecated format is kept out of energy_sources."""
+    manager = await data.async_get_manager(hass)
+    await manager.async_update({"sources": [GRID_SOURCE, PELLETS_SOURCE]})
+    client = await hass_ws_client(hass)
+
+    await client.send_json({"id": 5, "type": "energy/get_prefs"})
+    prefs = (await client.receive_json())["result"]
+    assert prefs["sources"] == [GRID_SOURCE, PELLETS_SOURCE]
+    assert prefs["energy_sources"] == [LEGACY_GRID_SOURCE]
+
+    await client.send_json({"id": 6, "type": "energy/validate"})
+    result = (await client.receive_json())["result"]
+    assert len(result["sources"]) == 2
+    assert result["energy_sources"] == result["sources"][:1]
+
+    await client.send_json(
+        {"id": 7, "type": "energy/save_prefs", "energy_sources": [LEGACY_GAS_SOURCE]}
+    )
+    assert (await client.receive_json())["success"]
+    assert manager.data["sources"] == [GAS_SOURCE, PELLETS_SOURCE]
+
+
+async def test_save_preferences_round_trip_migrated_source(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test a stored source without its default keys does not look changed."""
+    manager = await data.async_get_manager(hass)
+    stored_gas = {"resource": "gas", "type": "meter", "stat_energy_from": "sensor.gas"}
+    await manager.async_update({"sources": [stored_gas]})
+    client = await hass_ws_client(hass)
+
+    await client.send_json({"id": 5, "type": "energy/get_prefs"})
+    prefs = (await client.receive_json())["result"]
+
+    await client.send_json(
+        {
+            "id": 6,
+            "type": "energy/save_prefs",
+            **prefs,
+            "energy_sources": [*prefs["energy_sources"], LEGACY_SOLAR_SOURCE],
+        }
+    )
+    msg = await client.receive_json()
+
+    assert msg["success"]
+    assert manager.data["sources"] == [GAS_SOURCE, SOLAR_SOURCE]
+
+
+@pytest.mark.parametrize(
+    "fixed_cost",
+    [
+        {"resource": "electricity", "type": "gas"},
+        {"resource": "gas", "type": "grid"},
+    ],
+)
+async def test_save_preferences_round_trip_fixed_cost_resource(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    fixed_cost: dict[str, str],
+) -> None:
+    """Test spreading get_prefs output saves a change to either key of a fixed cost."""
+    manager = await data.async_get_manager(hass)
+    await manager.async_update(
+        {"fixed_costs": [{"resource": "electricity", **STANDING_CHARGE}]}
+    )
+    client = await hass_ws_client(hass)
+
+    await client.send_json({"id": 5, "type": "energy/get_prefs"})
+    prefs = (await client.receive_json())["result"]
+
+    await client.send_json(
+        {
+            "id": 6,
+            "type": "energy/save_prefs",
+            **prefs,
+            "fixed_costs": [{**prefs["fixed_costs"][0], **fixed_cost}],
+        }
+    )
+    msg = await client.receive_json()
+
+    assert msg["success"]
+    assert manager.data["fixed_costs"] == [{"resource": "gas", **STANDING_CHARGE}]
+
+
+async def test_save_preferences_fixed_cost_both_keys_changed(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test a fixed cost whose resource and type both change to different values."""
+    manager = await data.async_get_manager(hass)
+    current = [{"resource": "electricity", **STANDING_CHARGE}]
+    await manager.async_update({"fixed_costs": current})
+    client = await hass_ws_client(hass)
+
+    await client.send_json(
+        {
+            "id": 5,
+            "type": "energy/save_prefs",
+            "fixed_costs": [{"resource": "gas", "type": "water", **STANDING_CHARGE}],
+        }
+    )
+    msg = await client.receive_json()
+
+    assert not msg["success"]
+    assert msg["error"]["code"] == "invalid_format"
+    assert manager.data["fixed_costs"] == current
+
+
+@pytest.mark.parametrize(
+    ("bath_devices", "success"),
+    [([SHOWER], True), ([{"stat_consumption": "sensor.bath"}], False)],
+)
+async def test_save_preferences_devices_and_legacy_keys(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    bath_devices: list[dict[str, str]],
+    success: bool,
+) -> None:
+    """Test changes to devices and a deprecated key are saved when they agree."""
+    manager = await data.async_get_manager(hass)
+    current = [{"resource": "electricity", **FRIDGE}]
+    await manager.async_update({"devices": current})
+    client = await hass_ws_client(hass)
+    devices = [{"resource": "water", **SHOWER}, {"resource": "electricity", **FRIDGE}]
+
+    await client.send_json(
+        {
+            "id": 5,
+            "type": "energy/save_prefs",
+            "devices": devices,
+            "device_consumption": [FRIDGE],
+            "device_consumption_water": bath_devices,
+        }
+    )
+    msg = await client.receive_json()
+
+    assert msg["success"] is success
+    assert manager.data["devices"] == (devices if success else current)

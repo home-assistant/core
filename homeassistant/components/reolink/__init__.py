@@ -7,9 +7,13 @@ from random import uniform
 from time import time as time_now
 from typing import Any
 
-from reolink_aio.api import DUAL_LENS_DUAL_MOTION_MODELS, RETRY_ATTEMPTS
+from reolink_aio.api import RETRY_ATTEMPTS
 from reolink_aio.const import UNKNOWN
-from reolink_aio.exceptions import CredentialsInvalidError, ReolinkError
+from reolink_aio.exceptions import (
+    CredentialsInvalidError,
+    LoginAccountDeviceError,
+    ReolinkError,
+)
 
 from homeassistant.const import CONF_PORT, EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import HomeAssistant
@@ -29,6 +33,8 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    ACCOUNT_DEVICE_HA_URL,
+    ACCOUNT_DEVICE_REOLINK_URL,
     BATTERY_PASSIVE_WAKE_UPDATE_INTERVAL,
     CONF_BC_CONNECT,
     CONF_BC_ONLY,
@@ -40,11 +46,17 @@ from .const import (
     DOMAIN,
 )
 from .coordinator import ReolinkDeviceCoordinator, ReolinkFirmwareCoordinator
-from .exceptions import PasswordIncompatible, ReolinkException, UserNotAdmin
+from .exceptions import (
+    PasswordIncompatible,
+    ReolinkException,
+    ReolinkSetupException,
+    UserNotAdmin,
+)
+from .hls import async_remove_leftover_hls_files
 from .host import ReolinkHost
 from .services import async_setup_services
 from .util import ReolinkConfigEntry, ReolinkData, get_device_uid_and_ch, get_store
-from .views import PlaybackProxyView
+from .views import PlaybackProxyView, ThumbnailView
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -66,25 +78,76 @@ FIRMWARE_UPDATE_INTERVAL = timedelta(hours=24)
 CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
 
 
+# Binary sensor keys with the corresponding capability, which moved from
+# the channel as a whole (sub channel None) to sub channel 1 of the camera
+SUB_CHANNEL_MIGRATION = {
+    "motion": "motion_detection",
+    "face": "ai_face",
+    "person": "ai_people",
+    "vehicle": "ai_vehicle",
+    "pet": "ai_dog_cat",
+    "package": "ai_package",
+}
+
+# Smart AI binary sensor and number key prefixes with the corresponding
+# capability, the keys are followed by the type and/or the index of the zone
+SMART_AI_SUB_CHANNEL_MIGRATION = {
+    "crossline": "ai_crossline",
+    "intrusion": "ai_intrusion",
+    "linger": "ai_linger",
+    "forgotten_item": "ai_forgotten_item",
+    "taken_item": "ai_taken_item",
+}
+
+
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up Reolink shared code."""
 
     async_setup_services(hass)
+    await async_remove_leftover_hls_files(hass)
     return True
 
 
 async def async_setup_entry(
     hass: HomeAssistant, config_entry: ReolinkConfigEntry
-) -> bool:
+) -> None:
     """Set up Reolink from a config entry."""
     host = ReolinkHost(hass, config_entry.data, config_entry.options, config_entry)
 
     try:
         await host.async_init()
-    except (UserNotAdmin, CredentialsInvalidError, PasswordIncompatible) as err:
+    except (UserNotAdmin, PasswordIncompatible) as err:
         await host.stop()
-        # pylint: disable-next=home-assistant-exception-not-translated
-        raise ConfigEntryAuthFailed(err) from err
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN,
+            translation_key=err.translation_key,
+            translation_placeholders=err.translation_placeholders,
+        ) from err
+    except ReolinkSetupException as err:
+        await host.stop()
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key=err.translation_key,
+            translation_placeholders=err.translation_placeholders,
+        ) from err
+    except CredentialsInvalidError as err:
+        await host.stop()
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN,
+            translation_key="authentication_failed",
+            translation_placeholders={"host": host.api.host},
+        ) from err
+    except LoginAccountDeviceError as err:
+        await host.stop()
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="account_device",
+            translation_placeholders={
+                "host": host.api.host,
+                "account_device_link": ACCOUNT_DEVICE_HA_URL,
+                "reolink_account_device_link": ACCOUNT_DEVICE_REOLINK_URL,
+            },
+        ) from err
     except (
         ReolinkException,
         ReolinkError,
@@ -225,6 +288,7 @@ async def async_setup_entry(
     migrate_entity_ids(hass, config_entry.entry_id, host)
 
     hass.http.register_view(PlaybackProxyView(hass))
+    hass.http.register_view(ThumbnailView(hass))
 
     await register_callbacks(host, device_coordinator, hass)
 
@@ -234,11 +298,12 @@ async def async_setup_entry(
         config_entry_id=config_entry.entry_id,
         identifiers={(DOMAIN, host.unique_id)},
         connections={(dr.CONNECTION_NETWORK_MAC, host.api.mac_address)},
+        name=host.api.nvr_name,
     )
 
-    if host.api.is_nvr and host.api.model in DUAL_LENS_DUAL_MOTION_MODELS:
+    if host.api.is_nvr:
         # ensure the camera devices are setup before
-        # the lens sub-devices that use via_device
+        # their lens child devices or chime sub-devices that use via_device
         for channel in host.api.stream_channels:
             if host.api.supported(channel, "UID"):
                 camera_dev_id = f"{host.unique_id}_{host.api.camera_uid(channel)}"
@@ -248,26 +313,10 @@ async def async_setup_entry(
                 config_entry_id=config_entry.entry_id,
                 identifiers={(DOMAIN, camera_dev_id)},
                 via_device_id=host_device.id,
+                name=host.api.camera_name(channel),
             )
 
-    # ensure the camera devices that chimes connect through are setup
-    # before the chime sub-devices that use via_device
-    for chime in host.api.chime_list:
-        if chime.channel is None or not host.api.is_nvr:
-            continue  # chime connected directly to the host device
-        if host.api.supported(chime.channel, "UID"):
-            camera_dev_id = f"{host.unique_id}_{host.api.camera_uid(chime.channel)}"
-        else:
-            camera_dev_id = f"{host.unique_id}_ch{chime.channel}"
-        device_registry.async_get_or_create(
-            config_entry_id=config_entry.entry_id,
-            identifiers={(DOMAIN, camera_dev_id)},
-            via_device_id=host_device.id,
-        )
-
     await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
-
-    return True
 
 
 async def register_callbacks(
@@ -320,7 +369,7 @@ async def register_callbacks(
 
 async def async_unload_entry(
     hass: HomeAssistant, config_entry: ReolinkConfigEntry
-) -> bool:
+) -> None:
     """Unload a config entry."""
     host: ReolinkHost = config_entry.runtime_data.host
 
@@ -336,7 +385,7 @@ async def async_unload_entry(
     if host.cancel_first_firmware_check is not None:
         host.cancel_first_firmware_check()
 
-    return await hass.config_entries.async_unload_platforms(config_entry, PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(config_entry, PLATFORMS)
 
 
 async def async_remove_entry(
@@ -352,10 +401,10 @@ async def async_remove_config_entry_device(
 ) -> bool:
     """Remove a device from a config entry."""
     if not isinstance(device, dr.DeviceEntry):
-        # This integration does not create child devices.
+        # Lens child devices are removed together with their parent device
         return False
     host: ReolinkHost = config_entry.runtime_data.host
-    (_device_uid, ch, is_chime) = get_device_uid_and_ch(device, host)
+    (_device_uid, ch, is_chime) = get_device_uid_and_ch(device.identifiers, host)
 
     if is_chime:
         await host.api.get_state(cmd="GetDingDongList")
@@ -434,6 +483,60 @@ async def async_remove_config_entry_device(
     return False
 
 
+def _migrate_sub_channel_entity(
+    entity_reg: er.EntityRegistry, entity: er.RegistryEntry, host: ReolinkHost
+) -> er.RegistryEntry:
+    """Migrate motion, AI and smart AI entities to a sub channel if needed.
+
+    These moved from the channel as a whole to a sub channel of the camera:
+    motion and AI entities to sub channel 1, smart AI entities to sub channel 0.
+    Can be removed in HA 2027.7
+    """
+    id_parts = entity.unique_id.split("_", 2)
+    if len(id_parts) < 3:
+        return entity
+
+    capability: str | None = None
+    sub_ch = 1
+    if entity.domain == Platform.BINARY_SENSOR:
+        capability = SUB_CHANNEL_MIGRATION.get(id_parts[2])
+    if capability is None and entity.domain in (
+        Platform.BINARY_SENSOR,
+        Platform.NUMBER,
+    ):
+        sub_ch = 0
+        capability = next(
+            (
+                cap
+                for key, cap in SMART_AI_SUB_CHANNEL_MIGRATION.items()
+                if id_parts[2].startswith(f"{key}_")
+            ),
+            None,
+        )
+    if capability is None:
+        return entity
+
+    if id_parts[1].isdigit():
+        ch = int(id_parts[1])
+    else:
+        ch = host.api.channel_for_uid(id_parts[1])
+    if not host.api.supported(ch, capability, sub_ch) or host.api.supported(
+        ch, capability
+    ):
+        return entity
+
+    new_id = f"{id_parts[0]}_{id_parts[1]}_sub{sub_ch:02d}_{id_parts[2]}"
+    _LOGGER.debug(
+        "Updating Reolink entity unique_id from %s to %s", entity.unique_id, new_id
+    )
+    existing_entity = entity_reg.async_get_entity_id(
+        entity.domain, entity.platform, new_id
+    )
+    if existing_entity is not None:
+        entity_reg.async_remove(existing_entity)
+    return entity_reg.async_update_entity(entity.entity_id, new_unique_id=new_id)
+
+
 def migrate_entity_ids(
     hass: HomeAssistant, config_entry_id: str, host: ReolinkHost
 ) -> None:
@@ -442,7 +545,7 @@ def migrate_entity_ids(
     devices = dr.async_entries_for_config_entry(device_reg, config_entry_id)
     ch_device_ids = {}
     for device in devices:
-        (device_uid, ch, is_chime) = get_device_uid_and_ch(device, host)
+        (device_uid, ch, is_chime) = get_device_uid_and_ch(device.identifiers, host)
 
         if host.api.supported(None, "UID") and device_uid[0] != host.unique_id:
             if ch is None:
@@ -465,7 +568,7 @@ def migrate_entity_ids(
             remove_ids = True  # NVR/Hub in identifiers, keep that one, remove others
         for old_id in device.identifiers:
             (old_device_uid, _old_ch, _old_is_chime) = get_device_uid_and_ch(
-                old_id, host
+                {old_id}, host
             )
             if (
                 not old_device_uid
@@ -582,6 +685,8 @@ def migrate_entity_ids(
                 if existing_entity is not None:
                     entity_reg.async_remove(existing_entity)
                 entity_reg.async_update_entity(entity.entity_id, new_unique_id=new_id)
+
+        entity = _migrate_sub_channel_entity(entity_reg, entity, host)
 
         if entity.device_id in ch_device_ids:
             ch = ch_device_ids[entity.device_id]

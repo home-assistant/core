@@ -6,11 +6,11 @@ from pathlib import Path
 import astroid
 from astroid import nodes
 from pylint.testutils import MessageTest, UnittestLinter
-from pylint_home_assistant.checkers.quality_scale.entity_unique_id import (
+from pylint_homeassistant.checkers.quality_scale.entity_unique_id import (
     EntityUniqueIdChecker,
 )
-from pylint_home_assistant.helpers.integration import clear_caches
-from pylint_home_assistant.helpers.quality_scale import clear_quality_scale_cache
+from pylint_homeassistant.helpers.integration import clear_caches
+from pylint_homeassistant.helpers.quality_scale import clear_quality_scale_cache
 import pytest
 import yaml
 
@@ -591,7 +591,7 @@ class MySensor(Entity):
 from homeassistant.helpers.entity import Entity
 
 class MyClimateMixin(Entity):
-    _attr_temperature_unit = "C"
+    _attr_native_temperature_unit = "C"
 
 class ActualEntity(MyClimateMixin):
     _attr_unique_id = "x"

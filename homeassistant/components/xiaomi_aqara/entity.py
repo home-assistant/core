@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, override
 
 from xiaomi_gateway import XiaomiGateway
 
-from homeassistant.const import ATTR_BATTERY_LEVEL, ATTR_VOLTAGE, CONF_MAC
+from homeassistant.const import CONF_MAC
 from homeassistant.core import callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo, format_mac
@@ -15,7 +15,7 @@ from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.util.dt import utcnow
 
 from . import XiaomiAqaraConfigEntry
-from .const import DOMAIN
+from .const import ATTR_BATTERY_LEVEL, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -71,7 +71,17 @@ class XiaomiDevice(Entity):
     async def async_added_to_hass(self) -> None:
         """Start unavailability tracking."""
         self._xiaomi_hub.callbacks[self._sid].append(self.push_data)
+        self.async_on_remove(
+            lambda: self._xiaomi_hub.callbacks[self._sid].remove(self.push_data)
+        )
         self._async_track_unavailable()
+
+    @override
+    async def async_will_remove_from_hass(self) -> None:
+        """Stop unavailability tracking."""
+        if self._remove_unavailability_tracker:
+            self._remove_unavailability_tracker()
+            self._remove_unavailability_tracker = None
 
     @property
     @override
@@ -171,7 +181,7 @@ class XiaomiDevice(Entity):
         max_volt = 3300
         min_volt = 2800
         voltage = data[voltage_key]
-        self._attr_extra_state_attributes[ATTR_VOLTAGE] = round(voltage / 1000.0, 2)
+        self._attr_extra_state_attributes["voltage"] = round(voltage / 1000.0, 2)
         voltage = min(voltage, max_volt)
         voltage = max(voltage, min_volt)
         percent = ((voltage - min_volt) / (max_volt - min_volt)) * 100

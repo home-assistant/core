@@ -4,22 +4,18 @@ from unittest.mock import MagicMock
 
 from pynobo import PynoboError, nobo
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_HVAC_MODE,
-    ATTR_PRESET_MODE,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     DOMAIN as CLIMATE_DOMAIN,
     PRESET_AWAY,
     PRESET_COMFORT,
     PRESET_ECO,
     PRESET_NONE,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_PRESET_MODE,
-    SERVICE_SET_TEMPERATURE,
+    ClimateEntityStateAttribute,
+    ClimateService,
+    ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.components.nobo_hub.const import (
@@ -27,7 +23,7 @@ from homeassistant.components.nobo_hub.const import (
     DOMAIN,
     OVERRIDE_TYPE_NOW,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -35,9 +31,7 @@ from homeassistant.helpers import entity_registry as er
 from . import entity_unique_ids, fire_hub_update
 from .conftest import SERIAL
 
-from tests.common import MockConfigEntry, snapshot_platform
-
-CLIMATE_ENTITY = "climate.living_room_living_room"
+CLIMATE_ENTITY = "climate.living_room_heating"
 BEDROOM_ZONE = {
     "zone_id": "2",
     "name": "Bedroom",
@@ -86,7 +80,7 @@ async def test_state_maps_zone_mode(
     await fire_hub_update(hass, mock_nobo_hub)
     state = hass.states.get(CLIMATE_ENTITY)
     assert state.state == expected_state
-    assert state.attributes[ATTR_PRESET_MODE] == expected_preset
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == expected_preset
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -109,7 +103,12 @@ async def test_current_temperature_unknown_when_missing(
     """A missing current temperature surfaces as None."""
     mock_nobo_hub.get_current_zone_temperature.return_value = None
     await fire_hub_update(hass, mock_nobo_hub)
-    assert hass.states.get(CLIMATE_ENTITY).attributes[ATTR_CURRENT_TEMPERATURE] is None
+    assert (
+        hass.states.get(CLIMATE_ENTITY).attributes[
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE
+        ]
+        is None
+    )
 
 
 @pytest.mark.parametrize(
@@ -129,8 +128,11 @@ async def test_set_hvac_mode(
     """Each HVAC mode maps to the expected zone override."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: CLIMATE_ENTITY, ATTR_HVAC_MODE: hvac_mode},
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: CLIMATE_ENTITY,
+            ClimateServiceArgument.HVAC_MODE: hvac_mode,
+        },
         blocking=True,
     )
     mock_nobo_hub.async_create_override.assert_called_once_with(
@@ -160,8 +162,11 @@ async def test_set_preset_mode(
     """Each preset maps to the expected override mode."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_PRESET_MODE,
-        {ATTR_ENTITY_ID: CLIMATE_ENTITY, ATTR_PRESET_MODE: preset},
+        ClimateService.SET_PRESET_MODE,
+        {
+            TargetKey.ENTITY_ID: CLIMATE_ENTITY,
+            ClimateServiceArgument.PRESET_MODE: preset,
+        },
         blocking=True,
     )
     mock_nobo_hub.async_create_override.assert_called_once_with(
@@ -184,8 +189,11 @@ async def test_set_preset_with_override_type_now(
     """The override_type option flows into the zone override call."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_PRESET_MODE,
-        {ATTR_ENTITY_ID: CLIMATE_ENTITY, ATTR_PRESET_MODE: PRESET_COMFORT},
+        ClimateService.SET_PRESET_MODE,
+        {
+            TargetKey.ENTITY_ID: CLIMATE_ENTITY,
+            ClimateServiceArgument.PRESET_MODE: PRESET_COMFORT,
+        },
         blocking=True,
     )
     mock_nobo_hub.async_create_override.assert_called_once_with(
@@ -215,11 +223,11 @@ async def test_set_temperature_updates_zone(
     """Setting target temperatures updates the zone on the hub."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
+        ClimateService.SET_TEMPERATURE,
         {
-            ATTR_ENTITY_ID: CLIMATE_ENTITY,
-            ATTR_TARGET_TEMP_LOW: 16.4,
-            ATTR_TARGET_TEMP_HIGH: 21.6,
+            TargetKey.ENTITY_ID: CLIMATE_ENTITY,
+            ClimateServiceArgument.TARGET_TEMP_LOW: 16.4,
+            ClimateServiceArgument.TARGET_TEMP_HIGH: 21.6,
         },
         blocking=True,
     )
@@ -232,20 +240,23 @@ async def test_set_temperature_updates_zone(
     ("service", "service_data", "mock_attr", "expected_key"),
     [
         (
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_HVAC_MODE: HVACMode.HEAT},
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
             "async_create_override",
             "set_hvac_mode_failed",
         ),
         (
-            SERVICE_SET_PRESET_MODE,
-            {ATTR_PRESET_MODE: PRESET_COMFORT},
+            ClimateService.SET_PRESET_MODE,
+            {ClimateServiceArgument.PRESET_MODE: PRESET_COMFORT},
             "async_create_override",
             "set_preset_mode_failed",
         ),
         (
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_TARGET_TEMP_LOW: 17, ATTR_TARGET_TEMP_HIGH: 21},
+            ClimateService.SET_TEMPERATURE,
+            {
+                ClimateServiceArgument.TARGET_TEMP_LOW: 17,
+                ClimateServiceArgument.TARGET_TEMP_HIGH: 21,
+            },
             "async_update_zone",
             "set_temperature_failed",
         ),
@@ -267,7 +278,7 @@ async def test_climate_action_wraps_library_error(
         await hass.services.async_call(
             CLIMATE_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: CLIMATE_ENTITY, **service_data},
+            {TargetKey.ENTITY_ID: CLIMATE_ENTITY, **service_data},
             blocking=True,
         )
     assert exc_info.value.translation_domain == DOMAIN

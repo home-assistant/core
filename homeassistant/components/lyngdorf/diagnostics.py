@@ -3,6 +3,8 @@
 from dataclasses import asdict
 from typing import Any
 
+from lyngdorf import Reading, Trim
+
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.components.ssdp import async_get_discovery_info_by_st
 from homeassistant.const import CONF_HOST
@@ -12,10 +14,16 @@ from homeassistant.helpers.service_info.ssdp import ATTR_UPNP_SERIAL
 from .const import CONF_SERIAL_NUMBER, SSDP_ST
 from .models import LyngdorfConfigEntry
 
-_TRIM_NAMES = tuple(
-    f"trim_{trim}" for trim in ("bass", "treble", "centre", "height", "lfe", "surround")
-)
-_RANGE_NAMES = ("lipsync_range", *(f"{name}_range" for name in _TRIM_NAMES))
+# Reported under the integration's own names, which do not all match the
+# library's spelling of the band.
+_TRIMS = {
+    "trim_bass": Trim.BASS,
+    "trim_treble": Trim.TREBLE,
+    "trim_centre": Trim.CENTER,
+    "trim_height": Trim.HEIGHT,
+    "trim_lfe": Trim.LFE,
+    "trim_surround": Trim.SURROUND,
+}
 
 # The serial doubles as the device MAC and as the config entry unique_id, so it
 # needs redacting wherever it surfaces, including inside the UPnP description.
@@ -31,6 +39,14 @@ TO_REDACT = {
     "ssdp_usn",
     "ssdp_udn",
 }
+
+
+def _value(reading: Reading | None) -> str | None:
+    return reading.value if reading is not None else None
+
+
+def _options(reading: Reading | None) -> list[str]:
+    return reading.options if reading is not None else []
 
 
 async def _async_ssdp_description(
@@ -56,43 +72,58 @@ async def async_get_config_entry_diagnostics(
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
     receiver = config_entry.runtime_data.receiver
+    volume = receiver.volume
+    lipsync = receiver.lipsync
+    zone_b = receiver.zone_b
 
     state: dict[str, Any] = {
         "connected": receiver.connected,
-        "model": receiver.model.name if receiver.model else None,
-        "power_on": receiver.power_on,
-        "volume": receiver.volume,
-        "max_volume": receiver.max_volume,
-        "mute_enabled": receiver.mute_enabled,
-        "source": receiver.source,
-        "available_sources": receiver.available_sources,
-        "sound_mode": receiver.sound_mode,
-        "available_sound_modes": receiver.available_sound_modes,
-        "audio_input": receiver.audio_input,
-        "available_audio_inputs": receiver.available_audio_inputs,
-        "video_input": receiver.video_input,
-        "available_video_inputs": receiver.available_video_inputs,
-        "audio_information": receiver.audio_information,
-        "video_information": receiver.video_information,
-        "streaming_source": receiver.streaming_source,
-        "available_stream_types": receiver.available_stream_types,
-        "room_perfect_position": receiver.room_perfect_position,
-        "available_room_perfect_positions": receiver.available_room_perfect_positions,
-        "voicing": receiver.voicing,
-        "available_voicings": receiver.available_voicings,
-        "lipsync": receiver.lipsync,
-        "zone_b_power_on": receiver.zone_b_power_on,
-        "zone_b_volume": receiver.zone_b_volume,
-        "zone_b_mute_enabled": receiver.zone_b_mute_enabled,
-        "zone_b_source": receiver.zone_b_source,
-        "zone_b_audio_input": receiver.zone_b_audio_input,
-        "zone_b_streaming_source": receiver.zone_b_streaming_source,
+        "model": receiver.model.name,
+        "power_on": receiver.power.value,
+        "volume": volume.value if volume is not None else None,
+        "mute_enabled": receiver.mute.value,
+        "source": receiver.source_selector.value,
+        "available_sources": receiver.source_selector.options,
+        "sound_mode": _value(receiver.sound_mode_selector),
+        "available_sound_modes": _options(receiver.sound_mode_selector),
+        "audio_input": _value(receiver.audio_input_reading),
+        "available_audio_inputs": _options(receiver.audio_input_reading),
+        "video_input": _value(receiver.video_input_reading),
+        "available_video_inputs": _options(receiver.video_input_reading),
+        "audio_information": _value(receiver.audio_information_reading),
+        "video_information": _value(receiver.video_information_reading),
+        "streaming_source": _value(receiver.streaming_source_reading),
+        "available_stream_types": _options(receiver.streaming_source_reading),
+        "room_perfect_position": _value(receiver.room_perfect_position_selector),
+        "available_room_perfect_positions": _options(
+            receiver.room_perfect_position_selector
+        ),
+        "voicing": _value(receiver.voicing_selector),
+        "available_voicings": _options(receiver.voicing_selector),
+        "lipsync": lipsync.value if lipsync is not None else None,
+        "zone_b_power_on": zone_b.power.value if zone_b is not None else None,
+        "zone_b_volume": zone_b.volume.value if zone_b is not None else None,
+        "zone_b_mute_enabled": zone_b.mute.value if zone_b is not None else None,
+        "zone_b_source": zone_b.source_selector.value if zone_b is not None else None,
+        "zone_b_audio_input": _value(zone_b.audio_input_reading)
+        if zone_b is not None
+        else None,
+        "zone_b_streaming_source": _value(zone_b.streaming_source_reading)
+        if zone_b is not None
+        else None,
     }
-    state |= {name: getattr(receiver, name) for name in _TRIM_NAMES}
+    trims = {name: receiver.trims.get(trim) for name, trim in _TRIMS.items()}
+    state |= {
+        name: control.value if control is not None else None
+        for name, control in trims.items()
+    }
 
-    ranges = {
-        name: asdict(value) if (value := getattr(receiver, name)) is not None else None
-        for name in _RANGE_NAMES
+    ranges: dict[str, Any] = {
+        "lipsync_range": asdict(lipsync.range) if lipsync is not None else None
+    }
+    ranges |= {
+        f"{name}_range": asdict(control.range) if control is not None else None
+        for name, control in trims.items()
     }
 
     return async_redact_data(

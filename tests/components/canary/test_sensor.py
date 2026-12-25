@@ -3,6 +3,8 @@
 from datetime import timedelta
 from unittest.mock import patch
 
+from pytest_homeassistant.common import async_fire_time_changed
+
 from homeassistant.components.canary.const import DOMAIN, MANUFACTURER
 from homeassistant.components.canary.sensor import (
     ATTR_AIR_QUALITY,
@@ -12,9 +14,9 @@ from homeassistant.components.canary.sensor import (
 )
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
     PERCENTAGE,
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+    EntityStateAttribute,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant
@@ -22,8 +24,6 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util.dt import utcnow
 
 from . import init_integration, mock_device, mock_location, mock_reading
-
-from tests.common import async_fire_time_changed
 
 
 async def test_sensors_pro(
@@ -82,7 +82,7 @@ async def test_sensors_pro(
 
         state = hass.states.get(f"sensor.{sensor_id}")
         assert state
-        assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == data[2]
+        assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == data[2]
         assert state.state == data[1]
 
     device = device_registry.async_get_device_by_identifier(
@@ -198,7 +198,7 @@ async def test_sensors_flex(
 
         state = hass.states.get(f"sensor.{sensor_id}")
         assert state
-        assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == data[2]
+        assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == data[2]
         assert state.state == data[1]
 
     device = device_registry.async_get_device_by_identifier(

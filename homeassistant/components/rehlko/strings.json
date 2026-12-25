@@ -1,8 +1,7 @@
 {
   "config": {
     "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_account%]",
-      "reauth_successful": "[%key:common::config_flow::abort::reauth_successful%]"
+      "already_configured": "[%key:common::config_flow::abort::already_configured_account%]"
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
@@ -85,8 +84,8 @@
       "last_exercise": {
         "name": "Last exercise"
       },
-      "last_maintainance": {
-        "name": "Last maintainance"
+      "last_maintenance": {
+        "name": "Last maintenance"
       },
       "last_run": {
         "name": "Last run"
@@ -97,8 +96,8 @@
       "next_exercise": {
         "name": "Next exercise"
       },
-      "next_maintainance": {
-        "name": "Next maintainance"
+      "next_maintenance": {
+        "name": "Next maintenance"
       },
       "power_source": {
         "name": "Power source"
@@ -124,11 +123,47 @@
     "cannot_connect": {
       "message": "Cannot connect to Rehlko servers."
     },
+    "device_not_found": {
+      "message": "The selected device is not a Rehlko generator."
+    },
     "invalid_auth": {
       "message": "Authentication failed for email {email}."
     },
     "update_failed": {
       "message": "Updating data failed after retries."
+    }
+  },
+  "selector": {
+    "message_type": {
+      "options": {
+        "alerts": "Alerts",
+        "events": "Events",
+        "notifications": "Notifications"
+      }
+    }
+  },
+  "services": {
+    "get_messages": {
+      "description": "Gets the alerts, events or notifications of a generator, newest first.",
+      "fields": {
+        "device_id": {
+          "description": "The generator to get the messages of.",
+          "name": "Generator"
+        },
+        "last_message_id": {
+          "description": "Only return the messages newer than the message with this ID. If the message is no longer listed, all messages are returned.",
+          "name": "Last message ID"
+        },
+        "limit": {
+          "description": "The maximum number of messages to return, newest first.",
+          "name": "Limit"
+        },
+        "message_type": {
+          "description": "The type of messages to get.",
+          "name": "Message type"
+        }
+      },
+      "name": "Get messages"
     }
   }
 }

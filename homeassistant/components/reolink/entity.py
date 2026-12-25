@@ -4,11 +4,15 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import override
 
-from reolink_aio.api import DUAL_LENS_DUAL_MOTION_MODELS, Chime, Host
+from reolink_aio.api import Chime, Host
 
 from homeassistant.core import callback
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
+from homeassistant.helpers.device_registry import (
+    CONNECTION_NETWORK_MAC,
+    ChildDeviceInfo,
+    DeviceInfo,
+)
 from homeassistant.helpers.entity import EntityDescription
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -31,9 +35,9 @@ class ReolinkEntityDescription(EntityDescription):
 
 @dataclass(frozen=True, kw_only=True)
 class ReolinkChannelEntityDescription(ReolinkEntityDescription):
-    """A class that describes entities for a camera channel."""
+    """A class that describes entities for a camera (sub) channel."""
 
-    supported: Callable[[Host, int], bool] = lambda api, ch: True
+    supported: Callable[[Host, int, int | None], bool] = lambda api, ch, sub: True
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -122,7 +126,7 @@ class ReolinkHostCoordinatorEntity(CoordinatorEntity[ReolinkCoordinator]):
 
     def register_callback(self, callback_id: str, cmd_id: int) -> None:
         """Register callback for TCP push events."""
-        self._host.api.baichuan.register_callback(  # pragma: no cover
+        self._host.api.baichuan.register_callback(
             callback_id, self._push_callback, cmd_id
         )
 
@@ -174,22 +178,24 @@ class ReolinkChannelCoordinatorEntity(ReolinkHostCoordinatorEntity):
         self,
         reolink_data: ReolinkData,
         channel: int,
+        sub_channel: int | None = None,
         coordinator: ReolinkCoordinator | None = None,
     ) -> None:
         """Initialize ReolinkChannelCoordinatorEntity."""
         super().__init__(reolink_data, coordinator)
 
         self._channel = channel
+        self._sub_channel = sub_channel
+        sub_id = f"_sub{sub_channel:02d}" if sub_channel is not None else ""
         if self._host.api.is_nvr and self._host.api.supported(channel, "UID"):
             self._attr_unique_id = (
                 f"{self._host.unique_id}"
                 f"_{self._host.api.camera_uid(channel)}"
+                f"{sub_id}"
                 f"_{self.entity_description.key}"
             )
         else:
-            self._attr_unique_id = (
-                f"{self._host.unique_id}_{channel}_{self.entity_description.key}"
-            )
+            self._attr_unique_id = f"{self._host.unique_id}_{channel}{sub_id}_{self.entity_description.key}"
 
         if self._host.api.is_nvr:
             if self._host.api.supported(channel, "UID"):
@@ -226,25 +232,26 @@ class ReolinkChannelCoordinatorEntity(ReolinkHostCoordinatorEntity):
                 configuration_url=conf_url,
             )
 
-        if (
-            self.entity_description.lens_entity
-            and self._host.api.model in DUAL_LENS_DUAL_MOTION_MODELS
+        if self.entity_description.lens_entity and (
+            sub_channel is not None or self._host.api.is_dual_lens
         ):
-            # Dual lens cameras with separate sensors per lens
-            # use a sub-device per lens
+            # Cameras with sub channels and dual lens cameras with
+            # separate sensors per lens use a child device per lens
+            lens = sub_channel if sub_channel is not None else channel
+            translation_key = "lens"
+            if lens_type := self._host.api.baichuan.lens_type(channel, sub_channel):
+                translation_key = lens_type
             parent_dev_id = self._dev_id
-            self._dev_id = f"{self._host.unique_id}_lens{channel}"
-            self._attr_device_info = DeviceInfo(
+            self._dev_id = f"{parent_dev_id}_lens{lens}"
+            self._attr_device_info = ChildDeviceInfo(
                 identifiers={(DOMAIN, self._dev_id)},
-                via_device_id=dr.async_get_device_id_by_identifier(
+                parent_device_id=dr.async_get_device_id_by_identifier(
                     self.coordinator.hass,
                     (DOMAIN, parent_dev_id),
                     config_entry_id=self.coordinator.config_entry.entry_id,
                 ),
-                name=f"{self._host.api.camera_name(0)} lens {channel}",
-                model=self._host.api.camera_model(0),
-                manufacturer=self._host.api.manufacturer,
-                configuration_url=self._conf_url,
+                translation_key=translation_key,
+                translation_placeholders={"lens": str(lens)},
             )
 
     @property
@@ -338,7 +345,7 @@ class ReolinkChimeCoordinatorEntity(ReolinkChannelCoordinatorEntity):
     ) -> None:
         """Initialize ReolinkChimeCoordinatorEntity for a chime."""
         assert chime.channel is not None
-        super().__init__(reolink_data, chime.channel, coordinator)
+        super().__init__(reolink_data, chime.channel, coordinator=coordinator)
         self._chime = chime
 
         self._attr_unique_id = (

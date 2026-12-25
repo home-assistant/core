@@ -5,6 +5,8 @@ from contextlib import suppress
 from http import HTTPStatus
 from typing import Any, cast, override
 
+from aiowebostv import WebOsTvWakeError
+
 from homeassistant.components.media_player import (
     MediaPlayerDeviceClass,
     MediaPlayerEntity,
@@ -20,12 +22,12 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import (
-    ATTR_PAYLOAD,
     ATTR_SOUND_OUTPUT,
     CONF_SOURCES,
     DOMAIN,
     LIVE_TV_APP_ID,
     LOGGER,
+    WebOsTvServiceArgument,
 )
 from .coordinator import WebOsTvConfigEntry
 from .entity import WebOsTvEntity, cmd
@@ -120,14 +122,24 @@ class LgWebOSMediaPlayerEntity(WebOsTvEntity, RestoreEntity, MediaPlayerEntity):
 
         if tv_state.is_on or not self._supported_features:
             supported = SUPPORT_WEBOSTV
+            volume_status = tv_state.volume_status
             if tv_state.sound_output == "external_speaker":
                 supported = supported | SUPPORT_WEBOSTV_VOLUME
-            elif tv_state.sound_output != "lineout":
-                supported = (
-                    supported
-                    | SUPPORT_WEBOSTV_VOLUME
-                    | MediaPlayerEntityFeature.VOLUME_SET
-                )
+            # webOS reports volume -1 when the sound output has no volume control
+            elif (
+                tv_state.sound_output != "lineout" and volume_status.get("volume") != -1
+            ):
+                supported = supported | SUPPORT_WEBOSTV_VOLUME
+                # The TV speaker always supports volume set, also when combined
+                # with an output that does not. For other outputs webOS 22+
+                # reports volumeSyncable, webOS 4.x supportvolume, webOS 5/6
+                # neither, so keep volume set when unknown
+                if volume_status.get("soundOutput", "").startswith(
+                    "tv_"
+                ) or volume_status.get(
+                    "volumeSyncable", volume_status.get("supportvolume", True)
+                ):
+                    supported = supported | MediaPlayerEntityFeature.VOLUME_SET
 
             self._supported_features = supported
 
@@ -143,11 +155,12 @@ class LgWebOSMediaPlayerEntity(WebOsTvEntity, RestoreEntity, MediaPlayerEntity):
         self._attr_is_volume_muted = cast(bool, tv_state.muted)
 
         self._attr_volume_level = None
-        if tv_state.volume is not None:
+        if tv_state.volume is not None and tv_state.volume >= 0:
             self._attr_volume_level = tv_state.volume / 100.0
 
         self._attr_source = self._current_source
         self._attr_source_list = sorted(self._source_list)
+        self._attr_app_id = tv_state.current_app_id
 
         self._attr_media_content_type = None
         if tv_state.current_app_id == LIVE_TV_APP_ID:
@@ -179,18 +192,6 @@ class LgWebOSMediaPlayerEntity(WebOsTvEntity, RestoreEntity, MediaPlayerEntity):
                 elif entry.get("playState") == "unloaded":
                     self._attr_state = MediaPlayerState.IDLE
 
-        tv_info = self._client.tv_info
-        maj_v = tv_info.software.get("major_ver")
-        min_v = tv_info.software.get("minor_ver")
-        if maj_v and min_v:
-            self._attr_device_info["sw_version"] = f"{maj_v}.{min_v}"
-
-        if model := tv_info.system.get("modelName"):
-            self._attr_device_info["model"] = model
-
-        if serial_number := tv_info.system.get("serialNumber"):
-            self._attr_device_info["serial_number"] = serial_number
-
         if tv_state.sound_output is not None:
             self._attr_extra_state_attributes = {
                 ATTR_SOUND_OUTPUT: tv_state.sound_output
@@ -201,6 +202,7 @@ class LgWebOSMediaPlayerEntity(WebOsTvEntity, RestoreEntity, MediaPlayerEntity):
         tv_state = self._client.tv_state
         source_list = self._source_list
         self._source_list = {}
+        self._current_source = None
         conf_sources = self._sources
 
         found_live_tv = False
@@ -253,7 +255,7 @@ class LgWebOSMediaPlayerEntity(WebOsTvEntity, RestoreEntity, MediaPlayerEntity):
     @override
     def supported_features(self) -> MediaPlayerEntityFeature:
         """Flag media player features that are supported."""
-        if self.coordinator.turn_on:
+        if self.coordinator.turn_on or self.coordinator.mac_addresses:
             return self._supported_features | MediaPlayerEntityFeature.TURN_ON
 
         return self._supported_features
@@ -267,7 +269,21 @@ class LgWebOSMediaPlayerEntity(WebOsTvEntity, RestoreEntity, MediaPlayerEntity):
     @override
     async def async_turn_on(self) -> None:
         """Turn on media player."""
-        await self.coordinator.turn_on.async_run(self.hass, self._context)
+        if self.coordinator.turn_on:
+            await self.coordinator.turn_on.async_run(self.hass, self._context)
+        elif macs := self.coordinator.mac_addresses:
+            try:
+                if broadcast_address := self.coordinator.broadcast_address:
+                    await self._client.turn_on(
+                        macs, broadcast_address=broadcast_address
+                    )
+                else:
+                    await self._client.turn_on(macs)
+            except WebOsTvWakeError as error:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="wake_failed",
+                ) from error
 
     @cmd
     @override
@@ -340,11 +356,14 @@ class LgWebOSMediaPlayerEntity(WebOsTvEntity, RestoreEntity, MediaPlayerEntity):
             perfect_match_channel_id = None
 
             for channel in self._client.tv_state.channels:
-                if media_id == channel["channelNumber"]:
-                    perfect_match_channel_id = channel["channelId"]
-                    continue
-
                 if media_id.lower() == channel["channelName"].lower():
+                    perfect_match_channel_id = channel["channelId"]
+                    break
+
+                if (
+                    media_id == channel["channelNumber"]
+                    and perfect_match_channel_id is None
+                ):
                     perfect_match_channel_id = channel["channelId"]
                     continue
 
@@ -410,7 +429,9 @@ class LgWebOSMediaPlayerEntity(WebOsTvEntity, RestoreEntity, MediaPlayerEntity):
     @cmd
     async def async_command(self, command: str, **kwargs: Any) -> ServiceResponse:
         """Send a command."""
-        return await self._client.request(command, payload=kwargs.get(ATTR_PAYLOAD))
+        return await self._client.request(
+            command, payload=kwargs.get(WebOsTvServiceArgument.PAYLOAD)
+        )
 
     @override
     async def _async_fetch_image(self, url: str) -> tuple[bytes | None, str | None]:

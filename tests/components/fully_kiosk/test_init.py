@@ -1,10 +1,10 @@
 """Tests for the Fully Kiosk Browser integration."""
 
-import json
 from unittest.mock import MagicMock, patch
 
 from fullykiosk import FullyKioskError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_load_json_object_fixture
 
 from homeassistant.components.fully_kiosk.const import DOMAIN
 from homeassistant.components.fully_kiosk.entity import valid_global_mac_address
@@ -16,10 +16,8 @@ from homeassistant.const import (
     CONF_SSL,
     CONF_VERIFY_SSL,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-
-from tests.common import MockConfigEntry, async_load_fixture
 
 
 async def test_load_unload_config_entry(
@@ -44,14 +42,29 @@ async def test_load_unload_config_entry(
 
 
 @pytest.mark.parametrize(
-    "side_effect",
-    [FullyKioskError("error", "status"), TimeoutError],
+    ("side_effect", "translation_domain", "translation_key"),
+    [
+        pytest.param(
+            FullyKioskError("error", "status"),
+            DOMAIN,
+            "update_failed",
+            id="device_error",
+        ),
+        pytest.param(
+            TimeoutError,
+            HOMEASSISTANT_DOMAIN,
+            "update_failed_timeout",
+            id="timeout",
+        ),
+    ],
 )
 async def test_config_entry_not_ready(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_fully_kiosk: MagicMock,
     side_effect: Exception,
+    translation_domain: str,
+    translation_key: str,
 ) -> None:
     """Test the Fully Kiosk Browser configuration entry not ready."""
     mock_fully_kiosk.getDeviceInfo.side_effect = side_effect
@@ -61,6 +74,8 @@ async def test_config_entry_not_ready(
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_config_entry.error_reason_translation_domain == translation_domain
+    assert mock_config_entry.error_reason_translation_key == translation_key
 
 
 async def _load_config(
@@ -73,11 +88,11 @@ async def _load_config(
         autospec=True,
     ) as client_mock:
         client = client_mock.return_value
-        client.getDeviceInfo.return_value = json.loads(
-            await async_load_fixture(hass, device_info_fixture, DOMAIN)
+        client.getDeviceInfo.return_value = await async_load_json_object_fixture(
+            hass, device_info_fixture, DOMAIN
         )
-        client.getSettings.return_value = json.loads(
-            await async_load_fixture(hass, "listsettings.json", DOMAIN)
+        client.getSettings.return_value = await async_load_json_object_fixture(
+            hass, "listsettings.json", DOMAIN
         )
 
         config_entry.add_to_hass(hass)

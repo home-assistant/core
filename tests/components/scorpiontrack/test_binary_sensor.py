@@ -6,23 +6,25 @@ from unittest.mock import AsyncMock, patch
 from freezegun.api import FrozenDateTimeFactory
 from pyscorpiontrack import ScorpionTrackShare
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.scorpiontrack.const import DEFAULT_SCAN_INTERVAL
 from homeassistant.const import (
-    ATTR_LATITUDE,
-    ATTR_LONGITUDE,
     STATE_OFF,
     STATE_ON,
-    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from . import setup_integration
-
-from tests.common import MockConfigEntry, async_fire_time_changed, snapshot_platform
 
 ENTITY_ID = "binary_sensor.ab12_cde_ignition"
 
@@ -38,8 +40,8 @@ async def test_ignition_binary_sensor_state(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_ON
-    assert ATTR_LATITUDE not in state.attributes
-    assert ATTR_LONGITUDE not in state.attributes
+    assert EntityStateAttribute.LATITUDE not in state.attributes
+    assert EntityStateAttribute.LONGITUDE not in state.attributes
     mock_scorpiontrack_client.async_get_share.assert_awaited_once_with()
 
 
@@ -63,7 +65,7 @@ async def test_ignition_binary_sensor_snapshot(
     [
         pytest.param(True, STATE_ON, id="on"),
         pytest.param(False, STATE_OFF, id="off"),
-        pytest.param(None, STATE_UNAVAILABLE, id="missing"),
+        pytest.param(None, STATE_UNKNOWN, id="missing"),
     ],
 )
 async def test_ignition_binary_sensor_availability(
@@ -93,14 +95,14 @@ async def test_ignition_binary_sensor_availability(
     assert state.state == expected_state
 
 
-async def test_removed_vehicle_makes_ignition_binary_sensor_unavailable(
+async def test_removed_vehicle_removes_ignition_binary_sensor(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     mock_config_entry: MockConfigEntry,
     mock_share: ScorpionTrackShare,
     mock_scorpiontrack_client: AsyncMock,
 ) -> None:
-    """Test ignition becomes unavailable if its vehicle leaves the share."""
+    """Test ignition is removed if its vehicle leaves the share."""
     await setup_integration(hass, mock_config_entry)
 
     mock_scorpiontrack_client.async_get_share.return_value = replace(
@@ -110,9 +112,7 @@ async def test_removed_vehicle_makes_ignition_binary_sensor_unavailable(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    state = hass.states.get(ENTITY_ID)
-    assert state is not None
-    assert state.state == STATE_UNAVAILABLE
+    assert hass.states.get(ENTITY_ID) is None
 
 
 async def test_ignition_binary_sensor_uses_existing_vehicle_device(

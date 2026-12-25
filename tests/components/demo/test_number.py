@@ -3,19 +3,17 @@
 from collections.abc import Generator
 from unittest.mock import patch
 
+import probatio
 import pytest
-import voluptuous as vol
 
 from homeassistant.components.number import (
-    ATTR_MAX,
-    ATTR_MIN,
-    ATTR_STEP,
-    ATTR_VALUE,
     DOMAIN as NUMBER_DOMAIN,
-    SERVICE_SET_VALUE,
+    NumberEntityCapabilityAttribute,
     NumberMode,
+    NumberService,
+    NumberServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_MODE, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.setup import async_setup_component
@@ -54,28 +52,30 @@ def test_setup_params(hass: HomeAssistant) -> None:
 def test_default_setup_params(hass: HomeAssistant) -> None:
     """Test the setup with default parameters."""
     state = hass.states.get(ENTITY_VOLUME)
-    assert state.attributes.get(ATTR_MIN) == 0.0
-    assert state.attributes.get(ATTR_MAX) == 100.0
-    assert state.attributes.get(ATTR_STEP) == 1.0
-    assert state.attributes.get(ATTR_MODE) == NumberMode.SLIDER
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MIN) == 0.0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MAX) == 100.0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.STEP) == 1.0
+    assert (
+        state.attributes.get(NumberEntityCapabilityAttribute.MODE) == NumberMode.SLIDER
+    )
 
     state = hass.states.get(ENTITY_PWM)
-    assert state.attributes.get(ATTR_MIN) == 0.0
-    assert state.attributes.get(ATTR_MAX) == 1.0
-    assert state.attributes.get(ATTR_STEP) == 0.01
-    assert state.attributes.get(ATTR_MODE) == NumberMode.BOX
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MIN) == 0.0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MAX) == 1.0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.STEP) == 0.01
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MODE) == NumberMode.BOX
 
     state = hass.states.get(ENTITY_LARGE_RANGE)
-    assert state.attributes.get(ATTR_MIN) == 1.0
-    assert state.attributes.get(ATTR_MAX) == 1000.0
-    assert state.attributes.get(ATTR_STEP) == 1.0
-    assert state.attributes.get(ATTR_MODE) == NumberMode.AUTO
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MIN) == 1.0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MAX) == 1000.0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.STEP) == 1.0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MODE) == NumberMode.AUTO
 
     state = hass.states.get(ENTITY_SMALL_RANGE)
-    assert state.attributes.get(ATTR_MIN) == 1.0
-    assert state.attributes.get(ATTR_MAX) == 255.0
-    assert state.attributes.get(ATTR_STEP) == 1.0
-    assert state.attributes.get(ATTR_MODE) == NumberMode.AUTO
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MIN) == 1.0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MAX) == 255.0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.STEP) == 1.0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MODE) == NumberMode.AUTO
 
 
 async def test_set_value_bad_attr(hass: HomeAssistant) -> None:
@@ -83,11 +83,14 @@ async def test_set_value_bad_attr(hass: HomeAssistant) -> None:
     state = hass.states.get(ENTITY_VOLUME)
     assert state.state == "42.0"
 
-    with pytest.raises(vol.Invalid):
+    with pytest.raises(probatio.Invalid):
         await hass.services.async_call(
             NUMBER_DOMAIN,
-            SERVICE_SET_VALUE,
-            {ATTR_VALUE: None, ATTR_ENTITY_ID: ENTITY_VOLUME},
+            NumberService.SET_VALUE,
+            {
+                NumberServiceArgument.VALUE: None,
+                TargetKey.ENTITY_ID: ENTITY_VOLUME,
+            },
             blocking=True,
         )
     await hass.async_block_till_done()
@@ -104,8 +107,11 @@ async def test_set_value_bad_range(hass: HomeAssistant) -> None:
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             NUMBER_DOMAIN,
-            SERVICE_SET_VALUE,
-            {ATTR_VALUE: 1024, ATTR_ENTITY_ID: ENTITY_VOLUME},
+            NumberService.SET_VALUE,
+            {
+                NumberServiceArgument.VALUE: 1024,
+                TargetKey.ENTITY_ID: ENTITY_VOLUME,
+            },
             blocking=True,
         )
     await hass.async_block_till_done()
@@ -121,8 +127,11 @@ async def test_set_set_value(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_VALUE: 23, ATTR_ENTITY_ID: ENTITY_VOLUME},
+        NumberService.SET_VALUE,
+        {
+            NumberServiceArgument.VALUE: 23,
+            TargetKey.ENTITY_ID: ENTITY_VOLUME,
+        },
         blocking=True,
     )
     await hass.async_block_till_done()

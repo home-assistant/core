@@ -1,7 +1,6 @@
 """Constants for the D-Link Power Plug integration."""
 
 ATTRIBUTION = "Data provided by D-Link"
-ATTR_TOTAL_CONSUMPTION = "total_consumption"
 
 CONF_USE_LEGACY_PROTOCOL = "use_legacy_protocol"
 

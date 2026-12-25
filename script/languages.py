@@ -4,9 +4,8 @@ import json
 from pathlib import Path
 import sys
 
+from hassfest.serializer import format_python_namespace
 import requests
-
-from .hassfest.serializer import format_python_namespace
 
 tag = sys.argv[1] if len(sys.argv) > 1 else "dev"
 
@@ -51,6 +50,7 @@ NATIVE_ENTITY_IDS = {
     "lb",  # Lëtzebuergesch
     "lt",  # Lietuvių
     "lv",  # Latviešu
+    "ms",  # Bahasa Melayu
     "nb",  # Norsk Bokmål
     "nl",  # Nederlands
     "nn",  # Norsk Nynorsk"

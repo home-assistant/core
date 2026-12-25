@@ -9,9 +9,14 @@ from unittest.mock import AsyncMock, patch
 
 from axis.rtsp import Signal, State
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.test_util.aiohttp import (
+    AiohttpClientMocker,
+    AiohttpClientMockResponse,
+)
 from yarl import URL
 
-from homeassistant.components.axis.const import DOMAIN
+from homeassistant.components.axis.const import CONF_COMPANION, DOMAIN
 from homeassistant.const import (
     CONF_HOST,
     CONF_MODEL,
@@ -43,9 +48,6 @@ from .const import (
     VIEW_AREAS_RESPONSE,
 )
 
-from tests.common import MockConfigEntry
-from tests.test_util.aiohttp import AiohttpClientMocker, AiohttpClientMockResponse
-
 type ConfigEntryFactoryType = Callable[[], Coroutine[Any, Any, MockConfigEntry]]
 type RtspStateType = Callable[[bool], None]
 
@@ -61,6 +63,7 @@ class RtspEventMock(Protocol):
         operation: str = "Initialized",
         source_name: str = "",
         source_idx: str = "",
+        extra_data: dict[str, str] | None = None,
     ) -> None:
         """Send RTSP event."""
 
@@ -75,7 +78,7 @@ class _RtspClientMock(Protocol):
 def fixture_setup_entry() -> Generator[AsyncMock]:
     """Override async_setup_entry."""
     with patch(
-        "homeassistant.components.axis.async_setup_entry", return_value=True
+        "homeassistant.components.axis.async_setup_entry", return_value=None
     ) as mock_setup_entry:
         yield mock_setup_entry
 
@@ -116,6 +119,7 @@ def fixture_config_entry_data() -> MappingProxyType[str, Any]:
         CONF_PORT: 80,
         CONF_MODEL: MODEL,
         CONF_NAME: NAME,
+        CONF_COMPANION: False,
     }
 
 
@@ -138,17 +142,23 @@ def reset_mock_requests(aioclient_mock: AiohttpClientMocker) -> Generator[None]:
 @pytest.fixture(name="mock_requests")
 def fixture_request(
     aioclient_mock: AiohttpClientMocker,
+    basic_device_info_payload: dict[str, Any],
     port_management_payload: dict[str, Any],
+    param_brand_payload: str,
     param_properties_payload: str,
     param_properties_status_code: int,
     param_ports_payload: str,
     mqtt_status_code: int,
+    user_groups_status_code: int,
+    basic_auth_challenge: bool,
 ) -> Callable[[str], None]:
     """Mock default Vapix requests responses."""
 
     def __mock_default_requests(host: str) -> None:
+        auth_challenge_sent = False
+
         def _url_pattern(path: str) -> re.Pattern[str]:
-            return re.compile(rf"^https?://{re.escape(host)}(?::\d+)?{path}$")
+            return re.compile(rf"^https?://{re.escape(host)}(?::\d+)?{path}(?:\?.*)?$")
 
         def _text_response(
             url: URL, text: str, status: int = 200
@@ -164,9 +174,10 @@ def fixture_request(
         async def _param_cgi_response(
             _method: str, url: URL, data: dict[str, Any] | None
         ) -> AiohttpClientMockResponse:
+            nonlocal auth_challenge_sent
             group = (data or {}).get("group")
             if group == "root.Brand":
-                return _text_response(url, BRAND_RESPONSE)
+                return _text_response(url, param_brand_payload)
             if group == "root.Image":
                 return _text_response(url, IMAGE_RESPONSE)
             if group == "root.Input":
@@ -176,6 +187,15 @@ def fixture_request(
             if group == "root.Output":
                 return _text_response(url, PORTS_RESPONSE)
             if group == "root.Properties":
+                if basic_auth_challenge and not auth_challenge_sent:
+                    auth_challenge_sent = True
+                    return AiohttpClientMockResponse(
+                        "post",
+                        url,
+                        text="",
+                        headers={"WWW-Authenticate": 'Basic realm="Axis"'},
+                        status=401,
+                    )
                 return _text_response(
                     url, param_properties_payload, param_properties_status_code
                 )
@@ -190,9 +210,14 @@ def fixture_request(
                 _url_pattern("/axis-cgi/apidiscovery.cgi"),
                 json=API_DISCOVERY_RESPONSE,
             )
+        aioclient_mock.get(
+            _url_pattern("/axis-cgi/usergroup.cgi"),
+            text="root\nadmin operator viewer ptz",
+            status=user_groups_status_code,
+        )
         aioclient_mock.post(
             _url_pattern("/axis-cgi/basicdeviceinfo.cgi"),
-            json=BASIC_DEVICE_INFO_RESPONSE,
+            json=basic_device_info_payload,
         )
         aioclient_mock.post(
             _url_pattern("/axis-cgi/io/portmanagement.cgi"),
@@ -264,10 +289,22 @@ def fixture_api_discovery(
     )
 
 
+@pytest.fixture(name="basic_device_info_payload")
+def fixture_basic_device_info_data() -> dict[str, Any]:
+    """Basic device information data."""
+    return BASIC_DEVICE_INFO_RESPONSE
+
+
 @pytest.fixture(name="port_management_payload")
 def fixture_io_port_management_data() -> dict[str, Any]:
     """Property parameter data."""
     return PORT_MANAGEMENT_RESPONSE
+
+
+@pytest.fixture(name="param_brand_payload")
+def fixture_param_brand_data() -> str:
+    """Brand parameter data."""
+    return BRAND_RESPONSE
 
 
 @pytest.fixture(name="param_properties_payload")
@@ -285,6 +322,18 @@ def fixture_param_ports_data() -> str:
 @pytest.fixture(name="param_properties_status_code")
 def fixture_param_properties_status_code() -> int:
     """Property parameter status code."""
+    return 200
+
+
+@pytest.fixture
+def basic_auth_challenge() -> bool:
+    """Whether the VAPIX mock challenges once with Basic authentication."""
+    return False
+
+
+@pytest.fixture(name="user_groups_status_code")
+def fixture_user_groups_status_code() -> int:
+    """User groups status code."""
     return 200
 
 
@@ -375,10 +424,14 @@ def fixture_rtsp_event(_mock_rtsp_client: _RtspClientMock) -> RtspEventMock:
         operation: str = "Initialized",
         source_name: str = "",
         source_idx: str = "",
+        extra_data: dict[str, str] | None = None,
     ) -> None:
         source = ""
         if source_name != "" and source_idx != "":
             source = f'<tt:SimpleItem Name="{source_name}" Value="{source_idx}"/>'
+        data = f'<tt:SimpleItem Name="{data_type}" Value="{data_value}"/>'
+        for name, value in (extra_data or {}).items():
+            data += f'<tt:SimpleItem Name="{name}" Value="{value}"/>'
 
         event = f"""<?xml version="1.0" encoding="UTF-8"?>
 <tt:MetadataStream xmlns:tt="http://www.onvif.org/ver10/schema">
@@ -400,9 +453,7 @@ def fixture_rtsp_event(_mock_rtsp_client: _RtspClientMock) -> RtspEventMock:
                             PropertyOperation="{operation}">
                     <tt:Source>{source}</tt:Source>
                     <tt:Key></tt:Key>
-                    <tt:Data>
-                        <tt:SimpleItem Name="{data_type}" Value="{data_value}"/>
-                    </tt:Data>
+                    <tt:Data>{data}</tt:Data>
                 </tt:Message>
             </wsnt:Message>
         </wsnt:NotificationMessage>

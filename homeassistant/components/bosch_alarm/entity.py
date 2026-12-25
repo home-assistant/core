@@ -4,10 +4,10 @@ from typing import override
 
 from bosch_alarm_mode2 import Panel
 
-from homeassistant.components.sensor import Entity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity import Entity
 
 from .const import DOMAIN
 
@@ -63,9 +63,10 @@ class BoschAlarmAreaEntity(BoschAlarmEntity):
         area_id: int,
         unique_id: str,
         config_entry_id: str,
-        observe_alarms: bool,
-        observe_ready: bool,
-        observe_status: bool,
+        *,
+        observe_alarms: bool = False,
+        observe_ready: bool = False,
+        observe_status: bool = False,
     ) -> None:
         """Set up a area related entity for a bosch alarm panel."""
         super().__init__(panel, unique_id)

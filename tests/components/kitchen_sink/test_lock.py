@@ -3,21 +3,14 @@
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import async_capture_events, async_mock_service
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.kitchen_sink import DOMAIN
-from homeassistant.components.lock import (
-    DOMAIN as LOCK_DOMAIN,
-    SERVICE_LOCK,
-    SERVICE_OPEN,
-    SERVICE_UNLOCK,
-    LockState,
-)
-from homeassistant.const import ATTR_ENTITY_ID, EVENT_STATE_CHANGED, Platform
+from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockService, LockState
+from homeassistant.const import EVENT_STATE_CHANGED, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
-
-from tests.common import async_capture_events, async_mock_service
 
 LOCKED_LOCK = "lock.basic_lock"
 OPENABLE_LOCK = "lock.openable_lock"
@@ -55,7 +48,10 @@ async def test_locking(hass: HomeAssistant) -> None:
 
     state_changes = async_capture_events(hass, EVENT_STATE_CHANGED)
     await hass.services.async_call(
-        LOCK_DOMAIN, SERVICE_LOCK, {ATTR_ENTITY_ID: UNLOCKED_LOCK}, blocking=False
+        LOCK_DOMAIN,
+        LockService.LOCK,
+        {TargetKey.ENTITY_ID: UNLOCKED_LOCK},
+        blocking=False,
     )
     await hass.async_block_till_done()
 
@@ -74,7 +70,10 @@ async def test_unlocking(hass: HomeAssistant) -> None:
 
     state_changes = async_capture_events(hass, EVENT_STATE_CHANGED)
     await hass.services.async_call(
-        LOCK_DOMAIN, SERVICE_UNLOCK, {ATTR_ENTITY_ID: LOCKED_LOCK}, blocking=False
+        LOCK_DOMAIN,
+        LockService.UNLOCK,
+        {TargetKey.ENTITY_ID: LOCKED_LOCK},
+        blocking=False,
     )
     await hass.async_block_till_done()
 
@@ -87,9 +86,12 @@ async def test_unlocking(hass: HomeAssistant) -> None:
 
 async def test_opening_mocked(hass: HomeAssistant) -> None:
     """Test the opening of a lock."""
-    calls = async_mock_service(hass, LOCK_DOMAIN, SERVICE_OPEN)
+    calls = async_mock_service(hass, LOCK_DOMAIN, LockService.OPEN)
     await hass.services.async_call(
-        LOCK_DOMAIN, SERVICE_OPEN, {ATTR_ENTITY_ID: OPENABLE_LOCK}, blocking=True
+        LOCK_DOMAIN,
+        LockService.OPEN,
+        {TargetKey.ENTITY_ID: OPENABLE_LOCK},
+        blocking=True,
     )
     assert len(calls) == 1
 
@@ -97,7 +99,10 @@ async def test_opening_mocked(hass: HomeAssistant) -> None:
 async def test_opening(hass: HomeAssistant) -> None:
     """Test the opening of a lock."""
     await hass.services.async_call(
-        LOCK_DOMAIN, SERVICE_OPEN, {ATTR_ENTITY_ID: OPENABLE_LOCK}, blocking=True
+        LOCK_DOMAIN,
+        LockService.OPEN,
+        {TargetKey.ENTITY_ID: OPENABLE_LOCK},
+        blocking=True,
     )
     state = hass.states.get(OPENABLE_LOCK)
     assert state.state == LockState.OPEN

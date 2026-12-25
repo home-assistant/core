@@ -3,16 +3,14 @@
 from unittest.mock import AsyncMock
 
 from pynina import Warning
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.nina.const import ATTR_HEADLINE
-from homeassistant.const import STATE_OFF, STATE_ON, Platform
+from homeassistant.const import ATTR_ID, STATE_OFF, STATE_ON, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from . import setup_single_platform
-
-from tests.common import MockConfigEntry, snapshot_platform
 
 
 async def test_binary_sensors(
@@ -47,29 +45,25 @@ async def test_binary_sensors_without_corona_filter(
         nina_warnings,
     )
 
-    state_w1 = hass.states.get("binary_sensor.aach_stadt_warning_1")
+    state_w1 = hass.states.get("binary_sensor.aach_warning_1")
 
     assert state_w1.state == STATE_ON
-    assert (
-        state_w1.attributes.get(ATTR_HEADLINE)
-        == "Corona-Verordnung des Landes: Warnstufe durch"
-        " Landesgesundheitsamt ausgerufen"
-    )
+    assert state_w1.attributes.get(ATTR_ID) == "mow.DE-BW-S-SE018-20211102-18-001"
 
-    state_w2 = hass.states.get("binary_sensor.aach_stadt_warning_2")
+    state_w2 = hass.states.get("binary_sensor.aach_warning_2")
 
     assert state_w2.state == STATE_ON
-    assert state_w2.attributes.get(ATTR_HEADLINE) == "Ausfall Notruf 112"
+    assert state_w2.attributes.get(ATTR_ID) == "mow.DE-NW-BN-SE030-20201014-30-000"
 
-    state_w3 = hass.states.get("binary_sensor.aach_stadt_warning_3")
+    state_w3 = hass.states.get("binary_sensor.aach_warning_3")
 
     assert state_w3.state == STATE_OFF  # Warning expired
 
-    state_w4 = hass.states.get("binary_sensor.aach_stadt_warning_4")
+    state_w4 = hass.states.get("binary_sensor.aach_warning_4")
 
     assert state_w4.state == STATE_OFF
 
-    state_w5 = hass.states.get("binary_sensor.aach_stadt_warning_5")
+    state_w5 = hass.states.get("binary_sensor.aach_warning_5")
 
     assert state_w5.state == STATE_OFF
 
@@ -91,23 +85,23 @@ async def test_binary_sensors_with_area_filter(
         nina_warnings,
     )
 
-    state_w1 = hass.states.get("binary_sensor.aach_stadt_warning_1")
+    state_w1 = hass.states.get("binary_sensor.aach_warning_1")
 
     assert state_w1.state == STATE_ON
-    assert state_w1.attributes.get(ATTR_HEADLINE) == "Ausfall Notruf 112"
+    assert state_w1.attributes.get(ATTR_ID) == "mow.DE-NW-BN-SE030-20201014-30-000"
 
-    state_w2 = hass.states.get("binary_sensor.aach_stadt_warning_2")
+    state_w2 = hass.states.get("binary_sensor.aach_warning_2")
 
     assert state_w2.state == STATE_OFF
 
-    state_w3 = hass.states.get("binary_sensor.aach_stadt_warning_3")
+    state_w3 = hass.states.get("binary_sensor.aach_warning_3")
 
     assert state_w3.state == STATE_OFF
 
-    state_w4 = hass.states.get("binary_sensor.aach_stadt_warning_4")
+    state_w4 = hass.states.get("binary_sensor.aach_warning_4")
 
     assert state_w4.state == STATE_OFF
 
-    state_w5 = hass.states.get("binary_sensor.aach_stadt_warning_5")
+    state_w5 = hass.states.get("binary_sensor.aach_warning_5")
 
     assert state_w5.state == STATE_OFF

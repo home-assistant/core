@@ -4,10 +4,9 @@ from collections.abc import Callable, Coroutine
 from functools import wraps
 from typing import TYPE_CHECKING, Any, cast
 
-import python_otbr_api
+import probatio
 from python_otbr_api import PENDING_DATASET_DELAY_TIMER, tlv_parser
 from python_otbr_api.tlv_parser import MeshcopTLVType
-import voluptuous as vol
 
 from homeassistant.components import websocket_api
 from homeassistant.components.homeassistant_hardware.silabs_multiprotocol_addon import (
@@ -20,14 +19,15 @@ from homeassistant.exceptions import HomeAssistantError
 from .const import DEFAULT_CHANNEL, DOMAIN
 from .util import (
     OTBRData,
-    compose_default_network_name,
-    generate_random_pan_id,
     get_allowed_channel,
+    get_dataset_channel,
+    new_network_dataset_tlvs,
+    parse_dataset,
     update_issues,
 )
 
 if TYPE_CHECKING:
-    from . import OTBRConfigEntry
+    from .types import OTBRConfigEntry
 
 
 @callback
@@ -63,8 +63,8 @@ async def websocket_info(
         data = config_entry.runtime_data
         try:
             border_agent_id = await data.get_border_agent_id()
-            dataset = await data.get_active_dataset()
             dataset_tlvs = await data.get_active_dataset_tlvs()
+            dataset = parse_dataset(dataset_tlvs) if dataset_tlvs else {}
             extended_address = (await data.get_extended_address()).hex()
         except HomeAssistantError as exc:
             connection.send_error(msg["id"], "otbr_info_failed", str(exc))
@@ -74,17 +74,13 @@ async def websocket_info(
         # we can assert it's not None
         assert border_agent_id is not None
 
-        extended_pan_id = (
-            dataset.extended_pan_id.lower()
-            if dataset and dataset.extended_pan_id
-            else None
-        )
+        extended_pan_id = dataset.get(MeshcopTLVType.EXTPANID)
         response[extended_address] = {
             "active_dataset_tlvs": dataset_tlvs.hex() if dataset_tlvs else None,
             "border_agent_id": border_agent_id.hex(),
-            "channel": dataset.channel if dataset else None,
+            "channel": get_dataset_channel(dataset),
             "extended_address": extended_address,
-            "extended_pan_id": extended_pan_id,
+            "extended_pan_id": extended_pan_id.data.hex() if extended_pan_id else None,
             "url": data.url,
         }
 
@@ -136,7 +132,7 @@ def async_get_otbr_data(
 @websocket_api.websocket_command(
     {
         "type": "otbr/create_network",
-        vol.Required("extended_address"): str,
+        probatio.Required("extended_address"): str,
     }
 )
 @websocket_api.require_admin
@@ -163,15 +159,8 @@ async def websocket_create_network(
         connection.send_error(msg["id"], "factory_reset_failed", str(exc))
         return
 
-    pan_id = generate_random_pan_id()
     try:
-        await data.create_active_dataset(
-            python_otbr_api.ActiveDataSet(
-                channel=channel,
-                network_name=compose_default_network_name(pan_id),
-                pan_id=pan_id,
-            )
-        )
+        await data.set_active_dataset_tlvs(new_network_dataset_tlvs(channel))
     except HomeAssistantError as exc:
         connection.send_error(msg["id"], "create_active_dataset_failed", str(exc))
         return
@@ -202,8 +191,8 @@ async def websocket_create_network(
 @websocket_api.websocket_command(
     {
         "type": "otbr/set_network",
-        vol.Required("extended_address"): str,
-        vol.Required("dataset_id"): str,
+        probatio.Required("extended_address"): str,
+        probatio.Required("dataset_id"): str,
     }
 )
 @websocket_api.require_admin
@@ -263,8 +252,8 @@ async def websocket_set_network(
 @websocket_api.websocket_command(
     {
         "type": "otbr/set_channel",
-        vol.Required("extended_address"): str,
-        vol.Required("channel"): int,
+        probatio.Required("extended_address"): str,
+        probatio.Required("channel"): probatio.All(int, probatio.Range(min=11, max=26)),
     }
 )
 @websocket_api.require_admin

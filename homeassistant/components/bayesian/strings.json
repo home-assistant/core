@@ -28,7 +28,7 @@
           "prob_given_true": "[%key:component::bayesian::config_subentries::observation::step::state::data_description::prob_given_true%]"
         },
         "description": "[%key:component::bayesian::config_subentries::observation::step::numeric_state::description%]",
-        "title": "[%key:component::bayesian::config_subentries::observation::step::state::title%]"
+        "title": "[%key:component::bayesian::config_subentries::observation::step::user::title%]"
       },
       "observation_selector": {
         "description": "[%key:component::bayesian::config_subentries::observation::step::user::description%]",
@@ -57,7 +57,7 @@
         },
         "description": "[%key:component::bayesian::config_subentries::observation::step::state::description%]",
 
-        "title": "[%key:component::bayesian::config_subentries::observation::step::state::title%]"
+        "title": "[%key:component::bayesian::config_subentries::observation::step::user::title%]"
       },
       "template": {
         "data": {
@@ -73,7 +73,7 @@
           "value_template": "[%key:component::bayesian::config_subentries::observation::step::template::data_description::value_template%]"
         },
         "description": "[%key:component::bayesian::config_subentries::observation::step::template::description%]",
-        "title": "[%key:component::bayesian::config_subentries::observation::step::state::title%]"
+        "title": "[%key:component::bayesian::config_subentries::observation::step::user::title%]"
       },
       "user": {
         "data": {
@@ -94,9 +94,6 @@
   },
   "config_subentries": {
     "observation": {
-      "abort": {
-        "reconfigure_successful": "[%key:common::config_flow::abort::reconfigure_successful%]"
-      },
       "entry_type": "Observation",
       "error": {
         "above_below": "[%key:component::bayesian::config::error::above_below%]",
@@ -127,7 +124,7 @@
             "prob_given_true": "[%key:component::bayesian::config_subentries::observation::step::state::data_description::prob_given_true%]"
           },
           "description": "Add an observation which evaluates to `True` when a numeric sensor is within a chosen range.",
-          "title": "[%key:component::bayesian::config_subentries::observation::step::state::title%]"
+          "title": "[%key:component::bayesian::config_subentries::observation::step::user::title%]"
         },
         "reconfigure": {
           "data": {
@@ -170,7 +167,7 @@
           },
           "description": "Add an observation which evaluates to `True` when the value of the sensor exactly matches *'To state'*. When `False`, it will update the prior with probabilities that are the inverse of those set below. This behavior can be overridden by adding observations for the same entity's other states.",
 
-          "title": "Add a Bayesian sensor"
+          "title": "[%key:component::bayesian::config_subentries::observation::step::user::title%]"
         },
         "template": {
           "data": {
@@ -186,7 +183,7 @@
             "value_template": "A template that evaluates to `True` will update the prior accordingly, A template that returns `False` or `None` will update the prior with inverse probabilities. A template that returns an error will not update probabilities. Results are coerced into being `True` or `False`"
           },
           "description": "Add a custom observation which evaluates whether a template is observed (`True`) or not (`False`).",
-          "title": "[%key:component::bayesian::config_subentries::observation::step::state::title%]"
+          "title": "[%key:component::bayesian::config_subentries::observation::step::user::title%]"
         },
         "user": {
           "description": "'Observations' are the sensor or template values that are monitored and then combined in order to inform the Bayesian sensor's final probability. Each observation will update the probability of the Bayesian sensor if it is detected, or if it is not detected. If the state of the entity becomes `unavailable` or `unknown` it will be ignored. If more than one state or more than one numeric range is configured for the same entity then inverse detections will be ignored.",
@@ -205,9 +202,9 @@
       "description": "The Bayesian integration now also updates the probability if the observed `to_state`, `above`, `below`, or `value_template` evaluates to `False` rather than only `True`. So it is no longer required to have duplicate, complementary entries for each binary state. Please remove the mirrored entry for `{entity}`.",
       "title": "Manual YAML fix required for Bayesian"
     },
-    "no_prob_given_false": {
-      "description": "In the Bayesian integration `prob_given_false` is now a required configuration variable as there was no mathematical rationale for the previous default value. Please add this to your `configuration.yaml` for `bayesian/{entity}`. These observations will be ignored until you do.",
-      "title": "Manual YAML addition required for Bayesian"
+    "mirrored_observation": {
+      "description": "The Bayesian helper {name} has two complementary observations for `{entity}`. The probability is also updated when an observation does not match, so only one of them is needed. Please remove one of the two observations from the helper.",
+      "title": "Redundant mirrored observations in {name}"
     }
   },
   "options": {
@@ -231,40 +228,6 @@
         },
         "description": "These options affect how much evidence is required for the Bayesian sensor to be considered 'on'.",
         "title": "Sensor options"
-      }
-    }
-  },
-  "selector": {
-    "binary_sensor_device_class": {
-      "options": {
-        "battery": "[%key:component::binary_sensor::entity_component::battery::name%]",
-        "battery_charging": "[%key:component::binary_sensor::entity_component::battery_charging::name%]",
-        "carbon_monoxide": "[%key:component::binary_sensor::entity_component::carbon_monoxide::name%]",
-        "cold": "[%key:component::binary_sensor::entity_component::cold::name%]",
-        "connectivity": "[%key:component::binary_sensor::entity_component::connectivity::name%]",
-        "door": "[%key:component::binary_sensor::entity_component::door::name%]",
-        "garage_door": "[%key:component::binary_sensor::entity_component::garage_door::name%]",
-        "gas": "[%key:component::binary_sensor::entity_component::gas::name%]",
-        "heat": "[%key:component::binary_sensor::entity_component::heat::name%]",
-        "light": "[%key:component::binary_sensor::entity_component::light::name%]",
-        "lock": "[%key:component::binary_sensor::entity_component::lock::name%]",
-        "moisture": "[%key:component::binary_sensor::entity_component::moisture::name%]",
-        "motion": "[%key:component::binary_sensor::entity_component::motion::name%]",
-        "moving": "[%key:component::binary_sensor::entity_component::moving::name%]",
-        "occupancy": "[%key:component::binary_sensor::entity_component::occupancy::name%]",
-        "opening": "[%key:component::binary_sensor::entity_component::opening::name%]",
-        "plug": "[%key:component::binary_sensor::entity_component::plug::name%]",
-        "power": "[%key:component::binary_sensor::entity_component::power::name%]",
-        "presence": "[%key:component::binary_sensor::entity_component::presence::name%]",
-        "problem": "[%key:component::binary_sensor::entity_component::problem::name%]",
-        "running": "[%key:component::binary_sensor::entity_component::running::name%]",
-        "safety": "[%key:component::binary_sensor::entity_component::safety::name%]",
-        "smoke": "[%key:component::binary_sensor::entity_component::smoke::name%]",
-        "sound": "[%key:component::binary_sensor::entity_component::sound::name%]",
-        "tamper": "[%key:component::binary_sensor::entity_component::tamper::name%]",
-        "update": "[%key:component::binary_sensor::entity_component::update::name%]",
-        "vibration": "[%key:component::binary_sensor::entity_component::vibration::name%]",
-        "window": "[%key:component::binary_sensor::entity_component::window::name%]"
       }
     }
   },

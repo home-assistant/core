@@ -2,20 +2,14 @@
 
 from typing import Any, override
 
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
-    ColorMode,
-    LightEntity,
-)
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import color as color_util
 
 from .coordinator import ElgatoConfigEntry, ElgatoDataUpdateCoordinator
 from .entity import ElgatoEntity
-from .helpers import elgato_exception_handler
+from .helpers import color_temperature_range, elgato_device_action, supports_color
 
 PARALLEL_UPDATES = 1
 
@@ -34,8 +28,6 @@ class ElgatoLight(ElgatoEntity, LightEntity):
     """Defines an Elgato Light."""
 
     _attr_name = None
-    _attr_min_color_temp_kelvin = 2900  # 344 Mireds
-    _attr_max_color_temp_kelvin = 6993  # 143 Mireds
 
     def __init__(self, coordinator: ElgatoDataUpdateCoordinator) -> None:
         """Initialize Elgato Light."""
@@ -43,19 +35,13 @@ class ElgatoLight(ElgatoEntity, LightEntity):
         self._attr_supported_color_modes = {ColorMode.COLOR_TEMP}
         self._attr_unique_id = coordinator.data.info.serial_number
 
-        # Elgato Light supporting color, have a different temperature range
-        if (
-            self.coordinator.data.info.product_name
-            in (
-                "Elgato Light Strip",
-                "Elgato Light Strip Pro",
-            )
-            or self.coordinator.data.settings.power_on_hue
-            or self.coordinator.data.state.hue is not None
-        ):
+        if supports_color(coordinator.data):
             self._attr_supported_color_modes = {ColorMode.COLOR_TEMP, ColorMode.HS}
-            self._attr_min_color_temp_kelvin = 3500  # 285 Mireds
-            self._attr_max_color_temp_kelvin = 6500  # 153 Mireds
+
+        (
+            self._attr_min_color_temp_kelvin,
+            self._attr_max_color_temp_kelvin,
+        ) = color_temperature_range(coordinator.data)
 
     @property
     @override
@@ -95,35 +81,34 @@ class ElgatoLight(ElgatoEntity, LightEntity):
         """Return the state of the light."""
         return self.coordinator.data.state.on
 
-    @elgato_exception_handler
+    @elgato_device_action
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off the light."""
         await self.coordinator.client.light(on=False)
-        await self.coordinator.async_refresh()
 
-    @elgato_exception_handler
+    @elgato_device_action
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on the light."""
-        temperature_kelvin = kwargs.get(ATTR_COLOR_TEMP_KELVIN)
+        temperature_kelvin = kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN)
 
         hue = None
         saturation = None
-        if ATTR_HS_COLOR in kwargs:
-            hue, saturation = kwargs[ATTR_HS_COLOR]
+        if LightServiceArgument.HS_COLOR in kwargs:
+            hue, saturation = kwargs[LightServiceArgument.HS_COLOR]
 
         brightness = None
-        if ATTR_BRIGHTNESS in kwargs:
-            brightness = round((kwargs[ATTR_BRIGHTNESS] / 255) * 100)
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            brightness = round((kwargs[LightServiceArgument.BRIGHTNESS] / 255) * 100)
 
         # For Elgato lights supporting color mode, but in temperature mode;
         # adjusting only brightness make them jump back to color mode.
         # Resending temperature prevents that.
         if (
             brightness
-            and ATTR_HS_COLOR not in kwargs
-            and ATTR_COLOR_TEMP_KELVIN not in kwargs
+            and LightServiceArgument.HS_COLOR not in kwargs
+            and LightServiceArgument.COLOR_TEMP_KELVIN not in kwargs
             and self.supported_color_modes
             and ColorMode.HS in self.supported_color_modes
             and self.color_mode == ColorMode.COLOR_TEMP
@@ -143,9 +128,8 @@ class ElgatoLight(ElgatoEntity, LightEntity):
             saturation=saturation,
             temperature=temperature,
         )
-        await self.coordinator.async_refresh()
 
-    @elgato_exception_handler
+    @elgato_device_action
     async def async_identify(self) -> None:
         """Identify the light, will make it blink."""
         await self.coordinator.client.identify()

@@ -3,8 +3,7 @@
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
       "no_compatible_transmitters": "[%key:common::config_flow::abort::no_compatible_radio_frequency_transmitters%]",
-      "no_transmitters": "[%key:common::config_flow::abort::no_radio_frequency_transmitters%]",
-      "reconfigure_successful": "[%key:common::config_flow::abort::reconfigure_successful%]"
+      "no_transmitters": "[%key:common::config_flow::abort::no_radio_frequency_transmitters%]"
     },
     "step": {
       "reconfigure": {
@@ -29,7 +28,7 @@
         "description": "Toggled the hood light on and off using code {code}. Did you see it react? Press Finish to save, or Retry to pick a different code.",
         "menu_options": {
           "finish": "Finish",
-          "retry": "Retry"
+          "retry": "[%key:component::novy_cooker_hood::config::step::test_failed::menu_options::retry%]"
         },
         "title": "Verify the code"
       },
@@ -51,6 +50,11 @@
       "light": {
         "name": "[%key:component::light::title%]"
       }
+    }
+  },
+  "exceptions": {
+    "transmitter_not_found": {
+      "message": "Cannot migrate the configuration because the radio frequency transmitter no longer exists"
     }
   },
   "selector": {

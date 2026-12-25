@@ -1,0 +1,33 @@
+{
+  "entity": {
+    "button": {
+      "empty_trash": {
+        "default": "mdi:delete-empty"
+      }
+    },
+    "number": {
+      "auto_delete_days": {
+        "default": "mdi:delete-clock"
+      },
+      "history_days": {
+        "default": "mdi:calendar-clock"
+      }
+    },
+    "select": {
+      "history": {
+        "default": "mdi:history"
+      }
+    },
+    "sensor": {
+      "file_count": {
+        "default": "mdi:file-multiple"
+      },
+      "last_modified": {
+        "default": "mdi:file-clock"
+      },
+      "size": {
+        "default": "mdi:folder"
+      }
+    }
+  }
+}

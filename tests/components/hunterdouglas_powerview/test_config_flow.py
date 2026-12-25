@@ -3,6 +3,7 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_load_json_object_fixture
 
 from homeassistant import config_entries
 from homeassistant.components.hunterdouglas_powerview.const import DOMAIN
@@ -14,8 +15,6 @@ from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from .const import DHCP_DATA, DISCOVERY_DATA, HOMEKIT_DATA, MOCK_SERIAL
-
-from tests.common import MockConfigEntry, async_load_json_object_fixture
 
 
 @pytest.mark.usefixtures("mock_hunterdouglas_hub")
@@ -135,7 +134,6 @@ async def test_form_homekit_and_dhcp(
     assert result["description_placeholders"] == {
         CONF_HOST: "1.2.3.4",
         CONF_NAME: f"Powerview Generation {api_version}",
-        CONF_API_VERSION: api_version,
     }
 
     result2 = await hass.config_entries.flow.async_configure(result["flow_id"], {})

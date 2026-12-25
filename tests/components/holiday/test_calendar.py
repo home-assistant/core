@@ -6,13 +6,12 @@ import logging
 from freezegun.api import FrozenDateTimeFactory
 from holidays import CATHOLIC
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from homeassistant.components.calendar import (
-    DOMAIN as CALENDAR_DOMAIN,
-    SERVICE_GET_EVENTS,
-)
+from homeassistant.components.calendar import DOMAIN as CALENDAR_DOMAIN, CalendarService
 from homeassistant.components.holiday.const import (
     CONF_CATEGORIES,
+    CONF_INCLUDE_SUNDAYS,
     CONF_LOCAL_ONLY,
     CONF_PROVINCE,
     DOMAIN,
@@ -22,8 +21,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
-
-from tests.common import MockConfigEntry, async_fire_time_changed
 
 
 @pytest.mark.parametrize(
@@ -37,12 +34,11 @@ async def test_holiday_calendar_entity(
     """Test HolidayCalendarEntity functionality."""
     await hass.config.async_set_time_zone(time_zone)
     zone = await dt_util.async_get_time_zone(time_zone)
-    freezer.move_to(datetime(2023, 3, 27, 0, 1, 1, tzinfo=zone))  # Seward's Day
+    freezer.move_to(datetime(2023, 1, 1, 0, 1, 1, tzinfo=zone))  # New Years Day
 
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         data={CONF_COUNTRY: "US", CONF_PROVINCE: "AK"},
-        options={CONF_LOCAL_ONLY: True},
         title="United States, AK",
     )
     config_entry.add_to_hass(hass)
@@ -55,7 +51,7 @@ async def test_holiday_calendar_entity(
 
     response = await hass.services.async_call(
         CALENDAR_DOMAIN,
-        SERVICE_GET_EVENTS,
+        CalendarService.GET_EVENTS,
         {
             "entity_id": "calendar.united_states_ak",
             "end_date_time": dt_util.now() + timedelta(hours=1),
@@ -67,9 +63,9 @@ async def test_holiday_calendar_entity(
         "calendar.united_states_ak": {
             "events": [
                 {
-                    "start": "2023-03-27",
-                    "end": "2023-03-28",
-                    "summary": "Seward's Day",
+                    "start": "2023-01-01",
+                    "end": "2023-01-02",
+                    "summary": "New Year's Day",
                     "location": "United States, AK",
                 }
             ]
@@ -81,8 +77,8 @@ async def test_holiday_calendar_entity(
     assert state.state == "on"
 
     freezer.move_to(
-        datetime(2023, 3, 28, 0, 1, 1, tzinfo=zone)
-    )  # Day after Seward's Day
+        datetime(2023, 1, 2, 0, 1, 1, tzinfo=zone)
+    )  # Day after New Years Day
 
     state = hass.states.get("calendar.united_states_ak")
     assert state is not None
@@ -93,10 +89,10 @@ async def test_holiday_calendar_entity(
 
     response = await hass.services.async_call(
         CALENDAR_DOMAIN,
-        SERVICE_GET_EVENTS,
+        CalendarService.GET_EVENTS,
         {
             "entity_id": "calendar.united_states_ak",
-            "end_date_time": dt_util.now() + timedelta(days=100),
+            "end_date_time": dt_util.now() + timedelta(days=1),
         },
         blocking=True,
         return_response=True,
@@ -105,9 +101,9 @@ async def test_holiday_calendar_entity(
         "calendar.united_states_ak": {
             "events": [
                 {
-                    "start": "2024-03-25",
-                    "end": "2024-03-26",
-                    "summary": "Seward's Day",
+                    "start": "2024-01-01",
+                    "end": "2024-01-02",
+                    "summary": "New Year's Day",
                     "location": "United States, AK",
                 }
             ]
@@ -126,12 +122,11 @@ async def test_default_language(
     """Test default language."""
     await hass.config.async_set_time_zone(time_zone)
     zone = await dt_util.async_get_time_zone(time_zone)
-    freezer.move_to(datetime(2023, 10, 9, 12, tzinfo=zone))
+    freezer.move_to(datetime(2023, 1, 1, 12, tzinfo=zone))
 
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         data={CONF_COUNTRY: "FR", CONF_PROVINCE: "BL"},
-        options={CONF_LOCAL_ONLY: True},
         title="France, BL",
     )
     config_entry.add_to_hass(hass)
@@ -142,7 +137,7 @@ async def test_default_language(
     # Test French calendar with English language
     response = await hass.services.async_call(
         CALENDAR_DOMAIN,
-        SERVICE_GET_EVENTS,
+        CalendarService.GET_EVENTS,
         {
             "entity_id": "calendar.france_bl",
             "end_date_time": dt_util.now() + timedelta(hours=1),
@@ -154,9 +149,9 @@ async def test_default_language(
         "calendar.france_bl": {
             "events": [
                 {
-                    "start": "2023-10-09",
-                    "end": "2023-10-10",
-                    "summary": "Abolition of Slavery",
+                    "start": "2023-01-01",
+                    "end": "2023-01-02",
+                    "summary": "New Year's Day",
                     "location": "France, BL",
                 }
             ]
@@ -171,7 +166,7 @@ async def test_default_language(
 
     response = await hass.services.async_call(
         CALENDAR_DOMAIN,
-        SERVICE_GET_EVENTS,
+        CalendarService.GET_EVENTS,
         {
             "entity_id": "calendar.france_bl",
             "end_date_time": dt_util.now() + timedelta(hours=1),
@@ -183,9 +178,9 @@ async def test_default_language(
         "calendar.france_bl": {
             "events": [
                 {
-                    "start": "2023-10-09",
-                    "end": "2023-10-10",
-                    "summary": "Abolition de l'esclavage",
+                    "start": "2023-01-01",
+                    "end": "2023-01-02",
+                    "summary": "Jour de l'an",
                     "location": "France, BL",
                 }
             ]
@@ -218,7 +213,7 @@ async def test_no_language(
 
     response = await hass.services.async_call(
         CALENDAR_DOMAIN,
-        SERVICE_GET_EVENTS,
+        CalendarService.GET_EVENTS,
         {
             "entity_id": "calendar.albania",
             "end_date_time": dt_util.now() + timedelta(hours=1),
@@ -315,7 +310,7 @@ async def test_language_not_exist(
 
     response = await hass.services.async_call(
         CALENDAR_DOMAIN,
-        SERVICE_GET_EVENTS,
+        CalendarService.GET_EVENTS,
         {
             "entity_id": "calendar.norge",
             "end_date_time": dt_util.now() + timedelta(hours=1),
@@ -343,7 +338,7 @@ async def test_language_not_exist(
     await hass.async_block_till_done()
     response = await hass.services.async_call(
         CALENDAR_DOMAIN,
-        SERVICE_GET_EVENTS,
+        CalendarService.GET_EVENTS,
         {
             "entity_id": "calendar.norge",
             "end_date_time": dt_util.now() + timedelta(hours=1),
@@ -382,7 +377,6 @@ async def test_categories(
         },
         options={
             CONF_CATEGORIES: [CATHOLIC],
-            CONF_LOCAL_ONLY: True,
         },
         title="Germany",
     )
@@ -393,7 +387,7 @@ async def test_categories(
 
     response = await hass.services.async_call(
         CALENDAR_DOMAIN,
-        SERVICE_GET_EVENTS,
+        CalendarService.GET_EVENTS,
         {
             "entity_id": "calendar.germany",
             "end_date_time": dt_util.now() + timedelta(days=2),
@@ -417,7 +411,7 @@ async def test_categories(
     freezer.move_to(datetime(2025, 12, 23, 12, tzinfo=zone))
     response = await hass.services.async_call(
         CALENDAR_DOMAIN,
-        SERVICE_GET_EVENTS,
+        CalendarService.GET_EVENTS,
         {
             "entity_id": "calendar.germany",
             "end_date_time": dt_util.now() + timedelta(days=2),
@@ -425,78 +419,15 @@ async def test_categories(
         blocking=True,
         return_response=True,
     )
-    assert response == {"calendar.germany": {"events": []}}
-
-
-async def test_local_only(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Test the local_only option."""
-    await hass.config.async_set_time_zone("Europe/Berlin")
-    zone = await dt_util.async_get_time_zone("Europe/Berlin")
-    freezer.move_to(datetime(2025, 12, 24, 12, tzinfo=zone))
-
-    # With local_only=True, national holiday (Dec 25) should NOT be returned
-    config_entry_local = MockConfigEntry(
-        domain=DOMAIN,
-        data={CONF_COUNTRY: "DE", CONF_PROVINCE: "BW"},
-        options={CONF_LOCAL_ONLY: True},
-        title="Germany BW Local",
-    )
-    config_entry_local.add_to_hass(hass)
-
-    await hass.config_entries.async_setup(config_entry_local.entry_id)
-    await hass.async_block_till_done()
-
-    response = await hass.services.async_call(
-        CALENDAR_DOMAIN,
-        SERVICE_GET_EVENTS,
-        {
-            "entity_id": "calendar.germany_bw_local",
-            "end_date_time": dt_util.now() + timedelta(days=2),
-        },
-        blocking=True,
-        return_response=True,
-    )
-    assert response == {"calendar.germany_bw_local": {"events": []}}
-
-    # With local_only=False (default), national holiday (Dec 25) SHOULD be returned
-    config_entry_all = MockConfigEntry(
-        domain=DOMAIN,
-        data={CONF_COUNTRY: "DE", CONF_PROVINCE: "BY"},
-        title="Germany BY All",
-    )
-    config_entry_all.add_to_hass(hass)
-
-    await hass.config_entries.async_setup(config_entry_all.entry_id)
-    await hass.async_block_till_done()
-
-    response = await hass.services.async_call(
-        CALENDAR_DOMAIN,
-        SERVICE_GET_EVENTS,
-        {
-            "entity_id": "calendar.germany_by_all",
-            "end_date_time": dt_util.now() + timedelta(days=2),
-        },
-        blocking=True,
-        return_response=True,
-    )
     assert response == {
-        "calendar.germany_by_all": {
+        "calendar.germany": {
             "events": [
                 {
                     "start": "2025-12-25",
                     "end": "2025-12-26",
                     "summary": "Christmas Day",
-                    "location": "Germany BY All",
-                },
-                {
-                    "start": "2025-12-26",
-                    "end": "2025-12-27",
-                    "summary": "Second Day of Christmas",
-                    "location": "Germany BY All",
-                },
+                    "location": "Germany",
+                }
             ]
         }
     }
@@ -514,7 +445,6 @@ async def test_no_update_when_disabled(
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         data={CONF_COUNTRY: "US", CONF_PROVINCE: "AK"},
-        options={CONF_LOCAL_ONLY: True},
         title="United States, AK",
     )
     config_entry.add_to_hass(hass)
@@ -543,3 +473,139 @@ async def test_no_update_when_disabled(
         "incorrectly being triggered for updates while it is disabled"
         not in caplog.text
     )
+
+
+@pytest.mark.parametrize(
+    ("include_sundays", "expected_state", "expected_events"),
+    [
+        pytest.param(
+            True,
+            "on",
+            [
+                {
+                    "start": "2024-11-17",
+                    "end": "2024-11-18",
+                    "summary": "Sunday",
+                    "location": "Sweden",
+                }
+            ],
+            id="sundays_included",
+        ),
+        pytest.param(False, "off", [], id="sundays_not_included"),
+    ],
+)
+async def test_country_options(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    include_sundays: bool,
+    expected_state: str,
+    expected_events: list[dict[str, str]],
+) -> None:
+    """Test the country specific options are used for the state and the events."""
+    await hass.config.async_set_time_zone("Europe/Stockholm")
+    zone = await dt_util.async_get_time_zone("Europe/Stockholm")
+    freezer.move_to(datetime(2024, 11, 17, 12, tzinfo=zone))  # Sunday
+
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_COUNTRY: "SE"},
+        options={CONF_INCLUDE_SUNDAYS: include_sundays},
+        title="Sweden",
+    )
+    config_entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("calendar.sweden")
+    assert state is not None
+    assert state.state == expected_state
+
+    response = await hass.services.async_call(
+        CALENDAR_DOMAIN,
+        CalendarService.GET_EVENTS,
+        {
+            "entity_id": "calendar.sweden",
+            "end_date_time": dt_util.now() + timedelta(hours=1),
+        },
+        blocking=True,
+        return_response=True,
+    )
+    assert response == {"calendar.sweden": {"events": expected_events}}
+
+
+@pytest.mark.parametrize(
+    ("local_only", "expected_state", "expected_events"),
+    [
+        pytest.param(
+            True,
+            "off",
+            [
+                {
+                    "start": "2025-01-06",
+                    "end": "2025-01-07",
+                    "summary": "Epiphany",
+                    "location": "Germany, BW",
+                }
+            ],
+            id="local_holidays",
+        ),
+        pytest.param(
+            False,
+            "on",
+            [
+                {
+                    "start": "2025-01-01",
+                    "end": "2025-01-02",
+                    "summary": "New Year's Day",
+                    "location": "Germany, BW",
+                },
+                {
+                    "start": "2025-01-06",
+                    "end": "2025-01-07",
+                    "summary": "Epiphany",
+                    "location": "Germany, BW",
+                },
+            ],
+            id="all_holidays",
+        ),
+    ],
+)
+async def test_local_only(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    local_only: bool,
+    expected_state: str,
+    expected_events: list[dict[str, str]],
+) -> None:
+    """Test national holidays are left out of the state and the events."""
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    zone = await dt_util.async_get_time_zone("Europe/Berlin")
+    freezer.move_to(datetime(2025, 1, 1, 12, tzinfo=zone))  # New Year's Day
+
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_COUNTRY: "DE", CONF_PROVINCE: "BW"},
+        options={CONF_LOCAL_ONLY: local_only},
+        title="Germany, BW",
+    )
+    config_entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("calendar.germany_bw")
+    assert state is not None
+    assert state.state == expected_state
+
+    response = await hass.services.async_call(
+        CALENDAR_DOMAIN,
+        CalendarService.GET_EVENTS,
+        {
+            "entity_id": "calendar.germany_bw",
+            "end_date_time": dt_util.now() + timedelta(days=7),
+        },
+        blocking=True,
+        return_response=True,
+    )
+    assert response == {"calendar.germany_bw": {"events": expected_events}}

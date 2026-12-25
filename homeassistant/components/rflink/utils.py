@@ -1,7 +1,9 @@
 """RFLink integration utils."""
 
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.issue_registry import IssueSeverity, async_create_issue
+from homeassistant.helpers.entity_platform import (
+    async_create_platform_config_not_supported_issue,
+)
 
 from .const import DOMAIN, EVENT_KEY_COMMAND, EVENT_KEY_SENSOR
 
@@ -28,19 +30,12 @@ def identify_event_type(event):
     return "unknown"
 
 
-def create_issue_yaml_migration(hass: HomeAssistant, platform: str) -> None:
-    """Create a YAML migration repair."""
-    async_create_issue(
-        hass=hass,
-        domain=DOMAIN,
-        issue_id=f"{platform}_yaml_migration",
-        breaks_in_ha_version="2026.12.0",
-        is_fixable=False,
-        issue_domain=DOMAIN,
+def create_issue_platform(hass: HomeAssistant, platform: str) -> None:
+    """Create a deprecated platform config issue."""
+    async_create_platform_config_not_supported_issue(
+        hass,
+        DOMAIN,
+        platform,
+        yaml_config_under_integration_supported=True,
         learn_more_url="https://www.home-assistant.io/integrations/rflink/#migrating-from-legacy-configuration-format",
-        severity=IssueSeverity.WARNING,
-        translation_key="yaml_migration",
-        translation_placeholders={
-            "platform": platform,
-        },
     )

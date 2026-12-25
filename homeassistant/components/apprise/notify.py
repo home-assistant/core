@@ -4,14 +4,13 @@ import logging
 from typing import Any, override
 
 import apprise
-import voluptuous as vol
+import probatio
 
 from homeassistant.components.notify import (
-    ATTR_TARGET,
-    ATTR_TITLE,
     ATTR_TITLE_DEFAULT,
     PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
 from homeassistant.const import CONF_URL
 from homeassistant.core import HomeAssistant
@@ -24,8 +23,8 @@ CONF_FILE = "config"
 
 PLATFORM_SCHEMA = NOTIFY_PLATFORM_SCHEMA.extend(
     {
-        vol.Optional(CONF_URL): vol.All(cv.ensure_list, [str]),
-        vol.Optional(CONF_FILE): cv.string,
+        probatio.Optional(CONF_URL): probatio.All(probatio.EnsureList(), [str]),
+        probatio.Optional(CONF_FILE): cv.string,
     }
 )
 
@@ -75,6 +74,6 @@ class AppriseNotificationService(BaseNotificationService):
         However, if any tags are specified, then they will be applied
         to the notification causing filtering (if set up that way).
         """
-        targets = kwargs.get(ATTR_TARGET)
-        title = kwargs.get(ATTR_TITLE, ATTR_TITLE_DEFAULT)
+        targets = kwargs.get(NotifyServiceArgument.TARGET)
+        title = kwargs.get(NotifyServiceArgument.TITLE, ATTR_TITLE_DEFAULT)
         self.apprise.notify(body=message, title=title, tag=targets)

@@ -3,13 +3,13 @@
 from typing import Literal, override
 
 from homeassistant.components import conversation
-from homeassistant.config_entries import ConfigEntry, ConfigSubentry
+from homeassistant.config_entries import ConfigSubentry
 from homeassistant.const import CONF_LLM_HASS_API, CONF_PROMPT, MATCH_ALL
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import LlamaCppConfigEntry
-from .const import DOMAIN
+from .const import CONF_STREAMING, DOMAIN
 from .entity import LlamaCppBaseLLMEntity
 
 
@@ -20,6 +20,9 @@ async def async_setup_entry(
 ) -> None:
     """Set up conversation entities."""
     for subentry in config_entry.subentries.values():
+        if subentry.subentry_type != "conversation":
+            continue
+
         async_add_entities(
             [LlamaCppConversationEntity(config_entry, subentry)],
             config_subentry_id=subentry.subentry_id,
@@ -33,9 +36,10 @@ class LlamaCppConversationEntity(
 ):
     """llama.cpp conversation agent."""
 
-    def __init__(self, entry: ConfigEntry, subentry: ConfigSubentry) -> None:
+    def __init__(self, entry: LlamaCppConfigEntry, subentry: ConfigSubentry) -> None:
         """Initialize the agent."""
         super().__init__(entry, subentry)
+        self._attr_supports_streaming = bool(entry.data.get(CONF_STREAMING, False))
         if self.subentry.data.get(CONF_LLM_HASS_API):
             self._attr_supported_features = (
                 conversation.ConversationEntityFeature.CONTROL

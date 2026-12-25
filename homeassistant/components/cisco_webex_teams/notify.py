@@ -3,25 +3,31 @@
 import logging
 from typing import Any, override
 
-import voluptuous as vol
+import probatio
 from webexpythonsdk import ApiError, WebexAPI, exceptions
 
 from homeassistant.components.notify import (
-    ATTR_TITLE,
     PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
 from homeassistant.const import CONF_TOKEN
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
 _LOGGER = logging.getLogger(__name__)
 
+DOMAIN = "cisco_webex_teams"
+
 CONF_ROOM_ID = "room_id"
 
 PLATFORM_SCHEMA = NOTIFY_PLATFORM_SCHEMA.extend(
-    {vol.Required(CONF_TOKEN): cv.string, vol.Required(CONF_ROOM_ID): cv.string}
+    {
+        probatio.Required(probatio.Secret(CONF_TOKEN)): cv.string,
+        probatio.Required(CONF_ROOM_ID): cv.string,
+    }
 )
 
 
@@ -55,13 +61,13 @@ class CiscoWebexNotificationService(BaseNotificationService):
         """Send a message to a user."""
 
         title = ""
-        if kwargs.get(ATTR_TITLE) is not None:
-            title = f"{kwargs.get(ATTR_TITLE)}<br>"
+        if kwargs.get(NotifyServiceArgument.TITLE) is not None:
+            title = f"{kwargs.get(NotifyServiceArgument.TITLE)}<br>"
 
         try:
             self.client.messages.create(roomId=self.room, html=f"{title}{message}")
-        # pylint: disable-next=home-assistant-action-swallowed-exception
         except ApiError as api_error:
-            _LOGGER.error(
-                "Could not send Cisco Webex notification. Error: %s", api_error
-            )
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="send_message_failed",
+            ) from api_error

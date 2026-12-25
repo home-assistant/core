@@ -20,15 +20,16 @@ from homeassistant.components.climate import (
     FAN_OFF,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, PRECISION_WHOLE, UnitOfTemperature
+from homeassistant.const import PRECISION_WHOLE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import LeilSaunaConfigEntry, LeilSaunaCoordinator
+from . import LeilSaunaConfigEntry
 from .const import (
     DEFAULT_PRESET_NAME_TYPE_1,
     DEFAULT_PRESET_NAME_TYPE_2,
@@ -39,6 +40,7 @@ from .const import (
     OPT_PRESET_NAME_TYPE_2,
     OPT_PRESET_NAME_TYPE_3,
 )
+from .coordinator import LeilSaunaCoordinator
 from .entity import LeilSaunaEntity
 
 PARALLEL_UPDATES = 1
@@ -74,7 +76,7 @@ class LeilSaunaClimate(LeilSaunaEntity, ClimateEntity):
         | ClimateEntityFeature.FAN_MODE
         | ClimateEntityFeature.PRESET_MODE
     )
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_precision = PRECISION_WHOLE
     _attr_target_temperature_step = 1.0
     _attr_min_temp = MIN_TEMPERATURE
@@ -116,13 +118,13 @@ class LeilSaunaClimate(LeilSaunaEntity, ClimateEntity):
 
     @property
     @override
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature in Celsius."""
         return self.coordinator.data.current_temperature
 
     @property
     @override
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         """Return the target temperature in Celsius."""
         return self.coordinator.data.target_temperature
 
@@ -197,13 +199,15 @@ class LeilSaunaClimate(LeilSaunaEntity, ClimateEntity):
         """Set new target temperature."""
         try:
             await self.coordinator.client.async_set_target_temperature(
-                int(kwargs[ATTR_TEMPERATURE])
+                int(kwargs[ClimateServiceArgument.TEMPERATURE])
             )
         except SaunumException as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="set_temperature_failed",
-                translation_placeholders={"temperature": str(kwargs[ATTR_TEMPERATURE])},
+                translation_placeholders={
+                    "temperature": str(kwargs[ClimateServiceArgument.TEMPERATURE])
+                },
             ) from err
 
         await self.coordinator.async_request_refresh()

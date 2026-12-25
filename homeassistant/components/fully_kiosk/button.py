@@ -15,9 +15,9 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import FullyKioskConfigEntry
-from .coordinator import FullyKioskDataUpdateCoordinator
+from .coordinator import FullyKioskConfigEntry, FullyKioskDataUpdateCoordinator
 from .entity import FullyKioskEntity
+from .helpers import fully_kiosk_exception_handler
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -106,6 +106,7 @@ class FullyButtonEntity(FullyKioskEntity, ButtonEntity):
         self._attr_unique_id = f"{coordinator.data['deviceID']}-{description.key}"
 
     @override
+    @fully_kiosk_exception_handler
     async def async_press(self) -> None:
         """Set the value of the entity."""
         await self.entity_description.press_action(self.coordinator.fully)
