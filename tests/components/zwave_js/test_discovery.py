@@ -1,5 +1,6 @@
 """Test entity discovery for device-specific schemas for the Z-Wave JS integration."""
 
+from collections import defaultdict
 from datetime import timedelta
 from unittest.mock import MagicMock
 
@@ -22,17 +23,23 @@ from homeassistant.components.number import (
     NumberServiceArgument,
 )
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.components.zwave_js.binary_sensor import (
+    ZWaveNotificationBinarySensor,
+)
+from homeassistant.components.zwave_js.button import ZWaveNotificationIdleButton
 from homeassistant.components.zwave_js.const import DOMAIN
 from homeassistant.components.zwave_js.discovery import (
     FirmwareVersionRange,
     ZWaveDiscoverySchema,
     ZWaveValueDiscoverySchema,
+    async_discover_single_value,
     check_value,
 )
 from homeassistant.components.zwave_js.discovery_data_template import (
     DynamicCurrentTempClimateDataTemplate,
 )
 from homeassistant.components.zwave_js.helpers import get_device_id
+from homeassistant.components.zwave_js.sensor import NewZWaveNotificationSensor
 from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY, ConfigEntryState
 from homeassistant.const import (
     STATE_OFF,
@@ -595,6 +602,55 @@ async def test_aeotec_smart_switch_7(
     entity_entry = entity_registry.async_get(state.entity_id)
     assert entity_entry
     assert entity_entry.entity_category is EntityCategory.CONFIG
+
+
+@pytest.mark.parametrize(
+    ("value_id", "expected_infos"),
+    [
+        pytest.param(
+            "9-113-0-System-Hardware status",
+            [
+                (Platform.BINARY_SENSOR, ZWaveNotificationBinarySensor),
+                (Platform.BINARY_SENSOR, ZWaveNotificationBinarySensor),
+                (Platform.BUTTON, ZWaveNotificationIdleButton),
+            ],
+            id="binary_sensor_value",
+        ),
+        pytest.param(
+            "9-113-0-Power Management-Mains status",
+            [
+                (Platform.BINARY_SENSOR, ZWaveNotificationBinarySensor),
+                (Platform.BINARY_SENSOR, ZWaveNotificationBinarySensor),
+                (Platform.SENSOR, NewZWaveNotificationSensor),
+            ],
+            id="one_state",
+        ),
+    ],
+)
+async def test_notification_value_sensor_discovery(
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    aeotec_smart_switch_7_notification_sensors: Node,
+    integration: MockConfigEntry,
+    value_id: str,
+    expected_infos: list[tuple[Platform, type]],
+) -> None:
+    """Test a notification value exposed as binary sensors isn't a sensor."""
+    node = aeotec_smart_switch_7_notification_sensors
+    device = device_registry.async_get_device_by_identifier(
+        get_device_id(client.driver, node), integration.entry_id
+    )
+    assert device
+
+    discovery_infos = async_discover_single_value(
+        value=node.values[value_id],
+        device=device,
+        discovered_value_ids=defaultdict(set),
+    )
+
+    assert [
+        (info.platform, info.entity_class) for info in discovery_infos
+    ] == expected_infos
 
 
 async def test_nabu_casa_zwa2(
