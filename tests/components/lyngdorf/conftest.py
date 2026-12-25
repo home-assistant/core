@@ -152,27 +152,19 @@ def mock_receiver(mock_create_receiver: MagicMock) -> MagicMock:
 
     receiver.power = _switch(False)
     receiver.mute = _switch(False)
-    receiver.source = receiver.source_selector = _selector(None, [])
-    receiver.sound_mode = receiver.sound_mode_selector = _selector(None, [])
-    receiver.room_perfect_position = receiver.room_perfect_position_selector = (
-        _selector("Focus 1", ["Global", "Focus 1"])
+    receiver.source_selector = _selector(None, [])
+    receiver.sound_mode_selector = _selector(None, [])
+    receiver.room_perfect_position_selector = _selector(
+        "Focus 1", ["Global", "Focus 1"]
     )
-    receiver.voicing = receiver.voicing_selector = _selector(
-        "Neutral", ["Neutral", "Music", "Movie"]
-    )
-    receiver.audio_information = receiver.audio_information_reading = _reading(
-        "Stereo", []
-    )
-    receiver.video_information = receiver.video_information_reading = _reading(
-        "4K HDR", []
-    )
-    receiver.audio_input = receiver.audio_input_reading = _reading(
-        "optical", ["optical", "aux"]
-    )
-    receiver.video_input = receiver.video_input_reading = _reading("hdmi", ["hdmi"])
-    receiver.streaming_source = receiver.streaming_source_reading = _reading(
-        "AirPlay", ["AirPlay", "DLNA"]
-    )
+    receiver.room_perfect_position = _selector("Focus 1", ["Global", "Focus 1"])
+    receiver.voicing_selector = _selector("Neutral", ["Neutral", "Music", "Movie"])
+    receiver.voicing = _selector("Neutral", ["Neutral", "Music", "Movie"])
+    receiver.audio_information_reading = _reading("Stereo", [])
+    receiver.video_information_reading = _reading("4K HDR", [])
+    receiver.audio_input_reading = _reading("optical", ["optical", "aux"])
+    receiver.video_input_reading = _reading("hdmi", ["hdmi"])
+    receiver.streaming_source_reading = _reading("AirPlay", ["AirPlay", "DLNA"])
 
     receiver.volume_range = NumericRange(-99.9, 24.0, 0.1)
     receiver.zone_b_volume_range = NumericRange(-99.9, 24.0, 0.1)
@@ -220,13 +212,9 @@ def mock_receiver(mock_create_receiver: MagicMock) -> MagicMock:
     zone_b.volume = _steppable(-40.0, NumericRange(-99.9, 24.0, 0.1))
     zone_b.power = _switch(False)
     zone_b.mute = _switch(False)
-    zone_b.source = zone_b.source_selector = _selector(None, [])
-    zone_b.audio_input = zone_b.audio_input_reading = _reading(
-        "aux", ["optical", "aux"]
-    )
-    zone_b.streaming_source = zone_b.streaming_source_reading = _reading(
-        "DLNA", ["AirPlay", "DLNA"]
-    )
+    zone_b.source_selector = _selector(None, [])
+    zone_b.audio_input_reading = _reading("aux", ["optical", "aux"])
+    zone_b.streaming_source_reading = _reading("DLNA", ["AirPlay", "DLNA"])
     receiver.zone_b = zone_b
 
     mock_create_receiver.return_value = receiver
@@ -236,16 +224,16 @@ def mock_receiver(mock_create_receiver: MagicMock) -> MagicMock:
 @pytest.fixture
 def receiver_without_optional_features(mock_receiver: MagicMock) -> MagicMock:
     """Every optional selector and reading absent."""
-    mock_receiver.sound_mode = mock_receiver.sound_mode_selector = None
-    mock_receiver.room_perfect_position = (
-        mock_receiver.room_perfect_position_selector
-    ) = None
-    mock_receiver.voicing = mock_receiver.voicing_selector = None
-    mock_receiver.audio_information = mock_receiver.audio_information_reading = None
-    mock_receiver.video_information = mock_receiver.video_information_reading = None
-    mock_receiver.audio_input = mock_receiver.audio_input_reading = None
-    mock_receiver.video_input = mock_receiver.video_input_reading = None
-    mock_receiver.streaming_source = mock_receiver.streaming_source_reading = None
+    mock_receiver.sound_mode_selector = None
+    mock_receiver.room_perfect_position_selector = None
+    mock_receiver.room_perfect_position = None
+    mock_receiver.voicing_selector = None
+    mock_receiver.voicing = None
+    mock_receiver.audio_information_reading = None
+    mock_receiver.video_information_reading = None
+    mock_receiver.audio_input_reading = None
+    mock_receiver.video_input_reading = None
+    mock_receiver.streaming_source_reading = None
     return mock_receiver
 
 
