@@ -3,13 +3,22 @@
 from typing import Any, override
 
 from homeassistant.components.cover import CoverEntity, CoverEntityFeature, CoverState
-from homeassistant.const import CONF_COVERS, CONF_NAME, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import (
+    CONF_COVERS,
+    CONF_NAME,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    Platform,
+)
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import (
+    AddConfigEntryEntitiesCallback,
+    AddEntitiesCallback,
+)
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
-from . import get_hub
+from . import ModbusConfigEntry, async_get_platform_configs, get_hub
 from .const import (
     CALL_TYPE_COIL,
     CALL_TYPE_WRITE_COIL,
@@ -38,6 +47,21 @@ async def async_setup_platform(
         return
     hub = get_hub(hass, discovery_info[CONF_NAME])
     async_add_entities(ModbusCover(hass, hub, config) for config in covers)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ModbusConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up Modbus covers from a config entry."""
+    for subentry_id, config in async_get_platform_configs(
+        entry, Platform.COVER, CONF_COVERS
+    ):
+        async_add_entities(
+            [ModbusCover(hass, entry.runtime_data, config)],
+            config_subentry_id=subentry_id,
+        )
 
 
 class ModbusCover(ModbusBaseEntity, CoverEntity, RestoreEntity):

@@ -1,0 +1,111 @@
+"""Tests for the Modbus config flow."""
+
+from unittest.mock import AsyncMock, patch
+
+from homeassistant.components.modbus.const import (
+    CONF_DATA_TYPE,
+    CONF_DEVICE_ADDRESS,
+    CONF_ENTITY_PLATFORM,
+    CONF_TITLE,
+    DOMAIN,
+    TCP,
+)
+from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER, FlowType
+from homeassistant.const import (
+    CONF_ADDRESS,
+    CONF_ENTITIES,
+    CONF_HOST,
+    CONF_NAME,
+    CONF_PORT,
+    CONF_SENSORS,
+)
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.setup import async_setup_component
+
+
+async def test_user_flow_adds_connection_and_sensor(hass: HomeAssistant) -> None:
+    """A user can configure a connection and its first sensor from the UI."""
+    with patch("homeassistant.components.modbus.async_setup_entry", return_value=None):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"next_step_id": TCP}
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == TCP
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "192.0.2.10", CONF_PORT: 502}
+        )
+
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert result["title"] == "tcp 192.0.2.10:502"
+        assert result["data"] == {
+            "name": "tcp 192.0.2.10:502",
+            "type": TCP,
+            CONF_HOST: "192.0.2.10",
+            CONF_PORT: 502,
+            "timeout": 3,
+            "delay": 0,
+        }
+
+        next_flow_type, next_flow_id = result["next_flow"]
+        assert next_flow_type is FlowType.CONFIG_SUBENTRIES_FLOW
+        result = await hass.config_entries.subentries.async_configure(
+            next_flow_id, {CONF_TITLE: "Boiler"}
+        )
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {"next_step_id": "sensor"}
+        )
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"],
+            {
+                CONF_TITLE: "Supply temperature",
+                CONF_ADDRESS: 100,
+                CONF_DEVICE_ADDRESS: 1,
+            },
+        )
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {"next_step_id": "finish"}
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Boiler"
+    entity = result["data"][CONF_ENTITIES][0]
+    assert entity[CONF_ENTITY_PLATFORM] == "sensor"
+    assert entity[CONF_DATA_TYPE] == "int16"
+
+
+async def test_yaml_is_imported_and_creates_deprecation_issue(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    mock_pymodbus: AsyncMock,
+) -> None:
+    """YAML creates a config entry and an actionable deprecation repair."""
+    config = {
+        DOMAIN: {
+            "name": "yaml_hub",
+            "type": TCP,
+            CONF_HOST: "192.0.2.11",
+            CONF_PORT: 502,
+            CONF_SENSORS: [{CONF_NAME: "Temperature", CONF_ADDRESS: 0}],
+        }
+    }
+
+    assert await async_setup_component(hass, DOMAIN, config)
+    await hass.async_block_till_done()
+
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert len(entries) == 1
+    assert entries[0].source == SOURCE_IMPORT
+    assert entries[0].data[CONF_NAME] == "yaml_hub"
+    issue = issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
+    )
+    assert issue is not None
+    assert issue.breaks_in_ha_version == "2027.7.0"

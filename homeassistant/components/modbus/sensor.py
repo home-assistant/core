@@ -8,22 +8,27 @@ from homeassistant.components.sensor import (
     SensorEntity,
 )
 from homeassistant.const import (
+    CONF_DEVICE,
     CONF_DEVICE_CLASS,
     CONF_NAME,
     CONF_OFFSET,
     CONF_SENSORS,
     CONF_UNIQUE_ID,
     CONF_UNIT_OF_MEASUREMENT,
+    Platform,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import (
+    AddConfigEntryEntitiesCallback,
+    AddEntitiesCallback,
+)
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.helpers.update_coordinator import (
     CoordinatorEntity,
     DataUpdateCoordinator,
 )
 
-from . import get_hub
+from . import ModbusConfigEntry, async_get_platform_configs, get_hub
 from .const import (
     CONF_SCALE,
     CONF_SLAVE_COUNT,
@@ -60,6 +65,24 @@ async def async_setup_platform(
             sensors.extend(await sensor.async_setup_slaves(hass, slave_count, entry))
         sensors.append(sensor)
     async_add_entities(sensors)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ModbusConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up Modbus sensors from a config entry."""
+    for subentry_id, config in async_get_platform_configs(
+        entry, Platform.SENSOR, CONF_SENSORS
+    ):
+        sensors: list[ModbusRegisterSensor | SlaveSensor] = []
+        slave_count = config.get(CONF_SLAVE_COUNT) or config.get(CONF_VIRTUAL_COUNT, 0)
+        sensor = ModbusRegisterSensor(hass, entry.runtime_data, config, slave_count)
+        if slave_count > 0:
+            sensors.extend(await sensor.async_setup_slaves(hass, slave_count, config))
+        sensors.append(sensor)
+        async_add_entities(sensors, config_subentry_id=subentry_id)
 
 
 class ModbusRegisterSensor(ModbusStructEntity, RestoreSensor, SensorEntity):
@@ -179,6 +202,7 @@ class SlaveSensor(
         self._attr_native_unit_of_measurement = entry.get(CONF_UNIT_OF_MEASUREMENT)
         self._attr_state_class = entry.get(CONF_STATE_CLASS)
         self._attr_device_class = entry.get(CONF_DEVICE_CLASS)
+        self._attr_device_info = entry.get(CONF_DEVICE)
         self._attr_available = False
         super().__init__(coordinator)
 

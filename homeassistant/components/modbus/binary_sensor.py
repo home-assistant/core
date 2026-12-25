@@ -5,13 +5,18 @@ from typing import Any, override
 from homeassistant.components.binary_sensor import BinarySensorEntity
 from homeassistant.const import (
     CONF_BINARY_SENSORS,
+    CONF_DEVICE,
     CONF_DEVICE_CLASS,
     CONF_NAME,
     CONF_UNIQUE_ID,
     STATE_ON,
+    Platform,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import (
+    AddConfigEntryEntitiesCallback,
+    AddEntitiesCallback,
+)
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.helpers.update_coordinator import (
@@ -19,7 +24,7 @@ from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
 )
 
-from . import get_hub
+from . import ModbusConfigEntry, async_get_platform_configs, get_hub
 from .const import (
     CALL_TYPE_COIL,
     CALL_TYPE_DISCRETE,
@@ -55,6 +60,24 @@ async def async_setup_platform(
             sensors.extend(await sensor.async_setup_slaves(hass, slave_count, entry))
         sensors.append(sensor)
     async_add_entities(sensors)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ModbusConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up Modbus binary sensors from a config entry."""
+    for subentry_id, config in async_get_platform_configs(
+        entry, Platform.BINARY_SENSOR, CONF_BINARY_SENSORS
+    ):
+        sensors: list[ModbusBinarySensor | SlaveSensor] = []
+        slave_count = config.get(CONF_SLAVE_COUNT) or config.get(CONF_VIRTUAL_COUNT, 0)
+        sensor = ModbusBinarySensor(hass, entry.runtime_data, config, slave_count)
+        if slave_count > 0:
+            sensors.extend(await sensor.async_setup_slaves(hass, slave_count, config))
+        sensors.append(sensor)
+        async_add_entities(sensors, config_subentry_id=subentry_id)
 
 
 class ModbusBinarySensor(ModbusBaseEntity, RestoreEntity, BinarySensorEntity):
@@ -140,6 +163,7 @@ class SlaveSensor(
         idx += 1
         self._attr_name = f"{entry[CONF_NAME]} {idx}"
         self._attr_device_class = entry.get(CONF_DEVICE_CLASS)
+        self._attr_device_info = entry.get(CONF_DEVICE)
         self._attr_unique_id = entry.get(CONF_UNIQUE_ID)
         if self._attr_unique_id:
             self._attr_unique_id = f"{self._attr_unique_id}_{idx}"

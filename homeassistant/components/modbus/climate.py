@@ -32,13 +32,17 @@ from homeassistant.const import (
     PRECISION_TENTHS,
     PRECISION_WHOLE,
     STATE_UNKNOWN,
+    Platform,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import (
+    AddConfigEntryEntitiesCallback,
+    AddEntitiesCallback,
+)
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
-from . import get_hub
+from . import ModbusConfigEntry, async_get_platform_configs, get_hub
 from .const import (
     CALL_TYPE_COIL,
     CALL_TYPE_REGISTER_HOLDING,
@@ -132,6 +136,21 @@ async def async_setup_platform(
         return
     hub = get_hub(hass, discovery_info[CONF_NAME])
     async_add_entities(ModbusThermostat(hass, hub, config) for config in climates)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ModbusConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up Modbus climates from a config entry."""
+    for subentry_id, config in async_get_platform_configs(
+        entry, Platform.CLIMATE, CONF_CLIMATES
+    ):
+        async_add_entities(
+            [ModbusThermostat(hass, entry.runtime_data, config)],
+            config_subentry_id=subentry_id,
+        )
 
 
 class ModbusThermostat(ModbusStructEntity, RestoreClimate):

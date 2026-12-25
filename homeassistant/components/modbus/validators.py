@@ -12,7 +12,6 @@ from homeassistant.const import (
     CONF_ADDRESS,
     CONF_COUNT,
     CONF_HOST,
-    CONF_NAME,
     CONF_OFFSET,
     CONF_PORT,
     CONF_SCAN_INTERVAL,
@@ -37,6 +36,7 @@ from .const import (
     CONF_SWING_MODE_VALUES,
     CONF_TARGET_TEMP_OFFSET,
     CONF_TARGET_TEMP_SCALE,
+    CONF_TITLE,
     CONF_VIRTUAL_COUNT,
     DEFAULT_HUB,
     DEFAULT_OFFSET,
@@ -137,7 +137,7 @@ def modbus_create_issue(
 def struct_validator(config: dict[str, Any]) -> dict[str, Any]:
     """Sensor schema validator."""
 
-    name = config[CONF_NAME]
+    name = config[CONF_TITLE]
     data_type = config[CONF_DATA_TYPE]
     if data_type == "int":
         data_type = config[CONF_DATA_TYPE] = DataType.INT16
@@ -353,8 +353,8 @@ def validate_modbus(
         if hub[CONF_TYPE] == SERIAL
         else f"{hub[CONF_HOST]}_{hub[CONF_PORT]}"
     )
-    if CONF_NAME not in hub:
-        hub[CONF_NAME] = (
+    if CONF_TITLE not in hub:
+        hub[CONF_TITLE] = (
             DEFAULT_HUB if not hub_name_inx else f"{DEFAULT_HUB}_{hub_name_inx}"
         )
         hub_name_inx += 1
@@ -364,18 +364,18 @@ def validate_modbus(
             [
                 "name",
                 host,
-                hub[CONF_NAME],
+                hub[CONF_TITLE],
             ],
-            f"Modbus host/port {host} is missing name, added {hub[CONF_NAME]}!",
+            f"Modbus host/port {host} is missing name, added {hub[CONF_TITLE]}!",
         )
-    name = hub[CONF_NAME]
+    name = hub[CONF_TITLE]
     if host in hosts or name in hub_names:
         modbus_create_issue(
             hass,
             "duplicate_modbus_entry",
             [
                 host,
-                hub[CONF_NAME],
+                hub[CONF_TITLE],
                 "",
             ],
             f"Modbus {name} host/port {host} is duplicate, not loaded!",
@@ -396,7 +396,7 @@ def validate_entity(
     ent_addr: set[str],
 ) -> bool:
     """Validate entity."""
-    name = f"{component}.{entity[CONF_NAME]}"
+    name = f"{component}.{entity[CONF_TITLE]}"
     scan_interval = entity.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
     if 0 < scan_interval < 5:
         err = (
@@ -448,7 +448,7 @@ def check_config(hass: HomeAssistant, config: dict) -> dict:
             while entity_inx < len(entities):
                 if not validate_entity(
                     hass,
-                    hub[CONF_NAME],
+                    hub[CONF_TITLE],
                     component,
                     entities[entity_inx],
                     minimum_scan_interval,
@@ -463,11 +463,11 @@ def check_config(hass: HomeAssistant, config: dict) -> dict:
                 hass,
                 "no_entities",
                 [
-                    hub[CONF_NAME],
+                    hub[CONF_TITLE],
                     "",
                     "",
                 ],
-                f"Modbus {hub[CONF_NAME]} contain no entities,"
+                f"Modbus {hub[CONF_TITLE]} contain no entities,"
                 " causing instability, entry not loaded",
             )
             del config[hub_inx]
@@ -476,7 +476,7 @@ def check_config(hass: HomeAssistant, config: dict) -> dict:
             hub[CONF_TIMEOUT] = minimum_scan_interval - 1
             _LOGGER.warning(
                 "Modbus %s timeout is adjusted(%d) due to scan_interval",
-                hub[CONF_NAME],
+                hub[CONF_TITLE],
                 hub[CONF_TIMEOUT],
             )
         hub_inx += 1

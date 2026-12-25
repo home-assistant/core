@@ -17,6 +17,7 @@ from homeassistant.util.hass_dict import HassKey
 if TYPE_CHECKING:
     from .modbus import ModbusHub
 
+
 # configuration names
 CONF_BAUDRATE = "baudrate"
 CONF_BYTESIZE = "bytesize"
@@ -105,6 +106,7 @@ CONF_VIRTUAL_COUNT = "virtual_count"
 CONF_WRITE_TYPE = "write_type"
 CONF_ZERO_SUPPRESS = "zero_suppress"
 
+CONF_TITLE = "title"
 DEVICE_ID = "device_id"
 RTUOVERTCP = "rtuovertcp"
 SERIAL = "serial"
@@ -156,6 +158,10 @@ MODBUS_DOMAIN = "modbus"
 DOMAIN = "modbus"
 
 DATA_MODBUS_HUBS: HassKey[dict[str, ModbusHub]] = HassKey(DOMAIN)
+DATA_YAML_HUBS: HassKey[set[str]] = HassKey(f"{DOMAIN}_yaml_hubs")
+
+CONF_ENTITY_PLATFORM = "entity_platform"
+SUBENTRY_TYPE_DEVICE = "device"
 
 ACTIVE_SCAN_INTERVAL = 2  # limit to force an extra update
 
