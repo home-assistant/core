@@ -9,14 +9,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_load_json_object_
 
 from homeassistant.components.lock import LockService, LockState
 from homeassistant.components.loqed.const import DOMAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_LOCK,
-    SERVICE_OPEN,
-    SERVICE_UNLOCK,
-    STATE_UNKNOWN,
-    TargetKey,
-)
+from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.setup import async_setup_component
@@ -117,9 +110,9 @@ async def test_lock_transition_to_open(
 @pytest.mark.parametrize(
     ("service", "mock_method"),
     [
-        (SERVICE_LOCK, "lock"),
-        (SERVICE_UNLOCK, "unlock"),
-        (SERVICE_OPEN, "open"),
+        (LockService.LOCK, "lock"),
+        (LockService.UNLOCK, "unlock"),
+        (LockService.OPEN, "open"),
     ],
 )
 @pytest.mark.parametrize(
@@ -140,7 +133,7 @@ async def test_lock_action_raises_on_communication_failure(
 
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
-            "lock", service, {ATTR_ENTITY_ID: entity_id}, blocking=True
+            "lock", service, {TargetKey.ENTITY_ID: entity_id}, blocking=True
         )
 
 

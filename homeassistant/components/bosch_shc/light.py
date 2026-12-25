@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Any, override
 
 from boschshcpy import SHCMicromoduleDimmer, SHCMotionDetector2
 
-from homeassistant.components.light import ATTR_BRIGHTNESS, ColorMode, LightEntity
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.color import brightness_to_value, value_to_brightness
@@ -73,7 +73,7 @@ class SHCDimmerLight(SHCEntity, LightEntity):
     @override
     def turn_on(self, **kwargs: Any) -> None:
         """Turn the dimmer on, optionally setting the brightness."""
-        if (brightness := kwargs.get(ATTR_BRIGHTNESS)) is not None:
+        if (brightness := kwargs.get(LightServiceArgument.BRIGHTNESS)) is not None:
             self._device.brightness = round(
                 brightness_to_value(BRIGHTNESS_SCALE, brightness)
             )
@@ -122,7 +122,7 @@ class SHCMotionDetectorLight(SHCEntity, LightEntity):
     @override
     def turn_on(self, **kwargs: Any) -> None:
         """Turn the light on, optionally setting the brightness."""
-        if (brightness := kwargs.get(ATTR_BRIGHTNESS)) is not None:
+        if (brightness := kwargs.get(LightServiceArgument.BRIGHTNESS)) is not None:
             self._device.multi_level_switch = max(
                 round(brightness_to_value(BRIGHTNESS_SCALE, brightness)),
                 BRIGHTNESS_SCALE[0],

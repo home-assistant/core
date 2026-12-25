@@ -494,7 +494,7 @@ async def library_payload(*, can_play_artist: bool) -> BrowseMedia:
                     "type": item_type,
                     "uri": item_type,
                     "id": None,
-                    "thumbnail": None,
+                    "thumbnail": "/api/brands/integration/spotify/logo.png",
                 },
                 can_play_artist=can_play_artist,
             )

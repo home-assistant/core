@@ -5,7 +5,7 @@ from aiomelcloudhome import MELCloudHome, MelCloudHomeAuth
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
 from .coordinator import (
     MelCloudHomeConfigEntry,
@@ -28,7 +28,7 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: MelCloudHomeConfigEntry
 ) -> None:
     """Set up MELCloud Home from a config entry."""
-    session = async_get_clientsession(hass)
+    session = async_create_clientsession(hass)
     auth = MelCloudHomeAuth(
         username=entry.data[CONF_EMAIL],
         password=entry.data[CONF_PASSWORD],

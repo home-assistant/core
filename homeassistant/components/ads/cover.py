@@ -6,12 +6,12 @@ import probatio
 import pyads
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
     DEVICE_CLASSES_SCHEMA,
     PLATFORM_SCHEMA as COVER_PLATFORM_SCHEMA,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
 from homeassistant.const import CONF_DEVICE_CLASS, CONF_NAME
 from homeassistant.core import HomeAssistant
@@ -158,7 +158,7 @@ class AdsCover(AdsEntity, CoverEntity):
     @override
     def set_cover_position(self, **kwargs: Any) -> None:
         """Set cover position."""
-        position = kwargs[ATTR_POSITION]
+        position = kwargs[CoverServiceArgument.POSITION]
         if self._ads_var_pos_set is not None:
             self._ads_hub.write_by_name(
                 self._ads_var_pos_set, position, pyads.PLCTYPE_BYTE

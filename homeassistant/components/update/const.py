@@ -1,10 +1,17 @@
 """Constants for the update component."""
 
 from enum import IntFlag, StrEnum
+from functools import partial
 from typing import TYPE_CHECKING, Final
 
 import probatio
 
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    all_with_deprecated_constants,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.util.hass_dict import HassKey
 
 if TYPE_CHECKING:
@@ -41,23 +48,6 @@ class UpdateEntityFeature(IntFlag):
     RELEASE_NOTES = 16
 
 
-SERVICE_INSTALL: Final = "install"
-SERVICE_SKIP: Final = "skip"
-
-ATTR_AUTO_UPDATE: Final = "auto_update"
-ATTR_BACKUP: Final = "backup"
-ATTR_DISPLAY_PRECISION: Final = "display_precision"
-ATTR_INSTALLED_VERSION: Final = "installed_version"
-ATTR_IN_PROGRESS: Final = "in_progress"
-ATTR_LATEST_VERSION: Final = "latest_version"
-ATTR_RELEASE_SUMMARY: Final = "release_summary"
-ATTR_RELEASE_URL: Final = "release_url"
-ATTR_SKIPPED_VERSION: Final = "skipped_version"
-ATTR_TITLE: Final = "title"
-ATTR_UPDATE_PERCENTAGE: Final = "update_percentage"
-ATTR_VERSION: Final = "version"
-
-
 class UpdateDeviceClass(StrEnum):
     """Device class for update."""
 
@@ -88,3 +78,49 @@ class UpdateServiceArgument(StrEnum):
 
     BACKUP = "backup"
     VERSION = "version"
+
+
+_DEPRECATED_ATTR_AUTO_UPDATE = DeprecatedConstantEnum(
+    UpdateEntityStateAttribute.AUTO_UPDATE, "2028.2.0"
+)
+_DEPRECATED_ATTR_BACKUP = DeprecatedConstantEnum(
+    UpdateServiceArgument.BACKUP, "2028.2.0"
+)
+_DEPRECATED_ATTR_DISPLAY_PRECISION = DeprecatedConstantEnum(
+    UpdateEntityStateAttribute.DISPLAY_PRECISION, "2028.2.0"
+)
+_DEPRECATED_ATTR_INSTALLED_VERSION = DeprecatedConstantEnum(
+    UpdateEntityStateAttribute.INSTALLED_VERSION, "2028.2.0"
+)
+_DEPRECATED_ATTR_IN_PROGRESS = DeprecatedConstantEnum(
+    UpdateEntityStateAttribute.IN_PROGRESS, "2028.2.0"
+)
+_DEPRECATED_ATTR_LATEST_VERSION = DeprecatedConstantEnum(
+    UpdateEntityStateAttribute.LATEST_VERSION, "2028.2.0"
+)
+_DEPRECATED_ATTR_RELEASE_SUMMARY = DeprecatedConstantEnum(
+    UpdateEntityStateAttribute.RELEASE_SUMMARY, "2028.2.0"
+)
+_DEPRECATED_ATTR_RELEASE_URL = DeprecatedConstantEnum(
+    UpdateEntityStateAttribute.RELEASE_URL, "2028.2.0"
+)
+_DEPRECATED_ATTR_SKIPPED_VERSION = DeprecatedConstantEnum(
+    UpdateEntityStateAttribute.SKIPPED_VERSION, "2028.2.0"
+)
+_DEPRECATED_ATTR_TITLE = DeprecatedConstantEnum(
+    UpdateEntityStateAttribute.TITLE, "2028.2.0"
+)
+_DEPRECATED_ATTR_UPDATE_PERCENTAGE = DeprecatedConstantEnum(
+    UpdateEntityStateAttribute.UPDATE_PERCENTAGE, "2028.2.0"
+)
+_DEPRECATED_ATTR_VERSION = DeprecatedConstantEnum(
+    UpdateServiceArgument.VERSION, "2028.2.0"
+)
+_DEPRECATED_SERVICE_INSTALL = DeprecatedConstantEnum(UpdateService.INSTALL, "2028.2.0")
+_DEPRECATED_SERVICE_SKIP = DeprecatedConstantEnum(UpdateService.SKIP, "2028.2.0")
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)
+__all__ = all_with_deprecated_constants(globals())

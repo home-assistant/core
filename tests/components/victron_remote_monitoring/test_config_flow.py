@@ -293,6 +293,7 @@ async def test_reauth_flow_success(
         (AuthenticationError("bad", status_code=401), "invalid_auth"),
         (VictronVRMError("down", status_code=500, response_data={}), "cannot_connect"),
         (SiteNotFound(), "site_not_found"),
+        (ValueError("boom"), "unknown"),
     ],
 )
 async def test_reauth_flow_errors(

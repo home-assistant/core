@@ -364,16 +364,15 @@ class LgAcClimateWithReceiver(LgAcClimateEntity, InfraredReceiverConsumerEntity)
 
     @override
     @callback
-    def _handle_signal(self, signal: InfraredReceivedSignal) -> None:
+    def _handle_signal(self, signal: InfraredReceivedSignal) -> bool:
         """Update state from a physical remote signal."""
         command = LgAcCommand.from_raw_timings(signal.timings)
         if command is None:
-            self._handle_fixed_signal(signal)
-            return
+            return self._handle_fixed_signal(signal)
 
         hvac_mode = _LIB_MODE_TO_HA[command.mode]
         if hvac_mode not in self._attr_hvac_modes:
-            return
+            return True
         self._set_hvac_mode_state(hvac_mode)
 
         # Power-off frames omit fan and temperature, so preserve the last known values.
@@ -383,17 +382,21 @@ class LgAcClimateWithReceiver(LgAcClimateEntity, InfraredReceiverConsumerEntity)
             self._attr_native_target_temperature = float(command.temperature)
 
         self.async_write_ha_state()
+        return True
 
     @callback
-    def _handle_fixed_signal(self, signal: InfraredReceivedSignal) -> None:
-        """Update the swing state from a fixed-code frame (e.g. a vane button)."""
+    def _handle_fixed_signal(self, signal: InfraredReceivedSignal) -> bool:
+        """Update the swing state from a fixed-code frame (e.g. a vane button).
+
+        Return True if the frame is a known LG AC code.
+        """
         command = LgAcFixedCommand.from_raw_timings(signal.timings)
         if command is None:
-            return
+            return False
         try:
             code = LGACCode(command.code)
         except ValueError:
-            return
+            return False
 
         if (swing := _LIB_SWING_TO_HA.get(code)) is not None:
             self._attr_swing_mode = swing
@@ -401,3 +404,4 @@ class LgAcClimateWithReceiver(LgAcClimateEntity, InfraredReceiverConsumerEntity)
         elif (swing_h := _LIB_SWING_H_TO_HA.get(code)) is not None:
             self._attr_swing_horizontal_mode = swing_h
             self.async_write_ha_state()
+        return True

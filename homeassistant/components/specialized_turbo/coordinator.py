@@ -94,8 +94,6 @@ class SpecializedTurboCoordinator(
     ) -> TelemetrySnapshot:
         """Connect if needed and poll the active protocol."""
         async with self._poll_lock:
-            if self._shutdown_requested:  # pragma: no cover - scheduling race guard
-                return self._snapshot
             await self._ensure_connected(service_info)
             if self._monitor is not None:
                 await self._monitor.poll()

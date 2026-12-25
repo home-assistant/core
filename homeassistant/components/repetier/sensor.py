@@ -1,19 +1,88 @@
 """Support for monitoring Repetier Server Sensors."""
 
+from dataclasses import dataclass
 import logging
 import time
 from typing import override
 
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorEntityDescription,
+)
+from homeassistant.const import PERCENTAGE, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType, Undefined
 from homeassistant.util import dt as dt_util
 
-from . import REPETIER_API, SENSOR_TYPES, UPDATE_SIGNAL, RepetierSensorEntityDescription
+from . import REPETIER_API, UPDATE_SIGNAL
 
 _LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class RepetierRequiredKeysMixin:
+    """Mixin for required keys."""
+
+    type: str
+
+
+@dataclass(frozen=True)
+class RepetierSensorEntityDescription(
+    SensorEntityDescription, RepetierRequiredKeysMixin
+):
+    """Describes Repetier sensor entity."""
+
+
+SENSOR_TYPES: dict[str, RepetierSensorEntityDescription] = {
+    "bed_temperature": RepetierSensorEntityDescription(
+        key="bed_temperature",
+        type="temperature",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        name="_bed_",
+        device_class=SensorDeviceClass.TEMPERATURE,
+    ),
+    "extruder_temperature": RepetierSensorEntityDescription(
+        key="extruder_temperature",
+        type="temperature",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        name="_extruder_",
+        device_class=SensorDeviceClass.TEMPERATURE,
+    ),
+    "chamber_temperature": RepetierSensorEntityDescription(
+        key="chamber_temperature",
+        type="temperature",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        name="_chamber_",
+        device_class=SensorDeviceClass.TEMPERATURE,
+    ),
+    "current_state": RepetierSensorEntityDescription(
+        key="current_state",
+        type="state",
+        icon="mdi:printer-3d",
+    ),
+    "current_job": RepetierSensorEntityDescription(
+        key="current_job",
+        type="progress",
+        native_unit_of_measurement=PERCENTAGE,
+        icon="mdi:file-percent",
+        name="_current_job",
+    ),
+    "job_end": RepetierSensorEntityDescription(
+        key="job_end",
+        type="progress",
+        icon="mdi:clock-end",
+        name="_job_end",
+    ),
+    "job_start": RepetierSensorEntityDescription(
+        key="job_start",
+        type="progress",
+        icon="mdi:clock-start",
+        name="_job_start",
+    ),
+}
 
 
 def setup_platform(

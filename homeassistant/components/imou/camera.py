@@ -36,8 +36,8 @@ CAMERA_STREAM_RESOLUTION_SD = "SD"
 PYIMOUAPI_LIVE_PROTOCOL = "http"
 PYIMOUAPI_SNAPSHOT_WAIT_SECONDS = 3
 
-# An established pull keeps the cloud ticket valid. About 10s after the last
-# viewer, drop the cached Stream so the next open fetches a new URL.
+# A short-lived RTSP ticket is dropped about 10s after the last viewer so the
+# next open fetches a new URL. HLS addresses do not expire and stay cached.
 STREAM_IDLE_CHECK = timedelta(seconds=10)
 # Matches homeassistant.components.stream.const.OUTPUT_STARTUP_TIMEOUT (60).
 _STREAM_OUTPUT_STARTUP_TIMEOUT = 60
@@ -119,14 +119,17 @@ class ImouCamera(ImouEntity, Camera):
     @override
     @async_wrap_imou_command("get_stream_failed")
     async def stream_source(self) -> str | None:
-        """Return a live stream URL and watch for the last viewer leaving."""
+        """Return the live URL. Only a shared RTSP ticket is aged out."""
         url = await self.coordinator.device_manager.async_get_device_stream(
             self.device,
             self.entity_description.resolution,
             PYIMOUAPI_LIVE_PROTOCOL,
         )
-        self._idle_output_reschedules = 0
-        self._schedule_idle_check()
+        if url is not None and url.startswith("rtsp://"):
+            self._idle_output_reschedules = 0
+            self._schedule_idle_check()
+        else:
+            self._cancel_idle_check()
         return url
 
     def _schedule_idle_check(self) -> None:

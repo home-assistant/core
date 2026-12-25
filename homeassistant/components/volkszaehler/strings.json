@@ -51,10 +51,10 @@
       "step": {
         "user": {
           "data": {
-            "uuid": "UUID"
+            "uuid": "[%key:component::volkszaehler::config::step::user::data::uuid%]"
           },
           "data_description": {
-            "uuid": "UUID of the channel to monitor. In the Volkszaehler Web UI, click the (i) icon next to the channel to find it."
+            "uuid": "[%key:component::volkszaehler::config::step::user::data_description::uuid%]"
           },
           "description": "Add another Volkszaehler channel.",
           "title": "Add Volkszaehler channel"
@@ -69,7 +69,7 @@
     },
     "deprecated_yaml_import_issue_no_data": {
       "description": "Importing Volkszaehler sensor configuration from YAML failed because no data was available for the channel. Remove the YAML configuration and set up the integration through the Home Assistant UI.",
-      "title": "YAML import failed"
+      "title": "[%key:component::volkszaehler::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
     },
     "deprecated_yaml_import_issue_unknown": {
       "description": "Importing Volkszaehler sensor configuration from YAML is deprecated or failed. Remove the YAML configuration and set up the integration through the Home Assistant UI.",

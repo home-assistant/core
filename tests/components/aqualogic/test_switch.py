@@ -7,14 +7,8 @@ import pytest
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.aqualogic.const import UPDATE_TOPIC
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    Platform,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
@@ -45,8 +39,8 @@ async def test_switches(
 @pytest.mark.parametrize(
     ("service", "expected_state"),
     [
-        pytest.param(SERVICE_TURN_ON, True, id="turn_on"),
-        pytest.param(SERVICE_TURN_OFF, False, id="turn_off"),
+        pytest.param(SwitchService.TURN_ON, True, id="turn_on"),
+        pytest.param(SwitchService.TURN_OFF, False, id="turn_off"),
     ],
 )
 async def test_turn(
@@ -59,7 +53,7 @@ async def test_turn(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "switch.aqualogic_lights"},
+        {TargetKey.ENTITY_ID: "switch.aqualogic_lights"},
         blocking=True,
     )
     mock_panel.set_state.assert_called_once_with(States.LIGHTS, expected_state)
@@ -69,8 +63,8 @@ async def test_turn(
 @pytest.mark.parametrize(
     "service",
     [
-        pytest.param(SERVICE_TURN_ON, id="turn_on"),
-        pytest.param(SERVICE_TURN_OFF, id="turn_off"),
+        pytest.param(SwitchService.TURN_ON, id="turn_on"),
+        pytest.param(SwitchService.TURN_OFF, id="turn_off"),
     ],
 )
 async def test_turn_no_panel(
@@ -84,7 +78,7 @@ async def test_turn_no_panel(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "switch.aqualogic_lights"},
+        {TargetKey.ENTITY_ID: "switch.aqualogic_lights"},
         blocking=True,
     )
     panel.set_state.assert_not_called()

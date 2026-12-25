@@ -27,5 +27,5 @@
   "iot_class": "cloud_polling",
   "loggers": ["pyschlage"],
   "quality_scale": "gold",
-  "requirements": ["pyschlage==2026.11.1"]
+  "requirements": ["pyschlage==2026.11.2"]
 }

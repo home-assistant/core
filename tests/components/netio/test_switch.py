@@ -16,9 +16,6 @@ from homeassistant.components.netio.const import DOMAIN
 from homeassistant.components.netio.coordinator import SCAN_INTERVAL
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -53,10 +50,15 @@ async def test_entities(
     ("service", "entity_id", "output_id", "action_name", "expected_state"),
     [
         pytest.param(
-            SERVICE_TURN_OFF, ENTITY_OUTPUT_1, 1, "OFF", STATE_OFF, id="turn_off"
+            SwitchService.TURN_OFF, ENTITY_OUTPUT_1, 1, "OFF", STATE_OFF, id="turn_off"
         ),
         pytest.param(
-            SERVICE_TURN_ON, "switch.powercable_fridge", 2, "ON", STATE_ON, id="turn_on"
+            SwitchService.TURN_ON,
+            "switch.powercable_fridge",
+            2,
+            "ON",
+            STATE_ON,
+            id="turn_on",
         ),
     ],
 )
@@ -77,7 +79,7 @@ async def test_switch_turn_on_off(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 

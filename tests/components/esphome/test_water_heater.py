@@ -14,16 +14,14 @@ from aioesphomeapi import (
 import pytest
 
 from homeassistant.components.water_heater import (
-    ATTR_AWAY_MODE,
-    ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP,
-    ATTR_OPERATION_LIST,
     DOMAIN as WATER_HEATER_DOMAIN,
+    WaterHeaterCapabilityAttribute,
     WaterHeaterEntityFeature,
     WaterHeaterService,
     WaterHeaterServiceArgument,
+    WaterHeaterStateAttribute,
 )
-from homeassistant.const import ATTR_SUPPORTED_FEATURES, ATTR_TEMPERATURE, TargetKey
+from homeassistant.const import EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
@@ -107,7 +105,7 @@ async def test_water_heater_entity_no_modes(
     assert state is not None
     assert state.attributes["min_temp"] == 10.0
     assert state.attributes["max_temp"] == 85.0
-    assert state.attributes.get(ATTR_OPERATION_LIST) is None
+    assert state.attributes.get(WaterHeaterCapabilityAttribute.OPERATION_LIST) is None
 
 
 async def test_water_heater_set_temperature(
@@ -363,7 +361,7 @@ async def test_water_heater_away_mode_feature_flag(
     assert state is not None
     assert (
         bool(
-            state.attributes[ATTR_SUPPORTED_FEATURES]
+            state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
             & WaterHeaterEntityFeature.AWAY_MODE
         )
         is has_away_mode
@@ -411,7 +409,7 @@ async def test_water_heater_away_mode_state(
 
     state = hass.states.get("water_heater.test_my_boiler")
     assert state is not None
-    assert state.attributes[ATTR_AWAY_MODE] == expected_away_mode
+    assert state.attributes[WaterHeaterStateAttribute.AWAY_MODE] == expected_away_mode
 
 
 @pytest.mark.parametrize("away_mode", [True, False])
@@ -496,7 +494,10 @@ async def test_water_heater_temperature_unit(
     )
     state = hass.states.get("water_heater.test_my_boiler")
     assert state is not None
-    assert state.attributes[ATTR_TEMPERATURE] == expected_temperature
+    assert (
+        state.attributes[WaterHeaterStateAttribute.TARGET_TEMPERATURE]
+        == expected_temperature
+    )
 
 
 async def test_water_heater_fahrenheit_unit(
@@ -524,10 +525,10 @@ async def test_water_heater_fahrenheit_unit(
     state = hass.states.get("water_heater.test_my_boiler")
     assert state is not None
     # 32 °F and 212 °F displayed in the HA system unit (°C)
-    assert state.attributes[ATTR_MIN_TEMP] == 0.0
-    assert state.attributes[ATTR_MAX_TEMP] == 100.0
+    assert state.attributes[WaterHeaterCapabilityAttribute.MIN_TEMP] == 0.0
+    assert state.attributes[WaterHeaterCapabilityAttribute.MAX_TEMP] == 100.0
     # 32 °F target displayed in °C
-    assert state.attributes[ATTR_TEMPERATURE] == 0.0
+    assert state.attributes[WaterHeaterStateAttribute.TARGET_TEMPERATURE] == 0.0
 
     # set_temperature is called in °C; ESPHome must receive the °F equivalent
     await hass.services.async_call(
@@ -570,9 +571,9 @@ async def test_water_heater_fahrenheit_unit_fahrenheit_system(
     state = hass.states.get("water_heater.test_my_boiler")
     assert state is not None
     # No conversion — device and system are both °F
-    assert state.attributes[ATTR_MIN_TEMP] == 32.0
-    assert state.attributes[ATTR_MAX_TEMP] == 212.0
-    assert state.attributes[ATTR_TEMPERATURE] == 72.0
+    assert state.attributes[WaterHeaterCapabilityAttribute.MIN_TEMP] == 32.0
+    assert state.attributes[WaterHeaterCapabilityAttribute.MAX_TEMP] == 212.0
+    assert state.attributes[WaterHeaterStateAttribute.TARGET_TEMPERATURE] == 72.0
 
     # set_temperature is called in °F; ESPHome must receive the same value
     await hass.services.async_call(

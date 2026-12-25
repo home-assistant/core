@@ -3,6 +3,7 @@
 import asyncio
 from collections import deque
 from collections.abc import Callable, Coroutine
+import contextlib
 import datetime as dt
 from functools import partial
 import logging
@@ -45,6 +46,7 @@ if TYPE_CHECKING:
 
 CLOSE_MSG_TYPES = {WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.CLOSING}
 AUTH_MESSAGE_TIMEOUT = 10  # seconds
+CLOSE_TIMEOUT_AT_STOP = 0.25  # seconds
 
 
 _WS_LOGGER: Final = logging.getLogger(f"{__name__}.connection")
@@ -567,7 +569,14 @@ class WebSocketHandler:
         finally:
             try:
                 # Make sure all error messages are written before closing
-                await wsock.close()
+                if not hass.is_stopping:
+                    await wsock.close()
+                else:
+                    # Once the HTTP server shuts down, aiohttp reads no more
+                    # data, so the answer may never be seen; don't wait 10 s
+                    with contextlib.suppress(TimeoutError):
+                        async with asyncio.timeout(CLOSE_TIMEOUT_AT_STOP):
+                            await wsock.close()
             finally:
                 if disconnect_warn is None:
                     logger.debug("%s: Disconnected", self.description)

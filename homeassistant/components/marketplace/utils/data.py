@@ -18,7 +18,7 @@ from ..repositories.base import (
     TOPIC_FILTER,
     Repository,
     RepositoryManifest,
-    valid_integration_categories,
+    valid_string_list,
 )
 from .backup import backed_up_paths
 from .identity import one_stored_entry_per_name
@@ -42,6 +42,7 @@ EXPORTED_REPOSITORY_DATA: tuple[tuple[str, Any], ...] = (
     *EXPORTED_BASE_DATA,
     ("authors", []),
     ("category", ""),
+    ("connectivity", []),
     ("description", ""),
     ("domain", None),
     ("downloads", 0),
@@ -49,6 +50,7 @@ EXPORTED_REPOSITORY_DATA: tuple[tuple[str, Any], ...] = (
     ("hide", False),
     ("integration_categories", []),
     ("last_updated", 0),
+    ("manifest_name", None),
     ("stargazers_count", 0),
     ("topics", []),
 )
@@ -64,7 +66,6 @@ EXPORTED_INSTALLED_REPOSITORY_DATA: tuple[tuple[str, Any], ...] = (
     ("installed", False),
     ("last_commit", None),
     ("last_version", None),
-    ("manifest_name", None),
     ("open_issues", 0),
     ("prerelease", None),
     ("published_tags", []),
@@ -139,9 +140,12 @@ class MarketplaceData:
     def async_store_repository_data(self, repository: Repository) -> None:
         """Store the repository data."""
         # Copies, the data is encoded in the executor while the loop moves on
-        data: dict[str, Any] = {
-            "repository_manifest": dict(repository.repository_manifest.manifest)
-        }
+        manifest = dict(repository.repository_manifest.manifest)
+        if not repository.data.installed:
+            manifest.pop("name", None)
+            if (name := repository.repository_manifest.name) is not None:
+                manifest["name"] = name
+        data: dict[str, Any] = {"repository_manifest": manifest}
 
         for key, default in (
             EXPORTED_INSTALLED_REPOSITORY_DATA
@@ -410,8 +414,11 @@ class MarketplaceData:
             if topic not in TOPIC_FILTER
         ]
         repository.data.domain = repository_data.get("domain")
-        repository.data.integration_categories = valid_integration_categories(
+        repository.data.integration_categories = valid_string_list(
             repository_data.get("integration_categories", [])
+        )
+        repository.data.connectivity = valid_string_list(
+            repository_data.get("connectivity", [])
         )
         repository.data.stargazers_count = repository_data.get(
             "stargazers_count"

@@ -7,14 +7,8 @@ from pykoplenti import SettingsData
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.const import (
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    TargetKey,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, STATE_ON, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -148,14 +142,14 @@ async def test_shadow_management_switch_state(
 @pytest.mark.parametrize(
     ("initial_shadow_mgmt", "dc_string", "service", "shadow_mgmt"),
     [
-        ("0", 1, SERVICE_TURN_ON, "1"),
-        ("0", 2, SERVICE_TURN_ON, "2"),
-        ("2", 1, SERVICE_TURN_ON, "3"),
-        ("1", 2, SERVICE_TURN_ON, "3"),
-        ("1", 1, SERVICE_TURN_OFF, "0"),
-        ("2", 2, SERVICE_TURN_OFF, "0"),
-        ("3", 1, SERVICE_TURN_OFF, "2"),
-        ("3", 2, SERVICE_TURN_OFF, "1"),
+        ("0", 1, SwitchService.TURN_ON, "1"),
+        ("0", 2, SwitchService.TURN_ON, "2"),
+        ("2", 1, SwitchService.TURN_ON, "3"),
+        ("1", 2, SwitchService.TURN_ON, "3"),
+        ("1", 1, SwitchService.TURN_OFF, "0"),
+        ("2", 2, SwitchService.TURN_OFF, "0"),
+        ("3", 1, SwitchService.TURN_OFF, "2"),
+        ("3", 2, SwitchService.TURN_OFF, "1"),
     ],
 )
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

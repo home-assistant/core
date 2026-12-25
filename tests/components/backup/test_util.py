@@ -148,11 +148,51 @@ def _make_deterministic_urandom() -> callable:
                 size=1234,
             ),
         ),
+        (
+            b'{"compressed":true,"date":"2024-12-02T07:23:58.261875-05:00","homeassistant":'
+            b'{"exclude_database":true,"version":"2024.12.0.dev0"},"name":"test",'
+            b'"folders":["share","addons/local","ssl"],'
+            b'"protected":true,"slug":"455645fe","type":"partial","version":2}',
+            AgentBackup(
+                addons=[],
+                backup_id="455645fe",
+                date="2024-12-02T07:23:58.261875-05:00",
+                database_included=False,
+                extra_metadata={},
+                folders=[Folder.SHARE, Folder.ADDONS, Folder.SSL],
+                homeassistant_included=True,
+                homeassistant_version="2024.12.0.dev0",
+                name="test",
+                protected=True,
+                size=1234,
+            ),
+        ),
+        (
+            b'{"compressed":true,"date":"2024-12-02T07:23:58.261875-05:00","homeassistant":'
+            b'{"exclude_database":true,"version":"2024.12.0.dev0"},"name":"test",'
+            b'"folders":["share","apps/local","ssl"],'
+            b'"protected":true,"slug":"455645fe","type":"partial","version":2}',
+            AgentBackup(
+                addons=[],
+                backup_id="455645fe",
+                date="2024-12-02T07:23:58.261875-05:00",
+                database_included=False,
+                extra_metadata={},
+                folders=[Folder.SHARE, Folder.ADDONS, Folder.SSL],
+                homeassistant_included=True,
+                homeassistant_version="2024.12.0.dev0",
+                name="test",
+                protected=True,
+                size=1234,
+            ),
+        ),
     ],
     ids=[
         "no addons and no metadata",
         "with addons and metadata",
         "only metadata",
+        "local add-ons folder, old name",
+        "local add-ons folder, new name",
     ],
 )
 def test_read_backup(backup_json_content: bytes, expected_backup: AgentBackup) -> None:
@@ -331,16 +371,24 @@ def local_addons_backup() -> AgentBackup:
     )
 
 
+@pytest.fixture(params=["addons_local.tar", "apps_local.tar", "apps_local.tar.gz"])
+def local_addons_name(request: pytest.FixtureRequest) -> str:
+    """Return the inner archive name of the local add-ons folder."""
+    return request.param
+
+
 @pytest.fixture
-def local_addons_members() -> dict[str, bytes]:
+def local_addons_members(local_addons_name: str) -> dict[str, bytes]:
     """Create two inner tar archives with distinct contents."""
     members = {}
     for name, content in (
-        ("addons_local.tar", b"local add-on"),
+        (local_addons_name, b"local add-on"),
         ("share.tar", b"share"),
     ):
         with io.BytesIO() as stream:
-            with tarfile.open(fileobj=stream, mode="w") as archive:
+            with tarfile.open(
+                fileobj=stream, mode="w:gz" if name.endswith(".gz") else "w"
+            ) as archive:
                 member = tarfile.TarInfo("example.txt")
                 member.size = len(content)
                 archive.addfile(member, io.BytesIO(content))
@@ -349,7 +397,9 @@ def local_addons_members() -> dict[str, bytes]:
 
 
 def test_encrypt_backup_preserves_local_addons(
-    local_addons_backup: AgentBackup, local_addons_members: dict[str, bytes]
+    local_addons_backup: AgentBackup,
+    local_addons_name: str,
+    local_addons_members: dict[str, bytes],
 ) -> None:
     """Encrypt both folders and mark the backup as protected."""
     source = io.BytesIO()
@@ -383,7 +433,7 @@ def test_encrypt_backup_preserves_local_addons(
         metadata = archive.tar.extractfile("backup.json")
         assert metadata is not None
         assert json.load(metadata)["protected"] is True
-        for name in ("share.tar", "addons_local.tar"):
+        for name in ("share.tar", local_addons_name):
             assert name in archive.tar.getnames()
             expected = local_addons_members[name]
             with archive.extract_tar(archive.tar.getmember(name)) as member:
@@ -392,7 +442,9 @@ def test_encrypt_backup_preserves_local_addons(
 
 
 def test_decrypt_backup_restores_local_addons(
-    local_addons_backup: AgentBackup, local_addons_members: dict[str, bytes]
+    local_addons_backup: AgentBackup,
+    local_addons_name: str,
+    local_addons_members: dict[str, bytes],
 ) -> None:
     """Decrypt both folders and mark the backup as unprotected."""
     source = io.BytesIO()
@@ -433,9 +485,129 @@ def test_decrypt_backup_restores_local_addons(
         share = archive.extractfile("share.tar")
         assert share is not None
         assert share.read() == local_addons_members["share.tar"]
-        local_addons = archive.extractfile("addons_local.tar")
+        local_addons = archive.extractfile(local_addons_name)
         assert local_addons is not None
-        assert local_addons.read() == local_addons_members["addons_local.tar"]
+        assert local_addons.read() == local_addons_members[local_addons_name]
+
+
+def _add_pax_size_records(source: io.BytesIO) -> io.BytesIO:
+    """Rewrite a tar so every member carries a PAX size record.
+
+    Tar writers store the size of members larger than 8 GiB in a PAX size
+    record, this mimics that without needing such a large fixture.
+    """
+    destination = io.BytesIO()
+    with (
+        tarfile.open(fileobj=source, mode="r") as input_tar,
+        tarfile.open(
+            fileobj=destination, mode="w", format=tarfile.PAX_FORMAT
+        ) as output_tar,
+    ):
+        for member in input_tar:
+            member.pax_headers["size"] = str(member.size)
+            output_tar.addfile(member, input_tar.extractfile(member))
+    destination.seek(0)
+    with tarfile.open(fileobj=destination, mode="r") as check_tar:
+        assert all("size" in member.pax_headers for member in check_tar)
+    destination.seek(0)
+    return destination
+
+
+def test_encrypt_backup_pax_size_record(
+    local_addons_backup: AgentBackup,
+    local_addons_name: str,
+    local_addons_members: dict[str, bytes],
+) -> None:
+    """Test encrypting a backup whose members have a PAX size record."""
+    source = io.BytesIO()
+    with tarfile.open(fileobj=source, mode="w") as archive:
+        for name, data in {
+            "backup.json": b'{"protected":false,"name":"test"}',
+            **local_addons_members,
+        }.items():
+            member = tarfile.TarInfo(name)
+            member.size = len(data)
+            archive.addfile(member, io.BytesIO(data))
+    source.seek(0)
+
+    destination = io.BytesIO()
+    errors: list[Exception | None] = []
+    encrypt_backup(
+        local_addons_backup,
+        _add_pax_size_records(source),
+        destination,
+        "hunter2",
+        errors.append,
+        0,
+        securetar.SecureTarRootKeyContext("hunter2"),
+    )
+    assert errors == [None]
+
+    destination.seek(0)
+    with securetar.SecureTarArchive(
+        fileobj=destination, mode="r", password="hunter2"
+    ) as archive:
+        metadata = archive.tar.extractfile("backup.json")
+        assert metadata is not None
+        assert json.load(metadata)["protected"] is True
+        for name in ("share.tar", local_addons_name):
+            expected = local_addons_members[name]
+            with archive.extract_tar(archive.tar.getmember(name)) as member:
+                assert member.read(len(expected)) == expected
+
+
+def test_decrypt_backup_pax_size_record(
+    local_addons_backup: AgentBackup,
+    local_addons_name: str,
+    local_addons_members: dict[str, bytes],
+) -> None:
+    """Test decrypting a backup whose members have a PAX size record.
+
+    Regression test for inner archives larger than 8 GiB, where the decrypted
+    member was written with the ciphertext size from the PAX size record.
+    """
+    source = io.BytesIO()
+    with securetar.SecureTarArchive(
+        fileobj=source,
+        mode="w",
+        root_key_context=securetar.SecureTarRootKeyContext("hunter2"),
+        create_version=SECURETAR_CREATE_VERSION,
+    ) as archive:
+        metadata = b'{"protected":true}'
+        member = tarfile.TarInfo("backup.json")
+        member.size = len(metadata)
+        archive.tar.addfile(member, io.BytesIO(metadata))
+        for key_id, (name, data) in enumerate(local_addons_members.items()):
+            member = tarfile.TarInfo(name)
+            member.size = len(data)
+            archive.import_tar(io.BytesIO(data), member, derived_key_id=key_id)
+    source.seek(0)
+
+    destination = io.BytesIO()
+    errors: list[Exception | None] = []
+    decrypt_backup(
+        dataclasses.replace(local_addons_backup, protected=True),
+        _add_pax_size_records(source),
+        destination,
+        "hunter2",
+        errors.append,
+        0,
+        securetar.SecureTarRootKeyContext("hunter2"),
+    )
+    assert errors == [None]
+
+    destination.seek(0)
+    with tarfile.open(fileobj=destination) as archive:
+        members = {member.name: member for member in archive}
+        assert set(members) == {"backup.json", *local_addons_members}
+        metadata_file = archive.extractfile(members["backup.json"])
+        assert metadata_file is not None
+        assert json.load(metadata_file)["protected"] is False
+        for name, expected in local_addons_members.items():
+            assert members[name].size == len(expected)
+            inner = archive.extractfile(members[name])
+            assert inner is not None
+            assert inner.read() == expected
 
 
 @pytest.mark.parametrize(

@@ -22,10 +22,9 @@ from pytest_homeassistant.components.common import (
 from homeassistant.components.air_quality.condition import CONDITIONS
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_OFF,
     STATE_ON,
+    EntityStateAttribute,
     UnitOfDensity,
     UnitOfRadiationConcentration,
     UnitOfRatio,
@@ -33,12 +32,16 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 
 _UGM3_UNIT_ATTRIBUTES = {
-    ATTR_UNIT_OF_MEASUREMENT: UnitOfDensity.MICROGRAMS_PER_CUBIC_METER
+    EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfDensity.MICROGRAMS_PER_CUBIC_METER
 }
-_PPB_UNIT_ATTRIBUTES = {ATTR_UNIT_OF_MEASUREMENT: UnitOfRatio.PARTS_PER_BILLION}
-_PPM_UNIT_ATTRIBUTES = {ATTR_UNIT_OF_MEASUREMENT: UnitOfRatio.PARTS_PER_MILLION}
+_PPB_UNIT_ATTRIBUTES = {
+    EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfRatio.PARTS_PER_BILLION
+}
+_PPM_UNIT_ATTRIBUTES = {
+    EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfRatio.PARTS_PER_MILLION
+}
 _BQM3_UNIT_ATTRIBUTES = {
-    ATTR_UNIT_OF_MEASUREMENT: UnitOfRadiationConcentration.BECQUEREL_PER_CUBIC_METER
+    EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfRadiationConcentration.BECQUEREL_PER_CUBIC_METER
 }
 
 
@@ -173,32 +176,40 @@ def test_condition_target_support() -> None:
             condition="air_quality.is_gas_detected",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: BinarySensorDeviceClass.GAS},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.GAS
+            },
         ),
         *parametrize_condition_states_any(
             condition="air_quality.is_gas_cleared",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: BinarySensorDeviceClass.GAS},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.GAS
+            },
         ),
         *parametrize_condition_states_any(
             condition="air_quality.is_co_detected",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: BinarySensorDeviceClass.CO},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.CO
+            },
         ),
         *parametrize_condition_states_any(
             condition="air_quality.is_co_cleared",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: BinarySensorDeviceClass.CO},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.CO
+            },
         ),
         *parametrize_condition_states_any(
             condition="air_quality.is_smoke_detected",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
             required_filter_attributes={
-                ATTR_DEVICE_CLASS: BinarySensorDeviceClass.SMOKE
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.SMOKE
             },
         ),
         *parametrize_condition_states_any(
@@ -206,7 +217,7 @@ def test_condition_target_support() -> None:
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
             required_filter_attributes={
-                ATTR_DEVICE_CLASS: BinarySensorDeviceClass.SMOKE
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.SMOKE
             },
         ),
     ],
@@ -245,32 +256,40 @@ async def test_air_quality_binary_condition_behavior_any(
             condition="air_quality.is_gas_detected",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: BinarySensorDeviceClass.GAS},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.GAS
+            },
         ),
         *parametrize_condition_states_all(
             condition="air_quality.is_gas_cleared",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: BinarySensorDeviceClass.GAS},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.GAS
+            },
         ),
         *parametrize_condition_states_all(
             condition="air_quality.is_co_detected",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: BinarySensorDeviceClass.CO},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.CO
+            },
         ),
         *parametrize_condition_states_all(
             condition="air_quality.is_co_cleared",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: BinarySensorDeviceClass.CO},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.CO
+            },
         ),
         *parametrize_condition_states_all(
             condition="air_quality.is_smoke_detected",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
             required_filter_attributes={
-                ATTR_DEVICE_CLASS: BinarySensorDeviceClass.SMOKE
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.SMOKE
             },
         ),
         *parametrize_condition_states_all(
@@ -278,7 +297,7 @@ async def test_air_quality_binary_condition_behavior_any(
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
             required_filter_attributes={
-                ATTR_DEVICE_CLASS: BinarySensorDeviceClass.SMOKE
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.SMOKE
             },
         ),
     ],
@@ -600,9 +619,13 @@ async def test_air_quality_condition_unit_conversion_co(
     hass: HomeAssistant,
 ) -> None:
     """Test that the CO condition converts units correctly."""
-    _unit_ugm3 = {ATTR_UNIT_OF_MEASUREMENT: UnitOfDensity.MICROGRAMS_PER_CUBIC_METER}
-    _unit_ppm = {ATTR_UNIT_OF_MEASUREMENT: UnitOfRatio.PARTS_PER_MILLION}
-    _unit_invalid = {ATTR_UNIT_OF_MEASUREMENT: "not_a_valid_unit"}
+    _unit_ugm3 = {
+        EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfDensity.MICROGRAMS_PER_CUBIC_METER
+    }
+    _unit_ppm = {
+        EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfRatio.PARTS_PER_MILLION
+    }
+    _unit_invalid = {EntityStateAttribute.UNIT_OF_MEASUREMENT: "not_a_valid_unit"}
 
     await assert_numerical_condition_unit_conversion(
         hass,
@@ -613,7 +636,7 @@ async def test_air_quality_condition_unit_conversion_co(
                 "state": "500",
                 "attributes": {
                     "device_class": "carbon_monoxide",
-                    ATTR_UNIT_OF_MEASUREMENT: UnitOfDensity.MICROGRAMS_PER_CUBIC_METER,
+                    EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfDensity.MICROGRAMS_PER_CUBIC_METER,
                 },
             }
         ],
@@ -622,7 +645,7 @@ async def test_air_quality_condition_unit_conversion_co(
                 "state": "100",
                 "attributes": {
                     "device_class": "carbon_monoxide",
-                    ATTR_UNIT_OF_MEASUREMENT: UnitOfDensity.MICROGRAMS_PER_CUBIC_METER,
+                    EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfDensity.MICROGRAMS_PER_CUBIC_METER,
                 },
             }
         ],
@@ -690,12 +713,12 @@ async def test_air_quality_condition_unit_conversion_radon(
 ) -> None:
     """Test that the radon condition converts units correctly."""
     _unit_bqm3 = {
-        ATTR_UNIT_OF_MEASUREMENT: UnitOfRadiationConcentration.BECQUEREL_PER_CUBIC_METER
+        EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfRadiationConcentration.BECQUEREL_PER_CUBIC_METER
     }
     _unit_pcil = {
-        ATTR_UNIT_OF_MEASUREMENT: UnitOfRadiationConcentration.PICOCURIES_PER_LITER
+        EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfRadiationConcentration.PICOCURIES_PER_LITER
     }
-    _unit_invalid = {ATTR_UNIT_OF_MEASUREMENT: "not_a_valid_unit"}
+    _unit_invalid = {EntityStateAttribute.UNIT_OF_MEASUREMENT: "not_a_valid_unit"}
 
     await assert_numerical_condition_unit_conversion(
         hass,

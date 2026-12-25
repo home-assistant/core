@@ -11,10 +11,13 @@ none yet and maps its roles to config keys itself).
 
 - A stored role of the function type is used when the selector of its config key
   accepts the DPT of the group address.
-- A group address without a stored role only gets one when its DPT fits exactly
-  one free function point of the type, and no other such address fits that point.
-  Otherwise, and without a DPT, it is left unmatched: a wrong guess writes to the
-  wrong address, which is worse than no suggestion.
+- A group address without a stored role, or with a user-defined one, only gets
+  one when its DPT fits exactly one free function point of the type, and no other
+  such address fits that point. The communication objects linked to it tell
+  whether it is a command or a state, and narrow the points down to those of
+  that direction (see `role_inference`). Otherwise, and without a DPT, it is left
+  unmatched: a wrong guess writes to the wrong address, which is worse than no
+  suggestion.
 - A command role (written by the entity) only goes to a group address a linked
   communication object receives (communication and write flags), as far as the
   project knows its links.
@@ -23,7 +26,7 @@ none yet and maps its roles to config keys itself).
   an object sends its responses on that one.
 """
 
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -32,7 +35,7 @@ from typing import TYPE_CHECKING, Any, Final, Required, TypedDict, override
 
 from awesomeversion import AwesomeVersion
 import probatio
-from xknxproject.models import DPTType, Function, KNXProject, Space
+from xknxproject.models import DPTType, Function, KNXProject
 
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
@@ -41,6 +44,7 @@ from .. import dpa
 from ..const import CONF_DPT, CONF_GA_PASSIVE
 from ..entity_store_schema import KNX_SCHEMA_FOR_PLATFORM
 from ..knx_selector import GASelector
+from .areas import space_area_ids, space_names, space_own_names
 from .base import SuggestionProvider
 from .const import (
     PlatformSuggestion,
@@ -53,9 +57,9 @@ from .functional_blocks import (
     GaSlot,
     _collect_dpa_index,
     _dpt_select_value,
-    _ga_dpt_valid_for_selector,
     _iter_ga_selectors,
 )
+from .role_inference import FunctionRoles, LinkedObjects, function_roles, linked_objects
 
 if TYPE_CHECKING:
     from ...knx_module import KNXModule
@@ -279,124 +283,20 @@ class FunctionHints(TypedDict, total=False):
     function_types_found: list[str]
 
 
-@dataclass(frozen=True)
-class LinkedObjects:
-    """What the communication objects linked to each group address do.
-
-    Only objects with the communication flag take part on the bus. Group
-    addresses without a linked object in the project are not included: whether
-    anything receives or answers them is unknown.
-    """
-
-    # a linked object receives the group address (write flag)
-    receives: dict[str, bool]
-    # a linked object answers reads of the group address (read flag): only on its
-    # first group address, as a response is sent on the object's sending address
-    answers: dict[str, bool]
-
-
-def _linked_objects(project: KNXProject) -> LinkedObjects:
-    """Collect what the communication objects linked to each group address do."""
-    receives: dict[str, bool] = {}
-    answers: dict[str, bool] = {}
-    for com_object in (project.get("communication_objects") or {}).values():
-        flags = com_object["flags"]
-        for index, address in enumerate(com_object["group_address_links"]):
-            receives[address] = receives.get(address, False) or (
-                flags["communication"] and flags["write"]
-            )
-            answers[address] = answers.get(address, False) or (
-                index == 0 and flags["communication"] and flags["read"]
-            )
-    return LinkedObjects(receives, answers)
-
-
-def _fits(dpt: DPTType, point: tuple[int, int]) -> bool:
-    """Whether a group address of `dpt` fits a function point of DPT `point`.
-
-    One with only a main number fits the points of that number. A subtype has to
-    be the point's: another one of the same main number can be encoded
-    differently (5.010 is a count, 5.001 a percentage).
-    """
-    main, sub = point
-    return dpt["main"] == main and dpt["sub"] in (None, sub)
-
-
-@dataclass
-class FunctionRoles:
-    """The group address of each role of a function, and the inferred roles."""
-
-    addresses: dict[str, str] = field(default_factory=dict)
-    inferred: set[str] = field(default_factory=set)
-
-
 def _function_roles(
     project: KNXProject,
     function: Function,
     linked: LinkedObjects | None = None,
 ) -> FunctionRoles:
-    """Map the roles of a function to the address of their group address.
-
-    A stored role is kept when the selector of its config key accepts the group
-    address; a further group address stored with the same role is left
-    unmatched, so a second status address never becomes a command. A group
-    address without a stored role gets one only when its DPT fits a single free
-    function point that no other such address fits. One stored with a role the
-    function type doesn't have is left unmatched: it was given another purpose.
-    """
-    if linked is None:
-        linked = _linked_objects(project)
+    """Map the roles of a function to the address of their group address."""
     function_type = function["function_type"]
-    point_dpts = dict(FUNCTION_POINTS.get(function_type, ()))
-    targets = _role_targets(function_type)
-    roles = FunctionRoles()
-
-    def dpt_of(address: str) -> DPTType | None:
-        group_address = project["group_addresses"].get(address)
-        return group_address["dpt"] if group_address is not None else None
-
-    def takes(address: str, role: str) -> bool:
-        if role not in targets:
-            return False
-        dpt = dpt_of(address)
-        # a stored role on an address without DPT is the user's statement
-        if dpt is not None and not all(
-            _ga_dpt_valid_for_selector(dpt, target.selector) for target in targets[role]
-        ):
-            return False
-        # known receivers that all don't write: a command would reach no one
-        is_command = any(target.slot == "write" for target in targets[role])
-        return not is_command or linked.receives.get(address, True)
-
-    without_role: list[str] = []
-    for ref in function["group_addresses"].values():
-        role, address = ref["role"], ref["address"]
-        if not role:
-            without_role.append(address)
-        elif (
-            role in point_dpts and role not in roles.addresses and takes(address, role)
-        ):
-            roles.addresses[role] = address
-
-    free = [role for role in point_dpts if role not in roles.addresses]
-    fitting: dict[str, list[str]] = {}
-    for address in without_role:
-        if address in fitting or address in roles.addresses.values():
-            continue
-        if (dpt := dpt_of(address)) is None:
-            continue
-        fitting[address] = [role for role in free if _fits(dpt, point_dpts[role])]
-    # a point that several addresses fit would be a guess as well, also when
-    # another of them fits further points
-    fitted_by = Counter(role for points in fitting.values() for role in points)
-    for address, points in fitting.items():
-        if len(points) != 1:
-            continue
-        role = points[0]
-        if fitted_by[role] == 1 and takes(address, role):
-            roles.addresses[role] = address
-            roles.inferred.add(role)
-    return roles
+    return function_roles(
+        project,
+        function,
+        dict(FUNCTION_POINTS.get(function_type, ())),
+        _role_targets(function_type),
+        linked,
+    )
 
 
 def _set_ga(
@@ -426,7 +326,7 @@ def _build_platform_suggestion(
     if (entity := FUNCTION_ENTITIES.get(function["function_type"])) is None:
         return None
     if linked is None:
-        linked = _linked_objects(project)
+        linked = linked_objects(project)
     roles = _function_roles(project, function, linked)
     if any(role not in roles.addresses for role in entity.required):
         return None
@@ -493,60 +393,52 @@ def _build_platform_suggestion(
     )
 
 
-def _space_paths(
-    locations: dict[str, Space], parents: tuple[str, ...] = ()
-) -> dict[str, tuple[str, ...]]:
-    """The names of each space and the spaces containing it, by its identifier."""
-    found: dict[str, tuple[str, ...]] = {}
-    for space in locations.values():
-        path = (*parents, space["name"])
-        found[space["identifier"]] = path
-        found |= _space_paths(space["spaces"], path)
-    return found
+def _disambiguate_names(
+    suggestions: list[ProviderSuggestion],
+    area_ids: dict[str, str],
+    own_names: dict[str, str],
+) -> None:
+    """Prefix names used multiple times with their space name.
 
-
-def _space_names(locations: dict[str, Space]) -> dict[str, str]:
-    """The name of each space by its identifier.
-
-    A name used by more than one space is prefixed with the names of the spaces
-    containing it, as far as needed to tell them apart - eg. "Ground floor /
-    Kitchen" and "First floor / Kitchen".
+    Names of functions with a suggested area are only compared within that
+    area - the area tells the others apart, and the entity id gets the area
+    name anyway. Of these, only functions of a space within the room, eg. a
+    segment, get a prefix - the room's name is the area name already - and it
+    is the space's own name, unless other spaces of that name in the area use
+    the name too. Names of functions without an area are compared with all
+    names.
     """
-    paths = _space_paths(locations)
-    depths = dict.fromkeys(paths, 1)
-    while True:
-        labels = {
-            identifier: path[-depths[identifier] :]
-            for identifier, path in paths.items()
-        }
-        counts = Counter(labels.values())
-        deeper = [
-            identifier
-            for identifier, label in labels.items()
-            if counts[label] > 1 and depths[identifier] < len(paths[identifier])
-        ]
-        if not deeper:
-            return {
-                identifier: " / ".join(label) for identifier, label in labels.items()
-            }
-        for identifier in deeper:
-            depths[identifier] += 1
-
-
-def _disambiguate_names(suggestions: list[ProviderSuggestion]) -> None:
-    """Prefix names used multiple times with their room name."""
+    areas = [area_ids.get(suggestion["space_id"] or "") for suggestion in suggestions]
     name_counts = Counter(suggestion["suggested_name"] for suggestion in suggestions)
-    for suggestion in suggestions:
-        if name_counts[suggestion["suggested_name"]] > 1 and suggestion["group_name"]:
-            suggestion["suggested_name"] = (
-                f"{suggestion['group_name']} {suggestion['suggested_name']}"
-            )
+    area_counts = Counter(
+        (area, suggestion["suggested_name"])
+        for area, suggestion in zip(areas, suggestions, strict=True)
+    )
+    # spaces of an area named alike, eg. "East / Window" and "West / Window"
+    spaces_by_own_name: dict[tuple[str, str, str], set[str]] = defaultdict(set)
+    for area, suggestion in zip(areas, suggestions, strict=True):
+        if area is not None and (space_id := suggestion["space_id"]):
+            key = (area, suggestion["suggested_name"], own_names.get(space_id, ""))
+            spaces_by_own_name[key].add(space_id)
+    for area, suggestion in zip(areas, suggestions, strict=True):
+        name = suggestion["suggested_name"]
+        prefix = suggestion["group_name"]
+        if area is None:
+            repeated = name_counts[name] > 1
+        else:
+            repeated = area_counts[area, name] > 1 and suggestion["space_id"] != area
+            own_name = own_names.get(suggestion["space_id"] or "", "")
+            if len(spaces_by_own_name[area, name, own_name]) == 1:
+                prefix = own_name
+        if repeated and prefix:
+            suggestion["suggested_name"] = f"{prefix} {name}"
 
 
 def _build_suggestions(project: KNXProject) -> list[ProviderSuggestion]:
     """Build suggestions for all functions of a type with an entity."""
-    space_names = _space_names(project.get("locations") or {})
-    linked = _linked_objects(project)
+    locations = project.get("locations") or {}
+    group_names = space_names(locations)
+    linked = linked_objects(project)
     suggestions: list[ProviderSuggestion] = []
     for function_id, function in (project.get("functions") or {}).items():
         if (built := _build_platform_suggestion(project, function, linked)) is None:
@@ -557,18 +449,22 @@ def _build_suggestions(project: KNXProject) -> list[ProviderSuggestion]:
                 id=function_id,
                 suggested_name=function["name"],
                 group_id=function["space_id"],
-                group_name=space_names.get(function["space_id"], ""),
+                group_name=group_names.get(function["space_id"], ""),
+                space_id=function["space_id"],
                 secondary_info=function["usage_text"],
                 platform_options=[platform.value],
                 suggestions={platform.value: platform_suggestion},
                 metadata={
                     "function_type": function["function_type"],
                     # role -> "stored" in the project or "inferred" from the DPT
+                    # and the flags of the linked objects
                     "roles": used_roles,
                 },
             )
         )
-    _disambiguate_names(suggestions)
+    _disambiguate_names(
+        suggestions, space_area_ids(locations), space_own_names(locations)
+    )
     return suggestions
 
 

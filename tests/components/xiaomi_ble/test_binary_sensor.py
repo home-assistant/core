@@ -1,15 +1,22 @@
 """Test Xiaomi binary sensors."""
 
+from collections.abc import Generator
 from datetime import timedelta
 import time
+from unittest.mock import patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from pytest_homeassistant.components.bluetooth import (
     inject_bluetooth_service_info_bleak,
     patch_all_discovered_devices,
     patch_bluetooth_time,
 )
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.bluetooth import (
     FALLBACK_MAXIMUM_STALE_ADVERTISEMENT_SECONDS,
@@ -17,12 +24,14 @@ from homeassistant.components.bluetooth import (
 )
 from homeassistant.components.xiaomi_ble.const import CONF_SLEEPY_DEVICE, DOMAIN
 from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
+    Platform,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from . import (
@@ -34,7 +43,21 @@ from . import (
 )
 
 
-async def test_door_problem_sensors(hass: HomeAssistant) -> None:
+@pytest.fixture
+def mock_platforms() -> Generator[None]:
+    """Only set up the binary sensor platform."""
+    with patch(
+        "homeassistant.components.xiaomi_ble.PLATFORMS", [Platform.BINARY_SENSOR]
+    ):
+        yield
+
+
+@pytest.mark.usefixtures("mock_platforms")
+async def test_door_problem_sensors(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test setting up a door binary sensor with additional problem sensors."""
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -55,30 +78,18 @@ async def test_door_problem_sensors(hass: HomeAssistant) -> None:
         ),
     )
     await hass.async_block_till_done()
-    assert len(hass.states.async_all()) == 3
-
-    door_sensor = hass.states.get("binary_sensor.door_lock_be98_door")
-    door_sensor_attribtes = door_sensor.attributes
-    assert door_sensor.state == STATE_OFF
-    assert door_sensor_attribtes[ATTR_FRIENDLY_NAME] == "Door Lock BE98 Door"
-
-    door_left_open = hass.states.get("binary_sensor.door_lock_be98_door_left_open")
-    door_left_open_attribtes = door_left_open.attributes
-    assert door_left_open.state == STATE_OFF
-    assert (
-        door_left_open_attribtes[ATTR_FRIENDLY_NAME] == "Door Lock BE98 Door left open"
-    )
-
-    pry_the_door = hass.states.get("binary_sensor.door_lock_be98_pry_the_door")
-    pry_the_door_attribtes = pry_the_door.attributes
-    assert pry_the_door.state == STATE_OFF
-    assert pry_the_door_attribtes[ATTR_FRIENDLY_NAME] == "Door Lock BE98 Pry the door"
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 
 
-async def test_light_motion(hass: HomeAssistant) -> None:
+@pytest.mark.usefixtures("mock_platforms")
+async def test_light_motion(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test setting up a light and motion binary sensor."""
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -98,17 +109,7 @@ async def test_light_motion(hass: HomeAssistant) -> None:
         ),
     )
     await hass.async_block_till_done()
-    assert len(hass.states.async_all()) == 2
-
-    motion_sensor = hass.states.get("binary_sensor.nightlight_9321_motion")
-    motion_sensor_attribtes = motion_sensor.attributes
-    assert motion_sensor.state == STATE_ON
-    assert motion_sensor_attribtes[ATTR_FRIENDLY_NAME] == "Nightlight 9321 Motion"
-
-    light_sensor = hass.states.get("binary_sensor.nightlight_9321_light")
-    light_sensor_attribtes = light_sensor.attributes
-    assert light_sensor.state == STATE_OFF
-    assert light_sensor_attribtes[ATTR_FRIENDLY_NAME] == "Nightlight 9321 Light"
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -142,7 +143,10 @@ async def test_moisture(hass: HomeAssistant) -> None:
     sensor = hass.states.get("binary_sensor.smart_flower_pot_3e7a_moisture")
     sensor_attr = sensor.attributes
     assert sensor.state == STATE_ON
-    assert sensor_attr[ATTR_FRIENDLY_NAME] == "Smart Flower Pot 3E7A Moisture"
+    assert (
+        sensor_attr[EntityStateAttribute.FRIENDLY_NAME]
+        == "Smart Flower Pot 3E7A Moisture"
+    )
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -176,7 +180,7 @@ async def test_opening(hass: HomeAssistant) -> None:
 
     assert opening_sensor.state == STATE_ON
     assert (
-        opening_sensor_attribtes[ATTR_FRIENDLY_NAME]
+        opening_sensor_attribtes[EntityStateAttribute.FRIENDLY_NAME]
         == "Door/Window Sensor E567 Opening"
     )
     assert await hass.config_entries.async_unload(entry.entry_id)
@@ -204,7 +208,7 @@ async def test_miscale_v2_stabilized_binary_sensor(hass: HomeAssistant) -> None:
     )
     assert stabilized_sensor.state == STATE_ON
     assert (
-        stabilized_sensor.attributes[ATTR_FRIENDLY_NAME]
+        stabilized_sensor.attributes[EntityStateAttribute.FRIENDLY_NAME]
         == "Mi Body Composition Scale (B5DC) Stabilized"
     )
 
@@ -212,7 +216,12 @@ async def test_miscale_v2_stabilized_binary_sensor(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
 
-async def test_opening_problem_sensors(hass: HomeAssistant) -> None:
+@pytest.mark.usefixtures("mock_platforms")
+async def test_opening_problem_sensors(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test setting up a opening binary sensor with additional problem sensors."""
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -233,35 +242,7 @@ async def test_opening_problem_sensors(hass: HomeAssistant) -> None:
         ),
     )
     await hass.async_block_till_done()
-    assert len(hass.states.async_all()) == 3
-
-    opening_sensor = hass.states.get("binary_sensor.door_window_sensor_e567_opening")
-    opening_sensor_attribtes = opening_sensor.attributes
-    assert opening_sensor.state == STATE_OFF
-    assert (
-        opening_sensor_attribtes[ATTR_FRIENDLY_NAME]
-        == "Door/Window Sensor E567 Opening"
-    )
-
-    door_left_open = hass.states.get(
-        "binary_sensor.door_window_sensor_e567_door_left_open"
-    )
-    door_left_open_attribtes = door_left_open.attributes
-    assert door_left_open.state == STATE_OFF
-    assert (
-        door_left_open_attribtes[ATTR_FRIENDLY_NAME]
-        == "Door/Window Sensor E567 Door left open"
-    )
-
-    device_forcibly_removed = hass.states.get(
-        "binary_sensor.door_window_sensor_e567_device_forcibly_removed"
-    )
-    device_forcibly_removed_attribtes = device_forcibly_removed.attributes
-    assert device_forcibly_removed.state == STATE_OFF
-    assert (
-        device_forcibly_removed_attribtes[ATTR_FRIENDLY_NAME]
-        == "Door/Window Sensor E567 Device forcibly removed"
-    )
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -293,7 +274,10 @@ async def test_smoke(hass: HomeAssistant) -> None:
     smoke_sensor = hass.states.get("binary_sensor.smoke_detector_9cbc_smoke")
     smoke_sensor_attribtes = smoke_sensor.attributes
     assert smoke_sensor.state == STATE_ON
-    assert smoke_sensor_attribtes[ATTR_FRIENDLY_NAME] == "Smoke Detector 9CBC Smoke"
+    assert (
+        smoke_sensor_attribtes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Smoke Detector 9CBC Smoke"
+    )
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -324,7 +308,10 @@ async def test_power(hass: HomeAssistant) -> None:
     power_sensor = hass.states.get("binary_sensor.remote_control_5074_power")
     power_sensor_attribtes = power_sensor.attributes
     assert power_sensor.state == STATE_OFF
-    assert power_sensor_attribtes[ATTR_FRIENDLY_NAME] == "Remote Control 5074 Power"
+    assert (
+        power_sensor_attribtes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Remote Control 5074 Power"
+    )
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -575,7 +562,10 @@ async def test_stabilized_binary_sensor(
 
     stabilized_sensor = hass.states.get(entity_id)
     assert stabilized_sensor.state == expected_state
-    assert stabilized_sensor.attributes[ATTR_FRIENDLY_NAME] == expected_name
+    assert (
+        stabilized_sensor.attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == expected_name
+    )
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

@@ -864,7 +864,12 @@ async def test_device_via_device_links(
     """Test that a zigbee sub-device links to its gateway via via_device_id."""
     fixtures: list[Fixture] = [
         Fixture({"type:fhtMain"}, "vicare/FHTMain.json", gateway_id="gateway0"),
-        Fixture({"type:fhtChannel"}, "vicare/FHTChannel.json", gateway_id="gateway0"),
+        Fixture(
+            {"type:fhtChannel"},
+            "vicare/FHTChannel.json",
+            gateway_id="gateway0",
+            device_id=f"zigbee-{ZIGBEE_IEEE}-2",
+        ),
     ]
     with (
         patch(
@@ -893,7 +898,12 @@ async def test_device_via_device_missing_gateway(
 ) -> None:
     """Test a zigbee channel without its gateway sets up and stays unlinked."""
     fixtures: list[Fixture] = [
-        Fixture({"type:fhtChannel"}, "vicare/FHTChannel.json", gateway_id="gateway0"),
+        Fixture(
+            {"type:fhtChannel"},
+            "vicare/FHTChannel.json",
+            gateway_id="gateway0",
+            device_id=f"zigbee-{ZIGBEE_IEEE}-2",
+        ),
     ]
     with (
         patch(
@@ -908,6 +918,47 @@ async def test_device_via_device_missing_gateway(
     )
     assert channel_device is not None
     assert channel_device.via_device_id is None
+
+
+async def test_zigbee_device_without_serial_keeps_identifier(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test a zigbee device whose serial cannot be read keeps its identifier."""
+    fixtures: list[Fixture] = [
+        Fixture(
+            {"type:fhtMain"},
+            "vicare/FHTMain.json",
+            gateway_id="gateway0",
+            device_id=f"zigbee-{ZIGBEE_IEEE}",
+        ),
+        Fixture(
+            {"type:fhtChannel"},
+            "vicare/FHTChannel.json",
+            gateway_id="gateway0",
+            device_id=f"zigbee-{ZIGBEE_IEEE}-2",
+        ),
+    ]
+    with (
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.OAuth2Session.async_ensure_token_valid",
+        ),
+        patch(f"{MODULE}.PyViCare", return_value=MockPyViCare(fixtures)),
+        patch(f"{MODULE}.get_device_serial", return_value=None),
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    gateway_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"gateway0_zigbee_{ZIGBEE_IEEE}"), mock_config_entry.entry_id
+    )
+    assert gateway_device is not None
+
+    channel_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"gateway0_zigbee_{ZIGBEE_IEEE}_2"), mock_config_entry.entry_id
+    )
+    assert channel_device is not None
+    assert channel_device.via_device_id == gateway_device.id
 
 
 async def test_setup_runs_pyvicare_init_and_fetches_once_per_gateway(

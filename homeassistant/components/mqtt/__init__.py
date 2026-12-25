@@ -2,7 +2,6 @@
 
 import asyncio
 from collections.abc import Callable
-from contextlib import suppress
 import logging
 from typing import Any, cast
 
@@ -11,14 +10,7 @@ import probatio
 from homeassistant import config as conf_util
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    CONF_DISCOVERY,
-    CONF_PLATFORM,
-    CONF_PORT,
-    CONF_PROTOCOL,
-    SERVICE_RELOAD,
-    Platform,
-)
+from homeassistant.const import CONF_DISCOVERY, CONF_PLATFORM, SERVICE_RELOAD, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers import (
@@ -28,7 +20,6 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers.device_registry import AnyDeviceEntry
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.helpers.issue_registry import IssueSeverity, async_create_issue
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_loaded_integration
 from homeassistant.setup import SetupPhases, async_pause_setup
@@ -44,7 +35,6 @@ from .client import (
     async_subscribe_internal,
     publish,
     subscribe,
-    try_connection,
 )
 from .config import MQTT_BASE_SCHEMA, MQTT_RO_SCHEMA, MQTT_RW_SCHEMA
 from .config_integration import CONFIG_SCHEMA_BASE
@@ -66,6 +56,7 @@ from .const import (
     CONF_TLS_INSECURE,
     CONF_TOPIC,
     CONF_TRANSPORT,
+    CONF_USE_UNIX_SOCKET,
     CONF_WILL_MESSAGE,
     CONF_WS_HEADERS,
     CONF_WS_PATH,
@@ -73,20 +64,18 @@ from .const import (
     CONFIG_ENTRY_VERSION,
     DEFAULT_DISCOVERY,
     DEFAULT_ENCODING,
-    DEFAULT_PORT,
     DEFAULT_PREFIX,
     DEFAULT_QOS,
     DEFAULT_RETAIN,
     DOMAIN,
     ENTITY_PLATFORMS,
     MQTT_CONNECTION_STATE,
-    PROTOCOL_5,
-    PROTOCOL_311,
     SERVICE_PUBLISH,
     TEMPLATE_ERRORS,
     MqttService,
     MqttServiceArgument,
 )
+from .explorer import websocket_explorer_details, websocket_explorer_structure
 from .models import (
     DATA_MQTT,
     DATA_MQTT_AVAILABLE,
@@ -98,7 +87,10 @@ from .models import (
     ReceiveMessage,
     convert_outgoing_mqtt_payload,
 )
-from .repairs import async_setup_client_certificate_check
+from .repairs import (
+    async_check_unix_socket_available,
+    async_setup_client_certificate_check,
+)
 from .services import async_setup_services
 from .subscription import (
     EntitySubscription,
@@ -242,6 +234,9 @@ async def _async_config_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -
 
     Causes for this is config entry options changing.
     """
+    mqtt_data = hass.data[DATA_MQTT]
+    if mqtt_data.socket_fallback != dict(entry.data):
+        mqtt_data.socket_fallback = None
     hass.config_entries.async_schedule_reload(entry.entry_id)
 
 
@@ -278,6 +273,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     websocket_api.async_register_command(hass, websocket_subscribe)
     websocket_api.async_register_command(hass, websocket_mqtt_info)
+    websocket_api.async_register_command(hass, websocket_explorer_details)
+    websocket_api.async_register_command(hass, websocket_explorer_structure)
 
     async_setup_services(hass)
 
@@ -319,58 +316,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Load a config entry."""
     mqtt_data: MqttData
 
-    if (protocol := entry.data.get(CONF_PROTOCOL, PROTOCOL_311)) != PROTOCOL_5:
-        # Automatically migrate the broker protocol to v5 if possible
-        # Can be removed with HA Core 2027.1
-        new_entry_data = entry.data.copy()
-        new_entry_data[CONF_PROTOCOL] = PROTOCOL_5
-        # Create temporary certificate files from entry
-        await async_create_certificate_temp_files(hass, new_entry_data)
-        # Try the connection with protocol version 5
-        # And update the protocol if successful
-        migrated: bool | None = None
-        # When the certificates cannot be loaded, the client setup below fails
-        # and is retried, and the migration is tried again then
-        with suppress(OSError):
-            migrated = await hass.async_add_executor_job(
-                try_connection,
-                {CONF_PORT: DEFAULT_PORT} | new_entry_data,
-            )
-        if migrated:
-            hass.config_entries.async_update_entry(
-                entry,
-                data=new_entry_data,
-            )
-            ir.async_delete_issue(hass, DOMAIN, "protocol_5_migration")
-            _LOGGER.info(
-                "The MQTT protocol version was successfully updated to version 5"
-            )
-        elif migrated is not None:
-            broker: str = entry.data[CONF_BROKER]
-            async_create_issue(
-                hass,
-                DOMAIN,
-                "protocol_5_migration",
-                config_entry_id=entry.entry_id,
-                issue_domain=DOMAIN,
-                is_fixable=False,
-                breaks_in_ha_version="2027.1.0",
-                severity=IssueSeverity.WARNING,
-                learn_more_url="https://www.home-assistant.io/integrations/mqtt/"
-                "#mqtt-protocol",
-                data={
-                    "entry_id": entry.entry_id,
-                    "broker": broker,
-                    "protocol": protocol,
-                },
-                translation_placeholders={"broker": broker, "protocol": protocol},
-                translation_key="protocol_5_migration",
-            )
-
     async def _setup_client() -> tuple[MqttData, dict[str, Any]]:
         """Set up the MQTT client."""
         # Fetch configuration
         conf = dict(entry.data | entry.options)
+        if (
+            existing_data := hass.data.get(DATA_MQTT)
+        ) and existing_data.socket_fallback:
+            conf[CONF_USE_UNIX_SOCKET] = False
         hass_config = await conf_util.async_hass_config_yaml(hass)
         mqtt_yaml = CONFIG_SCHEMA(hass_config).get(DOMAIN, [])
         await async_create_certificate_temp_files(hass, conf)
@@ -413,7 +366,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     # Preload platforms we know we are going to use so
     # discovery can setup each platform synchronously
     # and avoid creating a flood of tasks at startup
-    # while waiting for the the imports to complete
+    # while waiting for the imports to complete
     if not integration.platforms_are_loaded(platforms_used):
         with async_pause_setup(hass, SetupPhases.WAIT_IMPORT_PLATFORMS):
             await integration.async_get_platforms(platforms_used)
@@ -425,7 +378,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await mqtt_data.client.async_connect(client_available)
 
     # setup platforms and discovery, this re-creates the issues of manually
-    # configured items which are still invalid, also those stored before a restart
+    # configured items which still apply, also those stored before a restart
     with async_refresh_mqtt_issues(hass):
         await async_forward_entry_setup_and_setup_discovery(hass, entry, platforms_used)
 
@@ -437,6 +390,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
     await async_setup_client_certificate_check(
         hass, entry, conf, mqtt_data.client_certificate
+    )
+    entry.async_create_background_task(
+        hass, async_check_unix_socket_available(hass, entry), "mqtt unix socket check"
     )
 
 
@@ -531,6 +487,12 @@ async def async_remove_config_entry_device(
 
     await device_automation.async_removed_from_device(hass, device_entry.id)
     return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Clear the unix socket fallback when the config entry is removed."""
+    if (mqtt_data := hass.data.get(DATA_MQTT)) is not None:
+        mqtt_data.socket_fallback = None
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:

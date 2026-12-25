@@ -27,6 +27,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import ElevenLabsConfigEntry
 from .const import (
     CONF_STT_AUTO_LANGUAGE,
+    CONF_STT_KEYTERMS,
     DEFAULT_STT_AUTO_LANGUAGE,
     DOMAIN,
     STT_LANGUAGES,
@@ -55,6 +56,7 @@ async def async_setup_entry(
                 config_entry.runtime_data.stt_model,
                 config_entry.entry_id,
                 auto_detect_language=auto_detect,
+                keyterms=config_entry.options.get(CONF_STT_KEYTERMS, []),
             )
         ]
     )
@@ -73,11 +75,13 @@ class ElevenLabsSTTEntity(SpeechToTextEntity):
         stt_model: str,
         entry_id: str,
         auto_detect_language: bool = False,
+        keyterms: list[str] | None = None,
     ) -> None:
         """Init ElevenLabs TTS service."""
         self._client = client
         self._auto_detect_language = auto_detect_language
         self._stt_model = stt_model
+        self._keyterms = keyterms or []
 
         # Entity attributes
         self._attr_unique_id = entry_id
@@ -198,6 +202,8 @@ class ElevenLabsSTTEntity(SpeechToTextEntity):
             }
             if lang_code is not None:
                 kwargs["language_code"] = lang_code
+            if self._keyterms:
+                kwargs["keyterms"] = self._keyterms
             response = await self._client.speech_to_text.convert(**kwargs)
         except ApiError as exc:
             _LOGGER.error("Error during processing of STT request: %s", exc)

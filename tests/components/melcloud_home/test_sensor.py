@@ -16,7 +16,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.melcloud_home.const import DOMAIN
 from homeassistant.components.melcloud_home.coordinator import TELEMETRY_UPDATE_INTERVAL
-from homeassistant.components.sensor import ATTR_LAST_RESET
+from homeassistant.components.sensor import SensorEntityStateAttribute
 from homeassistant.const import STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -128,7 +128,10 @@ async def test_energy_last_reset_month_rollover(
     await setup_integration(hass, mock_config_entry)
 
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_LAST_RESET] == "2026-06-01T00:00:00+00:00"
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == "2026-06-01T00:00:00+00:00"
+    )
 
     # The main coordinator writes the June total again after midnight
     mock_melcloud_client.get_energy_telemetry.reset_mock()
@@ -138,7 +141,10 @@ async def test_energy_last_reset_month_rollover(
 
     mock_melcloud_client.get_energy_telemetry.assert_not_called()
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_LAST_RESET] == "2026-06-01T00:00:00+00:00"
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == "2026-06-01T00:00:00+00:00"
+    )
 
     # The telemetry coordinator refreshes 15 minutes after setup
     freezer.move_to("2026-07-01 00:13:01+00:00")
@@ -149,7 +155,10 @@ async def test_energy_last_reset_month_rollover(
         "from_dt"
     ] == datetime(2026, 7, 1, tzinfo=UTC)
     assert (state := hass.states.get(entity_id))
-    assert state.attributes[ATTR_LAST_RESET] == "2026-07-01T00:00:00+00:00"
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == "2026-07-01T00:00:00+00:00"
+    )
 
 
 async def test_outdoor_temperature_sensor_added_when_reported(

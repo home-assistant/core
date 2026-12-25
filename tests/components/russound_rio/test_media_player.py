@@ -9,14 +9,13 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE_LIST,
     DOMAIN as MP_DOMAIN,
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
 )
 from homeassistant.components.russound_rio.const import CONF_ZONE_SOURCE_EXCLUSION
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_BUFFERING,
     STATE_IDLE,
     STATE_OFF,
@@ -238,7 +237,7 @@ async def test_power_service(
     """Test power service."""
     await setup_integration(hass, mock_config_entry)
 
-    data = {ATTR_ENTITY_ID: ENTITY_ID_ZONE_1}
+    data = {TargetKey.ENTITY_ID: ENTITY_ID_ZONE_1}
 
     await hass.services.async_call(
         MP_DOMAIN, MediaPlayerService.TURN_ON, data, blocking=True
@@ -399,4 +398,7 @@ async def test_source_list_exclusion(
 
     state = hass.states.get(ENTITY_ID_ZONE_1)
     assert state is not None
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == expected_sources
+    assert (
+        state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST]
+        == expected_sources
+    )

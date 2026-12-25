@@ -14,7 +14,7 @@ from pytest_homeassistant.common import MockUser, async_capture_events
 
 from homeassistant.components import shell_command
 from homeassistant.components.shell_command import DOMAIN
-from homeassistant.const import SERVICE_RELOAD
+from homeassistant.components.shell_command.services import ShellCommandService
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, TemplateError
 from homeassistant.helpers import issue_registry as ir
@@ -305,7 +305,7 @@ async def test_reload_service(hass: HomeAssistant, hass_admin_user: MockUser) ->
     ):
         await hass.services.async_call(
             shell_command.DOMAIN,
-            SERVICE_RELOAD,
+            ShellCommandService.RELOAD,
             blocking=True,
             context=Context(user_id=hass_admin_user.id),
         )
@@ -333,7 +333,7 @@ async def test_repair_issue_on_reserved_reload_name(
     ):
         await hass.services.async_call(
             shell_command.DOMAIN,
-            SERVICE_RELOAD,
+            ShellCommandService.RELOAD,
             blocking=True,
             context=Context(user_id=hass_admin_user.id),
         )
@@ -356,7 +356,7 @@ async def test_repair_issue_on_reload_service_reload(
     ):
         await hass.services.async_call(
             shell_command.DOMAIN,
-            SERVICE_RELOAD,
+            ShellCommandService.RELOAD,
             blocking=True,
             context=Context(user_id=hass_admin_user.id),
         )
@@ -381,7 +381,7 @@ async def test_reload_keeps_ignored_reserved_reload_issue(
     ):
         await hass.services.async_call(
             shell_command.DOMAIN,
-            SERVICE_RELOAD,
+            ShellCommandService.RELOAD,
             blocking=True,
             context=Context(user_id=hass_admin_user.id),
         )
@@ -420,7 +420,7 @@ async def test_failed_reload_keeps_reserved_reload_issue(
     ):
         await hass.services.async_call(
             shell_command.DOMAIN,
-            SERVICE_RELOAD,
+            ShellCommandService.RELOAD,
             blocking=True,
             context=Context(user_id=hass_admin_user.id),
         )

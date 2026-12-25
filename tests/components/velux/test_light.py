@@ -10,8 +10,8 @@ from pytest_homeassistant.common import (
 )
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -164,7 +164,7 @@ async def test_light_brightness_and_is_on(
     state = hass.states.get(entity_id)
     assert state is not None
     # brightness = int(20 * 255 / 100) = int(51)
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 51
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 51
     assert state.state == STATE_ON
 
     # Mark as off

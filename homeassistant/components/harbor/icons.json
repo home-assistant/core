@@ -1,5 +1,13 @@
 {
   "entity": {
+    "binary_sensor": {
+      "night_vision": {
+        "default": "mdi:weather-night",
+        "state": {
+          "off": "mdi:weather-sunny"
+        }
+      }
+    },
     "select": {
       "night_mode_preference": {
         "default": "mdi:weather-night"

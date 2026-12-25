@@ -290,6 +290,7 @@ async def test_reconfigure_legacy_entry_without_port(
             CONF_TYPE: BRIDGE,
         },
         entry_id="legacy_serial_bridge_config_entry_id",
+        minor_version=2,
     )
     legacy_entry.add_to_hass(hass)
 

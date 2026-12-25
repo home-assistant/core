@@ -14,9 +14,12 @@ from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import CALLBACK_TYPE, callback
 from homeassistant.helpers.entity import EntityDescription
 from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.loader import async_suggest_report_issue
 from homeassistant.util import dt as dt_util
 
 _LOGGER = logging.getLogger(__name__)
+
+_WARNED_NONE_CALLBACKS: set[str] = set()
 
 
 class RadioFrequencyDeviceClass(StrEnum):
@@ -134,7 +137,7 @@ class RadioFrequencyReceiverEntity(_RadioFrequencyEntity):
     @cached_property
     def __signal_callbacks(
         self,
-    ) -> set[Callable[[RadioFrequencyReceivedSignal], None]]:
+    ) -> set[Callable[[RadioFrequencyReceivedSignal], bool | None]]:
         """Subscriber callback set, lazily initialized on first access."""
         return set()
 
@@ -163,25 +166,36 @@ class RadioFrequencyReceiverEntity(_RadioFrequencyEntity):
         """Handle a received RF signal.
 
         Should not be overridden. To be called by platform implementations when a
-        signal is received.
+        signal is received. Delivers the signal to all subscribers and updates the
+        state if any of them recognized it.
         """
+        recognized = False
+        for signal_callback in tuple(self.__signal_callbacks):
+            try:
+                result = signal_callback(signal)
+            except Exception:
+                _LOGGER.exception("Error in signal callback for %s", self.entity_id)
+                continue
+            if result:
+                recognized = True
+            elif result is None:
+                self._warn_none_returning_callback(signal_callback)
+
+        if not recognized:
+            return
         self.__last_signal_received = dt_util.utcnow().isoformat(
             timespec="milliseconds"
         )
         self.async_write_ha_state()
-        for signal_callback in tuple(self.__signal_callbacks):
-            try:
-                signal_callback(signal)
-            except Exception:
-                _LOGGER.exception("Error in signal callback for %s", self.entity_id)
 
     @callback
     def async_subscribe_received_signal(
         self,
-        signal_callback: Callable[[RadioFrequencyReceivedSignal], None],
+        signal_callback: Callable[[RadioFrequencyReceivedSignal], bool],
     ) -> CALLBACK_TYPE:
         """Subscribe to received RF signals.
 
+        The callback must return True if it recognized the signal, False otherwise.
         Returns a callable to unsubscribe.
         """
         callbacks = self.__signal_callbacks
@@ -192,3 +206,23 @@ class RadioFrequencyReceiverEntity(_RadioFrequencyEntity):
             callbacks.discard(signal_callback)
 
         return remove_callback
+
+    @callback
+    def _warn_none_returning_callback(
+        self, signal_callback: Callable[[RadioFrequencyReceivedSignal], bool | None]
+    ) -> None:
+        """Warn once per callback that returning None is deprecated."""
+        module = getattr(signal_callback, "__module__", None)
+        name = getattr(signal_callback, "__qualname__", repr(signal_callback))
+        key = f"{module}.{name}"
+        if key in _WARNED_NONE_CALLBACKS:
+            return
+        _WARNED_NONE_CALLBACKS.add(key)
+        _LOGGER.warning(
+            "Radio frequency signal callback %s returned None instead of a bool, "
+            "which is deprecated. None counts as not recognized, so the signal does "
+            "not update the receiver state. It should return True if it recognized "
+            "the signal, False otherwise. Please %s",
+            key,
+            async_suggest_report_issue(self.hass, module=module),
+        )

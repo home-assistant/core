@@ -11,12 +11,11 @@ from aiounifi.models.api import ApiItem
 from aiounifi.models.device import Device, DeviceSetLedStatus
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_RGB_COLOR,
     ColorMode,
     LightEntity,
     LightEntityDescription,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
@@ -64,7 +63,7 @@ def async_device_led_supported_fn(hub: UnifiHub, obj_id: str) -> bool:
     if not async_device_supported_fn(hub, obj_id):
         return False
     device: Device = hub.api.devices[obj_id]
-    return device.led_override is not None or device.supports_led_ring
+    return device.led_override is not None or device.supports_led_brightness
 
 
 @callback
@@ -81,24 +80,22 @@ async def async_device_led_control_fn(
 
     status = "on" if turn_on else "off"
 
-    # Only send brightness and RGB if device has LED_RING hardware support
-    if device.supports_led_ring:
-        # Use provided brightness or fall back to device's current brightness
-        if ATTR_BRIGHTNESS in kwargs:
-            brightness = convert_brightness_to_unifi(kwargs[ATTR_BRIGHTNESS])
+    brightness = None
+    if device.supports_led_brightness:
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            brightness = convert_brightness_to_unifi(
+                kwargs[LightServiceArgument.BRIGHTNESS]
+            )
         else:
             brightness = get_device_brightness_or_default(device)
 
-        # Use provided RGB color or fall back to device's current color
-        color: str | None
-        if ATTR_RGB_COLOR in kwargs:
-            rgb = kwargs[ATTR_RGB_COLOR]
+    color = None
+    if device.supports_led_ring:
+        if LightServiceArgument.RGB_COLOR in kwargs:
+            rgb = kwargs[LightServiceArgument.RGB_COLOR]
             color = f"#{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x}"
         else:
             color = device.led_override_color
-    else:
-        brightness = None
-        color = None
 
     await hub.api.request(
         DeviceSetLedStatus.create(
@@ -167,11 +164,13 @@ class UnifiLightEntity[HandlerT: APIHandler, ApiItemT: ApiItem](
         device = cast(Device, self.entity_description.object_fn(self.api, self._obj_id))
 
         if device.supports_led_ring:
-            self._attr_supported_color_modes = {ColorMode.RGB}
-            self._attr_color_mode = ColorMode.RGB
+            color_mode = ColorMode.RGB
+        elif device.supports_led_brightness:
+            color_mode = ColorMode.BRIGHTNESS
         else:
-            self._attr_supported_color_modes = {ColorMode.ONOFF}
-            self._attr_color_mode = ColorMode.ONOFF
+            color_mode = ColorMode.ONOFF
+        self._attr_supported_color_modes = {color_mode}
+        self._attr_color_mode = color_mode
 
         self.async_update_state(ItemEvent.ADDED, self._obj_id)
 
@@ -213,13 +212,12 @@ class UnifiLightEntity[HandlerT: APIHandler, ApiItemT: ApiItem](
 
         self._attr_is_on = description.is_on_fn(self.hub, device_obj)
 
-        # Only set brightness and RGB if device has LED_RING hardware support
-        if device.supports_led_ring:
+        if device.supports_led_brightness:
             self._attr_brightness = convert_brightness_to_ha(
                 get_device_brightness_or_default(device)
             )
 
-            # Parse hex color from device and convert to RGB tuple
+        if device.supports_led_ring:
             hex_color = (
                 device.led_override_color.lstrip("#")
                 if self._attr_is_on and device.led_override_color

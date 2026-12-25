@@ -14,13 +14,12 @@ from systembridgeconnector.models.notification import (
 from systembridgeconnector.models.response import Response
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_TITLE,
     ATTR_TITLE_DEFAULT,
     DOMAIN as NOTIFY_DOMAIN,
     BaseNotificationService,
     NotifyEntity,
     NotifyEntityFeature,
+    NotifyServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_ENTITY_ID, CONF_HOST, CONF_PORT
@@ -91,7 +90,9 @@ class SystemBridgeNotifyEntity(SystemBridgeEntity, NotifyEntity):
     _attr_name = None
 
     @override
-    async def async_send_message(self, message: str, title: str | None = None) -> None:
+    async def async_send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a message via notify.send_message action."""
         await _async_send_notification(
             self.coordinator,
@@ -229,7 +230,7 @@ class SystemBridgeNotificationService(BaseNotificationService):
         """Send a message."""
         async_deprecated_notify_action_call(self.hass, self._service_name)
 
-        data = kwargs.get(ATTR_DATA, {}) or {}
+        data = kwargs.get(NotifyServiceArgument.DATA, {}) or {}
 
         notification = Notification(
             actions=data.get("actions"),
@@ -238,7 +239,9 @@ class SystemBridgeNotificationService(BaseNotificationService):
             image=data.get("image"),
             message=message,
             timeout=data.get("timeout"),
-            title=kwargs.get(ATTR_TITLE, data.get("title", ATTR_TITLE_DEFAULT)),
+            title=kwargs.get(
+                NotifyServiceArgument.TITLE, data.get("title", ATTR_TITLE_DEFAULT)
+            ),
         )
 
         _LOGGER.debug("Sending notification: %s", notification)

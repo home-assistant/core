@@ -16,7 +16,7 @@ from homeassistant.setup import async_setup_component
 
 from . import init_integration
 
-from tests.components.logbook.common import MockRow, mock_humanify
+from tests.components.logbook.common import MockRow, mock_humanify, mock_recorder_loaded
 
 
 async def test_humanify_shelly_click_event_block_device(
@@ -26,7 +26,7 @@ async def test_humanify_shelly_click_event_block_device(
     entry = await init_integration(hass, 1)
     device = dr.async_entries_for_config_entry(device_registry, entry.entry_id)[0]
 
-    hass.config.components.add("recorder")
+    mock_recorder_loaded(hass)
     assert await async_setup_component(hass, "logbook", {})
     await hass.async_block_till_done()
 
@@ -76,7 +76,7 @@ async def test_humanify_shelly_click_event_rpc_device(
     entry = await init_integration(hass, 2)
     device = dr.async_entries_for_config_entry(device_registry, entry.entry_id)[0]
 
-    hass.config.components.add("recorder")
+    mock_recorder_loaded(hass)
     assert await async_setup_component(hass, "logbook", {})
     await hass.async_block_till_done()
 

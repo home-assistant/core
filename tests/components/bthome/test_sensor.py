@@ -16,12 +16,8 @@ from homeassistant.components.bluetooth import (
     FALLBACK_MAXIMUM_STALE_ADVERTISEMENT_SECONDS,
 )
 from homeassistant.components.bthome.const import CONF_SLEEPY_DEVICE, DOMAIN
-from homeassistant.components.sensor import ATTR_STATE_CLASS
-from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
-    ATTR_UNIT_OF_MEASUREMENT,
-    STATE_UNAVAILABLE,
-)
+from homeassistant.components.sensor import SensorEntityCapabilityAttribute
+from homeassistant.const import STATE_UNAVAILABLE, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
@@ -375,11 +371,17 @@ async def test_v1_sensors(
         sensor = hass.states.get(meas["sensor_entity"])
         sensor_attr = sensor.attributes
         assert sensor.state == meas["expected_state"]
-        assert sensor_attr[ATTR_FRIENDLY_NAME] == meas["friendly_name"]
-        if ATTR_UNIT_OF_MEASUREMENT in sensor_attr:
+        assert sensor_attr[EntityStateAttribute.FRIENDLY_NAME] == meas["friendly_name"]
+        if EntityStateAttribute.UNIT_OF_MEASUREMENT in sensor_attr:
             # Some sensors don't have a unit of measurement
-            assert sensor_attr[ATTR_UNIT_OF_MEASUREMENT] == meas["unit_of_measurement"]
-        assert sensor_attr[ATTR_STATE_CLASS] == meas["state_class"]
+            assert (
+                sensor_attr[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+                == meas["unit_of_measurement"]
+            )
+        assert (
+            sensor_attr[SensorEntityCapabilityAttribute.STATE_CLASS]
+            == meas["state_class"]
+        )
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 
@@ -1153,13 +1155,19 @@ async def test_v2_sensors(
         sensor = hass.states.get(meas["sensor_entity"])
         sensor_attr = sensor.attributes
         assert sensor.state == meas["expected_state"]
-        assert sensor_attr[ATTR_FRIENDLY_NAME] == meas["friendly_name"]
-        if ATTR_UNIT_OF_MEASUREMENT in sensor_attr:
+        assert sensor_attr[EntityStateAttribute.FRIENDLY_NAME] == meas["friendly_name"]
+        if EntityStateAttribute.UNIT_OF_MEASUREMENT in sensor_attr:
             # Some sensors don't have a unit of measurement
-            assert sensor_attr[ATTR_UNIT_OF_MEASUREMENT] == meas["unit_of_measurement"]
-        if ATTR_STATE_CLASS in sensor_attr:
+            assert (
+                sensor_attr[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+                == meas["unit_of_measurement"]
+            )
+        if SensorEntityCapabilityAttribute.STATE_CLASS in sensor_attr:
             # Some sensors have state class None
-            assert sensor_attr[ATTR_STATE_CLASS] == meas["state_class"]
+            assert (
+                sensor_attr[SensorEntityCapabilityAttribute.STATE_CLASS]
+                == meas["state_class"]
+            )
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 
@@ -1329,3 +1337,41 @@ async def test_sleepy_device_restore_state(hass: HomeAssistant) -> None:
     assert pressure_sensor.state == "1008.83"
 
     assert entry.data[CONF_SLEEPY_DEVICE] is True
+
+
+@pytest.mark.parametrize(
+    "mock_processor_storage",
+    [
+        {
+            "test_entry_id": {
+                "sensor": {
+                    "devices": {},
+                    "entity_descriptions": {
+                        "timestamp___": {
+                            "key": "timestamp",
+                            "device_class": "timestamp",
+                        }
+                    },
+                    "entity_names": {},
+                    "entity_data": {"timestamp___": "2026-12-08T23:06:39+00:00"},
+                }
+            }
+        }
+    ],
+    indirect=True,
+)
+async def test_restore_timestamp(hass: HomeAssistant) -> None:
+    """Test restoring a timestamp from its stored ISO string."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="A4:C1:38:8D:18:B2",
+        entry_id="test_entry_id",
+        data={CONF_SLEEPY_DEVICE: True},
+    )
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+
+    state = hass.states.get("sensor.a4_c1_38_8d_18_b2_timestamp")
+    assert state is not None
+    assert state.state == "2026-12-08T23:06:39+00:00"

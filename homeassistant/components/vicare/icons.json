@@ -19,15 +19,6 @@
       "domestic_hot_water_pump": {
         "default": "mdi:pump"
       },
-      "filter_hours": {
-        "default": "mdi:counter"
-      },
-      "filter_overdue_hours": {
-        "default": "mdi:counter"
-      },
-      "filter_remaining_hours": {
-        "default": "mdi:counter"
-      },
       "frost_protection": {
         "default": "mdi:snowflake"
       },
@@ -45,12 +36,6 @@
       },
       "solar_pump": {
         "default": "mdi:pump"
-      },
-      "supply_fan_hours": {
-        "default": "mdi:counter"
-      },
-      "supply_fan_speed": {
-        "default": "mdi:rotate-right"
       },
       "valve": {
         "default": "mdi:pipe-valve"
@@ -89,6 +74,9 @@
       }
     },
     "sensor": {
+      "boiler_operating_phase": {
+        "default": "mdi:fire"
+      },
       "burner_hours": {
         "default": "mdi:counter"
       },
@@ -96,6 +84,48 @@
         "default": "mdi:percent"
       },
       "burner_starts": {
+        "default": "mdi:counter"
+      },
+      "burner_stops_flame_loss_during_operation": {
+        "default": "mdi:counter"
+      },
+      "burner_stops_flue_gas_temperature_sensor": {
+        "default": "mdi:counter"
+      },
+      "burner_stops_ionization_alignment": {
+        "default": "mdi:counter"
+      },
+      "burner_stops_no_gas_at_start": {
+        "default": "mdi:counter"
+      },
+      "burner_stops_no_ignition_at_start": {
+        "default": "mdi:counter"
+      },
+      "burner_stops_no_ionization_at_start": {
+        "default": "mdi:counter"
+      },
+      "burner_stops_normal_stop": {
+        "default": "mdi:counter"
+      },
+      "burner_stops_safety_shutdown": {
+        "default": "mdi:counter"
+      },
+      "burner_stops_safety_shutdown_error_shutdown": {
+        "default": "mdi:counter"
+      },
+      "burner_stops_safety_time": {
+        "default": "mdi:counter"
+      },
+      "burner_stops_stabilisation_process": {
+        "default": "mdi:counter"
+      },
+      "burner_stops_temperature_monitor": {
+        "default": "mdi:counter"
+      },
+      "burner_stops_temperature_monitor_ionization_comparison": {
+        "default": "mdi:counter"
+      },
+      "burner_stops_undervoltage": {
         "default": "mdi:counter"
       },
       "compressor_hours": {
@@ -125,6 +155,15 @@
       "ess_state_of_charge": {
         "default": "mdi:home-battery"
       },
+      "filter_hours": {
+        "default": "mdi:counter"
+      },
+      "filter_overdue_hours": {
+        "default": "mdi:counter"
+      },
+      "filter_remaining_hours": {
+        "default": "mdi:counter"
+      },
       "heating_rod_hours": {
         "default": "mdi:counter"
       },
@@ -142,6 +181,12 @@
       },
       "photovoltaic_energy_production_today": {
         "default": "mdi:solar-power"
+      },
+      "supply_fan_hours": {
+        "default": "mdi:counter"
+      },
+      "supply_fan_speed": {
+        "default": "mdi:rotate-right"
       },
       "valve_position": {
         "default": "mdi:pipe-valve"
@@ -164,10 +209,22 @@
     }
   },
   "services": {
+    "cancel_holiday": {
+      "service": "mdi:calendar-remove"
+    },
     "get_circulation_schedule": {
       "service": "mdi:calendar-search"
     },
+    "get_hot_water_schedule": {
+      "service": "mdi:calendar-search"
+    },
+    "schedule_holiday": {
+      "service": "mdi:beach"
+    },
     "set_circulation_schedule": {
+      "service": "mdi:calendar-clock"
+    },
+    "set_hot_water_schedule": {
       "service": "mdi:calendar-clock"
     },
     "set_vicare_mode": {

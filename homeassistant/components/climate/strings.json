@@ -357,8 +357,8 @@
       "description": "Sets the target temperature of a thermostat.",
       "fields": {
         "hvac_mode": {
-          "description": "HVAC operation mode.",
-          "name": "HVAC mode"
+          "description": "[%key:component::climate::services::set_hvac_mode::fields::hvac_mode::description%]",
+          "name": "[%key:component::climate::services::set_hvac_mode::fields::hvac_mode::name%]"
         },
         "target_temp_high": {
           "description": "The max temperature setpoint.",

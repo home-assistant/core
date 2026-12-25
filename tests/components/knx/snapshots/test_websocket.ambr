@@ -31,8 +31,43 @@
     'id': 1,
     'result': dict({
       'cover.test': list([
-        '1/1/1',
-        '2/2/2',
+        dict({
+          'ga': '1/1/1',
+          'ui': True,
+        }),
+        dict({
+          'ga': '2/2/2',
+          'ui': True,
+        }),
+      ]),
+    }),
+    'success': True,
+    'type': 'result',
+  })
+# ---
+# name: test_knx_get_expose_groups_yaml
+  dict({
+    'id': 1,
+    'result': dict({
+      'cover.test': list([
+        dict({
+          'ga': '1/1/1',
+          'ui': True,
+        }),
+        dict({
+          'ga': '2/2/2',
+          'ui': True,
+        }),
+        dict({
+          'ga': '3/3/3',
+          'ui': False,
+        }),
+      ]),
+      'sensor.yaml_only': list([
+        dict({
+          'ga': '4/4/4',
+          'ui': False,
+        }),
       ]),
     }),
     'success': True,
@@ -992,6 +1027,22 @@
         'type': 'ha_selector',
       }),
       dict({
+        'default': 100,
+        'name': 'open_tilt_position',
+        'optional': True,
+        'required': False,
+        'selector': dict({
+          'number': dict({
+            'max': 100.0,
+            'min': 0.0,
+            'mode': 'slider',
+            'step': 1.0,
+            'unit_of_measurement': '%',
+          }),
+        }),
+        'type': 'ha_selector',
+      }),
+      dict({
         'collapsible': False,
         'name': 'section_travel_time',
         'required': False,
@@ -1781,7 +1832,7 @@
         'selector': dict({
           'number': dict({
             'mode': 'box',
-            'step': 1.0,
+            'step': 'any',
           }),
         }),
         'type': 'ha_selector',
@@ -1794,7 +1845,7 @@
         'selector': dict({
           'number': dict({
             'mode': 'box',
-            'step': 1.0,
+            'step': 'any',
           }),
         }),
         'type': 'ha_selector',
@@ -2003,6 +2054,24 @@
           'state': dict({
             'required': True,
           }),
+          'validDPTs': list([
+            dict({
+              'main': 20,
+              'sub': 102,
+            }),
+            dict({
+              'main': 20,
+              'sub': 105,
+            }),
+            dict({
+              'main': 20,
+              'sub': 107,
+            }),
+            dict({
+              'main': 20,
+              'sub': 116,
+            }),
+          ]),
           'write': False,
         }),
         'required': True,

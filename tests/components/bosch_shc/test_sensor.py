@@ -4,12 +4,24 @@ from collections.abc import Generator
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
-from boschshcpy import BatteryLevelService, SHCRoomThermostat2, TerminalConfiguration
-from boschshcpy.services_impl import OutdoorSirenPowerSupplyService, ValveTappetService
+from boschshcpy import (
+    BatteryLevelService,
+    CommunicationQualityService,
+    SHCRoomThermostat2,
+    TerminalConfiguration,
+)
+from boschshcpy.services_impl import (
+    OutdoorSirenPowerSupplyService,
+    RoomClimateControlService,
+    ValveTappetService,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from homeassistant.components.sensor import ATTR_STATE_CLASS, SensorStateClass
+from homeassistant.components.sensor import (
+    SensorEntityCapabilityAttribute,
+    SensorStateClass,
+)
 from homeassistant.const import STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -18,10 +30,16 @@ from homeassistant.util import dt as dt_util
 
 from .conftest import (
     battery_only_device,
+    climate_control_device,
     light_control_device,
+    micromodule_blinds_device,
+    micromodule_shutter_control_device,
     motion_detector2_device,
     outdoor_siren_device,
     setup_integration,
+    shutter_contact2_device,
+    smart_plug_compact_device,
+    smart_plug_device,
     thermostat_device,
     thermostat_gen2_device,
     twinguard_device,
@@ -187,7 +205,10 @@ async def test_room_thermostat_sensors(
     assert hass.states.get("sensor.room_thermostat_2_temperature").state == "22.5"
     humidity = hass.states.get("sensor.room_thermostat_2_humidity")
     assert humidity.state == "45.0"
-    assert humidity.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert (
+        humidity.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
     assert hass.states.get("sensor.room_thermostat_2_floor_temperature").state == "28.5"
 
 
@@ -295,7 +316,10 @@ async def test_twinguard_humidity_is_measurement(
     humidity = hass.states.get("sensor.twinguard_humidity")
     assert humidity is not None
     assert humidity.state == "48.0"
-    assert humidity.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert (
+        humidity.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
 
 @pytest.mark.parametrize(
@@ -469,3 +493,181 @@ async def test_battery_level_disabled_by_default(
     assert entry is not None
     assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
     assert entry.unique_id == "serial-hdm:HomeMaticIP:motion1_battery_level"
+
+
+@pytest.mark.parametrize(
+    "device_buckets",
+    [
+        {
+            "shutter_contacts2": [
+                shutter_contact2_device(
+                    communication_quality=CommunicationQualityService.State.BAD
+                )
+            ],
+            "micromodule_blinds": [micromodule_blinds_device()],
+            "micromodule_shutter_controls": [micromodule_shutter_control_device()],
+            "smart_plugs_compact": [smart_plug_compact_device()],
+        }
+    ],
+    indirect=True,
+)
+@pytest.mark.usefixtures("mock_session")
+async def test_communication_quality_sensors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Devices that report their radio link quality get a sensor for it."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert (
+        hass.states.get("sensor.shutter_contact_communication_quality").state == "BAD"
+    )
+    assert hass.states.get("sensor.blinds_communication_quality").state == "GOOD"
+    assert (
+        hass.states.get("sensor.micromodule_shutter_communication_quality").state
+        == "GOOD"
+    )
+    assert (
+        hass.states.get("sensor.smart_plug_compact_communication_quality").state
+        == "GOOD"
+    )
+
+
+@pytest.mark.parametrize(
+    "device_buckets",
+    [
+        {
+            "smart_plugs": [
+                smart_plug_device(
+                    device_id="hdm:ZigBee:plug-pv",
+                    energy_yield=2500.0,
+                )
+            ],
+            "smart_plugs_compact": [
+                smart_plug_compact_device(
+                    device_id="hdm:ZigBee:compact-pv",
+                    name="Compact PV",
+                    energy_yield=500.0,
+                )
+            ],
+        }
+    ],
+    indirect=True,
+)
+@pytest.mark.usefixtures("mock_session")
+async def test_pv_yield_sensors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A plug in Mini-PV mode reports its yield energy."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get("sensor.smart_plug_energy_yield").state == "2.5"
+    assert hass.states.get("sensor.compact_pv_energy_yield").state == "0.5"
+
+
+@pytest.mark.parametrize(
+    "device_buckets", [{"smart_plugs": [smart_plug_device()]}], indirect=True
+)
+@pytest.mark.usefixtures("mock_session")
+async def test_plug_without_pv_has_no_yield_sensors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A plug that does not report a yield gets no yield entities."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get("sensor.smart_plug_energy_yield") is None
+
+
+@pytest.mark.parametrize(
+    "device_buckets",
+    [
+        {
+            "climate_controls": [
+                climate_control_device(
+                    next_setpoint_temperature=18.5,
+                    next_setpoint_temperature_change="2026-11-25T22:00:00Z",
+                    next_operation_mode=RoomClimateControlService.OperationMode.MANUAL,
+                )
+            ]
+        }
+    ],
+    indirect=True,
+)
+@pytest.mark.usefixtures("mock_session")
+async def test_next_setpoint_temperature(
+    hass: HomeAssistant,
+    mock_session: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """The room climate reports its next setpoint, change time and mode."""
+    mock_session.room.return_value.name = "Living Room"
+    await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get("sensor.living_room_next_setpoint_temperature")
+    assert state is not None
+    assert state.state == "18.5"
+    change = hass.states.get("sensor.living_room_next_setpoint_change")
+    assert change is not None
+    assert change.state == "2026-11-25T22:00:00+00:00"
+    mode = hass.states.get("sensor.living_room_next_operation_mode")
+    assert mode is not None
+    assert mode.state == "manual"
+
+
+@pytest.mark.parametrize(
+    "device_buckets",
+    [{"climate_controls": [climate_control_device()]}],
+    indirect=True,
+)
+async def test_next_setpoint_temperature_unknown(
+    hass: HomeAssistant,
+    mock_session: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Without a scheduled change the sensor is unknown."""
+    mock_session.room.return_value.name = "Living Room"
+    await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get("sensor.living_room_next_setpoint_temperature")
+    assert state is not None
+    assert state.state == STATE_UNKNOWN
+    for entity_id in (
+        "sensor.living_room_next_setpoint_change",
+        "sensor.living_room_next_operation_mode",
+    ):
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_UNKNOWN
+
+
+@pytest.mark.parametrize(
+    "device_buckets",
+    [{"climate_controls": [climate_control_device()]}],
+    indirect=True,
+)
+async def test_next_setpoint_shares_room_device_name(
+    hass: HomeAssistant,
+    mock_session: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Sensor, climate and binary sensor keep one device named after the room."""
+    mock_session.room.return_value.name = "Living Room"
+    with patch(
+        "homeassistant.components.bosch_shc.PLATFORMS",
+        [Platform.BINARY_SENSOR, Platform.CLIMATE, Platform.SENSOR],
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    entry = entity_registry.async_get("sensor.living_room_next_setpoint_temperature")
+    assert entry is not None
+    device = device_registry.async_get(entry.device_id)
+    assert device is not None
+    assert device.name == "Living Room"
+    platforms = {
+        item.domain for item in er.async_entries_for_device(entity_registry, device.id)
+    }
+    assert platforms == {"binary_sensor", "climate", "sensor"}

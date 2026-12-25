@@ -198,6 +198,17 @@ class SonosMedia:
 
         self.write_media_player_states()
 
+    @soco_error()
+    def poll_media_position(self) -> None:
+        """Poll the speaker for the current track position."""
+        track_info = self.poll_track_info()
+        if not track_info["uri"] or (
+            self.soco.music_source_from_uri(track_info["uri"]) in LINEIN_SOURCES
+        ):
+            return
+        self.update_media_position(track_info)
+        self.write_media_player_states()
+
     def update_media_position(
         self, position_info: dict[str, int], force_update: bool = False
     ) -> None:

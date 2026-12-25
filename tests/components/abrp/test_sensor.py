@@ -16,10 +16,10 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.config_entries import SOURCE_REAUTH
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import CommonServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -63,6 +63,8 @@ async def test_telemetry_sensors_snapshot(
         MOCK_VEHICLE_ID,
         Telemetry(
             soc=build_metric_value(85.0),
+            charge_limit_ac=build_metric_value(80.0),
+            charge_limit_dc=build_metric_value(90.0),
             power=build_metric_value(23300.0),
             voltage=build_metric_value(704.0),
             soe=build_metric_value(68000.0),
@@ -377,8 +379,8 @@ async def test_update_entity_keeps_streamed_value(
 
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: POWER_ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: POWER_ENTITY_ID},
         blocking=True,
     )
 

@@ -21,6 +21,7 @@ from .entity import QbusEntity, create_new_entities
 PARALLEL_UPDATES = 0
 
 OPEN_TILT_POSITION = 50
+CLOSED_TILT_POSITIONS = (0, 100)
 
 
 async def async_setup_entry(
@@ -140,9 +141,16 @@ class QbusCover(QbusEntity, CoverEntity):
 
     @override
     async def async_close_cover_tilt(self, **kwargs: Any) -> None:
-        """Close the cover tilt."""
+        """Close the cover tilt at the nearest closed end."""
+        current = self._target_slat_position
+
+        if current in CLOSED_TILT_POSITIONS:
+            return
+
         state = QbusMqttShutterState(id=self._mqtt_output.id, type=StateType.STATE)
-        state.write_slat_position(0)
+        state.write_slat_position(
+            100 if current is not None and current > OPEN_TILT_POSITION else 0
+        )
         await self._async_publish_output_state(state)
 
     @override
@@ -177,7 +185,7 @@ class QbusCover(QbusEntity, CoverEntity):
             if self._attr_supported_features & CoverEntityFeature.SET_TILT_POSITION:
                 self._attr_is_closed = (
                     self._target_shutter_position == 0
-                    and self._target_slat_position in (0, 100)
+                    and self._target_slat_position in CLOSED_TILT_POSITIONS
                 )
             else:
                 self._attr_is_closed = self._target_shutter_position == 0

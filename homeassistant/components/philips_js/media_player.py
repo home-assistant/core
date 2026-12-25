@@ -278,6 +278,7 @@ class PhilipsTVMediaPlayer(PhilipsJsEntity, MediaPlayerEntity):
 
         return BrowseMedia(
             title="Channels",
+            thumbnail="/api/brands/integration/philips_js/logo.png",
             media_class=MediaClass.DIRECTORY,
             media_content_id="channels",
             media_content_type=MediaType.CHANNELS,
@@ -355,6 +356,7 @@ class PhilipsTVMediaPlayer(PhilipsJsEntity, MediaPlayerEntity):
 
         return BrowseMedia(
             title="Applications",
+            thumbnail="/api/brands/integration/philips_js/logo.png",
             media_class=MediaClass.DIRECTORY,
             media_content_id="applications",
             media_content_type=MediaType.APPS,
@@ -376,6 +378,7 @@ class PhilipsTVMediaPlayer(PhilipsJsEntity, MediaPlayerEntity):
 
         return BrowseMedia(
             title="Favorites",
+            thumbnail="/api/brands/integration/philips_js/logo.png",
             media_class=MediaClass.DIRECTORY,
             media_content_id="favorite_lists",
             media_content_type=MediaType.CHANNELS,

@@ -7,9 +7,8 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.number import (
-    ATTR_MAX,
-    ATTR_MIN,
     DOMAIN as NUMBER_DOMAIN,
+    NumberEntityCapabilityAttribute,
     NumberService,
     NumberServiceArgument,
 )
@@ -100,8 +99,8 @@ async def test_number_has_value(
 
     state = hass.states.get("number.scb_battery_min_soc")
     assert state.state == "42"
-    assert state.attributes[ATTR_MIN] == 5
-    assert state.attributes[ATTR_MAX] == 100
+    assert state.attributes[NumberEntityCapabilityAttribute.MIN] == 5
+    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == 100
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

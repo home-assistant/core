@@ -14,7 +14,6 @@ from homeassistant.components.zonneplan.services import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.setup import async_setup_component
 
 from .conftest import MOCK_ACCOUNT
 
@@ -131,14 +130,13 @@ async def test_get_prices_without_market_segment(
 )
 async def test_get_electricity_prices_invalid_config_entry(
     hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
+    init_integration: MockConfigEntry,
     entry_id: str,
     translation_key: str,
 ) -> None:
     """Test getting the electricity prices of a missing or unloaded config entry."""
-    assert await async_setup_component(hass, DOMAIN, {})
-    # Added after setup, so the entry stays not loaded.
-    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_unload(init_integration.entry_id)
+    await hass.async_block_till_done()
 
     with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(

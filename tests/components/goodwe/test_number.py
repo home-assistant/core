@@ -4,9 +4,11 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
 from goodwe import InverterError, SensorKind
-from goodwe.sensor import Current
+from goodwe.exceptions import RequestRejectedException
+from goodwe.sensor import Current, Integer
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.goodwe.const import (
     CONF_MODEL_FAMILY,
@@ -14,28 +16,22 @@ from homeassistant.components.goodwe.const import (
     DOMAIN,
 )
 from homeassistant.components.number import (
-    ATTR_MAX,
-    ATTR_MIN,
-    ATTR_MODE,
-    ATTR_STEP,
     DOMAIN as NUMBER_DOMAIN,
-    NumberDeviceClass,
-    NumberMode,
+    NumberEntityCapabilityAttribute,
     NumberService,
     NumberServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_HOST,
     CONF_PORT,
+    PERCENTAGE,
     EntityCategory,
+    EntityStateAttribute,
     Platform,
     TargetKey,
-    UnitOfElectricCurrent,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 from .conftest import TEST_HOST, TEST_PORT, TEST_SERIAL
@@ -47,6 +43,10 @@ GRID_EXPORT_LIMIT_ENTITY_ID = "number.goodwe_grid_export_limit"
 # Setting definition as advertised by the goodwe library for ET inverters
 BATTERY_CHARGE_CURRENT_SETTING = Current(
     BATTERY_CHARGE_CURRENT, 45353, "Battery Charge Current", SensorKind.BAT
+)
+FAST_CHARGING_SETTINGS = (
+    Integer("fast_charging_soc", 47546, "Fast Charging SoC", "%", SensorKind.BAT),
+    Integer("fast_charging_power", 47603, "Fast Charging Power", "%", SensorKind.BAT),
 )
 
 
@@ -97,30 +97,18 @@ async def setup_integration(hass: HomeAssistant, entry: MockConfigEntry) -> None
 async def test_battery_charge_current_limit(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
     mock_inverter: MagicMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test the battery charge current limit entity is created from the setting."""
     configure_settings(mock_inverter, {BATTERY_CHARGE_CURRENT: 25.5})
-    await setup_integration(hass, mock_config_entry)
+    with patch("homeassistant.components.goodwe.PLATFORMS", [Platform.NUMBER]):
+        await setup_integration(hass, mock_config_entry)
 
     mock_inverter.read_setting.assert_any_call(BATTERY_CHARGE_CURRENT)
 
-    state = hass.states.get(BATTERY_CHARGE_CURRENT_ENTITY_ID)
-    assert state is not None
-    assert state.state == "25.5"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfElectricCurrent.AMPERE
-    assert state.attributes[ATTR_DEVICE_CLASS] == NumberDeviceClass.CURRENT
-    assert state.attributes[ATTR_MIN] == 0
-    assert state.attributes[ATTR_MAX] == 100
-    assert state.attributes[ATTR_STEP] == 0.1
-    assert state.attributes[ATTR_MODE] == NumberMode.BOX
-
-    entry = entity_registry.async_get(BATTERY_CHARGE_CURRENT_ENTITY_ID)
-    assert entry is not None
-    assert entry.unique_id == f"{DOMAIN}-{BATTERY_CHARGE_CURRENT}-{TEST_SERIAL}"
-    assert entry.entity_category is EntityCategory.CONFIG
-    assert entry.translation_key == BATTERY_CHARGE_CURRENT
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
 
 async def test_battery_charge_current_limit_not_advertised(
@@ -235,7 +223,7 @@ async def test_set_battery_charge_current_limit_write_error(
     await setup_integration(hass, mock_config_entry)
     mock_inverter.write_setting.side_effect = InverterError("Failed to write setting")
 
-    with pytest.raises(InverterError):
+    with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             NUMBER_DOMAIN,
             NumberService.SET_VALUE,
@@ -245,6 +233,8 @@ async def test_set_battery_charge_current_limit_write_error(
             },
             blocking=True,
         )
+    assert not isinstance(exc_info.value, ServiceValidationError)
+    assert exc_info.value.translation_key == "write_failed"
 
     mock_inverter.write_setting.assert_called_once_with(BATTERY_CHARGE_CURRENT, 20.3)
     assert hass.states.get(BATTERY_CHARGE_CURRENT_ENTITY_ID).state == "25.5"
@@ -286,4 +276,99 @@ async def test_grid_export_limit_max(
     assert entity_id
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_MAX] == expected_max
+    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == expected_max
+
+
+@pytest.mark.parametrize(
+    ("setting", "entity_id"),
+    [
+        ("fast_charging_soc", "number.goodwe_fast_charging_target_soc"),
+        ("fast_charging_power", "number.goodwe_fast_charging_power"),
+    ],
+)
+async def test_fast_charging_numbers(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_inverter: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    setting: str,
+    entity_id: str,
+) -> None:
+    """Test the fast charging numbers are created and written as whole percents."""
+    configure_settings(
+        mock_inverter, {"fast_charging_soc": 90, "fast_charging_power": 50}
+    )
+    mock_inverter.settings.return_value = FAST_CHARGING_SETTINGS
+    await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == PERCENTAGE
+    assert state.attributes[NumberEntityCapabilityAttribute.MIN] == 0
+    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == 100
+    assert state.attributes[NumberEntityCapabilityAttribute.STEP] == 1
+
+    entry = entity_registry.async_get(entity_id)
+    assert entry is not None
+    assert entry.unique_id == f"{DOMAIN}-{setting}-{TEST_SERIAL}"
+    assert entry.entity_category is EntityCategory.CONFIG
+
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: 80},
+        blocking=True,
+    )
+
+    mock_inverter.write_setting.assert_called_once_with(setting, 80)
+    assert hass.states.get(entity_id).state == "80.0"
+
+
+async def test_fast_charging_numbers_not_advertised(
+    hass: HomeAssistant,
+    mock_inverter: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test no fast charging numbers are created without the settings."""
+    configure_settings(
+        mock_inverter, {"fast_charging_soc": 90, "fast_charging_power": 50}
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get("number.goodwe_fast_charging_target_soc") is None
+    assert hass.states.get("number.goodwe_fast_charging_power") is None
+
+
+async def test_set_fast_charging_soc_rejected(
+    hass: HomeAssistant,
+    mock_inverter: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a value rejected by the inverter raises a validation error.
+
+    The inverter rejects e.g. a target SoC not above the current battery SoC.
+    """
+    configure_settings(
+        mock_inverter, {"fast_charging_soc": 90, "fast_charging_power": 50}
+    )
+    mock_inverter.settings.return_value = FAST_CHARGING_SETTINGS
+    await setup_integration(hass, mock_config_entry)
+    mock_inverter.write_setting.side_effect = RequestRejectedException(
+        "ILLEGAL DATA VALUE"
+    )
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            NUMBER_DOMAIN,
+            NumberService.SET_VALUE,
+            {
+                TargetKey.ENTITY_ID: "number.goodwe_fast_charging_target_soc",
+                NumberServiceArgument.VALUE: 10,
+            },
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == "setting_rejected"
+    assert exc_info.value.translation_placeholders == {"value": "10"}
+    mock_inverter.write_setting.assert_called_once_with("fast_charging_soc", 10)
+    assert hass.states.get("number.goodwe_fast_charging_target_soc").state == "90.0"

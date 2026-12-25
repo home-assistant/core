@@ -2,13 +2,7 @@
 
 from typing import Any, override
 
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
-    ColorMode,
-    LightEntity,
-)
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -130,13 +124,13 @@ class XthingsCloudLight(XthingsCloudBaseLight):
         """Turn on light."""
         client = self.coordinator.client
 
-        if ATTR_HS_COLOR in kwargs:
-            hue, saturation = kwargs[ATTR_HS_COLOR]
+        if LightServiceArgument.HS_COLOR in kwargs:
+            hue, saturation = kwargs[LightServiceArgument.HS_COLOR]
             status = self.device_data["status"]
             lightness = status.get("lightness", 50)
             cur_brightness = status.get("brightness", 100)
-            if ATTR_BRIGHTNESS in kwargs:
-                lightness = round(kwargs[ATTR_BRIGHTNESS] * 100 / 255)
+            if LightServiceArgument.BRIGHTNESS in kwargs:
+                lightness = round(kwargs[LightServiceArgument.BRIGHTNESS] * 100 / 255)
                 cur_brightness = lightness
             await client.async_brite_color(
                 self._device_id,
@@ -148,21 +142,23 @@ class XthingsCloudLight(XthingsCloudBaseLight):
                     "brightness": cur_brightness,
                 },
             )
-        elif ATTR_COLOR_TEMP_KELVIN in kwargs:
+        elif LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
             status = self.device_data["status"]
             cur_brightness = status.get("brightness", 100)
-            if ATTR_BRIGHTNESS in kwargs:
-                cur_brightness = round(kwargs[ATTR_BRIGHTNESS] * 100 / 255)
+            if LightServiceArgument.BRIGHTNESS in kwargs:
+                cur_brightness = round(
+                    kwargs[LightServiceArgument.BRIGHTNESS] * 100 / 255
+                )
             await client.async_brite_color(
                 self._device_id,
                 {
                     "colortype": 1,
-                    "temperature": kwargs[ATTR_COLOR_TEMP_KELVIN],
+                    "temperature": kwargs[LightServiceArgument.COLOR_TEMP_KELVIN],
                     "brightness": cur_brightness,
                 },
             )
-        elif ATTR_BRIGHTNESS in kwargs:
-            brightness = round(kwargs[ATTR_BRIGHTNESS] * 100 / 255)
+        elif LightServiceArgument.BRIGHTNESS in kwargs:
+            brightness = round(kwargs[LightServiceArgument.BRIGHTNESS] * 100 / 255)
             await client.async_brite_brightness(self._device_id, brightness)
         else:
             await client.async_brite_on(self._device_id)
@@ -195,10 +191,10 @@ class XthingsCloudSwitch(XthingsCloudBaseLight):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on switch."""
         client = self.coordinator.client
-        if ATTR_BRIGHTNESS in kwargs:
+        if LightServiceArgument.BRIGHTNESS in kwargs:
             modes = self._attr_supported_color_modes or set()
             if ColorMode.BRIGHTNESS in modes:
-                brightness = round(kwargs[ATTR_BRIGHTNESS] * 100 / 255)
+                brightness = round(kwargs[LightServiceArgument.BRIGHTNESS] * 100 / 255)
                 await client.async_switch_brightness(self._device_id, brightness)
                 return
         await client.async_switch_on(self._device_id)

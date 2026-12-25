@@ -36,6 +36,13 @@ USB = [
         "vid": "0403",
     },
     {
+        "description": "*enocean programmer*",
+        "domain": "enocean",
+        "manufacturer": "*enocean*",
+        "pid": "6010",
+        "vid": "0403",
+    },
+    {
         "description": "*zbt-2*",
         "domain": "homeassistant_connect_zbt2",
         "pid": "4001",
@@ -196,6 +203,12 @@ USB = [
         "description": "*sonoff*max*cc2674p10*",
         "domain": "zha",
         "pid": "4001",
+        "vid": "303A",
+    },
+    {
+        "description": "*sonoff*max*cc2674p10*",
+        "domain": "zha",
+        "pid": "83F3",
         "vid": "303A",
     },
     {

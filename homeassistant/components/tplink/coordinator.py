@@ -69,6 +69,7 @@ class TPLinkDataUpdateCoordinator(DataUpdateCoordinator[None]):
         )
         self._previous_child_device_ids = {child.device_id for child in device.children}
         self.removed_child_device_ids: set[str] = set()
+        self._unavailable_child_device_ids: set[str] = set()
         self._child_coordinators: dict[str, TPLinkDataUpdateCoordinator] = {}
 
     @override
@@ -117,6 +118,23 @@ class TPLinkDataUpdateCoordinator(DataUpdateCoordinator[None]):
 
         self._previous_child_device_ids = current_child_device_ids
         self.removed_child_device_ids = stale_device_ids
+
+        self._handle_child_availability()
+
+    def _handle_child_availability(self) -> None:
+        """Handle availability changes of child devices."""
+        unavailable_child_device_ids = {
+            child.device_id for child in self.device.children if not child.is_available
+        }
+        went_offline = unavailable_child_device_ids - self._unavailable_child_device_ids
+        came_back = self._unavailable_child_device_ids - unavailable_child_device_ids
+        for child in self.device.children:
+            if child.device_id in went_offline:
+                _LOGGER.info("%s (%s) is unavailable", child.alias, child.device_id)
+            elif child.device_id in came_back:
+                _LOGGER.info("%s (%s) is available again", child.alias, child.device_id)
+
+        self._unavailable_child_device_ids = unavailable_child_device_ids
 
     def get_child_coordinator(
         self,

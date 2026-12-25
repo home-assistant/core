@@ -8,13 +8,8 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    Platform,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -56,7 +51,7 @@ async def test_switch(
             "peacock_hob",
             "switch.peacock_hob_child_lock",
             {},
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             {},
             [{"childLock": True}],
         ),
@@ -90,7 +85,7 @@ async def test_commands(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id} | data,
+        {TargetKey.ENTITY_ID: entity_id} | data,
         blocking=True,
     )
     assert appliances.send_command.mock_calls == [
@@ -113,7 +108,7 @@ async def test_commands(
             "peacock_hob",
             "switch.peacock_hob_child_lock",
             {"remoteControl": "DISABLED"},
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             {},
             "remote_control_disabled",
         ),
@@ -121,7 +116,7 @@ async def test_commands(
             "peacock_hob",
             "switch.peacock_hob_child_lock",
             {"childLock": True},
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             {},
             "unsupported_operation",
         ),
@@ -156,7 +151,7 @@ async def test_command_errors(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id} | data,
+            {TargetKey.ENTITY_ID: entity_id} | data,
             blocking=True,
         )
     assert exc_info.value.translation_key == error_reason

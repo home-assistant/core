@@ -8,11 +8,12 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
     LightService,
+    LightServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, Platform, TargetKey
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -38,10 +39,13 @@ async def test_entities(
 @pytest.mark.parametrize(
     ("light_id", "data", "set_brightness"),
     [
-        (0, {ATTR_ENTITY_ID: "light.room_light"}, None),
+        (0, {TargetKey.ENTITY_ID: "light.room_light"}, None),
         (
             1,
-            {ATTR_ENTITY_ID: "light.room_dimmable_light", ATTR_BRIGHTNESS: 50},
+            {
+                TargetKey.ENTITY_ID: "light.room_dimmable_light",
+                LightServiceArgument.BRIGHTNESS: 50,
+            },
             50,
         ),
     ],
@@ -116,7 +120,10 @@ async def test_updating(
 
     assert hass.states.get("light.room_dimmable_light").state == STATE_ON
     assert (
-        hass.states.get("light.room_dimmable_light").attributes[ATTR_BRIGHTNESS] == 100
+        hass.states.get("light.room_dimmable_light").attributes[
+            LightEntityStateAttribute.BRIGHTNESS
+        ]
+        == 100
     )
 
     dimmable_light.state = 204
@@ -125,7 +132,10 @@ async def test_updating(
 
     assert hass.states.get("light.room_dimmable_light").state == STATE_ON
     assert (
-        hass.states.get("light.room_dimmable_light").attributes[ATTR_BRIGHTNESS] == 204
+        hass.states.get("light.room_dimmable_light").attributes[
+            LightEntityStateAttribute.BRIGHTNESS
+        ]
+        == 204
     )
 
     dimmable_light.state = 0
@@ -134,5 +144,8 @@ async def test_updating(
 
     assert hass.states.get("light.room_dimmable_light").state == STATE_OFF
     assert (
-        hass.states.get("light.room_dimmable_light").attributes[ATTR_BRIGHTNESS] is None
+        hass.states.get("light.room_dimmable_light").attributes[
+            LightEntityStateAttribute.BRIGHTNESS
+        ]
+        is None
     )

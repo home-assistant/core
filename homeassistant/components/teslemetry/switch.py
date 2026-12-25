@@ -2,6 +2,7 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, override
 
 from tesla_fleet_api import firmware_at_least
@@ -15,12 +16,13 @@ from homeassistant.components.switch import (
     SwitchEntity,
     SwitchEntityDescription,
 )
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.typing import StateType
 
-from .const import CHARGE_ON_SOLAR_SWITCH_KEY
+from .const import CHARGE_ON_SOLAR_SWITCH_KEY, STEERING_WHEEL_HEAT_UNSUPPORTED_CAR_TYPES
 from .entity import (
     TeslemetryChargeOnSolarEntity,
     TeslemetryEnergyInfoEntity,
@@ -28,7 +30,12 @@ from .entity import (
     TeslemetryVehiclePollingEntity,
     TeslemetryVehicleStreamEntity,
 )
-from .helpers import async_set_charge_on_solar, handle_command, handle_vehicle_command
+from .helpers import (
+    async_set_charge_on_solar,
+    handle_command,
+    handle_config_json_command,
+    handle_vehicle_command,
+)
 from .models import TeslemetryConfigEntry, TeslemetryEnergyData, TeslemetryVehicleData
 
 PARALLEL_UPDATES = 0
@@ -48,6 +55,7 @@ class TeslemetrySwitchEntityDescription(SwitchEntityDescription):
         Callable[[], None],
     ]
     streaming_firmware: str = "2024.26"
+    supported_fn: Callable[[dict], bool] = lambda _: True
     unique_id: str | None = None
 
 
@@ -113,13 +121,19 @@ VEHICLE_DESCRIPTIONS: tuple[TeslemetrySwitchEntityDescription, ...] = (
         off_func=lambda api: api.remote_auto_steering_wheel_heat_climate_request(
             on=False
         ),
+        # Older Model S and X reject the auto steering wheel heat command.
+        supported_fn=lambda data: (
+            data.get("car_type") not in STEERING_WHEEL_HEAT_UNSUPPORTED_CAR_TYPES
+        ),
         scopes=[Scope.VEHICLE_CMDS],
     ),
     TeslemetrySwitchEntityDescription(
         key="climate_state_defrost_mode",
         polling=True,
         streaming_listener=lambda vehicle, callback: vehicle.listen_DefrostMode(
-            lambda value: callback(None if value is None else value != "Off")
+            lambda value: callback(
+                None if value is None else value in {"Normal", "Max"}
+            )
         ),
         on_func=lambda api: api.set_preconditioning_max(on=True, manual_override=False),
         off_func=lambda api: api.set_preconditioning_max(
@@ -166,10 +180,15 @@ async def async_setup_entry(
 ) -> None:
     """Set up the Teslemetry Switch platform from a config entry."""
 
+    vehicles_metadata = entry.runtime_data.metadata_coordinator.data.get("vehicles", {})
     entities: list[SwitchEntity] = []
 
     for vehicle in entry.runtime_data.vehicles:
         for description in VEHICLE_DESCRIPTIONS:
+            if not description.supported_fn(
+                vehicles_metadata.get(vehicle.vin, {}).get("config", {})
+            ):
+                continue
             if vehicle.poll or not firmware_at_least(
                 vehicle.firmware, description.streaming_firmware
             ):
@@ -200,6 +219,16 @@ async def async_setup_entry(
         for energysite in entry.runtime_data.energysites
         if energysite.info_coordinator.data.get("components_storm_mode_capable")
     )
+    entities.extend(
+        TeslemetryOnGridSolarCurtailmentSwitchEntity(
+            energysite, entry.runtime_data.scopes
+        )
+        for energysite in entry.runtime_data.energysites
+        if energysite.info_coordinator.data.get("components_solar")
+        and energysite.config_writes_available(
+            entry.runtime_data.metadata_coordinator.data
+        )
+    )
 
     if (store := entry.runtime_data.charge_on_solar_store) is not None:
         entities.extend(
@@ -225,7 +254,9 @@ class TeslemetryVehicleSwitchEntity(TeslemetryRootEntity, SwitchEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on the Switch."""
         self.raise_for_scope(self.entity_description.scopes[0])
-        await handle_vehicle_command(self.entity_description.on_func(self.api))
+        await handle_vehicle_command(
+            self.hass, self.config_entry, self.entity_description.on_func(self.api)
+        )
         self._attr_is_on = True
         self.async_write_ha_state()
 
@@ -233,7 +264,9 @@ class TeslemetryVehicleSwitchEntity(TeslemetryRootEntity, SwitchEntity):
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off the Switch."""
         self.raise_for_scope(self.entity_description.scopes[0])
-        await handle_vehicle_command(self.entity_description.off_func(self.api))
+        await handle_vehicle_command(
+            self.hass, self.config_entry, self.entity_description.off_func(self.api)
+        )
         self._attr_is_on = False
         self.async_write_ha_state()
 
@@ -338,9 +371,11 @@ class TeslemetryChargeFromGridSwitchEntity(TeslemetryEnergyInfoEntity, SwitchEnt
         """Turn on the Switch."""
         self.raise_for_scope(Scope.ENERGY_CMDS)
         await handle_command(
+            self.hass,
+            self.config_entry,
             self.api.grid_import_export(
                 disallow_charge_from_grid_with_solar_installed=False
-            )
+            ),
         )
         self._attr_is_on = True
         self.coordinator.async_set_command_value(self.key, False)
@@ -351,9 +386,11 @@ class TeslemetryChargeFromGridSwitchEntity(TeslemetryEnergyInfoEntity, SwitchEnt
         """Turn off the Switch."""
         self.raise_for_scope(Scope.ENERGY_CMDS)
         await handle_command(
+            self.hass,
+            self.config_entry,
             self.api.grid_import_export(
                 disallow_charge_from_grid_with_solar_installed=True
-            )
+            ),
         )
         self._attr_is_on = False
         self.coordinator.async_set_command_value(self.key, True)
@@ -384,7 +421,9 @@ class TeslemetryStormModeSwitchEntity(TeslemetryEnergyInfoEntity, SwitchEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on the Switch."""
         self.raise_for_scope(Scope.ENERGY_CMDS)
-        await handle_command(self.api.storm_mode(enabled=True))
+        await handle_command(
+            self.hass, self.config_entry, self.api.storm_mode(enabled=True)
+        )
         self._attr_is_on = True
         self.coordinator.async_set_command_value(self.key, True)
         self.async_write_ha_state()
@@ -393,10 +432,58 @@ class TeslemetryStormModeSwitchEntity(TeslemetryEnergyInfoEntity, SwitchEntity):
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off the Switch."""
         self.raise_for_scope(Scope.ENERGY_CMDS)
-        await handle_command(self.api.storm_mode(enabled=False))
+        await handle_command(
+            self.hass, self.config_entry, self.api.storm_mode(enabled=False)
+        )
         self._attr_is_on = False
         self.coordinator.async_set_command_value(self.key, False)
         self.async_write_ha_state()
+
+
+class TeslemetryOnGridSolarCurtailmentSwitchEntity(
+    TeslemetryEnergyInfoEntity, SwitchEntity
+):
+    """Entity class for the on-grid solar curtailment switch."""
+
+    _attr_device_class = SwitchDeviceClass.SWITCH
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(
+        self,
+        data: TeslemetryEnergyData,
+        scopes: list[Scope],
+    ) -> None:
+        """Initialize the Switch."""
+        super().__init__(data, "on_grid_solar_curtailment_enabled")
+        self.scoped = Scope.ENERGY_CMDS in scopes
+
+    @override
+    def _async_update_attrs(self) -> None:
+        """Update the attributes of the switch."""
+        # Cloud site_info does not carry this setting, so it is unknown until read locally.
+        self._attr_is_on = self._value
+
+    async def _async_set_curtailment(self, enabled: bool) -> None:
+        """Allow or stop on-grid solar curtailment."""
+        self.raise_for_scope(Scope.ENERGY_CMDS)
+        await handle_config_json_command(
+            self.hass,
+            self.config_entry,
+            self.api.set_on_grid_solar_curtailment(enabled),
+        )
+        self._attr_is_on = enabled
+        self.coordinator.async_set_command_value(self.key, enabled)
+        self.async_write_ha_state()
+
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Turn on the Switch."""
+        await self._async_set_curtailment(True)
+
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Turn off the Switch."""
+        await self._async_set_curtailment(False)
 
 
 class TeslemetryChargeOnSolarSwitchEntity(TeslemetryChargeOnSolarEntity, SwitchEntity):
@@ -412,7 +499,7 @@ class TeslemetryChargeOnSolarSwitchEntity(TeslemetryChargeOnSolarEntity, SwitchE
         """Set charge-on-solar mode, omitting the upper bound if it isn't known yet."""
         async with self.vehicle.charge_on_solar_lock:
             await async_set_charge_on_solar(
-                handle_vehicle_command,
+                partial(handle_vehicle_command, self.hass, self.config_entry),
                 self.api,
                 enabled=enabled,
                 lower_charge_limit=self.vehicle.charge_on_solar_lower_limit,

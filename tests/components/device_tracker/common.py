@@ -7,20 +7,22 @@ components. Instead call the service directly.
 from pytest_homeassistant.common import MockPlatform, mock_platform
 
 from homeassistant.components.device_tracker import (
-    ATTR_ATTRIBUTES,
-    ATTR_BATTERY,
-    ATTR_DEV_ID,
-    ATTR_GPS,
-    ATTR_HOST_NAME,
-    ATTR_LOCATION_NAME,
-    ATTR_MAC,
     DOMAIN,
     SERVICE_SEE,
     DeviceScanner,
     ScannerEntity,
     SourceType,
 )
-from homeassistant.const import ATTR_GPS_ACCURACY
+from homeassistant.components.device_tracker.legacy import (
+    ATTR_ATTRIBUTES,
+    ATTR_BATTERY,
+    ATTR_DEV_ID,
+    ATTR_GPS,
+    ATTR_GPS_ACCURACY,
+    ATTR_HOST_NAME,
+    ATTR_LOCATION_NAME,
+    ATTR_MAC,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.typing import ConfigType, GPSType
 

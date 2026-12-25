@@ -9,21 +9,16 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
-    ATTR_CURRENT_TILT_POSITION,
     CoverDeviceClass,
     CoverEntityCapabilityAttribute,
     CoverEntityFeature,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
     CoverState,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_SUPPORTED_FEATURES,
-    STATE_UNKNOWN,
-)
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
@@ -120,15 +115,15 @@ async def test_init_gatecontroller(
 
     state = hass.states.get(entity_id)
     assert state.name == "My gate controller"
-    assert state.attributes[ATTR_DEVICE_CLASS] == CoverDeviceClass.GATE
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == CoverDeviceClass.GATE
 
-    supported_features = state.attributes[ATTR_SUPPORTED_FEATURES]
+    supported_features = state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
     assert supported_features & CoverEntityFeature.OPEN
     assert supported_features & CoverEntityFeature.CLOSE
     assert supported_features & CoverEntityFeature.STOP
 
     assert supported_features & CoverEntityFeature.SET_POSITION
-    assert ATTR_CURRENT_POSITION not in state.attributes
+    assert CoverEntityStateAttribute.CURRENT_POSITION not in state.attributes
     assert state.state == STATE_UNKNOWN
 
     device = device_registry.async_get(entry.device_id)
@@ -153,13 +148,13 @@ async def test_init_shutterbox(
     assert state.name == "My shutter"
     assert entry.original_device_class == CoverDeviceClass.SHUTTER
 
-    supported_features = state.attributes[ATTR_SUPPORTED_FEATURES]
+    supported_features = state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
     assert supported_features & CoverEntityFeature.OPEN
     assert supported_features & CoverEntityFeature.CLOSE
     assert supported_features & CoverEntityFeature.STOP
 
     assert supported_features & CoverEntityFeature.SET_POSITION
-    assert ATTR_CURRENT_POSITION not in state.attributes
+    assert CoverEntityStateAttribute.CURRENT_POSITION not in state.attributes
     assert state.state == STATE_UNKNOWN
 
     device = device_registry.async_get(entry.device_id)
@@ -182,9 +177,9 @@ async def test_init_gatebox(
 
     state = hass.states.get(entity_id)
     assert state.name == "My gatebox"
-    assert state.attributes[ATTR_DEVICE_CLASS] == CoverDeviceClass.DOOR
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == CoverDeviceClass.DOOR
 
-    supported_features = state.attributes[ATTR_SUPPORTED_FEATURES]
+    supported_features = state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
     assert supported_features & CoverEntityFeature.OPEN
     assert supported_features & CoverEntityFeature.CLOSE
 
@@ -192,7 +187,7 @@ async def test_init_gatebox(
     assert not supported_features & CoverEntityFeature.STOP
 
     assert not supported_features & CoverEntityFeature.SET_POSITION
-    assert ATTR_CURRENT_POSITION not in state.attributes
+    assert CoverEntityStateAttribute.CURRENT_POSITION not in state.attributes
     assert state.state == STATE_UNKNOWN
 
     device = device_registry.async_get(entry.device_id)
@@ -312,7 +307,9 @@ async def test_update_inverted(feature, hass: HomeAssistant) -> None:
     await async_setup_entity(hass, entity_id)
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_CURRENT_POSITION] == 71  # 100 - 29
+    assert (
+        state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 71
+    )  # 100 - 29
     assert state.state == CoverState.OPEN
 
 
@@ -326,7 +323,7 @@ async def test_update_not_inverted(gatebox, hass: HomeAssistant) -> None:
     await async_setup_entity(hass, entity_id)
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_CURRENT_POSITION] == 100
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
     assert state.state == CoverState.OPEN
 
 
@@ -361,7 +358,7 @@ async def test_unknown_position(shutterbox, hass: HomeAssistant) -> None:
 
     state = hass.states.get(entity_id)
     assert state.state == CoverState.OPEN
-    assert ATTR_CURRENT_POSITION not in state.attributes
+    assert CoverEntityStateAttribute.CURRENT_POSITION not in state.attributes
 
 
 async def test_with_stop(gatebox, hass: HomeAssistant) -> None:
@@ -374,7 +371,7 @@ async def test_with_stop(gatebox, hass: HomeAssistant) -> None:
     await async_setup_entity(hass, entity_id)
 
     state = hass.states.get(entity_id)
-    supported_features = state.attributes[ATTR_SUPPORTED_FEATURES]
+    supported_features = state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
     assert supported_features & CoverEntityFeature.STOP
 
 
@@ -388,7 +385,7 @@ async def test_with_no_stop(gatebox, hass: HomeAssistant) -> None:
     await async_setup_entity(hass, entity_id)
 
     state = hass.states.get(entity_id)
-    supported_features = state.attributes[ATTR_SUPPORTED_FEATURES]
+    supported_features = state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
     assert not supported_features & CoverEntityFeature.STOP
 
 
@@ -400,7 +397,9 @@ async def test_tilt_only_supported_features(shutterbox, hass: HomeAssistant) -> 
 
     await async_setup_entity(hass, entity_id)
 
-    supported_features = hass.states.get(entity_id).attributes[ATTR_SUPPORTED_FEATURES]
+    supported_features = hass.states.get(entity_id).attributes[
+        EntityStateAttribute.SUPPORTED_FEATURES
+    ]
     assert not supported_features & CoverEntityFeature.OPEN
     assert not supported_features & CoverEntityFeature.CLOSE
     assert not supported_features & CoverEntityFeature.SET_POSITION
@@ -418,7 +417,7 @@ async def test_tilt_with_position_supported_features(
     await async_setup_entity(hass, shutterbox[1])
 
     supported_features = hass.states.get(shutterbox[1]).attributes[
-        ATTR_SUPPORTED_FEATURES
+        EntityStateAttribute.SUPPORTED_FEATURES
     ]
     assert supported_features & CoverEntityFeature.OPEN
     assert supported_features & CoverEntityFeature.CLOSE
@@ -438,7 +437,9 @@ async def test_tilt_not_calibrated_no_set_tilt_position(
 
     await async_setup_entity(hass, entity_id)
 
-    supported_features = hass.states.get(entity_id).attributes[ATTR_SUPPORTED_FEATURES]
+    supported_features = hass.states.get(entity_id).attributes[
+        EntityStateAttribute.SUPPORTED_FEATURES
+    ]
     assert supported_features & CoverEntityFeature.OPEN_TILT
     assert supported_features & CoverEntityFeature.CLOSE_TILT
     assert not supported_features & CoverEntityFeature.SET_TILT_POSITION
@@ -508,7 +509,7 @@ async def test_tilt_position(shutterbox, hass: HomeAssistant) -> None:
     await async_setup_entity(hass, entity_id)
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 10
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 10
 
 
 async def test_set_tilt_position(shutterbox, hass: HomeAssistant) -> None:

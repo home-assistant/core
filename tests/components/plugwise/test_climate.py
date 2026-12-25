@@ -15,11 +15,10 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODES,
     DOMAIN as CLIMATE_DOMAIN,
     PRESET_AWAY,
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
@@ -435,8 +434,10 @@ async def test_adam_climate_entity_attributes(
     state = hass.states.get("climate.living_room")
     assert state
     assert state.state == HVACMode.COOL
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.COOLING
-    assert state.attributes[ATTR_HVAC_MODES] == [
+    assert (
+        state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.COOLING
+    )
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
         HVACMode.OFF,
         HVACMode.AUTO,
         HVACMode.HEAT,
@@ -456,8 +457,11 @@ async def test_adam_climate_entity_attributes(
         state = hass.states.get("climate.living_room")
         assert state
         assert state.state == HVACMode.HEAT
-        assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.HEATING
-        assert state.attributes[ATTR_HVAC_MODES] == [
+        assert (
+            state.attributes[ClimateEntityStateAttribute.HVAC_ACTION]
+            == HVACAction.HEATING
+        )
+        assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
             HVACMode.OFF,
             HVACMode.AUTO,
             HVACMode.HEAT,
@@ -478,8 +482,11 @@ async def test_adam_climate_entity_attributes(
         state = hass.states.get("climate.living_room")
         assert state
         assert state.state == HVACMode.COOL
-        assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.COOLING
-        assert state.attributes[ATTR_HVAC_MODES] == [
+        assert (
+            state.attributes[ClimateEntityStateAttribute.HVAC_ACTION]
+            == HVACAction.COOLING
+        )
+        assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
             HVACMode.OFF,
             HVACMode.AUTO,
             HVACMode.HEAT,
@@ -499,8 +506,10 @@ async def test_adam_climate_entity_attributes(
 
         assert (state := hass.states.get("climate.living_room"))
         assert state.state == "off"
-        assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.OFF
-        assert state.attributes[ATTR_HVAC_MODES] == [
+        assert (
+            state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.OFF
+        )
+        assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
             HVACMode.OFF,
             HVACMode.AUTO,
             HVACMode.HEAT,
@@ -535,8 +544,10 @@ async def test_adam_climate_entity_attributes(
 
         assert (state := hass.states.get("climate.bathroom"))
         assert state.state == "off"
-        assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.OFF
-        assert state.attributes[ATTR_HVAC_MODES] == [
+        assert (
+            state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.OFF
+        )
+        assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
             HVACMode.OFF,
             HVACMode.AUTO,
             HVACMode.HEAT,
@@ -735,7 +746,9 @@ async def test_anna_climate_entity_climate_changes(
 
         state = hass.states.get("climate.anna")
         assert state.state == HVACMode.HEAT_COOL
-        assert state.attributes[ATTR_HVAC_MODES] == [HVACMode.HEAT_COOL]
+        assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
+            HVACMode.HEAT_COOL
+        ]
 
 
 @pytest.mark.usefixtures("mock_smile_anna")
@@ -782,7 +795,7 @@ async def test_tom_without_temperature_measurement(
 
     assert (state := hass.states.get("climate.bathroom")) is not None
     assert state.state != STATE_UNAVAILABLE
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] is None
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] is None
 
 
 @pytest.mark.usefixtures("mock_smile_legacy_anna")

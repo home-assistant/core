@@ -13,7 +13,7 @@ from homeassistant.components.keenetic_ndms2.const import (
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
 )
-from homeassistant.const import ATTR_FRIENDLY_NAME, STATE_HOME, STATE_NOT_HOME
+from homeassistant.const import STATE_HOME, STATE_NOT_HOME, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -42,7 +42,10 @@ async def test_client_name_change_renames_device(
     assert device is not None
     assert device.name == "Phone"
     assert device.connections == {(dr.CONNECTION_NETWORK_MAC, CLIENT_MAC)}
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_FRIENDLY_NAME] == "Phone"
+    assert (
+        hass.states.get(ENTITY_ID).attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Phone"
+    )
 
     mock_client.get_devices.return_value = [
         Device(
@@ -58,7 +61,7 @@ async def test_client_name_change_renames_device(
 
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_HOME
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "New name"
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "New name"
     device = device_registry.async_get(device.id)
     assert device is not None
     assert device.name == "New name"
@@ -97,7 +100,10 @@ async def test_client_without_name(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    assert hass.states.get(entity_id).attributes[ATTR_FRIENDLY_NAME] == "Phone"
+    assert (
+        hass.states.get(entity_id).attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Phone"
+    )
     device = device_registry.async_get(device.id)
     assert device is not None
     assert device.name == "Phone"
@@ -144,7 +150,7 @@ async def test_restoring_client_name_with_device(
 
     state = hass.states.get("device_tracker.restored")
     assert state.state == STATE_NOT_HOME
-    assert state.attributes[ATTR_FRIENDLY_NAME] == expected_name
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == expected_name
     device = device_registry.async_get(device.id)
     assert device is not None
     assert device.name == expected_name
@@ -182,7 +188,7 @@ async def test_restoring_client_name_without_device(
 
     state = hass.states.get("device_tracker.restored")
     assert state.state == STATE_NOT_HOME
-    assert state.attributes[ATTR_FRIENDLY_NAME] == expected_name
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == expected_name
     entity_entry = entity_registry.async_get("device_tracker.restored")
     assert entity_entry is not None
     device = device_registry.async_get(entity_entry.device_id)
