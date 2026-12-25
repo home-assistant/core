@@ -29,7 +29,6 @@ from homeassistant.const import (
     UnitOfVolume,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import ChildDeviceInfo, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -328,12 +327,11 @@ async def async_setup_entry(
     entry.async_on_unload(
         runtime_data.async_add_ean_device_removed_listener(tracker.clear_ean)
     )
-    _async_setup_happy_hours_sensors(hass, entry, async_add_entities)
+    _async_setup_happy_hours_sensors(entry, async_add_entities)
 
 
 @callback
 def _async_setup_happy_hours_sensors(
-    hass: HomeAssistant,
     entry: EngieBeConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
@@ -355,7 +353,6 @@ def _async_setup_happy_hours_sensors(
 
     entry.async_on_unload(
         runtime_data.async_add_happy_hours_entities(
-            er.async_get(hass),
             Platform.SENSOR,
             tuple(description.key for description in _HAPPY_HOURS_SENSORS),
             _async_add_happy_hours_sensors,

@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING, override
 from homeassistant.components.binary_sensor import BinarySensorEntity
 from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -52,12 +51,11 @@ async def async_setup_entry(
     entry.async_on_unload(
         runtime_data.async_add_epex_entities(_async_add_tomorrow_available_sensors)
     )
-    _async_setup_happy_hours_sensors(hass, entry, async_add_entities)
+    _async_setup_happy_hours_sensors(entry, async_add_entities)
 
 
 @callback
 def _async_setup_happy_hours_sensors(
-    hass: HomeAssistant,
     entry: EngieBeConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
@@ -77,7 +75,6 @@ def _async_setup_happy_hours_sensors(
 
     entry.async_on_unload(
         runtime_data.async_add_happy_hours_entities(
-            er.async_get(hass),
             Platform.BINARY_SENSOR,
             (_HAPPY_HOURS_ACTIVE_KEY,),
             _async_add_happy_hours_sensors,

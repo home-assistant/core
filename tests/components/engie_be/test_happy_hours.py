@@ -216,7 +216,7 @@ async def test_happy_hours_stale_entities_removed_at_setup(
     mock_config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test entities left from an earlier enrollment are removed when the household is no longer enrolled."""
+    """Test stale Happy Hours entities are removed at setup."""
     mock_config_entry.add_to_hass(hass)
     for platform, unique_id in HAPPY_HOURS_ENTITIES:
         entity_registry.async_get_or_create(
@@ -372,7 +372,7 @@ async def test_happy_hours_window_across_dst_change(
         )
     )
     await setup_entry(hass, mock_config_entry)
-    active = (Platform.BINARY_SENSOR, f"{BAN}_happy_hours_active")
+    active = HAPPY_HOURS_ENTITIES[0]
 
     assert get_state(hass, entity_registry, *active).state == STATE_OFF
 

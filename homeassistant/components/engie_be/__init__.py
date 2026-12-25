@@ -289,7 +289,6 @@ class EngieBeRuntimeData:
     @callback
     def async_add_happy_hours_entities(
         self,
-        entity_registry: er.EntityRegistry,
         platform: Platform,
         keys: tuple[str, ...],
         add_entities: Callable[[list[str]], None],
@@ -312,9 +311,7 @@ class EngieBeRuntimeData:
                         new_bans.append(ban)
                     continue
                 enrolled_bans.discard(ban)
-                _async_remove_happy_hours_entities(
-                    entity_registry, platform, keys, coordinator
-                )
+                _async_remove_happy_hours_entities(platform, keys, coordinator)
             if new_bans:
                 enrolled_bans.update(new_bans)
                 add_entities(new_bans)
@@ -370,12 +367,12 @@ type EngieBeConfigEntry = ConfigEntry[EngieBeRuntimeData]
 
 @callback
 def _async_remove_happy_hours_entities(
-    entity_registry: er.EntityRegistry,
     platform: Platform,
     keys: tuple[str, ...],
     coordinator: EngieBeHappyHoursCoordinator,
 ) -> None:
     """Remove the Happy Hours entities of a household that this entry owns."""
+    entity_registry = er.async_get(coordinator.hass)
     for key in keys:
         entity_id = entity_registry.async_get_entity_id(
             platform, DOMAIN, coordinator.unique_id(key)
