@@ -13,8 +13,10 @@ from pytest_homeassistant.common import (
 
 from homeassistant.components.ubus.const import (
     CONF_DHCP_SOFTWARE,
+    CONF_ZONE,
     DEFAULT_DHCP_SOFTWARE,
     DOMAIN,
+    SUBENTRY_TYPE_ROUTER,
 )
 from homeassistant.const import (
     CONF_HOST,
@@ -23,9 +25,12 @@ from homeassistant.const import (
     CONF_USERNAME,
     CONF_VERIFY_SSL,
 )
+from homeassistant.core import HomeAssistant
 
 MOCK_HOST = "192.168.1.1"
 
+# The CEV 1 router connection data — the legacy entry data and the router
+# subentry data share these keys.
 MOCK_CONFIG = {
     CONF_HOST: MOCK_HOST,
     CONF_USERNAME: "root",
@@ -47,6 +52,16 @@ def authorized_on_all_interfaces(*macs: str) -> Callable[[str], HostapdClients]:
     )
 
 
+def router_subentry(**overrides: object) -> dict[str, object]:
+    """Return one router subentry's storage shape, with overrides applied."""
+    return {
+        "data": {**MOCK_CONFIG, **overrides},
+        "subentry_type": SUBENTRY_TYPE_ROUTER,
+        "title": str(overrides.get(CONF_HOST, MOCK_HOST)),
+        "unique_id": str(overrides.get(CONF_HOST, MOCK_HOST)),
+    }
+
+
 @pytest.fixture
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Override async_setup_entry."""
@@ -57,18 +72,49 @@ def mock_setup_entry() -> Generator[AsyncMock]:
 
 
 @pytest.fixture
-def dhcp_software() -> str:
-    """Return the DHCP software the mock config entry is created with."""
-    return DEFAULT_DHCP_SOFTWARE
+def zone_entities(hass: HomeAssistant) -> None:
+    """Create the zone entities entries bind to (the zone component is not set up)."""
+    hass.states.async_set(
+        "zone.home",
+        "home",
+        {
+            "friendly_name": "Home",
+            "latitude": 32.776,
+            "longitude": -117.071,
+            "radius": 100.0,
+            "passive": False,
+        },
+    )
+    hass.states.async_set(
+        "zone.work",
+        "work",
+        {
+            "friendly_name": "Work",
+            "latitude": 33.0,
+            "longitude": -117.0,
+            "radius": 100.0,
+            "passive": False,
+        },
+    )
 
 
 @pytest.fixture
-def mock_config_entry(dhcp_software: str) -> MockConfigEntry:
-    """Return a mock config entry."""
+def mock_config_entry() -> MockConfigEntry:
+    """Return a CEV 2 zone config entry bound to zone.home with one router."""
     return MockConfigEntry(
         domain=DOMAIN,
-        data={**MOCK_CONFIG, CONF_DHCP_SOFTWARE: dhcp_software},
-        title=MOCK_HOST,
+        version=2,
+        data={CONF_ZONE: "zone.home"},
+        title="Home",
+        subentries_data=[router_subentry()],
+    )
+
+
+@pytest.fixture
+def mock_cev1_entry() -> MockConfigEntry:
+    """Return a legacy CEV 1 single-router config entry."""
+    return MockConfigEntry(
+        domain=DOMAIN, version=1, data=dict(MOCK_CONFIG), title=MOCK_HOST
     )
 
 

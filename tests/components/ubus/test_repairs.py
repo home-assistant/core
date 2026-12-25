@@ -1,0 +1,439 @@
+"""Tests for the OpenWrt (ubus) migration repair flows (§11).
+
+Each test drives a CEV 1 entry into MIGRATION_ERROR through the real
+migration, then resolves the raised repair through the HTTP fix-flow API.
+"""
+
+from typing import Any
+from unittest.mock import MagicMock
+
+from aiohttp.test_utils import TestClient
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.components.repairs import (
+    process_repair_fix_flow,
+    start_repair_fix_flow,
+)
+from pytest_homeassistant.typing import ClientSessionGenerator
+
+from homeassistant.components.device_tracker.const import (
+    DOMAIN as DEVICE_TRACKER_DOMAIN,
+)
+from homeassistant.components.ubus.const import (
+    CEV_2,
+    CONF_ZONE,
+    DOMAIN,
+    ISSUE_MIGRATION_CONFLICT,
+    ISSUE_MIGRATION_ZONE,
+    SUBENTRY_TYPE_ROUTER,
+)
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import CONF_HOST, CONF_PASSWORD
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
+from homeassistant.setup import async_setup_component
+
+from .conftest import MOCK_CONFIG, MOCK_HOST
+
+OTHER_HOST = "10.0.0.2"
+
+
+async def _setup_refused_second_entry(
+    hass: HomeAssistant, second_data: dict[str, Any]
+) -> tuple[MockConfigEntry, MockConfigEntry]:
+    """Set up two CEV 1 entries; the first migrates, the second refuses.
+
+    The survivor rule (lowest entry id) makes the outcome deterministic
+    under the parallel setup: "first" < "second", so the second entry is
+    always the one that refuses.
+    """
+    first = MockConfigEntry(
+        domain=DOMAIN,
+        entry_id="first",
+        version=1,
+        data=dict(MOCK_CONFIG),
+        title="First",
+    )
+    second = MockConfigEntry(
+        domain=DOMAIN, entry_id="second", version=1, data=second_data, title="Second"
+    )
+    first.add_to_hass(hass)
+    second.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+    assert first.state is ConfigEntryState.LOADED
+    assert second.state is ConfigEntryState.MIGRATION_ERROR
+    return first, second
+
+
+async def _start_flow(
+    hass: HomeAssistant, hass_client: ClientSessionGenerator, issue_id: str
+) -> tuple[TestClient, dict[str, Any]]:
+    """Set up the repairs component and start the fix flow for an issue."""
+    assert await async_setup_component(hass, "repairs", {})
+    client = await hass_client()
+    return client, await start_repair_fix_flow(client, DOMAIN, issue_id)
+
+
+# ---------------------------------------------------------------------------
+# Zone-decision repair (migration_zone_*)
+# ---------------------------------------------------------------------------
+
+
+async def test_zone_repair_assign_zone(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Assigning a free zone completes the migration: the entry loads (§11).
+
+    This is the first production use of async_retry_migration: the flow
+    writes the zone decision into the refused entry's data and lets the
+    migration complete itself.
+    """
+    _, second = await _setup_refused_second_entry(
+        hass, {**MOCK_CONFIG, CONF_HOST: OTHER_HOST}
+    )
+    issue_id = f"{ISSUE_MIGRATION_ZONE}_{second.entry_id}"
+
+    client, result = await _start_flow(hass, hass_client, issue_id)
+    assert result["step_id"] == "init"
+
+    result = await process_repair_fix_flow(
+        client, result["flow_id"], {"resolution": "assign_zone"}
+    )
+    assert result["step_id"] == "assign_zone"
+
+    result = await process_repair_fix_flow(
+        client, result["flow_id"], {CONF_ZONE: "zone.work"}
+    )
+    assert result["type"] == "create_entry"
+    await hass.async_block_till_done()
+
+    assert second.state is ConfigEntryState.LOADED
+    assert second.version == CEV_2
+    assert second.data == {CONF_ZONE: "zone.work"}
+    subentry = next(iter(second.subentries.values()))
+    assert subentry.subentry_type == SUBENTRY_TYPE_ROUTER
+    assert subentry.data[CONF_HOST] == OTHER_HOST
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_zone_repair_assign_contested_zone(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Assigning a zone another loaded entry holds errors; the repair stays."""
+    _, second = await _setup_refused_second_entry(
+        hass, {**MOCK_CONFIG, CONF_HOST: OTHER_HOST}
+    )
+    issue_id = f"{ISSUE_MIGRATION_ZONE}_{second.entry_id}"
+
+    client, result = await _start_flow(hass, hass_client, issue_id)
+    result = await process_repair_fix_flow(
+        client, result["flow_id"], {"resolution": "assign_zone"}
+    )
+    # zone.home is held by the entry that migrated ahead of this one.
+    result = await process_repair_fix_flow(
+        client, result["flow_id"], {CONF_ZONE: "zone.home"}
+    )
+
+    assert result["type"] == "form"
+    assert result["step_id"] == "assign_zone"
+    assert result["errors"] == {"base": "zone_already_bound"}
+    assert second.state is ConfigEntryState.MIGRATION_ERROR
+    assert CONF_ZONE not in second.data
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+
+async def test_zone_repair_consolidate(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Consolidating moves the refused router into the zone.home entry."""
+    first, second = await _setup_refused_second_entry(
+        hass, {**MOCK_CONFIG, CONF_HOST: OTHER_HOST}
+    )
+    issue_id = f"{ISSUE_MIGRATION_ZONE}_{second.entry_id}"
+
+    client, result = await _start_flow(hass, hass_client, issue_id)
+    result = await process_repair_fix_flow(
+        client, result["flow_id"], {"resolution": "consolidate"}
+    )
+
+    assert result["type"] == "create_entry"
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.config_entries.async_get_entry(second.entry_id) is None
+    assert first.state is ConfigEntryState.LOADED
+    subentry = next(
+        sub for sub in first.subentries.values() if sub.data[CONF_HOST] == OTHER_HOST
+    )
+    assert subentry.subentry_type == SUBENTRY_TYPE_ROUTER
+    assert subentry.title == OTHER_HOST
+    assert subentry.unique_id == OTHER_HOST
+    assert dict(subentry.data) == {**MOCK_CONFIG, CONF_HOST: OTHER_HOST}
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_zone_repair_consolidate_home_free_retries(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """With zone.home free again, consolidating retries the migration instead."""
+    first, second = await _setup_refused_second_entry(
+        hass, {**MOCK_CONFIG, CONF_HOST: OTHER_HOST}
+    )
+    await hass.config_entries.async_remove(first.entry_id)
+    await hass.async_block_till_done()
+    issue_id = f"{ISSUE_MIGRATION_ZONE}_{second.entry_id}"
+
+    client, result = await _start_flow(hass, hass_client, issue_id)
+    result = await process_repair_fix_flow(
+        client, result["flow_id"], {"resolution": "consolidate"}
+    )
+
+    assert result["type"] == "create_entry"
+    await hass.async_block_till_done()
+    assert second.state is ConfigEntryState.LOADED
+    assert second.version == CEV_2
+    assert second.data == {CONF_ZONE: "zone.home"}
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+# ---------------------------------------------------------------------------
+# Duplicate-conflict repair (migration_conflict_*)
+# ---------------------------------------------------------------------------
+
+
+async def _setup_conflicting_pair(
+    hass: HomeAssistant,
+) -> tuple[MockConfigEntry, MockConfigEntry]:
+    """Set up two CEV 1 entries on one address with different passwords."""
+    return await _setup_refused_second_entry(
+        hass, {**MOCK_CONFIG, CONF_PASSWORD: "omega-secret"}
+    )
+
+
+async def test_conflict_repair_merge(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Merging adopts the survivor's config and removes the refused entry."""
+    first, second = await _setup_conflicting_pair(hass)
+    issue_id = f"{ISSUE_MIGRATION_CONFLICT}_{second.entry_id}"
+    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
+    assert issue is not None
+    # The placeholders name the differing keys only — never a value, and
+    # never a secret such as the password (§11).
+    assert issue.translation_placeholders["differences"] == CONF_PASSWORD
+    assert "omega-secret" not in str(issue.translation_placeholders)
+
+    client, result = await _start_flow(hass, hass_client, issue_id)
+    result = await process_repair_fix_flow(
+        client, result["flow_id"], {"resolution": "merge"}
+    )
+
+    assert result["type"] == "create_entry"
+    await hass.async_block_till_done()
+
+    assert hass.config_entries.async_get_entry(second.entry_id) is None
+    assert first.state is ConfigEntryState.LOADED
+    assert first.version == CEV_2
+    survivor_router = next(
+        sub for sub in first.subentries.values() if sub.data[CONF_HOST] == MOCK_HOST
+    )
+    assert survivor_router.data[CONF_PASSWORD] == "password"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_conflict_repair_remove(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Removing deletes the refused entry and leaves the survivor loaded."""
+    first, second = await _setup_conflicting_pair(hass)
+    issue_id = f"{ISSUE_MIGRATION_CONFLICT}_{second.entry_id}"
+
+    client, result = await _start_flow(hass, hass_client, issue_id)
+    result = await process_repair_fix_flow(
+        client, result["flow_id"], {"resolution": "remove"}
+    )
+
+    assert result["type"] == "create_entry"
+    await hass.async_block_till_done()
+
+    assert hass.config_entries.async_get_entry(second.entry_id) is None
+    assert first.state is ConfigEntryState.LOADED
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_conflict_repair_merge_survivor_gone_retries(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """With the survivor gone, merging retries the migration for this entry."""
+    first, second = await _setup_conflicting_pair(hass)
+    await hass.config_entries.async_remove(first.entry_id)
+    await hass.async_block_till_done()
+    issue_id = f"{ISSUE_MIGRATION_CONFLICT}_{second.entry_id}"
+
+    client, result = await _start_flow(hass, hass_client, issue_id)
+    result = await process_repair_fix_flow(
+        client, result["flow_id"], {"resolution": "merge"}
+    )
+
+    assert result["type"] == "create_entry"
+    await hass.async_block_till_done()
+    assert second.state is ConfigEntryState.LOADED
+    assert second.version == CEV_2
+    assert second.data == {CONF_ZONE: "zone.home"}
+    subentry = next(iter(second.subentries.values()))
+    assert subentry.data[CONF_PASSWORD] == "omega-secret"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_conflict_repair_remove_transfers_registry_records(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    hass_client: ClientSessionGenerator,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Removing the refused entry transfers its registry records before the purge.
+
+    The survivor keeps the device and tracker instead of the records being
+    deleted with an entry that never loads again (§11).
+    """
+    first, second = await _setup_conflicting_pair(hass)
+    issue_id = f"{ISSUE_MIGRATION_CONFLICT}_{second.entry_id}"
+
+    # A MAC the survivor's router never answers with, so the transfer takes the
+    # move path — the device re-parents under the survivor — rather than folding
+    # into a device the survivor already sighted from the same router.
+    mac = "02:11:22:33:44:55"
+    device = device_registry.async_get_or_create(
+        config_entry_id=second.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, mac)},
+    )
+    entity = entity_registry.async_get_or_create(
+        DEVICE_TRACKER_DOMAIN,
+        DOMAIN,
+        mac,
+        config_entry=second,
+        device_id=device.id,
+    )
+    entity_id = entity.entity_id
+    device_id = device.id
+
+    client, result = await _start_flow(hass, hass_client, issue_id)
+    result = await process_repair_fix_flow(
+        client, result["flow_id"], {"resolution": "remove"}
+    )
+
+    assert result["type"] == "create_entry"
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.config_entries.async_get_entry(second.entry_id) is None
+    moved_entity = entity_registry.async_get(entity_id)
+    assert moved_entity is not None
+    assert moved_entity.config_entry_id == first.entry_id
+    moved_device = device_registry.async_get(device_id)
+    assert moved_device is not None
+    assert moved_device.config_entry_id == first.entry_id
+
+
+# ---------------------------------------------------------------------------
+# Stale repairs
+# ---------------------------------------------------------------------------
+
+
+async def test_stale_repair_dismissed_when_entry_loaded(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """An issue whose entry is no longer in MIGRATION_ERROR is dismissed."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        entry_id="solo",
+        version=1,
+        data=dict(MOCK_CONFIG),
+        title="Solo",
+    )
+    entry.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+
+    issue_id = f"{ISSUE_MIGRATION_ZONE}_{entry.entry_id}"
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        config_entry_id=entry.entry_id,
+        data={"entry_id": entry.entry_id, "kind": "zone"},
+        is_fixable=True,
+        is_persistent=True,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key=ISSUE_MIGRATION_ZONE,
+        translation_placeholders={"entry": entry.title, "router": MOCK_HOST},
+    )
+
+    _client, result = await _start_flow(hass, hass_client, issue_id)
+
+    assert result["type"] == "create_entry"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_stale_repair_dismissed_when_entry_gone(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """An issue whose entry no longer exists is dismissed without a form."""
+    # The integration must be loaded for its repairs platform to be found.
+    assert await async_setup_component(hass, DOMAIN, {})
+    issue_id = f"{ISSUE_MIGRATION_ZONE}_gone"
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        data={"entry_id": "gone", "kind": "zone"},
+        is_fixable=True,
+        is_persistent=True,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key=ISSUE_MIGRATION_ZONE,
+        translation_placeholders={"entry": "Gone", "router": "10.0.0.9"},
+    )
+
+    _client, result = await _start_flow(hass, hass_client, issue_id)
+
+    assert result["type"] == "create_entry"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None

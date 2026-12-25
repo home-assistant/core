@@ -1,41 +1,590 @@
-"""The OpenWrt (ubus) integration."""
+"""The OpenWrt (ubus) integration.
 
-from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
+Wiring (DESIGN.md §4): the presence engine and poll queue live in
+``hass.data[DOMAIN]`` and outlive every config entry; each zone entry gets a
+data coordinator that publishes its zone's presence to the engine, the
+device-tracker platform, a first refresh (or, with polling disabled, a
+follow-up), and an update listener. The CEV 1 → CEV 2 migration (§11) turns
+every legacy single-router entry into a zone entry, refusing — with a repair —
+the entries whose zone or router binding cannot be decided.
+"""
+
+from collections.abc import Mapping
+import logging
+from types import MappingProxyType
+from typing import Any
+
+from homeassistant.components.device_tracker.const import (
+    CONF_ASSOCIATED_ZONE,
+    DOMAIN as DEVICE_TRACKER_DOMAIN,
+)
+from homeassistant.config_entries import ConfigEntryState, ConfigSubentry
+from homeassistant.const import CONF_HOST, Platform
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryError
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.helpers.device_registry import AnyDeviceEntry
+from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.typing import ConfigType
 
-from .coordinator import UbusConfigEntry, UbusDataUpdateCoordinator
+from .const import (
+    CEV_1,
+    CEV_2,
+    CONF_POLLING,
+    CONF_ZONE,
+    DATA_KEY,
+    DEFAULT_POLLING,
+    DEFAULT_ZONE,
+    DOMAIN,
+    ISSUE_MIGRATION_CONFLICT,
+    ISSUE_MIGRATION_ZONE,
+    ISSUE_ZONE_CONTESTED,
+    ISSUE_ZONE_MISSING,
+    SUBENTRY_TYPE_ROUTER,
+)
+from .coordinator import UbusConfigEntry, UbusZoneCoordinator, read_window
+from .engine import PresenceEngine, transfer_client_device
+
+_LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = [Platform.DEVICE_TRACKER]
 
+CONFIG_SCHEMA = cv.platform_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Set up the integration: bootstrap the engine, then dedupe (§11).
+
+    The dedupe pass runs before any entry is set up, so identical CEV 1
+    duplicates are removed globally and the migration's fail-and-repair only
+    ever meets entries that differ.
+    """
+    if DATA_KEY not in hass.data:
+        hass.data[DATA_KEY] = PresenceEngine(hass)
+    await _async_dedupe_identical_entries(hass)
+    return True
+
+
+async def _async_dedupe_identical_entries(hass: HomeAssistant) -> None:
+    """Remove identical CEV 1 duplicates globally before migration (§11).
+
+    Two entries pointing at the same router with identical configuration: the
+    duplicate is removed (logged at INFO, no repair), and the router keeps
+    being tracked through the survivor. Identical router settings do not imply
+    identical registry contents — entity and device ownership is split by who
+    created what first, and an offline client may be owned only by the
+    duplicate — so the duplicate's registry records are transferred to the
+    survivor first, or its removal purges them and Person and automation links
+    dangle until the client is rediscovered. The transfer is registry-driven
+    (re-parent by ``config_entry_id``), not sighting-driven: dedupe runs before
+    any entry loads, so the engine's ``Seen(D)`` is still empty. The survivor is
+    the lowest-ID enabled entry when there is one, else the lowest ID. Entries
+    that differ are left in place — the migration handler refuses them with a
+    duplicate-conflict repair. A removal that fails leaves the entry whole (the
+    handler's refusal provides the visibility) and the pass continues with the
+    remaining entries.
+    """
+    entries = [
+        entry
+        for entry in hass.config_entries.async_entries(DOMAIN)
+        if entry.version == CEV_1
+    ]
+    groups: list[list[UbusConfigEntry]] = []
+    for entry in entries:
+        for group in groups:
+            if group[0].data == entry.data:
+                group.append(entry)
+                break
+        else:
+            groups.append([entry])
+    for group in groups:
+        if len(group) < 2:
+            continue
+        group.sort(key=lambda entry: entry.entry_id)
+        enabled = [entry for entry in group if entry.disabled_by is None]
+        survivor = (enabled or group)[0]
+        for duplicate in group:
+            if duplicate is survivor:
+                continue
+            _LOGGER.info(
+                "Removing duplicate OpenWrt (ubus) config entry %s, identical to %s",
+                duplicate.title,
+                survivor.title,
+            )
+            try:
+                transfer_registry_records(hass, duplicate.entry_id, survivor.entry_id)
+                await hass.config_entries.async_remove(duplicate.entry_id)
+            except Exception:
+                _LOGGER.exception(
+                    "Error removing duplicate OpenWrt (ubus) config entry %s",
+                    duplicate.title,
+                )
+
+
+def transfer_registry_records(
+    hass: HomeAssistant, from_entry_id: str, to_entry_id: str
+) -> None:
+    """Re-parent an entry's registry trackers and their devices to a survivor.
+
+    Registry-driven (re-parent by ``config_entry_id``), not sighting-driven:
+    dedupe runs before any entry loads, so the engine's ``Seen(D)`` is empty
+    and a sighting-driven move would be a no-op (§11). Each tracker's device
+    moves to the survivor, reconciling a same-MAC device it already owns.
+    """
+    entity_registry = er.async_get(hass)
+    for entity in er.async_entries_for_config_entry(entity_registry, from_entry_id):
+        if entity.platform == DOMAIN and entity.unique_id is not None:
+            transfer_client_device(hass, entity.unique_id, from_entry_id, to_entry_id)
+
+
+# ---------------------------------------------------------------------------
+# Shared lookups — generic across schema versions (config_flow/repairs import
+# these from the package; __init__ imports neither, so there is no cycle).
+# ---------------------------------------------------------------------------
+
+
+@callback
+def async_entry_for_zone(
+    hass: HomeAssistant,
+    zone_id: str,
+    *,
+    exclude_entry_id: str | None = None,
+    loaded_only: bool = False,
+) -> UbusConfigEntry | None:
+    """Return the entry binding the zone, if any (any schema version)."""
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if entry.entry_id == exclude_entry_id:
+            continue
+        if entry.data.get(CONF_ZONE) != zone_id:
+            continue
+        if loaded_only and entry.state is not ConfigEntryState.LOADED:
+            continue
+        return entry
+    return None
+
+
+@callback
+def async_entry_for_router_address(
+    hass: HomeAssistant,
+    address: str,
+    *,
+    exclude_entry_id: str | None = None,
+) -> UbusConfigEntry | None:
+    """Return the lowest-ID entry configuring the router address, if any.
+
+    A CEV 1 entry carries the address in its data, a CEV 2 entry in a router
+    subentry. Returning the lowest ID makes the migration's duplicate rule
+    deterministic regardless of the entry iteration order.
+    """
+    match: UbusConfigEntry | None = None
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if entry.entry_id == exclude_entry_id:
+            continue
+        if not _entry_configures_address(entry, address):
+            continue
+        if match is None or entry.entry_id < match.entry_id:
+            match = entry
+    return match
+
+
+def _entry_configures_address(entry: UbusConfigEntry, address: str) -> bool:
+    """Return whether an entry configures the router address (any version)."""
+    if entry.data.get(CONF_HOST) == address:
+        return True
+    return any(
+        subentry.subentry_type == SUBENTRY_TYPE_ROUTER
+        and subentry.data.get(CONF_HOST) == address
+        for subentry in entry.subentries.values()
+    )
+
+
+# ---------------------------------------------------------------------------
+# CEV 1 → CEV 2 migration (§11)
+# ---------------------------------------------------------------------------
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None:
+    """Migrate a CEV 1 single-router entry to CEV 2.
+
+    Returns None on success. Refusing raises ConfigEntryError — with a repair
+    raised alongside it — which lands the entry in MIGRATION_ERROR with its
+    data untouched at version 1, until the user resolves the repair.
+    """
+    if entry.version != CEV_1:
+        return
+
+    host: str = entry.data[CONF_HOST]
+
+    # (1) The zone-assignment repair's picker already wrote a zone decision into
+    # the data: validate it is not held by another entry, then complete.
+    if (zone_id := entry.data.get(CONF_ZONE)) is not None:
+        if (
+            async_entry_for_zone(hass, zone_id, exclude_entry_id=entry.entry_id)
+            is not None
+        ):
+            _raise_migration_zone_issue(hass, entry)
+            raise ConfigEntryError(
+                translation_domain=DOMAIN, translation_key="migration_refused"
+            )
+        _complete_migration(hass, entry, zone_id)
+        return
+
+    # (2) Another entry configures the same router address. An address lives in
+    # exactly one entry installation-wide; the lowest-ID entry for it is the
+    # survivor and migrates, a later duplicate refuses here.
+    other = async_entry_for_router_address(hass, host, exclude_entry_id=entry.entry_id)
+    if other is not None and other.entry_id < entry.entry_id:
+        _raise_migration_conflict_issue(hass, entry, other)
+        raise ConfigEntryError(
+            translation_domain=DOMAIN, translation_key="migration_refused"
+        )
+
+    # (3) Only the lowest-ID enabled pending entry takes a zone; everyone
+    # else refuses and resolves the decision through the repair.
+    if not _is_first_pending_entry(hass, entry):
+        _raise_migration_zone_issue(hass, entry)
+        raise ConfigEntryError(
+            translation_domain=DOMAIN, translation_key="migration_refused"
+        )
+
+    # (4) The first entry keeps zone.home — unless its existing trackers'
+    # associated_zone options already name a single existing zone, in which
+    # case it takes that zone instead (§11), so a router the user tied to
+    # another zone does not silently become home. Mixed or conflicting
+    # assignments — or one naming a zone that no longer exists — and a zone
+    # another entry already holds, leave the decision to the repair.
+    zone_id = _infer_zone_from_trackers(hass, entry)
+    if zone_id is None or (
+        async_entry_for_zone(hass, zone_id, exclude_entry_id=entry.entry_id) is not None
+    ):
+        _raise_migration_zone_issue(hass, entry)
+        raise ConfigEntryError(
+            translation_domain=DOMAIN, translation_key="migration_refused"
+        )
+
+    # (5) Take the decided zone.
+    _complete_migration(hass, entry, zone_id)
+
+
+def _is_first_pending_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> bool:
+    """Return whether the entry is the lowest-ID enabled pending CEV 1 entry.
+
+    Pending = version 1, no zone decision yet, not disabled. Entries stuck in
+    MIGRATION_ERROR count as enabled (they are not disabled), so a refused
+    first entry keeps its place until the user resolves its repair.
+    """
+    pending = [
+        other
+        for other in hass.config_entries.async_entries(DOMAIN)
+        if other.version == CEV_1
+        and CONF_ZONE not in other.data
+        and other.disabled_by is None
+    ]
+    return bool(pending) and entry.entry_id == min(other.entry_id for other in pending)
+
+
+def _infer_zone_from_trackers(
+    hass: HomeAssistant, entry: UbusConfigEntry
+) -> str | None:
+    """Infer the entry's zone from its trackers' associated_zone (§11).
+
+    The first enabled entry keeps zone.home unless its existing trackers'
+    ``associated_zone`` options already name a single existing zone, in which
+    case it takes that zone instead, so a router the user tied to another zone
+    does not silently become home. Returns ``None`` when the assignments are
+    mixed or name a zone that no longer exists — the zone decision is then left
+    to the repair, as for subsequent entries.
+    """
+    entity_registry = er.async_get(hass)
+    zones: set[str] = set()
+    for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id):
+        scanner_options = entity.options.get(DEVICE_TRACKER_DOMAIN)
+        if scanner_options and (
+            associated_zone := scanner_options.get(CONF_ASSOCIATED_ZONE)
+        ):
+            zones.add(associated_zone)
+    if not zones:
+        return DEFAULT_ZONE
+    if len(zones) > 1:
+        return None
+    zone_id = zones.pop()
+    return zone_id if hass.states.get(zone_id) is not None else None
+
+
+def _complete_migration(
+    hass: HomeAssistant, entry: UbusConfigEntry, zone_id: str
+) -> None:
+    """Convert the CEV 1 router into a subentry and stamp the entry CEV 2 (§11).
+
+    The entry keeps its title; its router becomes its only subentry and the
+    entry data becomes its zone binding.
+    """
+    router_data = {key: value for key, value in entry.data.items() if key != CONF_ZONE}
+    host: str = router_data[CONF_HOST]
+    hass.config_entries.async_add_subentry(
+        entry,
+        ConfigSubentry(
+            data=MappingProxyType(router_data),
+            subentry_type=SUBENTRY_TYPE_ROUTER,
+            title=host,
+            unique_id=host,
+        ),
+    )
+    hass.config_entries.async_update_entry(
+        entry, data={CONF_ZONE: zone_id}, version=CEV_2
+    )
+
+
+def _raise_migration_zone_issue(hass: HomeAssistant, entry: UbusConfigEntry) -> None:
+    """Raise the zone-decision repair for an entry that refused to migrate."""
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        f"{ISSUE_MIGRATION_ZONE}_{entry.entry_id}",
+        config_entry_id=entry.entry_id,
+        data={"entry_id": entry.entry_id, "kind": "zone"},
+        is_fixable=True,
+        is_persistent=True,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key=ISSUE_MIGRATION_ZONE,
+        translation_placeholders={
+            "entry": entry.title,
+            "router": entry.data[CONF_HOST],
+        },
+    )
+
+
+def _raise_migration_conflict_issue(
+    hass: HomeAssistant, entry: UbusConfigEntry, other: UbusConfigEntry
+) -> None:
+    """Raise the duplicate-conflict repair for an entry sharing a router address."""
+    host: str = entry.data[CONF_HOST]
+    other_config = _router_config_of(other, host)
+    differences = (
+        _router_config_differences(entry.data, other_config)
+        if other_config is not None
+        else "the other entry no longer configures this router"
+    )
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        f"{ISSUE_MIGRATION_CONFLICT}_{entry.entry_id}",
+        config_entry_id=entry.entry_id,
+        data={
+            "entry_id": entry.entry_id,
+            "kind": "duplicate",
+            "other_entry_id": other.entry_id,
+        },
+        is_fixable=True,
+        is_persistent=True,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key=ISSUE_MIGRATION_CONFLICT,
+        translation_placeholders={
+            "entry": entry.title,
+            "router": host,
+            "other_entry": other.title,
+            "differences": differences,
+        },
+    )
+
+
+def _router_config_of(entry: UbusConfigEntry, host: str) -> Mapping[str, Any] | None:
+    """Return the router config an entry holds for an address, any version."""
+    if entry.data.get(CONF_HOST) == host:
+        return entry.data
+    for subentry in entry.subentries.values():
+        if (
+            subentry.subentry_type == SUBENTRY_TYPE_ROUTER
+            and subentry.data.get(CONF_HOST) == host
+        ):
+            return subentry.data
+    return None
+
+
+def _router_config_differences(
+    entry_data: Mapping[str, Any], other_data: Mapping[str, Any]
+) -> str:
+    """Name the keys whose values differ between two router configs.
+
+    Records key names only — never a value, and never a secret such as the
+    password (§11).
+    """
+    differing = sorted(
+        key
+        for key in entry_data.keys() | other_data.keys()
+        if entry_data.get(key) != other_data.get(key)
+    )
+    if not differing:
+        return "none — the configurations are identical"
+    return ", ".join(differing)
+
+
+# ---------------------------------------------------------------------------
+# Entry setup / unload / removal
+# ---------------------------------------------------------------------------
+
+
+async def _async_update_listener(hass: HomeAssistant, entry: UbusConfigEntry) -> None:
+    """Route an entry update to the coordinator's live surfaces (§4, wiring).
+
+    Subentry changes get an immediate follow-up round; option changes are
+    applied live (window, polling); a data-only change is a no-op here — the
+    reload Core schedules handles it.
+    """
+    coordinator: UbusZoneCoordinator | None = getattr(entry, "runtime_data", None)
+    if coordinator is None:
+        return
+    if coordinator.subentries_changed(entry):
+        coordinator.async_schedule_follow_up()
+    if (window := read_window(entry)) != coordinator.window:
+        coordinator.async_set_window(window)
+    if (
+        polling := entry.options.get(CONF_POLLING, DEFAULT_POLLING)
+    ) != coordinator.polling:
+        coordinator.async_set_polling(polling)
+
 
 async def async_setup_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None:
-    """Set up ubus from a config entry."""
-    coordinator = UbusDataUpdateCoordinator(hass, entry)
-    await coordinator.async_config_entry_first_refresh()
+    """Set up a ubus zone entry."""
+    # Load-time zone validation (§3.1): an entry with no zone, a zone entity
+    # that no longer exists, or a zone another loaded entry already holds fails
+    # to load with SETUP_ERROR. The repair raised alongside stays visible until
+    # the defect is healed; a clean load deletes it.
+    zone_id: str | None = entry.data.get(CONF_ZONE)
+    if zone_id is None or hass.states.get(zone_id) is None:
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            f"{ISSUE_ZONE_MISSING}_{entry.entry_id}",
+            config_entry_id=entry.entry_id,
+            data={"entry_id": entry.entry_id},
+            is_fixable=False,
+            is_persistent=True,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key=ISSUE_ZONE_MISSING,
+            translation_placeholders={"zone": zone_id or "(unset)"},
+        )
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="setup_zone_missing",
+            translation_placeholders={"zone": zone_id or "(unset)"},
+        )
+    holder = async_entry_for_zone(
+        hass, zone_id, exclude_entry_id=entry.entry_id, loaded_only=True
+    )
+    if holder is not None:
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            f"{ISSUE_ZONE_CONTESTED}_{entry.entry_id}",
+            config_entry_id=entry.entry_id,
+            data={"entry_id": entry.entry_id, "zone": zone_id},
+            is_fixable=False,
+            is_persistent=True,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key=ISSUE_ZONE_CONTESTED,
+            translation_placeholders={"zone": zone_id, "other_entry": holder.title},
+        )
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="setup_zone_contested",
+            translation_placeholders={"zone": zone_id, "other_entry": holder.title},
+        )
+
+    coordinator = UbusZoneCoordinator(hass, entry)
     entry.runtime_data = coordinator
+
+    if coordinator.polling:
+        await coordinator.async_config_entry_first_refresh()
+    else:
+        # Polling disabled: no interval tick; the follow-up runs the first round
+        # and chases any change a poll's skip missed (§8).
+        coordinator.async_schedule_follow_up()
+
+    # The platform registers the entry's controller with the engine; the first
+    # publication is empty (polls settle later), so creation still precedes it.
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    # Route subentry changes to an immediate follow-up round and option changes
+    # to a live window/polling update (§4, wiring).
+    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+
+    # The bound zone entity's removal schedules this entry's reload, whose
+    # validation fails and raises the zone-missing repair (§3.1). zone.home
+    # always exists, so only a non-home binding can be deleted out from under
+    # an entry; the reconcile's zone-existence check stays as a backstop.
+    @callback
+    def _async_zone_removed(event: Event[EventStateChangedData]) -> None:
+        """Schedule a reload when the bound zone entity is removed."""
+        if event.data["new_state"] is None:
+            hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    entry.async_on_unload(
+        async_track_state_change_event(hass, [zone_id], _async_zone_removed)
+    )
+
+    # A clean load resolves the entry's zone-binding and migration repairs (§9).
+    for issue_key in (
+        ISSUE_ZONE_MISSING,
+        ISSUE_ZONE_CONTESTED,
+        ISSUE_MIGRATION_ZONE,
+        ISSUE_MIGRATION_CONFLICT,
+    ):
+        ir.async_delete_issue(hass, DOMAIN, f"{issue_key}_{entry.entry_id}")
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None:
-    """Unload a config entry."""
+    """Unload a config entry.
+
+    The platform unload removes the entry's live trackers; the coordinator's
+    shutdown (registered on the entry by the data coordinator) then withdraws
+    the zone from the engine, and the entry's update listener and zone tracker
+    unsubscribe with it.
+    """
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
 
+async def async_remove_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None:
+    """Move the trackers a removed entry owned before its registries are purged.
+
+    Core runs this hook before the deletion's registry cleanup; awaiting the
+    survivor's registry seizure here keeps the entity IDs (§4). When no survivor
+    remains, the removed entry's trackers die with it. The removed entry's zone
+    is then retired from every device's ``Seen(D)`` permanently (§9): the entry
+    is gone for good, so its zone can never load again and must not keep
+    vetoing those devices' absence until a restart.
+    """
+    engine: PresenceEngine | None = hass.data.get(DATA_KEY)
+    if engine is None:
+        return
+    await engine.async_move_trackers_from(entry.entry_id)
+    engine.async_forget_entry(entry.entry_id)
+
+
 async def async_remove_config_entry_device(
-    hass: HomeAssistant, config_entry: UbusConfigEntry, device_entry: AnyDeviceEntry
+    hass: HomeAssistant,
+    config_entry: UbusConfigEntry,
+    device_entry: AnyDeviceEntry,
 ) -> bool:
-    """Allow removing a client device which is not currently connected."""
+    """Allow removing a client device only while it is not currently connected.
+
+    The guard consults the engine's live verdict, so a device that is currently
+    claimed by any loaded zone cannot be removed even when the entry asking is
+    not the one that sees it (§9, R8).
+    """
     if not isinstance(device_entry, dr.DeviceEntry):
         # This integration does not create child devices.
         return False
-    if config_entry.state is not ConfigEntryState.LOADED:
+    engine: PresenceEngine | None = hass.data.get(DATA_KEY)
+    if engine is None:
         return True
-    connected = {dr.format_mac(mac) for mac in config_entry.runtime_data.data}
     return not any(
-        connection in connected
-        for connection_type, connection in device_entry.connections
+        engine.async_is_connected(dr.format_mac(mac))
+        for connection_type, mac in device_entry.connections
         if connection_type == dr.CONNECTION_NETWORK_MAC
     )

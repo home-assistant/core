@@ -1,281 +1,827 @@
-"""Tests for the OpenWrt (ubus) integration setup."""
+"""Tests for the OpenWrt (ubus) integration setup, wiring, and migration.
+
+Covers the entry lifecycle (setup, unload, load-time zone validation, the
+zone-removal reload chain), the update listener's routing, the CEV 1 → CEV 2
+migration suite of §11 (zone decisions, dedupe, registry transfers), entry
+removal, and the device-removal guard of §9.
+"""
 
 from datetime import timedelta
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
-from aioubus import (
-    HostapdClients,
-    UbusAuthenticationError,
-    UbusConnectionError,
-    UbusError,
-    UbusNotFoundError,
-    UbusPermissionError,
-)
+from aioubus import HostapdClients, UbusConnectionError
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.typing import WebSocketGenerator
 
-from homeassistant.components.ubus.const import DOMAIN
-from homeassistant.components.ubus.coordinator import UPDATE_INTERVAL
-from homeassistant.components.ubus.device_tracker import UbusScannerEntity
-from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_HOST, CONF_SSL, CONF_VERIFY_SSL
+from homeassistant.components.device_tracker.const import (
+    CONF_ASSOCIATED_ZONE,
+    DOMAIN as DEVICE_TRACKER_DOMAIN,
+)
+from homeassistant.components.ubus.const import (
+    CEV_1,
+    CEV_2,
+    CONF_ZONE,
+    DEFAULT_CONSIDER_HOME,
+    DOMAIN,
+    ISSUE_MIGRATION_CONFLICT,
+    ISSUE_MIGRATION_ZONE,
+    ISSUE_ZONE_CONTESTED,
+    ISSUE_ZONE_MISSING,
+    POLL_INTERVAL,
+    SUBENTRY_TYPE_ROUTER,
+)
+from homeassistant.config_entries import (
+    SOURCE_IMPORT,
+    ConfigEntryDisabler,
+    ConfigEntryState,
+)
+from homeassistant.const import CONF_HOST, CONF_PASSWORD, STATE_HOME, STATE_NOT_HOME
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.setup import async_setup_component
 
 from .conftest import (
-    MAC_GUEST,
     MAC_LAPTOP,
     MAC_PHONE,
     MOCK_CONFIG,
     MOCK_HOST,
     authorized_on_all_interfaces,
+    router_subentry,
 )
 
+OTHER_HOST = "10.0.0.3"
 
-@pytest.mark.parametrize(
-    ("method", "behavior"),
-    [
-        pytest.param(
-            "list_hostapd_interfaces",
-            {"side_effect": UbusConnectionError("boom")},
-            id="unreachable",
-        ),
-        pytest.param("list_hostapd_interfaces", {"return_value": ()}, id="no_hostapd"),
-        pytest.param(
-            "get_hostapd_clients",
-            {"side_effect": UbusAuthenticationError("login rejected")},
-            id="invalid_auth",
-        ),
-        pytest.param(
-            "get_hostapd_clients",
-            {"side_effect": UbusPermissionError("access denied")},
-            id="access_denied",
-        ),
-    ],
-)
-async def test_setup_retry(
+
+def _cev1_entry(
     hass: HomeAssistant,
-    mock_ubus_client: MagicMock,
-    mock_config_entry: MockConfigEntry,
-    method: str,
-    behavior: dict[str, Any],
-) -> None:
-    """Test the config entry retries setup when the router can't be read."""
-    getattr(mock_ubus_client.return_value, method).configure_mock(**behavior)
-
-    mock_config_entry.add_to_hass(hass)
-    await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
-
-
-@pytest.mark.parametrize(
-    ("host", "expected_host", "expected_port"),
-    [
-        pytest.param("192.168.1.1", "192.168.1.1", None, id="ipv4"),
-        pytest.param("router.lan", "router.lan", None, id="hostname"),
-        pytest.param("192.168.1.1:8080", "192.168.1.1", 8080, id="ipv4_port"),
-        pytest.param("fd00::1", "fd00::1", None, id="ipv6"),
-        pytest.param("[fd00::1]", "fd00::1", None, id="ipv6_brackets"),
-        pytest.param("[fd00::1]:8080", "fd00::1", 8080, id="ipv6_port"),
-    ],
-)
-async def test_host_formats(
-    hass: HomeAssistant,
-    mock_ubus_client: MagicMock,
-    host: str,
-    expected_host: str,
-    expected_port: int | None,
-) -> None:
-    """Test stored hosts with a port or bracketed IPv6 address still connect."""
-    entry = MockConfigEntry(domain=DOMAIN, data={**MOCK_CONFIG, CONF_HOST: host})
+    *,
+    entry_id: str,
+    data: dict[str, Any] | None = None,
+    **kwargs: Any,
+) -> MockConfigEntry:
+    """Add a legacy CEV 1 single-router entry to hass."""
+    router_data = data if data is not None else MOCK_CONFIG
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        entry_id=entry_id,
+        version=CEV_1,
+        data=dict(router_data),
+        title=str(router_data[CONF_HOST]),
+        **kwargs,
+    )
     entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-
-    assert mock_ubus_client.call_args.args[0] == expected_host
-    assert mock_ubus_client.call_args.kwargs["port"] == expected_port
+    return entry
 
 
-@pytest.mark.parametrize(
-    ("ssl", "verify_ssl", "expected_scheme", "expected_verify_ssl"),
-    [
-        pytest.param(False, True, "http", True, id="http"),
-        pytest.param(False, False, "http", False, id="http_unverified"),
-        pytest.param(True, False, "https", False, id="https"),
-        pytest.param(True, True, "https", True, id="https_verified"),
-    ],
-)
-async def test_ubus_client_construction(
-    hass: HomeAssistant,
-    mock_ubus_client: MagicMock,
-    mock_config_entry: MockConfigEntry,
-    ssl: bool,
-    verify_ssl: bool,
-    expected_scheme: str,
-    expected_verify_ssl: bool,
-) -> None:
-    """Test the ubus client uses the configured scheme and verification."""
-    mock_config_entry.add_to_hass(hass)
-    hass.config_entries.async_update_entry(
-        mock_config_entry,
-        data={**MOCK_CONFIG, CONF_SSL: ssl, CONF_VERIFY_SSL: verify_ssl},
+def _cev2_entry(
+    hass: HomeAssistant, *, entry_id: str, zone_id: str, host: str
+) -> MockConfigEntry:
+    """Add a CEV 2 zone entry with one router subentry to hass."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        entry_id=entry_id,
+        version=CEV_2,
+        data={CONF_ZONE: zone_id},
+        title=zone_id,
+        subentries_data=[router_subentry(host=host)],
     )
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    mock_ubus_client.assert_called_once()
-    assert mock_ubus_client.call_args.args == (MOCK_HOST, "root", "password")
-    assert mock_ubus_client.call_args.kwargs["scheme"] == expected_scheme
-    assert mock_ubus_client.call_args.kwargs["verify_ssl"] is expected_verify_ssl
+    entry.add_to_hass(hass)
+    return entry
 
 
-async def test_ubus_client_defaults_without_ssl_options(
+def _add_tracker_entity(
     hass: HomeAssistant,
-    mock_ubus_client: MagicMock,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test an entry without the SSL options uses HTTP with verification."""
-    data = {**MOCK_CONFIG}
-    del data[CONF_SSL]
-    del data[CONF_VERIFY_SSL]
-    mock_config_entry.add_to_hass(hass)
-    hass.config_entries.async_update_entry(mock_config_entry, data=data)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    assert mock_ubus_client.call_args.kwargs["scheme"] == "http"
-    assert mock_ubus_client.call_args.kwargs["verify_ssl"] is True
-
-
-@pytest.mark.parametrize(
-    "error",
-    [
-        pytest.param(UbusNotFoundError("no lease file"), id="no_lease_file"),
-        pytest.param(UbusPermissionError("access denied"), id="access_denied"),
-    ],
-)
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_leases_unavailable(
-    hass: HomeAssistant,
-    mock_ubus_client: MagicMock,
-    mock_config_entry: MockConfigEntry,
-    entity_registry: er.EntityRegistry,
-    freezer: FrozenDateTimeFactory,
-    error: UbusError,
-) -> None:
-    """Test clients are tracked without hostnames until the leases can be read."""
-    client = mock_ubus_client.return_value
-    leases = client.get_dnsmasq_leases.return_value
-    client.get_dnsmasq_leases.side_effect = error
-
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    entity_id = entity_registry.async_get_entity_id("device_tracker", DOMAIN, MAC_PHONE)
-    assert entity_id
-    state = hass.states.get(entity_id)
-    assert state
-    assert state.state == "home"
-    assert "host_name" not in state.attributes
-
-    client.get_dnsmasq_leases.side_effect = None
-    client.get_dnsmasq_leases.return_value = leases
-    freezer.tick(UPDATE_INTERVAL)
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
-
-    state = hass.states.get(entity_id)
-    assert state
-    assert state.attributes["host_name"] == "my-phone"
+    entry: MockConfigEntry,
+    mac: str,
+    *,
+    device: dr.DeviceEntry | None = None,
+    associated_zone: str | None = None,
+) -> er.RegistryEntry:
+    """Create a registry tracker owned by the entry, optionally zone-associated."""
+    registry = er.async_get(hass)
+    entity = registry.async_get_or_create(
+        DEVICE_TRACKER_DOMAIN,
+        DOMAIN,
+        mac,
+        config_entry=entry,
+        device_id=device.id if device is not None else None,
+    )
+    if associated_zone is not None:
+        registry.async_update_entity_options(
+            entity.entity_id,
+            DEVICE_TRACKER_DOMAIN,
+            {CONF_ASSOCIATED_ZONE: associated_zone},
+        )
+    return entity
 
 
-async def test_clients_merged_across_interfaces(
+# ---------------------------------------------------------------------------
+# Entry lifecycle: setup, unload, resilience (§3.1, §9)
+# ---------------------------------------------------------------------------
+
+
+async def test_setup_and_unload(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,
     mock_config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test a client authorized on any interface is tracked."""
-    client = mock_ubus_client.return_value
-    client.list_hostapd_interfaces.return_value = ("phy0-ap0", "phy1-ap0")
-    client.get_hostapd_clients.side_effect = [
-        HostapdClients.from_json(
-            "phy0-ap0",
-            {
-                "clients": {
-                    MAC_PHONE: {"authorized": True},
-                    MAC_GUEST: {"authorized": True},
-                }
-            },
-        ),
-        HostapdClients.from_json(
-            "phy1-ap0",
-            {
-                "clients": {
-                    MAC_LAPTOP: {"authorized": True},
-                    MAC_GUEST: {"authorized": False},
-                }
-            },
-        ),
-    ]
+    """A clean setup loads the zone entry and stands up its clients' trackers.
 
+    The unload withdraws the zone and takes the trackers down.
+    """
     mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    entries = er.async_entries_for_config_entry(
-        entity_registry, mock_config_entry.entry_id
-    )
-    assert {e.unique_id for e in entries} == {MAC_PHONE, MAC_LAPTOP, MAC_GUEST}
-
-
-async def test_router_metadata_is_cached(
-    hass: HomeAssistant,
-    mock_ubus_client: MagicMock,
-    mock_config_entry: MockConfigEntry,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Test interfaces and hostnames are read once, clients on every update."""
-    client = mock_ubus_client.return_value
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    freezer.tick(UPDATE_INTERVAL)
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
-
-    assert client.list_hostapd_interfaces.call_count == 1
-    assert client.get_dnsmasq_leases.call_count == 1
-    assert client.get_hostapd_clients.call_count == 4
-
-
-async def test_unload_entry(
-    hass: HomeAssistant,
-    mock_ubus_client: MagicMock,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test the config entry unloads cleanly."""
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert mock_config_entry.state is ConfigEntryState.LOADED
+
+    engine = hass.data[DOMAIN]
+    assert mock_config_entry.entry_id in engine._zones
+    for mac in (MAC_PHONE, MAC_LAPTOP):
+        entity_id = entity_registry.async_get_entity_id(
+            DEVICE_TRACKER_DOMAIN, DOMAIN, mac
+        )
+        assert entity_id is not None
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_HOME
 
     assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+    assert mock_config_entry.entry_id not in engine._zones
+
+
+async def test_unreachable_router_at_setup_still_loads(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A router that cannot answer does not fail setup.
+
+    The installation keeps running and the repair waits for the unreachable
+    threshold (§9).
+    """
+    mock_ubus_client.return_value.get_hostapd_clients.side_effect = UbusConnectionError(
+        "boom"
+    )
+    mock_config_entry.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert mock_ubus_client.return_value.list_hostapd_interfaces.call_count >= 1
 
 
 @pytest.mark.parametrize(
-    "enabled", [pytest.param(False, id="disabled"), pytest.param(True, id="enabled")]
+    ("data", "placeholder"),
+    [
+        pytest.param({}, "(unset)", id="no_zone"),
+        pytest.param({CONF_ZONE: "zone.gone"}, "zone.gone", id="dead_zone"),
+    ],
 )
+async def test_load_validation_zone_missing(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    data: dict[str, Any],
+    placeholder: str,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """An entry with no zone or a dead zone fails to load with a repair (§3.1).
+
+    No automatic retry: the repair stays until the defect is healed and a
+    reload picks the entry up.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=CEV_2,
+        data=data,
+        title="Broken",
+        subentries_data=[router_subentry()],
+    )
+    entry.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"{ISSUE_ZONE_MISSING}_{entry.entry_id}"
+    )
+    assert issue is not None
+    assert issue.translation_placeholders["zone"] == placeholder
+
+
+async def test_load_contested_zone(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """A zone another loaded entry holds fails the load with a repair (§3.1)."""
+    holder = _cev2_entry(hass, entry_id="holder", zone_id="zone.work", host=OTHER_HOST)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert holder.state is ConfigEntryState.LOADED
+
+    claimant = _cev2_entry(
+        hass, entry_id="claimant", zone_id="zone.work", host=MOCK_HOST
+    )
+    assert not await hass.config_entries.async_setup(claimant.entry_id)
+    assert claimant.state is ConfigEntryState.SETUP_ERROR
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"{ISSUE_ZONE_CONTESTED}_{claimant.entry_id}"
+    )
+    assert issue is not None
+
+
+async def test_clean_load_deletes_the_entrys_repairs(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    mock_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """A clean load resolves the entry's zone-binding and migration repairs (§9)."""
+    mock_config_entry.add_to_hass(hass)
+    issue_specs = (
+        (ISSUE_ZONE_MISSING, {"zone": "zone.home"}, False),
+        (ISSUE_ZONE_CONTESTED, {"zone": "zone.home", "other_entry": "Other"}, False),
+        (
+            ISSUE_MIGRATION_ZONE,
+            {"entry": mock_config_entry.title, "router": MOCK_HOST},
+            True,
+        ),
+        (
+            ISSUE_MIGRATION_CONFLICT,
+            {
+                "entry": mock_config_entry.title,
+                "other_entry": "Other",
+                "router": MOCK_HOST,
+                "differences": "password",
+            },
+            True,
+        ),
+    )
+    for issue_key, placeholders, is_fixable in issue_specs:
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            f"{issue_key}_{mock_config_entry.entry_id}",
+            config_entry_id=mock_config_entry.entry_id,
+            data={"entry_id": mock_config_entry.entry_id},
+            is_fixable=is_fixable,
+            is_persistent=True,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key=issue_key,
+            translation_placeholders=placeholders,
+        )
+
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    for issue_key, _placeholders, _is_fixable in issue_specs:
+        assert (
+            issue_registry.async_get_issue(
+                DOMAIN, f"{issue_key}_{mock_config_entry.entry_id}"
+            )
+            is None
+        )
+
+
+async def test_zone_entity_removal_fails_the_load_and_heals(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Removing the bound zone entity schedules the reload that fails the entry.
+
+    Healing the zone and reloading picks it up again (§3.1).
+    """
+    entry = _cev2_entry(hass, entry_id="zoned", zone_id="zone.work", host=OTHER_HOST)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.state is ConfigEntryState.LOADED
+
+    hass.states.async_remove("zone.work")
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    issue_id = f"{ISSUE_ZONE_MISSING}_{entry.entry_id}"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+    hass.states.async_set(
+        "zone.work",
+        "work",
+        {
+            "friendly_name": "Work",
+            "latitude": 33.0,
+            "longitude": -117.0,
+            "radius": 100.0,
+            "passive": False,
+        },
+    )
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_zone_removal_reconfigure_picks_a_new_zone(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """The deleted-zone repair's first way out.
+
+    The user takes the reconfigure flow to a new zone, the healing reload loads
+    the entry cleanly, and the entry's own setup removes the repair (§3.1).
+    """
+    entry = _cev2_entry(hass, entry_id="reconf", zone_id="zone.work", host=OTHER_HOST)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.state is ConfigEntryState.LOADED
+
+    hass.states.async_remove("zone.work")
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    issue_id = f"{ISSUE_ZONE_MISSING}_{entry.entry_id}"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_ZONE: "zone.home"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.data[CONF_ZONE] == "zone.home"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+# ---------------------------------------------------------------------------
+# The update listener's routing (§4, wiring)
+# ---------------------------------------------------------------------------
+
+
+async def test_subentry_change_routes_to_a_follow_up_round(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A router subentry change re-polls right away.
+
+    It runs through the follow-up round, without a reload (§4, wiring).
+    """
+    mock_config_entry.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    subentry = next(iter(mock_config_entry.subentries.values()))
+
+    hass.config_entries.async_update_subentry(
+        mock_config_entry, subentry, data={**MOCK_CONFIG, CONF_HOST: OTHER_HOST}
+    )
+    await hass.async_block_till_done()
+    # The follow-up hangs off a deferred timer; run it, then settle its poll.
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The follow-up round re-polled under the new settings.
+    assert mock_ubus_client.call_args.args[0] == OTHER_HOST
+
+
+# ---------------------------------------------------------------------------
+# The CEV 1 → CEV 2 migration (§11)
+# ---------------------------------------------------------------------------
+
+
+async def test_migration_first_entry_keeps_home(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+) -> None:
+    """The first CEV 1 entry keeps zone.home and its title.
+
+    Its router becomes its only subentry and the entry is stamped CEV 2 (§11).
+    """
+    entry = _cev1_entry(hass, entry_id="first")
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.version == CEV_2
+    assert entry.data == {CONF_ZONE: "zone.home"}
+    assert entry.title == MOCK_HOST
+    subentry = next(iter(entry.subentries.values()))
+    assert subentry.subentry_type == SUBENTRY_TYPE_ROUTER
+    assert subentry.unique_id == MOCK_HOST
+    assert dict(subentry.data) == MOCK_CONFIG
+
+
+async def test_migration_infers_zone_from_trackers(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+) -> None:
+    """Trackers' associated_zone options decide the zone.
+
+    They decide it when they name a single existing zone (§11).
+    """
+    entry = _cev1_entry(hass, entry_id="first")
+    _add_tracker_entity(hass, entry, MAC_PHONE, associated_zone="zone.work")
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.data == {CONF_ZONE: "zone.work"}
+
+
+async def test_migration_mixed_tracker_zones_refuse(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Mixed tracker zone assignments leave the decision to the repair (§11)."""
+    entry = _cev1_entry(hass, entry_id="first")
+    _add_tracker_entity(hass, entry, MAC_PHONE, associated_zone="zone.work")
+    _add_tracker_entity(hass, entry, MAC_LAPTOP, associated_zone="zone.home")
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.MIGRATION_ERROR
+    assert (
+        issue_registry.async_get_issue(
+            DOMAIN, f"{ISSUE_MIGRATION_ZONE}_{entry.entry_id}"
+        )
+        is not None
+    )
+
+
+async def test_migration_dead_tracker_zone_refuses(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """An assignment naming a zone that no longer exists leaves the decision to the repair (§11)."""
+    entry = _cev1_entry(hass, entry_id="first")
+    _add_tracker_entity(hass, entry, MAC_PHONE, associated_zone="zone.gone")
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.MIGRATION_ERROR
+    assert (
+        issue_registry.async_get_issue(
+            DOMAIN, f"{ISSUE_MIGRATION_ZONE}_{entry.entry_id}"
+        )
+        is not None
+    )
+
+
+async def test_migration_second_entry_refuses(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Only the lowest-ID enabled pending entry takes a zone.
+
+    The next one refuses and lands in MIGRATION_ERROR with the zone repair
+    (§11).
+    """
+    first = _cev1_entry(hass, entry_id="first")
+    second = _cev1_entry(
+        hass, entry_id="second", data={**MOCK_CONFIG, CONF_HOST: OTHER_HOST}
+    )
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert first.state is ConfigEntryState.LOADED
+    assert second.state is ConfigEntryState.MIGRATION_ERROR
+    assert second.version == CEV_1
+    assert CONF_ZONE not in second.data
+    assert (
+        issue_registry.async_get_issue(
+            DOMAIN, f"{ISSUE_MIGRATION_ZONE}_{second.entry_id}"
+        )
+        is not None
+    )
+
+
+async def test_migration_refuses_when_a_cev2_entry_holds_home(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """A CEV 1 entry refuses instead of contesting an existing zone.home binding.
+
+    It arrives after a CEV 2 entry already holds zone.home (§11).
+    """
+    holder = _cev2_entry(hass, entry_id="holder", zone_id="zone.home", host=OTHER_HOST)
+    legacy = _cev1_entry(hass, entry_id="legacy")
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert holder.state is ConfigEntryState.LOADED
+    assert legacy.state is ConfigEntryState.MIGRATION_ERROR
+    assert (
+        issue_registry.async_get_issue(
+            DOMAIN, f"{ISSUE_MIGRATION_ZONE}_{legacy.entry_id}"
+        )
+        is not None
+    )
+
+
+async def test_migration_duplicate_address_conflict(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """The lower ID migrates when two entries on one address differ.
+
+    The later one refuses with the conflict repair naming the differing keys —
+    never a value, and never a secret (§11).
+    """
+    first = _cev1_entry(hass, entry_id="alpha")
+    second = _cev1_entry(
+        hass,
+        entry_id="omega",
+        data={**MOCK_CONFIG, CONF_PASSWORD: "omega-secret"},
+    )
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert first.state is ConfigEntryState.LOADED
+    assert second.state is ConfigEntryState.MIGRATION_ERROR
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"{ISSUE_MIGRATION_CONFLICT}_{second.entry_id}"
+    )
+    assert issue is not None
+    assert issue.translation_placeholders["differences"] == CONF_PASSWORD
+    assert "omega-secret" not in str(issue.translation_placeholders)
+
+
+async def test_yaml_import_migrates_on_the_same_startup(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+) -> None:
+    """The YAML import creates a CEV 1 entry.
+
+    The migration machinery migrates it at once, on the same startup (§11).
+    """
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_IMPORT}, data=MOCK_CONFIG
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["version"] == CEV_1
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    assert entry.version == CEV_2
+    assert entry.data == {CONF_ZONE: "zone.home"}
+    assert entry.state is ConfigEntryState.LOADED
+
+
+# ---------------------------------------------------------------------------
+# Dedupe (§11)
+# ---------------------------------------------------------------------------
+
+
+async def test_dedupe_removes_identical_duplicates(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+) -> None:
+    """Identical CEV 1 duplicates are removed globally before migration, with no repair.
+
+    The survivor migrates and loads (§11).
+    """
+    survivor = _cev1_entry(hass, entry_id="a_survivor")
+    _cev1_entry(hass, entry_id="b_duplicate")
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert [entry.entry_id for entry in entries] == [survivor.entry_id]
+    assert survivor.state is ConfigEntryState.LOADED
+    assert survivor.version == CEV_2
+
+
+async def test_dedupe_prefers_the_enabled_entry(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+) -> None:
+    """The survivor is the lowest-ID enabled entry when there is one.
+
+    It is so even when a disabled duplicate has the lower ID (§11).
+    """
+    disabled = _cev1_entry(
+        hass, entry_id="a_disabled", disabled_by=ConfigEntryDisabler.USER
+    )
+    enabled = _cev1_entry(hass, entry_id="b_enabled")
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert [entry.entry_id for entry in entries] == [enabled.entry_id]
+    assert disabled.entry_id not in {entry.entry_id for entry in entries}
+    assert enabled.state is ConfigEntryState.LOADED
+
+
+async def test_dedupe_transfers_registry_records(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """The duplicate's registry records transfer to the survivor before its removal.
+
+    The transfer keeps the entity id (§11).
+    """
+    survivor = _cev1_entry(hass, entry_id="a_survivor")
+    duplicate = _cev1_entry(hass, entry_id="b_duplicate")
+    device = device_registry.async_get_or_create(
+        config_entry_id=duplicate.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, MAC_PHONE)},
+    )
+    entity = _add_tracker_entity(hass, duplicate, MAC_PHONE, device=device)
+    entity_id = entity.entity_id
+
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    moved_entity = entity_registry.async_get(entity_id)
+    assert moved_entity is not None
+    assert moved_entity.config_entry_id == survivor.entry_id
+    moved_device = device_registry.async_get(device.id)
+    assert moved_device is not None
+    assert moved_device.config_entry_id == survivor.entry_id
+
+
+async def test_dedupe_removal_failure_leaves_entries_whole(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    monkeypatch: pytest.MonkeyPatch,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """A removal that fails leaves the entry whole.
+
+    The pass continues and the migration's refusal provides the visibility
+    (§11).
+    """
+    survivor = _cev1_entry(hass, entry_id="a_survivor")
+    duplicate = _cev1_entry(hass, entry_id="b_duplicate")
+
+    async def _boom(entry_id: str) -> None:
+        raise OSError("cannot remove")
+
+    monkeypatch.setattr(hass.config_entries, "async_remove", _boom)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert {entry.entry_id for entry in entries} == {
+        survivor.entry_id,
+        duplicate.entry_id,
+    }
+    assert survivor.state is ConfigEntryState.LOADED
+    assert duplicate.state is ConfigEntryState.MIGRATION_ERROR
+    # The survivor now configures the address through its migrated subentry,
+    # so the duplicate meets the address rule first: the conflict repair.
+    assert (
+        issue_registry.async_get_issue(
+            DOMAIN, f"{ISSUE_MIGRATION_CONFLICT}_{duplicate.entry_id}"
+        )
+        is not None
+    )
+
+
+# ---------------------------------------------------------------------------
+# Entry removal (§9)
+# ---------------------------------------------------------------------------
+
+
+async def test_remove_entry_moves_trackers_to_a_survivor(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Removing an entry moves its trackers and their devices to a surviving entry.
+
+    The move keeps the entity and device ids and the user's customizations
+    (§4).
+    """
+    # Only the owner sights the device: the survivor's router answers with an
+    # empty table.
+    owner_client = mock_ubus_client.return_value
+    survivor_client = MagicMock()
+    survivor_client.close = AsyncMock()
+    survivor_client.list_hostapd_interfaces.return_value = ("phy0-ap0",)
+    survivor_client.get_hostapd_clients.return_value = HostapdClients.from_json(
+        "phy0-ap0", {"clients": {}}
+    )
+    survivor_client.get_dnsmasq_leases.return_value = ()
+    mock_ubus_client.side_effect = lambda *args, **kwargs: (
+        owner_client if args[0] == MOCK_HOST else survivor_client
+    )
+
+    owner = _cev2_entry(hass, entry_id="owner", zone_id="zone.work", host=MOCK_HOST)
+    survivor = _cev2_entry(
+        hass, entry_id="survivor", zone_id="zone.home", host=OTHER_HOST
+    )
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert owner.state is ConfigEntryState.LOADED
+    assert survivor.state is ConfigEntryState.LOADED
+
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    assert entity_registry.async_get(entity_id).config_entry_id == owner.entry_id
+    device = device_registry.async_get_device_by_connection(
+        (dr.CONNECTION_NETWORK_MAC, MAC_PHONE), owner.entry_id
+    )
+    assert device is not None
+    assert device.config_entry_id == owner.entry_id
+    device_registry.async_update_device(device.id, name_by_user="My Phone")
+
+    await hass.config_entries.async_remove(owner.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    moved = entity_registry.async_get(entity_id)
+    assert moved is not None, "the tracker moved instead of being purged"
+    assert moved.config_entry_id == survivor.entry_id
+    # The device transferred too — same id, re-parented, customization kept —
+    # rather than the survivor minting a fresh one while the purge took the
+    # old device's id, name, labels, and area (§4, Ownership).
+    moved_device = device_registry.async_get(device.id)
+    assert moved_device is not None
+    assert moved_device.config_entry_id == survivor.entry_id
+    assert moved_device.name_by_user == "My Phone"
+
+
+async def test_remove_last_entry_retires_seen_and_attests_absence(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Removing the last entry that saw a device retires its zone from Seen(D) permanently.
+
+    The device attests its absence instead of vetoing until a restart (§9).
+    """
+    mock_config_entry.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    engine = hass.data[DOMAIN]
+    assert engine.async_get_verdict(MAC_PHONE).state == STATE_HOME
+
+    await hass.config_entries.async_remove(mock_config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The trackers die with the entry...
+    assert (
+        entity_registry.async_get_entity_id(DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE)
+        is None
+    )
+    # ...and the retired zone no longer vetoes the device's absence.
+    verdict = engine.async_get_verdict(MAC_PHONE)
+    assert verdict.state == STATE_NOT_HOME
+    assert verdict.available is True
+
+
+# ---------------------------------------------------------------------------
+# The device-removal guard (§9, R8)
+# ---------------------------------------------------------------------------
+
+
 async def test_remove_config_entry_device(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,
@@ -284,16 +830,14 @@ async def test_remove_config_entry_device(
     entity_registry: er.EntityRegistry,
     hass_ws_client: WebSocketGenerator,
     freezer: FrozenDateTimeFactory,
-    monkeypatch: pytest.MonkeyPatch,
-    enabled: bool,
 ) -> None:
-    """Test only a client which is not connected can be removed."""
-    monkeypatch.setattr(
-        UbusScannerEntity, "_attr_entity_registry_enabled_default", enabled
-    )
+    """Only a client that is not currently connected can be removed.
+
+    A removed client is tracked again when it reconnects (§9, R8).
+    """
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert await async_setup_component(hass, "config", {})
     ws_client = await hass_ws_client(hass)
     connection = (dr.CONNECTION_NETWORK_MAC, MAC_PHONE)
@@ -302,34 +846,52 @@ async def test_remove_config_entry_device(
     )
     assert device_entry is not None
 
+    # The phone is connected: the removal is refused.
     response = await ws_client.remove_device(device_entry.id)
     assert not response["success"]
     assert device_registry.async_get(device_entry.id)
 
+    # The phone drops off the table: the retained view keeps it listed
+    # through the grace period, so the claim holds and the removal is still
+    # refused (§8 rule 1: listed AND fresh).
     clients = mock_ubus_client.return_value.get_hostapd_clients
     connected = clients.side_effect
     clients.side_effect = authorized_on_all_interfaces(MAC_LAPTOP)
-    freezer.tick(timedelta(seconds=30))
+    freezer.tick(timedelta(seconds=POLL_INTERVAL + 1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    response = await ws_client.remove_device(device_entry.id)
+    assert not response["success"]
+    assert device_registry.async_get(device_entry.id)
+
+    # The sighting ages out: the retained stamp is pruned, the claim drops,
+    # and the device can be removed.
+    freezer.tick(timedelta(seconds=DEFAULT_CONSIDER_HOME + 1))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     response = await ws_client.remove_device(device_entry.id)
     assert response["success"]
     assert not device_registry.async_get(device_entry.id)
-    assert not entity_registry.async_get_entity_id("device_tracker", DOMAIN, MAC_PHONE)
+    assert not entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
 
     # A removed client is tracked again when it reconnects.
     clients.side_effect = connected
-    freezer.tick(timedelta(seconds=30))
+    freezer.tick(timedelta(seconds=POLL_INTERVAL + 1))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert device_registry.async_get_device_by_connection(
         connection, mock_config_entry.entry_id
     )
-    entity_id = entity_registry.async_get_entity_id("device_tracker", DOMAIN, MAC_PHONE)
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
     assert entity_id is not None
-    assert (hass.states.get(entity_id) is not None) is enabled
+    assert hass.states.get(entity_id) is not None
 
 
 async def test_remove_config_entry_device_rejects_child_device(
@@ -339,10 +901,10 @@ async def test_remove_config_entry_device_rejects_child_device(
     device_registry: dr.DeviceRegistry,
     hass_ws_client: WebSocketGenerator,
 ) -> None:
-    """Test removing an unexpected child device is rejected."""
+    """Removing an unexpected child device is rejected."""
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert await async_setup_component(hass, "config", {})
     parent_device = device_registry.async_get_or_create(
         config_entry_id=mock_config_entry.entry_id,
@@ -368,10 +930,13 @@ async def test_remove_device_of_unloaded_entry(
     device_registry: dr.DeviceRegistry,
     hass_ws_client: WebSocketGenerator,
 ) -> None:
-    """Test a client device can be removed while the entry is not loaded."""
+    """A client device can be removed while the entry is not loaded.
+
+    No zone claims it, so nothing is connected (§9, R8).
+    """
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     assert await async_setup_component(hass, "config", {})
