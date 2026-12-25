@@ -1315,17 +1315,33 @@ async def test_unload_revokes_ephemeral_key_being_created(
     assert otbrdata.active_ephemeral_key is None
 
 
-async def test_create_ephemeral_key_rejected_once_unloading(
+@pytest.mark.parametrize(
+    ("command", "error_code"),
+    [
+        # A key created now could no longer be revoked by anything
+        pytest.param(
+            "otbr/create_ephemeral_key", "create_ephemeral_key_failed", id="create"
+        ),
+        # The active key may have been created through the reloaded entry
+        pytest.param(
+            "otbr/delete_ephemeral_key", "delete_ephemeral_key_failed", id="delete"
+        ),
+    ],
+)
+async def test_ephemeral_key_command_rejected_once_unloading(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
     otbr_config_entry_multipan: str,
     websocket_client: MockHAClientWebSocket,
+    command: str,
+    error_code: str,
 ) -> None:
-    """Test a key requested before unloading started is not created after it."""
+    """Test a request from before unloading started does not reach the router."""
     aioclient_mock.put(f"{BASE_URL}/node/ba-epskc/state")
     aioclient_mock.post(
         f"{BASE_URL}/node/ba-epskc/key", json={"tap": "700855744", "port": 49154}
     )
+    aioclient_mock.delete(f"{BASE_URL}/node/ba-epskc/key")
     looking_up = asyncio.Event()
     release = asyncio.Event()
 
@@ -1342,7 +1358,7 @@ async def test_create_ephemeral_key_rejected_once_unloading(
     ):
         await websocket_client.send_json_auto_id(
             {
-                "type": "otbr/create_ephemeral_key",
+                "type": command,
                 "extended_address": TEST_BORDER_AGENT_EXTENDED_ADDRESS.hex(),
             }
         )
@@ -1352,8 +1368,7 @@ async def test_create_ephemeral_key_rejected_once_unloading(
         msg = await websocket_client.receive_json()
 
     assert not msg["success"]
-    assert msg["error"]["code"] == "create_ephemeral_key_failed"
-    # A key created now could no longer be revoked by anything
+    assert msg["error"]["code"] == error_code
     assert aioclient_mock.mock_calls[calls_before:] == []
 
 

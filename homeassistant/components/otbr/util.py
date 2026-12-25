@@ -306,6 +306,10 @@ class OTBRData:
         cannot revoke a key handed out after it.
         """
         async with self.ephemeral_key_lock:
+            # Only the cleanup on unload may still run, a late request could revoke
+            # a key created through the reloaded entry
+            if self.unloading and not only_if_active:
+                raise HomeAssistantError("OTBR entry is unloading")
             # The router dropped an expired key on its own; deleting now could
             # revoke a key another controller activated since
             if (
