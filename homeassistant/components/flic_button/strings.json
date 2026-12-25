@@ -128,9 +128,6 @@
       }
     },
     "sensor": {
-      "battery_level": {
-        "name": "Battery"
-      },
       "battery_voltage": {
         "name": "Battery voltage"
       }

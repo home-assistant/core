@@ -1,5 +1,6 @@
 """Test Flic battery sensors."""
 
+import math
 from unittest.mock import MagicMock
 
 from pyflic_ble import DeviceType
@@ -92,7 +93,7 @@ async def test_state_update_and_cached_values(
     "mock_no_ble_device_from_address",
     "mock_bluetooth_register_callback",
 )
-@pytest.mark.parametrize("voltage", [None, float("nan"), float("inf")])
+@pytest.mark.parametrize("voltage", [None, math.nan, math.inf])
 async def test_unknown_battery_voltage(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
