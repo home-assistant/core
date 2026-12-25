@@ -35,6 +35,7 @@ from homeassistant.components.knx.storage.entity_suggestions.const import (
     ProviderResult,
     ProviderSuggestion,
     SuggestedGroupAddress,
+    SuggestedRegistryOptions,
 )
 from homeassistant.const import (
     CONF_ATTRIBUTE,
@@ -1098,6 +1099,7 @@ def _suggestion(
     platforms: list[str],
     address: str,
     space_id: str | None = None,
+    device_classes: dict[str, str] | None = None,
 ) -> Any:
     """Build a suggestion as a provider would return it."""
     return ProviderSuggestion(
@@ -1111,6 +1113,9 @@ def _suggestion(
         suggestions={
             platform: PlatformSuggestion(
                 knx={"ga_switch": {"write": address}},
+                registry=SuggestedRegistryOptions(device_class=device_classes[platform])
+                if device_classes and platform in device_classes
+                else SuggestedRegistryOptions(),
                 matched_group_addresses=[
                     SuggestedGroupAddress(address=address, name=f"GA {address}")
                 ],
@@ -1134,7 +1139,12 @@ class _StubProvider(SuggestionProvider):
         """Return three suggestions, the first one for two platforms."""
         return ProviderResult(
             suggestions=[
-                _suggestion("a", ["switch", "light"], "1/2/3"),
+                _suggestion(
+                    "a",
+                    ["switch", "light"],
+                    "1/2/3",
+                    device_classes={"switch": "outlet"},
+                ),
                 _suggestion("b", ["switch"], "1/2/4"),
                 _suggestion("c", ["switch"], "1/2/5"),
             ],
@@ -1387,6 +1397,46 @@ async def test_create_entity_from_suggestion(
     assert config_store.get_entity_config("light.ceiling")["data"]["knx"][
         "ga_switch"
     ] == {"write": "1/2/3", "state": "1/2/9", "passive": []}
+
+
+@pytest.mark.parametrize(
+    ("arguments", "entity_id", "device_class"),
+    [
+        pytest.param({}, "switch.suggested_a", "outlet", id="suggested"),
+        pytest.param(
+            {"registry": {"device_class": "switch"}},
+            "switch.suggested_a",
+            "switch",
+            id="given_replaces_suggested",
+        ),
+        # the device class is suggested for the switch, a light has none
+        pytest.param(
+            {"platform": "light"}, "light.suggested_a", None, id="other_platform"
+        ),
+    ],
+)
+@pytest.mark.usefixtures("stub_suggestions")
+async def test_create_entity_with_suggested_device_class(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    hass_admin_user: MockUser,
+    entity_registry: er.EntityRegistry,
+    arguments: dict[str, Any],
+    entity_id: str,
+    device_class: str | None,
+) -> None:
+    """An entity from a suggestion gets its device class unless one is given."""
+    await knx.setup_integration()
+    config = {"suggestion_id": "stub_a"} | arguments
+
+    result = await _call_api(hass, hass_admin_user, "knx__validate_entity", config)
+    assert result == {"success": True, "entity_id": None}
+
+    result = await _call_api(hass, hass_admin_user, "knx__create_entity", config)
+    assert result == {"success": True, "entity_id": entity_id}
+    entry = entity_registry.async_get(entity_id)
+    assert entry is not None
+    assert entry.device_class == device_class
 
 
 async def test_create_entity_in_suggested_area(

@@ -5,6 +5,9 @@ from typing import Any
 import pytest
 
 from homeassistant.components.knx.project import STORAGE_KEY as KNX_PROJECT_STORAGE_KEY
+from homeassistant.components.knx.storage.entity_store_schema import (
+    REGISTRY_SCHEMA_FOR_PLATFORM,
+)
 from homeassistant.components.knx.storage.entity_suggestions.functions import (
     FUNCTION_ENTITIES,
     FUNCTION_POINTS,
@@ -175,6 +178,29 @@ def test_role_targets() -> None:
     # a switching valve is only a point of the switching heating
     assert "ValveSwitch" in _role_targets("FT-8")
     assert "ValveSwitch" not in _role_targets("FT-9")
+
+
+@pytest.mark.parametrize(
+    ("function_id", "platform", "registry"),
+    [
+        pytest.param("F-4", Platform.SWITCH, {"device_class": "outlet"}, id="socket"),
+        pytest.param("F-1", Platform.LIGHT, {}, id="light"),
+        # a cover with a step address is a blind by itself; nothing tells a
+        # shutter from an awning
+        pytest.param("F-2", Platform.COVER, {}, id="sun_protection"),
+    ],
+)
+def test_suggested_registry_options(
+    function_id: str, platform: Platform, registry: dict[str, str]
+) -> None:
+    """Test the device class a function type tells is suggested."""
+    built = _build_platform_suggestion(
+        TEST_PROJECT, TEST_PROJECT["functions"][function_id]
+    )
+    assert built is not None
+    assert built[0] is platform
+    assert built[1]["registry"] == registry
+    assert REGISTRY_SCHEMA_FOR_PLATFORM[platform](registry) == registry
 
 
 def test_stored_and_inferred_roles() -> None:
