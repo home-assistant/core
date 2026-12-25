@@ -254,13 +254,17 @@ class SamsungTVBridge(ABC):
             and self._end_of_power_off > dt_util.utcnow()
         )
 
+    def clear_power_off(self) -> None:
+        """Stop treating a recent power off as in progress."""
+        self._end_of_power_off = None
+
     async def async_power_off(self) -> None:
         """Send power off command to remote and close."""
         self._end_of_power_off = dt_util.utcnow() + SCAN_INTERVAL_PLUS_OFF_TIME
         try:
             await self._async_send_power_off()
         except BaseException:
-            self._end_of_power_off = None
+            self.clear_power_off()
             raise
         # Force closing of remote session to provide instant UI feedback
         await self.async_close_remote()

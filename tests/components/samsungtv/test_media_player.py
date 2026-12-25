@@ -35,6 +35,7 @@ from samsungtvws.exceptions import (
 from samsungtvws.remote import ChannelEmitCommand, SendRemoteKey
 from websockets.exceptions import ConnectionClosedError, WebSocketException
 
+from homeassistant.components import automation
 from homeassistant.components.media_player import (
     DOMAIN as MP_DOMAIN,
     MediaPlayerDeviceClass,
@@ -43,6 +44,7 @@ from homeassistant.components.media_player import (
     MediaPlayerServiceArgument,
     MediaType,
 )
+from homeassistant.components.remote import DOMAIN as REMOTE_DOMAIN
 from homeassistant.components.samsungtv.const import (
     CONF_SSDP_RENDERING_CONTROL_LOCATION,
     DOMAIN,
@@ -62,6 +64,7 @@ from homeassistant.const import (
     CONF_PORT,
     CONF_TIMEOUT,
     CONF_TOKEN,
+    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -909,6 +912,55 @@ async def test_turn_off_websocket_while_powering_off(
 
     assert remote_websocket.send_commands.call_count == 1
     assert hass.states.get(ENTITY_ID).state == STATE_OFF
+
+
+@pytest.mark.usefixtures("rest_api")
+@pytest.mark.parametrize("turn_on_domain", [MP_DOMAIN, REMOTE_DOMAIN])
+async def test_turn_off_websocket_after_turn_on(
+    hass: HomeAssistant,
+    remote_websocket: Mock,
+    freezer: FrozenDateTimeFactory,
+    turn_on_domain: str,
+) -> None:
+    """Test turn_on during the power off window lets the next turn_off through."""
+    await setup_samsungtv_entry(hass, MOCK_CONFIGWS)
+    turn_on_entity_id = f"{turn_on_domain}.mock_title"
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: {
+                "trigger": {
+                    "platform": "samsungtv.turn_on",
+                    "entity_id": turn_on_entity_id,
+                },
+                "action": {"event": "test_turn_on"},
+            }
+        },
+    )
+    remote_websocket.send_commands.reset_mock()
+
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.TURN_OFF, {TargetKey.ENTITY_ID: ENTITY_ID}, True
+    )
+    assert remote_websocket.send_commands.call_count == 1
+
+    freezer.tick(timedelta(seconds=5))
+    await hass.services.async_call(
+        turn_on_domain,
+        SERVICE_TURN_ON,
+        {TargetKey.ENTITY_ID: turn_on_entity_id},
+        True,
+    )
+
+    freezer.tick(timedelta(seconds=5))
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.TURN_OFF, {TargetKey.ENTITY_ID: ENTITY_ID}, True
+    )
+
+    assert remote_websocket.send_commands.call_count == 2
+    commands = remote_websocket.send_commands.call_args_list[1].args[0]
+    assert commands[0].params["DataOfCmd"] == "KEY_POWER"
 
 
 async def test_turn_off_websocket_frame(

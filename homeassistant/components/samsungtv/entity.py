@@ -82,6 +82,7 @@ class SamsungTVEntity(CoordinatorEntity[SamsungTVDataUpdateCoordinator], Entity)
         """Turn the remote on."""
         if self._turn_on_action:
             LOGGER.debug("Attempting to turn on %s via automation", self.entity_id)
+            self._bridge.clear_power_off()
             await self._turn_on_action.async_run(self.hass, self._context)
             return
         raise HomeAssistantError(
