@@ -13,6 +13,7 @@ from aiobambulab import (
     ExtruderPosition,
     Filament,
     NozzleModel,
+    PrinterFeature,
     PrinterState,
     PrintStage,
     PrintState,
@@ -61,6 +62,7 @@ EXTERNAL_SPOOL_EMPTY = "empty"
 RACK_SLOT_EMPTY = "empty"
 RACK_NONE_MOUNTED = "none"
 NO_FILAMENT_LOADED = "none"
+HOTEND_NO_FILAMENT = "none"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -117,6 +119,16 @@ SENSORS: tuple[BambuLabSensorEntityDescription, ...] = (
         suggested_display_precision=0,
         value_fn=lambda state: state.bed_temperature,
     ),
+    BambuLabSensorEntityDescription(
+        key="bed_target_temperature",
+        translation_key="bed_target_temperature",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        value_fn=lambda state: state.bed_target_temperature,
+    ),
 )
 
 # Not every printer measures the temperature of its chamber.
@@ -143,29 +155,51 @@ def _extruder_value(
 
 
 def _nozzle_temperature_sensor(
-    key: str, position: ExtruderPosition
+    key: str,
+    position: ExtruderPosition,
+    value_fn: Callable[[Extruder], StateType],
+    entity_category: EntityCategory | None = None,
 ) -> BambuLabSensorEntityDescription:
-    """Return the description of the nozzle temperature sensor of an extruder."""
+    """Return the description of a nozzle temperature sensor of an extruder."""
     return BambuLabSensorEntityDescription(
         key=key,
         translation_key=key,
+        entity_category=entity_category,
         device_class=SensorDeviceClass.TEMPERATURE,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=0,
-        value_fn=_extruder_value(position, lambda extruder: extruder.temperature),
+        value_fn=_extruder_value(position, value_fn),
+    )
+
+
+def _nozzle_temperature_sensors(
+    position: ExtruderPosition, prefix: str = ""
+) -> tuple[BambuLabSensorEntityDescription, ...]:
+    """Return the descriptions of the nozzle temperature sensors of an extruder."""
+    return (
+        _nozzle_temperature_sensor(
+            f"{prefix}nozzle_temperature",
+            position,
+            lambda extruder: extruder.temperature,
+        ),
+        _nozzle_temperature_sensor(
+            f"{prefix}nozzle_target_temperature",
+            position,
+            lambda extruder: extruder.target_temperature,
+            EntityCategory.DIAGNOSTIC,
+        ),
     )
 
 
 # A printer with one extruder has the right one.
-NOZZLE_SENSORS = (
-    _nozzle_temperature_sensor("nozzle_temperature", ExtruderPosition.RIGHT),
-)
+NOZZLE_SENSORS = _nozzle_temperature_sensors(ExtruderPosition.RIGHT)
 
 DUAL_NOZZLE_SENSORS = (
     *(
-        _nozzle_temperature_sensor(f"{position}_nozzle_temperature", position)
+        description
         for position in ExtruderPosition
+        for description in _nozzle_temperature_sensors(position, f"{position}_")
     ),
     BambuLabSensorEntityDescription(
         key="active_nozzle",
@@ -273,6 +307,11 @@ async def async_setup_entry(
         entities += (
             BambuLabRackSlotSensor(client, printer_device_id, number) for number in rack
         )
+        if PrinterFeature.TOOL_CHANGER not in client.features:
+            entities += (
+                BambuLabHotendFilamentSensor(client, printer_device_id, number)
+                for number in rack
+            )
     async_add_entities(entities)
 
 
@@ -559,3 +598,39 @@ class BambuLabRackSlotSensor(BambuLabRackSlotEntity, SensorEntity):
         if (nozzle := self._slot.nozzle) is None:
             return RACK_SLOT_EMPTY
         return nozzle.model if nozzle.tool is ToolType.NOZZLE else nozzle.tool
+
+
+class BambuLabHotendFilamentSensor(BambuLabRackSlotEntity, SensorEntity):
+    """The filament that was last in the hotend of a slot of the rack."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_translation_key = "hotend_filament"
+    _unrecorded_attributes = frozenset({"color"})
+
+    def __init__(
+        self, client: BambuLabClient, printer_device_id: str, number: int
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(client, printer_device_id, number)
+        self._attr_unique_id = f"{self._rack_key}_slot_{number}_filament"
+        self._attr_translation_placeholders = {"number": str(number)}
+
+    @property
+    def _filament(self) -> Filament | None:
+        """Return the filament of the hotend, or None if it has none."""
+        return None if (nozzle := self._slot.nozzle) is None else nozzle.filament
+
+    @override
+    @property
+    def native_value(self) -> str | None:
+        """Return the name of the filament, or that the hotend has none."""
+        if (filament := self._filament) is None:
+            return HOTEND_NO_FILAMENT
+        return filament.label
+
+    @override
+    @property
+    def extra_state_attributes(self) -> dict[str, str | None]:
+        """Return the color of the filament."""
+        filament = self._filament
+        return {"color": f"#{filament.color}" if filament and filament.color else None}

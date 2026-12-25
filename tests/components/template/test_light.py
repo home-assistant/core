@@ -2719,10 +2719,12 @@ async def test_flow_preview(
             "state": "{{ 'on' }}",
             "turn_on": [],
             "turn_off": [],
+            "brightness_options": {"level": "{{ 100 }}", "set_level": []},
         },
     )
 
     assert state["state"] == STATE_ON
+    assert state["attributes"]["brightness"] == 100
 
 
 @pytest.mark.parametrize(

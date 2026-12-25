@@ -32,6 +32,7 @@ from homeassistant.components.binary_sensor import (
 from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
     async_get_current_platform,
@@ -527,15 +528,7 @@ async def async_setup_entry(
         hass, Platform.BINARY_SENSOR, data, (*SENSE_SENSORS, *MOUNTABLE_SENSE_SENSORS)
     )
 
-    # The public bootstrap is primed only with an API key and supported NVR
-    # firmware; without it there are no fobs to expose.
     api = data.api
-    if api.has_public_bootstrap:
-        async_add_entities(
-            ProtectFobBinarySensor(data, fob, description)
-            for fob in api.public_bootstrap.fobs.values()
-            for description in FOB_BINARY_SENSORS
-        )
 
     @callback
     def _add_relay_inputs(relay: Relay) -> None:
@@ -551,11 +544,15 @@ async def async_setup_entry(
     entry.async_on_unload(
         async_dispatcher_connect(hass, data.relay_signal, _add_relay_inputs)
     )
-    if api.has_public_bootstrap:
-        for relay in api.public_bootstrap.relays.values():
-            _add_relay_inputs(relay)
+    for relay in api.public_bootstrap.relays.values():
+        _add_relay_inputs(relay)
 
-    entities = _async_model_entities(data)
+    entities: list[Entity] = [
+        ProtectFobBinarySensor(data, fob, description)
+        for fob in api.public_bootstrap.fobs.values()
+        for description in FOB_BINARY_SENSORS
+    ]
+    entities += _async_model_entities(data)
     if not api.is_public_only:
         # NVR disks read the private bootstrap.
         entities += _async_nvr_entities(data)

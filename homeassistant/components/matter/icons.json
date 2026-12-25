@@ -253,6 +253,9 @@
       "operational_state": {
         "default": "mdi:play-pause"
       },
+      "pi_heating_demand": {
+        "default": "mdi:radiator"
+      },
       "point_of_delivery": {
         "default": "mdi:transmission-tower"
       },

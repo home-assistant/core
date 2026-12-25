@@ -301,6 +301,11 @@ class TeslemetryEnergySiteLiveCoordinator(DataUpdateCoordinator[dict[str, Any]])
         self._local_reached = False
         self.data = _index_wall_connectors(data)
 
+    @property
+    def local_live_available(self) -> bool:
+        """Return if the last LAN gateway read succeeded."""
+        return self._local_live is not None
+
     def enable_local_polling(self, local: PowerwallEnergySite) -> None:
         """Poll a paired site's LAN gateway and merge it over the cloud stream."""
         self._local = local

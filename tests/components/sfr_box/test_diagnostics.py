@@ -13,7 +13,12 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 pytestmark = pytest.mark.usefixtures(
-    "dsl_get_info", "ftth_get_info", "system_get_info", "voip_get_info", "wan_get_info"
+    "dsl_get_info",
+    "ftth_get_info",
+    "system_get_info",
+    "voip_get_call_history_list",
+    "voip_get_info",
+    "wan_get_info",
 )
 
 

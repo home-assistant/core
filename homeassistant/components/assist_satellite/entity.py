@@ -31,7 +31,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import chat_session, entity
 from homeassistant.helpers.entity import EntityDescription
 
-from .const import DOMAIN, PREANNOUNCE_URL, AssistSatelliteEntityFeature
+from .const import DOMAIN, PREANNOUNCE_URL, SPEECH_GAIN_DB, AssistSatelliteEntityFeature
 from .errors import AssistSatelliteError, SatelliteBusyError
 
 _LOGGER = logging.getLogger(__name__)
@@ -561,7 +561,7 @@ class AssistSatelliteEntity(entity.Entity):
                         conversation_id=session.conversation_id,
                         device_id=device_id,
                         satellite_id=self.entity_id,
-                        tts_audio_output=self.tts_options,
+                        tts_audio_output=self._resolve_tts_options(),
                         wake_word_phrase=wake_word_phrase,
                         wake_word_audio_ms=wake_word_audio_ms,
                         audio_settings=replace(
@@ -673,6 +673,14 @@ class AssistSatelliteEntity(entity.Entity):
 
         return vad.VadSensitivity.to_seconds(vad_sensitivity)
 
+    @callback
+    def _resolve_tts_options(self) -> dict[str, Any]:
+        """Resolve text-to-speech options, with the speech gain as default."""
+        return {
+            TextToSpeechCommonOption.PREFERRED_GAIN: SPEECH_GAIN_DB,
+            **(self.tts_options or {}),
+        }
+
     async def _resolve_announcement_media_id(
         self,
         message: str,
@@ -703,8 +711,7 @@ class AssistSatelliteEntity(entity.Entity):
             if pipeline.tts_voice is not None:
                 tts_options[TextToSpeechCommonOption.VOICE] = pipeline.tts_voice
 
-            if self.tts_options is not None:
-                tts_options.update(self.tts_options)
+            tts_options.update(self._resolve_tts_options())
 
             stream = tts.async_create_stream(
                 self.hass,
