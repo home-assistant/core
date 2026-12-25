@@ -169,10 +169,23 @@ async def test_async_search_my_music(
     ]
 
 
+@pytest.mark.parametrize(
+    ("category", "expected"),
+    [
+        pytest.param("library", ["Favorites", "My Music", "Radios"], id="root"),
+        pytest.param(
+            "my music",
+            ["Artists", "Tracks", "Playlists", "Genres", "New Music", "Album Artists"],
+            id="my_music",
+        ),
+    ],
+)
 async def test_async_browse_unavailable_categories(
     hass: HomeAssistant,
     lms: MagicMock,
     hass_ws_client: WebSocketGenerator,
+    category: str,
+    expected: list[str],
 ) -> None:
     """Keep availability checks for root and music categories."""
 
@@ -186,26 +199,18 @@ async def test_async_browse_unavailable_categories(
     player = (await lms.async_get_players())[0]
     player.async_browse.side_effect = mock_browse
     client = await hass_ws_client()
-    for msg_id, category, expected in (
-        (1, "library", ["Favorites", "My Music", "Radios"]),
-        (
-            2,
-            "my music",
-            ["Artists", "Tracks", "Playlists", "Genres", "New Music", "Album Artists"],
-        ),
-    ):
-        await client.send_json(
-            {
-                "id": msg_id,
-                "type": "media_player/browse_media",
-                "entity_id": "media_player.test_player",
-                "media_content_id": category,
-                "media_content_type": category,
-            }
-        )
-        response = await client.receive_json()
-        assert response["success"]
-        assert [item["title"] for item in response["result"]["children"]] == expected
+    await client.send_json(
+        {
+            "id": 1,
+            "type": "media_player/browse_media",
+            "entity_id": "media_player.test_player",
+            "media_content_id": category,
+            "media_content_type": category,
+        }
+    )
+    response = await client.receive_json()
+    assert response["success"]
+    assert [item["title"] for item in response["result"]["children"]] == expected
 
 
 async def test_async_search_media_root(
