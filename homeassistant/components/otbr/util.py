@@ -4,10 +4,10 @@ import asyncio
 from collections.abc import Callable, Coroutine
 import contextlib
 import dataclasses
-from datetime import datetime, timedelta
 from functools import wraps
 import logging
 import random
+from time import monotonic
 from typing import TYPE_CHECKING, Any, Concatenate, cast
 
 import aiohttp
@@ -25,7 +25,6 @@ from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
-from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 
@@ -143,7 +142,8 @@ class OTBRData:
     # None until the router has been probed successfully
     ephemeral_key_supported: bool | None = None
     active_ephemeral_key: str | None = None
-    active_ephemeral_key_expires: datetime | None = None
+    # In monotonic time, so a wall clock correction can't expire an active key
+    active_ephemeral_key_expires: float | None = None
     unloading: bool = False
     ephemeral_key_lock: asyncio.Lock = dataclasses.field(
         default_factory=asyncio.Lock, repr=False
@@ -244,11 +244,11 @@ class OTBRData:
         return True
 
     @_handle_otbr_error
-    async def activate_ephemeral_key(self, lifetime: int) -> tuple[str, int, datetime]:
+    async def activate_ephemeral_key(self, lifetime: int) -> tuple[str, int, float]:
         """Activate ephemeral key mode, returning the passcode, port and expiry.
 
         The lifetime is in milliseconds, as the OpenThread border agent API
-        takes it.
+        takes it. The expiry is in monotonic time.
         """
         async with self.ephemeral_key_lock:
             try:
@@ -256,7 +256,7 @@ class OTBRData:
             except python_otbr_api.EphemeralKeyNotSupportedError as exc:
                 raise EphemeralKeyNotSupported from exc
 
-    async def _activate_ephemeral_key(self, lifetime: int) -> tuple[str, int, datetime]:
+    async def _activate_ephemeral_key(self, lifetime: int) -> tuple[str, int, float]:
         """Activate ephemeral key mode while holding the lock."""
         if self.unloading:
             raise HomeAssistantError("OTBR entry is unloading")
@@ -265,7 +265,7 @@ class OTBRData:
         if (
             self.active_ephemeral_key is not None
             and self.active_ephemeral_key_expires is not None
-            and self.active_ephemeral_key_expires > dt_util.utcnow()
+            and self.active_ephemeral_key_expires > monotonic()
         ):
             raise EphemeralKeyInUse
 
@@ -273,7 +273,7 @@ class OTBRData:
         await self.api.set_ephemeral_key_enabled(True)
         # The router starts the lifetime when it activates the key, so count it
         # from the request to never consider the key active after it expired
-        expires = dt_util.utcnow() + timedelta(milliseconds=lifetime)
+        expires = monotonic() + lifetime / 1000
         try:
             activation = await self.api.activate_ephemeral_key(lifetime)
         except python_otbr_api.EphemeralKeyConflictError as err:
@@ -310,7 +310,7 @@ class OTBRData:
             # revoke a key another controller activated since
             if (
                 self.active_ephemeral_key_expires is not None
-                and self.active_ephemeral_key_expires <= dt_util.utcnow()
+                and self.active_ephemeral_key_expires <= monotonic()
             ):
                 self.active_ephemeral_key = None
                 self.active_ephemeral_key_expires = None

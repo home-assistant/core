@@ -24,6 +24,7 @@ from yarl import URL
 from homeassistant.components import otbr, thread
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.redact import REDACTED
+from homeassistant.util import dt as dt_util
 
 from . import (
     BASE_URL,
@@ -1706,6 +1707,54 @@ async def test_ephemeral_key_lifetime_counts_from_request(
     assert msg["success"]
     # Another controller may own the router's active key by now
     assert not any(call[0] == "DELETE" for call in aioclient_mock.mock_calls)
+
+
+@pytest.mark.usefixtures("otbr_config_entry_multipan", "freezer")
+async def test_ephemeral_key_lifetime_ignores_wall_clock(
+    aioclient_mock: AiohttpClientMocker,
+    websocket_client: MockHAClientWebSocket,
+) -> None:
+    """Test a wall clock correction does not make an active key look expired."""
+    aioclient_mock.put(f"{BASE_URL}/node/ba-epskc/state")
+    aioclient_mock.delete(f"{BASE_URL}/node/ba-epskc/key")
+
+    async def activate(method: str, url: URL, data: Any) -> AiohttpClientMockResponse:
+        utcnow.return_value += timedelta(hours=1)
+        return AiohttpClientMockResponse(
+            "POST",
+            URL(f"{BASE_URL}/node/ba-epskc/key"),
+            json={"tap": "700855744", "port": 49154},
+        )
+
+    aioclient_mock.post(f"{BASE_URL}/node/ba-epskc/key", side_effect=activate)
+
+    with (
+        # The freezer would move the monotonic clock along with the wall clock
+        patch("homeassistant.util.dt.utcnow", return_value=dt_util.utcnow()) as utcnow,
+        patch(
+            "python_otbr_api.OTBR.get_extended_address",
+            return_value=TEST_BORDER_AGENT_EXTENDED_ADDRESS,
+        ),
+    ):
+        await websocket_client.send_json_auto_id(
+            {
+                "type": "otbr/create_ephemeral_key",
+                "extended_address": TEST_BORDER_AGENT_EXTENDED_ADDRESS.hex(),
+            }
+        )
+        created = await websocket_client.receive_json()
+        await websocket_client.send_json_auto_id(
+            {
+                "type": "otbr/delete_ephemeral_key",
+                "extended_address": TEST_BORDER_AGENT_EXTENDED_ADDRESS.hex(),
+                "ephemeral_key": "700855744",
+            }
+        )
+        msg = await websocket_client.receive_json()
+
+    assert created["result"]["lifetime"] == 300
+    assert msg["success"]
+    assert aioclient_mock.mock_calls[-1][0] == "DELETE"
 
 
 @pytest.mark.usefixtures("otbr_config_entry_multipan")

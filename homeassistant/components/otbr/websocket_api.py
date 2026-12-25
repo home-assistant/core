@@ -3,6 +3,7 @@
 from collections.abc import Callable, Coroutine
 from functools import wraps
 import logging
+from time import monotonic
 from typing import TYPE_CHECKING, Any, cast
 
 import probatio
@@ -16,7 +17,6 @@ from homeassistant.components.homeassistant_hardware.silabs_multiprotocol_addon 
 from homeassistant.components.thread import async_add_dataset, async_get_dataset
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.util import dt as dt_util
 
 from .const import DEFAULT_CHANNEL, DOMAIN, EPHEMERAL_KEY_LIFETIME_MS
 from .util import (
@@ -248,7 +248,7 @@ async def websocket_create_ephemeral_key(
         {
             "ephemeral_key": ephemeral_key,
             # The router may have started the lifetime well before it responded
-            "lifetime": int((expires - dt_util.utcnow()).total_seconds()),
+            "lifetime": int(expires - monotonic()),
             "port": port,
         },
     )

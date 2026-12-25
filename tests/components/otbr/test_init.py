@@ -3,6 +3,7 @@
 import asyncio
 from datetime import timedelta
 from http import HTTPStatus
+from time import monotonic
 from typing import Any
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
@@ -18,7 +19,6 @@ from homeassistant.components.thread import discovery
 from homeassistant.config_entries import SOURCE_HASSIO, SOURCE_USER, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
-from homeassistant.util import dt as dt_util
 
 from . import (
     BASE_URL,
@@ -353,7 +353,7 @@ async def test_unload_entry_revokes_ephemeral_key(
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     otbrdata = config_entry.runtime_data
     otbrdata.active_ephemeral_key = "700855744"
-    otbrdata.active_ephemeral_key_expires = dt_util.utcnow() + expires_in
+    otbrdata.active_ephemeral_key_expires = monotonic() + expires_in.total_seconds()
 
     assert await hass.config_entries.async_unload(config_entry.entry_id)
     assert config_entry.state is ConfigEntryState.NOT_LOADED
