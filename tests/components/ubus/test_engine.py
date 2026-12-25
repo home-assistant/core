@@ -20,6 +20,7 @@ from homeassistant.components.ubus.const import (
 )
 from homeassistant.components.ubus.coordinator import ClientPresence, ClientStamp
 from homeassistant.components.ubus.engine import PresenceEngine, PresenceVerdict
+from homeassistant.config_entries import ConfigEntryDisabler
 from homeassistant.const import STATE_HOME, STATE_NOT_HOME
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import (
@@ -1152,3 +1153,45 @@ async def test_handoff_preserves_the_departing_device_user_disable(
     carried = device_registry.async_get(surviving.id)
     assert carried is not None
     assert carried.disabled_by is dr.DeviceEntryDisabler.USER
+
+
+async def test_move_trackers_falls_back_to_an_unloaded_configured_entry(
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Records survive when every other entry is temporarily unloaded (§4).
+
+    Removing an entry while the only other configured entry is disabled (or
+    in setup error) reparents its registry records to that entry instead of
+    letting the removal's purge delete them: the IDs and user settings stay
+    dormant until the entry loads and seeds the merge from its registry.
+    """
+    departing = MockConfigEntry(
+        domain=DOMAIN, entry_id="departing", data={CONF_ZONE: "zone.work"}
+    )
+    departing.add_to_hass(hass)
+    fallback = MockConfigEntry(
+        domain=DOMAIN,
+        entry_id="fallback",
+        data={CONF_ZONE: "zone.home"},
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    fallback.add_to_hass(hass)
+
+    device = device_registry.async_get_or_create(
+        config_entry_id="departing", connections={(dr.CONNECTION_NETWORK_MAC, MAC)}
+    )
+    entity = entity_registry.async_get_or_create(
+        "device_tracker", DOMAIN, MAC, config_entry=departing, device_id=device.id
+    )
+
+    await engine.async_move_trackers_from("departing")
+
+    moved = entity_registry.async_get(entity.entity_id)
+    assert moved is not None
+    assert moved.config_entry_id == "fallback"
+    moved_device = device_registry.async_get(device.id)
+    assert moved_device is not None
+    assert moved_device.config_entry_id == "fallback"

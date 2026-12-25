@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING
 from homeassistant.components.device_tracker.const import (
     DOMAIN as DEVICE_TRACKER_DOMAIN,
 )
+from homeassistant.config_entries import SOURCE_IGNORE
 from homeassistant.const import STATE_HOME, STATE_NOT_HOME
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -420,6 +421,30 @@ class PresenceEngine:
             if zone.entry_id != entry_id and zone.controller is not None
         ]
         if not survivors:
+            # No loaded survivor: reparent the records to a configured entry
+            # anyway — Core's removal purge would otherwise delete the
+            # trackers and their devices (IDs and user settings) while another
+            # entry remains configured. The records stand up when that entry
+            # loads and seeds the merge from its registry.
+            fallback = next(
+                (
+                    candidate
+                    for candidate in sorted(
+                        self._hass.config_entries.async_entries(DOMAIN),
+                        key=lambda entry: entry.entry_id,
+                    )
+                    if candidate.entry_id != entry_id
+                    and candidate.source != SOURCE_IGNORE
+                ),
+                None,
+            )
+            if fallback is None:
+                return
+            for mac in self._registry_macs(entry_id):
+                device = self._device(mac)
+                device.owner_entry_id = fallback.entry_id
+                transfer_client_device(self._hass, mac, entry_id, fallback.entry_id)
+            self._evaluate()
             return
         for mac in self._registry_macs(entry_id):
             device = self._device(mac)

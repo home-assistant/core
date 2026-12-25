@@ -895,10 +895,12 @@ survivor already owns, exactly as the roam hand-off does — before the
 survivor's platform add resolves it: device lookup is scoped to the creating
 entry, so without the transfer the survivor mints a fresh device and the
 purge takes the old one's id, name, labels, and area with it, breaking
-device automations and user customizations. When no survivor remains, the
-last entry's
-trackers are removed with it, the normal fate of any entity of a deleted
-entry.
+device automations and user customizations. When no *loaded* survivor
+remains, the records still move — to the lowest-ID other configured,
+non-ignored entry — dormant until that entry loads and seeds the merge
+from its registry; only when no other configured entry remains at all do
+the last entry's trackers die with it, the normal fate of any entity of a
+deleted entry.
 
 Delivery is per client: the engine hands the tracker its own verdicts, and it
 rewrites its state only for them. It registers and unregisters with
