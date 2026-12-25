@@ -87,5 +87,8 @@ def mock_prowlpy() -> Generator[AsyncMock]:
 async def mock_prowlpy_config_entry(hass: HomeAssistant) -> MockConfigEntry:
     """Fixture to create a mocked ConfigEntry."""
     return MockConfigEntry(
-        title=TEST_NAME, domain=DOMAIN, data={CONF_API_KEY: TEST_API_KEY}
+        title=TEST_NAME,
+        domain=DOMAIN,
+        data={CONF_API_KEY: TEST_API_KEY},
+        entry_id="01MA4RD22X3N97HWYGY4680QGQ",
     )

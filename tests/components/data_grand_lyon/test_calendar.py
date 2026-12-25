@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 
-from data_grand_lyon_ha import TclAlert
+from data_grand_lyon_ha import TclAlert, TclAlertType
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
@@ -61,6 +61,28 @@ async def test_state_reflects_alert_in_progress(
     assert state.state == STATE_ON
     assert state.attributes["message"] == "Déviée dir. Cordeliers"
     assert "Cause: travaux" in state.attributes["description"]
+
+
+async def test_unknown_alert_type_shows_raw_name(
+    hass: HomeAssistant,
+    mock_line_config_entry: MockConfigEntry,
+    mock_tcl_client: AsyncMock,
+) -> None:
+    """Test an alert of an unknown type shows the type sent by the API."""
+    mock_tcl_client.get_tcl_alerts.return_value = [
+        replace(
+            MOCK_TCL_ALERTS[0],
+            type=TclAlertType.UNKNOWN,
+            type_raw="Nouveau type de perturbation",
+        )
+    ]
+    mock_line_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_line_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert "Type: Nouveau type de perturbation" in state.attributes["description"]
 
 
 async def test_state_off_without_alert(
