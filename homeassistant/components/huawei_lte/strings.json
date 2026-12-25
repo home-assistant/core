@@ -71,6 +71,30 @@
         "name": "Clear traffic statistics"
       }
     },
+    "event": {
+      "sms_received": {
+        "name": "SMS received",
+        "state_attributes": {
+          "content": {
+            "name": "Message"
+          },
+          "date": {
+            "name": "Date"
+          },
+          "event_type": {
+            "state": {
+              "received": "Received"
+            }
+          },
+          "phone": {
+            "name": "Phone number"
+          },
+          "sms_id": {
+            "name": "Message ID"
+          }
+        }
+      }
+    },
     "select": {
       "preferred_network_mode": {
         "name": "Preferred network mode",
