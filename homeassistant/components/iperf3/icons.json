@@ -1,4 +1,14 @@
 {
+  "entity": {
+    "sensor": {
+      "download": {
+        "default": "mdi:download"
+      },
+      "upload": {
+        "default": "mdi:upload"
+      }
+    }
+  },
   "services": {
     "speedtest": {
       "service": "mdi:speedometer"

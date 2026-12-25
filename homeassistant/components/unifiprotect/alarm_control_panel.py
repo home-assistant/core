@@ -60,12 +60,6 @@ async def async_setup_entry(
     data = entry.runtime_data
     api = data.api
 
-    # No public Integration API available (e.g. older NVR firmware that does
-    # not expose the Alarm Manager endpoint, or no API key configured).
-    # Skip entity creation entirely; we cannot represent the alarm state.
-    if not api.has_public_bootstrap:
-        return
-
     # In public-API-only mode there is no private bootstrap; the NVR device is
     # the public one, whose mac the library backfills during priming. Setup
     # guarantees it is present (it aborts with ConfigEntryNotReady otherwise).
@@ -166,8 +160,7 @@ class ProtectNVRAlarmControlPanel(ProtectNVREntity, AlarmControlPanelEntity):
     @callback
     def _refresh_alarm_state(self) -> None:
         """Update _attr_alarm_state from the public bootstrap cache."""
-        api = self.data.api
-        arm_mode = api.public_bootstrap.arm_mode if api.has_public_bootstrap else None
+        arm_mode = self.data.api.public_bootstrap.arm_mode
         if arm_mode is None:
             # No alarm data available — force unavailable regardless of the
             # websocket state managed by the base class.
@@ -239,15 +232,8 @@ class ProtectExternalArmProfileAlarmControlPanel(
     def _refresh_alarm_state(self) -> None:
         """Update the state from the external arm profile in the public bootstrap."""
         api = self.data.api
-        if (
-            not api.has_public_bootstrap
-            or (
-                profile := api.public_bootstrap.external_arm_profiles.get(
-                    self._profile_id
-                )
-            )
-            is None
-        ):
+        profile = api.public_bootstrap.external_arm_profiles.get(self._profile_id)
+        if profile is None:
             self._attr_available = False
             return
         # Without the profile websocket the state can be minutes old.

@@ -47,7 +47,6 @@ async def test_valid_state(
     state = hass.states.get("sensor.merton_air_quality")
     assert state is not None
     assert state.state == "Low"
-    assert state.attributes["icon"] == "mdi:cloud-outline"
     assert state.attributes["updated"] == "2017-08-03 03:00:00"
     assert state.attributes["sites"] == 2
     assert state.attributes["friendly_name"] == "Merton Air Quality"

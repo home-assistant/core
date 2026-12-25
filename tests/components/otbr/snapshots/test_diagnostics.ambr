@@ -7,12 +7,9 @@
         'seconds': 1,
         'ticks': 0,
       }),
-      'channel': 15,
-      'channel_mask': 134215680,
-      'security_policy': dict({
-        'rotationTime': 672,
-        'routers': True,
-      }),
+      'channel': 16,
+      'channel_mask': '0004001fffe0',
+      'security_policy': '02a0f7f8',
     }),
     'api_version': '1.0.0',
     'coprocessor_version': 'SL-OPENTHREAD/2.4.4.0_GitHub-7074a43e4; EFR32; Oct 21 2024 14:40:57',
@@ -28,16 +25,34 @@
         'seconds': 1,
         'ticks': 0,
       }),
-      'channel': 15,
-      'channel_mask': 134215680,
-      'security_policy': dict({
-        'rotationTime': 672,
-        'routers': True,
-      }),
+      'channel': 16,
+      'channel_mask': '0004001fffe0',
+      'security_policy': '02a0f7f8',
     }),
     'api_version': '1.0.0',
     'coprocessor_version': None,
     'multiprotocol': False,
     'pending_dataset': False,
   })
+# ---
+# name: test_diagnostics_active_dataset[api_error]
+  dict({
+    'error': 'Failed to call OTBR API',
+  })
+# ---
+# name: test_diagnostics_active_dataset[incomplete_dataset]
+  dict({
+    'active_timestamp': None,
+    'channel': None,
+    'channel_mask': None,
+    'security_policy': None,
+  })
+# ---
+# name: test_diagnostics_active_dataset[invalid_dataset]
+  dict({
+    'error': 'The OTBR returned a dataset that could not be parsed',
+  })
+# ---
+# name: test_diagnostics_active_dataset[no_dataset]
+  None
 # ---

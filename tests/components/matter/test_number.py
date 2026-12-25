@@ -3,6 +3,7 @@
 from unittest.mock import MagicMock, call
 
 from chip.clusters import Objects as clusters
+from chip.clusters.ClusterObjects import ClusterAttributeDescriptor
 from matter_server.client.models.node import MatterNode
 from matter_server.common import custom_clusters
 from matter_server.common.errors import MatterError
@@ -1149,3 +1150,164 @@ async def test_aqara_presence_fp400(
     state = hass.states.get(entity_id)
     assert state
     assert state.attributes["max"] == 3500
+
+
+@pytest.mark.parametrize("node_fixture", ["zimi_smarter_switch_6_gang"])
+@pytest.mark.parametrize(
+    (
+        "entity_id",
+        "endpoint_id",
+        "attribute",
+        "initial_value",
+        "new_value",
+    ),
+    [
+        pytest.param(
+            "number.smsw6_led_brightness_min",
+            0,
+            custom_clusters.ZimiSenoaCluster.Attributes.MinBrightness,
+            "30",
+            20,
+            id="led_brightness_min",
+        ),
+        pytest.param(
+            "number.smsw6_led_brightness_idle",
+            0,
+            custom_clusters.ZimiSenoaCluster.Attributes.ProxIdleBrightness,
+            "0",
+            5,
+            id="led_brightness_idle",
+        ),
+        pytest.param(
+            "number.smsw6_all_buttons_led_off_white_tone",
+            0,
+            custom_clusters.ZimiSenoaCluster.Attributes.OffSoftTone,
+            "3",
+            43,
+            id="all_buttons_led_off_white_tone",
+        ),
+        pytest.param(
+            "number.smsw6_top_left_auto_off_time",
+            1,
+            custom_clusters.ZimiSwitchCluster.Attributes.AutoOffTimeSecond,
+            "30",
+            600,
+            id="auto_off_time",
+        ),
+    ],
+)
+async def test_zimi_numbers(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    entity_id: str,
+    endpoint_id: int,
+    attribute: type[ClusterAttributeDescriptor],
+    initial_value: str,
+    new_value: int,
+) -> None:
+    """Test number entities on the Zimi Smarter Switch."""
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == initial_value
+
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": entity_id, "value": new_value},
+        blocking=True,
+    )
+
+    assert matter_client.write_attribute.call_count == 1
+    assert matter_client.write_attribute.call_args == call(
+        node_id=matter_node.node_id,
+        attribute_path=create_attribute_path_from_attribute(
+            endpoint_id=endpoint_id,
+            attribute=attribute,
+        ),
+        value=new_value,
+    )
+
+    set_node_attribute(
+        matter_node,
+        endpoint_id,
+        attribute.cluster_id,
+        attribute.attribute_id,
+        new_value,
+    )
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == str(new_value)
+
+
+@pytest.mark.parametrize("node_fixture", ["zimi_smarter_switch_6_gang"])
+async def test_zimi_led_brightness_range(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test the Zimi LED brightness minimum can't exceed the maximum."""
+    state = hass.states.get("number.smsw6_led_brightness_min")
+    assert state
+    assert state.attributes["max"] == 100
+    state = hass.states.get("number.smsw6_led_brightness_max")
+    assert state
+    assert state.attributes["min"] == 30
+
+    set_node_attribute(matter_node, 0, 354614272, 19, 60)
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get("number.smsw6_led_brightness_min")
+    assert state
+    assert state.attributes["max"] == 60
+
+
+@pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
+async def test_evse_user_max_charge_current(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test the EVSE user maximum charge current number entity."""
+    entity_id = "number.evse_user_max_charge_current"
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "32.0"
+
+    # the range follows MinimumChargeCurrent and CircuitCapacity
+    set_node_attribute(matter_node, 1, 153, 6, 6000)
+    set_node_attribute(matter_node, 1, 153, 5, 16000)
+    set_node_attribute(matter_node, 1, 153, 9, 16000)
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "16.0"
+    assert state.attributes["min"] == 6.0
+    assert state.attributes["max"] == 16.0
+
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": entity_id, "value": 10.5},
+        blocking=True,
+    )
+    assert matter_client.write_attribute.call_count == 1
+    assert matter_client.write_attribute.call_args == call(
+        node_id=matter_node.node_id,
+        attribute_path=create_attribute_path_from_attribute(
+            endpoint_id=1,
+            attribute=clusters.EnergyEvse.Attributes.UserMaximumChargeCurrent,
+        ),
+        value=10500,
+    )
+
+    # a circuit capacity below the minimum caps the minimum
+    set_node_attribute(matter_node, 1, 153, 5, 0)
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes["min"] == 0.0
+    assert state.attributes["max"] == 0.0

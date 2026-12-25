@@ -1,17 +1,19 @@
-"""Shared pizone discovery lifecycle for iZone.
+"""Shared pizone discovery service for iZone.
 
-Lazy: ``create_discovery`` runs only when HomeKit discovery or user-initiated
-setup needs it (then reused for config-entry ``create_controller``). Not started
-from bare domain ``async_setup``.
+Started on first use (entry setup, Search, HomeKit, manual host) rather than
+from ``async_setup``, and shared by every entry and flow. pizone's
+``create_discovery`` binds UDP port 7005 but never broadcasts on its own, so
+this module scans once at start and then every few minutes to find new bridges.
 
-The library 1.4 path does not run a scan loop; this module owns a slow shared
-``discovery.scan()`` timer so new bridges still surface (parity with the old
-~5 minute discovery broadcast).
+It stops once nothing needs it: unloading an entry checks straight away, and a
+short idle timer covers searches and setups that end without loading an entry.
+Start and stop hold the same lock, so neither can run while the other is
+half done.
 """
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 import logging
 
@@ -40,23 +42,18 @@ class DiscoveryRuntime:
 
 
 @dataclass(slots=True)
-class DiscoveryServiceState:
+class DiscoveryState:
     """Shared discovery slot stored in ``hass.data``.
 
-    ``runtime`` is set while the service is running. ``starting`` is set while
-    ``create_discovery`` is in flight so concurrent ensure callers share one
-    Future (same idea as ``helpers.singleton``). That covers the common case
-    (startup / several callers hitting ensure together). Stop pops the slot then
-    awaits ``close()``; a concurrent ensure during that await is possible but
-    unlikely (idle-stop overlapping a new discovery). Serializing that
-    open-during-close edge is left for a follow-up if needed.
+    ``runtime`` is set while the service is running. ``lock`` is held by start
+    and stop for their whole run.
     """
 
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     runtime: DiscoveryRuntime | None = None
-    starting: asyncio.Future[pizone.DiscoveryService] | None = None
 
 
-DATA_DISCOVERY_SERVICE: HassKey[DiscoveryServiceState] = HassKey("izone_discovery")
+DATA_DISCOVERY_SERVICE: HassKey[DiscoveryState] = HassKey("izone_discovery")
 
 
 @callback
@@ -96,90 +93,60 @@ def async_schedule_idle_stop(hass: HomeAssistant) -> None:
 
 
 async def async_ensure_discovery(hass: HomeAssistant) -> pizone.DiscoveryService:
-    """Create and start the shared discovery service if needed.
-
-    Call from HomeKit / user-initiated setup (and later from entry setup for
-    ``create_controller``). Do not call from bare domain ``async_setup``.
-
-    Concurrent callers share one create via ``DiscoveryServiceState.starting``.
+    """Start the shared discovery service if it isn't running, and return it.
 
     Raises:
         OSError: Discovery UDP socket could not be bound.
         RuntimeError: A process-global discovery service already exists outside
             this Home Assistant instance's tracking.
     """
-    state = hass.data.get(DATA_DISCOVERY_SERVICE)
-    if state is not None and state.runtime is not None:
-        return state.runtime.service
+    if (state := hass.data.get(DATA_DISCOVERY_SERVICE)) is None:
+        state = hass.data[DATA_DISCOVERY_SERVICE] = DiscoveryState()
+    async with state.lock:
+        if state.runtime is not None:
+            return state.runtime.service
 
-    if state is not None and state.starting is not None:
-        return await state.starting
+        _LOGGER.debug("Starting iZone discovery service")
 
-    starting: asyncio.Future[pizone.DiscoveryService] = hass.loop.create_future()
-    state = DiscoveryServiceState(starting=starting)
-    hass.data[DATA_DISCOVERY_SERVICE] = state
-    _LOGGER.debug("Starting iZone discovery service")
+        @callback
+        def _on_endpoint_discovered(
+            endpoint: pizone.ControllerEndpoint,
+        ) -> None:
+            async_note_integration_discovery(hass, endpoint)
+            async_schedule_idle_stop(hass)
 
-    @callback
-    def _on_endpoint_discovered(
-        endpoint: pizone.ControllerEndpoint,
-    ) -> None:
-        async_note_integration_discovery(hass, endpoint)
-        async_schedule_idle_stop(hass)
-
-    session = aiohttp_client.async_get_clientsession(hass)
-    try:
         service = await pizone.create_discovery(
             on_endpoint_discovered=_on_endpoint_discovered,
-            session=session,
+            session=aiohttp_client.async_get_clientsession(hass),
         )
-    except BaseException as err:
-        if hass.data.get(DATA_DISCOVERY_SERVICE) is state:
-            hass.data.pop(DATA_DISCOVERY_SERVICE, None)
-        if not starting.done():
-            starting.set_exception(err)
-            # Mark retrieved so an un-awaited failure does not log loudly.
-            starting.exception()
-        raise
 
-    # Stopped while create was in flight — discard the orphaned service.
-    if starting.done():
-        await service.close()
-        return await starting
+        async def _async_scan(_now: datetime | None = None) -> None:
+            try:
+                await service.scan()
+            except ConnectionError:
+                _LOGGER.debug("iZone discovery scan skipped; transport not ready")
 
-    async def _async_scan(_now: datetime | None = None) -> None:
-        try:
-            await service.scan()
-        except ConnectionError:
-            _LOGGER.debug("iZone discovery scan skipped; transport not ready")
+        unsub_scan = async_track_time_interval(
+            hass, _async_scan, DISCOVERY_SCAN_INTERVAL, cancel_on_shutdown=True
+        )
 
-    unsub_scan = async_track_time_interval(
-        hass, _async_scan, DISCOVERY_SCAN_INTERVAL, cancel_on_shutdown=True
-    )
+        async def _async_stop_on_shutdown(_event: Event) -> None:
+            # listen_once removes itself before this runs; avoid a second unsub.
+            runtime.unsub_stop = async_noop
+            await async_stop_discovery(hass)
 
-    async def _async_stop_on_shutdown(_event: Event) -> None:
-        # listen_once removes itself before this runs; avoid a second unsub.
-        if slot := hass.data.get(DATA_DISCOVERY_SERVICE):
-            if slot.runtime is not None:
-                slot.runtime.unsub_stop = async_noop
-        await async_stop_discovery(hass)
+        runtime = DiscoveryRuntime(
+            service=service,
+            unsub_scan=unsub_scan,
+            unsub_stop=hass.bus.async_listen_once(
+                EVENT_HOMEASSISTANT_STOP, _async_stop_on_shutdown
+            ),
+        )
+        state.runtime = runtime
 
-    unsub_stop = hass.bus.async_listen_once(
-        EVENT_HOMEASSISTANT_STOP, _async_stop_on_shutdown
-    )
-
-    state.runtime = DiscoveryRuntime(
-        service=service,
-        unsub_scan=unsub_scan,
-        unsub_stop=unsub_stop,
-    )
-    state.starting = None
-    starting.set_result(service)
-
-    # Initial broadcast — 1.4 create_discovery binds :7005 but does not scan.
-    await _async_scan()
-    async_schedule_idle_stop(hass)
-    return service
+        await _async_scan()
+        async_schedule_idle_stop(hass)
+        return service
 
 
 async def async_search(hass: HomeAssistant) -> None:
@@ -226,57 +193,55 @@ async def async_discover_by_host(
 
 
 async def async_maybe_stop_discovery(hass: HomeAssistant) -> None:
-    """Stop discovery when nothing actionable remains.
+    """Stop discovery when nothing needs it.
 
-    Keeps the UDP listener while any entry is loaded, mid-setup, or in
-    ``SETUP_RETRY``, or while an actionable config flow is in progress.
+    A loaded entry keeps it running without a timer; unloading the entry checks
+    again. Setup in progress or in retry, or an open config flow, keeps it
+    running and checks again after an idle delay.
     """
-    if DATA_DISCOVERY_SERVICE not in hass.data:
+    if (state := hass.data.get(DATA_DISCOVERY_SERVICE)) is None:
         return
 
-    if (
-        hass.config_entries.async_loaded_entries(DOMAIN)
-        or any(
+    async with state.lock:
+        if state.runtime is None or hass.config_entries.async_loaded_entries(DOMAIN):
+            return
+
+        if any(
             entry.state
             in (
                 config_entries.ConfigEntryState.SETUP_IN_PROGRESS,
                 config_entries.ConfigEntryState.SETUP_RETRY,
             )
             for entry in hass.config_entries.async_entries(DOMAIN)
-        )
-        or any(
+        ) or any(
             flow["context"].get("source") != config_entries.SOURCE_IGNORE
             for flow in hass.config_entries.flow.async_progress_by_handler(
                 DOMAIN, include_uninitialized=True
             )
-        )
-    ):
-        async_schedule_idle_stop(hass)
-        return
+        ):
+            async_schedule_idle_stop(hass)
+            return
 
-    await async_stop_discovery(hass)
+        await _async_close(state)
 
 
 async def async_stop_discovery(hass: HomeAssistant) -> None:
-    """Stop the shared discovery service and clear HA tracking."""
-    state = hass.data.pop(DATA_DISCOVERY_SERVICE, None)
-    if state is None:
+    """Stop the shared discovery service whatever is using it."""
+    if (state := hass.data.get(DATA_DISCOVERY_SERVICE)) is None:
         return
 
-    if state.starting is not None and not state.starting.done():
-        state.starting.set_exception(
-            RuntimeError("iZone discovery stopped before start completed")
-        )
-        state.starting.exception()
+    async with state.lock:
+        await _async_close(state)
 
-    if state.runtime is None:
+
+async def _async_close(state: DiscoveryState) -> None:
+    """Close the running service; the caller holds ``state.lock``."""
+    if (runtime := state.runtime) is None:
         return
+    state.runtime = None
 
-    runtime = state.runtime
     if runtime.cancel_idle_stop is not None:
         runtime.cancel_idle_stop()
-        runtime.cancel_idle_stop = None
-
     runtime.unsub_scan()
     runtime.unsub_stop()
     await runtime.service.close()

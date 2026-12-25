@@ -60,7 +60,32 @@ async def test_select_mode(
     )
 
     mock_twinkly_client.set_mode.assert_called_once_with("movie")
+    assert mock_twinkly_client.default_mode == "movie"
     mock_twinkly_client.interview.assert_not_called()
+
+
+async def test_select_mode_off_preserves_previous_default_mode(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_twinkly_client: AsyncMock,
+) -> None:
+    """Test selecting off saves the active mode instead of setting default_mode to off."""
+    mock_twinkly_client.get_mode.return_value = {"mode": "effect"}
+
+    await setup_integration(hass, mock_config_entry)
+
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        "select_option",
+        {
+            TargetKey.ENTITY_ID: "select.tree_1_mode",
+            SelectServiceArgument.OPTION: "off",
+        },
+        blocking=True,
+    )
+
+    mock_twinkly_client.set_mode.assert_called_once_with("off")
+    assert mock_twinkly_client.default_mode == "effect"
 
 
 async def test_mode_unavailable(

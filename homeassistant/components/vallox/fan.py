@@ -33,6 +33,7 @@ class ExtraStateAttributeDetails(NamedTuple):
     metric_key: str
 
 
+# Deprecated, remove in 2027.7: the fan speed number entities replace these.
 EXTRA_STATE_ATTRIBUTES = (
     ExtraStateAttributeDetails(
         description="fan_speed_home", metric_key=METRIC_KEY_PROFILE_FAN_SPEED_HOME

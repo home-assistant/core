@@ -2,12 +2,14 @@
 
 from asyncio import CancelledError, Queue
 from collections import defaultdict
-from collections.abc import AsyncGenerator, Callable, Generator
+from collections.abc import AsyncGenerator, Callable, Generator, Mapping
 from contextlib import contextmanager
+from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 from arcam.fmj.client import Client
 from arcam.fmj.commands import CommandCodes
+from arcam.fmj.packets import AmxDuetResponse
 from arcam.fmj.state import State
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -36,9 +38,11 @@ def client_fixture() -> Generator[Mock]:
     client = Mock(Client)
     client.host = MOCK_HOST
     client.port = MOCK_PORT
+    client.amxduet = None
 
     queue = Queue[BaseException | None]()
     state_listeners: dict[int, set[Callable[[CommandCodes], None]]] = defaultdict(set)
+    packet_listeners: set[Callable[[Any], None]] = set()
 
     async def _start():
         client.connected = True
@@ -58,6 +62,19 @@ def client_fixture() -> Generator[Mock]:
 
         return _listen
 
+    @contextmanager
+    def _listen(listener):
+        packet_listeners.add(listener)
+        try:
+            yield client
+        finally:
+            packet_listeners.remove(listener)
+
+    @callback
+    def _receive_packet(packet: Any) -> None:
+        for listener in list(packet_listeners):
+            listener(packet)
+
     @callback
     def _notify_data_updated(zn=1):
         for listener in list(state_listeners[zn]):
@@ -69,6 +86,8 @@ def client_fixture() -> Generator[Mock]:
 
     client.start.side_effect = _start
     client.process.side_effect = _process
+    client.listen.side_effect = _listen
+    client.receive_packet = _receive_packet
     client.state_listen = _state_listen
     client.notify_data_updated = _notify_data_updated
     client.notify_connection = _notify_connection
@@ -76,6 +95,26 @@ def client_fixture() -> Generator[Mock]:
     yield client
 
     queue.put_nowait(CancelledError())
+
+
+@pytest.fixture(name="client_class")
+def client_class_fixture(client: Mock) -> Generator[Mock]:
+    """Patch the Client class to return the mocked client.
+
+    Like the library, the client holds the AMX data it is given until the
+    device answers.
+    """
+
+    def _create(
+        host: str, port: int, *, amxduet: Mapping[str, str] | None = None
+    ) -> Mock:
+        client.amxduet = AmxDuetResponse(dict(amxduet)) if amxduet else None
+        return client
+
+    with patch(
+        "homeassistant.components.arcam_fmj.Client", side_effect=_create
+    ) as client_class:
+        yield client_class
 
 
 @pytest.fixture(name="state_1")
@@ -126,12 +165,20 @@ def state_2_fixture(client: Mock) -> State:
     return state
 
 
+@pytest.fixture(name="config_entry_data")
+def config_entry_data_fixture() -> dict[str, Any]:
+    """Get the data of the mock config entry."""
+    return MOCK_CONFIG_ENTRY
+
+
 @pytest.fixture(name="mock_config_entry")
-def mock_config_entry_fixture(hass: HomeAssistant) -> MockConfigEntry:
+def mock_config_entry_fixture(
+    hass: HomeAssistant, config_entry_data: dict[str, Any]
+) -> MockConfigEntry:
     """Get a mock config entry."""
     config_entry = MockConfigEntry(
         domain=DOMAIN,
-        data=MOCK_CONFIG_ENTRY,
+        data=config_entry_data,
         title=MOCK_NAME,
         unique_id=MOCK_UUID,
     )
@@ -145,7 +192,7 @@ async def player_setup_fixture(
     mock_config_entry: MockConfigEntry,
     state_1: State,
     state_2: State,
-    client: Mock,
+    client_class: Mock,
 ) -> AsyncGenerator[None]:
     """Get standard player."""
 
@@ -158,12 +205,9 @@ async def player_setup_fixture(
 
     await async_setup_component(hass, "homeassistant", {})
 
-    with (
-        patch("homeassistant.components.arcam_fmj.Client", return_value=client),
-        patch(
-            "homeassistant.components.arcam_fmj.coordinator.State",
-            side_effect=state_mock,
-        ),
+    with patch(
+        "homeassistant.components.arcam_fmj.coordinator.State",
+        side_effect=state_mock,
     ):
         assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
