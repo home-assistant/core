@@ -8,9 +8,11 @@ from pyecobee import (
     ECOBEE_REFRESH_TOKEN,
     ECOBEE_USERNAME,
     Ecobee,
+    EcobeeApiError,
     EcobeeAuthFailedError,
     EcobeeAuthMfaRequiredError,
     EcobeeAuthUnknownError,
+    EcobeeConnectionError,
     ExpiredTokenError,
 )
 
@@ -64,7 +66,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: EcobeeConfigEntry) -> No
             translation_key="failed_to_refresh_tokens",
         )
 
-    await runtime_data.update()
+    try:
+        await runtime_data.update()
+    except (EcobeeConnectionError, EcobeeApiError) as err:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="update_failed",
+        ) from err
 
     if runtime_data.ecobee.thermostats is None:
         raise ConfigEntryError(
@@ -134,7 +142,7 @@ class EcobeeData:
                 translation_key="mfa_reauthentication_needed",
             ) from err
         except EcobeeAuthFailedError as err:
-            if self.ecobee.config.get(ECOBEE_USERNAME):
+            if self.ecobee.config and self.ecobee.config.get(ECOBEE_USERNAME):
                 raise ConfigEntryAuthFailed(
                     translation_domain=DOMAIN,
                     translation_key="credentials_rejected",
@@ -147,7 +155,7 @@ class EcobeeData:
             LOGGER.exception("Unexpected error refreshing ecobee tokens")
             return False
 
-        if success:
+        if success and self.ecobee.config:
             data = {}
             if self.ecobee.config.get(ECOBEE_API_KEY):
                 data = {
