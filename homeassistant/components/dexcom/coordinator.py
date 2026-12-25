@@ -7,7 +7,7 @@ from typing import override
 from pydexcom import Dexcom, GlucoseReading
 from pydexcom.errors import AccountError, SessionError
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -33,6 +33,8 @@ type DexcomConfigEntry = ConfigEntry[DexcomCoordinator]
 
 class DexcomCoordinator(DataUpdateCoordinator[GlucoseReading | None]):
     """Dexcom Coordinator."""
+
+    config_entry: DexcomConfigEntry
 
     def __init__(
         self,
@@ -63,7 +65,12 @@ class DexcomCoordinator(DataUpdateCoordinator[GlucoseReading | None]):
             )
         except AccountError as error:
             self._account_errors += 1
-            if self._account_errors >= _MAX_ACCOUNT_ERRORS:
+            # During setup a retry would build a new coordinator and lose the
+            # count, so reauthenticate right away as before
+            if (
+                self._account_errors >= _MAX_ACCOUNT_ERRORS
+                or self.config_entry.state is ConfigEntryState.SETUP_IN_PROGRESS
+            ):
                 raise ConfigEntryAuthFailed(
                     translation_domain=DOMAIN,
                     translation_key="account_error",
@@ -73,6 +80,8 @@ class DexcomCoordinator(DataUpdateCoordinator[GlucoseReading | None]):
                 translation_key="account_rejected",
             ) from error
         except SessionError as error:
+            # Only consecutive rejections count
+            self._account_errors = 0
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="session_error",

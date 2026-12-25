@@ -11,7 +11,7 @@ from homeassistant.components.dexcom.const import DOMAIN
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.core import HomeAssistant
 
-from . import CONFIG, init_integration
+from . import CONFIG, TEST_ACCOUNT_ID, TEST_SESSION_ID, init_integration
 
 
 async def test_setup_entry_account_error(hass: HomeAssistant) -> None:
@@ -123,3 +123,59 @@ async def test_update_transient_account_error_recovers(
 
     assert not hass.config_entries.flow.async_progress()
     assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_update_account_errors_must_be_consecutive(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a different error resets the account error count."""
+    entry = await init_integration(hass)
+
+    for side_effect in (
+        AccountError,
+        AccountError,
+        SessionError,
+        AccountError,
+        AccountError,
+    ):
+        with patch(
+            "homeassistant.components.dexcom.Dexcom.get_current_glucose_reading",
+            side_effect=side_effect,
+        ):
+            freezer.tick(timedelta(seconds=180))
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done()
+
+    assert not hass.config_entries.flow.async_progress()
+    assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_setup_account_error_on_first_read_starts_reauth(
+    hass: HomeAssistant,
+) -> None:
+    """Test an account error on the first data read starts reauth."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, title="test_username", unique_id="test_username", data=CONFIG
+    )
+    entry.add_to_hass(hass)
+    with (
+        patch(
+            "homeassistant.components.dexcom.Dexcom.get_current_glucose_reading",
+            side_effect=AccountError,
+        ),
+        patch(
+            "homeassistant.components.dexcom.Dexcom._get_account_id",
+            return_value=TEST_ACCOUNT_ID,
+        ),
+        patch(
+            "homeassistant.components.dexcom.Dexcom._get_session_id",
+            return_value=TEST_SESSION_ID,
+        ),
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
