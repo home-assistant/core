@@ -10,13 +10,17 @@ from aiortm import AioRTMClient, AioRTMError, AuthError
 
 from homeassistant.components.todo import TodoItem, TodoItemStatus
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import CONF_LIST_ID, DOMAIN, LOGGER, SUBENTRY_TYPE_LIST
 
 UPDATE_INTERVAL = timedelta(minutes=5)
+# The RTM API often failed the unfiltered task fetch for an account with ~18,900 tasks.
+MAX_TASKS = 15000
+TASK_LIMIT_WARNING = 12000
 
 
 @dataclass(kw_only=True, frozen=True)
@@ -89,6 +93,14 @@ class RtmTodoCoordinator(DataUpdateCoordinator[dict[int, RtmList]]):
                 translation_key="api_error",
             ) from err
 
+        self._async_check_task_limit(
+            sum(
+                len(taskseries.task)
+                for task_list in tasks_response.tasks.task_list
+                for taskseries in task_list.taskseries
+            )
+        )
+
         result: dict[int, RtmList] = {
             lst.id: RtmList(name=lst.name, tasks={})
             for lst in lists_response.lists
@@ -134,6 +146,38 @@ class RtmTodoCoordinator(DataUpdateCoordinator[dict[int, RtmList]]):
             self.hass, self._async_sync_subentries(result), eager_start=False
         )
         return result
+
+    @callback
+    def _async_check_task_limit(self, task_count: int) -> None:
+        """Create the task limit issue for the task count and delete the others."""
+        entry_id = self.config_entry.entry_id
+        exceeded = task_count > MAX_TASKS
+        # Separate issue ids, so that an ignored warning does not hide the error.
+        with ir.async_refresh_issues(
+            self.hass, DOMAIN, issue_id_pattern="task_limit_", config_entry_id=entry_id
+        ):
+            if task_count < TASK_LIMIT_WARNING:
+                return
+            translation_key = (
+                "task_limit_exceeded" if exceeded else "task_limit_warning"
+            )
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                f"{translation_key}_{entry_id}",
+                config_entry_id=entry_id,
+                is_fixable=False,
+                severity=(
+                    ir.IssueSeverity.ERROR if exceeded else ir.IssueSeverity.WARNING
+                ),
+                translation_key=translation_key,
+                translation_placeholders={
+                    "account": self.config_entry.title,
+                    "task_count": str(task_count),
+                    "max_tasks": str(MAX_TASKS),
+                    "warning_tasks": str(TASK_LIMIT_WARNING),
+                },
+            )
 
     async def _async_sync_subentries(self, lists: dict[int, RtmList]) -> None:
         """Add, update, or remove list subentries to match the fetched lists."""
