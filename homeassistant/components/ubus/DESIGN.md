@@ -56,12 +56,12 @@ changes: a single router which sees a device marks that device as `home`
 when the router has seen it, and `not_home` when the router has not seen
 it.
 
-One deliberate exception: enabled-ness. Core's device-tracker base creates
-scanned trackers disabled by default (since the 2026-10 “always create a
-device” refactor); ubus overrides that default to enabled, and each entry's
-“Enable newly added entities” setting then decides for new trackers (R10).
-Trackers that already exist keep whatever enabled state they have — the
-setting is consulted only when a tracker is created.
+On enabled-ness ubus follows Core: scanned trackers are born disabled (Core's
+device-tracker base default since the 2026-10 “always create a device”
+refactor), and ubus inherits that rather than overriding it. Every newly
+spotted client gets a tracker in the registry, disabled, and the user enables
+the ones they want to use (R10). Trackers that already exist keep whatever
+enabled state they have.
 
 A further improvement (adopted already by other `device_tracker`-using
 components, and one that used to be available in the `ubus` component)
@@ -89,8 +89,8 @@ has never been a source of identity.
 Ownership is mobile: the config entry that owns the tracker is the one whose
 routers saw the device latest, and ownership moves as the device is seen by
 another entry's routers (§4, Ownership). The tracker exists in the registry
-from the first sighting; whether it is enabled — and therefore fed —
-follows the entry's setting and the user's own enablement (R10).
+from the first sighting; it is born disabled (Core's scanner default) and
+the user enables the ones they use (R10).
 
 **R2 — Entries are zones; routers are subentries.** Each config entry is
 associated with exactly one zone. Creating an entry requires the user to pick
@@ -210,20 +210,23 @@ When a state is complex, always use proper classes with types and names
 that describe their contents or purpose, instead of falling to compounds
 of basic types.  Prefer solid-state approaches.
 
-**R10 — user preferences respected.** Most config entries have a setting
-"Enable newly added entities" (which is by user-visible default `True`,
-while in the code it is expressed in the negative as preference
-`pref_disable_new_entities`).  This integration will respect that
-setting in practice, such that, if the user toggles the switch off,
-trackers will be added to the HA entity registry, but will be added in
-the disabled state (and therefore their state will not be updated).
-Users who choose to use disabled tracker entities for presence tracking
-should not expect presence tracking to work at all.  Trackers will be
+**R10 — user preferences respected.** Core's `ScannerEntity` creates
+scanned trackers disabled by default — “most scanned network clients are
+not worth tracking” (`device_tracker/entity.py`) — and ubus inherits that
+default rather than overriding it. Every newly spotted client gets a
+tracker in the entity registry, born disabled; the user enables the ones
+they want to use. The entry's “Enable newly added entities” setting is
+not the lever: the platform derives `disabled_by` from the entity's own
+default and passes it explicitly, so the registry never consults the
+setting — ubus simply does what every other scanner integration does.
+The engine tracks every client regardless, so enabling a tracker reloads
+the entry and its subscribe bootstrap feeds the current presence at once.
+Users who leave trackers disabled should not expect presence tracking to
+work for them.  Trackers will be
 reparented as they are spotted by different routers (possibly belonging
 to a different config entry, even). Disablement made explicitly — by the
-user, or by the integration, the `pref_disable_new_entities` setting deciding
-enablement once when a tracker is first created — survives reparenting
-untouched. Disablement inherited from the owner does not: Core re-derives
+user, or by the integration's born-disabled default deciding enablement once
+when a tracker is first created — survives reparenting untouched. Disablement inherited from the owner does not: Core re-derives
 `disabled_by` from the new owner entry's and device's disabled state when
 ownership or device changes (`entity_registry.py`), so a tracker disabled
 only because its old entry was disabled can be re-enabled by a move to a
@@ -232,9 +235,9 @@ explicit case and not the inherited one.  This applies to trackers that still ex
 in the entity registry — a tracker the user has deleted is created again the
 next time the device is spotted, in the enabled state it had when it was
 deleted: Core's registry remembers deletions persistently and restores the
-tombstone's `disabled_by`, which wins over the creating entry's setting
-(`entity_registry.py`), so a deleted enabled tracker returns enabled and a
-deleted disabled tracker returns disabled, whatever the entry's switch says.
+tombstone's `disabled_by`, which wins over the disabled state a fresh
+tracker would get (`entity_registry.py`), so a deleted enabled tracker
+returns enabled and a deleted disabled tracker returns disabled.
 There might be concerns that certain
 use cases (guest networks) may cause an excessive amount of entities
 to be added to HA — we will tackle these concerns *in the future*
@@ -403,9 +406,8 @@ tracker for the same MAC:
   create seizes the registry entry on purpose — not every entry racing to
   create it.
 - Seizure moves the entry's `config_entry_id`. Disabling made explicitly —
-  `USER`, or `INTEGRATION` (the platform's own default, and the
-  `pref_disable_new_entities` path that decides enablement when a tracker is
-  first created) — is preserved: `disabled_by` “disables the
+  `USER`, or `INTEGRATION` (the platform's own born-disabled default, applied
+  when a tracker is first created) — is preserved: `disabled_by` “disables the
   entity if it gets created, does not affect an existing entity”
   (`entity_registry.py`). Inherited disabling is the exception: when the owner
   or device changes Core re-derives `disabled_by` from the new owning entry's
@@ -417,10 +419,10 @@ tracker for the same MAC:
   against it is a no-op.
 - Deletion is not protected: a tracker the user deletes is created again when
   the device is next spotted — and in the enabled state it had when deleted,
-  not the state the creating entry's setting would give it. Core remembers
+  not the born-disabled state a fresh tracker would get. Core remembers
   deletions persistently (`deleted_entities`, saved in the registry store),
   and `async_get_or_create` restores the tombstone's `disabled_by` over the
-  creating entry's `pref_disable_new_entities` (`entity_registry.py`) — so
+  integration's born-disabled default (`entity_registry.py`) — so
   the user's at-deletion choice survives, across restarts too, with no ubus
   work. Suppressing recreation altogether would leave no UI path to bring the
   entity back. A user who wants a client tracked but quiet disables its
@@ -818,30 +820,22 @@ with a fallback to the most recent known hostname inside the window), and
 `associated_zone` / empty-`in_zones` behavior with the dynamic, engine-fed
 values of §3.2.
 
-**Enabled-ness.** `UbusScannerEntity` overrides
-`_attr_entity_registry_enabled_default = True`. The base `ScannerEntity`
-default is `False` — “most scanned network clients are not worth tracking”
-(`device_tracker/entity.py`) — but ubus is a presence integration, and the
-base default also makes the entry's “Enable newly added entities” setting
-inert: the platform derives `disabled_by` from the entity's own default and
-passes it explicitly (`entity_platform.py`), while the registry consults the
-setting only when the platform passed nothing (`entity_registry.py`). With
-the override the setting works exactly as labeled (R10): on — the default —
-a newly spotted client gets an enabled, fed tracker; off — new trackers are
-still created in the registry, with their device, but born disabled: no
-state, and no `async_added_to_hass`, so no subscription either, because a
-disabled entity is never added to the platform. The setting is consulted
-once, at creation — flipping it never touches trackers that already exist.
-Enabling a disabled tracker is a per-entity action in the UI, after which
-Core reloads the entry (§9); the tracker is added, and the subscribe
-bootstrap below hands over the current merged presence, so a present client
-is fed immediately. Engine-side nothing changes: presence, provenance, and
-§8 verdicts exist for every client; a disabled tracker simply has no
-publisher. One cascade to know — when a device's disabled state changes,
-Core re-derives the `disabled_by` of its entities, unless they were disabled
-by the integration or by the user (`entity_registry.py`): an enabled tracker
-can follow its device's state. That is user action on the device, not
-reparenting; R10 is unaffected.
+**Enabled-ness.** `UbusScannerEntity` does not override Core's
+`ScannerEntity` default, so trackers are born disabled — like every other
+scanned-network client (“most scanned network clients are not worth
+tracking”, `device_tracker/entity.py`). A newly spotted client gets its
+tracker created in the registry, with its device, but disabled: no state,
+and no `async_added_to_hass`, so no subscription either, because a disabled
+entity is never added to the platform. The entry’s “Enable newly added
+entities” setting is inert for ubus trackers — the platform derives
+`disabled_by` from the entity's own default and passes it explicitly
+(`entity_platform.py`), while the registry consults the setting only when
+the platform passed nothing (`entity_registry.py`). Enabling a tracker is a
+per-entity action in the UI, after which Core reloads the entry (§9); the
+tracker is added, and the subscribe bootstrap below hands over the current
+merged presence, so a present client is fed immediately. Engine-side nothing
+changes: presence, provenance, and §8 verdicts exist for every client; a
+disabled tracker simply has no publisher.
 
 **Ownership.** Each tracker is owned, in the entity registry, by the config
 entry of the most up-to-date reporter that has seen the device — the entry
@@ -1436,17 +1430,14 @@ least, the rewrite's suite must establish:
   setup clearing its repairs on a clean load.
 - **The state contract (§3.5):** time-based zones, the single-item
   `in_zones`, the friendly-name state, and the `STATE_HOME` exception.
-- **Enabled-ness (R10):** a default entry's newly spotted client gets an
-  enabled tracker with state and a subscription; an entry with “Enable newly
-  added entities” off gets its tracker created disabled — registry entry and
-  device exist, no state, no subscription — while the engine still tracks the
-  client; enabling it reloads the entry and the bootstrap feeds current
-  presence; flipping the setting leaves existing trackers untouched in both
-  directions; a user-disabled tracker survives reparenting still disabled; a
-  user-deleted tracker is recreated when spotted again, in the enabled state
-  it had at deletion — an enabled one returns enabled even with “Enable newly
-  added entities” off, a disabled one returns disabled; migrated trackers
-  keep their enabled state.
+- **Enabled-ness (R10):** a newly spotted client gets its tracker created
+  disabled by default — registry entry and device exist, no state, no
+  subscription — while the engine still tracks the client; enabling it
+  reloads the entry and the bootstrap feeds current presence; a user-disabled
+  tracker survives reparenting still disabled; a user-deleted tracker is
+  recreated when spotted again, in the enabled state it had at deletion — an
+  enabled one returns enabled, a disabled one returns disabled; migrated
+  trackers keep their enabled state.
 
 ## 11. How the migration works
 
@@ -1602,10 +1593,9 @@ startup keeps it; the late CEV 1 entry then refuses to complete and raises
 the repair, whose consolidation option subsumes it into the `zone.home`
 entry — a unique zone is the alternative).
 
-Enabled-ness needs no migration action: the registry consults the setting
-only when a tracker is created, so existing trackers keep whatever enabled
-state they have, and entries whose migration completes carry the default
-setting — their new trackers are born enabled (§4, R10).
+Enabled-ness needs no migration action: existing trackers keep whatever
+enabled state they have, and a migrated entry's newly spotted clients get
+trackers born disabled, like every other scanner integration (§4, R10).
 
 ## 12. Why — quick answers
 
@@ -1719,21 +1709,15 @@ disable, because Core hides every repair bound to a disabled entry, leaving
 the user with no visible path back. It carries none of the hub manager's
 merge machinery.
 
-**Why does ubus override the scanner's disabled default?** Because the base
-default makes the entry's “Enable newly added entities” setting inert: the
-platform derives `disabled_by` from the entity's own default before the
-registry would consult the setting, so the switch does nothing for ubus.
-Presence is the product — an integration whose trackers are all born
-disabled publishes nothing until every one is enabled by hand. Overriding to
-enabled restores the setting: on, new trackers work; off, they are
-registered with their device but disabled (R10). This is a deliberate,
-user-visible change from the base scanner default: where scanned clients used
-to be born disabled, clients first spotted after the upgrade — guests and
-devices the user never selected for presence — are now born enabled, governed
-by the entry's setting, while existing trackers keep their state. The release
-notes should call the default flip out. Users who want
-scanned-client quiet flip the setting or disable individual trackers; the
-direction R10 defers — subentry-level wireless ignores — would go further.
+**Why does ubus follow the scanner's disabled default instead of overriding
+it?** To do what every other scanned-network integration does, and to avoid
+re-creating the entity spam the 2026-10 Core refactor removed: guests and
+randomized-MAC clients arriving as enabled trackers. Trackers are born
+disabled and the user enables the ones they use; the engine still tracks
+every client, so enabling a tracker reloads the entry and feeds current
+presence at once. The cost is that presence for a client stays inert until
+its tracker is enabled; the finer-grained direction R10 defers —
+subentry-level wireless ignores — would go further.
 
 ## 13. Open questions
 

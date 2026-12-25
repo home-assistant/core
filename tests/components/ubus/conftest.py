@@ -63,6 +63,21 @@ def router_subentry(**overrides: object) -> dict[str, object]:
 
 
 @pytest.fixture
+def entity_registry_enabled_by_default() -> Generator[None]:
+    """Ensure ubus device_tracker entities are enabled in the registry.
+
+    Core's ``ScannerEntity`` creates scanned trackers disabled by default; the
+    tests that exercise an enabled tracker's state opt into this fixture rather
+    than having the integration override the default.
+    """
+    with patch(
+        "homeassistant.components.ubus.device_tracker.UbusScannerEntity.entity_registry_enabled_default",
+        return_value=True,
+    ):
+        yield
+
+
+@pytest.fixture
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Override async_setup_entry."""
     with patch(

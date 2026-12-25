@@ -214,11 +214,6 @@ class UbusScannerEntity(ScannerEntity):
     base's static associated-zone option.
     """
 
-    # Presence is the product: the scanner default (born disabled) would make
-    # the entry's "Enable newly added entities" setting inert (§12); the
-    # override restores it, and the registry still consults the setting for
-    # newly created entries (R10).
-    _attr_entity_registry_enabled_default = True
     _attr_should_poll = False
 
     def __init__(

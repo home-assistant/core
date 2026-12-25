@@ -134,6 +134,7 @@ def _add_tracker_entity(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_setup_and_unload(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,
@@ -836,6 +837,7 @@ async def test_remove_last_entry_retires_seen_and_attests_absence(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_remove_config_entry_device(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,

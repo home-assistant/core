@@ -85,6 +85,7 @@ def _state(hass: HomeAssistant, mac: str) -> Any:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_state_contract_home_zone_and_attributes(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,
@@ -110,6 +111,7 @@ async def test_state_contract_home_zone_and_attributes(
     assert _entity_id(hass, MAC_GUEST) is None
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_state_zone_friendly_name(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,
@@ -133,6 +135,7 @@ async def test_state_zone_friendly_name(
     assert state.attributes["in_zones"] == ["zone.work"]
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_state_not_home_when_zone_vouches(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,
@@ -163,6 +166,7 @@ async def test_state_not_home_when_zone_vouches(
     assert "source" not in state.attributes
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_state_unavailable_when_evidence_expires(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,
@@ -198,6 +202,7 @@ async def test_state_unavailable_when_evidence_expires(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_tracker_subscription_lifecycle(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,
@@ -224,6 +229,7 @@ async def test_tracker_subscription_lifecycle(
     assert _state(hass, MAC_PHONE).state == STATE_UNAVAILABLE
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_manual_refresh_requests_every_zone(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,
@@ -348,6 +354,36 @@ async def test_pref_disable_new_entities_creates_disabled_tracker(
     assert engine.async_get_verdict(MAC_PHONE).state == STATE_HOME
 
 
+async def test_new_tracker_is_born_disabled_by_default(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """A client first spotted on a default entry is born disabled.
+
+    Core's ``ScannerEntity`` creates scanned trackers disabled by default and
+    ubus inherits that — the user enables the trackers they want to use, and
+    the engine still tracks every client behind the disabled tracker.
+    """
+    mock_config_entry.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    entity_id = _entity_id(hass, MAC_PHONE)
+    assert entity_id is not None
+    assert (
+        entity_registry.async_get(entity_id).disabled_by
+        is er.RegistryEntryDisabler.INTEGRATION
+    )
+    assert _state(hass, MAC_PHONE) is None
+    # The engine still tracks the client behind the disabled tracker.
+    engine = hass.data[DOMAIN]
+    assert engine.async_get_verdict(MAC_PHONE).state == STATE_HOME
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_enabling_tracker_reloads_entry_and_feeds_state(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,
@@ -506,6 +542,7 @@ async def test_user_disabled_tracker_survives_reparenting(
         pytest.param(True, False, True, id="disabled_returns_disabled"),
     ],
 )
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_deleted_tracker_recreated_in_state_at_deletion(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,
@@ -696,6 +733,7 @@ async def test_missing_leases_keep_existing_device_name(
     assert laptop.name == MAC_LAPTOP
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_lease_read_error_falls_back_to_mac_names(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,
@@ -819,6 +857,7 @@ async def test_lease_reread_throttled(
     assert get_leases.call_count == 3
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_empty_lease_reread_keeps_known_hostnames(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,
@@ -858,6 +897,7 @@ async def test_empty_lease_reread_keeps_known_hostnames(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_associated_zone_option_suppressed(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,
