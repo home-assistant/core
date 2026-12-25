@@ -615,11 +615,12 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
                 _LOGGER.warning("Error querying ubus at %s: %s", host.address, outcome)
             if isinstance(outcome, UbusAuthenticationError):
                 self._async_raise_invalid_auth(subentry_id, host.address)
-            if not self._polling:
+            elif not self._polling:
                 # A triggered poll that fails raises the repair at once: there
                 # is no background retry that might heal it (§9). A router
                 # that answers with no radio is worded for that state instead
-                # of as unreachable (§4, _UbusHost).
+                # of as unreachable (§4, _UbusHost). Authentication is
+                # excluded: the router answers — it rejects the credentials.
                 if isinstance(outcome, UbusNoInterfacesError):
                     self._async_raise_no_interfaces(subentry_id, host.address)
                 else:
@@ -839,6 +840,10 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
 
         Not fixable through a flow: the fix is reconfiguring the router
         subentry's credentials, which the subentry flow already does (§9).
+
+        A router that rejects the login answers ubus: the unreachable and
+        no-interfaces repairs word it for states it is not in, so raising
+        this retires both (§4, _UbusHost).
         """
         ir.async_create_issue(
             self._hass,
@@ -851,6 +856,12 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
             severity=ir.IssueSeverity.ERROR,
             translation_key=ISSUE_INVALID_AUTH,
             translation_placeholders={"router": address},
+        )
+        ir.async_delete_issue(
+            self._hass, DOMAIN, f"{ISSUE_ROUTER_UNREACHABLE}_{subentry_id}"
+        )
+        ir.async_delete_issue(
+            self._hass, DOMAIN, f"{ISSUE_ROUTER_NO_INTERFACES}_{subentry_id}"
         )
 
     @callback
@@ -882,8 +893,9 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
         """Raise the no-interfaces repair for a router with no radio to read.
 
         Worded for a reachable router that lists no hostapd interfaces, never
-        as unreachability (§4, _UbusHost). Raising it retires the
-        unreachable repair: the two states are mutually exclusive.
+        as unreachability (§4, _UbusHost). A router that lists no radio has
+        authenticated, so raising this retires the unreachable and credentials
+        repairs: the three states never hold two at once.
         """
         ir.async_create_issue(
             self._hass,
@@ -900,6 +912,7 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
         ir.async_delete_issue(
             self._hass, DOMAIN, f"{ISSUE_ROUTER_UNREACHABLE}_{subentry_id}"
         )
+        ir.async_delete_issue(self._hass, DOMAIN, f"{ISSUE_INVALID_AUTH}_{subentry_id}")
 
     @callback
     def _async_check_unreachable(self, now: datetime) -> None:
@@ -916,6 +929,11 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
         for subentry_id, state in self._routers.items():
             reference = state.last_success or state.known_since
             if now - reference > ROUTER_UNREACHABLE_THRESHOLD:
+                if state.last_error_class is UbusAuthenticationError:
+                    # The router answers but rejects the credentials: the
+                    # credentials repair raised at the first failure owns this
+                    # state, and a rejecting router is not unreachable.
+                    continue
                 if state.last_error_class is UbusNoInterfacesError:
                     self._async_raise_no_interfaces(subentry_id, state.host.address)
                 else:

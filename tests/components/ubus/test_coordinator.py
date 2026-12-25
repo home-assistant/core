@@ -1438,6 +1438,134 @@ async def test_polling_disabled_raises_no_interfaces_at_once(
     )
 
 
+async def test_polling_disabled_auth_failure_raises_only_the_credentials_repair(
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+    mock_ubus_client: MagicMock,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """A rejected login on a polling-disabled entry raises only the credentials repair.
+
+    The router answers ubus — it rejects the credentials — so the unreachable
+    repair, which words a router that does not answer, must not raise beside
+    it (§4, _UbusHost).
+    """
+    entry = _entry(hass, pref_disable_polling=True)
+    coordinator = _coordinator(hass, engine, entry)
+    client = mock_ubus_client.return_value
+    client.get_hostapd_clients.side_effect = UbusAuthenticationError("login rejected")
+    await _follow_up_round(hass, coordinator)
+    subentry_id = _subentry(entry).subentry_id
+    assert (
+        issue_registry.async_get_issue(DOMAIN, f"{ISSUE_INVALID_AUTH}_{subentry_id}")
+        is not None
+    )
+    assert (
+        issue_registry.async_get_issue(
+            DOMAIN, f"{ISSUE_ROUTER_UNREACHABLE}_{subentry_id}"
+        )
+        is None
+    )
+
+
+async def test_the_unreachable_clock_skips_a_router_that_rejects_the_login(
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+    mock_ubus_client: MagicMock,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The 10-minute clock does not word a rejecting router as unreachable.
+
+    The router answers — it rejects the credentials — and the credentials
+    repair raised at the first failure owns the state; ten minutes of
+    rejections do not add an unreachable repair beside it (§4, _UbusHost).
+    """
+    entry = _entry(hass)
+    _coordinator(hass, engine, entry)
+    client = mock_ubus_client.return_value
+    client.get_hostapd_clients.side_effect = UbusAuthenticationError("login rejected")
+    await _interval_round(hass, freezer)
+    subentry_id = _subentry(entry).subentry_id
+    unreachable_id = f"{ISSUE_ROUTER_UNREACHABLE}_{subentry_id}"
+    assert issue_registry.async_get_issue(DOMAIN, unreachable_id) is None
+
+    freezer.tick(ROUTER_UNREACHABLE_THRESHOLD + timedelta(seconds=1))
+    await _interval_round(hass, freezer)
+    assert issue_registry.async_get_issue(DOMAIN, unreachable_id) is None
+    assert (
+        issue_registry.async_get_issue(DOMAIN, f"{ISSUE_INVALID_AUTH}_{subentry_id}")
+        is not None
+    )
+
+
+async def test_a_rejected_login_retires_a_stale_unreachable_repair(
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+    mock_ubus_client: MagicMock,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The credentials repair retires the unreachable repair it contradicts.
+
+    A router that stops answering and then starts rejecting the login answers
+    ubus after all: the unreachable wording is obsolete the moment the
+    credentials repair raises (§4, _UbusHost).
+    """
+    entry = _entry(hass)
+    _coordinator(hass, engine, entry)
+    client = mock_ubus_client.return_value
+    client.get_hostapd_clients.side_effect = UbusConnectionError("boom")
+    await _interval_round(hass, freezer)
+    freezer.tick(ROUTER_UNREACHABLE_THRESHOLD + timedelta(seconds=1))
+    await _interval_round(hass, freezer)
+    subentry_id = _subentry(entry).subentry_id
+    unreachable_id = f"{ISSUE_ROUTER_UNREACHABLE}_{subentry_id}"
+    assert issue_registry.async_get_issue(DOMAIN, unreachable_id) is not None
+
+    # The router starts answering — and rejecting the credentials.
+    client.get_hostapd_clients.side_effect = UbusAuthenticationError("login rejected")
+    await _interval_round(hass, freezer)
+    assert issue_registry.async_get_issue(DOMAIN, unreachable_id) is None
+    assert (
+        issue_registry.async_get_issue(DOMAIN, f"{ISSUE_INVALID_AUTH}_{subentry_id}")
+        is not None
+    )
+
+
+async def test_the_no_interfaces_repair_retires_a_stale_credentials_repair(
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+    mock_ubus_client: MagicMock,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """The no-interfaces repair retires the credentials repair it contradicts.
+
+    A router that lists no radio has authenticated: the credentials repair
+    raised by an earlier failure is obsolete the moment the no-interfaces
+    repair raises (§4, _UbusHost).
+    """
+    entry = _entry(hass, pref_disable_polling=True)
+    coordinator = _coordinator(hass, engine, entry)
+    client = mock_ubus_client.return_value
+    client.get_hostapd_clients.side_effect = UbusAuthenticationError("login rejected")
+    await _follow_up_round(hass, coordinator)
+    subentry_id = _subentry(entry).subentry_id
+    invalid_auth_id = f"{ISSUE_INVALID_AUTH}_{subentry_id}"
+    assert issue_registry.async_get_issue(DOMAIN, invalid_auth_id) is not None
+
+    # The credentials recover: the login succeeds, every interface vanishes.
+    def vanished(interface: str) -> HostapdClients:
+        raise UbusNotFoundError("no such interface")
+
+    client.get_hostapd_clients.side_effect = vanished
+    await _follow_up_round(hass, coordinator)
+
+    no_interfaces_id = f"{ISSUE_ROUTER_NO_INTERFACES}_{subentry_id}"
+    assert issue_registry.async_get_issue(DOMAIN, no_interfaces_id) is not None
+    assert issue_registry.async_get_issue(DOMAIN, invalid_auth_id) is None
+
+
 # ---------------------------------------------------------------------------
 # Follow-up (§4)
 # ---------------------------------------------------------------------------
