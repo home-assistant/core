@@ -940,6 +940,35 @@ async def test_wlan_id_changed_while_unloaded(
     assert entity_registry.async_get(helper.entity_id) == helper
 
 
+@pytest.mark.parametrize("wlan_payload", [[WLAN]])
+async def test_wlan_id_change_interrupted(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    config_entry_factory: ConfigEntryFactoryType,
+    wlan_payload: list[dict[str, Any]],
+) -> None:
+    """Finish a move that was only saved to the entity registry before a crash."""
+    config_entry = await config_entry_factory()
+    entity_registry.async_update_entity(
+        "switch.ssid_1_enabled", new_entity_id="switch.guest_wifi"
+    )
+    old_entries = wlan_entries(entity_registry, OLD_WLAN_ID)
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    for kind, entry in old_entries.items():
+        entity_registry.async_update_entity(
+            entry.entity_id, new_unique_id=f"{kind}-{NEW_WLAN_ID}"
+        )
+
+    aioclient_mock.clear_requests()
+    wlan_payload[:] = [RENUMBERED_WLAN]
+    await config_entry_factory()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert_wlan_moved(hass, device_registry, entity_registry, old_entries)
+
+
 @pytest.mark.parametrize("wlan_payload", [[WLAN, WLAN_2]])
 async def test_wlan_id_changed_while_running(
     hass: HomeAssistant,

@@ -236,7 +236,8 @@ class UnifiEntityLoader:
             for entity in er.async_entries_for_device(
                 entity_registry, device.id, include_disabled_entities=True
             ):
-                if entity.platform == DOMAIN:
+                # After a crash, entities can be saved as moved and the device not
+                if entity.platform == DOMAIN and legacy_id in entity.unique_id:
                     entity_registry.async_update_entity(
                         entity.entity_id,
                         new_unique_id=entity.unique_id.replace(legacy_id, wlan.id),
