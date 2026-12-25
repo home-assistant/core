@@ -988,6 +988,57 @@ async def test_window_shrink_rejudges_retained_views_at_once(
     assert engine.async_get_verdict(MAC_PHONE).available is False
 
 
+async def test_window_shrink_does_not_attest_through_a_lapsed_witness(
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+    mock_ubus_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A window shrink judges against the recomputed completeness (§8).
+
+    The last successful poll 100 s ago leaves the zone's witness lapsed under
+    the new 60 s window. The completeness publication that accompanies the
+    window change must land before the engine evaluates: against the old
+    ``complete`` flag the zone would vouch and stamp a fresh absence the new
+    window no longer supports, extending ``not_home`` past what the evidence
+    holds.
+    """
+    entry = _entry(hass)
+    coordinator = _coordinator(hass, engine, entry)
+    client = mock_ubus_client.return_value
+
+    # The first round sights the phone (on both interfaces); the next rounds
+    # read empty tables, and the stamp ages out of the view under the window —
+    # the zone attests the absence on the last empty round, and the router
+    # goes dark from there.
+    phone_round = authorized_on_all_interfaces(MAC_PHONE)
+    calls = 0
+
+    def side_effect(interface: str) -> HostapdClients:
+        nonlocal calls
+        calls += 1
+        if calls <= 2:
+            return phone_round(interface)
+        return HostapdClients.from_json(interface, {"clients": {}})
+
+    client.get_hostapd_clients.side_effect = side_effect
+    for _ in range(7):
+        await _interval_round(hass, freezer)
+    assert engine.async_get_verdict(MAC_PHONE).state == STATE_NOT_HOME
+    _manual_rounds_only(coordinator)
+
+    # 100 s after the last success, the window shrinks to 60 s: the witness
+    # (last success + window) has lapsed under the new window.
+    freezer.tick(timedelta(seconds=100))
+    coordinator.async_set_window(timedelta(seconds=60))
+    await hass.async_block_till_done()
+
+    # The stale complete flag must not vouch: the old attestation ages out
+    # under the new window and nothing replaces it — unavailable, not a fresh
+    # not_home.
+    assert engine.async_get_verdict(MAC_PHONE).available is False
+
+
 @pytest.mark.parametrize(
     ("given", "canonical"),
     [

@@ -465,10 +465,14 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
     def async_set_window(self, window: timedelta) -> None:
         """Apply a new keep-home window live (options flow) and recompute."""
         self._window = window
+        # Publish the recomputed presence *before* the engine judges the new
+        # window: the old presence's completeness and witness horizon were
+        # computed under the old window, and an evaluation against them could
+        # attest an absence the new window no longer supports (§8).
+        self._async_publish()
         self._engine.async_set_zone_window(
             self.config_entry.entry_id, self._effective_window
         )
-        self._async_publish()
 
     # -- rounds (DESIGN.md §6) ---------------------------------------------
 
