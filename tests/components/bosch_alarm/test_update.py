@@ -182,7 +182,8 @@ async def test_slow_catalog_fetch(
         STATE_UNAVAILABLE
     ] * 4
 
-    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    async with asyncio.timeout(5):
+        assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
     fetch_done.set()
     await hass.async_block_till_done(wait_background_tasks=True)
     assert mock_fetch_catalog.call_count == 1
