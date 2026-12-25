@@ -3507,7 +3507,6 @@ class ConfigEntries:
                     translation_placeholders = {
                         "domain": domain,
                         "configure_url": f"/config/integrations/integration/{domain}",
-                        "unique_id": str(unique_id),
                     }
                     if len(titles) <= UNIQUE_ID_COLLISION_TITLE_LIMIT:
                         translation_key = "config_entry_unique_id_collision"

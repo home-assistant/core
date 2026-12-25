@@ -2,7 +2,6 @@
 
 from collections.abc import Callable, Coroutine
 from datetime import datetime, timedelta
-from ipaddress import IPv4Address
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -21,18 +20,23 @@ from uiprotect.exceptions import NvrError
 
 from homeassistant.components.media_player import BrowseError, MediaClass
 from homeassistant.components.media_source import MediaSourceItem
-from homeassistant.components.unifiprotect.const import DOMAIN
+from homeassistant.components.unifiprotect.const import (
+    CONF_CONNECTION_MODE,
+    CONNECTION_MODE_API_KEY_ONLY,
+    DOMAIN,
+)
 from homeassistant.components.unifiprotect.media_source import (
     ProtectMediaSource,
     SimpleEventType,
     async_get_media_source,
 )
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from .conftest import MockUFPFixture
-from .utils import init_entry
+from .utils import init_entry, make_public_bootstrap
 
 
 async def test_get_media_source(hass: HomeAssistant) -> None:
@@ -196,18 +200,12 @@ async def test_browse_media_event_ongoing(
         await source.async_browse_media(media_item)
 
 
-async def test_browse_media_root_multiple_consoles(
-    hass: HomeAssistant, ufp: MockUFPFixture, bootstrap: Bootstrap
+async def _setup_second_console(
+    hass: HomeAssistant, bootstrap: Bootstrap, *, has_media: bool
 ) -> None:
-    """Test browsing root level media with multiple consoles."""
-
-    ufp.api.bootstrap._has_media = True
-
-    await hass.config_entries.async_setup(ufp.entry.entry_id)
-    await hass.async_block_till_done()
-
+    """Load a second entry with a copy of the console."""
     bootstrap2 = bootstrap.model_copy()
-    bootstrap2._has_media = True
+    bootstrap2._has_media = has_media
     bootstrap2.nvr = bootstrap.nvr.model_copy()
     bootstrap2.nvr.id = "test_id2"
     bootstrap2.nvr.mac = "A2E00C826924"
@@ -219,48 +217,57 @@ async def test_browse_media_root_multiple_consoles(
     bootstrap2._api = api2
 
     api2.bootstrap = bootstrap2
-    api2._bootstrap = bootstrap2
-    api2.api_path = "/api"
+    api2.public_bootstrap = make_public_bootstrap()
     api2.base_url = "https://127.0.0.2"
-    api2.connection_host = IPv4Address("127.0.0.2")
-    api2.get_bootstrap = AsyncMock(return_value=bootstrap2)
     api2.update = AsyncMock(return_value=bootstrap2)
+    api2.update_public = AsyncMock()
     api2.async_disconnect_ws = AsyncMock()
 
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "host": "1.1.1.2",
+            "username": "test-username",
+            "password": "test-password",
+            "api_key": "test-api-key",
+            "id": "UnifiProtect2",
+            "port": 443,
+            "verify_ssl": False,
+        },
+        version=2,
+    )
+    entry.add_to_hass(hass)
     with patch(
-        "homeassistant.components.unifiprotect.utils.ProtectApiClient"
-    ) as mock_api:
-        mock_config = MockConfigEntry(
-            domain=DOMAIN,
-            data={
-                "host": "1.1.1.2",
-                "username": "test-username",
-                "password": "test-password",
-                "api_key": "test-api-key",
-                "id": "UnifiProtect2",
-                "port": 443,
-                "verify_ssl": False,
-            },
-            version=2,
-        )
-        mock_config.add_to_hass(hass)
-
-        mock_api.return_value = api2
-
-        await hass.config_entries.async_setup(mock_config.entry_id)
+        "homeassistant.components.unifiprotect.async_create_api_client",
+        return_value=api2,
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
 
+
+async def test_browse_media_root_multiple_consoles(
+    hass: HomeAssistant, ufp: MockUFPFixture, bootstrap: Bootstrap
+) -> None:
+    """Test browsing root level media with multiple consoles."""
+
+    ufp.api.bootstrap._has_media = True
+
+    await hass.config_entries.async_setup(ufp.entry.entry_id)
+    await hass.async_block_till_done()
     source = await async_get_media_source(hass)
     media_item = MediaSourceItem(hass, DOMAIN, None, None)
+    assert (await source.async_browse_media(media_item)).identifier == "test_id:browse"
+
+    await _setup_second_console(hass, bootstrap, has_media=True)
 
     browse = await source.async_browse_media(media_item)
 
     assert browse.title == "UniFi Protect"
-    assert len(browse.children) == 2
-    assert browse.children[0].title.startswith("UnifiProtect")
-    assert browse.children[0].identifier.startswith("test_id")
-    assert browse.children[1].title.startswith("UnifiProtect")
-    assert browse.children[0].identifier.startswith("test_id")
+    assert [(child.title, child.identifier) for child in browse.children] == [
+        ("UnifiProtect", "test_id:browse"),
+        ("UnifiProtect2", "test_id2:browse"),
+    ]
 
 
 async def test_browse_media_root_multiple_consoles_only_one_media(
@@ -272,48 +279,7 @@ async def test_browse_media_root_multiple_consoles_only_one_media(
 
     await hass.config_entries.async_setup(ufp.entry.entry_id)
     await hass.async_block_till_done()
-
-    bootstrap2 = bootstrap.model_copy()
-    bootstrap2._has_media = False
-    bootstrap2.nvr = bootstrap.nvr.model_copy()
-    bootstrap2.nvr.id = "test_id2"
-    bootstrap2.nvr.mac = "A2E00C826924"
-    bootstrap2.nvr.name = "UnifiProtect2"
-
-    api2 = Mock()
-    api2.is_public_only = False
-    bootstrap2.nvr._api = api2
-    bootstrap2._api = api2
-
-    api2.bootstrap = bootstrap2
-    api2._bootstrap = bootstrap2
-    api2.api_path = "/api"
-    api2.base_url = "https://127.0.0.2"
-    api2.connection_host = IPv4Address("127.0.0.2")
-    api2.update = AsyncMock(return_value=bootstrap2)
-    api2.async_disconnect_ws = AsyncMock()
-
-    with patch(
-        "homeassistant.components.unifiprotect.utils.ProtectApiClient"
-    ) as mock_api:
-        mock_config = MockConfigEntry(
-            domain=DOMAIN,
-            data={
-                "host": "1.1.1.2",
-                "username": "test-username",
-                "password": "test-password",
-                "id": "UnifiProtect2",
-                "port": 443,
-                "verify_ssl": False,
-            },
-            version=2,
-        )
-        mock_config.add_to_hass(hass)
-
-        mock_api.return_value = api2
-
-        await hass.config_entries.async_setup(mock_config.entry_id)
-        await hass.async_block_till_done()
+    await _setup_second_console(hass, bootstrap, has_media=False)
 
     source = await async_get_media_source(hass)
     media_item = MediaSourceItem(hass, DOMAIN, None, None)
@@ -1097,7 +1063,7 @@ async def test_build_days_whole_month_date_calculation(
     assert expected_end.day == 1
 
     # Build the media source with is_all=True (whole month)
-    source = ProtectMediaSource(hass, {})
+    source = ProtectMediaSource(hass)
     result = await source._build_days(
         data=ufp.entry.runtime_data,
         camera_id="test_camera",
@@ -1125,6 +1091,56 @@ async def test_public_only_entry_skipped(
 
     source = await async_get_media_source(hass)
     assert source.data_sources == {}
+
+
+async def test_browse_media_after_mode_switch(
+    hass: HomeAssistant,
+    ufp: MockUFPFixture,
+    ufp_public_only_client: Mock,
+    doorbell: Camera,
+) -> None:
+    """An entry switched from API-key-only to full access gets browsable."""
+    full_access_data = dict(ufp.entry.data)
+    hass.config_entries.async_update_entry(
+        ufp.entry,
+        data={**full_access_data, CONF_CONNECTION_MODE: CONNECTION_MODE_API_KEY_ONLY},
+    )
+    with patch(
+        "homeassistant.components.unifiprotect.async_create_api_client",
+        return_value=ufp_public_only_client,
+    ):
+        await init_entry(hass, ufp, [doorbell])
+    source = await async_get_media_source(hass)
+    root = MediaSourceItem(hass, DOMAIN, None, None)
+    assert (await source.async_browse_media(root)).children == []
+
+    hass.config_entries.async_update_entry(ufp.entry, data=full_access_data)
+    await hass.config_entries.async_reload(ufp.entry.entry_id)
+    await hass.async_block_till_done()
+
+    browse = await source.async_browse_media(root)
+    assert [child.title for child in browse.children] == ["All Cameras", doorbell.name]
+
+
+async def test_browse_media_after_failed_start(
+    hass: HomeAssistant, ufp: MockUFPFixture, offline_client: Mock, doorbell: Camera
+) -> None:
+    """A console that is offline when the platform loads gets browsable later."""
+    with patch(
+        "homeassistant.components.unifiprotect.async_create_api_client",
+        return_value=offline_client,
+    ):
+        await init_entry(hass, ufp, [doorbell])
+    assert ufp.entry.state is ConfigEntryState.SETUP_RETRY
+    source = await async_get_media_source(hass)
+    root = MediaSourceItem(hass, DOMAIN, None, None)
+    assert (await source.async_browse_media(root)).children == []
+
+    await hass.config_entries.async_reload(ufp.entry.entry_id)
+    await hass.async_block_till_done()
+
+    browse = await source.async_browse_media(root)
+    assert [child.title for child in browse.children] == ["All Cameras", doorbell.name]
 
 
 @pytest.mark.freeze_time("2022-09-15 03:00:00-07:00")

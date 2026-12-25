@@ -1927,10 +1927,12 @@ async def test_position_repoll_waits_for_event_update(
 ) -> None:
     """Test a slow event update cannot overwrite the position re-poll."""
     entity_id = "media_player.zone_a"
+    started = threading.Event()
     release = threading.Event()
     stale_track_info = current_track_info | {"position": "00:00:00"}
 
     def slow_track_info() -> dict[str, Any]:
+        started.set()
         release.wait(5)
         return stale_track_info
 
@@ -1938,6 +1940,7 @@ async def test_position_repoll_waits_for_event_update(
     poll_count = soco.get_current_track_info.call_count
     soco.avTransport.subscribe.return_value.callback(media_event)
     await hass.async_block_till_done()
+    assert await hass.async_add_executor_job(started.wait, 5)
 
     # The event update is still waiting on the speaker, so nothing is re-polled
     freezer.tick(3)

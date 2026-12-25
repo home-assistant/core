@@ -2515,6 +2515,33 @@ async def test_audio_stream_ffmpeg_input(
     assert "-f mp3" in command
 
 
+async def test_audio_stream_gain(hass: HomeAssistant) -> None:
+    """Test a gain converts PCM audio that is already in the preferred format."""
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    stream = tts.async_create_audio_stream(
+        hass, options={**_PCM_WAV_OPTIONS, TextToSpeechCommonOption.PREFERRED_GAIN: 6}
+    )
+
+    mock_process = MagicMock()
+    mock_process.stdin.drain = AsyncMock()
+    mock_process.stdout.read = AsyncMock(side_effect=[b"louder audio", b""])
+    mock_process.wait = AsyncMock(return_value=0)
+
+    with patch(
+        "asyncio.create_subprocess_exec", return_value=mock_process
+    ) as mock_create_subprocess_exec:
+        stream.async_set_audio_stream(
+            tts.PcmFormat(sample_rate=16000, sample_width=2, channels=1),
+            _async_chunks(b"\x01\x02"),
+        )
+        result_data = b"".join([chunk async for chunk in stream.async_stream_result()])
+
+    assert result_data == b"louder audio"
+    command = " ".join(mock_create_subprocess_exec.call_args.args)
+    assert "-af aresample=16000,volume=6dB,alimiter=level=false:latency=true" in command
+
+
 async def test_audio_stream_unsupported_options(hass: HomeAssistant) -> None:
     """Test a stream of audio only supports the preferred format options."""
     assert await async_setup_component(hass, DOMAIN, {})
@@ -2779,6 +2806,74 @@ async def test_stream_conversion_keeps_options_handled_by_engine(
     # The engine cannot set the sample rate, so ffmpeg must keep its bitrate
     assert mock_convert_audio.call_args.kwargs["to_sample_rate"] == 16000
     assert mock_convert_audio.call_args.kwargs["to_bitrate"] == 48
+
+
+async def test_stream_preferred_gain(
+    hass: HomeAssistant, mock_tts_entity: MockTTSEntity
+) -> None:
+    """Test that a gain is applied by ffmpeg and has its own cache entry."""
+    mock_tts_entity.get_tts_audio = Mock(return_value=("mp3", MOCK_DATA))
+    await mock_config_entry_setup(hass, mock_tts_entity)
+
+    stream = tts.async_create_stream(
+        hass,
+        mock_tts_entity.entity_id,
+        options={TextToSpeechCommonOption.PREFERRED_GAIN: 6},
+    )
+    stream_no_gain = tts.async_create_stream(hass, mock_tts_entity.entity_id)
+
+    async def converted_audio() -> AsyncGenerator[bytes]:
+        yield b"louder audio"
+
+    with patch(
+        "homeassistant.components.tts.ffmpeg.async_convert_audio",
+        return_value=converted_audio(),
+    ) as mock_convert_audio:
+        stream.async_set_message("beer")
+        result_data = b"".join([chunk async for chunk in stream.async_stream_result()])
+
+    assert result_data == b"louder audio"
+    # The format of the engine is the preferred format, so only the gain
+    # needs ffmpeg
+    mock_convert_audio.assert_called_once()
+    assert mock_convert_audio.call_args.kwargs["gain_db"] == 6.0
+    assert mock_convert_audio.call_args.kwargs["to_extension"] == "mp3"
+    # The engine does not support the option, so it does not get it
+    assert mock_tts_entity.get_tts_audio.call_args.kwargs["options"] == {}
+
+    # The same message without a gain does not use the louder audio
+    with patch("asyncio.create_subprocess_exec") as mock_create_subprocess_exec:
+        stream_no_gain.async_set_message("beer")
+        result_data = b"".join(
+            [chunk async for chunk in stream_no_gain.async_stream_result()]
+        )
+
+    mock_create_subprocess_exec.assert_not_called()
+    assert result_data == MOCK_DATA
+    assert (
+        stream._result_cache.result().cache_key
+        != stream_no_gain._result_cache.result().cache_key
+    )
+
+
+async def test_stream_preferred_gain_handled_by_engine(
+    hass: HomeAssistant, mock_tts_entity: MockTTSEntity
+) -> None:
+    """Test that a gain the engine handles itself does not trigger ffmpeg."""
+    options = {TextToSpeechCommonOption.PREFERRED_GAIN: 6}
+    mock_tts_entity._supported_options = list(options)
+    mock_tts_entity.get_tts_audio = Mock(return_value=("mp3", MOCK_DATA))
+    await mock_config_entry_setup(hass, mock_tts_entity)
+
+    stream = tts.async_create_stream(hass, mock_tts_entity.entity_id, options=options)
+    stream.async_set_message("beer")
+
+    with patch("asyncio.create_subprocess_exec") as mock_create_subprocess_exec:
+        result_data = b"".join([chunk async for chunk in stream.async_stream_result()])
+
+    mock_create_subprocess_exec.assert_not_called()
+    assert result_data == MOCK_DATA
+    assert mock_tts_entity.get_tts_audio.call_args.kwargs["options"] == options
 
 
 async def test_stream_override(

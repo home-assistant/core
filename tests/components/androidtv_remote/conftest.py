@@ -104,5 +104,6 @@ def mock_config_entry() -> MockConfigEntry:
         domain=DOMAIN,
         data={"host": "1.2.3.4", "name": "My Android TV", "mac": "1A:2B:3C:4D:5E:6F"},
         unique_id="1a:2b:3c:4d:5e:6f",
+        minor_version=2,
         state=ConfigEntryState.NOT_LOADED,
     )

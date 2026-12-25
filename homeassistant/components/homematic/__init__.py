@@ -19,6 +19,7 @@ from homeassistant.const import (
     CONF_USERNAME,
     CONF_VERIFY_SSL,
     EVENT_HOMEASSISTANT_STOP,
+    Platform,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv, discovery
@@ -53,6 +54,7 @@ from .const import (
     DISCOVER_BINARY_SENSORS,
     DISCOVER_CLIMATE,
     DISCOVER_COVER,
+    DISCOVER_HUB_SENSORS,
     DISCOVER_LIGHTS,
     DISCOVER_LOCKS,
     DISCOVER_SENSORS,
@@ -205,6 +207,14 @@ def setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     # Init homematic hubs
     hass.data[DATA_HUBS] = [HMHub(hass, homematic, hub_name) for hub_name in hosts]
+    if hosts:
+        discovery.load_platform(
+            hass,
+            Platform.SENSOR,
+            DOMAIN,
+            {ATTR_DISCOVERY_TYPE: DISCOVER_HUB_SENSORS},
+            config,
+        )
 
     setup_services(hass)
 

@@ -24,6 +24,8 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import AUTHORITIES, CONF_LOCATIONS, DOMAIN, INTEGRATION_TITLE
 from .coordinator import LondonAirConfigEntry, LondonAirCoordinator
 
+PARALLEL_UPDATES = 0
+
 BREAKS_IN_HA_VERSION = "2027.6.0"
 
 MANUFACTURER = "Imperial College London"
@@ -108,7 +110,6 @@ class AirSensor(CoordinatorEntity[LondonAirCoordinator], SensorEntity):
     """Single authority air sensor."""
 
     _attr_has_entity_name = True
-    _attr_icon = "mdi:cloud-outline"
     _attr_translation_key = "air_quality"
 
     def __init__(self, coordinator: LondonAirCoordinator, name: str) -> None:

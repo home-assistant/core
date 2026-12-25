@@ -86,6 +86,9 @@
       "hcho": {
         "default": "mdi:molecule"
       },
+      "humidity_level": {
+        "default": "mdi:water-percent"
+      },
       "in_tds": {
         "default": "mdi:water"
       },

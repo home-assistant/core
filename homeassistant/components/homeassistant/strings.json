@@ -62,6 +62,42 @@
     "core_config_reload_failed": {
       "message": "Failed to reload the Home Assistant Core configuration - {error}"
     },
+    "download_certificate_error": {
+      "message": "Can't download from {origin} because its TLS certificate could not be verified."
+    },
+    "download_connection_error": {
+      "message": "Can't download from {origin} because of a connection error."
+    },
+    "download_content_type_not_allowed": {
+      "message": "The download from {origin} has content type {content_type}, which is not allowed here."
+    },
+    "download_http_error": {
+      "message": "The download from {origin} failed with HTTP status {status}."
+    },
+    "download_no_temp_dir": {
+      "message": "Can't download. No usable temporary folder was found."
+    },
+    "download_request_invalid": {
+      "message": "Can't download from {origin}. The URL, the credentials or the headers are not valid."
+    },
+    "download_target_not_allowed": {
+      "message": "Writing the download from {origin} to {path} is not allowed. To allow it, add the folder to `allowlist_external_dirs` in the `homeassistant` configuration."
+    },
+    "download_timeout": {
+      "message": "The download from {origin} timed out."
+    },
+    "download_too_large": {
+      "message": "The download from {origin} is larger than the limit of {max_size} bytes."
+    },
+    "download_too_many_redirects": {
+      "message": "The download from {origin} was redirected more than {max_redirects} times."
+    },
+    "download_url_invalid": {
+      "message": "Can't download from {origin}. Only absolute http and https URLs are supported."
+    },
+    "download_url_not_allowed": {
+      "message": "Downloading this URL from {origin} is not allowed. To allow it, add the URL to `allowlist_external_urls` in the `homeassistant` configuration."
+    },
     "max_length_exceeded": {
       "message": "Value {value} for property {property_name} has a maximum length of {max_length} characters."
     },
@@ -689,10 +725,6 @@
     "deprecated_system_packages_yaml_integration": {
       "description": "The {integration_title} integration is being removed as it depends on system packages that can only be installed on systems running a deprecated architecture. To resolve this, remove the {domain} entry from your configuration.yaml file and restart Home Assistant.",
       "title": "The {integration_title} integration is being removed"
-    },
-    "deprecated_trigger_behavior": {
-      "description": "An automation, script or template entity uses the trigger behavior option `{deprecated_behavior}`, which has been renamed to `{new_behavior}`. The old value still works for now, but support for it will be removed in a future release.\n\nTo fix this issue, open each affected automation or script in the editor and save it again; Home Assistant will automatically detect and update the deprecated option. Alternatively, edit your configuration files (for example `automations.yaml`) directly and change `behavior: {deprecated_behavior}` to `behavior: {new_behavior}` in the options of your triggers. Leave the `behavior` option of conditions unchanged, as conditions still use `any` and `all`. Restart Home Assistant afterwards.",
-      "title": "Deprecated trigger behavior option in use"
     },
     "deprecated_yaml": {
       "description": "Configuring {integration_title} using YAML is being removed.\n\nYour existing YAML configuration has been imported into the UI automatically.\n\nRemove the `{domain}` configuration from your configuration.yaml file and restart Home Assistant to fix this issue.",

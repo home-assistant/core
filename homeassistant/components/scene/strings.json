@@ -16,8 +16,8 @@
           "name": "Entities state"
         },
         "transition": {
-          "description": "Time it takes the devices to transition into the states defined in the scene.",
-          "name": "Transition"
+          "description": "[%key:component::scene::services::turn_on::fields::transition::description%]",
+          "name": "[%key:component::scene::services::turn_on::fields::transition::name%]"
         }
       },
       "name": "Apply scene"

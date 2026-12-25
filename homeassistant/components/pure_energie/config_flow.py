@@ -95,10 +95,7 @@ class PureEnergieFlowHandler(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="zeroconf_confirm",
-            description_placeholders={
-                "name": "Pure Energie Meter",
-                "model": self.discovered_device.model,
-            },
+            description_placeholders={"model": self.discovered_device.model},
         )
 
     async def _async_get_device(self, host: str) -> Device:
