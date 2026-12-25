@@ -40,8 +40,8 @@ from .client import async_publish, async_subscribe_internal
 from .const import (
     ATTR_DISCOVERY_HASH,
     ATTR_DISCOVERY_PAYLOAD,
-    ATTR_DISCOVERY_REJECTED_PAYLOAD,
     ATTR_DISCOVERY_TOPIC,
+    ATTR_DISCOVERY_UPDATE_REJECTED,
     CONF_AVAILABILITY,
     CONF_CHILD_DEVICE,
     CONF_CHILD_DEVICES,
@@ -357,8 +357,6 @@ async def async_clear_removed_device_discovery_topics(
     # The topics that describe the removed child device, with their origin
     child_device_topics: dict[str, str] = {}
     other_topics: set[str] = set()
-    # The topics that also describe components of another device
-    other_device_topics: set[str] = set()
     # A pending component can already have entities, while its platform is loaded
     for payload in chain(
         (
@@ -366,10 +364,8 @@ async def async_clear_removed_device_discovery_topics(
             for disabled in mqtt_data.discovery_discovered_and_disabled.values()
         ),
         (
-            discovery_data[key]
+            discovery_data[ATTR_DISCOVERY_PAYLOAD]
             for discovery_data in mqtt_data.discovery_already_discovered.values()
-            for key in (ATTR_DISCOVERY_PAYLOAD, ATTR_DISCOVERY_REJECTED_PAYLOAD)
-            if key in discovery_data
         ),
         (
             payload
@@ -390,10 +386,9 @@ async def async_clear_removed_device_discovery_topics(
             },
             config_entry_id=config_entry_id,
         )
-        topic: str = payload.discovery_data[ATTR_DISCOVERY_TOPIC]
         if main_device_id not in (device.id for device in devices):
-            other_device_topics.add(topic)
             continue
+        topic: str = payload.discovery_data[ATTR_DISCOVERY_TOPIC]
         if (
             child_device := device_config.get(CONF_CHILD_DEVICE)
         ) and not identifiers.isdisjoint(child_device[CONF_IDENTIFIERS]):
@@ -443,14 +438,26 @@ async def async_clear_removed_device_discovery_topics(
                     "topic": ", ".join(shared_topics),
                 },
             )
+        # The topic of a rejected update, like a parent change, is needed to
+        # add the child device again after a reload
+        rejected_topics = {
+            discovery_data[ATTR_DISCOVERY_TOPIC]
+            for discovery_data in chain(
+                mqtt_data.discovery_already_discovered.values(),
+                (
+                    disabled.discovery_data
+                    for disabled in mqtt_data.discovery_discovered_and_disabled.values()
+                ),
+            )
+            if discovery_data.get(ATTR_DISCOVERY_UPDATE_REJECTED)
+        }
         if not configured_entity_ids:
             # Remove the child device first, so its parent device can be cleaned up
             device_registry.async_remove_device(device_entry.id)
             await async_cleanup_device_registry(hass, main_device_id, config_entry_id)
         if device_registry.async_get(main_device_id) is not None:
             topics = set(child_device_topics)
-        # After a parent change, the topic also describes the new parent device
-        topics -= other_device_topics
+        topics -= rejected_topics
     for topic in sorted(topics):
         await async_publish(hass, topic, None, retain=True)
     if configured_entity_ids:

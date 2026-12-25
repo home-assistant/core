@@ -61,8 +61,8 @@ from .client import async_publish
 from .const import (
     ATTR_DISCOVERY_HASH,
     ATTR_DISCOVERY_PAYLOAD,
-    ATTR_DISCOVERY_REJECTED_PAYLOAD,
     ATTR_DISCOVERY_TOPIC,
+    ATTR_DISCOVERY_UPDATE_REJECTED,
     AVAILABILITY_ALL,
     AVAILABILITY_ANY,
     CONF_AVAILABILITY,
@@ -1435,6 +1435,8 @@ class MqttDiscoveryUpdateMixin(Entity):
             else:
                 # Non-empty, unchanged payload: Ignore to avoid changing states
                 _LOGGER.debug("Ignoring unchanged update for: %s", self.entity_id)
+                # The current config is sent again, so a rejected update is reverted
+                self._discovery_data.pop(ATTR_DISCOVERY_UPDATE_REJECTED, None)
                 send_discovery_done(self.hass, self._discovery_data)
 
     @override
@@ -2061,10 +2063,10 @@ class MqttEntity(
             # Cancel the update, the entity keeps its current config and device
             _log_device_info_error(err)
             # Removing the device must not clear the topic with the rejected config
-            self._discovery_data[ATTR_DISCOVERY_REJECTED_PAYLOAD] = discovery_payload
+            self._discovery_data[ATTR_DISCOVERY_UPDATE_REJECTED] = True
             return
         self._discovery_data[ATTR_DISCOVERY_PAYLOAD] = discovery_payload
-        self._discovery_data.pop(ATTR_DISCOVERY_REJECTED_PAYLOAD, None)
+        self._discovery_data.pop(ATTR_DISCOVERY_UPDATE_REJECTED, None)
         self._config = config
         self._setup_from_config(self._config)
         self._setup_common_attributes_from_config(self._config)

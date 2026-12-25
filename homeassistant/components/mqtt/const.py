@@ -11,8 +11,8 @@ from homeassistant.exceptions import TemplateError
 
 ATTR_DISCOVERY_HASH = "discovery_hash"
 ATTR_DISCOVERY_PAYLOAD = "discovery_payload"
-ATTR_DISCOVERY_REJECTED_PAYLOAD = "discovery_rejected_payload"
 ATTR_DISCOVERY_TOPIC = "discovery_topic"
+ATTR_DISCOVERY_UPDATE_REJECTED = "discovery_update_rejected"
 ATTR_PAYLOAD = "payload"
 ATTR_QOS = "qos"
 ATTR_RETAIN = "retain"

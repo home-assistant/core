@@ -2061,13 +2061,19 @@ async def test_remove_child_device_after_failed_parent_update(
 
 
 @pytest.mark.parametrize(
-    "parent_components",
+    ("parent_components", "disabled_by"),
     [
         pytest.param(
             {"cmps": {"sw2": {**DISCOVERY_SWITCH, "uniq_id": "sw2"}}},
+            None,
             id="topic_with_parent_component",
         ),
-        pytest.param({}, id="topic_with_child_device_only"),
+        pytest.param({}, None, id="topic_with_child_device_only"),
+        pytest.param(
+            {},
+            er.RegistryEntryDisabler.USER,
+            id="topic_with_disabled_child_device_entity",
+        ),
     ],
 )
 async def test_remove_child_device_to_move_it_to_new_parent(
@@ -2075,8 +2081,10 @@ async def test_remove_child_device_to_move_it_to_new_parent(
     hass_ws_client: WebSocketGenerator,
     mqtt_mock_entry: MqttMockHAClientGenerator,
     device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
     caplog: pytest.LogCaptureFixture,
     parent_components: dict[str, Any],
+    disabled_by: er.RegistryEntryDisabler | None,
 ) -> None:
     """Test removing a child device to move it to a new parent device.
 
@@ -2100,6 +2108,10 @@ async def test_remove_child_device_to_move_it_to_new_parent(
     async_fire_mqtt_message(hass, DEVICE_TOPIC, json.dumps(payload))
     await hass.async_block_till_done()
     assert REGISTRATION_WARNING in caplog.text
+    entity_id = entity_registry.async_get_entity_id("switch", DOMAIN, "sw1")
+    assert entity_id is not None
+    entity_registry.async_update_entity(entity_id, disabled_by=disabled_by)
+    await hass.async_block_till_done()
     mqtt_mock.async_publish.reset_mock()
 
     assert (await _remove_device(hass, hass_ws_client, child_device.id))["success"]
@@ -2118,6 +2130,75 @@ async def test_remove_child_device_to_move_it_to_new_parent(
     assert moved_child_device is not None
     assert moved_child_device.id == child_device.id
     assert moved_child_device.parent_device_id == new_parent.id
+
+
+async def test_remove_child_device_after_reverted_parent_change(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    device_registry: dr.DeviceRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test removing a child device after its parent device change was reverted."""
+    mqtt_mock = await mqtt_mock_entry()
+    payload: dict[str, Any] = {
+        "dev": {"ids": ["parent"], "name": "Parent"},
+        "o": {"name": "Foo2Mqtt"},
+        "cdevs": [{"ids": ["sub"], "name": "Sub", "cmps": {"sw1": DISCOVERY_SWITCH}}],
+    }
+    async_fire_mqtt_message(hass, DEVICE_TOPIC, json.dumps(payload))
+    await hass.async_block_till_done()
+    moved_payload = {**payload, "dev": {"ids": ["new_parent"], "name": "New parent"}}
+    async_fire_mqtt_message(hass, DEVICE_TOPIC, json.dumps(moved_payload))
+    await hass.async_block_till_done()
+    assert REGISTRATION_WARNING in caplog.text
+    # The publisher sends the current config again
+    async_fire_mqtt_message(hass, DEVICE_TOPIC, json.dumps(payload))
+    await hass.async_block_till_done()
+    child_device = _get_child_device(hass, device_registry, "sub")
+    assert child_device is not None
+    mqtt_mock.async_publish.reset_mock()
+
+    assert (await _remove_device(hass, hass_ws_client, child_device.id))["success"]
+    mqtt_mock.async_publish.assert_called_once_with(
+        DEVICE_TOPIC, None, 0, True, message_expiry_interval=None
+    )
+
+
+async def test_remove_parent_device_child_device_failed_to_move_to(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test removing the parent device a child device could not be moved to."""
+    mqtt_mock = await mqtt_mock_entry()
+    await _discover_switch(hass, "other", {"identifiers": ["other"], "name": "Other"})
+    payload: dict[str, Any] = {
+        "dev": {"ids": ["parent"], "name": "Parent"},
+        "o": {"name": "Foo2Mqtt"},
+        "cdevs": [{"ids": ["sub"], "name": "Sub", "cmps": {"sw": DISCOVERY_SWITCH}}],
+    }
+    async_fire_mqtt_message(hass, DEVICE_TOPIC, json.dumps(payload))
+    await hass.async_block_till_done()
+    payload["dev"] = {"ids": ["other"], "name": "Other"}
+    async_fire_mqtt_message(hass, DEVICE_TOPIC, json.dumps(payload))
+    await hass.async_block_till_done()
+    assert REGISTRATION_WARNING in caplog.text
+    other = _get_device(hass, device_registry, "other")
+    assert other is not None
+    mqtt_mock.async_publish.reset_mock()
+
+    assert (await _remove_device(hass, hass_ws_client, other.id))["success"]
+    # The topic describes the child device of the parent device that is kept
+    assert (
+        call(DEVICE_TOPIC, None, 0, True, message_expiry_interval=None)
+        not in mqtt_mock.async_publish.mock_calls
+    )
+    assert _get_child_device(hass, device_registry, "sub") is not None
+    assert entity_registry.async_get_entity_id("switch", DOMAIN, "sw1") is not None
 
 
 async def test_remove_parent_device_after_failed_move_to_existing_parent(
