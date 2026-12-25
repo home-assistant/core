@@ -495,6 +495,8 @@ AGENTS.md @home-assistant/core
 /tests/components/earn_e_p1/ @Miggets7
 /homeassistant/components/easyenergy/ @klaasnicolaas
 /tests/components/easyenergy/ @klaasnicolaas
+/homeassistant/components/ecobee/ @nkgilley
+/tests/components/ecobee/ @nkgilley
 /homeassistant/components/ecoforest/ @pjanuario
 /tests/components/ecoforest/ @pjanuario
 /homeassistant/components/econet/ @w1ll1am23
@@ -1179,8 +1181,8 @@ AGENTS.md @home-assistant/core
 /tests/components/lorawan/ @balloob
 /homeassistant/components/lovelace/ @home-assistant/frontend
 /tests/components/lovelace/ @home-assistant/frontend
-/homeassistant/components/luci/ @mzdrale
-/tests/components/luci/ @mzdrale
+/homeassistant/components/luci/ @mzdrale @kristbaum
+/tests/components/luci/ @mzdrale @kristbaum
 /homeassistant/components/luftdaten/ @fabaff @frenck
 /tests/components/luftdaten/ @fabaff @frenck
 /homeassistant/components/lunatone/ @MoonDevLT

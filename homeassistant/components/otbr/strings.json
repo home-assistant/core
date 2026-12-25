@@ -47,6 +47,9 @@
     "pending_dataset_unsupported": {
       "message": "The OTBR is too old to change the Thread network reliably. Update the OTBR, then restart Home Assistant and try again."
     },
+    "router_dataset_invalid": {
+      "message": "The OTBR returned a dataset that could not be parsed"
+    },
     "router_has_no_dataset": {
       "message": "The OTBR is not part of a Thread network"
     }

@@ -51,10 +51,10 @@ pyserial==3.5
 pyspeex-noise==1.0.2
 python-slugify==9.2.1
 PyTurboJPEG==1.8.3
-PyYAML==6.0.4
+PyYAML==6.0.5
 requests==2.34.2
 rf-protocols==4.3.0
-securetar==2026.12.1
+securetar==2026.12.2
 SQLAlchemy==2.1.10
 standard-aifc==3.13.0
 standard-telnetlib==3.13.0

@@ -1,7 +1,7 @@
 """Support for Ecobee Thermostats."""
 
 import collections
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 from homeassistant.components.climate import (
     FAN_AUTO,
@@ -117,6 +117,8 @@ async def async_setup_entry(
     """Set up the ecobee thermostat."""
 
     data = config_entry.runtime_data
+    if TYPE_CHECKING:
+        assert data.ecobee.thermostats is not None
     entities = []
 
     for index in range(len(data.ecobee.thermostats)):
@@ -174,7 +176,7 @@ class Thermostat(ClimateEntity):
         self.thermostat_index = thermostat_index
         self.thermostat = thermostat
         self._attr_unique_id = self.thermostat["identifier"]
-        self.vacation = None
+        self.vacation: str | None = None
         self._last_active_hvac_mode = HVACMode.HEAT_COOL
         self._last_hvac_mode_before_aux_heat = HVACMode.HEAT_COOL
         self._hass = hass
@@ -484,7 +486,7 @@ class Thermostat(ClimateEntity):
         self.update_without_throttle = True
 
         # If we are currently in vacation mode, cancel it.
-        if self.preset_mode == PRESET_VACATION:
+        if self.preset_mode == PRESET_VACATION and self.vacation is not None:
             self.data.ecobee.delete_vacation(self.thermostat_index, self.vacation)
 
         if preset_mode == PRESET_AWAY_INDEFINITELY:
@@ -679,6 +681,14 @@ class Thermostat(ClimateEntity):
         """Set the sensors used on a climate for a thermostat."""
         if preset_mode is None:
             preset_mode = self.preset_mode
+            if preset_mode is None:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="invalid_preset",
+                    translation_placeholders={
+                        "options": ", ".join(self._preset_modes.values())
+                    },
+                )
 
         # Check if climate is an available preset option.
         elif preset_mode not in self._preset_modes.values():
