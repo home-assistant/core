@@ -19,6 +19,30 @@ PARALLEL_UPDATES = 0
 ENGAGED_LATCH_VALUES = frozenset(
     {TessieChargeCableLockStates.ENGAGED, "ChargePortLatchEngaged"}
 )
+DISENGAGED_LATCH_VALUES = frozenset(
+    {
+        TessieChargeCableLockStates.DISENGAGED,
+        "Blocking",
+        "ChargePortLatchDisengaged",
+        "ChargePortLatchBlocking",
+    }
+)
+
+
+def _parse_locked(value: Any) -> bool | None:
+    """Parse a streamed or snapshot Locked value."""
+    return value if isinstance(value, bool) else None
+
+
+def _parse_latch(value: Any) -> bool | None:
+    """Parse a streamed or snapshot ChargePortLatch value."""
+    if not isinstance(value, str):
+        return None
+    if value in ENGAGED_LATCH_VALUES:
+        return True
+    if value in DISENGAGED_LATCH_VALUES:
+        return False
+    return None
 
 
 async def async_setup_entry(
@@ -86,13 +110,13 @@ class TessieStreamingLockEntity(TessieStreamEntity, LockEntity):
     @override
     def _apply_snapshot(self, data: dict[str, Any]) -> None:
         """Hydrate lock state from a /state snapshot."""
-        self._attr_is_locked = self.get_initial()
+        self._attr_is_locked = _parse_locked(data.get(self.data_key))
 
     @override
     async def async_added_to_hass(self) -> None:
         """Subscribe to Locked telemetry updates."""
         await super().async_added_to_hass()
-        self._listen_field("Locked", self._handle_locked)
+        self._listen_field("Locked", self._handle_locked, _parse_locked)
 
     @callback
     def _handle_locked(self, value: bool | None) -> None:
@@ -103,16 +127,16 @@ class TessieStreamingLockEntity(TessieStreamEntity, LockEntity):
     @override
     async def async_lock(self, **kwargs: Any) -> None:
         """Lock the vehicle."""
-        await self.run(lock)
-        self._attr_is_locked = True
-        self.async_write_ha_state()
+        if await self.run(lock):
+            self._attr_is_locked = True
+            self.async_write_ha_state()
 
     @override
     async def async_unlock(self, **kwargs: Any) -> None:
         """Unlock the vehicle."""
-        await self.run(unlock)
-        self._attr_is_locked = False
-        self.async_write_ha_state()
+        if await self.run(unlock):
+            self._attr_is_locked = False
+            self.async_write_ha_state()
 
 
 class TessieCableLockEntity(TessieEntity, LockEntity):
@@ -158,21 +182,18 @@ class TessieStreamingCableLockEntity(TessieStreamEntity, LockEntity):
     @override
     def _apply_snapshot(self, data: dict[str, Any]) -> None:
         """Hydrate cable lock state from a /state snapshot."""
-        initial = self.get_initial()
-        self._attr_is_locked = (
-            None if initial is None else initial in ENGAGED_LATCH_VALUES
-        )
+        self._attr_is_locked = _parse_latch(data.get(self.data_key))
 
     @override
     async def async_added_to_hass(self) -> None:
         """Subscribe to ChargePortLatch telemetry updates."""
         await super().async_added_to_hass()
-        self._listen_field("ChargePortLatch", self._handle_latch)
+        self._listen_field("ChargePortLatch", self._handle_latch, _parse_latch)
 
     @callback
-    def _handle_latch(self, value: str | None) -> None:
+    def _handle_latch(self, value: bool | None) -> None:
         """Handle a streamed ChargePortLatch update."""
-        self._attr_is_locked = None if value is None else value in ENGAGED_LATCH_VALUES
+        self._attr_is_locked = value
         self.async_write_ha_state()
 
     @override
@@ -186,6 +207,6 @@ class TessieStreamingCableLockEntity(TessieStreamEntity, LockEntity):
     @override
     async def async_unlock(self, **kwargs: Any) -> None:
         """Unlock charge cable lock."""
-        await self.run(open_unlock_charge_port)
-        self._attr_is_locked = False
-        self.async_write_ha_state()
+        if await self.run(open_unlock_charge_port):
+            self._attr_is_locked = False
+            self.async_write_ha_state()

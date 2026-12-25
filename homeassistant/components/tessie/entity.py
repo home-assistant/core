@@ -141,10 +141,13 @@ class TessieStreamEntity(Entity):
     _attr_has_entity_name = True
     _attr_should_poll = False
     _disconnect_unsub: CALLBACK_TYPE | None = None
-    _last_update_at: float = 0.0
+    _last_live_update_at: float = 0.0
+    _last_live_update_has_ts: bool = False
+    _last_stream_valid: bool = True
+    _last_command_at: float = 0.0
+    _command_pending: bool = False
     _last_stream_ts_ms: float = 0.0
     _last_snapshot_ts_ms: float = 0.0
-    _last_command_ts_ms: float = 0.0
 
     def __init__(
         self,
@@ -164,7 +167,7 @@ class TessieStreamEntity(Entity):
         self._initial_data = vehicle.data_coordinator.data
         self.key = key
         self.data_key = data_key or key
-        if self.data_key in self._initial_data:
+        if self._initial_data.get(self.data_key) is not None:
             self._last_snapshot_ts_ms = (
                 self._snapshot_timestamp_ms(self._initial_data) or 0.0
             )
@@ -194,12 +197,11 @@ class TessieStreamEntity(Entity):
         if not isinstance(created_at, str):
             return None
         parsed = dt_util.parse_datetime(created_at)
-        return None if parsed is None else parsed.timestamp() * 1000
-
-    def _record_command_update(self) -> None:
-        """Record timestamps for an optimistic command completion."""
-        self._last_update_at = time.monotonic()
-        self._last_command_ts_ms = time.time() * 1000
+        return (
+            None
+            if parsed is None or parsed.tzinfo is None
+            else parsed.timestamp() * 1000
+        )
 
     def _snapshot_timestamp_ms(self, data: dict[str, Any]) -> float | None:
         """Return the epoch-ms timestamp for this entity's section in a /state snapshot."""
@@ -214,25 +216,52 @@ class TessieStreamEntity(Entity):
         ]
         return max(timestamps) if timestamps else None
 
-    def _listen_field(self, field_name: str, handler: Callable[[Any], None]) -> None:
+    def _listen_field(
+        self,
+        field_name: str,
+        handler: Callable[[Any], None],
+        parser: Callable[[Any], Any] | None = None,
+    ) -> None:
         """Subscribe to a telemetry field and order updates by source timestamp."""
 
         @callback
         def _wrapped(value: Any) -> None:
+            metadata = self.stream_vehicle.last_metadata
+            is_resend = bool(metadata and metadata.get("isResend"))
             frame_ts = self._frame_timestamp_ms()
             last_vehicle_ts = max(self._last_stream_ts_ms, self._last_snapshot_ts_ms)
             if (
-                frame_ts is not None
-                and last_vehicle_ts > 0
-                and frame_ts < last_vehicle_ts
+                is_resend
+                and frame_ts is None
+                and (
+                    self._command_pending
+                    or last_vehicle_ts > 0
+                    or self._last_live_update_at > 0
+                )
             ):
                 return
-            self._last_update_at = time.monotonic()
-            self._last_stream_ts_ms = (
-                frame_ts if frame_ts is not None else time.time() * 1000
-            )
+            if (
+                frame_ts is not None
+                and last_vehicle_ts > 0
+                and (
+                    frame_ts < last_vehicle_ts
+                    or (self._command_pending and frame_ts <= last_vehicle_ts)
+                )
+            ):
+                return
+            parsed = parser(value) if parser is not None else value
+            if parsed is not None:
+                if not is_resend:
+                    self._last_live_update_at = time.monotonic()
+                    self._last_live_update_has_ts = frame_ts is not None
+                self._last_stream_valid = True
+                self._command_pending = False
+                if frame_ts is not None:
+                    self._last_stream_ts_ms = frame_ts
+            else:
+                self._last_stream_valid = False
             self._attr_available = True
-            handler(value)
+            handler(parsed)
 
         self.async_on_remove(self.stream_vehicle.listen_field(field_name, _wrapped))
 
@@ -241,24 +270,66 @@ class TessieStreamEntity(Entity):
         """Hydrate entity state from a /state snapshot."""
 
     @callback
+    def _restore_available(self) -> None:
+        """Restore entity availability if currently marked unavailable."""
+        if not self._attr_available:
+            self._attr_available = True
+            self.async_write_ha_state()
+
+    @callback
     def _handle_rehydrate(self, data: dict[str, Any], connected_at: float) -> bool:
         """Rehydrate from /state unless a fresher update arrived; return True when done."""
-        if self._last_update_at >= connected_at:
-            return True
-        if self.data_key not in data:
+        if (
+            self._command_pending
+            and self.vehicle.data_coordinator.last_refresh_started_at
+            < self._last_command_at
+        ):
             return False
+        if data.get(self.data_key) is None:
+            return self._last_live_update_at >= connected_at and self._last_stream_valid
         snapshot_ts = self._snapshot_timestamp_ms(data)
-        last_live_ts = max(self._last_stream_ts_ms, self._last_command_ts_ms)
-        if snapshot_ts is not None and (
-            (last_live_ts > 0 and snapshot_ts <= last_live_ts)
+        last_vehicle_ts = max(self._last_stream_ts_ms, self._last_snapshot_ts_ms)
+        if (
+            self._last_live_update_at >= connected_at
+            and self._last_stream_valid
+            and (
+                snapshot_ts is None
+                or not self._last_live_update_has_ts
+                or (
+                    self._last_stream_ts_ms > 0
+                    and snapshot_ts <= self._last_stream_ts_ms
+                )
+            )
+        ):
+            self._restore_available()
+            return True
+        if snapshot_ts is None:
+            if last_vehicle_ts > 0 or self._command_pending:
+                return False
+        elif (
+            (
+                self._command_pending
+                and last_vehicle_ts > 0
+                and snapshot_ts <= last_vehicle_ts
+            )
+            or (self._last_stream_ts_ms > 0 and snapshot_ts < self._last_stream_ts_ms)
             or (
                 self._last_snapshot_ts_ms > 0
                 and snapshot_ts < self._last_snapshot_ts_ms
             )
         ):
             return False
+        elif (
+            self._last_stream_ts_ms > 0
+            and snapshot_ts == self._last_stream_ts_ms
+            and self._last_stream_valid
+        ):
+            self._restore_available()
+            return True
         self._initial_data = data
         self._apply_snapshot(data)
+        self._last_stream_valid = True
+        self._command_pending = False
         self._attr_available = True
         if snapshot_ts is not None:
             self._last_snapshot_ts_ms = max(self._last_snapshot_ts_ms, snapshot_ts)
@@ -279,7 +350,11 @@ class TessieStreamEntity(Entity):
             self._cancel_disconnect_timer()
             return
 
-        if self._disconnect_unsub is None and self._attr_available:
+        if (
+            self._disconnect_unsub is None
+            and self._attr_available
+            and not self.hass.is_stopping
+        ):
             self._disconnect_unsub = async_call_later(
                 self.hass,
                 STREAM_DISCONNECT_GRACE_PERIOD,
@@ -290,6 +365,8 @@ class TessieStreamEntity(Entity):
     def _mark_unavailable(self, _now: datetime) -> None:
         """Mark the entity unavailable after the disconnect grace period expires."""
         self._disconnect_unsub = None
+        if self.hass.is_stopping:
+            return
         self._attr_available = False
         self.async_write_ha_state()
 
@@ -301,23 +378,34 @@ class TessieStreamEntity(Entity):
         self,
         command: Callable[..., Awaitable[dict[str, Any]]] | Awaitable[dict[str, Any]],
         **kargs: Any,
-    ) -> None:
-        """Run a legacy tessie_api command function or awaitable Vehicle command."""
+    ) -> bool:
+        """Run a command and return True if no live telemetry arrived during execution."""
+        live_before = self._last_live_update_at
+        coordinator_ts = (
+            self._snapshot_timestamp_ms(self.vehicle.data_coordinator.data)
+            if self.vehicle.data_coordinator.data
+            else None
+        )
         if isawaitable(command):
             await handle_command(command)
-            self._record_command_update()
-            return
-
-        await handle_legacy_command(
-            command(
-                session=self._session,
-                vin=self.vin,
-                api_key=self._api_key,
-                **kargs,
-            ),
-            name=getattr(self, "name", self.entity_id),
-        )
-        self._record_command_update()
+        else:
+            await handle_legacy_command(
+                command(
+                    session=self._session,
+                    vin=self.vin,
+                    api_key=self._api_key,
+                    **kargs,
+                ),
+                name=getattr(self, "name", self.entity_id),
+            )
+        if self._last_live_update_at != live_before:
+            return False
+        if coordinator_ts is not None:
+            self._last_snapshot_ts_ms = max(self._last_snapshot_ts_ms, coordinator_ts)
+        self._last_command_at = time.monotonic()
+        self._command_pending = True
+        self._last_stream_valid = True
+        return True
 
 
 class TessieEnergyEntity(TessieBaseEntity):

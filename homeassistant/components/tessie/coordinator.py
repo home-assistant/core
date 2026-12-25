@@ -3,6 +3,7 @@
 from datetime import timedelta
 from http import HTTPStatus
 import logging
+import time
 from typing import TYPE_CHECKING, Any, override
 
 from aiohttp import ClientError, ClientResponseError
@@ -46,6 +47,7 @@ class TessieStateUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Class to manage fetching data from the Tessie API."""
 
     config_entry: TessieConfigEntry
+    last_refresh_started_at: float = 0.0
 
     def __init__(
         self,
@@ -73,6 +75,7 @@ class TessieStateUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @override
     async def _async_update_data(self) -> dict[str, Any]:
         """Update vehicle data using Tessie API."""
+        self.last_refresh_started_at = time.monotonic()
         try:
             vehicle = await self.api.state(use_cache=True)
         except (InvalidToken, MissingToken) as e:
