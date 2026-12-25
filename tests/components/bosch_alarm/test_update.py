@@ -161,7 +161,11 @@ async def test_slow_catalog_fetch(
     mock_fetch_catalog: AsyncMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test a slow catalog fetch does not block setup and survives a reload."""
+    """Test a pending catalog fetch is shared, blocks no panel and survives a reload."""
+    second_entry = MockConfigEntry(
+        domain=DOMAIN, unique_id="second_panel", data=mock_config_entry.data
+    )
+    second_entry.add_to_hass(hass)
     catalog = mock_fetch_catalog.return_value
     fetch_done = asyncio.Event()
 
@@ -173,15 +177,18 @@ async def test_slow_catalog_fetch(
     async with asyncio.timeout(5):
         await setup_integration(hass, mock_config_entry)
     assert mock_config_entry.state is ConfigEntryState.LOADED
-    assert hass.states.get(PANEL_ENTITY_ID).state == STATE_UNAVAILABLE
-    assert hass.states.get(MODULE_ENTITY_ID).state == STATE_UNAVAILABLE
+    assert second_entry.state is ConfigEntryState.LOADED
+    assert [state.state for state in hass.states.async_all(UPDATE_DOMAIN)] == [
+        STATE_UNAVAILABLE
+    ] * 4
 
     await hass.config_entries.async_reload(mock_config_entry.entry_id)
     fetch_done.set()
     await hass.async_block_till_done(wait_background_tasks=True)
     assert mock_fetch_catalog.call_count == 1
-    assert hass.states.get(PANEL_ENTITY_ID).state == STATE_ON
-    assert hass.states.get(MODULE_ENTITY_ID).state == STATE_ON
+    assert [state.state for state in hass.states.async_all(UPDATE_DOMAIN)] == [
+        STATE_ON
+    ] * 4
 
 
 @pytest.mark.parametrize("model", ["solution_3000"])
