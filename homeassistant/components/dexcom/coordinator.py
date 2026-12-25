@@ -86,6 +86,10 @@ class DexcomCoordinator(DataUpdateCoordinator[GlucoseReading | None]):
                 translation_domain=DOMAIN,
                 translation_key="session_error",
             ) from error
+        except Exception:
+            # Timeouts and other failures also break the streak
+            self._account_errors = 0
+            raise
         self._account_errors = 0
         self.update_interval = self._next_interval(reading)
         return reading

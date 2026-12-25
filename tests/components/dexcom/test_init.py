@@ -137,14 +137,18 @@ async def test_update_account_errors_must_be_consecutive(
         SessionError,
         AccountError,
         AccountError,
+        TimeoutError,
+        AccountError,
+        AccountError,
     ):
         with patch(
             "homeassistant.components.dexcom.Dexcom.get_current_glucose_reading",
             side_effect=side_effect,
-        ):
+        ) as mock_reading:
             freezer.tick(timedelta(seconds=180))
             async_fire_time_changed(hass)
             await hass.async_block_till_done()
+            mock_reading.assert_called_once()
 
     assert not hass.config_entries.flow.async_progress()
     assert entry.state is ConfigEntryState.LOADED
