@@ -328,6 +328,8 @@ def shutter_control_device(
     level: float = 1.0,
     operation_state: ShutterControlService.State = ShutterControlService.State.STOPPED,
     calibrated: bool = True,
+    reference_moving_time_top_to_bottom_ms: int | None = None,
+    reference_moving_time_bottom_to_top_ms: int | None = None,
 ) -> SHCShutterControl:
     """Build a minimal device double for the shutter_controls/micromodule_shutter_controls buckets."""
     device = create_autospec(SHCShutterControl, instance=True, spec_set=True)
@@ -343,6 +345,12 @@ def shutter_control_device(
     device.level = level
     device.operation_state = operation_state
     device.calibrated = calibrated
+    device.reference_moving_time_top_to_bottom_ms = (
+        reference_moving_time_top_to_bottom_ms
+    )
+    device.reference_moving_time_bottom_to_top_ms = (
+        reference_moving_time_bottom_to_top_ms
+    )
     return device
 
 
@@ -352,6 +360,8 @@ def micromodule_shutter_control_device(
     communication_quality: CommunicationQualityService.State = (
         CommunicationQualityService.State.GOOD
     ),
+    reference_moving_time_top_to_bottom_ms: int | None = None,
+    reference_moving_time_bottom_to_top_ms: int | None = None,
 ) -> SHCMicromoduleShutterControl:
     """Build a minimal device double for the micromodule_shutter_controls bucket."""
     device = create_autospec(SHCMicromoduleShutterControl, instance=True, spec_set=True)
@@ -365,6 +375,12 @@ def micromodule_shutter_control_device(
     device.deleted = False
     device.status = "AVAILABLE"
     device.communicationquality = communication_quality
+    device.reference_moving_time_top_to_bottom_ms = (
+        reference_moving_time_top_to_bottom_ms
+    )
+    device.reference_moving_time_bottom_to_top_ms = (
+        reference_moving_time_bottom_to_top_ms
+    )
     return device
 
 
@@ -378,6 +394,8 @@ def micromodule_blinds_device(
     communication_quality: CommunicationQualityService.State = (
         CommunicationQualityService.State.GOOD
     ),
+    reference_moving_time_top_to_bottom_ms: int | None = None,
+    reference_moving_time_bottom_to_top_ms: int | None = None,
 ) -> SHCMicromoduleBlinds:
     """Build a minimal device double for the micromodule_blinds bucket."""
     device = create_autospec(SHCMicromoduleBlinds, instance=True, spec_set=True)
@@ -395,6 +413,12 @@ def micromodule_blinds_device(
     device.operation_state = operation_state
     device.calibrated = calibrated
     device.communicationquality = communication_quality
+    device.reference_moving_time_top_to_bottom_ms = (
+        reference_moving_time_top_to_bottom_ms
+    )
+    device.reference_moving_time_bottom_to_top_ms = (
+        reference_moving_time_bottom_to_top_ms
+    )
     return device
 
 
