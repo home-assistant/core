@@ -367,7 +367,7 @@
     'supported_features': 0,
     'translation_key': 'temperature_offset',
     'unique_id': '123456789ABCDEFGH_temperature_offset',
-    'unit_of_measurement': None,
+    'unit_of_measurement': <UnitOfTemperature.CELSIUS: '°C'>,
   })
 # ---
 # name: test_states[number.my_device_temperature_offset-state]
@@ -379,6 +379,7 @@
       <NumberEntityCapabilityAttribute.MIN: 'min'>: -10,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 1.0,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTemperature.CELSIUS: '°C'>,
     }),
     'context': <ANY>,
     'entity_id': 'number.my_device_temperature_offset',
