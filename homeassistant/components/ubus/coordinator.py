@@ -75,6 +75,9 @@ REQUEST_TIMEOUT = 30.0
 # Hostnames change slowly; reread the lease store at most this often, and
 # immediately for a client that has never been named.
 LEASE_REREAD_INTERVAL = timedelta(minutes=10)
+# The lease cache's never-read sentinel: an empty lease response is a read,
+# not an unread cache, and must not force a read on every poll (§1).
+LEASE_NEVER_READ = datetime.min.replace(tzinfo=dt_util.UTC)
 
 
 class UbusNoInterfacesError(UbusError):
@@ -280,7 +283,7 @@ class _UbusHost:
         self._hostapd: tuple[str, ...] = ()
         self._mac2name: dict[str, str] = {}
         self._unnamed: set[str] = set()
-        self._last_lease_read = datetime.min.replace(tzinfo=dt_util.UTC)
+        self._last_lease_read = LEASE_NEVER_READ
 
     async def poll(self) -> PollOutcome:
         """Read the client tables and the lease store; stamp every WiFi client.
@@ -342,7 +345,7 @@ class _UbusHost:
         unnamed = authorized - self._mac2name.keys()
         now = dt_util.utcnow()
         if (
-            not self._mac2name
+            self._last_lease_read == LEASE_NEVER_READ
             or unnamed - self._unnamed
             or (unnamed and now - self._last_lease_read >= LEASE_REREAD_INTERVAL)
         ):

@@ -383,6 +383,38 @@ async def test_router_metadata_is_read_once(
     assert client.get_hostapd_clients.call_count == 4
 
 
+async def test_an_empty_lease_store_is_still_throttled(
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+    mock_ubus_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """An empty lease read is a read, not an unread cache (§1).
+
+    A router with no leases at all answers with an empty table: the empty
+    result must not read as "never read", or every round would hit the DHCP
+    store instead of respecting the ten-minute throttle.
+    """
+    entry = _entry(hass)
+    # The first refresh is entry-setup's call, made while the entry is being
+    # set up; the interval mechanics under test start from there.
+    entry.mock_state(hass, ConfigEntryState.SETUP_IN_PROGRESS)
+    coordinator = _coordinator(hass, engine, entry)
+    client = mock_ubus_client.return_value
+    client.get_dnsmasq_leases.return_value = ()
+    await coordinator.async_config_entry_first_refresh()
+    await _settle(hass)
+    # First round: the empty lease store is read once.
+    assert client.get_dnsmasq_leases.call_count == 1
+
+    freezer.tick(timedelta(seconds=POLL_INTERVAL + 1))
+    async_fire_time_changed(hass)
+    await _settle(hass)
+
+    # The empty store stays read: the lease read is not repeated every round.
+    assert client.get_dnsmasq_leases.call_count == 1
+
+
 async def test_round_is_a_request_not_a_wait(
     hass: HomeAssistant,
     engine: PresenceEngine,
