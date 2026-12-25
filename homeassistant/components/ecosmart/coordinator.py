@@ -15,7 +15,7 @@ from aioecosmart import (
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DOMAIN, LOGGER, SPOT_SCAN_INTERVAL
@@ -43,7 +43,7 @@ class EcosmartCoordinator(DataUpdateCoordinator[dict[str, Spot]]):
     result is keyed by POC and then serves every entity that needs it.
 
     Every later refresh first checks which connection points the key covers. If
-    that no longer matches the devices, the entry reloads to put them right.
+    that no longer matches the devices, or the key is refused, the entry reloads.
     """
 
     config_entry: EcosmartConfigEntry
@@ -72,41 +72,52 @@ class EcosmartCoordinator(DataUpdateCoordinator[dict[str, Spot]]):
         """Return whether the devices no longer match what the key covers.
 
         A connection point that came from another ecosmart account gets no
-        device here until that account has let go of its own.
+        device here for as long as that account is loaded and has its sensor.
         """
         if set(identity.allowed_icps) != set(self.identity.allowed_icps):
             return True
-        device_registry = dr.async_get(self.hass)
+        entity_registry = er.async_get(self.hass)
+        taken = {
+            entity.unique_id
+            for entry in self.hass.config_entries.async_loaded_entries(DOMAIN)
+            for entity in er.async_entries_for_config_entry(
+                entity_registry, entry.entry_id
+            )
+        }
         return any(
-            not device_registry.async_get_devices(identifiers={(DOMAIN, scope.icp)})
-            for scope in identity.allowed_icps
+            f"{scope.icp}-spot_price" not in taken for scope in identity.allowed_icps
         )
+
+    def _reload(self) -> dict[str, Spot]:
+        """Reload the entry and return the prices to show until then.
+
+        Leaves the entry alone when it was unloaded or reloaded while the
+        request was pending.
+        """
+        if (
+            self.config_entry.state is ConfigEntryState.LOADED
+            and self.config_entry.runtime_data is self
+        ):
+            self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
+        return self.data
 
     @override
     async def _async_update_data(self) -> dict[str, Spot]:
         """Fetch every grid exit point at once."""
         try:
             # Setup has only just fetched the identity for the first refresh.
-            if self.data is not None:
-                identity = await self.client.me()
-                # The entry may have been reloaded or unloaded in the meantime.
-                if (
-                    self.config_entry.state is not ConfigEntryState.LOADED
-                    or self.config_entry.runtime_data is not self
-                ):
-                    return self.data
-                if self._needs_reload(identity):
-                    self.hass.config_entries.async_schedule_reload(
-                        self.config_entry.entry_id
-                    )
-                    return self.data
+            if self.data is not None and self._needs_reload(await self.client.me()):
+                return self._reload()
             results = await asyncio.gather(
                 *(self.client.spot(poc) for poc in self.pocs)
             )
         except EcosmartAuthError as err:
-            raise ConfigEntryAuthFailed(
-                translation_domain=DOMAIN, translation_key="invalid_auth"
-            ) from err
+            if self.data is None:
+                raise ConfigEntryAuthFailed(
+                    translation_domain=DOMAIN, translation_key="invalid_auth"
+                ) from err
+            # Setup asks for a new key, and lets another account take over.
+            return self._reload()
         except EcosmartRateLimitError as err:
             # During the first refresh Home Assistant passes this delay on to
             # the config entry retry, so setup waits for it too.

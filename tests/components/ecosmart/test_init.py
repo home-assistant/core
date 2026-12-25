@@ -1,6 +1,7 @@
 """Test the ecosmart integration setup and unload."""
 
 import asyncio
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import replace
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
@@ -23,7 +24,11 @@ from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
     HomeAssistantService,
 )
-from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
+from homeassistant.config_entries import (
+    SOURCE_REAUTH,
+    ConfigEntryDisabler,
+    ConfigEntryState,
+)
 from homeassistant.const import CONF_API_KEY, CommonServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -32,6 +37,8 @@ from homeassistant.setup import async_setup_component
 
 from . import setup_integration
 from .conftest import TEST_API_KEY, TEST_ICP, TEST_POC, load_identity, load_spot
+
+MOVING_ICP = "0000123456AB124"
 
 
 def _spot_price(
@@ -45,6 +52,55 @@ def _spot_price(
     state = hass.states.get(entity_id)
     assert state is not None
     return state.state
+
+
+def _account(entity_registry: er.EntityRegistry, icp: str) -> str | None:
+    """Return which entry has a property's spot price sensor."""
+    entity_id = entity_registry.async_get_entity_id(
+        "sensor", DOMAIN, f"{icp}-spot_price"
+    )
+    assert entity_id is not None
+    return entity_registry.entities[entity_id].config_entry_id
+
+
+async def _poll(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
+    """Let every account poll once."""
+    freezer.tick(SPOT_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+@pytest.fixture
+async def other_account(
+    hass: HomeAssistant,
+    mock_ecosmart_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> AsyncGenerator[tuple[MockConfigEntry, AsyncMock]]:
+    """Set up two accounts that both cover a property the first one has."""
+    identity = load_identity()
+    moving = replace(identity.allowed_icps[0], icp=MOVING_ICP)
+    mock_ecosmart_client.me.return_value = replace(
+        identity, allowed_icps=[*identity.allowed_icps, moving]
+    )
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="other",
+        unique_id="ACC-000001",
+        data={CONF_API_KEY: "ecos_live_other"},
+    )
+    client = AsyncMock(spec=EcosmartClient)
+    client.me.return_value = replace(
+        identity, account_ref="ACC-000001", allowed_icps=[moving]
+    )
+    client.spot.return_value = load_spot()
+    clients = {TEST_API_KEY: mock_ecosmart_client, "ecos_live_other": client}
+    with patch(
+        "homeassistant.components.ecosmart.EcosmartClient",
+        side_effect=lambda api_key, session: clients[api_key],
+    ):
+        await setup_integration(hass, mock_config_entry)
+        await setup_integration(hass, entry)
+        yield entry, client
 
 
 async def test_setup_and_unload(
@@ -487,6 +543,28 @@ async def test_later_me_auth_failure_keeps_devices_and_starts_reauth(
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
 
 
+@pytest.mark.parametrize("failing_call", ["me", "spot"])
+async def test_refusal_that_clears_needs_no_new_key(
+    hass: HomeAssistant,
+    mock_ecosmart_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    failing_call: str,
+) -> None:
+    """Test a key that is refused only once goes on without a reauth flow."""
+    await setup_integration(hass, mock_config_entry)
+    call = getattr(mock_ecosmart_client, failing_call)
+    call.side_effect = [EcosmartAuthError("nope"), call.return_value]
+
+    await _poll(hass, freezer)
+
+    assert call.await_count == 3
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert not hass.config_entries.flow.async_progress()
+    assert _spot_price(hass, entity_registry, TEST_ICP) == "0.23"
+
+
 async def test_later_me_connection_error_keeps_devices(
     hass: HomeAssistant,
     mock_ecosmart_client: AsyncMock,
@@ -523,7 +601,7 @@ async def test_new_icp_is_added(
     """Test a property that joins the account appears on the next poll."""
     identity = load_identity()
     # On the same grid exit point, so the fetched prices do not change at all.
-    joining = replace(identity.allowed_icps[0], icp="0000123456AB124")
+    joining = replace(identity.allowed_icps[0], icp=MOVING_ICP)
     await setup_integration(hass, mock_config_entry)
 
     mock_ecosmart_client.me.return_value = replace(
@@ -607,7 +685,7 @@ async def test_icp_moved_to_another_poc(
     """Test a property moved to another grid exit point shows that one's price."""
     identity = load_identity()
     staying = identity.allowed_icps[0]
-    moving = replace(staying, icp="0000123456AB124")
+    moving = replace(staying, icp=MOVING_ICP)
     prices = {TEST_POC: 0.23, "ISL0661": 9.87}
     mock_ecosmart_client.spot.side_effect = lambda poc: replace(
         load_spot(), poc=poc, price_cents_per_kwh_incl_gst=prices[poc]
@@ -633,75 +711,119 @@ async def test_icp_moved_to_another_poc(
     assert device.model == "ISL0661"
 
 
-@pytest.mark.parametrize("old_account_removed", [False, True])
+async def _drop_icp(
+    hass: HomeAssistant, entry: MockConfigEntry, client: AsyncMock
+) -> None:
+    """Take the property off the key of the old account."""
+    client.me.return_value = load_identity()
+
+
+async def _remove_entry(
+    hass: HomeAssistant, entry: MockConfigEntry, client: AsyncMock
+) -> None:
+    """Remove the old account."""
+    await hass.config_entries.async_remove(entry.entry_id)
+
+
+async def _disable_entry(
+    hass: HomeAssistant, entry: MockConfigEntry, client: AsyncMock
+) -> None:
+    """Disable the old account."""
+    await hass.config_entries.async_set_disabled_by(
+        entry.entry_id, ConfigEntryDisabler.USER
+    )
+
+
+async def _refuse_key(
+    hass: HomeAssistant, entry: MockConfigEntry, client: AsyncMock
+) -> None:
+    """Refuse the key of the old account."""
+    client.me.side_effect = EcosmartAuthError("revoked")
+
+
+@pytest.mark.parametrize(
+    "let_go",
+    [
+        pytest.param(_drop_icp, id="icp_dropped"),
+        pytest.param(_remove_entry, id="entry_removed"),
+        pytest.param(_disable_entry, id="entry_disabled"),
+        pytest.param(_refuse_key, id="key_refused"),
+    ],
+)
 async def test_icp_moved_to_another_account(
+    hass: HomeAssistant,
+    mock_ecosmart_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    other_account: tuple[MockConfigEntry, AsyncMock],
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    let_go: Callable[[HomeAssistant, MockConfigEntry, AsyncMock], Awaitable[None]],
+) -> None:
+    """Test a property follows to another account once the old one lets go."""
+    other_entry, other_client = other_account
+
+    # Waiting for it does not reload the new account at every poll.
+    other_client.me.reset_mock()
+    await _poll(hass, freezer)
+    other_client.me.assert_awaited_once()
+    assert _account(entity_registry, MOVING_ICP) == mock_config_entry.entry_id
+
+    await let_go(hass, mock_config_entry, mock_ecosmart_client)
+    # The new account can poll before the old one, so it may take a second poll.
+    await _poll(hass, freezer)
+    await _poll(hass, freezer)
+
+    assert _account(entity_registry, MOVING_ICP) == other_entry.entry_id
+    assert _spot_price(hass, entity_registry, MOVING_ICP) == "0.23"
+
+
+async def test_icp_returns_to_an_account_enabled_again(
+    hass: HomeAssistant,
+    mock_ecosmart_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    other_account: tuple[MockConfigEntry, AsyncMock],
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an account gets back a property that moved while it was disabled."""
+    other_entry, other_client = other_account
+    await _disable_entry(hass, mock_config_entry, mock_ecosmart_client)
+    await _poll(hass, freezer)
+    assert _account(entity_registry, MOVING_ICP) == other_entry.entry_id
+
+    await hass.config_entries.async_set_disabled_by(mock_config_entry.entry_id, None)
+    await _poll(hass, freezer)
+    assert _account(entity_registry, MOVING_ICP) == other_entry.entry_id
+
+    other_client.me.return_value = replace(
+        other_client.me.return_value, allowed_icps=[]
+    )
+    await _poll(hass, freezer)
+    await _poll(hass, freezer)
+
+    assert _account(entity_registry, MOVING_ICP) == mock_config_entry.entry_id
+    assert _spot_price(hass, entity_registry, MOVING_ICP) == "0.23"
+
+
+async def test_disabled_sensor_does_not_reload(
     hass: HomeAssistant,
     mock_ecosmart_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
-    old_account_removed: bool,
 ) -> None:
-    """Test a property follows to an account that polls before the old one."""
-    identity = load_identity()
-    staying = identity.allowed_icps[0]
-    moving = replace(staying, icp="0000123456AB124")
-    mock_ecosmart_client.me.return_value = replace(
-        identity, allowed_icps=[staying, moving]
+    """Test a sensor that the user disabled does not count as missing."""
+    await setup_integration(hass, mock_config_entry)
+    entity_registry.async_update_entity(
+        "sensor.0000123456ab123_spot_price",
+        disabled_by=er.RegistryEntryDisabler.USER,
     )
-    other_entry = MockConfigEntry(
-        domain=DOMAIN,
-        title="other",
-        unique_id="ACC-000001",
-        data={CONF_API_KEY: "ecos_live_other"},
-    )
-    other_client = AsyncMock(spec=EcosmartClient)
-    other_client.me.return_value = replace(
-        identity, account_ref="ACC-000001", allowed_icps=[]
-    )
-    other_client.spot.return_value = load_spot()
-    clients = {TEST_API_KEY: mock_ecosmart_client, "ecos_live_other": other_client}
+    await hass.async_block_till_done()
 
-    async def _poll() -> None:
-        freezer.tick(SPOT_SCAN_INTERVAL)
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done(wait_background_tasks=True)
+    mock_ecosmart_client.me.reset_mock()
+    await _poll(hass, freezer)
 
-    def _owner() -> str | None:
-        entity_id = entity_registry.async_get_entity_id(
-            "sensor", DOMAIN, f"{moving.icp}-spot_price"
-        )
-        assert entity_id is not None
-        return entity_registry.entities[entity_id].config_entry_id
-
-    with patch(
-        "homeassistant.components.ecosmart.EcosmartClient",
-        side_effect=lambda api_key, session: clients[api_key],
-    ):
-        await setup_integration(hass, mock_config_entry)
-        await setup_integration(hass, other_entry)
-
-        # Both accounts cover the property, so the old one keeps the sensor.
-        other_client.me.return_value = replace(
-            identity, account_ref="ACC-000001", allowed_icps=[moving]
-        )
-        await _poll()
-        assert _owner() == mock_config_entry.entry_id
-
-        # Waiting for it does not reload the new account at every poll.
-        other_client.me.reset_mock()
-        await _poll()
-        other_client.me.assert_awaited_once()
-
-        if old_account_removed:
-            await hass.config_entries.async_remove(mock_config_entry.entry_id)
-        else:
-            mock_ecosmart_client.me.return_value = identity
-            await _poll()
-        await _poll()
-
-    assert _owner() == other_entry.entry_id
-    assert _spot_price(hass, entity_registry, moving.icp) == "0.23"
+    mock_ecosmart_client.me.assert_awaited_once()
 
 
 @pytest.mark.parametrize(
@@ -714,30 +836,41 @@ async def test_icp_moved_to_another_account(
         ),
     ],
 )
+@pytest.mark.parametrize(
+    ("slow_call", "late_answer"),
+    [
+        pytest.param(
+            "me", replace(load_identity(), allowed_icps=[]), id="icps_changed"
+        ),
+        pytest.param("me", EcosmartAuthError("revoked"), id="identity_refused"),
+        pytest.param("spot", EcosmartAuthError("revoked"), id="price_refused"),
+    ],
+)
 async def test_answer_from_before_a_reload_is_ignored(
     hass: HomeAssistant,
     mock_ecosmart_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
+    slow_call: str,
+    late_answer: Identity | EcosmartAuthError,
     setup_error: Exception | None,
     expected_state: ConfigEntryState,
 ) -> None:
-    """Test a slow answer to a replaced coordinator does not reload again."""
-    identity = load_identity()
-    changed = replace(
-        identity,
-        allowed_icps=[replace(identity.allowed_icps[0], icp="0000123456AB124")],
-    )
+    """Test a slow answer to a replaced coordinator leaves the entry alone."""
     asked = asyncio.Event()
-    answer: asyncio.Future[Identity] = hass.loop.create_future()
+    reloaded = asyncio.Event()
+    # A mock raises an answer that is an exception, and returns any other.
+    answer = AsyncMock(side_effect=[late_answer])
 
-    async def _slow_answer() -> Identity:
+    async def _answer_late(*args: str) -> Identity:
         asked.set()
-        return await answer
+        await reloaded.wait()
+        return await answer()
 
     assert await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
     await setup_integration(hass, mock_config_entry)
     replaced = mock_config_entry.runtime_data
-    mock_ecosmart_client.me.side_effect = _slow_answer
+    slow_request = getattr(mock_ecosmart_client, slow_call)
+    slow_request.side_effect = _answer_late
     update = hass.async_create_task(
         hass.services.async_call(
             HOMEASSISTANT_DOMAIN,
@@ -748,16 +881,18 @@ async def test_answer_from_before_a_reload_is_ignored(
     )
     await asked.wait()
 
+    slow_request.side_effect = None
     mock_ecosmart_client.me.side_effect = setup_error
-    mock_ecosmart_client.me.return_value = changed
     await hass.config_entries.async_reload(mock_config_entry.entry_id)
     assert mock_config_entry.state is expected_state
 
     mock_ecosmart_client.me.reset_mock()
-    answer.set_result(changed)
+    reloaded.set()
     await update
     await hass.async_block_till_done(wait_background_tasks=True)
 
+    answer.assert_awaited_once()
     mock_ecosmart_client.me.assert_not_awaited()
     assert mock_config_entry.state is expected_state
+    assert not hass.config_entries.flow.async_progress()
     assert replaced.last_exception is None
