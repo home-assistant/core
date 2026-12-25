@@ -15,7 +15,6 @@ from anthropic.types import (
     Base64ImageSourceParam,
     Base64PDFSourceParam,
     BashCodeExecutionToolResultBlock,
-    CitationsDelta,
     CodeExecutionTool20250825Param,
     CodeExecutionToolResultBlock,
     CodeExecutionToolResultBlockContent,
@@ -25,7 +24,6 @@ from anthropic.types import (
     ContentBlockParam,
     DocumentBlockParam,
     ImageBlockParam,
-    InputJSONDelta,
     JSONOutputFormatParam,
     Message,
     MessageDeltaUsage,
@@ -38,13 +36,11 @@ from anthropic.types import (
     RedactedThinkingBlockParam,
     ServerToolUseBlock,
     ServerToolUseBlockParam,
-    SignatureDelta,
     StopReason,
     TextBlock,
     TextBlockParam,
     TextCitation,
     TextCitationParam,
-    TextDelta,
     TextEditorCodeExecutionToolResultBlock,
     ThinkingBlock,
     ThinkingBlockParam,
@@ -52,7 +48,6 @@ from anthropic.types import (
     ThinkingConfigBetweenToolsParam,
     ThinkingConfigDisabledParam,
     ThinkingConfigEnabledParam,
-    ThinkingDelta,
     ToolParam,
     ToolSearchToolBm25_20251119Param,
     ToolSearchToolResultBlock,
@@ -781,22 +776,22 @@ class AnthropicDeltaStream:
 
     def on_content_block_delta_event(self, delta: RawContentBlockDelta) -> None:
         """Handle RawContentBlockDeltaEvent."""
-        if isinstance(delta, InputJSONDelta):
+        if delta.type == "input_json_delta":
             self.on_input_json_delta(delta.partial_json)
             return
-        if isinstance(delta, TextDelta):
+        if delta.type == "text_delta":
             self.on_text_delta(delta.text)
             return
-        if isinstance(delta, ThinkingDelta):
+        if delta.type == "thinking_delta":
             self.on_thinking_delta(delta.thinking)
             return
-        if isinstance(delta, SignatureDelta):
+        if delta.type == "signature_delta":
             self.on_signature_delta(delta.signature)
             return
-        if isinstance(delta, CitationsDelta):
+        if delta.type == "citations_delta":
             self.on_citations_delta(delta.citation)
             return
-        LOGGER.debug("Unhandled content delta type: %s", delta.type)  # type: ignore[unreachable]  # pragma: no cover - All types are handled but we want to verify that
+        LOGGER.debug("Unhandled content delta type: %s", delta.type)  # type: ignore[unreachable]
 
     def on_input_json_delta(self, partial_json: str) -> None:
         """Handle InputJSONDelta."""

@@ -331,6 +331,11 @@
         "name": "Ping"
       }
     },
+    "number": {
+      "wake_up_interval": {
+        "name": "Wake-up interval"
+      }
+    },
     "sensor": {
       "avg_signal_noise": {
         "name": "Avg. signal noise (channel {channel})"
@@ -489,6 +494,9 @@
     },
     "get_users_failed": {
       "message": "Failed to get users: {error}"
+    },
+    "invalid_wake_up_interval": {
+      "message": "{value} is not a wake-up interval this device supports."
     },
     "multicast_broadcast_requires_target": {
       "message": "Include at least one device or entity when broadcasting with more than one Z-Wave network."

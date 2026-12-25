@@ -6,6 +6,7 @@ from types import MappingProxyType
 import aiohttp
 from google.genai import Client
 from google.genai.errors import APIError, ClientError, ServerError
+from google.genai.types import HttpOptions
 
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.const import CONF_API_KEY, Platform
@@ -62,8 +63,14 @@ async def async_setup_entry(
 ) -> None:
     """Set up Google Generative AI Conversation from a config entry."""
 
+    # google-genai 3.0.0 switched the default API version from v1beta to v1,
+    # but Live API, Interactions, Voices, and preview models require v1beta.
     client = await hass.async_add_executor_job(
-        partial(Client, api_key=entry.data[CONF_API_KEY])
+        partial(
+            Client,
+            api_key=entry.data[CONF_API_KEY],
+            http_options=HttpOptions(api_version="v1beta"),
+        )
     )
     try:
         await client.aio.models.get(

@@ -2,6 +2,7 @@
 
 from unittest.mock import AsyncMock, patch
 
+from bosch_alarm_mode2 import Panel
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import WebSocketGenerator
@@ -136,3 +137,18 @@ async def test_remove_device(
     response = await client.remove_device(removed_module_device.id)
     assert response["success"]
     assert device_registry.async_get(removed_module_device.id) is None
+
+
+@pytest.mark.parametrize("model", ["solution_3000"])
+async def test_history_not_loaded(
+    hass: HomeAssistant,
+    mock_panel: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the panel's history log is not loaded."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    load_selector = mock_panel.connect.call_args.args[0]
+    assert load_selector & Panel.LOAD_STATUS
+    assert not load_selector & Panel.LOAD_HISTORY

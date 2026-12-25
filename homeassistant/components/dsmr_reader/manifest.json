@@ -2,7 +2,7 @@
   "domain": "dsmr_reader",
   "name": "DSMR Reader",
   "categories": ["energy.meters_monitoring"],
-  "codeowners": ["@sorted-bits", "@glodenox", "@erwindouna"],
+  "codeowners": ["@sorted-bits", "@Glodenox", "@erwindouna"],
   "config_flow": true,
   "connectivity": ["mqtt"],
   "dependencies": ["mqtt"],
