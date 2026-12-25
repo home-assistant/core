@@ -78,6 +78,13 @@ def test_resolve_target_temp_range_margin(
     ) == pytest.approx(expected)
 
 
+def test_resolve_target_temp_range_margin_narrow_bounds() -> None:
+    """Test the margin is ignored when it leaves no room for the deadband."""
+    assert resolve_target_temp_range(
+        25.2, 25.0, 24.8, None, 20.0, 25.2, 0.5
+    ) == pytest.approx((25.0, 20.0))
+
+
 @pytest.mark.parametrize(
     ("attrs", "expected"),
     [
