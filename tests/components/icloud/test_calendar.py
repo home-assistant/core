@@ -459,7 +459,7 @@ async def test_local_date_fallback_uses_default_timezone(
     event.start_date = None
     event.end_date = None
     event.local_start_date = datetime(2024, 5, 1, 12, 0)
-    event.local_end_date = datetime(2024, 5, 1, 13, 0)
+    event.local_end_date = datetime(2024, 5, 1, 13, 30)
 
     calendars.get_events.return_value = [event]
 
@@ -480,7 +480,7 @@ async def test_local_date_fallback_uses_default_timezone(
     assert events[ENTITY_ID]["events"] == [
         {
             "start": datetime(2024, 5, 1, 12, 0, tzinfo=default_tz).isoformat(),
-            "end": datetime(2024, 5, 1, 13, 0, tzinfo=default_tz).isoformat(),
+            "end": datetime(2024, 5, 1, 13, 30, tzinfo=default_tz).isoformat(),
             "summary": "Fallback Meeting",
         }
     ]
