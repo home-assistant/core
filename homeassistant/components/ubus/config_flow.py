@@ -238,9 +238,22 @@ class UbusRouterSubentryFlow(ConfigSubentryFlow):
                 except UbusError, ValueError:
                     errors["base"] = "cannot_connect"
                 else:
-                    return self.async_create_entry(
-                        title=host, data=user_input, unique_id=host
-                    )
+                    # The login await may have let another flow claim the
+                    # address: re-check before committing.
+                    if any(
+                        subentry.data.get(CONF_HOST) == host
+                        for subentry in entry.subentries.values()
+                    ) or (
+                        async_entry_for_router_address(
+                            self.hass, host, exclude_entry_id=entry.entry_id
+                        )
+                        is not None
+                    ):
+                        errors["base"] = "already_configured"
+                    else:
+                        return self.async_create_entry(
+                            title=host, data=user_input, unique_id=host
+                        )
         return self.async_show_form(
             step_id="user", data_schema=ROUTER_DATA_SCHEMA, errors=errors
         )
@@ -273,15 +286,29 @@ class UbusRouterSubentryFlow(ConfigSubentryFlow):
                 except UbusError, ValueError:
                     errors["base"] = "cannot_connect"
                 else:
-                    # The update listener routes subentry changes to an
-                    # immediate follow-up round; no reload is needed.
-                    return self.async_update_and_abort(
-                        entry,
-                        subentry,
-                        unique_id=host,
-                        title=host,
-                        data=user_input,
-                    )
+                    # The login await may have let another flow claim the
+                    # address: re-check before committing.
+                    if any(
+                        other.subentry_id != subentry.subentry_id
+                        and other.data.get(CONF_HOST) == host
+                        for other in entry.subentries.values()
+                    ) or (
+                        async_entry_for_router_address(
+                            self.hass, host, exclude_entry_id=entry.entry_id
+                        )
+                        is not None
+                    ):
+                        errors["base"] = "already_configured"
+                    else:
+                        # The update listener routes subentry changes to an
+                        # immediate follow-up round; no reload is needed.
+                        return self.async_update_and_abort(
+                            entry,
+                            subentry,
+                            unique_id=host,
+                            title=host,
+                            data=user_input,
+                        )
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=self.add_suggested_values_to_schema(
