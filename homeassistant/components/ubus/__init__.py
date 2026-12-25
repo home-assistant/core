@@ -233,10 +233,13 @@ async def async_migrate_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> No
         return
 
     # (2) Another entry configures the same router address. An address lives in
-    # exactly one entry installation-wide; the lowest-ID entry for it is the
-    # survivor and migrates, a later duplicate refuses here.
+    # exactly one entry installation-wide: an already-migrated owner is honored
+    # regardless of ID; between pending legacy entries the lowest ID migrates
+    # and a later duplicate refuses here.
     other = async_entry_for_router_address(hass, host, exclude_entry_id=entry.entry_id)
-    if other is not None and other.entry_id < entry.entry_id:
+    if other is not None and (
+        other.version != CEV_1 or other.entry_id < entry.entry_id
+    ):
         _raise_migration_conflict_issue(hass, entry, other)
         raise ConfigEntryError(
             translation_domain=DOMAIN, translation_key="migration_refused"
@@ -301,7 +304,7 @@ def _infer_zone_from_trackers(
     entity_registry = er.async_get(hass)
     zones: set[str] = set()
     for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id):
-        scanner_options = entity.options.get(DEVICE_TRACKER_DOMAIN, {})
+        scanner_options: dict[str, Any] = entity.options.get(DEVICE_TRACKER_DOMAIN, {})
         zones.add(scanner_options.get(CONF_ASSOCIATED_ZONE) or DEFAULT_ZONE)
     if not zones:
         return DEFAULT_ZONE
