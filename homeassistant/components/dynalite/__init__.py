@@ -4,6 +4,7 @@ import re
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
@@ -11,7 +12,7 @@ from homeassistant.helpers.device_registry import AnyDeviceEntry
 from homeassistant.helpers.typing import ConfigType
 
 from .bridge import DynaliteBridge
-from .const import CONF_AREA, CONF_CHANNEL, DOMAIN, LOGGER, PLATFORMS
+from .const import CONF_AREA, CONF_CHANNEL, DEFAULT_PORT, DOMAIN, LOGGER, PLATFORMS
 from .convert_config import convert_config
 from .panel import async_register_dynalite_frontend
 from .services import async_setup_services
@@ -38,6 +39,14 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def async_entry_changed(hass: HomeAssistant, entry: DynaliteConfigEntry) -> None:
     """Reload entry since the data has changed."""
     bridge = entry.runtime_data
+    if (entry.data[CONF_HOST], entry.data.get(CONF_PORT, DEFAULT_PORT)) != (
+        bridge.host,
+        bridge.port,
+    ):
+        # The library can't move its connection, so set up the entry again
+        LOGGER.debug("Reloading entry %s for a new gateway address", entry.data)
+        hass.config_entries.async_schedule_reload(entry.entry_id)
+        return
     removed = bridge.config_at_device_removal
     if removed is not None and removed != entry.data:
         # The library never re-adds a device it already created, so a removed
