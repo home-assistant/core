@@ -5340,6 +5340,48 @@ async def test_option_flow_preview_invalid_action(
     }
 
 
+async def test_option_flow_preview_invalid_section(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test the option flow preview shows a section that is not a mapping."""
+    client = await hass_ws_client(hass)
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "name": "My template",
+            "template_type": "cover",
+            "state": "{{ 'open' }}",
+            **COVER_OPEN_CLOSE_INPUT,
+        },
+        title="My template",
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+
+    await client.send_json_auto_id(
+        {
+            "type": "template/start_preview",
+            "flow_id": result["flow_id"],
+            "flow_type": "options_flow",
+            "user_input": {
+                "state": "{{ 'open' }}",
+                **COVER_OPEN_CLOSE_INPUT,
+                "additional_options": None,
+            },
+        }
+    )
+    msg = await client.receive_json()
+    assert not msg["success"]
+    assert msg["error"] == {
+        "code": "invalid_user_input",
+        "message": {"additional_options": "expected a mapping"},
+    }
+
+
 async def test_config_flow_preview_closed_during_validation(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator
 ) -> None:

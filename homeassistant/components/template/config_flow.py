@@ -978,6 +978,20 @@ def _removed_options(template_type: str, user_input: Mapping[str, Any]) -> list[
     return removed_options
 
 
+def _kept_options(
+    template_type: str,
+    user_input: Mapping[str, Any],
+    stored_options: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Return the stored options the flattened input does not remove."""
+    removed_options = _removed_options(template_type, user_input)
+    return {
+        key: value
+        for key, value in stored_options.items()
+        if key not in removed_options
+    }
+
+
 def validate_user_input(
     template_type: str,
 ) -> Callable[
@@ -1013,12 +1027,7 @@ def validate_user_input(
                 raise SchemaFlowError(error)
         if (platform_options := _PLATFORM_OPTIONS.get(template_type)) is not None:
             platform_options.validate_flow_input(
-                user_input,
-                {
-                    key: value
-                    for key, value in handler.options.items()
-                    if key not in removed_options
-                },
+                user_input, _kept_options(template_type, user_input, handler.options)
             )
         if await _action_errors(handler.parent_handler.hass, schema, user_input):
             raise SchemaFlowError("invalid_action")
@@ -1407,7 +1416,9 @@ async def ws_start_preview(
             except probatio.Invalid as ex:
                 errors[option] = str(ex.msg)
         if (platform_options := _PLATFORM_OPTIONS.get(domain)) is not None:
-            errors |= platform_options.preview_errors(user_input, stored_options)
+            errors |= platform_options.preview_errors(
+                user_input, _kept_options(domain, user_input, stored_options)
+            )
 
         return await _action_errors(hass, schema, user_input) | errors
 
@@ -1426,15 +1437,8 @@ async def ws_start_preview(
             raise HomeAssistantError
         template_type = config_entry.options["template_type"]
         name = config_entry.options["name"]
+        stored_options = config_entry.options
         schema = options_schema(template_type, options=config_entry.options)
-        removed_options = _removed_options(
-            template_type, _flatten_sections(schema, msg["user_input"])
-        )
-        stored_options = {
-            key: value
-            for key, value in config_entry.options.items()
-            if key not in removed_options
-        }
         entity_registry = er.async_get(hass)
         entries = er.async_entries_for_config_entry(
             entity_registry, flow_status["handler"]
@@ -1492,7 +1496,8 @@ async def ws_start_preview(
     preview_config = _flatten_sections(schema, msg["user_input"])
     if (platform_options := _PLATFORM_OPTIONS.get(template_type)) is not None:
         preview_config = platform_options.with_hidden_options(
-            preview_config, stored_options
+            preview_config,
+            _kept_options(template_type, preview_config, stored_options),
         )
     preview_entity = CREATE_PREVIEW_ENTITY[template_type](hass, name, preview_config)
     preview_entity.hass = hass
