@@ -28,7 +28,7 @@ from homeassistant.setup import async_setup_component
             "unsupported_country",
             [("country", {"country": "DE"}), ("options", {"province": "BW"})],
             {"country": "DE", "province": "BW"},
-            {},
+            {"categories": [], "local_only": False},
             id="country",
         ),
         pytest.param(
@@ -37,7 +37,7 @@ from homeassistant.setup import async_setup_component
             "unsupported_province",
             [("options", {"province": "BW"})],
             {"country": "DE", "province": "BW"},
-            {},
+            {"categories": [], "local_only": False},
             id="province",
         ),
         pytest.param(
@@ -46,7 +46,7 @@ from homeassistant.setup import async_setup_component
             "unsupported_categories",
             [("options", {"province": "BW", "categories": ["catholic"]})],
             {"country": "DE", "province": "BW"},
-            {"categories": ["catholic"]},
+            {"categories": ["catholic"], "local_only": False},
             id="categories",
         ),
     ],
@@ -128,7 +128,11 @@ async def test_repair_flow_keeps_country_options(
     assert result["type"] == "create_entry"
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.LOADED
-    assert entry.options == {"categories": ["bank"], "include_sundays": True}
+    assert entry.options == {
+        "categories": ["bank"],
+        "local_only": False,
+        "include_sundays": True,
+    }
 
 
 async def test_repair_flow_already_configured(
@@ -174,14 +178,14 @@ async def test_repair_flow_already_configured(
             {"country": "DE", "province": "XX"},
             {"categories": ["catholic"]},
             "unsupported_province",
-            {"categories": ["catholic"]},
+            {"categories": ["catholic"], "local_only": False},
             id="province",
         ),
         pytest.param(
             {"country": "DE", "province": "BW"},
             {"categories": ["bogus"]},
             "unsupported_categories",
-            {"province": "BW"},
+            {"province": "BW", "local_only": False},
             id="categories",
         ),
     ],

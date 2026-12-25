@@ -79,9 +79,8 @@ class UnsupportedConfigurationFixFlow(RepairsFlow):
     ) -> RepairsFlowResult:
         """Handle the province and categories step of a fix flow."""
         if user_input is not None:
-            data = {CONF_COUNTRY: self.country}
-            if province := user_input.get(CONF_PROVINCE):
-                data[CONF_PROVINCE] = province
+            province: str | None = user_input.get(CONF_PROVINCE)
+            data = {CONF_COUNTRY: self.country, CONF_PROVINCE: province}
             options = get_entry_options(user_input, province)
             # Like the config flows, don't create a second calendar for the same holidays
             match = {**data, **options}.items()

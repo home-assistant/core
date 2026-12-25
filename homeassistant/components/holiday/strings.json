@@ -10,7 +10,7 @@
           "hindu_show_estimated": "Mark estimated Hindu holidays",
           "include_sundays": "Include Sundays as holidays",
           "islamic_show_estimated": "Mark estimated Islamic holidays",
-          "local_only": "Include only local holidays",
+          "local_only": "Only local holidays",
           "province": "Province"
         },
         "data_description": {
@@ -18,7 +18,7 @@
           "hindu_show_estimated": "Add \"estimated\" to the name of Hindu holidays with an estimated date",
           "include_sundays": "Add all Sundays to the holidays of the country",
           "islamic_show_estimated": "Add \"estimated\" to the name of Islamic holidays with an estimated date",
-          "local_only": "If this option is turned off, national holidays will also be present in the local calendar",
+          "local_only": "If turned on, only the local holidays of the selected province are included, not the national holidays",
           "province": "Optionally choose a province / subdivision of {country}"
         }
       },

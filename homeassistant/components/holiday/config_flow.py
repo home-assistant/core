@@ -100,15 +100,20 @@ def get_categories_schema(country_data: HolidayBase) -> dict[probatio.Optional, 
 def get_entry_options(
     user_input: dict[str, Any], province: str | None
 ) -> dict[str, Any]:
-    """Return the config entry options from the user input."""
-    options: dict[str, Any] = {
-        option: user_input[option] for option in COUNTRY_OPTIONS if option in user_input
+    """Return the config entry options from the user input.
+
+    Values that are not set are included, as entries are matched on them.
+    """
+    return {
+        CONF_CATEGORIES: user_input.get(CONF_CATEGORIES, []),
+        CONF_LOCAL_ONLY: province is not None
+        and user_input.get(CONF_LOCAL_ONLY, False),
+        **{
+            option: user_input[option]
+            for option in COUNTRY_OPTIONS
+            if option in user_input
+        },
     }
-    if categories := user_input.get(CONF_CATEGORIES):
-        options[CONF_CATEGORIES] = categories
-    if province and user_input.get(CONF_LOCAL_ONLY):
-        options[CONF_LOCAL_ONLY] = True
-    return options
 
 
 def get_options_schema(country: str) -> probatio.Schema:
@@ -165,7 +170,7 @@ class HolidayConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Holiday."""
 
     VERSION = 1
-    MINOR_VERSION = 2
+    MINOR_VERSION = 3
 
     def __init__(self) -> None:
         """Initialize the config flow."""
@@ -225,9 +230,8 @@ class HolidayConfigFlow(ConfigFlow, domain=DOMAIN):
         """Handle the options step."""
         if user_input is not None:
             country = self.data[CONF_COUNTRY]
-            data = {CONF_COUNTRY: country}
-            if province := user_input.get(CONF_PROVINCE):
-                data[CONF_PROVINCE] = province
+            province: str | None = user_input.get(CONF_PROVINCE)
+            data = {CONF_COUNTRY: country, CONF_PROVINCE: province}
             options = get_entry_options(user_input, province)
 
             self._async_abort_entries_match({**data, **options})
@@ -254,9 +258,8 @@ class HolidayConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             country = reconfigure_entry.data[CONF_COUNTRY]
-            data = {CONF_COUNTRY: country}
-            if province := user_input.get(CONF_PROVINCE):
-                data[CONF_PROVINCE] = province
+            province: str | None = user_input.get(CONF_PROVINCE)
+            data = {CONF_COUNTRY: country, CONF_PROVINCE: province}
             options = get_entry_options(user_input, province)
 
             self._async_abort_entries_match({**data, **options})
@@ -265,12 +268,8 @@ class HolidayConfigFlow(ConfigFlow, domain=DOMAIN):
                 get_entry_name, self.hass.config.language, country, province
             )
 
-            if options:
-                return self.async_update_reload_and_abort(
-                    reconfigure_entry, title=name, data=data, options=options
-                )
             return self.async_update_reload_and_abort(
-                reconfigure_entry, title=name, data=data
+                reconfigure_entry, title=name, data=data, options=options
             )
 
         options_schema = await self.hass.async_add_executor_job(
@@ -299,7 +298,7 @@ class HolidayOptionsFlowHandler(OptionsFlowWithReload):
                 user_input, self.config_entry.data.get(CONF_PROVINCE)
             )
             self._async_abort_entries_match({**self.config_entry.data, **options})
-            return self.async_create_entry(data=user_input)
+            return self.async_create_entry(data=options)
 
         schema = await self.hass.async_add_executor_job(
             get_options_flow_schema,

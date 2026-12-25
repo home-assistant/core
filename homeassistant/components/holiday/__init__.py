@@ -14,6 +14,7 @@ from homeassistant.setup import SetupPhases, async_pause_setup
 
 from .const import (
     CONF_CATEGORIES,
+    CONF_LOCAL_ONLY,
     CONF_PROVINCE,
     COUNTRY_OPTIONS,
     DOMAIN,
@@ -123,6 +124,15 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
             if option in supported_options:
                 options.setdefault(option, supported_options[option])
         hass.config_entries.async_update_entry(entry, options=options, minor_version=2)
+
+    if entry.version == 1 and entry.minor_version < 3:
+        # Store unset values, so calendars that differ in them aren't duplicates
+        hass.config_entries.async_update_entry(
+            entry,
+            data={CONF_PROVINCE: None, **entry.data},
+            options={CONF_CATEGORIES: [], CONF_LOCAL_ONLY: False, **entry.options},
+            minor_version=3,
+        )
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:

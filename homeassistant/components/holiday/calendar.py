@@ -97,19 +97,14 @@ async def async_setup_entry(
     """Set up the Holiday Calendar config entry."""
     country: str = config_entry.data[CONF_COUNTRY]
     province: str | None = config_entry.data.get(CONF_PROVINCE)
-    categories: list[str] | None = config_entry.options.get(CONF_CATEGORIES)
+    categories: list[str] = [PUBLIC, *config_entry.options[CONF_CATEGORIES]]
     country_options: dict[str, Any] = {
         option: config_entry.options[option]
         for option in COUNTRY_OPTIONS
         if option in config_entry.options
     }
-    local_only: bool = config_entry.options.get(CONF_LOCAL_ONLY, False)
+    local_only: bool = config_entry.options[CONF_LOCAL_ONLY]
     language = hass.config.language
-
-    if categories is None:
-        categories = [PUBLIC]
-    else:
-        categories = [PUBLIC, *categories]
 
     obj_holidays, language = await hass.async_add_executor_job(
         _get_obj_holidays_and_language,
