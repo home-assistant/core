@@ -229,6 +229,17 @@ async def test_outage_not_logged_on_unload(
     assert "is unavailable" not in caplog.text
 
 
+async def test_reload_keeps_one_stop_listener(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_client: MagicMock
+) -> None:
+    """Test a reload does not leave the previous stop listener behind."""
+    await setup_integration(hass, mock_config_entry)
+    listeners = hass.bus.async_listeners()[EVENT_HOMEASSISTANT_STOP]
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.bus.async_listeners()[EVENT_HOMEASSISTANT_STOP] == listeners
+
+
 async def test_outage_not_logged_when_stopping(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -249,3 +260,9 @@ async def test_outage_not_logged_when_stopping(
         for record in caplog.records
         if record.name == "homeassistant.components.libresync"
     ]
+
+    # An unload that ends after the stop removes each listener once.
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert mock_client.subscribers == []
+    assert "Unable to remove" not in caplog.text

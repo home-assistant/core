@@ -103,9 +103,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: LibreSyncConfigEntry) ->
         """Stop logging: the connections close as Home Assistant stops."""
         unsubscribe_logger()
 
-    entry.async_on_unload(
-        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, stop_logging)
-    )
+    # Not async_listen_once: an unload during the stop would remove it twice.
+    entry.async_on_unload(hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, stop_logging))
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
