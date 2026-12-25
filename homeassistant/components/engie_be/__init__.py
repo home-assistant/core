@@ -1,17 +1,19 @@
 """The ENGIE Belgium integration."""
 
 import asyncio
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from aioengiebelgium import (
     BusinessAgreement,
     EngieBeAuthenticationError,
     EngieBeClient,
     EngieBeError,
+    bare_ean,
+    ean_with_delivery_point_suffix,
 )
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
@@ -40,6 +42,21 @@ from .coordinator import (
 
 _PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR]
 
+_DIVISION_TRANSLATION_KEYS = {
+    "ELECTRICITY": "ean_electricity",
+    "GAS": "ean_gas",
+}
+
+
+def _ean_device_translation_key(division: str | None) -> str:
+    """Return the device name translation key for a division."""
+    return _DIVISION_TRANSLATION_KEYS.get(division or "", "ean_unknown")
+
+
+def ensure_ean_suffix(ean: str) -> str:
+    """Return the EAN with a delivery-point suffix, adding the default when bare."""
+    return ean if "_" in ean else ean_with_delivery_point_suffix(ean)
+
 
 @dataclass
 class EngieBeHouseholdCoordinators:
@@ -48,7 +65,11 @@ class EngieBeHouseholdCoordinators:
     prices: EngieBePricesCoordinator
     peaks: EngieBePeaksCoordinator
     is_dynamic: bool | None
+    ban_device_id: str
+    canonical_eans: dict[str, set[str]] | None = None
+    ean_divisions: dict[str, str] = field(default_factory=dict)
     tou: EngieBeTouCoordinator | None = None
+    ambiguous_eans_warned: set[str] = field(default_factory=set)
 
     @property
     def coordinators(self) -> tuple[DataUpdateCoordinator[Any], ...]:
@@ -59,6 +80,98 @@ class EngieBeHouseholdCoordinators:
             if coordinator is not None
         )
 
+    @property
+    def ban_device_info(self) -> dr.DeviceInfo:
+        """Return the device info of the BAN parent device."""
+        return self.prices.device_info
+
+    def canonical_ean(self, ean: str) -> str | None:
+        """Return the canonical EAN for device identification, or None when ambiguous.
+
+        Maps a bare or suffixed EAN to the authoritative form from the service
+        points endpoint, preventing duplicate child devices. A bare EAN matching
+        multiple service points is ambiguous. Without a fetched mapping, a bare
+        EAN gets the default delivery-point suffix.
+        """
+        if self.canonical_eans is None:
+            return ensure_ean_suffix(ean)
+        forms = self.canonical_eans.get(bare_ean(ean))
+        if forms is None:
+            return ensure_ean_suffix(ean)
+        if ean in forms:
+            return ean
+        if len(forms) == 1:
+            return next(iter(forms))
+        return None
+
+    @callback
+    def warn_ambiguous_ean(self, ean: str) -> None:
+        """Log once that an EAN matches multiple service points."""
+        bare = bare_ean(ean)
+        if bare in self.ambiguous_eans_warned:
+            return
+        self.ambiguous_eans_warned.add(bare)
+        if self.canonical_eans is None:
+            return
+        LOGGER.warning(
+            "Data for %s matches multiple service points (%s), skipping it",
+            mask_identifier(bare),
+            ", ".join(
+                mask_identifier(form) for form in sorted(self.canonical_eans[bare])
+            ),
+        )
+
+    def has_service_point(self, ean: str) -> bool:
+        """Return whether the EAN is on the last fetched service-point list.
+
+        True when no list has been fetched yet, so an unavailable endpoint
+        does not suppress sensors. A suffixed EAN must match a fetched form
+        exactly, so stale data for a removed suffix is rejected. A bare EAN
+        matches when its bare form is known.
+        """
+        if self.canonical_eans is None:
+            return True
+        forms = self.canonical_eans.get(bare_ean(ean))
+        if forms is None:
+            return False
+        if "_" in ean:
+            return ean in forms
+        return True
+
+    def update_service_points(self, fetched: _CurrentServicePoints) -> None:
+        """Update the service point state from a fresh fetch."""
+        self.canonical_eans = fetched.canonical_eans
+        self.ean_divisions = fetched.divisions
+
+    def ean_device_info(self, canonical_ean: str) -> dr.ChildDeviceInfo:
+        """Return the child device info for a canonical EAN."""
+        bare = bare_ean(canonical_ean)
+        return dr.ChildDeviceInfo(
+            identifiers={(DOMAIN, canonical_ean)},
+            translation_key=_ean_device_translation_key(self.ean_divisions.get(bare)),
+            translation_placeholders={"ean": mask_identifier(bare)},
+            parent_device_id=self.ban_device_id,
+        )
+
+
+class _ListenerCollection[_T]:
+    """Manage a collection of listeners."""
+
+    def __init__(self) -> None:
+        self._listeners: list[Callable[[_T], None]] = []
+
+    @callback
+    def add(self, listener: Callable[[_T], None]) -> Callable[[], None]:
+        """Add a listener and return an unsubscribe callable."""
+        self._listeners.append(listener)
+        return lambda: self._listeners.remove(listener)
+
+    @callback
+    def notify(self, arg: _T) -> None:
+        """Notify all listeners with the given argument."""
+        for listener in self._listeners:
+            listener(arg)
+
 
 @dataclass
 class EngieBeRuntimeData:
@@ -68,7 +181,15 @@ class EngieBeRuntimeData:
     relations: EngieBeRelationsCoordinator
     epex: EngieBeEpexCoordinator | None
     households: dict[str, EngieBeHouseholdCoordinators]
-    households_changed_listeners: list[Callable[[], None]] = field(default_factory=list)
+    _households_changed: _ListenerCollection[None] = field(
+        default_factory=_ListenerCollection
+    )
+    _ean_device_changed: _ListenerCollection[str] = field(
+        default_factory=_ListenerCollection
+    )
+    _ean_device_removed: _ListenerCollection[str] = field(
+        default_factory=_ListenerCollection
+    )
     household_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     cancel_tariff_retry: Callable[[], None] | None = None
 
@@ -80,22 +201,52 @@ class EngieBeRuntimeData:
     @callback
     def async_notify_households_changed(self) -> None:
         """Tell the platforms that households or their tariffs changed."""
-        for listener in self.households_changed_listeners:
-            listener()
+        self._households_changed.notify(None)
+
+    @callback
+    def async_add_households_changed_listener(
+        self, listener: Callable[[], None]
+    ) -> Callable[[], None]:
+        """Add a listener for household changes and return an unsubscribe callable."""
+        return self._households_changed.add(lambda _: listener())
+
+    @callback
+    def async_notify_ean_device_changed(self, ean: str) -> None:
+        """Tell the platforms that the child device of an EAN was created or recreated."""
+        self._ean_device_changed.notify(ean)
+
+    @callback
+    def async_add_ean_device_changed_listener(
+        self, listener: Callable[[str], None]
+    ) -> Callable[[], None]:
+        """Add a listener for EAN device changes and return an unsubscribe callable."""
+        return self._ean_device_changed.add(listener)
+
+    @callback
+    def async_notify_ean_device_removed(self, ean: str) -> None:
+        """Tell the platforms that the child device of an EAN was removed."""
+        self._ean_device_removed.notify(ean)
+
+    @callback
+    def async_add_ean_device_removed_listener(
+        self, listener: Callable[[str], None]
+    ) -> Callable[[], None]:
+        """Add a listener for EAN device removals and return an unsubscribe callable."""
+        return self._ean_device_removed.add(listener)
 
     @callback
     def async_add_household_entities(
         self, add_entities: Callable[[list[str]], None]
-    ) -> None:
+    ) -> Callable[[], None]:
         """Add entities for the households now and whenever more are found."""
-        self._async_add_entities_for_new_bans(
+        return self._async_add_entities_for_new_bans(
             lambda: list(self.households), add_entities
         )
 
     @callback
     def async_add_epex_entities(
         self, add_entities: Callable[[EngieBeEpexCoordinator, list[str]], None]
-    ) -> None:
+    ) -> Callable[[], None]:
         """Add EPEX entities for the dynamic households now and whenever more are found."""
 
         def _dynamic_bans() -> list[str]:
@@ -113,10 +264,14 @@ class EngieBeRuntimeData:
                 assert self.epex is not None
             add_entities(self.epex, bans)
 
-        self._async_add_entities_for_new_bans(_dynamic_bans, _async_add_epex_entities)
+        return self._async_add_entities_for_new_bans(
+            _dynamic_bans, _async_add_epex_entities
+        )
 
     @callback
-    def async_add_tou_entities(self, add_entities: Callable[[list[str]], None]) -> None:
+    def async_add_tou_entities(
+        self, add_entities: Callable[[list[str]], None]
+    ) -> Callable[[], None]:
         """Add time-of-use entities for the fixed-tariff households now and whenever more are found."""
 
         def _tou_bans() -> list[str]:
@@ -127,14 +282,14 @@ class EngieBeRuntimeData:
                 if household.tou is not None
             ]
 
-        self._async_add_entities_for_new_bans(_tou_bans, add_entities)
+        return self._async_add_entities_for_new_bans(_tou_bans, add_entities)
 
     @callback
     def _async_add_entities_for_new_bans(
         self,
         select_bans: Callable[[], list[str]],
         add_entities: Callable[[list[str]], None],
-    ) -> None:
+    ) -> Callable[[], None]:
         """Pass each selected household to add_entities once while it is tracked."""
         known_bans: set[str] = set()
 
@@ -148,8 +303,9 @@ class EngieBeRuntimeData:
             known_bans.update(new_bans)
             add_entities(new_bans)
 
-        self.households_changed_listeners.append(_async_add_new_bans)
+        unsub = self.async_add_households_changed_listener(_async_add_new_bans)
         _async_add_new_bans()
+        return unsub
 
 
 type EngieBeConfigEntry = ConfigEntry[EngieBeRuntimeData]
@@ -165,20 +321,43 @@ def _needs_epex(households: Iterable[EngieBeHouseholdCoordinators]) -> bool:
     return any(household.is_dynamic is not False for household in households)
 
 
-async def _async_is_dynamic(client: EngieBeClient, ban: str) -> bool | None:
-    """Return whether one business agreement has a dynamic electricity tariff."""
+def _domain_identifiers(device_entry: dr.AnyDeviceEntry) -> set[str]:
+    """Return the ENGIE identifiers of a device."""
+    return {
+        identifier
+        for domain, identifier in device_entry.identifiers
+        if domain == DOMAIN
+    }
+
+
+async def _async_fetch_or_none[_T](
+    ban: str,
+    description: str,
+    call: Callable[[], Awaitable[_T]],
+) -> _T | None:
+    """Fetch from the API, raising on auth errors and returning None on communication errors."""
     try:
-        contracts = await client.async_get_energy_contracts(ban)
+        return await call()
     except EngieBeAuthenticationError as err:
         raise invalid_auth_error() from err
     except EngieBeError as err:
         LOGGER.debug(
-            "Fetching energy contracts for %s failed: %s",
+            "Fetching %s for %s failed: %s",
+            description,
             mask_identifier(ban),
             err,
         )
         return None
-    return contracts.is_dynamic()
+
+
+async def _async_is_dynamic(client: EngieBeClient, ban: str) -> bool | None:
+    """Return whether one business agreement has a dynamic electricity tariff."""
+    contracts = await _async_fetch_or_none(
+        ban,
+        "energy contracts",
+        lambda: client.async_get_energy_contracts(ban),
+    )
+    return contracts.is_dynamic() if contracts is not None else None
 
 
 def _new_tou_coordinator(
@@ -209,14 +388,16 @@ async def _async_create_households(
     for (ban, agreement), is_dynamic in zip(
         agreements.items(), dynamic_flags, strict=True
     ):
+        prices = EngieBePricesCoordinator(hass, entry, client, ban, agreement)
+        ban_device = device_registry.async_get_or_create_from_info(
+            config_entry_id=entry.entry_id, device_info=prices.device_info
+        )
         household = EngieBeHouseholdCoordinators(
-            prices=EngieBePricesCoordinator(hass, entry, client, ban, agreement),
+            prices=prices,
             peaks=EngieBePeaksCoordinator(hass, entry, client, ban),
             is_dynamic=is_dynamic,
+            ban_device_id=ban_device.id,
             tou=_new_tou_coordinator(hass, entry, client, ban, is_dynamic),
-        )
-        device_registry.async_get_or_create_from_info(
-            config_entry_id=entry.entry_id, device_info=household.prices.device_info
         )
         households[ban] = household
     await asyncio.gather(
@@ -226,7 +407,118 @@ async def _async_create_households(
             for coordinator in household.coordinators
         )
     )
+    reconcile_results = await asyncio.gather(
+        *(
+            _async_reconcile_ean_devices(hass, entry, client, ban, household)
+            for ban, household in households.items()
+        ),
+        return_exceptions=True,
+    )
+    for result in reconcile_results:
+        if isinstance(result, ConfigEntryAuthFailed):
+            entry.async_start_reauth(hass)
+        elif isinstance(result, BaseException):
+            raise result
     return households
+
+
+class _CurrentServicePoints(NamedTuple):
+    """The service points currently on a business agreement."""
+
+    canonical_eans: dict[str, set[str]]
+    divisions: dict[str, str]
+
+
+class _EanReconcileResult(NamedTuple):
+    """Result of reconciling EAN child devices with service points."""
+
+    created: set[str]
+    removed: set[str]
+
+
+async def _async_fetch_current_eans(
+    client: EngieBeClient, ban: str
+) -> _CurrentServicePoints:
+    """Fetch the service points currently on a business agreement.
+
+    Returns a mapping from bare EAN to its canonical forms for device
+    identifier consistency across endpoints, and the division per bare EAN
+    for device naming. A service point without a suffixed EAN gets the
+    default delivery-point suffix, matching the form the other endpoints
+    return. Multiple service points can share a bare EAN with different
+    suffixes and all their forms are kept.
+    """
+    service_points = await client.async_get_service_points(ban)
+    canonical_eans: dict[str, set[str]] = {}
+    divisions: dict[str, str] = {}
+    for sp in service_points.items:
+        canonical = ensure_ean_suffix(sp.ean_with_suffix or sp.ean)
+        bare = bare_ean(canonical)
+        forms = canonical_eans.setdefault(bare, set())
+        if forms and canonical not in forms:
+            LOGGER.warning(
+                "Service points of %s share bare EAN %s with different suffixes: %s",
+                mask_identifier(ban),
+                mask_identifier(bare),
+                ", ".join(
+                    mask_identifier(form) for form in sorted(forms | {canonical})
+                ),
+            )
+        forms.add(canonical)
+        if sp.division is not None:
+            divisions[bare] = sp.division
+    return _CurrentServicePoints(canonical_eans, divisions)
+
+
+async def _async_reconcile_ean_devices(
+    hass: HomeAssistant,
+    entry: EngieBeConfigEntry,
+    client: EngieBeClient,
+    ban: str,
+    household: EngieBeHouseholdCoordinators,
+) -> _EanReconcileResult:
+    """Sync the EAN child devices of a household with its current service points."""
+    fetched = await _async_fetch_or_none(
+        ban,
+        "service points",
+        lambda: _async_fetch_current_eans(client, ban),
+    )
+    if fetched is None:
+        return _EanReconcileResult(set(), set())
+    household.update_service_points(fetched)
+    device_registry = dr.async_get(hass)
+    all_eans = {form for forms in fetched.canonical_eans.values() for form in forms}
+    created_eans: set[str] = set()
+    removed_eans: set[str] = set()
+    for ean in all_eans:
+        existing = device_registry.async_get_child_device_by_identifier(
+            (DOMAIN, ean), entry.entry_id
+        )
+        if existing is None:
+            created_eans.add(ean)
+        elif existing.parent_device_id != household.ban_device_id:
+            device_registry.async_remove_device(existing.id)
+            removed_eans.add(ean)
+            created_eans.add(ean)
+        device_registry.async_get_or_create_child_from_info(
+            config_entry_id=entry.entry_id,
+            device_info=household.ean_device_info(ean),
+        )
+    current_identifiers = {(DOMAIN, ean) for ean in all_eans}
+    for child_entry in dr.async_child_entries_for_config_entry(
+        device_registry, entry.entry_id
+    ):
+        if child_entry.parent_device_id != household.ban_device_id:
+            continue
+        if not child_entry.identifiers.isdisjoint(current_identifiers):
+            continue
+        removed_eans.update(
+            identifier
+            for domain, identifier in child_entry.identifiers
+            if domain == DOMAIN
+        )
+        device_registry.async_remove_device(child_entry.id)
+    return _EanReconcileResult(created_eans, removed_eans)
 
 
 @callback
@@ -322,6 +614,29 @@ async def _async_sync_households(
         if removed_bans := runtime_data.households.keys() - agreements.keys():
             await _async_remove_households(runtime_data, removed_bans)
         _async_remove_stale_devices(dr.async_get(hass), entry, set(agreements))
+        results = await asyncio.gather(
+            *(
+                _async_reconcile_ean_devices(
+                    hass, entry, runtime_data.client, ban, household
+                )
+                for ban, household in runtime_data.households.items()
+            ),
+            return_exceptions=True,
+        )
+        all_created: set[str] = set()
+        all_removed: set[str] = set()
+        for result in results:
+            if isinstance(result, ConfigEntryAuthFailed):
+                entry.async_start_reauth(hass)
+            elif isinstance(result, BaseException):
+                raise result
+            else:
+                all_created.update(result.created)
+                all_removed.update(result.removed)
+        for ean in all_removed:
+            runtime_data.async_notify_ean_device_removed(ean)
+        for ean in all_created:
+            runtime_data.async_notify_ean_device_changed(ean)
         if new_agreements := {
             ban: agreement
             for ban, agreement in agreements.items()
@@ -458,13 +773,54 @@ def _raise_if_removal_not_allowed(entry: EngieBeConfigEntry) -> None:
         )
 
 
+async def _async_remove_ean_device(
+    hass: HomeAssistant,
+    entry: EngieBeConfigEntry,
+    device_entry: dr.ChildDeviceEntry,
+) -> bool:
+    """Allow removing an EAN child device that is no longer part of the account."""
+    runtime_data = entry.runtime_data
+    async with runtime_data.household_lock:
+        _raise_if_removal_not_allowed(entry)
+        device_registry = dr.async_get(hass)
+        current_child = device_registry.async_get(device_entry.id)
+        if current_child is None:
+            return True
+        if not isinstance(current_child, dr.ChildDeviceEntry):
+            return True
+        parent = device_registry.async_get(current_child.parent_device_id)
+        if parent is None:
+            return True
+        bans = _domain_identifiers(parent)
+        if not bans:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="remove_device_unverifiable"
+            )
+        eans = _domain_identifiers(current_child)
+        for ban in bans:
+            household = runtime_data.households.get(ban)
+            if household is None:
+                continue
+            for ean in eans:
+                if household.has_service_point(ean):
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="remove_device_active_service_point",
+                    )
+        for ean in eans:
+            runtime_data.async_notify_ean_device_removed(ean)
+    return True
+
+
 async def async_remove_config_entry_device(
     hass: HomeAssistant, entry: EngieBeConfigEntry, device_entry: dr.AnyDeviceEntry
 ) -> bool:
-    """Allow removing the device of a business agreement that is no longer active."""
+    """Allow removing devices that are no longer part of the account."""
     _raise_if_removal_not_allowed(entry)
     runtime_data = entry.runtime_data
-    bans = {ban for domain, ban in device_entry.identifiers if domain == DOMAIN}
+    if isinstance(device_entry, dr.ChildDeviceEntry):
+        return await _async_remove_ean_device(hass, entry, device_entry)
+    bans = _domain_identifiers(device_entry)
     async with runtime_data.household_lock:
         _raise_if_removal_not_allowed(entry)
         if not bans.isdisjoint(runtime_data.relations.data):

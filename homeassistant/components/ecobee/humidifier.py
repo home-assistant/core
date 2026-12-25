@@ -1,7 +1,7 @@
 """Support for using humidifier with ecobee thermostats."""
 
 from datetime import timedelta
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 from homeassistant.components.humidifier import (
     DEFAULT_MAX_HUMIDITY,
@@ -32,6 +32,8 @@ async def async_setup_entry(
 ) -> None:
     """Set up the ecobee thermostat humidifier entity."""
     data = config_entry.runtime_data
+    if TYPE_CHECKING:
+        assert data.ecobee.thermostats is not None
     entities = []
     for index in range(len(data.ecobee.thermostats)):
         thermostat = data.ecobee.get_thermostat(index)

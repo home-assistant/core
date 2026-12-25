@@ -45,7 +45,7 @@ workflows:
         - 'astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951'
         - 'awalsh128/cache-apt-pkgs-action@9b0ebd2696a96af6cadc7d8863f1facc97353a82'
         - 'codecov/codecov-action@v7.1.1'
-        - 'codspeedhq/action@v5.8.1'
+        - 'codspeedhq/action@v5.8.2'
         - 'dorny/paths-filter@v4.0.3'
         - 'hadolint/hadolint-action@v3.5.0'
         - 'j178/prek-action@v3.1.2'
@@ -237,9 +237,9 @@ dependencies:
         repo_id: 200299178
         uses:
             - 'actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd'
-    'codspeedhq/action@v5.8.1':
-        ref: 'v5.8.1'
-        commit: 'sha1-ca909ca8b60401c041f627a1d9117aa90dce9524'
+    'codspeedhq/action@v5.8.2':
+        ref: 'v5.8.2'
+        commit: 'sha1-3035313c2eadbc2a714709ef24bffd2f82b9c469'
         owner_id: 116658140
         repo_id: 561699778
         uses:

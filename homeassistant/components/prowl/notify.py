@@ -21,6 +21,7 @@ from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
@@ -77,7 +78,7 @@ async def async_setup_entry(
     # entries set up in the UI keep their existing unique ID
     unique_id = entry.entry_id if entry.source == SOURCE_IMPORT else entry.title
     prowl = ProwlNotificationEntity(
-        hass, name, unique_id, entry.data[CONF_API_KEY], get_async_client(hass)
+        hass, name, unique_id, entry.data[CONF_API_KEY], get_async_client(hass), entry
     )
     async_add_entities([prowl])
 
@@ -182,6 +183,8 @@ class ProwlNotificationEntity(NotifyEntity):
     This class is used for Prowl config entries.
     """
 
+    _attr_has_entity_name = True
+
     def __init__(
         self,
         hass: HomeAssistant,
@@ -189,12 +192,19 @@ class ProwlNotificationEntity(NotifyEntity):
         unique_id: str,
         api_key: str,
         httpx_client: httpx2.AsyncClient,
+        entry: ConfigEntry,
     ) -> None:
         """Initialize the service."""
         self._hass = hass
         self._prowl = prowlpy.AsyncProwl(api_key, client=httpx_client)
-        self._attr_name = name
+        self._attr_name = None
         self._attr_unique_id = unique_id
+        self._attr_device_info = DeviceInfo(
+            entry_type=DeviceEntryType.SERVICE,
+            name=name,
+            manufacturer="Prowl Solutions LLC",
+            identifiers={(DOMAIN, entry.entry_id)},
+        )
 
     @override
     async def async_send_message(

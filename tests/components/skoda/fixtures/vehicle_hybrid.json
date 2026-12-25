@@ -23,6 +23,9 @@
           "stateOfChargeInPercent": 80
         }
       },
+      "settings": {
+        "maxChargeCurrentAc": "REDUCED"
+      },
       "carCapturedTimestamp": "2024-01-10T11:55:00Z"
     },
     "fuelStatus": {
@@ -79,6 +82,14 @@
       },
       {
         "name": "setChargingLimit"
+      },
+      {
+        "name": "setChargingCurrent",
+        "vehicleDependentParameters": [
+          {
+            "name": "chargingCurrent"
+          }
+        ]
       },
       {
         "name": "setChargeMode"

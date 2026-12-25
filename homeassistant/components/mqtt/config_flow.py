@@ -9,6 +9,7 @@ from enum import IntEnum
 import json
 import logging
 import os
+from pathlib import Path
 from ssl import PROTOCOL_TLS_CLIENT, SSLContext, SSLError
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, cast, override
@@ -296,6 +297,7 @@ from .const import (
     CONF_SCHEMA,
     CONF_SET_POSITION_TEMPLATE,
     CONF_SET_POSITION_TOPIC,
+    CONF_SOCKET,
     CONF_SPEED_RANGE_MAX,
     CONF_SPEED_RANGE_MIN,
     CONF_STATE_CLOSED,
@@ -360,6 +362,7 @@ from .const import (
     CONF_TRANSPORT,
     CONF_URL_TEMPLATE,
     CONF_URL_TOPIC,
+    CONF_USE_UNIX_SOCKET,
     CONF_WHITE_COMMAND_TOPIC,
     CONF_WHITE_SCALE,
     CONF_WILL_MESSAGE,
@@ -422,9 +425,11 @@ from .const import (
     TRANSPORT_WEBSOCKETS,
     VALUES_ON_COMMAND_TYPE,
 )
-from .models import MqttAvailabilityData, MqttDeviceData, MqttSubentryData
+from .models import DATA_MQTT, MqttAvailabilityData, MqttDeviceData, MqttSubentryData
 from .util import (
     async_create_certificate_temp_files,
+    async_hassio_socket_available,
+    get_broker_address,
     get_file_path,
     learn_more_url,
     valid_birth_will,
@@ -3977,6 +3982,23 @@ def update_password_from_user_input(
         user_input[CONF_PASSWORD] = password
 
 
+def get_hassio_broker_config(
+    discovery: Mapping[str, Any], use_socket: bool
+) -> dict[str, Any]:
+    """Return the broker settings from the Mosquitto app discovery info."""
+    config: dict[str, Any] = {
+        CONF_PORT: discovery[CONF_PORT],
+        CONF_USERNAME: discovery.get(CONF_USERNAME),
+        CONF_PASSWORD: discovery.get(CONF_PASSWORD),
+        CONF_BROKER: discovery[CONF_HOST],
+    }
+    if socket_path := discovery.get(CONF_SOCKET):
+        config[CONF_SOCKET] = socket_path
+    if use_socket:
+        config[CONF_USE_UNIX_SOCKET] = True
+    return config
+
+
 REAUTH_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_USERNAME): TEXT_SELECTOR,
@@ -4008,11 +4030,27 @@ OTHER_SETTINGS_SCHEMA = probatio.Schema(
 CONFIG_DATAFLOW_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_BROKER): TEXT_SELECTOR,
-        probatio.Required(CONF_PORT, default=DEFAULT_PORT): PORT_SELECTOR,
+        probatio.Optional(CONF_PORT, default=DEFAULT_PORT): PORT_SELECTOR,
         probatio.Optional(CONF_USERNAME): TEXT_SELECTOR,
         probatio.Optional(probatio.Secret(CONF_PASSWORD)): PASSWORD_SELECTOR,
         probatio.Required(OTHER_SETTINGS): section(
             OTHER_SETTINGS_SCHEMA, SectionConfig({"collapsed": True})
+        ),
+    }
+)
+SOCKET_OTHER_SETTINGS_SCHEMA = probatio.Schema(
+    {
+        probatio.Optional(CONF_CLIENT_ID): TEXT_SELECTOR,
+        probatio.Optional(CONF_KEEPALIVE): KEEPALIVE_SELECTOR,
+    }
+)
+SOCKET_DATAFLOW_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONF_SOCKET): TEXT_SELECTOR,
+        probatio.Optional(CONF_USERNAME): TEXT_SELECTOR,
+        probatio.Optional(probatio.Secret(CONF_PASSWORD)): PASSWORD_SELECTOR,
+        probatio.Required(OTHER_SETTINGS): section(
+            SOCKET_OTHER_SETTINGS_SCHEMA, SectionConfig({"collapsed": True})
         ),
     }
 )
@@ -4130,21 +4168,17 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
             addon_discovery_config = (
                 await addon_manager.async_get_addon_discovery_info()
             )
-            config: dict[str, Any] = {
-                CONF_BROKER: addon_discovery_config[CONF_HOST],
-                CONF_PORT: addon_discovery_config[CONF_PORT],
-                CONF_USERNAME: addon_discovery_config.get(CONF_USERNAME),
-                CONF_PASSWORD: addon_discovery_config.get(CONF_PASSWORD),
-            }
         except AddonError:
             # We do not have discovery information yet
             return None
         if await self.hass.async_add_executor_job(
             try_connection,
-            config,
+            get_hassio_broker_config(addon_discovery_config, use_socket=False),
         ):
-            self._hassio_discovery = config
-            return config
+            self._hassio_discovery = addon_discovery_config | {
+                "addon": addon_manager.addon_name
+            }
+            return self._hassio_discovery
         return None
 
     async def _async_start_addon(self) -> None:
@@ -4175,26 +4209,35 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
             self._addon_manager = get_addon_manager(self.hass)
             return self.async_show_menu(
                 step_id="user",
-                menu_options=["addon", "broker"],
+                menu_options=["addon", "connection"],
                 description_placeholders={"addon": self._addon_manager.addon_name},
             )
 
         # Start up a flow for manual setup
-        return await self.async_step_broker()
+        return await self.async_step_connection()
+
+    async def async_step_connection(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask how to connect to the MQTT broker."""
+        return self.async_show_menu(
+            step_id="connection", menu_options=["broker", "socket"]
+        )
 
     async def async_step_setup_entry_from_discovery(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Set up mqtt entry from discovery info."""
-        if (config := await self._async_get_config_and_try()) is not None:
-            return self.async_create_entry(
-                title=self._addon_manager.addon_name,
-                data=config,
+        if (discovery := await self._async_get_config_and_try()) is None:
+            raise AbortFlow(
+                "addon_connection_failed",
+                description_placeholders={"addon": self._addon_manager.addon_name},
             )
-
-        raise AbortFlow(
-            "addon_connection_failed",
-            description_placeholders={"addon": self._addon_manager.addon_name},
+        if await async_hassio_socket_available(self.hass, discovery):
+            return await self.async_step_hassio_connection()
+        return self.async_create_entry(
+            title=self._addon_manager.addon_name,
+            data=get_hassio_broker_config(discovery, use_socket=False),
         )
 
     async def async_step_addon(
@@ -4240,7 +4283,7 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
                 # This will repair the config entry,
                 # in case the official Mosquitto Broker addon was re-installed.
                 if (
-                    entry_data[CONF_BROKER] == addon_discovery_config[CONF_HOST]
+                    entry_data.get(CONF_BROKER) == addon_discovery_config[CONF_HOST]
                     and entry_data[CONF_PORT] == addon_discovery_config[CONF_PORT]
                     and entry_data.get(CONF_USERNAME)
                     == (username := addon_discovery_config.get(CONF_USERNAME))
@@ -4270,10 +4313,16 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
                 reauth_entry.data.get(CONF_PASSWORD), substituted_used_data
             )
             new_entry_data = {**reauth_entry.data, **substituted_used_data}
+            test_data = (
+                new_entry_data | {CONF_USE_UNIX_SOCKET: False}
+                if (mqtt_data := self.hass.data.get(DATA_MQTT))
+                and mqtt_data.socket_fallback
+                else new_entry_data
+            )
             try:
                 can_connect = await self.hass.async_add_executor_job(
                     try_connection,
-                    new_entry_data,
+                    test_data,
                 )
             except OSError:
                 errors["base"] = "cannot_load_certificates"
@@ -4346,6 +4395,8 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
         if is_reconfigure := (self.source == SOURCE_RECONFIGURE):
             reconfigure_entry = self._get_reconfigure_entry()
             entry_defaults = self.async_get_entry_defaults()
+            if CONF_SOCKET in reconfigure_entry.data:
+                entry_config_update[CONF_SOCKET] = reconfigure_entry.data[CONF_SOCKET]
         if await async_validate_broker_settings(
             self,
             reconfigure_entry.data if is_reconfigure else None,
@@ -4353,33 +4404,126 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
             entry_config_update,
             errors,
         ):
-            if is_reconfigure:
-                # The update listener that reloads MQTT is only registered
-                # when the client was set up
-                if not reconfigure_entry.update_listeners:
-                    return self.async_update_reload_and_abort(
-                        reconfigure_entry,
-                        data=entry_config_update,
-                    )
-                return self.async_update_and_abort(
-                    reconfigure_entry,
-                    data=entry_config_update,
-                )
-            return self.async_create_entry(
-                title=entry_config_update[CONF_BROKER],
-                data=entry_config_update,
-            )
+            return self._async_save_entry(entry_config_update)
 
         schema = self.add_suggested_values_to_schema(
             schema, (entry_defaults or {}) | (user_input or {})
         )
         return self.async_show_form(step_id="broker", data_schema=schema, errors=errors)
 
+    async def async_step_socket(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Set up the connection through a unix socket."""
+        errors: dict[str, str] = {}
+        suggested_values: dict[str, Any] = {}
+        reconfigure_data: Mapping[str, Any] | None = (
+            self._get_reconfigure_entry().data
+            if self.source == SOURCE_RECONFIGURE
+            else None
+        )
+        if reconfigure_data is not None:
+            suggested_values = {
+                key: reconfigure_data[key]
+                for key in (CONF_USERNAME, CONF_PASSWORD)
+                if key in reconfigure_data
+            }
+            if CONF_PASSWORD in suggested_values:
+                suggested_values[CONF_PASSWORD] = PWD_NOT_CHANGED
+            suggested_values[OTHER_SETTINGS] = {
+                key.schema: reconfigure_data[key.schema]
+                for key in SOCKET_OTHER_SETTINGS_SCHEMA.schema
+                if key in reconfigure_data
+            }
+            if CONF_SOCKET in reconfigure_data:
+                suggested_values[CONF_SOCKET] = reconfigure_data[CONF_SOCKET]
+            elif is_hassio(self.hass):
+                try:
+                    discovery = await get_addon_manager(
+                        self.hass
+                    ).async_get_addon_discovery_info()
+                except AddonError:
+                    discovery = {}
+                if CONF_SOCKET in discovery and discovery[
+                    CONF_HOST
+                ] == reconfigure_data.get(CONF_BROKER):
+                    suggested_values[CONF_SOCKET] = discovery[CONF_SOCKET]
+
+        if user_input is not None:
+            entry_config_update: dict[str, Any] = {
+                CONF_PORT: DEFAULT_PORT,
+                **{
+                    key: value
+                    for key, value in (reconfigure_data or {}).items()
+                    if key
+                    not in (
+                        CONF_USERNAME,
+                        CONF_PASSWORD,
+                        CONF_CLIENT_ID,
+                        CONF_KEEPALIVE,
+                    )
+                },
+                **{
+                    key: value
+                    for key, value in user_input.items()
+                    if key != OTHER_SETTINGS
+                },
+                **user_input[OTHER_SETTINGS],
+                CONF_USE_UNIX_SOCKET: True,
+            }
+            if reconfigure_data is not None:
+                update_password_from_user_input(
+                    reconfigure_data.get(CONF_PASSWORD), entry_config_update
+                )
+            if await _async_test_connection(self.hass, entry_config_update, errors):
+                return self._async_save_entry(entry_config_update)
+            suggested_values = user_input
+
+        return self.async_show_form(
+            step_id="socket",
+            data_schema=self.add_suggested_values_to_schema(
+                SOCKET_DATAFLOW_SCHEMA, suggested_values
+            ),
+            errors=errors,
+        )
+
+    @callback
+    def _async_save_entry(
+        self, entry_config_update: dict[str, Any]
+    ) -> ConfigFlowResult:
+        """Create the config entry or update the entry that is reconfigured."""
+        if self.source != SOURCE_RECONFIGURE:
+            return self.async_create_entry(
+                title=get_broker_address(entry_config_update),
+                data=entry_config_update,
+            )
+        reconfigure_entry = self._get_reconfigure_entry()
+        # The update listener that reloads MQTT is only registered
+        # when the client was set up
+        if not reconfigure_entry.update_listeners:
+            return self.async_update_reload_and_abort(
+                reconfigure_entry,
+                data=entry_config_update,
+            )
+        return self.async_update_and_abort(
+            reconfigure_entry,
+            data=entry_config_update,
+        )
+
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Handle a reconfiguration flow initialized by the user."""
-        return await self.async_step_broker()
+        data = self._get_reconfigure_entry().data
+        use_socket = data.get(CONF_USE_UNIX_SOCKET, False)
+        return self.async_show_menu(
+            step_id="reconfigure",
+            menu_options=["broker", "socket"],
+            description_placeholders={
+                "broker_marker": "" if use_socket else "✓ ",
+                "socket_marker": "✓ " if use_socket else "",
+            },
+        )
 
     @override
     async def async_step_hassio(
@@ -4401,8 +4545,7 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
             assert self._hassio_discovery
 
         if user_input is not None:
-            data: dict[str, Any] = self._hassio_discovery.copy()
-            data[CONF_BROKER] = data.pop(CONF_HOST)
+            data = get_hassio_broker_config(self._hassio_discovery, use_socket=False)
             can_connect = await self.hass.async_add_executor_job(
                 try_connection,
                 data,
@@ -4410,21 +4553,57 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
 
             if can_connect:
                 return self.async_create_entry(
-                    title=data["addon"],
-                    data={
-                        CONF_BROKER: data[CONF_BROKER],
-                        CONF_PORT: data[CONF_PORT],
-                        CONF_USERNAME: data.get(CONF_USERNAME),
-                        CONF_PASSWORD: data.get(CONF_PASSWORD),
-                    },
+                    title=self._hassio_discovery["addon"],
+                    data=data,
                 )
 
             errors["base"] = "cannot_connect"
+        elif await async_hassio_socket_available(self.hass, self._hassio_discovery):
+            return await self.async_step_hassio_connection()
 
         return self.async_show_form(
             step_id="hassio_confirm",
             description_placeholders={"addon": self._hassio_discovery["addon"]},
             errors=errors,
+        )
+
+    async def async_step_hassio_connection(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask how to connect to the broker of the app."""
+        if TYPE_CHECKING:
+            assert self._hassio_discovery
+
+        return self.async_show_menu(
+            step_id="hassio_connection",
+            menu_options=["hassio_socket", "hassio_network"],
+            description_placeholders={"addon": self._hassio_discovery["addon"]},
+        )
+
+    async def async_step_hassio_network(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Connect to the broker of the app over the network."""
+        return await self.async_step_hassio_confirm(user_input={})
+
+    async def async_step_hassio_socket(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Connect to the broker of the app through its unix socket."""
+        if TYPE_CHECKING:
+            assert self._hassio_discovery
+
+        data = get_hassio_broker_config(self._hassio_discovery, use_socket=True)
+        if await self.hass.async_add_executor_job(try_connection, data):
+            return self.async_create_entry(
+                title=self._hassio_discovery["addon"],
+                data=data,
+            )
+
+        return self.async_show_form(
+            step_id="hassio_socket",
+            description_placeholders={"addon": self._hassio_discovery["addon"]},
+            errors={"base": "cannot_connect"},
         )
 
 
@@ -5472,6 +5651,13 @@ async def _async_test_connection(
     hass: HomeAssistant, entry_config_update: dict[str, Any], errors: dict[str, str]
 ) -> bool:
     """Test the connection to the MQTT broker."""
+    if entry_config_update.get(CONF_USE_UNIX_SOCKET) and not (
+        await hass.async_add_executor_job(
+            Path(entry_config_update[CONF_SOCKET]).is_socket
+        )
+    ):
+        errors["base"] = "unix_socket_not_found"
+        return False
     try:
         can_connect = await hass.async_add_executor_job(
             try_connection,
