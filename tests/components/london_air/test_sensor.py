@@ -50,11 +50,10 @@ async def test_valid_state(
     assert state.attributes["updated"] == "2017-08-03 03:00:00"
     assert state.attributes["sites"] == 2
     assert state.attributes["friendly_name"] == "Merton Air Quality"
-    assert state.attributes["options"] == ["Low", "Moderate", "High", "Very Poor"]
+    assert state.attributes["options"] == ["Low", "Moderate", "High", "Very high"]
 
     entity_entry = entity_registry.async_get("sensor.merton_air_quality")
     assert entity_entry is not None
-    assert entity_entry.original_device_class == "enum"
     assert entity_entry == snapshot(name="entity")
     assert device_registry.async_get(entity_entry.device_id) == snapshot(name="device")
 
@@ -160,6 +159,32 @@ async def test_site_without_pollutants(hass: HomeAssistant) -> None:
     assert site["pollutants"] == [NO_SPECIES_DATA]
     assert site["pollutants_status"] == "no_species_data"
     assert site["number_of_pollutants"] == 0
+
+
+@pytest.mark.parametrize(
+    "locations",
+    [pytest.param(["Sutton"], id="highest-band")],
+)
+@pytest.mark.usefixtures("setup_entry")
+async def test_highest_band_state(hass: HomeAssistant) -> None:
+    """Test that the highest band publishes without tripping the enum check."""
+    state = hass.states.get("sensor.sutton_air_quality")
+    assert state is not None
+    assert state.state == "Very high"
+
+
+@pytest.mark.parametrize(
+    "locations",
+    [pytest.param(["Bexley"], id="empty-status")],
+)
+@pytest.mark.usefixtures("setup_entry")
+async def test_empty_status_publishes_unknown(hass: HomeAssistant) -> None:
+    """Test that an empty status publishes unknown while keeping site attributes."""
+    state = hass.states.get("sensor.bexley_air_quality")
+    assert state is not None
+    assert state.state == "unknown"
+    assert state.attributes["sites"] == 1
+    assert state.attributes["data"][0]["site_code"] == "BE1"
 
 
 @pytest.mark.usefixtures("setup_entry")

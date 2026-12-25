@@ -31,7 +31,7 @@ BREAKS_IN_HA_VERSION = "2027.6.0"
 
 MANUFACTURER = "Imperial College London"
 
-AIR_QUALITY_BANDS = ["Low", "Moderate", "High", "Very Poor"]
+AIR_QUALITY_BANDS = ["Low", "Moderate", "High", "Very high"]
 
 PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
     {
@@ -134,7 +134,9 @@ class AirSensor(CoordinatorEntity[LondonAirCoordinator], SensorEntity):
     def native_value(self) -> str | None:
         """Return the current air quality status."""
         authority = self.coordinator.data.authorities.get(self._key)
-        return authority.status if authority is not None else None
+        if authority is None:
+            return None
+        return authority.status or None
 
     @property
     @override

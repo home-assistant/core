@@ -40,7 +40,7 @@
         'Low',
         'Moderate',
         'High',
-        'Very Poor',
+        'Very high',
       ]),
     }),
     'config_entry_id': <ANY>,
