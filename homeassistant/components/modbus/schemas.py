@@ -28,6 +28,7 @@ from homeassistant.const import (
     CONF_HOST,
     CONF_LIGHTS,
     CONF_METHOD,
+    CONF_NAME,
     CONF_OFFSET,
     CONF_PORT,
     CONF_SCAN_INTERVAL,
@@ -133,7 +134,6 @@ from .const import (
     CONF_TARGET_TEMP_OFFSET,
     CONF_TARGET_TEMP_SCALE,
     CONF_TARGET_TEMP_WRITE_REGISTERS,
-    CONF_TITLE,
     CONF_VERIFY,
     CONF_VIRTUAL_COUNT,
     CONF_WRITE_REGISTERS,
@@ -163,13 +163,13 @@ from .validators import (
 )
 
 BASE_SCHEMA = probatio.Schema(
-    {probatio.Optional(CONF_TITLE, default=DEFAULT_HUB): cv.string}
+    {probatio.Optional(CONF_NAME, default=DEFAULT_HUB): cv.string}
 )
 
 
 BASE_COMPONENT_SCHEMA = probatio.Schema(
     {
-        probatio.Required(CONF_TITLE): cv.string,
+        probatio.Required(CONF_NAME): cv.string,
         probatio.Required(CONF_ADDRESS): cv.positive_int,
         probatio.Exclusive(CONF_DEVICE_ADDRESS, "slave_addr"): cv.positive_int,
         probatio.Exclusive(CONF_SLAVE, "slave_addr"): cv.positive_int,
@@ -497,7 +497,7 @@ BINARY_SENSOR_SCHEMA = BASE_COMPONENT_SCHEMA.extend(
 
 MODBUS_SCHEMA = probatio.Schema(
     {
-        probatio.Optional(CONF_TITLE, default=DEFAULT_HUB): cv.string,
+        probatio.Optional(CONF_NAME, default=DEFAULT_HUB): cv.string,
         probatio.Optional(CONF_TIMEOUT, default=3): cv.socket_timeout,
         probatio.Optional(CONF_DELAY, default=0): cv.positive_int,
         probatio.Optional(CONF_MSG_WAIT): cv.positive_int,

@@ -17,6 +17,7 @@ from homeassistant.const import (
     CONF_DELAY,
     CONF_HOST,
     CONF_METHOD,
+    CONF_NAME,
     CONF_PORT,
     CONF_SLAVE,
     CONF_TIMEOUT,
@@ -43,7 +44,6 @@ from .const import (
     CONF_MSG_WAIT,
     CONF_PARITY,
     CONF_STOPBITS,
-    CONF_TITLE,
     DATA_MODBUS_HUBS,
     DEVICE_ID,
     DOMAIN,
@@ -154,7 +154,7 @@ async def _async_modbus_setup(
 
     for conf_hub in config[DOMAIN]:
         my_hub = ModbusHub(hass, conf_hub)
-        hub_collect[conf_hub[CONF_TITLE]] = my_hub
+        hub_collect[conf_hub[CONF_NAME]] = my_hub
 
         # modbus needs to be activated before components are loaded
         # to avoid a racing problem
@@ -191,7 +191,7 @@ class ModbusHub:
         self._lock = asyncio.Lock()
         self.event_connected = asyncio.Event()
         self.hass = hass
-        self.name = client_config[CONF_TITLE]
+        self.name = client_config[CONF_NAME]
         self._config_type = client_config[CONF_TYPE]
         self.config_delay = client_config[CONF_DELAY]
         self._pb_request: dict[str, RunEntry] = {}
