@@ -26,7 +26,7 @@ from homeassistant.helpers.selector import (
     SelectSelectorMode,
 )
 
-from .const import COUNTRY_CODES, DOMAIN, TWO_FA_CHANNELS
+from .const import CONF_PICNIC_DEVICE_ID, COUNTRY_CODES, DOMAIN, TWO_FA_CHANNELS
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -66,16 +66,19 @@ class PicnicConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Picnic."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     def __init__(self) -> None:
         """Initialize the config flow."""
         self._picnic: PicnicAPI | None = None
+        self._device_id: str | None = None
         self._user_input: dict[str, Any] = {}
 
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]
     ) -> ConfigFlowResult:
         """Perform the re-auth step upon an API authentication error."""
+        self._device_id = entry_data[CONF_PICNIC_DEVICE_ID]
         return await self.async_step_user()
 
     @override
@@ -115,7 +118,9 @@ class PicnicConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     def _start_login(self, username: str, password: str, country_code: str) -> None:
-        self._picnic = PicnicAPI(country_code=country_code)
+        self._picnic = PicnicAPI(country_code=country_code, device_id=self._device_id)
+        # Keep the same device ID when the user retries the login
+        self._device_id = self._picnic.device_id
         self._picnic.login(username, password)
 
     async def async_step_2fa_channel(
@@ -191,6 +196,7 @@ class PicnicConfigFlow(ConfigFlow, domain=DOMAIN):
         data = {
             CONF_ACCESS_TOKEN: auth_token,
             CONF_COUNTRY_CODE: user_input[CONF_COUNTRY_CODE],
+            CONF_PICNIC_DEVICE_ID: self._picnic.device_id,
         }
         existing_entry = await self.async_set_unique_id(user_data.user_id)
 

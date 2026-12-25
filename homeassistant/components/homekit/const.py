@@ -35,6 +35,8 @@ ATTR_MANUFACTURER = "manufacturer"
 ATTR_MODEL = "model"
 ATTR_SW_VERSION = "sw_version"
 ATTR_KEY_NAME = "key_name"
+ATTR_BATTERY_CHARGING = "battery_charging"
+ATTR_BATTERY_LEVEL = "battery_level"
 # Current attribute used by homekit_controller
 ATTR_OBSTRUCTION_DETECTED = "obstruction-detected"
 
@@ -138,8 +140,15 @@ TYPE_AIR_PURIFIER = "air_purifier"
 TYPE_HEATER_COOLER = "heater_cooler"
 TYPE_THERMOSTAT = "thermostat"
 
+# #### Media Player Types ####
+TYPE_SET_TOP_BOX = "set_top_box"
+TYPE_STREAMING_STICK = "streaming_stick"
+TYPE_TELEVISION = "television"
+
 # #### Categories ####
 CATEGORY_RECEIVER = 34
+CATEGORY_SET_TOP_BOX = 35
+CATEGORY_STREAMING_STICK = 36
 
 # #### Services ####
 SERV_ACCESSORY_INFO = "AccessoryInformation"

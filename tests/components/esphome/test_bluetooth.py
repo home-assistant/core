@@ -12,10 +12,12 @@ from aioesphomeapi import (
     BluetoothScannerStateResponse,
 )
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth import BluetoothScanningMode
 from homeassistant.components.esphome.const import CONF_BLUETOOTH_SCANNING_MODE
+from homeassistant.config_entries import ConfigEntryDisabler
 from homeassistant.core import HomeAssistant, callback as hass_callback
 from homeassistant.helpers import device_registry as dr
 
@@ -67,6 +69,52 @@ async def test_bluetooth_connect_with_legacy_adv(
     await hass.async_block_till_done()
     scanner = bluetooth.async_scanner_by_source(hass, "AA:BB:CC:DD:EE:FC")
     assert scanner.scanning is True
+
+
+async def test_bluetooth_disabled_entry_skips_scanner(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_bluetooth_entry: MockBluetoothEntryType,
+) -> None:
+    """Test a disabled Bluetooth entry keeps the proxy free."""
+    MockConfigEntry(
+        domain="bluetooth",
+        unique_id="AA:BB:CC:DD:EE:FC",
+        disabled_by=ConfigEntryDisabler.USER,
+    ).add_to_hass(hass)
+    await mock_bluetooth_entry(bluetooth_proxy_feature_flags=_PROXY_WITH_STATE_AND_MODE)
+    await hass.async_block_till_done()
+
+    assert bluetooth.async_scanner_by_source(hass, "AA:BB:CC:DD:EE:FC") is None
+    mock_client.subscribe_bluetooth_le_raw_advertisements.assert_not_called()
+    mock_client.subscribe_bluetooth_scanner_state.assert_not_called()
+    mock_client.subscribe_bluetooth_connections_free.assert_not_called()
+
+
+async def test_bluetooth_toggle_entry(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_bluetooth_entry_with_raw_adv: MockESPHomeDevice,
+) -> None:
+    """Test toggling the Bluetooth entry releases and reconnects the scanner."""
+    assert bluetooth.async_scanner_by_source(hass, "AA:BB:CC:DD:EE:FC") is not None
+    entry = hass.config_entries.async_entry_for_domain_unique_id(
+        "bluetooth", "AA:BB:CC:DD:EE:FC"
+    )
+    assert entry is not None
+
+    mock_client.subscribe_bluetooth_le_raw_advertisements.reset_mock()
+    await hass.config_entries.async_set_disabled_by(
+        entry.entry_id, ConfigEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    assert bluetooth.async_scanner_by_source(hass, "AA:BB:CC:DD:EE:FC") is None
+    mock_client.subscribe_bluetooth_le_raw_advertisements.assert_not_called()
+
+    await hass.config_entries.async_set_disabled_by(entry.entry_id, None)
+    await hass.async_block_till_done()
+    assert bluetooth.async_scanner_by_source(hass, "AA:BB:CC:DD:EE:FC") is not None
+    mock_client.subscribe_bluetooth_le_raw_advertisements.assert_called_once()
 
 
 async def test_bluetooth_device_linked_via_device(

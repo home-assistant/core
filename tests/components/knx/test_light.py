@@ -15,14 +15,7 @@ from homeassistant.components.knx.const import (
     Platform,
 )
 from homeassistant.components.knx.schema import LightSchema
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_NAME,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
-    ATTR_RGBW_COLOR,
-    ColorMode,
-)
+from homeassistant.components.light import ColorMode, LightServiceArgument
 from homeassistant.const import CONF_NAME, STATE_OFF, STATE_ON, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -105,7 +98,7 @@ async def test_light_brightness(hass: HomeAssistant, knx: KNXTestKit) -> None:
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_BRIGHTNESS: 80},
+        {"entity_id": "light.test", LightServiceArgument.BRIGHTNESS: 80},
         blocking=True,
     )
     await knx.assert_write(test_brightness, (80,))
@@ -128,7 +121,7 @@ async def test_light_brightness(hass: HomeAssistant, knx: KNXTestKit) -> None:
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_BRIGHTNESS: 0},
+        {"entity_id": "light.test", LightServiceArgument.BRIGHTNESS: 0},
         blocking=True,
     )
     await knx.assert_write(test_address, False)
@@ -181,7 +174,10 @@ async def test_light_color_temp_absolute(hass: HomeAssistant, knx: KNXTestKit) -
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_COLOR_TEMP_KELVIN: 4000},  # 4000 - 0x0FA0
+        {
+            "entity_id": "light.test",
+            LightServiceArgument.COLOR_TEMP_KELVIN: 4000,
+        },  # 4000 - 0x0FA0
         blocking=True,
     )
     await knx.assert_write(test_ct, (0x0F, 0xA0))
@@ -244,7 +240,7 @@ async def test_light_color_temp_relative(hass: HomeAssistant, knx: KNXTestKit) -
         "turn_on",
         {
             "entity_id": "light.test",
-            ATTR_COLOR_TEMP_KELVIN: 3333,  # 3333 Kelvin - 33.3 % - 0x55
+            LightServiceArgument.COLOR_TEMP_KELVIN: 3333,  # 3333 Kelvin - 33.3 % - 0x55
         },
         blocking=True,
     )
@@ -313,7 +309,10 @@ async def test_light_hs_color(hass: HomeAssistant, knx: KNXTestKit) -> None:
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_COLOR_NAME: "blue"},  # hue: 240, sat: 100
+        {
+            "entity_id": "light.test",
+            LightServiceArgument.COLOR_NAME: "blue",
+        },  # hue: 240, sat: 100
         blocking=True,
     )
     await knx.assert_write(test_hue, (0xAA,))
@@ -325,7 +324,7 @@ async def test_light_hs_color(hass: HomeAssistant, knx: KNXTestKit) -> None:
         "turn_on",
         {
             "entity_id": "light.test",
-            ATTR_HS_COLOR: (240, 50),
+            LightServiceArgument.HS_COLOR: (240, 50),
         },  # hue: 60, sat: 12.157
         blocking=True,
     )
@@ -336,7 +335,10 @@ async def test_light_hs_color(hass: HomeAssistant, knx: KNXTestKit) -> None:
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_COLOR_NAME: "hotpink"},  # hue: 330, sat: 59
+        {
+            "entity_id": "light.test",
+            LightServiceArgument.COLOR_NAME: "hotpink",
+        },  # hue: 330, sat: 59
         blocking=True,
     )
     await knx.assert_write(test_hue, (0xEA,))
@@ -389,7 +391,11 @@ async def test_light_xyy_color(hass: HomeAssistant, knx: KNXTestKit) -> None:
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_BRIGHTNESS: 139, ATTR_COLOR_NAME: "red"},
+        {
+            "entity_id": "light.test",
+            LightServiceArgument.BRIGHTNESS: 139,
+            LightServiceArgument.COLOR_NAME: "red",
+        },
         blocking=True,
     )
     await knx.assert_write(test_xyy, (179, 116, 76, 139, 139, 3))
@@ -399,7 +405,7 @@ async def test_light_xyy_color(hass: HomeAssistant, knx: KNXTestKit) -> None:
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_BRIGHTNESS: 255},
+        {"entity_id": "light.test", LightServiceArgument.BRIGHTNESS: 255},
         blocking=True,
     )
     await knx.assert_write(test_xyy, (0, 0, 0, 0, 255, 1))
@@ -409,7 +415,7 @@ async def test_light_xyy_color(hass: HomeAssistant, knx: KNXTestKit) -> None:
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_COLOR_NAME: "hotpink"},
+        {"entity_id": "light.test", LightServiceArgument.COLOR_NAME: "hotpink"},
         blocking=True,
     )
     await knx.assert_write(test_xyy, (120, 16, 63, 59, 0, 2))
@@ -474,7 +480,7 @@ async def test_light_xyy_color_with_brightness(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_COLOR_NAME: "red"},
+        {"entity_id": "light.test", LightServiceArgument.COLOR_NAME: "red"},
         blocking=True,
     )
     await knx.assert_write(test_xyy, (179, 116, 76, 139, 0, 2))
@@ -484,7 +490,7 @@ async def test_light_xyy_color_with_brightness(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_BRIGHTNESS: 139},
+        {"entity_id": "light.test", LightServiceArgument.BRIGHTNESS: 139},
         blocking=True,
     )
     await knx.assert_write(test_brightness, (0x8B,))
@@ -494,7 +500,11 @@ async def test_light_xyy_color_with_brightness(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_BRIGHTNESS: 255, ATTR_COLOR_NAME: "hotpink"},
+        {
+            "entity_id": "light.test",
+            LightServiceArgument.BRIGHTNESS: 255,
+            LightServiceArgument.COLOR_NAME: "hotpink",
+        },
         blocking=True,
     )
     await knx.assert_write(test_xyy, (120, 16, 63, 59, 255, 3))
@@ -561,7 +571,7 @@ async def test_light_rgb_individual(hass: HomeAssistant, knx: KNXTestKit) -> Non
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_COLOR_NAME: "red"},
+        {"entity_id": "light.test", LightServiceArgument.COLOR_NAME: "red"},
         blocking=True,
     )
     await knx.assert_write(test_red, (255,))
@@ -573,7 +583,7 @@ async def test_light_rgb_individual(hass: HomeAssistant, knx: KNXTestKit) -> Non
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_BRIGHTNESS: 200},
+        {"entity_id": "light.test", LightServiceArgument.BRIGHTNESS: 200},
         blocking=True,
     )
     await knx.assert_write(test_red, (200,))
@@ -585,7 +595,7 @@ async def test_light_rgb_individual(hass: HomeAssistant, knx: KNXTestKit) -> Non
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_COLOR_NAME: "hotpink"},
+        {"entity_id": "light.test", LightServiceArgument.COLOR_NAME: "hotpink"},
         blocking=True,
     )
     await knx.assert_write(test_red, (200,))
@@ -597,7 +607,11 @@ async def test_light_rgb_individual(hass: HomeAssistant, knx: KNXTestKit) -> Non
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_BRIGHTNESS: 100, ATTR_COLOR_NAME: "yellow"},
+        {
+            "entity_id": "light.test",
+            LightServiceArgument.BRIGHTNESS: 100,
+            LightServiceArgument.COLOR_NAME: "yellow",
+        },
         blocking=True,
     )
     await knx.assert_write(test_red, (100,))
@@ -648,7 +662,7 @@ async def test_light_rgb_individual(hass: HomeAssistant, knx: KNXTestKit) -> Non
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_BRIGHTNESS: 45},
+        {"entity_id": "light.test", LightServiceArgument.BRIGHTNESS: 45},
         blocking=True,
     )
     await knx.assert_write(test_red, (45,))
@@ -718,7 +732,7 @@ async def test_light_rgbw_individual(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_COLOR_NAME: "red"},
+        {"entity_id": "light.test", LightServiceArgument.COLOR_NAME: "red"},
         blocking=True,
     )
     await knx.assert_write(test_red, (255,))
@@ -731,7 +745,7 @@ async def test_light_rgbw_individual(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_BRIGHTNESS: 200},
+        {"entity_id": "light.test", LightServiceArgument.BRIGHTNESS: 200},
         blocking=True,
     )
     await knx.assert_write(test_red, (200,))
@@ -744,7 +758,7 @@ async def test_light_rgbw_individual(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_COLOR_NAME: "hotpink"},
+        {"entity_id": "light.test", LightServiceArgument.COLOR_NAME: "hotpink"},
         blocking=True,
     )
     await knx.assert_write(test_red, (200,))
@@ -763,7 +777,11 @@ async def test_light_rgbw_individual(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_BRIGHTNESS: 100, ATTR_COLOR_NAME: "yellow"},
+        {
+            "entity_id": "light.test",
+            LightServiceArgument.BRIGHTNESS: 100,
+            LightServiceArgument.COLOR_NAME: "yellow",
+        },
         blocking=True,
     )
     await knx.assert_write(test_red, (100,))
@@ -827,7 +845,7 @@ async def test_light_rgbw_individual(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_BRIGHTNESS: 45},
+        {"entity_id": "light.test", LightServiceArgument.BRIGHTNESS: 45},
         blocking=True,
     )
     await knx.assert_write(test_red, (0,))
@@ -873,7 +891,7 @@ async def test_light_rgb(hass: HomeAssistant, knx: KNXTestKit) -> None:
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_COLOR_NAME: "red"},
+        {"entity_id": "light.test", LightServiceArgument.COLOR_NAME: "red"},
         blocking=True,
     )
     await knx.assert_write(test_rgb, (255, 0, 0))
@@ -883,7 +901,7 @@ async def test_light_rgb(hass: HomeAssistant, knx: KNXTestKit) -> None:
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_BRIGHTNESS: 200},
+        {"entity_id": "light.test", LightServiceArgument.BRIGHTNESS: 200},
         blocking=True,
     )
     await knx.assert_write(test_rgb, (200, 0, 0))
@@ -893,7 +911,7 @@ async def test_light_rgb(hass: HomeAssistant, knx: KNXTestKit) -> None:
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_COLOR_NAME: "hotpink"},
+        {"entity_id": "light.test", LightServiceArgument.COLOR_NAME: "hotpink"},
         blocking=True,
     )
     await knx.assert_write(test_rgb, (200, 82, 141))
@@ -907,7 +925,11 @@ async def test_light_rgb(hass: HomeAssistant, knx: KNXTestKit) -> None:
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_BRIGHTNESS: 100, ATTR_COLOR_NAME: "yellow"},
+        {
+            "entity_id": "light.test",
+            LightServiceArgument.BRIGHTNESS: 100,
+            LightServiceArgument.COLOR_NAME: "yellow",
+        },
         blocking=True,
     )
     await knx.assert_write(test_rgb, (100, 100, 0))
@@ -982,7 +1004,7 @@ async def test_light_rgbw(hass: HomeAssistant, knx: KNXTestKit) -> None:
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_COLOR_NAME: "red"},
+        {"entity_id": "light.test", LightServiceArgument.COLOR_NAME: "red"},
         blocking=True,
     )
     await knx.assert_write(test_rgbw, (0xFF, 0x00, 0x00, 0x00, 0x00, 0x0F))
@@ -992,7 +1014,7 @@ async def test_light_rgbw(hass: HomeAssistant, knx: KNXTestKit) -> None:
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_BRIGHTNESS: 200},
+        {"entity_id": "light.test", LightServiceArgument.BRIGHTNESS: 200},
         blocking=True,
     )
     await knx.assert_write(test_rgbw, (0xC8, 0x00, 0x00, 0x00, 0x00, 0x0F))
@@ -1002,7 +1024,7 @@ async def test_light_rgbw(hass: HomeAssistant, knx: KNXTestKit) -> None:
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_COLOR_NAME: "hotpink"},
+        {"entity_id": "light.test", LightServiceArgument.COLOR_NAME: "hotpink"},
         blocking=True,
     )
     await knx.assert_write(test_rgbw, (200, 0, 100, 139, 0x00, 0x0F))
@@ -1017,7 +1039,11 @@ async def test_light_rgbw(hass: HomeAssistant, knx: KNXTestKit) -> None:
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_BRIGHTNESS: 100, ATTR_COLOR_NAME: "yellow"},
+        {
+            "entity_id": "light.test",
+            LightServiceArgument.BRIGHTNESS: 100,
+            LightServiceArgument.COLOR_NAME: "yellow",
+        },
         blocking=True,
     )
     await knx.assert_write(test_rgbw, (100, 100, 0, 0, 0x00, 0x0F))
@@ -1100,7 +1126,7 @@ async def test_light_rgbw_brightness(hass: HomeAssistant, knx: KNXTestKit) -> No
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_COLOR_NAME: "red"},
+        {"entity_id": "light.test", LightServiceArgument.COLOR_NAME: "red"},
         blocking=True,
     )
     await knx.assert_write(test_rgbw, (0xFF, 0x00, 0x00, 0x00, 0x00, 0x0F))
@@ -1114,7 +1140,7 @@ async def test_light_rgbw_brightness(hass: HomeAssistant, knx: KNXTestKit) -> No
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_BRIGHTNESS: 128},
+        {"entity_id": "light.test", LightServiceArgument.BRIGHTNESS: 128},
         blocking=True,
     )
     await knx.assert_write(test_brightness, (128,))
@@ -1123,7 +1149,11 @@ async def test_light_rgbw_brightness(hass: HomeAssistant, knx: KNXTestKit) -> No
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_BRIGHTNESS: 128, ATTR_COLOR_NAME: "hotpink"},
+        {
+            "entity_id": "light.test",
+            LightServiceArgument.BRIGHTNESS: 128,
+            LightServiceArgument.COLOR_NAME: "hotpink",
+        },
         blocking=True,
     )
     await knx.assert_write(test_rgbw, (255, 0, 128, 178, 0x00, 0x0F))
@@ -1145,7 +1175,7 @@ async def test_light_rgbw_brightness(hass: HomeAssistant, knx: KNXTestKit) -> No
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_RGBW_COLOR: (20, 30, 40, 50)},
+        {"entity_id": "light.test", LightServiceArgument.RGBW_COLOR: (20, 30, 40, 50)},
         blocking=True,
     )
     await knx.assert_write(test_rgbw, (20, 30, 40, 50, 0x00, 0x0F))
@@ -1158,8 +1188,8 @@ async def test_light_rgbw_brightness(hass: HomeAssistant, knx: KNXTestKit) -> No
         "turn_on",
         {
             "entity_id": "light.test",
-            ATTR_BRIGHTNESS: 50,
-            ATTR_RGBW_COLOR: (100, 200, 55, 12),
+            LightServiceArgument.BRIGHTNESS: 50,
+            LightServiceArgument.RGBW_COLOR: (100, 200, 55, 12),
         },
         blocking=True,
     )
@@ -1259,7 +1289,7 @@ async def test_light_ui_color_temp(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", ATTR_COLOR_TEMP_KELVIN: 4200},
+        {"entity_id": "light.test", LightServiceArgument.COLOR_TEMP_KELVIN: 4200},
         blocking=True,
     )
     await knx.assert_write("3/3/3", raw_ct)
@@ -1322,7 +1352,7 @@ async def test_light_ui_multi_mode(
         "turn_on",
         {
             "entity_id": "light.test",
-            ATTR_COLOR_NAME: "hotpink",
+            LightServiceArgument.COLOR_NAME: "hotpink",
         },
         blocking=True,
     )
@@ -1344,7 +1374,7 @@ async def test_light_ui_multi_mode(
         "turn_on",
         {
             "entity_id": "light.test",
-            ATTR_COLOR_TEMP_KELVIN: 4200,
+            LightServiceArgument.COLOR_TEMP_KELVIN: 4200,
         },
         blocking=True,
     )

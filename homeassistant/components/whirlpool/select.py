@@ -139,6 +139,14 @@ class WhirlpoolOvenCookModeSelect(WhirlpoolOvenEntity, SelectEntity):
                 # the current cook, not by starting a "standby" cook.
                 result = await self._appliance.stop_cook(self.cavity)
             else:
+                current = self._appliance.get_cook_mode(self.cavity)
+                if current not in (None, CookMode.Standby, mode):
+                    # Like the Whirlpool app, the oven doesn't change the mode
+                    # of a running cook: it ignores the command.
+                    raise ServiceValidationError(
+                        translation_domain=DOMAIN,
+                        translation_key="cook_mode_change_while_cooking",
+                    )
                 target = self._appliance.get_target_temp(self.cavity)
                 if target is None:
                     target = DEFAULT_OVEN_TEMP

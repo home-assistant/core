@@ -2,7 +2,8 @@
 
 from collections.abc import Callable
 from copy import deepcopy
-from unittest.mock import ANY, Mock
+from typing import Any
+from unittest.mock import ANY, Mock, patch
 
 from aiohttp import ClientError
 from freebox_api.exceptions import HttpRequestError
@@ -15,17 +16,16 @@ from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAI
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN
 from homeassistant.components.device_tracker import DOMAIN as DT_DOMAIN
 from homeassistant.components.freebox import SCAN_INTERVAL
-from homeassistant.components.freebox.const import DOMAIN
+from homeassistant.components.freebox.const import CONF_REGISTRATION_NAME, DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.setup import async_setup_component
 
 from .common import setup_platform
-from .const import DATA_HOME_GET_NODES, MOCK_HOST, MOCK_PORT
+from .const import DATA_HOME_GET_NODES, MOCK_HOST, MOCK_PORT, MOCK_REGISTRATION_NAME
 
 MOCK_MAC = "68:A3:78:00:00:00"
 
@@ -39,12 +39,51 @@ async def test_setup(hass: HomeAssistant, router: Mock) -> None:
         version=2,
     )
     entry.add_to_hass(hass)
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert hass.config_entries.async_entries() == unordered([entry, ANY])
 
     assert router.call_count == 1
     assert router().open.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("entry_data", "expected_registration_name"),
+    [
+        pytest.param(
+            {
+                CONF_HOST: MOCK_HOST,
+                CONF_PORT: MOCK_PORT,
+                CONF_REGISTRATION_NAME: "chosen",
+            },
+            "chosen",
+            id="configured",
+        ),
+        pytest.param(
+            {CONF_HOST: MOCK_HOST, CONF_PORT: MOCK_PORT},
+            MOCK_REGISTRATION_NAME,
+            id="hostname_fallback",
+        ),
+    ],
+)
+async def test_setup_registration_name(
+    hass: HomeAssistant,
+    router: Mock,
+    entry_data: dict[str, Any],
+    expected_registration_name: str,
+) -> None:
+    """Test the device name registered on the Freebox."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, data=entry_data, unique_id=MOCK_HOST, version=2
+    )
+    entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.freebox.socket.gethostname",
+        return_value=MOCK_REGISTRATION_NAME,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+
+    assert router.call_args.args[0]["device_name"] == expected_registration_name
 
 
 @pytest.mark.parametrize(
@@ -75,30 +114,10 @@ async def test_setup_retries_when_the_router_cannot_be_reached(
         version=2,
     )
     entry.add_to_hass(hass)
-    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.SETUP_RETRY
-
-
-async def test_setup_import(hass: HomeAssistant, router: Mock) -> None:
-    """Test setup of integration from import."""
-
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        data={CONF_HOST: MOCK_HOST, CONF_PORT: MOCK_PORT},
-        unique_id=MOCK_HOST,
-        version=2,
-    )
-    entry.add_to_hass(hass)
-    assert await async_setup_component(
-        hass, DOMAIN, {DOMAIN: {CONF_HOST: MOCK_HOST, CONF_PORT: MOCK_PORT}}
-    )
-    await hass.async_block_till_done()
-    assert hass.config_entries.async_entries() == unordered([entry, ANY])
-
-    assert router.call_count == 1
-    assert router().open.call_count == 1
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -124,7 +143,7 @@ async def test_unload_remove(
     assert len(config_entries) == 1
     assert entry is config_entries[0]
 
-    assert await async_setup_component(hass, DOMAIN, {}) is True
+    assert await hass.config_entries.async_setup(entry.entry_id) is True
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.LOADED
@@ -206,7 +225,7 @@ async def test_unique_id_migration(
         config_entry=entry,
     )
 
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
     assert entity_registry.async_get_entity_id(platform, DOMAIN, old_unique_id) is None
@@ -289,3 +308,51 @@ async def test_home_device_label_sync(
     )
     assert device is not None
     assert device.name == "Détecteur cuisine"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    ("platform", "entity_id"),
+    [
+        pytest.param(
+            SENSOR_DOMAIN, "sensor.freebox_server_r2_connection_state", id="sensor"
+        ),
+        pytest.param(
+            BINARY_SENSOR_DOMAIN,
+            "binary_sensor.freebox_server_r2_raid_array_0_degraded",
+            id="raid",
+        ),
+        pytest.param(
+            BINARY_SENSOR_DOMAIN,
+            "binary_sensor.freebox_server_r2_ethernet_1_link",
+            id="lan_port_link",
+        ),
+        pytest.param(DT_DOMAIN, "device_tracker.freebox_server_r2", id="tracker"),
+    ],
+)
+async def test_unavailable_while_update_fails(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    router: Mock,
+    platform: str,
+    entity_id: str,
+) -> None:
+    """Test polled entities are unavailable while the Freebox does not answer."""
+    await setup_platform(hass, platform)
+    state = hass.states.get(entity_id).state
+    assert state != STATE_UNAVAILABLE
+
+    get_hosts_list = router().lan.get_hosts_list.side_effect
+    router().lan.get_hosts_list.side_effect = TimeoutError
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+    router().lan.get_hosts_list.side_effect = get_hosts_list
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(entity_id).state == state

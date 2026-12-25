@@ -21,11 +21,9 @@ from homeassistant.components.number import (
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, STATE_UNKNOWN, TargetKey
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from . import (
-    DOMAIN,
     STANDING_FAN_SERVICE_INFO,
     WOMETERTHPC_SERVICE_INFO,
     WOMETERTHPC_SERVICE_INFO_NOT_CONNECTABLE,
@@ -52,7 +50,6 @@ async def test_meter_pro_co2_display_time_offset_initial_state(
     expected_state: int,
 ) -> None:
     """Test display_time_offset gets initial state from MeterProCO2."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, WOMETERTHPC_SERVICE_INFO)
 
     entry = mock_entry_factory("meter_pro_co2")
@@ -75,7 +72,6 @@ async def test_meter_pro_co2_display_time_offset_disabled_by_default(
     mock_entry_factory: Callable[[str], MockConfigEntry],
 ) -> None:
     """Test the offset entity does not connect while it is disabled."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, WOMETERTHPC_SERVICE_INFO)
 
     entry = mock_entry_factory("meter_pro_co2")
@@ -97,7 +93,6 @@ async def test_meter_pro_co2_display_time_offset_waits_for_start(
 ) -> None:
     """Test the offset is only read once Home Assistant has started."""
     hass.set_state(CoreState.not_running)
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, WOMETERTHPC_SERVICE_INFO)
 
     entry = mock_entry_factory("meter_pro_co2")
@@ -147,7 +142,6 @@ async def test_meter_pro_co2_display_time_offset_unreachable(
     expected_await_count: int,
 ) -> None:
     """Test an unreachable device leaves the entity added and unknown."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info_bleak(hass, service_info)
 
     entry = mock_entry_factory("meter_pro_co2")
@@ -169,7 +163,6 @@ async def test_meter_pro_co2_display_time_offset_recovers_on_next_poll(
     mock_entry_factory: Callable[[str], MockConfigEntry],
 ) -> None:
     """Test a failed first read of the offset is retried on the next poll."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, WOMETERTHPC_SERVICE_INFO)
 
     entry = mock_entry_factory("meter_pro_co2")
@@ -216,7 +209,6 @@ async def test_meter_pro_co2_set_display_time_offset(
     expected_seconds_on_device: int,
 ) -> None:
     """Test setting time offset on a MeterProCO2 device."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, WOMETERTHPC_SERVICE_INFO)
 
     entry = mock_entry_factory("meter_pro_co2")
@@ -272,7 +264,6 @@ async def test_set_display_time_offset_out_of_range(
     value: int,
 ) -> None:
     """Test setting time offset with out-of-range values."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, WOMETERTHPC_SERVICE_INFO)
 
     entry = mock_entry_factory("meter_pro_co2")
@@ -335,7 +326,6 @@ async def test_standing_fan_oscillation_angle_number(
     set_method: str,
 ) -> None:
     """Test horizontal/vertical oscillation angle number entities."""
-    await async_setup_component(hass, DOMAIN, {})
     inject_bluetooth_service_info(hass, STANDING_FAN_SERVICE_INFO)
 
     entry = mock_entry_factory(sensor_type="standing_fan")

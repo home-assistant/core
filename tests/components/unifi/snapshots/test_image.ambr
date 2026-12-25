@@ -10,7 +10,7 @@
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('unifi', '012345678910111213141516')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'image',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
     'entity_id': 'image.ssid_1_qr_code',

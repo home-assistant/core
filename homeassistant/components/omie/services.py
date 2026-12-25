@@ -20,7 +20,7 @@ from homeassistant.helpers import config_validation as cv
 
 from .const import DOMAIN
 from .coordinator import OMIEConfigEntry
-from .util import CET, pick_series_cet
+from .util import CET, pick_series_utc
 
 
 class OMIEService(StrEnum):
@@ -102,14 +102,11 @@ async def _get_prices_for_date(call: ServiceCall) -> ServiceResponse:
     return {
         country.value: [
             {
-                "start": start.isoformat(),
-                # Add in UTC otherwise the end will be wrong across DST changes
-                "end": (start.astimezone(dt.UTC) + _QUARTER_HOUR)
-                .astimezone(CET)
-                .isoformat(),
+                "start": start.astimezone(CET).isoformat(),
+                "end": (start + _QUARTER_HOUR).astimezone(CET).isoformat(),
                 "price": price_mwh / 1000,
             }
-            for start, price_mwh in pick_series_cet(results, series_name).items()
+            for start, price_mwh in pick_series_utc(results, series_name).items()
         ]
         for country, series_name in _SERIES_BY_COUNTRY.items()
         if country in countries

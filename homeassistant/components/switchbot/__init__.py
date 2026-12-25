@@ -196,6 +196,7 @@ PLATFORMS_BY_TYPE = {
         Platform.BINARY_SENSOR,
         Platform.BUTTON,
     ],
+    SupportedModels.KEYPAD.value: [Platform.SENSOR, Platform.BINARY_SENSOR],
     SupportedModels.KEYPAD_VISION.value: [
         Platform.SENSOR,
         Platform.BINARY_SENSOR,
@@ -447,6 +448,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: SwitchbotConfigEntry) ->
         switchbot_model,
         entry,
     )
+    entry.async_on_unload(
+        device.subscribe(coordinator.async_update_device_registry_versions)
+    )
     entry.async_on_unload(coordinator.async_start())
     if not await coordinator.async_wait_ready():
         raise ConfigEntryNotReady(
@@ -455,10 +459,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: SwitchbotConfigEntry) ->
             translation_placeholders={"address": address},
         )
 
-    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     await hass.config_entries.async_forward_entry_setups(
         entry, PLATFORMS_BY_TYPE[sensor_type]
     )
+    # The device registry entry only exists once the platforms above have
+    # created their entities, so apply any version already learned by the
+    # initial poll that ran while the device was starting up.
+    coordinator.async_update_device_registry_versions()
 
 
 def _entry_address(entry: SwitchbotConfigEntry) -> str:
@@ -550,13 +557,6 @@ async def async_migrate_entry(hass: HomeAssistant, entry: SwitchbotConfigEntry) 
             minor_version=1,
         )
         _LOGGER.debug("Migration to version 2.1 successful")
-
-
-async def _async_update_listener(
-    hass: HomeAssistant, entry: SwitchbotConfigEntry
-) -> None:
-    """Handle options update."""
-    await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: SwitchbotConfigEntry) -> None:

@@ -20,17 +20,22 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant import config_entries, setup
 from homeassistant.components import binary_sensor, template
+from homeassistant.components.template.const import BINARY_SENSOR_DEPRECATED_ATTRIBUTES
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     EVENT_HOMEASSISTANT_START,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import Context, CoreState, HomeAssistant, State
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.helpers.entity_component import async_update_entity
 from homeassistant.helpers.restore_state import STORAGE_KEY as RESTORE_STATE_KEY
 from homeassistant.helpers.typing import ConfigType
@@ -45,6 +50,7 @@ from .conftest import (
     assert_state_and_attributes,
     async_get_flow_preview_state,
     async_trigger,
+    get_issues_with_prefix,
     make_test_trigger,
     setup_and_test_nested_unique_id,
     setup_and_test_unique_id,
@@ -637,7 +643,7 @@ async def test_self_referencing_delay_loop(
 
 
 @pytest.mark.parametrize(
-    ("advanced_input", "expected_advanced_options", "expected_state"),
+    ("delay_input", "expected_delay_options", "expected_state"),
     [
         (
             {"delay_on": {"seconds": 5}},
@@ -658,8 +664,8 @@ async def test_self_referencing_delay_loop(
 )
 async def test_config_flow_binary_sensor_delay_options(
     hass: HomeAssistant,
-    advanced_input: dict[str, Any],
-    expected_advanced_options: dict[str, Any],
+    delay_input: dict[str, Any],
+    expected_delay_options: dict[str, Any],
     expected_state: str,
 ) -> None:
     """Test delay options in the binary sensor config flow."""
@@ -685,7 +691,7 @@ async def test_config_flow_binary_sensor_delay_options(
             {
                 "name": "My template",
                 "state": "{{ true }}",
-                "additional_options": advanced_input,
+                "delay_options": delay_input,
             },
         )
         await hass.async_block_till_done()
@@ -697,7 +703,7 @@ async def test_config_flow_binary_sensor_delay_options(
         "name": "My template",
         "template_type": "binary_sensor",
         "state": "{{ true }}",
-        "additional_options": expected_advanced_options,
+        **expected_delay_options,
     }
     assert len(mock_setup_entry.mock_calls) == 1
 
@@ -707,7 +713,7 @@ async def test_config_flow_binary_sensor_delay_options(
         "name": "My template",
         "template_type": "binary_sensor",
         "state": "{{ true }}",
-        "additional_options": expected_advanced_options,
+        **expected_delay_options,
     }
     state = hass.states.get("binary_sensor.my_template")
     assert state.state == expected_state
@@ -746,10 +752,8 @@ async def test_config_flow_preview_binary_sensor_delay(
             "user_input": {
                 "name": "My template",
                 "state": "{{ is_state('binary_sensor.one', 'on') }}",
-                "additional_options": {
-                    "availability": "{{ True }}",
-                    "delay_on": {"seconds": 1},
-                },
+                "additional_options": {"availability": "{{ True }}"},
+                "delay_options": {"delay_on": {"seconds": 1}},
             },
         }
     )
@@ -796,7 +800,7 @@ async def test_available_without_availability_template(hass: HomeAssistant) -> N
     state = hass.states.get(TEST_BINARY_SENSOR.entity_id)
 
     assert state.state != STATE_UNAVAILABLE
-    assert state.attributes[ATTR_DEVICE_CLASS] == "motion"
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == "motion"
 
 
 @pytest.mark.parametrize(
@@ -832,7 +836,7 @@ async def test_availability_template(hass: HomeAssistant) -> None:
     state = hass.states.get(TEST_BINARY_SENSOR.entity_id)
 
     assert state.state != STATE_UNAVAILABLE
-    assert state.attributes[ATTR_DEVICE_CLASS] == "motion"
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == "motion"
 
 
 @pytest.mark.parametrize(
@@ -979,7 +983,8 @@ async def test_template_icon_validation_error(
 
     assert len(caplog.records) == 1
     assert caplog.records[0].message.startswith(
-        "Error validating template result 'invalid_icon' from template"
+        "Received invalid binary_sensor _attr_icon: invalid_icon for entity "
+        f"{TEST_BINARY_SENSOR.entity_id} from template"
     )
 
     state = hass.states.get(TEST_BINARY_SENSOR.entity_id)
@@ -1030,6 +1035,9 @@ async def test_modern_restore_state_attributes(
     )
     assert "plus_two" not in state.attributes
 
+    await hass.async_start()
+    await hass.async_block_till_done()
+
     next_state = STATE_ON if expected_state == STATE_OFF else STATE_OFF
     await async_trigger(hass, TEST_STATE_ENTITY_ID, next_state)
     await async_trigger(hass, TEST_ATTRIBUTE_ENTITY_ID, 2)
@@ -1067,6 +1075,7 @@ async def test_modern_restore_state(
     fake_state = State(TEST_BINARY_SENSOR.entity_id, restored_state, {})
     mock_restore_cache(hass, (fake_state,))
 
+    hass.set_state(CoreState.not_running)
     await setup_entity(
         hass,
         TEST_BINARY_SENSOR,
@@ -1074,10 +1083,18 @@ async def test_modern_restore_state(
         1,
         extra_config,
         "{{ None }}",
+        start_hass=False,
     )
 
     state = hass.states.get(TEST_BINARY_SENSOR.entity_id)
     assert state.state == expected_state
+
+    await hass.async_start()
+    await hass.async_block_till_done()
+
+    # The rendered template replaces the restored state
+    state = hass.states.get(TEST_BINARY_SENSOR.entity_id)
+    assert state.state == STATE_UNKNOWN
 
 
 @pytest.mark.parametrize("restored_state", [STATE_ON, STATE_OFF])
@@ -1770,3 +1787,77 @@ async def test_attributes_template_with_blocked_attributes(
 
     error = f"Unsupported attribute(s) found for {TEST_BINARY_SENSOR.entity_id}: {attribute}"
     assert error in caplog.text
+
+
+def get_deprecated_attributes_issues(
+    issue_registry: ir.IssueRegistry,
+) -> list[ir.IssueEntry]:
+    """Return the deprecated attributes issues."""
+    return get_issues_with_prefix(
+        issue_registry, BINARY_SENSOR_DEPRECATED_ATTRIBUTES.translation_key
+    )
+
+
+@pytest.mark.parametrize(
+    ("count", "state_template", "extra_config", "options"),
+    [
+        pytest.param(
+            1,
+            "{{ True }}",
+            {"attributes": {"device_class": "door"}},
+            "- `attributes: device_class` → `device_class`",
+            id="device_class",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+@pytest.mark.usefixtures("setup_binary_sensor")
+async def test_deprecated_attributes_issue(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry, options: str
+) -> None:
+    """Test a repair issue is created for attributes that have a dedicated option."""
+    issues = get_deprecated_attributes_issues(issue_registry)
+    assert len(issues) == 1
+    assert issues[0].breaks_in_ha_version == "2027.6.0"
+    assert issues[0].is_fixable is False
+    assert issues[0].severity == ir.IssueSeverity.WARNING
+    assert issues[0].learn_more_url == (
+        "https://www.home-assistant.io/integrations/template/#binary-sensor"
+    )
+    assert (
+        issues[0].translation_key == BINARY_SENSOR_DEPRECATED_ATTRIBUTES.translation_key
+    )
+    assert issues[0].translation_placeholders == {
+        "identifier": f"name: {TEST_BINARY_SENSOR.object_id}",
+        "options": options,
+    }
+
+
+@pytest.mark.parametrize(
+    ("count", "state_template", "extra_config"),
+    [
+        pytest.param(
+            1,
+            "{{ True }}",
+            {"device_class": "door", "attributes": {"other": "{{ 1 }}"}},
+            id="dedicated_option",
+        ),
+        pytest.param(
+            1,
+            "{{ True }}",
+            {"attributes": "{{ {'device_class': 'door'} }}"},
+            id="attributes_template",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+@pytest.mark.usefixtures("setup_binary_sensor")
+async def test_no_deprecated_attributes_issue(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test no repair issue is created for dedicated options or allowed attributes."""
+    assert get_deprecated_attributes_issues(issue_registry) == []

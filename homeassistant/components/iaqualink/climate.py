@@ -9,10 +9,11 @@ from iaqualink.systems.iaqua.device import AqualinkState
 from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -110,7 +111,7 @@ class HassAqualinkThermostat(AqualinkEntity[AqualinkThermostat], ClimateEntity):
         await await_or_reraise(
             self.hass,
             self.coordinator.config_entry,
-            self.dev.set_temperature(int(kwargs[ATTR_TEMPERATURE])),
+            self.dev.set_temperature(int(kwargs[ClimateServiceArgument.TEMPERATURE])),
         )
 
     @property

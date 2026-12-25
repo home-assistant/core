@@ -6,8 +6,8 @@ import pytest
 import pywilight
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
     DOMAIN as COVER_DOMAIN,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
     CoverState,
@@ -116,7 +116,7 @@ async def test_open_close_cover_state(
     state = hass.states.get("cover.wl000000000099_1")
     assert state
     assert state.state == CoverState.OPEN
-    assert state.attributes.get(ATTR_CURRENT_POSITION) == 50
+    assert state.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION) == 50
 
     # Stop
     await hass.services.async_call(

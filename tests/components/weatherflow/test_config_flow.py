@@ -4,7 +4,6 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
 from pyweatherflowudp.errors import AddressInUseError
 
 from homeassistant import config_entries
@@ -18,19 +17,29 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
 
+@pytest.mark.usefixtures("mock_setup_entry", "mock_stop")
 async def test_single_instance(
     hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_has_devices: AsyncMock,
+    mock_start: AsyncMock,
 ) -> None:
-    """Test more than one instance."""
-    mock_config_entry.add_to_hass(hass)
+    """Test only a single instance can be configured."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_USER},
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {}
+    assert mock_start.call_count == 1
+
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": config_entries.SOURCE_USER},
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "single_instance_allowed"
+    assert mock_start.call_count == 1
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
 
 
 @pytest.mark.usefixtures("mock_setup_entry")

@@ -28,8 +28,16 @@ runs:
     - name: Remove conflicting Microsoft apt source
       shell: bash
       run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
+    - name: Remove conflicting preinstalled MySQL development package
+      if: contains(inputs.packages, 'libmariadb-dev-compat')
+      shell: bash
+      # The runner image ships libmysqlclient-dev, which owns /usr/include/mysql
+      # as a directory. libmariadb-dev-compat ships that path as a symlink, so
+      # a cache restore cannot extract over it. apt only removes the conflicting
+      # package on a cache miss.
+      run: sudo dpkg --remove libmysqlclient-dev
     - name: Install apt packages via cache
-      uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
+      uses: awalsh128/cache-apt-pkgs-action@9b0ebd2696a96af6cadc7d8863f1facc97353a82 # v2.0.4
       with:
         packages: ${{ inputs.packages }}
         version: ${{ inputs.version }}

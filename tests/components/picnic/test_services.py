@@ -10,6 +10,7 @@ from python_picnic_api2.models import Article, SearchResult, SearchResultItem, U
 import requests
 
 from homeassistant.components.picnic import CONF_COUNTRY_CODE, DOMAIN
+from homeassistant.components.picnic.const import CONF_PICNIC_DEVICE_ID
 from homeassistant.components.picnic.services import (
     PicnicService,
     PicnicServiceException,
@@ -48,8 +49,10 @@ async def create_picnic_config_entry(hass: HomeAssistant, unique_id):
         data={
             CONF_ACCESS_TOKEN: "x-original-picnic-auth-token",
             CONF_COUNTRY_CODE: "NL",
+            CONF_PICNIC_DEVICE_ID: "0123456789ABCDEF",
         },
         unique_id=unique_id,
+        minor_version=2,
     )
     config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(config_entry.entry_id)

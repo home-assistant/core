@@ -2,7 +2,7 @@
 
 from typing import Any, override
 
-from openwrt.ubus import Ubus
+from aioubus import UbusAuthenticationError, UbusError
 import probatio
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
@@ -27,6 +27,7 @@ from .const import (
     DHCP_SOFTWARES,
     DOMAIN,
 )
+from .coordinator import async_create_client
 
 STEP_USER_DATA_SCHEMA = probatio.Schema(
     {
@@ -48,30 +49,14 @@ STEP_USER_DATA_SCHEMA = probatio.Schema(
 )
 
 
-def validate_connection(data: dict[str, Any]) -> None:
-    """Validate that we can log in to the router with the given configuration."""
-    scheme = "https" if data.get(CONF_SSL, DEFAULT_SSL) else "http"
-    ubus = Ubus(
-        f"{scheme}://{data[CONF_HOST]}/ubus",
-        data[CONF_USERNAME],
-        data[CONF_PASSWORD],
-        verify=data.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
-    )
-    try:
-        session_id = ubus.connect()
-    except PermissionError as err:
-        raise InvalidAuth from err
-    except (ConnectionError, TypeError) as err:
-        # openwrt-ubus-rpc raises TypeError when the HTTP request itself fails.
-        raise CannotConnect from err
-    if session_id is None:
-        raise InvalidAuth
-
-
 class UbusConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for OpenWrt (ubus)."""
 
     VERSION = 1
+
+    async def _async_validate_connection(self, data: dict[str, Any]) -> None:
+        """Validate that we can log in to the router with the given configuration."""
+        await async_create_client(self.hass, data).login()
 
     @override
     async def async_step_user(
@@ -82,11 +67,11 @@ class UbusConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             self._async_abort_entries_match({CONF_HOST: user_input[CONF_HOST]})
             try:
-                await self.hass.async_add_executor_job(validate_connection, user_input)
-            except CannotConnect:
-                errors["base"] = "cannot_connect"
-            except InvalidAuth:
+                await self._async_validate_connection(user_input)
+            except UbusAuthenticationError:
                 errors["base"] = "invalid_auth"
+            except UbusError, ValueError:
+                errors["base"] = "cannot_connect"
             else:
                 return self.async_create_entry(
                     title=user_input[CONF_HOST], data=user_input
@@ -101,18 +86,10 @@ class UbusConfigFlow(ConfigFlow, domain=DOMAIN):
         self._async_abort_entries_match({CONF_HOST: import_data[CONF_HOST]})
 
         try:
-            await self.hass.async_add_executor_job(validate_connection, import_data)
-        except CannotConnect:
-            return self.async_abort(reason="cannot_connect")
-        except InvalidAuth:
+            await self._async_validate_connection(import_data)
+        except UbusAuthenticationError:
             return self.async_abort(reason="invalid_auth")
+        except UbusError, ValueError:
+            return self.async_abort(reason="cannot_connect")
 
         return self.async_create_entry(title=import_data[CONF_HOST], data=import_data)
-
-
-class CannotConnect(Exception):
-    """Error to indicate we cannot connect to the router."""
-
-
-class InvalidAuth(Exception):
-    """Error to indicate the credentials are invalid."""

@@ -11,7 +11,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import ClientSessionGenerator
 
-from homeassistant import config_entries, setup
+from homeassistant import config_entries
 from homeassistant.components.home_connect.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState, ConfigFlowContext
 from homeassistant.core import HomeAssistant
@@ -100,8 +100,6 @@ async def test_full_flow(
     aioclient_mock: AiohttpClientMocker,
 ) -> None:
     """Check full flow."""
-    assert await setup.async_setup_component(hass, "home_connect", {})
-
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context=ConfigFlowContext(source=config_entries.SOURCE_USER)
     )
@@ -153,8 +151,6 @@ async def test_full_flow_china_region(
 ) -> None:
     """Check full flow for china region."""
     hass.config.country = "CN"
-
-    assert await setup.async_setup_component(hass, "home_connect", {})
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context=ConfigFlowContext(source=config_entries.SOURCE_USER)
@@ -208,8 +204,6 @@ async def test_prevent_reconfiguring_same_account(
 ) -> None:
     """Test we only allow one config entry per account."""
     config_entry.add_to_hass(hass)
-
-    assert await setup.async_setup_component(hass, "home_connect", {})
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context=ConfigFlowContext(source=config_entries.SOURCE_USER)
@@ -436,8 +430,6 @@ async def test_zeroconf_flow(
     aioclient_mock: AiohttpClientMocker,
 ) -> None:
     """Test zeroconf flow."""
-    assert await setup.async_setup_component(hass, "home_connect", {})
-
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context=ConfigFlowContext(source=config_entries.SOURCE_ZEROCONF)
     )

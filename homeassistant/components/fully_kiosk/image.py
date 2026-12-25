@@ -4,16 +4,16 @@ from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any, override
 
-from fullykiosk import FullyKiosk, FullyKioskError
+from fullykiosk import FullyKiosk
 
 from homeassistant.components.image import ImageEntity, ImageEntityDescription
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from .coordinator import FullyKioskConfigEntry, FullyKioskDataUpdateCoordinator
 from .entity import FullyKioskEntity
+from .helpers import fully_kiosk_exception_handler
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -62,12 +62,9 @@ class FullyImageEntity(FullyKioskEntity, ImageEntity):
         self._attr_unique_id = f"{coordinator.data['deviceID']}-{description.key}"
 
     @override
+    @fully_kiosk_exception_handler
     async def async_image(self) -> bytes | None:
         """Return bytes of image."""
-        try:
-            image_bytes = await self.entity_description.image_fn(self.coordinator.fully)
-        except FullyKioskError as err:
-            raise HomeAssistantError(err) from err
-        else:
-            self._attr_image_last_updated = dt_util.utcnow()
-            return image_bytes
+        image_bytes = await self.entity_description.image_fn(self.coordinator.fully)
+        self._attr_image_last_updated = dt_util.utcnow()
+        return image_bytes

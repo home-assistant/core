@@ -6,9 +6,10 @@ from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityDescription,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -81,7 +82,7 @@ class IntellifireClimate(IntellifireEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Turn on thermostat by setting a target temperature."""
-        raw_target_temp = kwargs[ATTR_TEMPERATURE]
+        raw_target_temp = kwargs[ClimateServiceArgument.TEMPERATURE]
         self.last_temp = int(raw_target_temp)
         LOGGER.debug(
             "Setting target temp to %sc %sf",

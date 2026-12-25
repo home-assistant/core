@@ -30,7 +30,7 @@
       "discovery_failed": {
         "description": "No LMS were discovered on the network.",
         "menu_options": {
-          "edit": "Enter configuration manually"
+          "edit": "[%key:component::squeezebox::config::step::user::menu_options::edit%]"
         },
         "title": "Discovery failed"
       },
@@ -52,31 +52,31 @@
       },
       "edit_discovered": {
         "data": {
-          "https": "Connect over HTTPS (requires reverse proxy)",
+          "https": "[%key:component::squeezebox::config::step::edit::data::https%]",
           "password": "[%key:common::config_flow::data::password%]",
           "username": "[%key:common::config_flow::data::username%]"
         },
         "data_description": {
-          "https": "Connect to the LMS over HTTPS (requires reverse proxy).",
-          "password": "The password from LMS Advanced Security (if defined).",
-          "username": "The username from LMS Advanced Security (if defined)."
+          "https": "[%key:component::squeezebox::config::step::edit::data_description::https%]",
+          "password": "[%key:component::squeezebox::config::step::edit::data_description::password%]",
+          "username": "[%key:component::squeezebox::config::step::edit::data_description::username%]"
         },
         "description": "LMS Host: {host}, Port {port}",
         "title": "Edit additional connection information"
       },
       "edit_integration_discovered": {
         "data": {
-          "https": "Connect over HTTPS (requires reverse proxy)",
+          "https": "[%key:component::squeezebox::config::step::edit::data::https%]",
           "password": "[%key:common::config_flow::data::password%]",
           "username": "[%key:common::config_flow::data::username%]"
         },
         "data_description": {
-          "https": "Connect to the LMS over HTTPS (requires reverse proxy).",
-          "password": "The password from LMS Advanced Security (if defined).",
-          "username": "The username from LMS Advanced Security (if defined)."
+          "https": "[%key:component::squeezebox::config::step::edit::data_description::https%]",
+          "password": "[%key:component::squeezebox::config::step::edit::data_description::password%]",
+          "username": "[%key:component::squeezebox::config::step::edit::data_description::username%]"
         },
         "description": "{desc}",
-        "title": "Edit additional connection information"
+        "title": "[%key:component::squeezebox::config::step::edit_discovered::title%]"
       },
       "reauth_confirm": {
         "data": {

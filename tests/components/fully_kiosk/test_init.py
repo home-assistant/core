@@ -16,7 +16,7 @@ from homeassistant.const import (
     CONF_SSL,
     CONF_VERIFY_SSL,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 
@@ -42,14 +42,29 @@ async def test_load_unload_config_entry(
 
 
 @pytest.mark.parametrize(
-    "side_effect",
-    [FullyKioskError("error", "status"), TimeoutError],
+    ("side_effect", "translation_domain", "translation_key"),
+    [
+        pytest.param(
+            FullyKioskError("error", "status"),
+            DOMAIN,
+            "update_failed",
+            id="device_error",
+        ),
+        pytest.param(
+            TimeoutError,
+            HOMEASSISTANT_DOMAIN,
+            "update_failed_timeout",
+            id="timeout",
+        ),
+    ],
 )
 async def test_config_entry_not_ready(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_fully_kiosk: MagicMock,
     side_effect: Exception,
+    translation_domain: str,
+    translation_key: str,
 ) -> None:
     """Test the Fully Kiosk Browser configuration entry not ready."""
     mock_fully_kiosk.getDeviceInfo.side_effect = side_effect
@@ -59,6 +74,8 @@ async def test_config_entry_not_ready(
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_config_entry.error_reason_translation_domain == translation_domain
+    assert mock_config_entry.error_reason_translation_key == translation_key
 
 
 async def _load_config(

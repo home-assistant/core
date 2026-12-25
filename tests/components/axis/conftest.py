@@ -63,6 +63,7 @@ class RtspEventMock(Protocol):
         operation: str = "Initialized",
         source_name: str = "",
         source_idx: str = "",
+        extra_data: dict[str, str] | None = None,
     ) -> None:
         """Send RTSP event."""
 
@@ -148,6 +149,7 @@ def fixture_request(
     param_properties_status_code: int,
     param_ports_payload: str,
     mqtt_status_code: int,
+    user_groups_status_code: int,
     basic_auth_challenge: bool,
 ) -> Callable[[str], None]:
     """Mock default Vapix requests responses."""
@@ -208,6 +210,11 @@ def fixture_request(
                 _url_pattern("/axis-cgi/apidiscovery.cgi"),
                 json=API_DISCOVERY_RESPONSE,
             )
+        aioclient_mock.get(
+            _url_pattern("/axis-cgi/usergroup.cgi"),
+            text="root\nadmin operator viewer ptz",
+            status=user_groups_status_code,
+        )
         aioclient_mock.post(
             _url_pattern("/axis-cgi/basicdeviceinfo.cgi"),
             json=basic_device_info_payload,
@@ -324,6 +331,12 @@ def basic_auth_challenge() -> bool:
     return False
 
 
+@pytest.fixture(name="user_groups_status_code")
+def fixture_user_groups_status_code() -> int:
+    """User groups status code."""
+    return 200
+
+
 @pytest.fixture(name="mqtt_status_code")
 def fixture_mqtt_status_code() -> int:
     """MQTT status code."""
@@ -411,10 +424,14 @@ def fixture_rtsp_event(_mock_rtsp_client: _RtspClientMock) -> RtspEventMock:
         operation: str = "Initialized",
         source_name: str = "",
         source_idx: str = "",
+        extra_data: dict[str, str] | None = None,
     ) -> None:
         source = ""
         if source_name != "" and source_idx != "":
             source = f'<tt:SimpleItem Name="{source_name}" Value="{source_idx}"/>'
+        data = f'<tt:SimpleItem Name="{data_type}" Value="{data_value}"/>'
+        for name, value in (extra_data or {}).items():
+            data += f'<tt:SimpleItem Name="{name}" Value="{value}"/>'
 
         event = f"""<?xml version="1.0" encoding="UTF-8"?>
 <tt:MetadataStream xmlns:tt="http://www.onvif.org/ver10/schema">
@@ -436,9 +453,7 @@ def fixture_rtsp_event(_mock_rtsp_client: _RtspClientMock) -> RtspEventMock:
                             PropertyOperation="{operation}">
                     <tt:Source>{source}</tt:Source>
                     <tt:Key></tt:Key>
-                    <tt:Data>
-                        <tt:SimpleItem Name="{data_type}" Value="{data_value}"/>
-                    </tt:Data>
+                    <tt:Data>{data}</tt:Data>
                 </tt:Message>
             </wsnt:Message>
         </wsnt:NotificationMessage>

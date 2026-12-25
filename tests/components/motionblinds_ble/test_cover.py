@@ -8,20 +8,12 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     DOMAIN as COVER_DOMAIN,
-    SERVICE_CLOSE_COVER,
-    SERVICE_CLOSE_COVER_TILT,
-    SERVICE_OPEN_COVER,
-    SERVICE_OPEN_COVER_TILT,
-    SERVICE_SET_COVER_POSITION,
-    SERVICE_SET_COVER_TILT_POSITION,
-    SERVICE_STOP_COVER,
-    SERVICE_STOP_COVER_TILT,
+    CoverService,
+    CoverServiceArgument,
     CoverState,
 )
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 
 from . import setup_integration
@@ -32,14 +24,18 @@ from . import setup_integration
 @pytest.mark.parametrize(
     ("service", "method", "kwargs"),
     [
-        (SERVICE_OPEN_COVER, "open", {}),
-        (SERVICE_CLOSE_COVER, "close", {}),
-        (SERVICE_OPEN_COVER_TILT, "open_tilt", {}),
-        (SERVICE_CLOSE_COVER_TILT, "close_tilt", {}),
-        (SERVICE_SET_COVER_POSITION, "position", {ATTR_POSITION: 5}),
-        (SERVICE_SET_COVER_TILT_POSITION, "tilt", {ATTR_TILT_POSITION: 10}),
-        (SERVICE_STOP_COVER, "stop", {}),
-        (SERVICE_STOP_COVER_TILT, "stop", {}),
+        (CoverService.OPEN, "open", {}),
+        (CoverService.CLOSE, "close", {}),
+        (CoverService.OPEN_TILT, "open_tilt", {}),
+        (CoverService.CLOSE_TILT, "close_tilt", {}),
+        (CoverService.SET_POSITION, "position", {CoverServiceArgument.POSITION: 5}),
+        (
+            CoverService.SET_TILT_POSITION,
+            "tilt",
+            {CoverServiceArgument.TILT_POSITION: 10},
+        ),
+        (CoverService.STOP, "stop", {}),
+        (CoverService.STOP_TILT, "stop", {}),
     ],
 )
 async def test_cover_service(
@@ -58,7 +54,7 @@ async def test_cover_service(
     await hass.services.async_call(
         COVER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: f"cover.{name}", **kwargs},
+        {TargetKey.ENTITY_ID: f"cover.{name}", **kwargs},
         blocking=True,
     )
     getattr(mock_motion_device, method).assert_called_once()

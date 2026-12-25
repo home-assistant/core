@@ -7,7 +7,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.motionblinds_ble.const import (
     ATTR_CONNECT,
@@ -15,7 +15,7 @@ from homeassistant.components.motionblinds_ble.const import (
     ATTR_FAVORITE,
     ATTR_SPEED,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import CommonServiceArgument, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -47,8 +47,8 @@ async def test_entity_update(
 
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: f"{platform.name.lower()}.{name}_{entity}"},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: f"{platform.name.lower()}.{name}_{entity}"},
         blocking=True,
     )
     mock_motion_device.status_query.assert_called_once_with()

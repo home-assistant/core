@@ -1,0 +1,407 @@
+# serializer version: 1
+# name: test_sensor[sensor.mockbrand1_mockmodel1_blowout_cycle-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('smarttub', 'mockspa1')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.mockbrand1_mockmodel1_blowout_cycle',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Blowout cycle',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Blowout cycle',
+    'platform': 'smarttub',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'blowout_cycle',
+    'unique_id': 'mockspa1-Blowout Cycle',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensor[sensor.mockbrand1_mockmodel1_blowout_cycle-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'mockbrand1 mockmodel1 Blowout cycle',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.mockbrand1_mockmodel1_blowout_cycle',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'inactive',
+  })
+# ---
+# name: test_sensor[sensor.mockbrand1_mockmodel1_cleanup_cycle-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('smarttub', 'mockspa1')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.mockbrand1_mockmodel1_cleanup_cycle',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Cleanup cycle',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Cleanup cycle',
+    'platform': 'smarttub',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'cleanup_cycle',
+    'unique_id': 'mockspa1-Cleanup Cycle',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensor[sensor.mockbrand1_mockmodel1_cleanup_cycle-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'mockbrand1 mockmodel1 Cleanup cycle',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.mockbrand1_mockmodel1_cleanup_cycle',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'inactive',
+  })
+# ---
+# name: test_sensor[sensor.mockbrand1_mockmodel1_flow_switch-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('smarttub', 'mockspa1')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.mockbrand1_mockmodel1_flow_switch',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Flow switch',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Flow switch',
+    'platform': 'smarttub',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'flow_switch',
+    'unique_id': 'mockspa1-Flow Switch',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensor[sensor.mockbrand1_mockmodel1_flow_switch-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'mockbrand1 mockmodel1 Flow switch',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.mockbrand1_mockmodel1_flow_switch',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'open',
+  })
+# ---
+# name: test_sensor[sensor.mockbrand1_mockmodel1_ozone-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('smarttub', 'mockspa1')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.mockbrand1_mockmodel1_ozone',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Ozone',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Ozone',
+    'platform': 'smarttub',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'ozone',
+    'unique_id': 'mockspa1-Ozone',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensor[sensor.mockbrand1_mockmodel1_ozone-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'mockbrand1 mockmodel1 Ozone',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.mockbrand1_mockmodel1_ozone',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_sensor[sensor.mockbrand1_mockmodel1_primary_filtration_cycle-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('smarttub', 'mockspa1')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.mockbrand1_mockmodel1_primary_filtration_cycle',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Primary filtration cycle',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Primary filtration cycle',
+    'platform': 'smarttub',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'primary_filtration_cycle',
+    'unique_id': 'mockspa1-Primary Filtration Cycle',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensor[sensor.mockbrand1_mockmodel1_primary_filtration_cycle-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      'cycle_last_updated': '2021-01-20T11:38:57.014000+00:00',
+      'duration': 4,
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'mockbrand1 mockmodel1 Primary filtration cycle',
+      'mode': 'normal',
+      'start_hour': 2,
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.mockbrand1_mockmodel1_primary_filtration_cycle',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'inactive',
+  })
+# ---
+# name: test_sensor[sensor.mockbrand1_mockmodel1_secondary_filtration_cycle-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('smarttub', 'mockspa1')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.mockbrand1_mockmodel1_secondary_filtration_cycle',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Secondary filtration cycle',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Secondary filtration cycle',
+    'platform': 'smarttub',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'secondary_filtration_cycle',
+    'unique_id': 'mockspa1-Secondary Filtration Cycle',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensor[sensor.mockbrand1_mockmodel1_secondary_filtration_cycle-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      'cycle_last_updated': '2020-07-09T19:39:52.961000+00:00',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'mockbrand1 mockmodel1 Secondary filtration cycle',
+      'mode': 'away',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.mockbrand1_mockmodel1_secondary_filtration_cycle',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'inactive',
+  })
+# ---
+# name: test_sensor[sensor.mockbrand1_mockmodel1_state-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('smarttub', 'mockspa1')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.mockbrand1_mockmodel1_state',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'State',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'State',
+    'platform': 'smarttub',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'state',
+    'unique_id': 'mockspa1-State',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensor[sensor.mockbrand1_mockmodel1_state-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'mockbrand1 mockmodel1 State',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.mockbrand1_mockmodel1_state',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'normal',
+  })
+# ---
+# name: test_sensor[sensor.mockbrand1_mockmodel1_uv-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('smarttub', 'mockspa1')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.mockbrand1_mockmodel1_uv',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'UV',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'UV',
+    'platform': 'smarttub',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'uv',
+    'unique_id': 'mockspa1-UV',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensor[sensor.mockbrand1_mockmodel1_uv-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'mockbrand1 mockmodel1 UV',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.mockbrand1_mockmodel1_uv',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---

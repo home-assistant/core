@@ -8,19 +8,18 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODES,
-    ATTR_PRESET_MODES,
     DOMAIN as CLIMATE_DOMAIN,
     PRESET_BOOST,
     PRESET_ECO,
     PRESET_NONE,
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, Platform, TargetKey
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 
@@ -81,9 +80,9 @@ async def test_states(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == hvac_mode
-    assert state.attributes[ATTR_HVAC_ACTION] == hvac_action
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == hvac_action
     assert state.attributes["current_temperature"] == 20.5
-    assert state.attributes[ATTR_TEMPERATURE] == 21.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21.0
 
 
 @pytest.mark.parametrize(
@@ -128,8 +127,10 @@ async def test_capabilities(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_HVAC_MODES] == modes
-    assert state.attributes.get(ATTR_PRESET_MODES) == presets
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == modes
+    assert (
+        state.attributes.get(ClimateEntityCapabilityAttribute.PRESET_MODES) == presets
+    )
 
 
 @pytest.mark.parametrize(
@@ -155,12 +156,12 @@ async def test_active_preset(
 
 
 @pytest.mark.parametrize(
-    ("hvac_mode", "attr", "value"),
+    ("hvac_mode", "control_mode", "operation_mode"),
     [
-        (HVACMode.OFF, "summer_mode", True),
-        (HVACMode.COOL, "cooling_mode", True),
-        (HVACMode.HEAT, "operation_mode", MANUAL),
-        (HVACMode.AUTO, "operation_mode", AUTOMATIC),
+        (HVACMode.OFF, "OFF", None),
+        (HVACMode.COOL, "COOLING", None),
+        (HVACMode.HEAT, "HEATING", MANUAL),
+        (HVACMode.AUTO, "HEATING", AUTOMATIC),
     ],
 )
 async def test_set_hvac_mode(
@@ -168,11 +169,11 @@ async def test_set_hvac_mode(
     mock_config_entry: MockConfigEntry,
     mock_session: MagicMock,
     hvac_mode: HVACMode,
-    attr: str,
-    value: object,
+    control_mode: str,
+    operation_mode: object,
 ) -> None:
-    """Setting an HVAC mode writes the matching device field."""
-    device = climate_control_device(supports_cooling=True)
+    """Setting an HVAC mode writes the control mode atomically."""
+    device = climate_control_device(supports_cooling=True, operation_mode=AUTOMATIC)
     mock_session.device_helper.climate_controls = [device]
     await setup_integration(hass, mock_config_entry)
 
@@ -183,15 +184,16 @@ async def test_set_hvac_mode(
         blocking=True,
     )
 
-    assert getattr(device, attr) == value
+    device.set_hvac_control_mode.assert_called_once_with(control_mode)
+    assert device.operation_mode == (operation_mode or AUTOMATIC)
 
 
-async def test_set_hvac_mode_leaves_summer_mode_and_eco(
+async def test_set_hvac_mode_leaves_off_and_eco(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_session: MagicMock,
 ) -> None:
-    """Leaving off or eco clears the blocking flags first."""
+    """Leaving off or eco clears eco and turns heating back on."""
     device = climate_control_device(summer_mode=True, low=True)
     mock_session.device_helper.climate_controls = [device]
     await setup_integration(hass, mock_config_entry)
@@ -203,7 +205,7 @@ async def test_set_hvac_mode_leaves_summer_mode_and_eco(
         blocking=True,
     )
 
-    assert device.summer_mode is False
+    device.set_hvac_control_mode.assert_called_once_with("HEATING")
     assert device.low is False
     assert device.operation_mode == MANUAL
 
@@ -270,7 +272,7 @@ async def test_set_temperature_with_hvac_mode(
         blocking=True,
     )
 
-    assert device.summer_mode is False
+    device.set_hvac_control_mode.assert_called_once_with("HEATING")
     assert device.setpoint_temperature == 22.5
 
 
@@ -359,12 +361,12 @@ async def test_set_temperature_unsupported_hvac_mode(
     assert device.setpoint_temperature == 21.0
 
 
-async def test_turn_on_off(
+async def test_turn_off(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_session: MagicMock,
 ) -> None:
-    """Turn off enables summer mode, turn on returns to automatic."""
+    """Turn off switches the control mode off."""
     device = climate_control_device()
     mock_session.device_helper.climate_controls = [device]
     await setup_integration(hass, mock_config_entry)
@@ -375,7 +377,30 @@ async def test_turn_on_off(
         {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
-    assert device.summer_mode is True
+
+    device.set_hvac_control_mode.assert_called_once_with("OFF")
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "control_mode"),
+    [
+        ({"operation_mode": MANUAL}, "HEATING"),
+        ({"operation_mode": AUTOMATIC}, "HEATING"),
+        ({"supports_cooling": True, "cooling_mode": True}, "COOLING"),
+    ],
+)
+async def test_turn_on_resumes_previous_mode(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_session: MagicMock,
+    kwargs: dict[str, object],
+    control_mode: str,
+) -> None:
+    """Turn on only writes the control mode and leaves the operation mode alone."""
+    device = climate_control_device(summer_mode=True, low=True, **kwargs)
+    operation_mode = device.operation_mode
+    mock_session.device_helper.climate_controls = [device]
+    await setup_integration(hass, mock_config_entry)
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
@@ -383,8 +408,30 @@ async def test_turn_on_off(
         {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
-    assert device.summer_mode is False
-    assert device.operation_mode == AUTOMATIC
+
+    device.set_hvac_control_mode.assert_called_once_with(control_mode)
+    assert device.operation_mode == operation_mode
+    assert device.low is False
+
+
+async def test_turn_on_when_already_on_does_nothing(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_session: MagicMock,
+) -> None:
+    """Turning on a room that is already on writes nothing."""
+    device = climate_control_device(summer_mode=False)
+    mock_session.device_helper.climate_controls = [device]
+    await setup_integration(hass, mock_config_entry)
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
+    )
+
+    device.set_hvac_control_mode.assert_not_called()
 
 
 HC_ENTITY_ID = "climate.floor_heating"
@@ -418,8 +465,8 @@ async def test_heating_circuit_states(
     state = hass.states.get(HC_ENTITY_ID)
     assert state is not None
     assert state.state == hvac_mode
-    assert state.attributes[ATTR_HVAC_ACTION] == hvac_action
-    assert state.attributes[ATTR_TEMPERATURE] == 22.0
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == hvac_action
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22.0
     assert state.attributes["current_temperature"] is None
 
 

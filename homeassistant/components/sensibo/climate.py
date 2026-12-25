@@ -6,9 +6,10 @@ from typing import TYPE_CHECKING, Any, override
 from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, PRECISION_TENTHS, UnitOfTemperature
+from homeassistant.const import PRECISION_TENTHS, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -261,7 +262,7 @@ class SensiboClimate(SensiboDeviceBaseEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        temperature: float = kwargs[ATTR_TEMPERATURE]
+        temperature: float = kwargs[ClimateServiceArgument.TEMPERATURE]
         if temperature == self.native_target_temperature:
             return
 

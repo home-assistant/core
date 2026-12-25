@@ -150,7 +150,7 @@ async def test_yaml_import_creates_issue(
         ),
         patch(
             "homeassistant.components.lutron_caseta.async_setup_entry",
-            return_value=True,
+            return_value=None,
         ),
     ):
         assert await async_setup_component(
@@ -199,7 +199,7 @@ async def test_yaml_import_partial_failure(
         ),
         patch(
             "homeassistant.components.lutron_caseta.async_setup_entry",
-            return_value=True,
+            return_value=None,
         ),
     ):
         assert await async_setup_component(hass, DOMAIN, {DOMAIN: yaml_bridges})
@@ -234,7 +234,7 @@ async def test_yaml_import_finishes_before_setup_returns(hass: HomeAssistant) ->
         ),
         patch(
             "homeassistant.components.lutron_caseta.async_setup_entry",
-            return_value=True,
+            return_value=None,
         ),
     ):
         assert await async_setup_component(hass, DOMAIN, {DOMAIN: yaml_bridges})

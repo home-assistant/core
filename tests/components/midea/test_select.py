@@ -18,8 +18,8 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.select import (
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
     SelectService,
     SelectServiceArgument,
 )
@@ -190,7 +190,9 @@ async def test_x40_direction_select(
     entity_entry = entity_entries(hass, config_entry)[f"{TEST_DEVICE_ID}_direction"]
     assert (state := hass.states.get(entity_entry.entity_id)) is not None
     assert state.state == "90"
-    assert state.attributes[ATTR_OPTIONS] == device.directions
+    assert (
+        state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == device.directions
+    )
 
     await _assert_service_call(
         hass,

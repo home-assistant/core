@@ -1,0 +1,107 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "http_api_disabled": "Enable HTTP API access in the Network settings of the BUSY Bar web interface, then try again."
+    },
+    "error": {
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]"
+    },
+    "step": {
+      "key": {
+        "data": {
+          "api_key": "[%key:common::config_flow::data::api_key%]"
+        },
+        "data_description": {
+          "api_key": "Enter the password configured under Network > HTTP API in the BUSY Bar web interface."
+        }
+      },
+      "user": {
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]"
+        },
+        "data_description": {
+          "host": "The local hostname or IP address of your BUSY Bar."
+        },
+        "title": "Connect to BUSY Bar"
+      },
+      "zeroconf_confirm": {
+        "description": "Do you want to add {name}?"
+      }
+    }
+  },
+  "entity": {
+    "button": {
+      "apps": {
+        "name": "Apps"
+      },
+      "back": {
+        "name": "Back"
+      },
+      "busy": {
+        "name": "BUSY"
+      },
+      "custom": {
+        "name": "Custom"
+      },
+      "down": {
+        "name": "Down"
+      },
+      "off": {
+        "name": "Off"
+      },
+      "ok": {
+        "name": "OK"
+      },
+      "settings": {
+        "name": "Settings"
+      },
+      "start": {
+        "name": "Start/Pause"
+      },
+      "up": {
+        "name": "Up"
+      }
+    },
+    "sensor": {
+      "battery_current": {
+        "name": "Battery current"
+      },
+      "battery_voltage": {
+        "name": "Battery voltage"
+      },
+      "charging_state": {
+        "name": "Charging state",
+        "state": {
+          "charged": "Charged",
+          "charging": "[%key:common::state::charging%]",
+          "discharging": "[%key:common::state::discharging%]"
+        }
+      },
+      "ip_address": {
+        "name": "IP address"
+      },
+      "usb_voltage": {
+        "name": "USB voltage"
+      },
+      "wifi_channel": {
+        "name": "Wi-Fi channel"
+      },
+      "wifi_signal": {
+        "name": "Wi-Fi signal"
+      },
+      "wifi_ssid": {
+        "name": "Wi-Fi SSID"
+      }
+    }
+  },
+  "exceptions": {
+    "input_failed": {
+      "message": "Unable to send the key press to the BUSY Bar."
+    },
+    "invalid_auth": {
+      "message": "BUSY Bar rejected the access token. Remove and add the integration again."
+    }
+  }
+}

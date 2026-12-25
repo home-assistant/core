@@ -2,20 +2,20 @@
   "config": {
     "abort": {
       "already_configured": "This device has already been configured with this infrared entity.",
-      "no_infrared_entities": "[%key:common::config_flow::abort::no_infrared_entities%]"
+      "no_infrared_entities": "[%key:component::infrared::common::no_infrared_entities%]"
     },
     "error": {
-      "missing_infrared_entity": "Select an infrared emitter or receiver."
+      "missing_infrared_entity": "[%key:component::infrared::common::missing_infrared_entity%]"
     },
     "step": {
       "reconfigure": {
         "data": {
-          "infrared_entity_id": "[%key:common::config_flow::data::infrared_entity_id%]",
-          "infrared_receiver_entity_id": "[%key:common::config_flow::data::infrared_receiver_entity_id%]"
+          "infrared_entity_id": "[%key:component::infrared::common::infrared_entity_id%]",
+          "infrared_receiver_entity_id": "[%key:component::infrared::common::infrared_receiver_entity_id%]"
         },
         "data_description": {
-          "infrared_entity_id": "[%key:common::config_flow::data_description::infrared_entity_id%]",
-          "infrared_receiver_entity_id": "The infrared receiver entity to use for receiving signals."
+          "infrared_entity_id": "[%key:component::infrared::common::infrared_entity_id_description%]",
+          "infrared_receiver_entity_id": "[%key:component::infrared::common::infrared_receiver_entity_id_description%]"
         },
         "title": "Reconfigure LED Infrared device"
       },
@@ -37,13 +37,13 @@
       "user": {
         "data": {
           "device_type": "[%key:common::generic::device_type%]",
-          "infrared_entity_id": "[%key:common::config_flow::data::infrared_entity_id%]",
-          "infrared_receiver_entity_id": "[%key:common::config_flow::data::infrared_receiver_entity_id%]"
+          "infrared_entity_id": "[%key:component::infrared::common::infrared_entity_id%]",
+          "infrared_receiver_entity_id": "[%key:component::infrared::common::infrared_receiver_entity_id%]"
         },
         "data_description": {
           "device_type": "The type of remote control used for the LED light bulb, lamp, or controller.",
-          "infrared_entity_id": "[%key:common::config_flow::data_description::infrared_entity_id%]",
-          "infrared_receiver_entity_id": "The infrared receiver entity to use for receiving signals."
+          "infrared_entity_id": "[%key:component::infrared::common::infrared_entity_id_description%]",
+          "infrared_receiver_entity_id": "[%key:component::infrared::common::infrared_receiver_entity_id_description%]"
         },
         "description": "Select the device type and at least one infrared emitter or receiver. You can identify the correct device based on the remote control used. Please refer to the [documentation]({docs_url}).",
         "title": "Set up LED Infrared device"
@@ -96,6 +96,9 @@
       },
       "timer": {
         "name": "[%key:component::led_infrared::entity::event::received_command::state_attributes::event_type::state::timer%]"
+      },
+      "timer_10h": {
+        "name": "[%key:component::led_infrared::entity::event::received_command::state_attributes::event_type::state::timer_10h%]"
       },
       "timer_2h": {
         "name": "[%key:component::led_infrared::entity::event::received_command::state_attributes::event_type::state::timer_2h%]"
@@ -204,6 +207,7 @@
               "speed_up": "Speed up",
               "strobe": "[%key:component::led_infrared::entity::light::light::state_attributes::effect::state::strobe%]",
               "timer": "Timer",
+              "timer_10h": "Timer 10h",
               "timer_2h": "Timer 2h",
               "timer_4h": "Timer 4h",
               "timer_6h": "Timer 6h",
@@ -297,7 +301,9 @@
         "generic_21_key": "21-key remote control",
         "generic_24_key": "24-key remote control",
         "generic_40_key": "40-key remote control",
-        "generic_44_key": "44-key remote control"
+        "generic_44_key": "44-key remote control",
+        "generic_6_key": "6-key remote control",
+        "generic_8_key": "8-key remote control"
       }
     }
   }

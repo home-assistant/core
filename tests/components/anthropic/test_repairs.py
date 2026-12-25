@@ -1,5 +1,6 @@
 """Tests for the Anthropic repairs flow."""
 
+import asyncio
 import datetime as dt
 from functools import partial
 from types import SimpleNamespace
@@ -28,6 +29,7 @@ from homeassistant.components.anthropic.const import (
     CONF_CHAT_MODEL,
     CONF_CODE_EXECUTION,
     CONF_EFFORT,
+    CONF_FAST_MODE,
     CONF_MAX_TOKENS,
     CONF_THINKING_BUDGET,
     CONF_THINKING_TYPE,
@@ -47,14 +49,17 @@ from homeassistant.components.anthropic.coordinator import (
     AnthropicCoordinator,
     model_alias,
 )
+from homeassistant.components.repairs import repairs_flow_manager
 from homeassistant.config_entries import (
+    ConfigEntries,
     ConfigEntryState,
     ConfigSubentry,
     ConfigSubentryData,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers import issue_registry as ir
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.setup import async_setup_component
 
 from . import model_list
@@ -345,12 +350,117 @@ async def test_repair_flow_iterates_subentries(
     assert issue_registry.async_get_issue(DOMAIN, issue_two) is None
 
 
+@pytest.mark.parametrize(
+    ("setup_class", "setup_method", "expected_reloads"),
+    [
+        pytest.param(
+            AnthropicCoordinator,
+            "async_config_entry_first_refresh",
+            1,
+            id="before_runtime_data_is_set",
+        ),
+        pytest.param(
+            ConfigEntries,
+            "async_forward_entry_setups",
+            2,
+            id="after_entities_are_added",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_model_list")
+async def test_repair_flow_during_reload(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+    device_registry: dr.DeviceRegistry,
+    setup_class: type[AnthropicCoordinator | ConfigEntries],
+    setup_method: str,
+    expected_reloads: int,
+) -> None:
+    """Continue repairing subentries while the first replacement reloads the entry."""
+    for subentry in mock_config_entry.subentries.values():
+        hass.config_entries.async_update_subentry(
+            mock_config_entry, subentry, data={CONF_CHAT_MODEL: "claude-sonnet-4-5"}
+        )
+    issue_id = f"model_deprecated_{mock_config_entry.entry_id}"
+    assert await async_setup_component(hass, "repairs", {})
+    client = await hass_client()
+
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    result = await start_repair_fix_flow(client, DOMAIN, issue_id)
+    assert result["type"] == FlowResultType.FORM
+    flow_id = result["flow_id"]
+
+    stage_reached = asyncio.Event()
+    finish_reload = asyncio.Event()
+    setup_step = getattr(setup_class, setup_method)
+
+    async def pause_setup(*args: object, **kwargs: object) -> None:
+        await setup_step(*args, **kwargs)
+        stage_reached.set()
+        await finish_reload.wait()
+
+    with (
+        patch.object(setup_class, setup_method, pause_setup),
+        patch.object(
+            hass.config_entries, "async_reload", wraps=hass.config_entries.async_reload
+        ) as reload_entry,
+    ):
+        try:
+            result = await process_repair_fix_flow(
+                client, flow_id, json={CONF_CHAT_MODEL: "claude-sonnet-4-6"}
+            )
+            assert result["type"] == FlowResultType.FORM
+            async with asyncio.timeout(10):
+                await stage_reached.wait()
+            assert mock_config_entry.state is ConfigEntryState.SETUP_IN_PROGRESS
+
+            with patch(
+                "anthropic.resources.models.AsyncModels.retrieve",
+                return_value=_copy_model_info("claude-haiku-5-5").model_copy(
+                    update={"id": "custom-model"}
+                ),
+            ) as retrieve:
+                result = await process_repair_fix_flow(
+                    client, flow_id, json={CONF_CHAT_MODEL: "custom-model"}
+                )
+            retrieve.assert_awaited_once_with("custom-model", timeout=10.0)
+        finally:
+            finish_reload.set()
+            await hass.async_block_till_done()
+
+    assert (
+        reload_entry.await_args_list
+        == [call(mock_config_entry.entry_id)] * expected_reloads
+    )
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    conversation, ai_task = mock_config_entry.subentries.values()
+    assert conversation.data[CONF_CHAT_MODEL] == "claude-sonnet-4-6"
+    assert ai_task.data[CONF_CHAT_MODEL] == "custom-model"
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, ai_task.subentry_id), mock_config_entry.entry_id
+    )
+    assert device is not None
+    assert device.model_id == "custom-model"
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        pytest.param(ConfigEntryState.SETUP_IN_PROGRESS, id="setup_in_progress"),
+        pytest.param(ConfigEntryState.SETUP_RETRY, id="setup_retry"),
+    ],
+)
 async def test_repair_flow_entry_not_loaded(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     issue_registry: ir.IssueRegistry,
+    state: ConfigEntryState,
 ) -> None:
-    """Test the repair flow completes when its entry is not loaded."""
+    """Keep the repair issue available until its entry is loaded."""
     entry = _make_entry(
         hass,
         title="Entry One",
@@ -364,18 +474,68 @@ async def test_repair_flow_entry_not_loaded(
             }
         ],
     )
-    object.__setattr__(entry, "state", ConfigEntryState.SETUP_RETRY)
+    object.__setattr__(entry, "state", state)
 
     issue_id = await _setup_repairs(hass, entry)
     client = await hass_client()
 
     result = await start_repair_fix_flow(client, DOMAIN, issue_id)
 
-    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result["type"] == FlowResultType.ABORT
+    assert result["reason"] == "entry_not_loaded"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
     assert (
         _get_subentry(entry, "conversation").data[CONF_CHAT_MODEL]
         == "claude-3-opus-20240229"
     )
+
+    object.__setattr__(entry, "state", ConfigEntryState.LOADED)
+    result = await start_repair_fix_flow(client, DOMAIN, issue_id)
+    assert result["type"] == FlowResultType.FORM
+
+
+async def test_repair_flow_missing_entry(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Clear a stale issue that references a missing config entry."""
+    issue_id = await _setup_repairs(hass, mock_config_entry)
+    client = await hass_client()
+
+    with patch.object(hass.config_entries, "async_get_entry", return_value=None):
+        result = await start_repair_fix_flow(client, DOMAIN, issue_id)
+
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+@pytest.mark.usefixtures("mock_model_list")
+async def test_repair_flow_entry_removed_during_repair(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Reject the submitted replacement if its entry was removed after opening the form."""
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        _get_subentry(mock_config_entry, "conversation"),
+        data={CONF_CHAT_MODEL: "claude-sonnet-4-5"},
+    )
+    assert await async_setup_component(hass, "repairs", {})
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    manager = repairs_flow_manager(hass)
+    result = await manager.async_init(
+        DOMAIN, context={"issue_id": f"model_deprecated_{mock_config_entry.entry_id}"}
+    )
+    assert result["type"] == FlowResultType.FORM
+
+    await hass.config_entries.async_remove(mock_config_entry.entry_id)
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await manager.async_configure(
+            result["flow_id"], {CONF_CHAT_MODEL: "claude-sonnet-4-6"}
+        )
+    assert exc_info.value.translation_key == "subentry_not_found"
 
 
 async def test_repair_flow_no_deprecated_models(
@@ -732,6 +892,37 @@ async def test_repair_flow_no_deprecated_models(
         pytest.param(
             "claude-opus-5-5",
             _copy_model_info("claude-opus-5-5"),
+            {CONF_FAST_MODE: True},
+            {
+                CONF_THINKING_TYPE: "adaptive",
+                CONF_EFFORT: "low",
+                CONF_FAST_MODE: True,
+            },
+            id="supported_fast_mode",
+        ),
+        pytest.param(
+            "claude-opus-5-5-20260921",
+            _copy_model_info("claude-opus-5-5").model_copy(
+                update={"id": "claude-opus-5-5-20260921"}
+            ),
+            {CONF_FAST_MODE: True},
+            {
+                CONF_THINKING_TYPE: "adaptive",
+                CONF_EFFORT: "low",
+                CONF_FAST_MODE: True,
+            },
+            id="versioned_supported_fast_mode",
+        ),
+        pytest.param(
+            "claude-sonnet-5-5",
+            _copy_model_info("claude-sonnet-5-5"),
+            {CONF_FAST_MODE: True},
+            {CONF_THINKING_TYPE: "adaptive", CONF_EFFORT: "low"},
+            id="unsupported_fast_mode",
+        ),
+        pytest.param(
+            "claude-opus-5-5",
+            _copy_model_info("claude-opus-5-5"),
             {},
             {CONF_THINKING_TYPE: "adaptive", CONF_EFFORT: "low"},
             id="unrelated_options",
@@ -997,6 +1188,65 @@ async def test_repair_flow_model_options(
 
 
 @pytest.mark.parametrize(
+    ("model", "expected_max_tokens"),
+    [
+        pytest.param("claude-haiku-4-5-20251001", 6000, id="exact_dated_model"),
+        pytest.param("claude-haiku-4-5", 2048, id="alias"),
+    ],
+)
+async def test_repair_flow_model_lookup(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    model: str,
+    expected_max_tokens: int,
+) -> None:
+    """Prefer exact snapshot metadata while preserving alias fallback."""
+    entry = _make_entry(
+        hass,
+        title="Claude",
+        api_key="key",
+        subentries_data=[
+            {
+                "data": {
+                    CONF_CHAT_MODEL: "claude-3-7-sonnet-20250219",
+                    CONF_MAX_TOKENS: 6000,
+                },
+                "subentry_type": "conversation",
+                "title": "Conversation",
+                "unique_id": None,
+            }
+        ],
+    )
+    entry.runtime_data.client.models.list.return_value = AsyncPage(
+        data=[
+            _copy_model_info("claude-haiku-4-5").model_copy(
+                update={"id": "claude-haiku-4-5-20251101", "max_tokens": 2048}
+            ),
+            _copy_model_info("claude-haiku-4-5").model_copy(
+                update={"max_tokens": 8192}
+            ),
+        ],
+        has_more=False,
+    )
+    retrieve = entry.runtime_data.client.models.retrieve = AsyncMock()
+    issue_id = await _setup_repairs(hass, entry)
+    client = await hass_client()
+
+    result = await start_repair_fix_flow(client, DOMAIN, issue_id)
+    result = await process_repair_fix_flow(
+        client,
+        result["flow_id"],
+        json={CONF_CHAT_MODEL: model},
+    )
+
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    subentry = _get_subentry(entry, "conversation")
+    assert subentry.data[CONF_CHAT_MODEL] == model
+    assert subentry.data[CONF_MAX_TOKENS] == expected_max_tokens
+    retrieve.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
     "cached_model_count",
     [
         pytest.param(1, id="listed_model"),
@@ -1184,8 +1434,8 @@ async def test_repair_flow_model_lookup_error(
             },
         ],
     )
-    entry.runtime_data.client.models.list.return_value = AsyncPage(
-        data=[], has_more=False
+    entry.runtime_data.client.models.list.side_effect = APIConnectionError(
+        request=Request("GET", "https://api.anthropic.com")
     )
     retrieve = entry.runtime_data.client.models.retrieve = AsyncMock(
         side_effect=[
@@ -1200,6 +1450,11 @@ async def test_repair_flow_model_lookup_error(
     result = await start_repair_fix_flow(client, DOMAIN, issue_id)
     flow_id = result["flow_id"]
     placeholders = result["description_placeholders"]
+    model_field = next(
+        field for field in result["data_schema"] if field["name"] == CONF_CHAT_MODEL
+    )
+    assert model_field["selector"]["select"]["options"] == []
+    assert model_field["selector"]["select"]["custom_value"] is True
     result = await process_repair_fix_flow(
         client,
         flow_id,
@@ -1359,11 +1614,7 @@ async def test_repair_flow_lifecycle_metadata(
     "metadata",
     [
         pytest.param(
-            [
-                DEPRECATED_MODEL_LIST[0].model_copy(
-                    update={"id": "claude-active-haiku", "lifecycle": "active"}
-                )
-            ],
+            [DEPRECATED_MODEL_LIST[0].model_copy(update={"lifecycle": "active"})],
             id="active_model",
         ),
         pytest.param([], id="unknown_model_retired_fallback"),
@@ -1381,7 +1632,7 @@ async def test_repair_flow_skips_active_and_unknown_models(
         api_key="key",
         subentries_data=[
             {
-                "data": {CONF_CHAT_MODEL: "claude-active-haiku"},
+                "data": {CONF_CHAT_MODEL: "claude-3-5-haiku-20241022"},
                 "subentry_type": "conversation",
                 "title": "Conversation",
                 "unique_id": None,
@@ -1397,14 +1648,14 @@ async def test_repair_flow_skips_active_and_unknown_models(
     assert result["type"] == FlowResultType.CREATE_ENTRY
     entry.runtime_data.client.models.list.assert_not_awaited()
     assert _get_subentry(entry, "conversation").data == {
-        CONF_CHAT_MODEL: "claude-active-haiku"
+        CONF_CHAT_MODEL: "claude-3-5-haiku-20241022"
     }
 
 
 @pytest.mark.parametrize(
     ("line", "expected_model"),
     [
-        pytest.param("haiku", "claude-opus-1", id="metadata_line"),
+        pytest.param("haiku", "claude-opus-1-20260101", id="metadata_line"),
         pytest.param(None, None, id="no_line"),
         pytest.param("mythos", None, id="no_active_model_in_line"),
     ],
@@ -1442,10 +1693,10 @@ async def test_repair_flow_model_selection(
                 update={"id": "claude-haiku-99"}
             ),
             _copy_model_info("claude-haiku-5-5").model_copy(
-                update={"id": "claude-opus-1"}
+                update={"id": "claude-opus-1-20260101"}
             ),
             _copy_model_info("claude-haiku-5-5").model_copy(
-                update={"id": "claude-opus-99"}
+                update={"id": "claude-opus-1-20250101"}
             ),
         ],
         has_more=False,
@@ -1462,124 +1713,9 @@ async def test_repair_flow_model_selection(
     assert model_field.get("default") == expected_model
     assert model_field["selector"]["select"]["options"] == [
         {"label": "Claude Sonnet 5.5", "value": "claude-haiku-99"},
-        {"label": "Claude Haiku 5.5", "value": "claude-opus-1"},
-        {"label": "Claude Haiku 5.5", "value": "claude-opus-99"},
+        {"label": "Claude Haiku 5.5", "value": "claude-opus-1-20260101"},
+        {"label": "Claude Haiku 5.5", "value": "claude-opus-1-20250101"},
     ]
-
-
-@pytest.mark.freeze_time("2026-10-16T12:00:00Z")
-@pytest.mark.parametrize(
-    ("sdk_key", "retirement_date", "submitted_model"),
-    [
-        pytest.param(
-            "claude-sonnet-4-5-20250929",
-            "November 30th, 2026",
-            "claude-sonnet-4-5",
-            id="deprecated_version",
-        ),
-        pytest.param(
-            "claude-sonnet-4-5",
-            "November 30th, 2026",
-            "claude-sonnet-4-5",
-            id="deprecated_alias",
-        ),
-        pytest.param(
-            "claude-sonnet-4-5",
-            "November 30th, 2026",
-            "claude-sonnet-4-5-20250929",
-            id="deprecated_alias_dated_submission",
-        ),
-        pytest.param(
-            "claude-sonnet-4-5-20250929",
-            "October 15th, 2026",
-            "claude-sonnet-4-5-20250929",
-            id="retired_version",
-        ),
-        pytest.param(
-            "claude-sonnet-4-5-20250929",
-            "unknown",
-            "claude-sonnet-4-5",
-            id="unknown_retirement_date",
-        ),
-    ],
-)
-async def test_repair_flow_sdk_inactive_current_model(
-    hass: HomeAssistant,
-    hass_client: ClientSessionGenerator,
-    issue_registry: ir.IssueRegistry,
-    sdk_key: str,
-    retirement_date: str,
-    submitted_model: str,
-) -> None:
-    """Do not offer or accept the current model when only the SDK marks it inactive."""
-    entry = _make_entry(
-        hass,
-        title="Claude",
-        api_key="key",
-        subentries_data=[
-            {
-                "data": {CONF_CHAT_MODEL: "claude-sonnet-4-5"},
-                "subentry_type": "conversation",
-                "title": "Conversation",
-                "unique_id": None,
-            }
-        ],
-    )
-    current_model = _copy_model_info("claude-sonnet-4-5")
-    active_model = _copy_model_info("claude-sonnet-5-5")
-    entry.runtime_data.data = [current_model, active_model]
-    entry.runtime_data.client.models.list.return_value = AsyncPage(
-        data=[current_model, active_model], has_more=False
-    )
-    issue_id = await _setup_repairs(hass, entry)
-    client = await hass_client()
-
-    with patch.dict(
-        "homeassistant.components.anthropic.coordinator.DEPRECATED_MODELS",
-        {sdk_key: retirement_date},
-        clear=True,
-    ):
-        result = await start_repair_fix_flow(client, DOMAIN, issue_id)
-
-        assert result["type"] == FlowResultType.FORM
-        model_field = next(
-            field for field in result["data_schema"] if field["name"] == CONF_CHAT_MODEL
-        )
-        assert model_field["default"] == "claude-sonnet-5-5"
-        assert model_field["selector"]["select"]["options"] == [
-            {"label": "Claude Sonnet 5.5", "value": "claude-sonnet-5-5"}
-        ]
-        flow_id = result["flow_id"]
-        step_id = result["step_id"]
-        placeholders = result["description_placeholders"]
-
-        result = await process_repair_fix_flow(
-            client, flow_id, json={CONF_CHAT_MODEL: submitted_model}
-        )
-
-        assert result["type"] == FlowResultType.FORM
-        assert result["flow_id"] == flow_id
-        assert result["step_id"] == step_id
-        assert result["errors"] == {CONF_CHAT_MODEL: "model_not_active"}
-        assert result["description_placeholders"] == placeholders
-        assert _get_subentry(entry, "conversation").data == {
-            CONF_CHAT_MODEL: "claude-sonnet-4-5"
-        }
-        assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
-        assert current_model.lifecycle == "active"
-        entry.runtime_data.client.models.retrieve.assert_not_called()
-
-        result = await process_repair_fix_flow(
-            client, flow_id, json={CONF_CHAT_MODEL: "claude-sonnet-5-5"}
-        )
-
-    assert result["type"] == FlowResultType.CREATE_ENTRY
-    assert _get_subentry(entry, "conversation").data == {
-        CONF_CHAT_MODEL: "claude-sonnet-5-5",
-        CONF_THINKING_TYPE: "adaptive",
-        CONF_EFFORT: "low",
-    }
-    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
 
 async def test_repair_flow_model_list_pagination(
@@ -1710,82 +1846,3 @@ async def test_repair_flow_inactive_custom_model(
     }
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
     assert retrieve.await_args_list == [call("custom-model", timeout=10.0)] * 2
-
-
-@pytest.mark.freeze_time("2026-10-16T12:00:00Z")
-@pytest.mark.parametrize(
-    ("sdk_key", "submitted_model", "retirement_date"),
-    [
-        pytest.param(
-            "custom-model",
-            "custom-model",
-            "November 30th, 2026",
-            id="deprecated_alias",
-        ),
-        pytest.param(
-            "custom-model-20260101",
-            "custom-model-20260101",
-            "October 15th, 2026",
-            id="retired_version",
-        ),
-        pytest.param(
-            "custom-model",
-            "custom-model-20260101",
-            "November 30th, 2026",
-            id="deprecated_alias_dated_submission",
-        ),
-    ],
-)
-async def test_repair_flow_sdk_inactive_custom_model(
-    hass: HomeAssistant,
-    hass_client: ClientSessionGenerator,
-    issue_registry: ir.IssueRegistry,
-    sdk_key: str,
-    submitted_model: str,
-    retirement_date: str,
-) -> None:
-    """Reject directly retrieved active API models deprecated or retired in the SDK."""
-    entry = _make_entry(
-        hass,
-        title="Claude",
-        api_key="key",
-        subentries_data=[
-            {
-                "data": {CONF_CHAT_MODEL: "claude-3-5-haiku-20241022"},
-                "subentry_type": "conversation",
-                "title": "Conversation",
-                "unique_id": None,
-            }
-        ],
-    )
-    custom_model = _copy_model_info("claude-haiku-5-5").model_copy(
-        update={"id": "custom-model-20260101"}
-    )
-    retrieve = entry.runtime_data.client.models.retrieve = AsyncMock(
-        return_value=custom_model
-    )
-    issue_id = await _setup_repairs(hass, entry)
-    client = await hass_client()
-
-    with patch.dict(
-        "homeassistant.components.anthropic.coordinator.DEPRECATED_MODELS",
-        {sdk_key: retirement_date},
-        clear=True,
-    ):
-        result = await start_repair_fix_flow(client, DOMAIN, issue_id)
-        flow_id = result["flow_id"]
-        placeholders = result["description_placeholders"]
-        result = await process_repair_fix_flow(
-            client, flow_id, json={CONF_CHAT_MODEL: submitted_model}
-        )
-
-    assert result["type"] == FlowResultType.FORM
-    assert result["flow_id"] == flow_id
-    assert result["errors"] == {CONF_CHAT_MODEL: "model_not_active"}
-    assert result["description_placeholders"] == placeholders
-    assert _get_subentry(entry, "conversation").data == {
-        CONF_CHAT_MODEL: "claude-3-5-haiku-20241022"
-    }
-    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
-    assert custom_model.lifecycle == "active"
-    retrieve.assert_awaited_once_with(submitted_model, timeout=10.0)

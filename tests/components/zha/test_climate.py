@@ -16,18 +16,13 @@ import zigpy.zcl.clusters
 from zigpy.zcl.clusters.hvac import Thermostat
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_FAN_MODE,
-    ATTR_FAN_MODES,
-    ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODES,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     DOMAIN as CLIMATE_DOMAIN,
     FAN_AUTO,
     FAN_LOW,
     FAN_ON,
     PRESET_AWAY,
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
@@ -38,7 +33,7 @@ from homeassistant.components.zha.helpers import (
     get_zha_gateway,
     get_zha_gateway_proxy,
 )
-from homeassistant.const import ATTR_TEMPERATURE, STATE_UNKNOWN, Platform, TargetKey
+from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 
@@ -210,11 +205,11 @@ async def test_climate_local_temperature(hass: HomeAssistant, device_climate) ->
     entity_id = find_entity_id(Platform.CLIMATE, device_climate, hass)
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] is None
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] is None
 
     await send_attributes_report(hass, thrm_cluster, {0: 2100})
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 21.0
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 21.0
 
 
 async def test_climate_hvac_action_running_state(
@@ -229,7 +224,7 @@ async def test_climate_hvac_action_running_state(
     )
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.OFF
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.OFF
     hvac_sensor_state = hass.states.get(sensor_entity_id)
     assert hvac_sensor_state.state == HVACAction.OFF
 
@@ -237,7 +232,7 @@ async def test_climate_hvac_action_running_state(
         hass, thrm_cluster, {0x001E: Thermostat.RunningMode.Off}
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.OFF
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.OFF
     hvac_sensor_state = hass.states.get(sensor_entity_id)
     assert hvac_sensor_state.state == HVACAction.OFF
 
@@ -245,7 +240,7 @@ async def test_climate_hvac_action_running_state(
         hass, thrm_cluster, {0x001C: Thermostat.SystemMode.Auto}
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.IDLE
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.IDLE
     hvac_sensor_state = hass.states.get(sensor_entity_id)
     assert hvac_sensor_state.state == HVACAction.IDLE
 
@@ -253,7 +248,9 @@ async def test_climate_hvac_action_running_state(
         hass, thrm_cluster, {0x001E: Thermostat.RunningMode.Cool}
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.COOLING
+    assert (
+        state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.COOLING
+    )
     hvac_sensor_state = hass.states.get(sensor_entity_id)
     assert hvac_sensor_state.state == HVACAction.COOLING
 
@@ -261,7 +258,9 @@ async def test_climate_hvac_action_running_state(
         hass, thrm_cluster, {0x001E: Thermostat.RunningMode.Heat}
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.HEATING
+    assert (
+        state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.HEATING
+    )
     hvac_sensor_state = hass.states.get(sensor_entity_id)
     assert hvac_sensor_state.state == HVACAction.HEATING
 
@@ -269,7 +268,7 @@ async def test_climate_hvac_action_running_state(
         hass, thrm_cluster, {0x001E: Thermostat.RunningMode.Off}
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.IDLE
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.IDLE
     hvac_sensor_state = hass.states.get(sensor_entity_id)
     assert hvac_sensor_state.state == HVACAction.IDLE
 
@@ -277,7 +276,7 @@ async def test_climate_hvac_action_running_state(
         hass, thrm_cluster, {0x0029: Thermostat.RunningState.Fan_State_On}
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.FAN
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.FAN
     hvac_sensor_state = hass.states.get(sensor_entity_id)
     assert hvac_sensor_state.state == HVACAction.FAN
 
@@ -291,33 +290,37 @@ async def test_climate_hvac_action_pi_demand(
     entity_id = find_entity_id(Platform.CLIMATE, device_climate, hass)
 
     state = hass.states.get(entity_id)
-    assert ATTR_HVAC_ACTION not in state.attributes
+    assert ClimateEntityStateAttribute.HVAC_ACTION not in state.attributes
 
     await send_attributes_report(hass, thrm_cluster, {0x0007: 10})
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.COOLING
+    assert (
+        state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.COOLING
+    )
 
     await send_attributes_report(hass, thrm_cluster, {0x0008: 20})
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.HEATING
+    assert (
+        state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.HEATING
+    )
 
     await send_attributes_report(hass, thrm_cluster, {0x0007: 0})
     await send_attributes_report(hass, thrm_cluster, {0x0008: 0})
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.OFF
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.OFF
 
     await send_attributes_report(
         hass, thrm_cluster, {0x001C: Thermostat.SystemMode.Heat}
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.IDLE
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.IDLE
 
     await send_attributes_report(
         hass, thrm_cluster, {0x001C: Thermostat.SystemMode.Cool}
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.IDLE
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.IDLE
 
 
 @pytest.mark.parametrize(
@@ -379,7 +382,7 @@ async def test_hvac_modes(
     )
     entity_id = find_entity_id(Platform.CLIMATE, device_climate, hass)
     state = hass.states.get(entity_id)
-    assert set(state.attributes[ATTR_HVAC_MODES]) == modes
+    assert set(state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]) == modes
 
 
 @pytest.mark.parametrize(
@@ -425,7 +428,9 @@ async def test_target_temperature(
         )
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TEMPERATURE] == target_temp
+    assert (
+        state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == target_temp
+    )
 
 
 @pytest.mark.parametrize(
@@ -464,7 +469,7 @@ async def test_target_temperature_high(
         )
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TARGET_TEMP_HIGH] == target_temp
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_HIGH] == target_temp
 
 
 @pytest.mark.parametrize(
@@ -503,7 +508,7 @@ async def test_target_temperature_low(
         )
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TARGET_TEMP_LOW] == target_temp
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_LOW] == target_temp
 
 
 @pytest.mark.parametrize(
@@ -637,8 +642,8 @@ async def test_set_temperature_heat_cool(
     )
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TARGET_TEMP_LOW] == 20.0
-    assert state.attributes[ATTR_TARGET_TEMP_HIGH] == 25.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_LOW] == 20.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_HIGH] == 25.0
     assert thrm_cluster.write_attributes.await_count == 0
 
     await hass.services.async_call(
@@ -653,8 +658,8 @@ async def test_set_temperature_heat_cool(
     )
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TARGET_TEMP_LOW] == 19.0
-    assert state.attributes[ATTR_TARGET_TEMP_HIGH] == 26.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_LOW] == 19.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_HIGH] == 26.0
     assert thrm_cluster.write_attributes.await_count == 2
     assert thrm_cluster.write_attributes.call_args_list[0][0][0] == {
         "occupied_heating_setpoint": 1900
@@ -686,8 +691,8 @@ async def test_set_temperature_heat_cool(
     )
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TARGET_TEMP_LOW] == 15.0
-    assert state.attributes[ATTR_TARGET_TEMP_HIGH] == 30.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_LOW] == 15.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_HIGH] == 30.0
     assert thrm_cluster.write_attributes.await_count == 2
     assert thrm_cluster.write_attributes.call_args_list[0][0][0] == {
         "unoccupied_heating_setpoint": 1500
@@ -730,9 +735,9 @@ async def test_set_temperature_heat(hass: HomeAssistant, device_climate_mock) ->
     )
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TARGET_TEMP_LOW] is None
-    assert state.attributes[ATTR_TARGET_TEMP_HIGH] is None
-    assert state.attributes[ATTR_TEMPERATURE] == 20.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_LOW] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_HIGH] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20.0
     assert thrm_cluster.write_attributes.await_count == 0
 
     await hass.services.async_call(
@@ -743,9 +748,9 @@ async def test_set_temperature_heat(hass: HomeAssistant, device_climate_mock) ->
     )
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TARGET_TEMP_LOW] is None
-    assert state.attributes[ATTR_TARGET_TEMP_HIGH] is None
-    assert state.attributes[ATTR_TEMPERATURE] == 21.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_LOW] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_HIGH] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21.0
     assert thrm_cluster.write_attributes.await_count == 1
     assert thrm_cluster.write_attributes.call_args_list[0][0][0] == {
         "occupied_heating_setpoint": 2100
@@ -770,9 +775,9 @@ async def test_set_temperature_heat(hass: HomeAssistant, device_climate_mock) ->
     )
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TARGET_TEMP_LOW] is None
-    assert state.attributes[ATTR_TARGET_TEMP_HIGH] is None
-    assert state.attributes[ATTR_TEMPERATURE] == 22.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_LOW] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_HIGH] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22.0
     assert thrm_cluster.write_attributes.await_count == 1
     assert thrm_cluster.write_attributes.call_args_list[0][0][0] == {
         "unoccupied_heating_setpoint": 2200
@@ -812,9 +817,9 @@ async def test_set_temperature_cool(hass: HomeAssistant, device_climate_mock) ->
     )
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TARGET_TEMP_LOW] is None
-    assert state.attributes[ATTR_TARGET_TEMP_HIGH] is None
-    assert state.attributes[ATTR_TEMPERATURE] == 25.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_LOW] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_HIGH] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 25.0
     assert thrm_cluster.write_attributes.await_count == 0
 
     await hass.services.async_call(
@@ -825,9 +830,9 @@ async def test_set_temperature_cool(hass: HomeAssistant, device_climate_mock) ->
     )
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TARGET_TEMP_LOW] is None
-    assert state.attributes[ATTR_TARGET_TEMP_HIGH] is None
-    assert state.attributes[ATTR_TEMPERATURE] == 21.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_LOW] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_HIGH] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21.0
     assert thrm_cluster.write_attributes.await_count == 1
     assert thrm_cluster.write_attributes.call_args_list[0][0][0] == {
         "occupied_cooling_setpoint": 2100
@@ -852,9 +857,9 @@ async def test_set_temperature_cool(hass: HomeAssistant, device_climate_mock) ->
     )
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TARGET_TEMP_LOW] is None
-    assert state.attributes[ATTR_TARGET_TEMP_HIGH] is None
-    assert state.attributes[ATTR_TEMPERATURE] == 22.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_LOW] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_HIGH] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22.0
     assert thrm_cluster.write_attributes.await_count == 1
     assert thrm_cluster.write_attributes.call_args_list[0][0][0] == {
         "unoccupied_cooling_setpoint": 2200
@@ -896,9 +901,9 @@ async def test_set_temperature_wrong_mode(
     )
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_TARGET_TEMP_LOW] is None
-    assert state.attributes[ATTR_TARGET_TEMP_HIGH] is None
-    assert state.attributes[ATTR_TEMPERATURE] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_LOW] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_HIGH] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
     assert thrm_cluster.write_attributes.await_count == 0
 
 
@@ -909,26 +914,29 @@ async def test_fan_mode(hass: HomeAssistant, device_climate_fan) -> None:
     thrm_cluster = device_climate_fan.device.device.endpoints[1].thermostat
 
     state = hass.states.get(entity_id)
-    assert set(state.attributes[ATTR_FAN_MODES]) == {FAN_AUTO, FAN_ON}
-    assert state.attributes[ATTR_FAN_MODE] == FAN_AUTO
+    assert set(state.attributes[ClimateEntityCapabilityAttribute.FAN_MODES]) == {
+        FAN_AUTO,
+        FAN_ON,
+    }
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == FAN_AUTO
 
     await send_attributes_report(
         hass, thrm_cluster, {"running_state": Thermostat.RunningState.Fan_State_On}
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_FAN_MODE] == FAN_ON
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == FAN_ON
 
     await send_attributes_report(
         hass, thrm_cluster, {"running_state": Thermostat.RunningState.Idle}
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_FAN_MODE] == FAN_AUTO
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == FAN_AUTO
 
     await send_attributes_report(
         hass, thrm_cluster, {"running_state": Thermostat.RunningState.Fan_2nd_Stage_On}
     )
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_FAN_MODE] == FAN_ON
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == FAN_ON
 
 
 async def test_set_fan_mode_not_supported(
@@ -956,7 +964,7 @@ async def test_set_fan_mode(hass: HomeAssistant, device_climate_fan) -> None:
     fan_cluster = device_climate_fan.device.device.endpoints[1].fan
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_FAN_MODE] == FAN_AUTO
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == FAN_AUTO
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,

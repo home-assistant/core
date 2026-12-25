@@ -45,7 +45,7 @@ async def test_setup_unload_entry(
             ConfigEntryState.SETUP_ERROR,
         ),
         (
-            openai.APIConnectionError(request=None),
+            openai.APIConnectionError(request=httpx2.Request(method="GET", url="test")),
             ConfigEntryState.SETUP_RETRY,
         ),
     ],

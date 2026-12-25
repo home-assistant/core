@@ -3,7 +3,7 @@
   "name": "Sonos",
   "after_dependencies": ["plex", "spotify", "zeroconf", "media_source"],
   "categories": ["media_entertainment.speakers_audio"],
-  "codeowners": ["@peterager", "@jjlawren"],
+  "codeowners": ["@PeteRager", "@jjlawren"],
   "config_flow": true,
   "connectivity": ["network"],
   "dependencies": ["ssdp"],
@@ -14,7 +14,7 @@
   "quality_scale": "bronze",
   "requirements": [
     "defusedxml==0.7.1",
-    "soco==0.32.2",
+    "soco==0.32.6",
     "sonos-websocket==0.2.0"
   ],
   "ssdp": [

@@ -1,15 +1,21 @@
 """Tests for HomematicIP Cloud siren."""
 
+import json
+
 from homeassistant.components.siren import (
-    ATTR_AVAILABLE_TONES,
-    ATTR_TONE,
-    ATTR_VOLUME_LEVEL,
+    SirenEntityCapabilityAttribute,
     SirenEntityFeature,
+    SirenServiceArgument,
 )
-from homeassistant.const import ATTR_SUPPORTED_FEATURES, STATE_OFF
+from homeassistant.const import STATE_OFF, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 
-from .helper import HomeFactory, async_manipulate_test_data, get_and_check_entity_basics
+from .helper import (
+    FIXTURE_DATA,
+    HomeFactory,
+    async_manipulate_test_data,
+    get_and_check_entity_basics,
+)
 
 
 async def test_hmip_mp3_siren(
@@ -29,13 +35,15 @@ async def test_hmip_mp3_siren(
 
     # Fixture has playingFileActive=false
     assert ha_state.state == STATE_OFF
-    assert ha_state.attributes[ATTR_SUPPORTED_FEATURES] == (
+    assert ha_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == (
         SirenEntityFeature.TURN_ON
         | SirenEntityFeature.TURN_OFF
         | SirenEntityFeature.TONES
         | SirenEntityFeature.VOLUME_SET
     )
-    assert len(ha_state.attributes[ATTR_AVAILABLE_TONES]) == 253
+    assert (
+        len(ha_state.attributes[SirenEntityCapabilityAttribute.AVAILABLE_TONES]) == 253
+    )
 
     functional_channel = hmip_device.functionalChannels[1]
     service_call_counter = len(functional_channel.mock_calls)
@@ -46,8 +54,8 @@ async def test_hmip_mp3_siren(
         "turn_on",
         {
             "entity_id": entity_id,
-            ATTR_TONE: 5,
-            ATTR_VOLUME_LEVEL: 0.6,
+            SirenServiceArgument.TONE: 5,
+            SirenServiceArgument.VOLUME_LEVEL: 0.6,
         },
         blocking=True,
     )
@@ -62,7 +70,7 @@ async def test_hmip_mp3_siren(
     await hass.services.async_call(
         "siren",
         "turn_on",
-        {"entity_id": entity_id, ATTR_TONE: 0},
+        {"entity_id": entity_id, SirenServiceArgument.TONE: 0},
         blocking=True,
     )
     assert functional_channel.mock_calls[-1][2] == {
@@ -87,3 +95,23 @@ async def test_hmip_mp3_siren(
     )
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == "on"
+
+
+async def test_hmip_mp3_siren_unknown_device_type(
+    hass: HomeAssistant, default_mock_hap_factory: HomeFactory
+) -> None:
+    """Test a device type the library does not know gets the siren of its channel."""
+    device_data = json.loads(FIXTURE_DATA)["devices"]["3014F7110000000000000MP3"]
+    device_data.update(id="3014F711000000000000UNKN", label="Unknown", type="NEW")
+    mock_hap = await default_mock_hap_factory.async_get_mock_hap(
+        test_devices=["Unknown"], extra_devices=[device_data]
+    )
+    ha_state, hmip_device = get_and_check_entity_basics(
+        hass, mock_hap, "siren.unknown_siren", "Unknown Siren", "HmIP-MP3P"
+    )
+    assert ha_state.state == STATE_OFF
+
+    await async_manipulate_test_data(
+        hass, hmip_device, "playingFileActive", True, channel=1
+    )
+    assert hass.states.get("siren.unknown_siren").state == "on"

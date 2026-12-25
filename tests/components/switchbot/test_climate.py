@@ -10,12 +10,10 @@ from switchbot import SwitchbotOperationError
 
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_PRESET_MODE,
-    SERVICE_SET_TEMPERATURE,
+    ClimateService,
     HVACMode,
 )
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -25,9 +23,9 @@ from . import SMART_THERMOSTAT_RADIATOR_SERVICE_INFO
 @pytest.mark.parametrize(
     ("service", "service_data", "mock_method"),
     [
-        (SERVICE_SET_HVAC_MODE, {"hvac_mode": HVACMode.HEAT}, "set_hvac_mode"),
-        (SERVICE_SET_PRESET_MODE, {"preset_mode": "manual"}, "set_preset_mode"),
-        (SERVICE_SET_TEMPERATURE, {"temperature": 22}, "set_target_temperature"),
+        (ClimateService.SET_HVAC_MODE, {"hvac_mode": HVACMode.HEAT}, "set_hvac_mode"),
+        (ClimateService.SET_PRESET_MODE, {"preset_mode": "manual"}, "set_preset_mode"),
+        (ClimateService.SET_TEMPERATURE, {"temperature": 22}, "set_target_temperature"),
     ],
 )
 async def test_smart_thermostat_radiator_controlling(
@@ -58,7 +56,7 @@ async def test_smart_thermostat_radiator_controlling(
         await hass.services.async_call(
             CLIMATE_DOMAIN,
             service,
-            {**service_data, ATTR_ENTITY_ID: entity_id},
+            {**service_data, TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -68,9 +66,9 @@ async def test_smart_thermostat_radiator_controlling(
 @pytest.mark.parametrize(
     ("service", "service_data", "mock_method"),
     [
-        (SERVICE_SET_HVAC_MODE, {"hvac_mode": HVACMode.HEAT}, "set_hvac_mode"),
-        (SERVICE_SET_PRESET_MODE, {"preset_mode": "manual"}, "set_preset_mode"),
-        (SERVICE_SET_TEMPERATURE, {"temperature": 22}, "set_target_temperature"),
+        (ClimateService.SET_HVAC_MODE, {"hvac_mode": HVACMode.HEAT}, "set_hvac_mode"),
+        (ClimateService.SET_PRESET_MODE, {"preset_mode": "manual"}, "set_preset_mode"),
+        (ClimateService.SET_TEMPERATURE, {"temperature": 22}, "set_target_temperature"),
     ],
 )
 @pytest.mark.parametrize(
@@ -112,6 +110,6 @@ async def test_exception_handling_smart_thermostat_radiator_service(
             await hass.services.async_call(
                 CLIMATE_DOMAIN,
                 service,
-                {**service_data, ATTR_ENTITY_ID: entity_id},
+                {**service_data, TargetKey.ENTITY_ID: entity_id},
                 blocking=True,
             )

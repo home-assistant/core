@@ -5,7 +5,6 @@ from datetime import date
 from unittest.mock import AsyncMock
 
 from aiomealie import (
-    About,
     IngredientConfidence,
     MealieConnectionError,
     MealieNotFoundError,
@@ -356,6 +355,13 @@ async def test_service_recipe(
             MealieServiceArgument.SEARCH_TERMS: "pasta",
             MealieServiceArgument.RESULT_LIMIT: 5,
         },
+        # With search terms and result limit and page
+        {
+            CommonServiceArgument.CONFIG_ENTRY_ID: "mock_entry_id",
+            MealieServiceArgument.SEARCH_TERMS: "pasta",
+            MealieServiceArgument.RESULT_LIMIT: 5,
+            MealieServiceArgument.PAGE: 2,
+        },
     ],
 )
 async def test_service_get_recipes(
@@ -381,7 +387,44 @@ async def test_service_get_recipes(
         blocking=True,
         return_response=True,
     )
+    mock_mealie_client.get_recipes.assert_awaited_once_with(
+        search=service_data.get(MealieServiceArgument.SEARCH_TERMS),
+        per_page=service_data.get(MealieServiceArgument.RESULT_LIMIT, 10),
+        page=service_data.get(MealieServiceArgument.PAGE),
+    )
     assert response == snapshot
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        pytest.param(0, id="zero"),
+        pytest.param(-1, id="negative"),
+        pytest.param(1.5, id="non-integer"),
+    ],
+)
+async def test_service_get_recipes_invalid_page(
+    hass: HomeAssistant,
+    mock_mealie_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    page: float,
+) -> None:
+    """Test that invalid page values are rejected before calling Mealie."""
+    await setup_integration(hass, mock_config_entry)
+
+    with pytest.raises(probatio.Invalid):
+        await hass.services.async_call(
+            DOMAIN,
+            MealieService.GET_RECIPES,
+            {
+                CommonServiceArgument.CONFIG_ENTRY_ID: mock_config_entry.entry_id,
+                MealieServiceArgument.PAGE: page,
+            },
+            blocking=True,
+            return_response=True,
+        )
+
+    mock_mealie_client.get_recipes.assert_not_awaited()
 
 
 async def test_service_import_recipe(
@@ -468,31 +511,6 @@ async def test_service_set_random_mealplan(
     )
 
 
-async def test_service_set_random_mealplan_invalid_entry_type(
-    hass: HomeAssistant,
-    mock_mealie_client: AsyncMock,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test the set_random_mealplan service with invalid entry types for version."""
-    mock_mealie_client.get_about.return_value = About(version="v3.6.0")
-
-    await setup_integration(hass, mock_config_entry)
-
-    with pytest.raises(ServiceValidationError):
-        await hass.services.async_call(
-            DOMAIN,
-            MealieService.SET_RANDOM_MEALPLAN,
-            {
-                CommonServiceArgument.CONFIG_ENTRY_ID: mock_config_entry.entry_id,
-                MealieServiceArgument.DATE: "2023-10-21",
-                MealieServiceArgument.ENTRY_TYPE: "dessert",
-            },
-            blocking=True,
-            return_response=True,
-        )
-    mock_mealie_client.random_mealplan.assert_not_called()
-
-
 @pytest.mark.parametrize(
     ("payload", "kwargs"),
     [
@@ -562,32 +580,6 @@ async def test_service_set_mealplan(
     mock_mealie_client.set_mealplan.assert_called_with(
         date(2023, 10, 21), MealplanEntryType.LUNCH, **kwargs
     )
-
-
-async def test_service_set_mealplan_invalid_entry_type(
-    hass: HomeAssistant,
-    mock_mealie_client: AsyncMock,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test the set_mealplan service with invalid entry types for version."""
-    mock_mealie_client.get_about.return_value = About(version="v3.6.0")
-
-    await setup_integration(hass, mock_config_entry)
-
-    with pytest.raises(ServiceValidationError):
-        await hass.services.async_call(
-            DOMAIN,
-            MealieService.SET_MEALPLAN,
-            {
-                CommonServiceArgument.CONFIG_ENTRY_ID: mock_config_entry.entry_id,
-                MealieServiceArgument.DATE: "2023-10-21",
-                MealieServiceArgument.ENTRY_TYPE: "dessert",
-                MealieServiceArgument.NOTE_TITLE: "Note Title",
-            },
-            blocking=True,
-            return_response=True,
-        )
-    mock_mealie_client.set_mealplan.assert_not_called()
 
 
 async def test_service_delete_mealplan(
@@ -734,33 +726,6 @@ async def test_service_update_mealplan(
     mock_mealie_client.update_mealplan.assert_called_with(
         16, date(2023, 10, 21), MealplanEntryType.LUNCH, **kwargs
     )
-
-
-async def test_service_update_mealplan_invalid_entry_type(
-    hass: HomeAssistant,
-    mock_mealie_client: AsyncMock,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test the update_mealplan service with invalid entry types for version."""
-    mock_mealie_client.get_about.return_value = About(version="v3.6.0")
-
-    await setup_integration(hass, mock_config_entry)
-
-    with pytest.raises(ServiceValidationError):
-        await hass.services.async_call(
-            DOMAIN,
-            MealieService.UPDATE_MEALPLAN,
-            {
-                CommonServiceArgument.CONFIG_ENTRY_ID: mock_config_entry.entry_id,
-                MealieServiceArgument.MEALPLAN_ID: "16",
-                MealieServiceArgument.DATE: "2023-10-21",
-                MealieServiceArgument.ENTRY_TYPE: "dessert",
-                MealieServiceArgument.NOTE_TITLE: "Note Title",
-            },
-            blocking=True,
-            return_response=True,
-        )
-    mock_mealie_client.update_mealplan.assert_not_called()
 
 
 async def test_service_update_mealplan_not_found(

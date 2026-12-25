@@ -10,6 +10,7 @@ from irm_kmi_api import (
     IrmKmiApiError,
     PollenLevel,
     PollenName,
+    RadarAnimationData,
     RadarForecast,
 )
 
@@ -21,6 +22,8 @@ from homeassistant.const import (
     UnitOfVolumetricFlux,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryError
+from homeassistant.helpers.issue_registry import IssueSeverity, async_create_issue
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     TimestampDataUpdateCoordinator,
@@ -28,19 +31,18 @@ from homeassistant.helpers.update_coordinator import (
 )
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN
+from .const import DOMAIN, OUT_OF_BE_LUX, TIMEZONE
 from .data import ProcessedCoordinatorData
-from .utils import preferred_language
+from .utils import preferred_language, radar_options
 
 _LOGGER = logging.getLogger(__name__)
 
 UPDATE_INTERVAL: Final = timedelta(minutes=7)
 GRACE_PERIOD: Final = 2.5 * UPDATE_INTERVAL
 
-# Belgian and Luxembourgish radar rates are per 10 minutes, Dutch ones per hour
+# Belgian and Luxembourgish radar rates are per 10 minutes
 MM_PER_HOUR_FACTOR: Final[dict[str | None, float]] = {
     "mm/10min": 6,
-    UnitOfVolumetricFlux.MILLIMETERS_PER_HOUR: 1,
 }
 
 type IrmKmiConfigEntry = ConfigEntry[IrmKmiRuntimeData]
@@ -98,7 +100,7 @@ class IrmKmiCoordinator(TimestampDataUpdateCoordinator[ProcessedCoordinatorData]
             name="IRM KMI weather",
             update_interval=UPDATE_INTERVAL,
         )
-        self._api = api_client
+        self.api = api_client
         self._location = entry.data[CONF_LOCATION]
         # last_update_success_time is also renewed while serving old data
         self._last_api_success_time: datetime | None = None
@@ -112,10 +114,10 @@ class IrmKmiCoordinator(TimestampDataUpdateCoordinator[ProcessedCoordinatorData]
     @override
     async def _async_update_data(self) -> ProcessedCoordinatorData:
         """Fetch and process the IRM KMI data."""
-        self._api.expire_cache()
+        self.api.expire_cache()
 
         try:
-            await self._api.refresh_forecasts_coord(
+            await self.api.refresh_forecasts_coord(
                 {
                     "lat": self._location[CONF_LATITUDE],
                     "long": self._location[CONF_LONGITUDE],
@@ -131,6 +133,28 @@ class IrmKmiCoordinator(TimestampDataUpdateCoordinator[ProcessedCoordinatorData]
                 translation_placeholders={"error": str(err)},
             ) from err
 
+        if self.api.get_city() in OUT_OF_BE_LUX:
+            async_create_issue(
+                self.hass,
+                DOMAIN,
+                f"out_of_be_lux_{self.config_entry.unique_id}",
+                config_entry_id=self.config_entry.entry_id,
+                is_fixable=True,
+                issue_domain=DOMAIN,
+                severity=IssueSeverity.ERROR,
+                translation_key="out_of_be_lux",
+                translation_placeholders={"location": self.config_entry.title},
+                data={
+                    "config_entry_id": self.config_entry.entry_id,
+                    "location": self.config_entry.title,
+                },
+            )
+            raise ConfigEntryError(
+                translation_domain=DOMAIN,
+                translation_key="out_of_be_lux",
+                translation_placeholders={"location": self.config_entry.title},
+            )
+
         data = await self.process_api_data()
         # Only once processed, so the grace period never serves missing data
         self._last_api_success_time = dt_util.utcnow()
@@ -138,18 +162,27 @@ class IrmKmiCoordinator(TimestampDataUpdateCoordinator[ProcessedCoordinatorData]
 
     async def process_api_data(self) -> ProcessedCoordinatorData:
         """From the API data, create the object that will be used in the entities."""
-        tz = await dt_util.async_get_time_zone("Europe/Brussels")
+        tz = await dt_util.async_get_time_zone(TIMEZONE)
         if TYPE_CHECKING:
             assert tz is not None
+
         lang = preferred_language(self.hass, self.config_entry)
+        style, dark_mode = radar_options(self.config_entry)
+
+        animation: RadarAnimationData | None
+        try:
+            animation = self.api.get_animation_data(tz, lang, style, dark_mode)
+        except ValueError:
+            animation = None
 
         return ProcessedCoordinatorData(
-            current_weather=self._api.get_current_weather(tz),
-            daily_forecast=self._api.get_daily_forecast(tz, lang),
-            hourly_forecast=self._api.get_hourly_forecast(tz),
-            country=self._api.get_country(),
-            warnings=self._api.get_warnings(lang),
-            radar_forecast=_in_mm_per_hour(self._api.get_radar_forecast()),
+            current_weather=self.api.get_current_weather(tz),
+            daily_forecast=self.api.get_daily_forecast(tz, lang),
+            hourly_forecast=self.api.get_hourly_forecast(tz),
+            country=self.api.get_country(),
+            warnings=self.api.get_warnings(lang),
+            radar_forecast=_in_mm_per_hour(self.api.get_radar_forecast()),
+            animation=animation,
         )
 
 

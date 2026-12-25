@@ -3,33 +3,34 @@
 import dataclasses
 import datetime as dt
 from datetime import timedelta
+from types import ModuleType
 from typing import Any
 import zoneinfo
 
 from freezegun.api import FrozenDateTimeFactory
 import probatio
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed
+from pytest_homeassistant.common import (
+    async_fire_time_changed,
+    import_and_test_deprecated_alias,
+    import_and_test_deprecated_constant_enum,
+)
 from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components import todo
 from homeassistant.components.todo import (
-    ATTR_DESCRIPTION,
-    ATTR_DUE_DATE,
-    ATTR_DUE_DATETIME,
-    ATTR_ITEM,
-    ATTR_RENAME,
-    ATTR_STATUS,
     DOMAIN,
     TodoItem,
     TodoItemStatus,
     TodoListEntity,
     TodoListEntityFeature,
-    TodoServices,
+    TodoService,
+    TodoServiceArgument,
     serialize_todo_item,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_SUPPORTED_FEATURES, TargetKey
+from homeassistant.const import EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
     HomeAssistantError,
@@ -88,7 +89,7 @@ async def test_list_todo_items(
     state = hass.states.get("todo.entity1")
     assert state
     assert state.state == "1"
-    assert state.attributes == {ATTR_SUPPORTED_FEATURES: 15}
+    assert state.attributes == {EntityStateAttribute.SUPPORTED_FEATURES: 15}
 
     client = await hass_ws_client(hass)
     await client.send_json(
@@ -110,11 +111,16 @@ async def test_list_todo_items(
     [
         ({}, [ITEM_1, ITEM_2]),
         (
-            {ATTR_STATUS: [TodoItemStatus.COMPLETED, TodoItemStatus.NEEDS_ACTION]},
+            {
+                TodoServiceArgument.STATUS: [
+                    TodoItemStatus.COMPLETED,
+                    TodoItemStatus.NEEDS_ACTION,
+                ]
+            },
             [ITEM_1, ITEM_2],
         ),
-        ({ATTR_STATUS: [TodoItemStatus.NEEDS_ACTION]}, [ITEM_1]),
-        ({ATTR_STATUS: [TodoItemStatus.COMPLETED]}, [ITEM_2]),
+        ({TodoServiceArgument.STATUS: [TodoItemStatus.NEEDS_ACTION]}, [ITEM_1]),
+        ({TodoServiceArgument.STATUS: [TodoItemStatus.COMPLETED]}, [ITEM_2]),
     ],
 )
 async def test_get_items_service(
@@ -131,11 +137,11 @@ async def test_get_items_service(
     state = hass.states.get("todo.entity1")
     assert state
     assert state.state == "1"
-    assert state.attributes == {ATTR_SUPPORTED_FEATURES: 15}
+    assert state.attributes == {EntityStateAttribute.SUPPORTED_FEATURES: 15}
 
     result = await hass.services.async_call(
         DOMAIN,
-        TodoServices.GET_ITEMS,
+        TodoService.GET_ITEMS,
         service_data,
         target={TargetKey.ENTITY_ID: "todo.entity1"},
         blocking=True,
@@ -186,8 +192,8 @@ async def test_add_item_service(
 
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.ADD_ITEM,
-        {ATTR_ITEM: new_item_name},
+        TodoService.ADD_ITEM,
+        {TodoServiceArgument.ITEM: new_item_name},
         target={TargetKey.ENTITY_ID: "todo.entity1"},
         blocking=True,
     )
@@ -213,8 +219,8 @@ async def test_add_item_service_raises(
     with pytest.raises(HomeAssistantError, match="Ooops"):
         await hass.services.async_call(
             DOMAIN,
-            TodoServices.ADD_ITEM,
-            {ATTR_ITEM: "New item"},
+            TodoService.ADD_ITEM,
+            {TodoServiceArgument.ITEM: "New item"},
             target={TargetKey.ENTITY_ID: "todo.entity1"},
             blocking=True,
         )
@@ -224,22 +230,32 @@ async def test_add_item_service_raises(
     ("item_data", "expected_exception", "expected_error"),
     [
         ({}, probatio.Invalid, "required key not provided"),
-        ({ATTR_ITEM: ""}, probatio.Invalid, "value must not be empty"),
-        ({ATTR_ITEM: "    "}, probatio.Invalid, "value must not be empty"),
+        ({TodoServiceArgument.ITEM: ""}, probatio.Invalid, "value must not be empty"),
         (
-            {ATTR_ITEM: "Submit forms", ATTR_DESCRIPTION: "Submit tax forms"},
+            {TodoServiceArgument.ITEM: "    "},
+            probatio.Invalid,
+            "value must not be empty",
+        ),
+        (
+            {
+                TodoServiceArgument.ITEM: "Submit forms",
+                TodoServiceArgument.DESCRIPTION: "Submit tax forms",
+            },
             ServiceValidationError,
             "does not support setting field: description",
         ),
         (
-            {ATTR_ITEM: "Submit forms", ATTR_DUE_DATE: "2023-11-17"},
+            {
+                TodoServiceArgument.ITEM: "Submit forms",
+                TodoServiceArgument.DUE_DATE: "2023-11-17",
+            },
             ServiceValidationError,
             "does not support setting field: due_date",
         ),
         (
             {
-                ATTR_ITEM: "Submit forms",
-                ATTR_DUE_DATETIME: f"2023-11-17T17:00:00{TEST_OFFSET}",
+                TodoServiceArgument.ITEM: "Submit forms",
+                TodoServiceArgument.DUE_DATETIME: f"2023-11-17T17:00:00{TEST_OFFSET}",
             },
             ServiceValidationError,
             "does not support setting field: due_datetime",
@@ -260,7 +276,7 @@ async def test_add_item_service_invalid_input(
     with pytest.raises(expected_exception) as exc:
         await hass.services.async_call(
             DOMAIN,
-            TodoServices.ADD_ITEM,
+            TodoService.ADD_ITEM,
             item_data,
             target={TargetKey.ENTITY_ID: "todo.entity1"},
             blocking=True,
@@ -274,7 +290,10 @@ async def test_add_item_service_invalid_input(
     [
         (
             TodoListEntityFeature.SET_DUE_DATE_ON_ITEM,
-            {ATTR_ITEM: "New item", ATTR_DUE_DATE: "2023-11-13"},
+            {
+                TodoServiceArgument.ITEM: "New item",
+                TodoServiceArgument.DUE_DATE: "2023-11-13",
+            },
             TodoItem(
                 summary="New item",
                 status=TodoItemStatus.NEEDS_ACTION,
@@ -284,8 +303,8 @@ async def test_add_item_service_invalid_input(
         (
             TodoListEntityFeature.SET_DUE_DATETIME_ON_ITEM,
             {
-                ATTR_ITEM: "New item",
-                ATTR_DUE_DATETIME: f"2023-11-13T17:00:00{TEST_OFFSET}",
+                TodoServiceArgument.ITEM: "New item",
+                TodoServiceArgument.DUE_DATETIME: f"2023-11-13T17:00:00{TEST_OFFSET}",
             },
             TodoItem(
                 summary="New item",
@@ -295,7 +314,10 @@ async def test_add_item_service_invalid_input(
         ),
         (
             TodoListEntityFeature.SET_DUE_DATETIME_ON_ITEM,
-            {ATTR_ITEM: "New item", ATTR_DUE_DATETIME: "2023-11-13T17:00:00+00:00"},
+            {
+                TodoServiceArgument.ITEM: "New item",
+                TodoServiceArgument.DUE_DATETIME: "2023-11-13T17:00:00+00:00",
+            },
             TodoItem(
                 summary="New item",
                 status=TodoItemStatus.NEEDS_ACTION,
@@ -304,7 +326,10 @@ async def test_add_item_service_invalid_input(
         ),
         (
             TodoListEntityFeature.SET_DUE_DATETIME_ON_ITEM,
-            {ATTR_ITEM: "New item", ATTR_DUE_DATETIME: "2023-11-13"},
+            {
+                TodoServiceArgument.ITEM: "New item",
+                TodoServiceArgument.DUE_DATETIME: "2023-11-13",
+            },
             TodoItem(
                 summary="New item",
                 status=TodoItemStatus.NEEDS_ACTION,
@@ -313,7 +338,10 @@ async def test_add_item_service_invalid_input(
         ),
         (
             TodoListEntityFeature.SET_DESCRIPTION_ON_ITEM,
-            {ATTR_ITEM: "New item", ATTR_DESCRIPTION: "Submit revised draft"},
+            {
+                TodoServiceArgument.ITEM: "New item",
+                TodoServiceArgument.DESCRIPTION: "Submit revised draft",
+            },
             TodoItem(
                 summary="New item",
                 status=TodoItemStatus.NEEDS_ACTION,
@@ -337,8 +365,8 @@ async def test_add_item_service_extended_fields(
 
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.ADD_ITEM,
-        {ATTR_ITEM: "New item", **item_data},
+        TodoService.ADD_ITEM,
+        {TodoServiceArgument.ITEM: "New item", **item_data},
         target={TargetKey.ENTITY_ID: "todo.entity1"},
         blocking=True,
     )
@@ -368,8 +396,12 @@ async def test_update_todo_item_service_by_id(
 
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: "1", ATTR_RENAME: new_item_name, ATTR_STATUS: "completed"},
+        TodoService.UPDATE_ITEM,
+        {
+            TodoServiceArgument.ITEM: "1",
+            TodoServiceArgument.RENAME: new_item_name,
+            TodoServiceArgument.STATUS: "completed",
+        },
         target={TargetKey.ENTITY_ID: "todo.entity1"},
         blocking=True,
     )
@@ -393,8 +425,8 @@ async def test_update_todo_item_service_by_id_status_only(
 
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: "1", ATTR_STATUS: "completed"},
+        TodoService.UPDATE_ITEM,
+        {TodoServiceArgument.ITEM: "1", TodoServiceArgument.STATUS: "completed"},
         target={TargetKey.ENTITY_ID: "todo.entity1"},
         blocking=True,
     )
@@ -418,8 +450,8 @@ async def test_update_todo_item_service_by_id_rename(
 
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: "1", "rename": "Updated item"},
+        TodoService.UPDATE_ITEM,
+        {TodoServiceArgument.ITEM: "1", "rename": "Updated item"},
         target={TargetKey.ENTITY_ID: "todo.entity1"},
         blocking=True,
     )
@@ -443,8 +475,12 @@ async def test_update_todo_item_service_raises(
 
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: "1", "rename": "Updated item", "status": "completed"},
+        TodoService.UPDATE_ITEM,
+        {
+            TodoServiceArgument.ITEM: "1",
+            "rename": "Updated item",
+            "status": "completed",
+        },
         target={TargetKey.ENTITY_ID: "todo.entity1"},
         blocking=True,
     )
@@ -453,8 +489,12 @@ async def test_update_todo_item_service_raises(
     with pytest.raises(HomeAssistantError, match="Ooops"):
         await hass.services.async_call(
             DOMAIN,
-            TodoServices.UPDATE_ITEM,
-            {ATTR_ITEM: "1", "rename": "Updated item", "status": "completed"},
+            TodoService.UPDATE_ITEM,
+            {
+                TodoServiceArgument.ITEM: "1",
+                "rename": "Updated item",
+                "status": "completed",
+            },
             target={TargetKey.ENTITY_ID: "todo.entity1"},
             blocking=True,
         )
@@ -470,8 +510,12 @@ async def test_update_todo_item_service_by_summary(
 
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: "Item #1", "rename": "Something else", "status": "completed"},
+        TodoService.UPDATE_ITEM,
+        {
+            TodoServiceArgument.ITEM: "Item #1",
+            "rename": "Something else",
+            "status": "completed",
+        },
         target={TargetKey.ENTITY_ID: "todo.entity1"},
         blocking=True,
     )
@@ -495,8 +539,8 @@ async def test_update_todo_item_service_by_summary_only_status(
 
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: "Item #1", "rename": "Something else"},
+        TodoService.UPDATE_ITEM,
+        {TodoServiceArgument.ITEM: "Item #1", "rename": "Something else"},
         target={TargetKey.ENTITY_ID: "todo.entity1"},
         blocking=True,
     )
@@ -521,8 +565,8 @@ async def test_update_todo_item_service_by_summary_not_found(
     with pytest.raises(ServiceValidationError, match="Unable to find"):
         await hass.services.async_call(
             DOMAIN,
-            TodoServices.UPDATE_ITEM,
-            {ATTR_ITEM: "Item #7", "status": "completed"},
+            TodoService.UPDATE_ITEM,
+            {TodoServiceArgument.ITEM: "Item #7", "status": "completed"},
             target={TargetKey.ENTITY_ID: "todo.entity1"},
             blocking=True,
         )
@@ -563,9 +607,9 @@ async def test_update_item_service_invalid_input(
 @pytest.mark.parametrize(
     ("update_data"),
     [
-        ({ATTR_DUE_DATETIME: f"2023-11-13T17:00:00{TEST_OFFSET}"}),
-        ({ATTR_DUE_DATE: "2023-11-13"}),
-        ({ATTR_DESCRIPTION: "Submit revised draft"}),
+        ({TodoServiceArgument.DUE_DATETIME: f"2023-11-13T17:00:00{TEST_OFFSET}"}),
+        ({TodoServiceArgument.DUE_DATE: "2023-11-13"}),
+        ({TodoServiceArgument.DESCRIPTION: "Submit revised draft"}),
     ],
 )
 async def test_update_todo_item_field_unsupported(
@@ -580,8 +624,8 @@ async def test_update_todo_item_field_unsupported(
     with pytest.raises(ServiceValidationError, match="does not support"):
         await hass.services.async_call(
             DOMAIN,
-            TodoServices.UPDATE_ITEM,
-            {ATTR_ITEM: "1", **update_data},
+            TodoService.UPDATE_ITEM,
+            {TodoServiceArgument.ITEM: "1", **update_data},
             target={TargetKey.ENTITY_ID: "todo.entity1"},
             blocking=True,
         )
@@ -637,8 +681,8 @@ async def test_update_todo_item_extended_fields(
 
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: "1", **update_data},
+        TodoService.UPDATE_ITEM,
+        {TodoServiceArgument.ITEM: "1", **update_data},
         target={TargetKey.ENTITY_ID: "todo.entity1"},
         blocking=True,
     )
@@ -654,32 +698,32 @@ async def test_update_todo_item_extended_fields(
     [
         (
             [TodoItem(uid="1", summary="Summary", description="description")],
-            {ATTR_DESCRIPTION: "Submit revised draft"},
+            {TodoServiceArgument.DESCRIPTION: "Submit revised draft"},
             TodoItem(uid="1", summary="Summary", description="Submit revised draft"),
         ),
         (
             [TodoItem(uid="1", summary="Summary", description="description")],
-            {ATTR_DESCRIPTION: ""},
+            {TodoServiceArgument.DESCRIPTION: ""},
             TodoItem(uid="1", summary="Summary", description=""),
         ),
         (
             [TodoItem(uid="1", summary="Summary", description="description")],
-            {ATTR_DESCRIPTION: None},
+            {TodoServiceArgument.DESCRIPTION: None},
             TodoItem(uid="1", summary="Summary"),
         ),
         (
             [TodoItem(uid="1", summary="Summary", due=dt.date(2024, 1, 1))],
-            {ATTR_DUE_DATE: dt.date(2024, 1, 2)},
+            {TodoServiceArgument.DUE_DATE: dt.date(2024, 1, 2)},
             TodoItem(uid="1", summary="Summary", due=dt.date(2024, 1, 2)),
         ),
         (
             [TodoItem(uid="1", summary="Summary", due=dt.date(2024, 1, 1))],
-            {ATTR_DUE_DATE: None},
+            {TodoServiceArgument.DUE_DATE: None},
             TodoItem(uid="1", summary="Summary"),
         ),
         (
             [TodoItem(uid="1", summary="Summary", due=dt.date(2024, 1, 1))],
-            {ATTR_DUE_DATETIME: dt.datetime(2024, 1, 1, 10, 0, 0)},
+            {TodoServiceArgument.DUE_DATETIME: dt.datetime(2024, 1, 1, 10, 0, 0)},
             TodoItem(
                 uid="1",
                 summary="Summary",
@@ -696,7 +740,7 @@ async def test_update_todo_item_extended_fields(
                     due=dt.datetime(2024, 1, 1, 10, 0, 0),
                 )
             ],
-            {ATTR_DUE_DATETIME: None},
+            {TodoServiceArgument.DUE_DATETIME: None},
             TodoItem(uid="1", summary="Summary"),
         ),
     ],
@@ -728,8 +772,8 @@ async def test_update_todo_item_extended_fields_overwrite_existing_values(
 
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.UPDATE_ITEM,
-        {ATTR_ITEM: "1", **update_data},
+        TodoService.UPDATE_ITEM,
+        {TodoServiceArgument.ITEM: "1", **update_data},
         target={TargetKey.ENTITY_ID: "todo.entity1"},
         blocking=True,
     )
@@ -750,8 +794,8 @@ async def test_remove_todo_item_service_by_id(
 
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.REMOVE_ITEM,
-        {ATTR_ITEM: ["1", "2"]},
+        TodoService.REMOVE_ITEM,
+        {TodoServiceArgument.ITEM: ["1", "2"]},
         target={TargetKey.ENTITY_ID: "todo.entity1"},
         blocking=True,
     )
@@ -773,8 +817,8 @@ async def test_remove_todo_item_service_raises(
     with pytest.raises(HomeAssistantError, match="Ooops"):
         await hass.services.async_call(
             DOMAIN,
-            TodoServices.REMOVE_ITEM,
-            {ATTR_ITEM: ["1", "2"]},
+            TodoService.REMOVE_ITEM,
+            {TodoServiceArgument.ITEM: ["1", "2"]},
             target={TargetKey.ENTITY_ID: "todo.entity1"},
             blocking=True,
         )
@@ -791,7 +835,7 @@ async def test_remove_todo_item_service_invalid_input(
     with pytest.raises(probatio.Invalid, match=r"required key not provided at 'item'"):
         await hass.services.async_call(
             DOMAIN,
-            TodoServices.REMOVE_ITEM,
+            TodoService.REMOVE_ITEM,
             {},
             target={TargetKey.ENTITY_ID: "todo.entity1"},
             blocking=True,
@@ -808,8 +852,8 @@ async def test_remove_todo_item_service_by_summary(
 
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.REMOVE_ITEM,
-        {ATTR_ITEM: ["Item #1"]},
+        TodoService.REMOVE_ITEM,
+        {TodoServiceArgument.ITEM: ["Item #1"]},
         target={TargetKey.ENTITY_ID: "todo.entity1"},
         blocking=True,
     )
@@ -830,8 +874,8 @@ async def test_remove_todo_item_service_by_summary_not_found(
     with pytest.raises(ServiceValidationError, match="Unable to find"):
         await hass.services.async_call(
             DOMAIN,
-            TodoServices.REMOVE_ITEM,
-            {ATTR_ITEM: ["Item #7"]},
+            TodoService.REMOVE_ITEM,
+            {TodoServiceArgument.ITEM: ["Item #7"]},
             target={TargetKey.ENTITY_ID: "todo.entity1"},
             blocking=True,
         )
@@ -938,26 +982,26 @@ async def test_move_todo_item_service_invalid_input(
     ("service_name", "payload"),
     [
         (
-            TodoServices.ADD_ITEM,
+            TodoService.ADD_ITEM,
             {
-                ATTR_ITEM: "New item",
+                TodoServiceArgument.ITEM: "New item",
             },
         ),
         (
-            TodoServices.REMOVE_ITEM,
+            TodoService.REMOVE_ITEM,
             {
-                ATTR_ITEM: ["1"],
+                TodoServiceArgument.ITEM: ["1"],
             },
         ),
         (
-            TodoServices.UPDATE_ITEM,
+            TodoService.UPDATE_ITEM,
             {
-                ATTR_ITEM: "1",
-                ATTR_RENAME: "Updated item",
+                TodoServiceArgument.ITEM: "1",
+                TodoServiceArgument.RENAME: "Updated item",
             },
         ),
         (
-            TodoServices.REMOVE_COMPLETED_ITEMS,
+            TodoService.REMOVE_COMPLETED_ITEMS,
             None,
         ),
     ],
@@ -1021,7 +1065,7 @@ async def test_remove_completed_items_service(
 
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.REMOVE_COMPLETED_ITEMS,
+        TodoService.REMOVE_COMPLETED_ITEMS,
         target={TargetKey.ENTITY_ID: "todo.entity1"},
         blocking=True,
     )
@@ -1035,7 +1079,7 @@ async def test_remove_completed_items_service(
     # calling service multiple times will not call the entity method
     await hass.services.async_call(
         DOMAIN,
-        TodoServices.REMOVE_COMPLETED_ITEMS,
+        TodoService.REMOVE_COMPLETED_ITEMS,
         target={TargetKey.ENTITY_ID: "todo.entity1"},
         blocking=True,
     )
@@ -1054,7 +1098,7 @@ async def test_remove_completed_items_service_raises(
     with pytest.raises(HomeAssistantError, match="Ooops"):
         await hass.services.async_call(
             DOMAIN,
-            TodoServices.REMOVE_COMPLETED_ITEMS,
+            TodoService.REMOVE_COMPLETED_ITEMS,
             target={TargetKey.ENTITY_ID: "todo.entity1"},
             blocking=True,
         )
@@ -1440,3 +1484,54 @@ async def test_subscribe_duplicate_state_write_does_not_broadcast(
     assert msg["id"] == subscription_id
     assert msg["type"] == "event"
     assert len(msg["event"]["items"]) == 3
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(todo, id="todo"),
+        pytest.param(todo.const, id="todo.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param(TodoServiceArgument.DESCRIPTION, id="ATTR_DESCRIPTION"),
+        pytest.param(TodoServiceArgument.DUE_DATE, id="ATTR_DUE_DATE"),
+        pytest.param(TodoServiceArgument.DUE_DATETIME, id="ATTR_DUE_DATETIME"),
+        pytest.param(TodoServiceArgument.ITEM, id="ATTR_ITEM"),
+        pytest.param(TodoServiceArgument.RENAME, id="ATTR_RENAME"),
+        pytest.param(TodoServiceArgument.STATUS, id="ATTR_STATUS"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: TodoServiceArgument,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, "ATTR_", "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(todo, id="todo"),
+        pytest.param(todo.const, id="todo.const"),
+    ],
+)
+def test_deprecated_todo_services_alias(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+) -> None:
+    """Test the deprecated TodoServices alias."""
+    import_and_test_deprecated_alias(
+        caplog,
+        module,
+        "TodoServices",
+        TodoService,
+        "2028.2.0",
+        replacement_name="homeassistant.components.todo.TodoService",
+    )

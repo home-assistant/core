@@ -10,8 +10,8 @@ from aioesphomeapi import (
 )
 
 from homeassistant.components.valve import (
-    ATTR_CURRENT_POSITION,
     DOMAIN as VALVE_DOMAIN,
+    ValveEntityStateAttribute,
     ValveService,
     ValveServiceArgument,
     ValveState,
@@ -54,7 +54,7 @@ async def test_valve_entity(
     state = hass.states.get("valve.test_my_valve")
     assert state is not None
     assert state.state == ValveState.OPENING
-    assert state.attributes[ATTR_CURRENT_POSITION] == 50
+    assert state.attributes[ValveEntityStateAttribute.CURRENT_POSITION] == 50
 
     await hass.services.async_call(
         VALVE_DOMAIN,
@@ -151,7 +151,7 @@ async def test_valve_entity_without_position(
     state = hass.states.get("valve.test_my_valve")
     assert state is not None
     assert state.state == ValveState.OPENING
-    assert ATTR_CURRENT_POSITION not in state.attributes
+    assert ValveEntityStateAttribute.CURRENT_POSITION not in state.attributes
 
     await hass.services.async_call(
         VALVE_DOMAIN,

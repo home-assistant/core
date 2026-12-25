@@ -266,7 +266,7 @@ class ConfiguredDoorBird:
         return {
             "timestamp": dt_util.utcnow().isoformat(),
             "live_video_url": self._device.live_video_url,
-            "live_image_url": self._device.live_image_url,
+            "live_image_url": self._device.live_image_url(),
             "rtsp_live_video_url": self._device.rtsp_live_video_url,
             "html5_viewer_url": self._device.html5_viewer_url,
             ATTR_ENTITY_ID: self._event_entity_ids.get(event),

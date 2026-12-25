@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from datetime import timedelta
+import logging
 from typing import Any
 from unittest.mock import DEFAULT as DEFAULT_MOCK, AsyncMock, Mock, call, patch
 
@@ -35,10 +36,9 @@ from samsungtvws.remote import ChannelEmitCommand, SendRemoteKey
 from websockets.exceptions import ConnectionClosedError, WebSocketException
 
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MP_DOMAIN,
     MediaPlayerDeviceClass,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaType,
@@ -54,9 +54,6 @@ from homeassistant.components.samsungtv.const import (
 )
 from homeassistant.components.samsungtv.media_player import SUPPORT_SAMSUNGTV
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
-    ATTR_SUPPORTED_FEATURES,
     CONF_HOST,
     CONF_MAC,
     CONF_METHOD,
@@ -68,6 +65,7 @@ from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -705,7 +703,7 @@ async def test_name(hass: HomeAssistant) -> None:
     """Test for name property."""
     await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "Mock Title"
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "Mock Title"
 
 
 async def test_state(
@@ -740,7 +738,9 @@ async def test_supported_features(hass: HomeAssistant) -> None:
     """Test for supported_features property."""
     await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == SUPPORT_SAMSUNGTV
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == SUPPORT_SAMSUNGTV
+    )
 
 
 @pytest.mark.usefixtures("remote_legacy")
@@ -748,7 +748,9 @@ async def test_device_class(hass: HomeAssistant) -> None:
     """Test for device_class property."""
     await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_DEVICE_CLASS] == MediaPlayerDeviceClass.TV
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == MediaPlayerDeviceClass.TV
+    )
 
 
 @pytest.mark.usefixtures("rest_api")
@@ -1468,8 +1470,8 @@ async def test_volume_control_upnp(hass: HomeAssistant, dmr_device: Mock) -> Non
     await setup_samsungtv_entry(hass, MOCK_ENTRY_WS)
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.44
-    assert state.attributes[ATTR_MEDIA_VOLUME_MUTED] is False
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.44
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is False
 
     # Upnp action succeeds
     await hass.services.async_call(
@@ -1567,8 +1569,8 @@ async def test_upnp_subscribe_events(hass: HomeAssistant, dmr_device: Mock) -> N
     await setup_samsungtv_entry(hass, MOCK_ENTRY_WS)
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.44
-    assert state.attributes[ATTR_MEDIA_VOLUME_MUTED] is False
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.44
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is False
 
     # DMR Devices gets updated, and raise event
     dmr_device.volume_level = 0
@@ -1577,8 +1579,8 @@ async def test_upnp_subscribe_events(hass: HomeAssistant, dmr_device: Mock) -> N
 
     # State gets updated without the need to wait for next update
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0
-    assert state.attributes[ATTR_MEDIA_VOLUME_MUTED] is True
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is True
 
 
 @pytest.mark.usefixtures("remote_websocket", "rest_api")
@@ -1717,3 +1719,106 @@ async def test_upnp_failed_re_subscribe_events(
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_ON
     assert "Device rejected re-subscription" in caplog.text
+
+
+@pytest.mark.usefixtures("rest_api", "upnp_notify_server", "remote_websocket")
+async def test_upnp_re_subscribe_failure_logged_once(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    dmr_device: Mock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test repeated re-subscription failures only log one warning."""
+    await setup_samsungtv_entry(hass, MOCK_ENTRY_WS)
+    assert hass.states.get(ENTITY_ID).state == STATE_ON
+    assert dmr_device.async_subscribe_services.call_count == 1
+
+    async def _tick() -> None:
+        freezer.tick(timedelta(seconds=10))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    def _messages(level: int) -> list[str]:
+        return [
+            record.getMessage()
+            for record in caplog.records
+            if record.levelno == level and "DMR events" in record.getMessage()
+        ]
+
+    # The subscription is lost while the TV stays on, and the TV refuses it
+    dmr_device.is_subscribed = False
+    dmr_device.async_subscribe_services.side_effect = UpnpCommunicationError
+
+    for _ in range(3):
+        await _tick()
+    assert dmr_device.async_subscribe_services.call_count == 4
+    assert len(_messages(logging.WARNING)) == 1
+    assert "Device rejected re-subscription" in _messages(logging.WARNING)[0]
+    assert not _messages(logging.INFO)
+
+    # A successful re-subscription is logged once
+    def _subscribe(auto_resubscribe: bool = False) -> None:
+        dmr_device.is_subscribed = True
+
+    dmr_device.async_subscribe_services.side_effect = _subscribe
+    await _tick()
+    await _tick()
+    assert dmr_device.async_subscribe_services.call_count == 5
+    assert len(_messages(logging.WARNING)) == 1
+    assert len(_messages(logging.INFO)) == 1
+    assert "re-subscribed" in _messages(logging.INFO)[0]
+
+
+@pytest.mark.usefixtures("rest_api", "upnp_notify_server")
+async def test_upnp_re_subscribe_failure_logged_again_after_off(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    remote_websocket: Mock,
+    dmr_device: Mock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a re-subscription failure is warned about again after the TV was off."""
+    await setup_samsungtv_entry(hass, MOCK_ENTRY_WS)
+    assert hass.states.get(ENTITY_ID).state == STATE_ON
+
+    async def _tick(delta: timedelta) -> None:
+        freezer.tick(delta)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    def _warnings() -> list[str]:
+        return [
+            record.getMessage()
+            for record in caplog.records
+            if record.levelno == logging.WARNING
+            and "Device rejected re-subscription" in record.getMessage()
+        ]
+
+    # The subscription is lost while the TV stays on, and the TV refuses it
+    dmr_device.is_subscribed = False
+    dmr_device.async_subscribe_services.side_effect = UpnpCommunicationError
+    await _tick(timedelta(seconds=10))
+    await _tick(timedelta(seconds=10))
+    assert len(_warnings()) == 1
+
+    # The TV turns off
+    with (
+        patch.object(
+            remote_websocket, "start_listening", side_effect=WebSocketException("Boom")
+        ),
+        patch.object(remote_websocket, "is_alive", return_value=False),
+    ):
+        await _tick(timedelta(minutes=5))
+    assert hass.states.get(ENTITY_ID).state == STATE_OFF
+
+    # The TV is back on and still refuses: the first failure is logged again
+    calls = dmr_device.async_subscribe_services.call_count
+    await _tick(timedelta(minutes=5))
+    assert hass.states.get(ENTITY_ID).state == STATE_ON
+    assert dmr_device.async_subscribe_services.call_count == calls + 1
+    assert len(_warnings()) == 2
+
+    # Repeated failures do not warn again
+    await _tick(timedelta(seconds=10))
+    assert dmr_device.async_subscribe_services.call_count == calls + 2
+    assert len(_warnings()) == 2

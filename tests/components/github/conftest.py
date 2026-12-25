@@ -2,20 +2,12 @@
 
 import asyncio
 from collections.abc import Generator
+import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from aiogithubapi import (
-    GitHubAuthenticatedUserModel,
-    GitHubLoginDeviceModel,
-    GitHubLoginOauthModel,
-    GitHubRateLimitModel,
-)
+from aiogithubapi import GitHubAuthenticatedUserModel, GitHubRateLimitModel
 import pytest
-from pytest_homeassistant.common import (
-    MockConfigEntry,
-    async_load_json_object_fixture,
-    load_json_object_fixture,
-)
+from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixture
 
 from homeassistant.components.github.const import (
     CONF_REPOSITORY,
@@ -23,8 +15,11 @@ from homeassistant.components.github.const import (
     SUBENTRY_TYPE_REPOSITORY,
 )
 from homeassistant.config_entries import ConfigSubentryDataWithId
-from homeassistant.const import CONF_ACCESS_TOKEN
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.config_entry_oauth2_flow import (
+    DEVICE_FLOW_DEFAULT_EXPIRES_IN,
+)
+from homeassistant.setup import async_setup_component
 
 from .const import MOCK_ACCESS_TOKEN
 
@@ -53,9 +48,18 @@ def mock_config_entry(
     return MockConfigEntry(
         title="",
         domain=DOMAIN,
-        data={CONF_ACCESS_TOKEN: MOCK_ACCESS_TOKEN},
+        data={
+            "auth_implementation": DOMAIN,
+            "token": {
+                "access_token": MOCK_ACCESS_TOKEN,
+                "token_type": "bearer",
+                "scope": "",
+                "expires_in": DEVICE_FLOW_DEFAULT_EXPIRES_IN,
+                "expires_at": time.time() + DEVICE_FLOW_DEFAULT_EXPIRES_IN,
+            },
+        },
         subentries_data=[*mock_subentries],
-        minor_version=2,
+        version=2,
     )
 
 
@@ -67,41 +71,25 @@ def mock_setup_entry() -> Generator[None]:
 
 
 @pytest.fixture
-def device_activation_event() -> asyncio.Event:
-    """Fixture to provide an asyncio event for device activation."""
-    return asyncio.Event()
+def poll_sleep() -> Generator[list[float]]:
+    """Skip the device flow poll interval and record the requested delays."""
+    delays: list[float] = []
+    real_sleep = asyncio.sleep
+
+    async def _sleep(delay: float) -> None:
+        # Other code yields with sleep(0) while the patch is active
+        if delay:
+            delays.append(delay)
+        await real_sleep(0)
+
+    with patch("homeassistant.helpers.config_entry_oauth2_flow.asyncio.sleep", _sleep):
+        yield delays
 
 
-@pytest.fixture
-def github_device_client(
-    hass: HomeAssistant,
-    device_activation_event: asyncio.Event,
-) -> Generator[AsyncMock]:
-    """Mock GitHub device client."""
-    with patch(
-        "homeassistant.components.github.config_flow.GitHubDeviceAPI",
-        autospec=True,
-    ) as github_client_mock:
-        client = github_client_mock.return_value
-        register_object = AsyncMock()
-        register_object.data = GitHubLoginDeviceModel(
-            load_json_object_fixture("device_register.json", DOMAIN)
-        )
-        client.register.return_value = register_object
-
-        async def mock_api_device_activation(device_code) -> AsyncMock:
-            # Simulate the device activation process
-            await device_activation_event.wait()
-            activate_object = AsyncMock()
-            activate_object.data = GitHubLoginOauthModel(
-                await async_load_json_object_fixture(
-                    hass, "device_activate.json", DOMAIN
-                )
-            )
-            return activate_object
-
-        client.activation = mock_api_device_activation
-        yield client
+@pytest.fixture(autouse=True)
+async def setup_credentials(hass: HomeAssistant) -> None:
+    """Set up the application credentials component."""
+    assert await async_setup_component(hass, "application_credentials", {})
 
 
 @pytest.fixture

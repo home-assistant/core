@@ -44,6 +44,7 @@ AUTH_VOL_DICT: VolDictType = {
     probatio.Required(probatio.Secret(CONF_PASSWORD)): str,
 }
 AUTH_SCHEMA = probatio.Schema(AUTH_VOL_DICT)
+RECONFIGURE_SCHEMA = probatio.Schema({probatio.Required(CONF_HOST): str})
 
 
 def _schema_with_defaults(
@@ -181,6 +182,36 @@ class DoorBirdConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle reconfiguration of the device host."""
+        errors: dict[str, str] = {}
+        reconfigure_entry = self._get_reconfigure_entry()
+        if user_input is not None:
+            info, errors = await self._async_validate_or_error(
+                {**reconfigure_entry.data, **user_input}
+            )
+            if not errors:
+                await self.async_set_unique_id(info["mac_addr"])
+                self._abort_if_unique_id_mismatch(reason="wrong_device")
+                # The update listener is only registered after a successful setup
+                if reconfigure_entry.update_listeners:
+                    return self.async_update_and_abort(
+                        reconfigure_entry, data_updates=user_input
+                    )
+                return self.async_update_reload_and_abort(
+                    reconfigure_entry, data_updates=user_input
+                )
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                RECONFIGURE_SCHEMA, user_input or reconfigure_entry.data
+            ),
+            errors=errors,
+        )
+
     @override
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -233,7 +264,10 @@ class DoorBirdConfigFlow(ConfigFlow, domain=DOMAIN):
 
             # All checks passed or no change needed, abort
             # if already configured with potential IP update
-            self._abort_if_unique_id_configured(updates={CONF_HOST: host})
+            # The update listener reloads a loaded entry
+            self._abort_if_unique_id_configured(
+                updates={CONF_HOST: host}, reload_on_update=False
+            )
 
         self._async_abort_entries_match({CONF_HOST: host})
 

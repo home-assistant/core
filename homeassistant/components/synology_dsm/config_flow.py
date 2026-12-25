@@ -21,6 +21,7 @@ from synology_dsm.exceptions import (
 )
 
 from homeassistant.config_entries import (
+    SOURCE_REAUTH,
     SOURCE_RECONFIGURE,
     ConfigEntryState,
     ConfigFlow,
@@ -61,9 +62,11 @@ from .const import (
     CONF_BACKUP_PATH,
     CONF_BACKUP_SHARE,
     CONF_DEVICE_TOKEN,
+    CONF_MONITOR_EXTERNAL_USB,
     CONF_SNAPSHOT_QUALITY,
     CONF_VOLUMES,
     DEFAULT_BACKUP_PATH,
+    DEFAULT_MONITOR_EXTERNAL_USB,
     DEFAULT_PORT,
     DEFAULT_PORT_SSL,
     DEFAULT_SNAPSHOT_QUALITY,
@@ -269,6 +272,15 @@ class SynologyDSMFlowHandler(ConfigFlow, domain=DOMAIN):
         if user_input.get(CONF_VOLUMES):
             config_data[CONF_VOLUMES] = user_input[CONF_VOLUMES]
 
+        # Reauth keeps the backup location from the entry options
+        if self.source == SOURCE_REAUTH:
+            await self.async_set_unique_id(serial, raise_on_progress=False)
+            reauth_entry = self._get_reauth_entry()
+            # Without a stored unique ID there is no serial to verify the NAS against
+            if reauth_entry.unique_id is not None:
+                self._abort_if_unique_id_mismatch(reason="wrong_nas")
+            return self.async_update_reload_and_abort(reauth_entry, data=config_data)
+
         if self.source == SOURCE_RECONFIGURE:
             await self.async_set_unique_id(serial)
             self._abort_if_unique_id_mismatch()
@@ -289,11 +301,11 @@ class SynologyDSMFlowHandler(ConfigFlow, domain=DOMAIN):
         existing_entry = await self.async_set_unique_id(serial, raise_on_progress=False)
 
         if existing_entry:
-            reason = (
-                "reauth_successful" if self.reauth_conf else "reconfigure_successful"
-            )
             return self.async_update_reload_and_abort(
-                existing_entry, data=config_data, options=config_options, reason=reason
+                existing_entry,
+                data=config_data,
+                options=config_options,
+                reason="reconfigure_successful",
             )
 
         return self.async_create_entry(
@@ -438,9 +450,14 @@ class SynologyDSMFlowHandler(ConfigFlow, domain=DOMAIN):
         return await self.async_validate_input_create_entry(user_input, step_id=step)
 
     async def async_step_2sa(
-        self, user_input: dict[str, Any], errors: dict[str, str] | None = None
+        self,
+        user_input: dict[str, Any] | None = None,
+        errors: dict[str, str] | None = None,
     ) -> ConfigFlowResult:
         """Enter 2SA code to anthenticate."""
+        if user_input is None:
+            # The form is shown again, the credentials are already saved
+            user_input = {}
         if not self.saved_user_input:
             self.saved_user_input = user_input
 
@@ -530,6 +547,12 @@ class SynologyDSMOptionsFlowHandler(OptionsFlowWithReload):
                         CONF_SNAPSHOT_QUALITY, DEFAULT_SNAPSHOT_QUALITY
                     ),
                 ): probatio.All(probatio.Coerce(int), probatio.Range(min=0, max=2)),
+                probatio.Required(
+                    CONF_MONITOR_EXTERNAL_USB,
+                    default=self.config_entry.options.get(
+                        CONF_MONITOR_EXTERNAL_USB, DEFAULT_MONITOR_EXTERNAL_USB
+                    ),
+                ): bool,
             }
         )
 

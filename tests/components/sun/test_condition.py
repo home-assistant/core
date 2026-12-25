@@ -2,17 +2,20 @@
 
 from contextlib import AbstractContextManager, nullcontext
 from datetime import datetime, timedelta
+from typing import Any
 
 from freezegun import freeze_time
 import probatio
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components import automation
+from homeassistant.components.sun import DOMAIN
 from homeassistant.components.sun.const import SunEntityStateAttribute
 from homeassistant.const import SUN_EVENT_SUNRISE, SUN_EVENT_SUNSET
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.helpers import trace
+from homeassistant.helpers import entity_registry as er, trace
 from homeassistant.helpers.condition import async_validate_condition_config
 from homeassistant.helpers.sun import get_astral_event_next
 from homeassistant.setup import async_setup_component
@@ -28,22 +31,43 @@ _SVALBARD = (78.22, 15.65, "Europe/Oslo")
 _TWILIGHT_TYPES = ("any", "civil", "nautical", "astronomical")
 
 
+@pytest.fixture
+def sun_entity_id(hass: HomeAssistant, entity_registry: er.EntityRegistry) -> str:
+    """Register the sun entity under an entity ID other than its default."""
+    config_entry = MockConfigEntry(domain=DOMAIN)
+    config_entry.add_to_hass(hass)
+    return entity_registry.async_get_or_create(
+        DOMAIN,
+        DOMAIN,
+        config_entry.entry_id,
+        config_entry=config_entry,
+        suggested_object_id="renamed_sun",
+    ).entity_id
+
+
 @pytest.fixture(autouse=True)
 def prepare_condition_trace() -> None:
     """Clear previous trace."""
     trace.trace_clear()
 
 
-def _find_run_id(traces, trace_type, item_id):
-    """Find newest run_id for a script or automation."""
+def _find_run_id(traces, trace_type, item_id, now=None):
+    """Find newest run_id for a script or automation, or the one started at now."""
     for _trace in reversed(traces):
-        if _trace["domain"] == trace_type and _trace["item_id"] == item_id:
+        if (
+            _trace["domain"] == trace_type
+            and _trace["item_id"] == item_id
+            and (
+                now is None
+                or dt_util.parse_datetime(_trace["timestamp"]["start"]) == now
+            )
+        ):
             return _trace["run_id"]
 
     return None
 
 
-async def _get_automation_condition_trace(hass_ws_client, automation_id):
+async def _get_automation_condition_trace(hass_ws_client, automation_id, now=None):
     """Return the condition trace for a given automation."""
     msg_id = 1
 
@@ -60,7 +84,7 @@ async def _get_automation_condition_trace(hass_ws_client, automation_id):
     )
     response = await client.receive_json()
     assert response["success"]
-    run_id = _find_run_id(response["result"], "automation", automation_id)
+    run_id = _find_run_id(response["result"], "automation", automation_id, now)
 
     # Get trace
     await client.send_json(
@@ -79,10 +103,15 @@ async def _get_automation_condition_trace(hass_ws_client, automation_id):
     return trace["trace"]["condition/0"][0]
 
 
-async def assert_automation_condition_trace(hass_ws_client, automation_id, expected):
-    """Test the result of automation condition."""
+async def assert_automation_condition_trace(
+    hass_ws_client, automation_id, expected, now=None
+):
+    """Test the result of automation condition.
+
+    Pass now when the frozen time moved backwards, so the newest trace is not last.
+    """
     condition_trace = await _get_automation_condition_trace(
-        hass_ws_client, automation_id
+        hass_ws_client, automation_id, now
     )
     assert condition_trace["result"] == expected
 
@@ -136,6 +165,7 @@ async def test_if_action_before_sunrise_no_offset(
         hass_ws_client,
         "sun",
         {"result": True, "wanted_time_before": "2015-09-16T13:33:18.342542+00:00"},
+        now=now,
     )
 
     # now = local midnight -> 'before sunrise' true
@@ -148,6 +178,7 @@ async def test_if_action_before_sunrise_no_offset(
         hass_ws_client,
         "sun",
         {"result": True, "wanted_time_before": "2015-09-16T13:33:18.342542+00:00"},
+        now=now,
     )
 
     # now = local midnight - 1s -> 'before sunrise' not true
@@ -224,6 +255,7 @@ async def test_if_action_after_sunrise_no_offset(
         hass_ws_client,
         "sun",
         {"result": False, "wanted_time_after": "2015-09-16T13:33:18.342542+00:00"},
+        now=now,
     )
 
     # now = local midnight - 1s -> 'after sunrise' true
@@ -291,6 +323,7 @@ async def test_if_action_before_sunrise_with_offset(
         hass_ws_client,
         "sun",
         {"result": True, "wanted_time_before": "2015-09-16T14:33:18.342542+00:00"},
+        now=now,
     )
 
     # now = UTC midnight -> 'before sunrise' with offset +1h not true
@@ -315,6 +348,7 @@ async def test_if_action_before_sunrise_with_offset(
         hass_ws_client,
         "sun",
         {"result": False, "wanted_time_before": "2015-09-16T14:33:18.342542+00:00"},
+        now=now,
     )
 
     # now = local midnight -> 'before sunrise' with offset +1h true
@@ -327,6 +361,7 @@ async def test_if_action_before_sunrise_with_offset(
         hass_ws_client,
         "sun",
         {"result": True, "wanted_time_before": "2015-09-16T14:33:18.342542+00:00"},
+        now=now,
     )
 
     # now = local midnight - 1s -> 'before sunrise' with offset +1h not true
@@ -351,6 +386,7 @@ async def test_if_action_before_sunrise_with_offset(
         hass_ws_client,
         "sun",
         {"result": False, "wanted_time_before": "2015-09-16T14:33:18.342542+00:00"},
+        now=now,
     )
 
     # now = sunset -1s -> 'before sunrise' with offset +1h not true
@@ -363,6 +399,7 @@ async def test_if_action_before_sunrise_with_offset(
         hass_ws_client,
         "sun",
         {"result": False, "wanted_time_before": "2015-09-16T14:33:18.342542+00:00"},
+        now=now,
     )
 
 
@@ -427,6 +464,7 @@ async def test_if_action_before_sunset_with_offset(
         hass_ws_client,
         "sun",
         {"result": True, "wanted_time_before": "2015-09-17T02:53:44.723614+00:00"},
+        now=now,
     )
 
     # now = UTC midnight -> 'before sunset' with offset +1h true
@@ -439,6 +477,7 @@ async def test_if_action_before_sunset_with_offset(
         hass_ws_client,
         "sun",
         {"result": True, "wanted_time_before": "2015-09-17T02:53:44.723614+00:00"},
+        now=now,
     )
 
     # now = UTC midnight - 1s -> 'before sunset' with offset +1h true
@@ -451,6 +490,7 @@ async def test_if_action_before_sunset_with_offset(
         hass_ws_client,
         "sun",
         {"result": True, "wanted_time_before": "2015-09-17T02:53:44.723614+00:00"},
+        now=now,
     )
 
     # now = sunrise -> 'before sunset' with offset +1h true
@@ -463,6 +503,7 @@ async def test_if_action_before_sunset_with_offset(
         hass_ws_client,
         "sun",
         {"result": True, "wanted_time_before": "2015-09-17T02:53:44.723614+00:00"},
+        now=now,
     )
 
     # now = sunrise -1s -> 'before sunset' with offset +1h true
@@ -475,6 +516,7 @@ async def test_if_action_before_sunset_with_offset(
         hass_ws_client,
         "sun",
         {"result": True, "wanted_time_before": "2015-09-17T02:53:44.723614+00:00"},
+        now=now,
     )
 
     # now = local midnight-1s -> 'after sunrise' with offset +1h not true
@@ -551,6 +593,7 @@ async def test_if_action_after_sunrise_with_offset(
         hass_ws_client,
         "sun",
         {"result": False, "wanted_time_after": "2015-09-16T14:33:18.342542+00:00"},
+        now=now,
     )
 
     # now = UTC noon - 1s -> 'after sunrise' with offset +1h not true
@@ -563,6 +606,7 @@ async def test_if_action_after_sunrise_with_offset(
         hass_ws_client,
         "sun",
         {"result": False, "wanted_time_after": "2015-09-16T14:33:18.342542+00:00"},
+        now=now,
     )
 
     # now = local noon -> 'after sunrise' with offset +1h true
@@ -587,6 +631,7 @@ async def test_if_action_after_sunrise_with_offset(
         hass_ws_client,
         "sun",
         {"result": True, "wanted_time_after": "2015-09-16T14:33:18.342542+00:00"},
+        now=now,
     )
 
     # now = sunset -> 'after sunrise' with offset +1h true
@@ -699,6 +744,7 @@ async def test_if_action_after_sunset_with_offset(
         hass_ws_client,
         "sun",
         {"result": True, "wanted_time_after": "2015-09-16T02:55:06.099767+00:00"},
+        now=now,
     )
 
     # now = midnight -> 'after sunset' with offset +1h not true
@@ -711,6 +757,7 @@ async def test_if_action_after_sunset_with_offset(
         hass_ws_client,
         "sun",
         {"result": False, "wanted_time_after": "2015-09-17T02:53:44.723614+00:00"},
+        now=now,
     )
 
 
@@ -783,6 +830,7 @@ async def test_if_action_after_and_before_during(
             "wanted_time_before": "2015-09-17T01:53:44.723614+00:00",
             "wanted_time_after": "2015-09-16T13:33:18.342542+00:00",
         },
+        now=now,
     )
 
     # now = sunset - 1s -> 'after sunrise' + 'before sunset' true
@@ -799,6 +847,7 @@ async def test_if_action_after_and_before_during(
             "wanted_time_before": "2015-09-17T01:53:44.723614+00:00",
             "wanted_time_after": "2015-09-16T13:33:18.342542+00:00",
         },
+        now=now,
     )
 
     # now = 9AM local  -> 'after sunrise' + 'before sunset' true
@@ -815,6 +864,7 @@ async def test_if_action_after_and_before_during(
             "wanted_time_before": "2015-09-17T01:53:44.723614+00:00",
             "wanted_time_after": "2015-09-16T13:33:18.342542+00:00",
         },
+        now=now,
     )
 
 
@@ -891,6 +941,7 @@ async def test_if_action_before_or_after_during(
             "wanted_time_after": "2015-09-17T01:53:44.723614+00:00",
             "wanted_time_before": "2015-09-16T13:33:18.342542+00:00",
         },
+        now=now,
     )
 
     # now = sunset - 1s -> 'before sunrise' | 'after sunset' false
@@ -907,6 +958,7 @@ async def test_if_action_before_or_after_during(
             "wanted_time_after": "2015-09-17T01:53:44.723614+00:00",
             "wanted_time_before": "2015-09-16T13:33:18.342542+00:00",
         },
+        now=now,
     )
 
     # now = midnight + 1s local  -> 'before sunrise' | 'after sunset' true
@@ -923,6 +975,7 @@ async def test_if_action_before_or_after_during(
             "wanted_time_after": "2015-09-17T01:53:44.723614+00:00",
             "wanted_time_before": "2015-09-16T13:33:18.342542+00:00",
         },
+        now=now,
     )
 
     # now = midnight - 1s local  -> 'before sunrise' | 'after sunset' true
@@ -996,6 +1049,7 @@ async def test_if_action_before_sunrise_no_offset_kotzebue(
         hass_ws_client,
         "sun",
         {"result": True, "wanted_time_before": "2015-07-24T12:48:24.249497+00:00"},
+        now=now,
     )
 
     # now = local midnight -> 'before sunrise' true
@@ -1008,6 +1062,7 @@ async def test_if_action_before_sunrise_no_offset_kotzebue(
         hass_ws_client,
         "sun",
         {"result": True, "wanted_time_before": "2015-07-24T12:48:24.249497+00:00"},
+        now=now,
     )
 
     # now = local midnight - 1s -> 'before sunrise' not true
@@ -1020,6 +1075,7 @@ async def test_if_action_before_sunrise_no_offset_kotzebue(
         hass_ws_client,
         "sun",
         {"result": False, "wanted_time_before": "2015-07-23T12:43:32.413351+00:00"},
+        now=now,
     )
 
 
@@ -1077,6 +1133,7 @@ async def test_if_action_after_sunrise_no_offset_kotzebue(
         hass_ws_client,
         "sun",
         {"result": False, "wanted_time_after": "2015-07-24T12:48:24.249497+00:00"},
+        now=now,
     )
 
     # now = local midnight -> 'after sunrise' not true
@@ -1089,6 +1146,7 @@ async def test_if_action_after_sunrise_no_offset_kotzebue(
         hass_ws_client,
         "sun",
         {"result": False, "wanted_time_after": "2015-07-24T12:48:24.249497+00:00"},
+        now=now,
     )
 
     # now = local midnight - 1s -> 'after sunrise' true
@@ -1101,6 +1159,7 @@ async def test_if_action_after_sunrise_no_offset_kotzebue(
         hass_ws_client,
         "sun",
         {"result": True, "wanted_time_after": "2015-07-23T12:43:32.413351+00:00"},
+        now=now,
     )
 
 
@@ -1537,10 +1596,11 @@ async def test_elevation_condition(
     threshold: dict[str, object],
     elevation: float,
     expected: bool,
+    sun_entity_id: str,
 ) -> None:
     """Test the elevation condition compares the sun's elevation to a threshold."""
     hass.states.async_set(
-        "sun.sun", "above_horizon", {SunEntityStateAttribute.ELEVATION: elevation}
+        sun_entity_id, "above_horizon", {SunEntityStateAttribute.ELEVATION: elevation}
     )
     await async_setup_component(
         hass,
@@ -1561,6 +1621,35 @@ async def test_elevation_condition(
     await hass.async_block_till_done()
 
     assert bool(service_calls) is expected
+
+
+async def test_elevation_condition_without_sun_entity(
+    hass: HomeAssistant,
+    service_calls: list[ServiceCall],
+) -> None:
+    """Test the elevation condition ignores a sun state not registered by sun."""
+    hass.states.async_set(
+        "sun.sun", "above_horizon", {SunEntityStateAttribute.ELEVATION: 15.0}
+    )
+    await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: {
+                "trigger": {"platform": "event", "event_type": "test_event"},
+                "condition": {
+                    "condition": "sun.elevation",
+                    "options": {"threshold": {"type": "above", "value": {"number": 0}}},
+                },
+                "action": {"service": "test.automation"},
+            }
+        },
+    )
+
+    hass.bus.async_fire("test_event")
+    await hass.async_block_till_done()
+
+    assert not service_calls
 
 
 @pytest.mark.parametrize(
@@ -1936,3 +2025,61 @@ async def test_golden_blue_hour_condition_period_validation(
     config = {"condition": condition_key, "options": {"period": period}}
     with expectation:
         await async_validate_condition_config(hass, config)
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"condition": "sun", "after": "bad"},
+            [(["after"], "expected 'sunset' or 'sunrise' at 'after'")],
+            id="top_level",
+        ),
+        pytest.param(
+            {"condition": "sun", "after": "bad", "before_offset": "bad"},
+            [
+                (
+                    ["before_offset"],
+                    "offset bad should be format 'HH:MM', 'HH:MM:SS' or 'HH:MM:SS.F' at 'before_offset'",
+                ),
+                (["after"], "expected 'sunset' or 'sunrise' at 'after'"),
+            ],
+            id="top_level_multiple",
+        ),
+        pytest.param(
+            {"condition": "sun", "options": {"after": "bad"}},
+            [
+                (
+                    ["options", "after"],
+                    "expected 'sunset' or 'sunrise' at 'options.after'",
+                )
+            ],
+            id="options",
+        ),
+        pytest.param(
+            {"condition": "sun"},
+            [([], "at least one of ['before', 'after'] is required")],
+            id="top_level_missing_fields",
+        ),
+        pytest.param(
+            {"condition": "sun", "options": {}},
+            [
+                (
+                    ["options"],
+                    "at least one of ['before', 'after'] is required at 'options'",
+                )
+            ],
+            id="options_missing_fields",
+        ),
+    ],
+)
+async def test_legacy_condition_error_paths(
+    hass: HomeAssistant,
+    config: dict[str, Any],
+    expected_errors: list[tuple[list[Any], str]],
+) -> None:
+    """Test errors are reported where the fields were set."""
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_condition_config(hass, config)
+
+    assert [(err.path, str(err)) for err in exc_info.value.errors] == expected_errors

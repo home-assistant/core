@@ -167,7 +167,7 @@ def mock_setup_entry():
     """Mock async_setup_entry."""
     with patch(
         "homeassistant.components.upnp.async_setup_entry",
-        return_value=AsyncMock(True),
+        return_value=None,
     ) as mock_setup:
         yield mock_setup
 

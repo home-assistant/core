@@ -14,7 +14,11 @@ from pytest_homeassistant.plugins import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import event, template
-from homeassistant.components.template.const import CONF_ATTRIBUTES, CONF_PICTURE
+from homeassistant.components.template.const import (
+    CONF_ATTRIBUTES,
+    CONF_PICTURE,
+    EVENT_DEPRECATED_ATTRIBUTES,
+)
 from homeassistant.components.template.coordinator import TriggerUpdateCoordinator
 from homeassistant.components.template.event import (
     CONF_EVENT_TYPE,
@@ -24,16 +28,18 @@ from homeassistant.components.template.event import (
     TriggerEventEntity,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_PICTURE,
-    ATTR_FRIENDLY_NAME,
-    ATTR_ICON,
     CONF_ICON,
     CONF_NAME,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import CoreState, HomeAssistant, State
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.helpers.template import Template
 
 from .conftest import (
@@ -45,6 +51,7 @@ from .conftest import (
     assert_state_and_attributes,
     async_get_flow_preview_state,
     async_trigger,
+    get_issues_with_prefix,
     make_test_trigger,
     setup_and_test_nested_unique_id,
     setup_and_test_unique_id,
@@ -447,13 +454,13 @@ async def test_event_type_invalid(
         (
             "picture",
             "{% if is_state('sensor.test_state', 'double') %}something{% endif %}",
-            ATTR_ENTITY_PICTURE,
+            EntityStateAttribute.ENTITY_PICTURE,
             "something",
         ),
         (
             "icon",
             "{% if is_state('sensor.test_state', 'double') %}mdi:something{% endif %}",
-            ATTR_ICON,
+            EntityStateAttribute.ICON,
             "mdi:something",
         ),
     ],
@@ -643,6 +650,9 @@ async def test_restore_state(
     )
     assert "plus_two" not in state.attributes
 
+    await hass.async_start()
+    await hass.async_block_till_done()
+
     await async_trigger(hass, TEST_STATE_ENTITY_ID, "double")
     await async_trigger(hass, TEST_ATTRIBUTE_ENTITY_ID, 2)
 
@@ -661,11 +671,12 @@ async def test_restore_state(
 
 
 def _make_trigger_event_entity(hass: HomeAssistant) -> TriggerEventEntity:
-    """Create a trigger event entity that renders fresh, static attributes."""
+    """Create a trigger event entity that renders fresh attributes."""
+    # Static name, icon and picture are never restored, so use real templates
     config = {
-        CONF_NAME: Template("fresh_name", hass),
-        CONF_ICON: Template("mdi:fresh", hass),
-        CONF_PICTURE: Template("/local/fresh.png", hass),
+        CONF_NAME: Template("{{ 'fresh_name' }}", hass),
+        CONF_ICON: Template("{{ 'mdi:fresh' }}", hass),
+        CONF_PICTURE: Template("{{ '/local/fresh.png' }}", hass),
         CONF_EVENT_TYPE: Template("fresh", hass),
         CONF_EVENT_TYPES: Template("{{ ['fresh'] }}", hass),
         CONF_ATTRIBUTES: {"attr": Template("fresh_attr", hass)},
@@ -686,9 +697,9 @@ def _mock_stale_restore_cache(hass: HomeAssistant) -> None:
                 "event.test",
                 "2021-01-01T00:00:00+00:00",
                 {
-                    ATTR_FRIENDLY_NAME: "stale_name",
-                    ATTR_ICON: "mdi:stale",
-                    ATTR_ENTITY_PICTURE: "/local/stale.png",
+                    EntityStateAttribute.FRIENDLY_NAME: "stale_name",
+                    EntityStateAttribute.ICON: "mdi:stale",
+                    EntityStateAttribute.ENTITY_PICTURE: "/local/stale.png",
                     "attr": "stale_attr",
                 },
             ),
@@ -840,7 +851,13 @@ async def test_attributes_template(
 
 @pytest.mark.parametrize(
     "attribute",
-    list(chain(EventEntityCapabilityAttribute, EventEntityStateAttribute)),
+    [
+        attribute
+        for attribute in chain(
+            EventEntityCapabilityAttribute, EventEntityStateAttribute
+        )
+        if attribute is not EventEntityStateAttribute.PRESS_COUNT
+    ],
 )
 @pytest.mark.parametrize(
     "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
@@ -867,3 +884,130 @@ async def test_attributes_template_with_blocked_attributes(
 
     error = f"Unsupported attribute(s) found for {TEST_EVENT.entity_id}: {attribute}"
     assert error in caplog.text
+
+
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+async def test_attributes_template_with_press_count(
+    hass: HomeAssistant,
+    style: ConfigurationStyle,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the press count is allowed in the attributes template."""
+    await setup_entity(
+        hass,
+        TEST_EVENT,
+        style,
+        1,
+        {
+            **TEST_EVENT_CONFIG,
+            "attributes": "{{ dict(press_count=2, source='remote') }}",
+        },
+    )
+
+    await async_trigger(hass, "sensor.test_extra_attributes", "anything")
+
+    assert "Unsupported attribute(s)" not in caplog.text
+    state = hass.states.get(TEST_EVENT.entity_id)
+    assert state.attributes[EventEntityStateAttribute.PRESS_COUNT] == 2
+    assert state.attributes["source"] == "remote"
+
+
+def get_deprecated_attributes_issues(
+    issue_registry: ir.IssueRegistry,
+) -> list[ir.IssueEntry]:
+    """Return the deprecated attributes issues."""
+    return get_issues_with_prefix(
+        issue_registry, EVENT_DEPRECATED_ATTRIBUTES.translation_key
+    )
+
+
+@pytest.mark.parametrize(
+    ("count", "config", "options"),
+    [
+        pytest.param(
+            1,
+            {**TEST_EVENT_CONFIG, "attributes": {"device_class": "button"}},
+            "- `attributes: device_class` → `device_class`",
+            id="device_class",
+        ),
+        pytest.param(
+            1,
+            {
+                **TEST_EVENT_CONFIG,
+                "attributes": {"event_type": TEST_EVENT_TYPE_TEMPLATE},
+            },
+            "- `attributes: event_type` → `event_type`",
+            id="event_type",
+        ),
+        pytest.param(
+            1,
+            {
+                **TEST_EVENT_CONFIG,
+                "attributes": {"event_types": TEST_EVENT_TYPES_TEMPLATE},
+            },
+            "- `attributes: event_types` → `event_types`",
+            id="event_types",
+        ),
+        pytest.param(
+            1,
+            {
+                **TEST_EVENT_CONFIG,
+                "attributes": {
+                    "event_type": TEST_EVENT_TYPE_TEMPLATE,
+                    "event_types": TEST_EVENT_TYPES_TEMPLATE,
+                },
+            },
+            "- `attributes: event_type` → `event_type`\n- `attributes: event_types` → `event_types`",
+            id="event_type_and_event_types",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+@pytest.mark.usefixtures("setup_base_event")
+async def test_deprecated_attributes_issue(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry, options: str
+) -> None:
+    """Test a repair issue is created for attributes that have a dedicated option."""
+    issues = get_deprecated_attributes_issues(issue_registry)
+    assert len(issues) == 1
+    assert issues[0].breaks_in_ha_version == "2027.6.0"
+    assert issues[0].is_fixable is False
+    assert issues[0].severity == ir.IssueSeverity.WARNING
+    assert issues[0].learn_more_url == (
+        "https://www.home-assistant.io/integrations/template/#event"
+    )
+    assert issues[0].translation_key == EVENT_DEPRECATED_ATTRIBUTES.translation_key
+    assert issues[0].translation_placeholders == {
+        "identifier": f"name: {TEST_EVENT.object_id}",
+        "options": options,
+    }
+
+
+@pytest.mark.parametrize(
+    ("count", "config"),
+    [
+        pytest.param(
+            1,
+            {**TEST_EVENT_CONFIG, "attributes": {"other": "{{ 1 }}"}},
+            id="dedicated_option",
+        ),
+        pytest.param(
+            1,
+            {**TEST_EVENT_CONFIG, "attributes": "{{ {'event_type': 'single'} }}"},
+            id="attributes_template",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+@pytest.mark.usefixtures("setup_base_event")
+async def test_no_deprecated_attributes_issue(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test no repair issue is created for dedicated options or allowed attributes."""
+    assert get_deprecated_attributes_issues(issue_registry) == []

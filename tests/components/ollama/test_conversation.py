@@ -16,7 +16,7 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components import conversation, ollama
 from homeassistant.components.conversation import trace
 from homeassistant.components.llm import LLMTools
-from homeassistant.const import ATTR_SUPPORTED_FEATURES, CONF_LLM_HASS_API, MATCH_ALL
+from homeassistant.const import CONF_LLM_HASS_API, MATCH_ALL, EntityStateAttribute
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
@@ -366,6 +366,9 @@ async def test_function_call(
         result.response.speech["plain"]["speech"]
         == "I have successfully called the function"
     )
+    tool_result_message = mock_chat.call_args.kwargs["messages"][-1]
+    assert tool_result_message["role"] == "tool"
+    assert tool_result_message["tool_name"] == "test_tool"
     mock_tool.async_call.assert_awaited_once_with(
         hass,
         llm.ToolInput(
@@ -555,6 +558,7 @@ async def test_history_conversion(
             ),
             Message(
                 role="tool",
+                tool_name="HassGetCurrentTime",
                 content=(
                     '{"data":{"speech":{"plain":{"speech":"4:24 PM",'
                     '"extra_data":null}},'
@@ -778,7 +782,7 @@ async def test_stream_error_handling(
 
     async def stream(*args, **kwargs) -> AsyncGenerator[dict[str, Any]]:
         raise error
-        yield  # pylint: disable=unreachable
+        yield
 
     with patch("ollama.AsyncClient.chat", side_effect=stream):
         result = await conversation.async_converse(
@@ -834,7 +838,7 @@ async def test_conversation_agent(
 
     state = hass.states.get("conversation.ollama_conversation")
     assert state
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     entity_entry = entity_registry.async_get("conversation.ollama_conversation")
     assert entity_entry
@@ -868,7 +872,7 @@ async def test_conversation_agent_with_assist(
     state = hass.states.get("conversation.ollama_conversation")
     assert state
     assert (
-        state.attributes[ATTR_SUPPORTED_FEATURES]
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         == conversation.ConversationEntityFeature.CONTROL
     )
 

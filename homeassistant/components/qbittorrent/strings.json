@@ -34,6 +34,10 @@
       "alltime_upload": {
         "name": "All-time upload"
       },
+      "completed_torrents": {
+        "name": "Completed torrents",
+        "unit_of_measurement": "[%key:component::qbittorrent::entity::sensor::active_torrents::unit_of_measurement%]"
+      },
       "connection_status": {
         "name": "Connection status",
         "state": {
@@ -104,8 +108,8 @@
       "description": "Gets a list of current torrents from all instances of qBittorrent",
       "fields": {
         "torrent_filter": {
-          "description": "What kind of torrents you want to return, such as All or Active.",
-          "name": "Torrent filter"
+          "description": "[%key:component::qbittorrent::services::get_torrents::fields::torrent_filter::description%]",
+          "name": "[%key:component::qbittorrent::services::get_torrents::fields::torrent_filter::name%]"
         }
       },
       "name": "Get all torrents"

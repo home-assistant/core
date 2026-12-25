@@ -6,7 +6,6 @@ from aiohttp import web
 import probatio
 
 from homeassistant.components import webhook
-from homeassistant.components.device_tracker import ATTR_BATTERY
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_WEBHOOK_ID, Platform
 from homeassistant.core import HomeAssistant
@@ -31,6 +30,7 @@ PLATFORMS = [Platform.DEVICE_TRACKER]
 TRACKER_UPDATE = f"{DOMAIN}_tracker_update"
 
 
+ATTR_BATTERY = "battery"
 ATTR_LATITUDE = "latitude"
 ATTR_LONGITUDE = "longitude"
 DEFAULT_ACCURACY = 200
