@@ -256,7 +256,7 @@ class UbusScannerEntity(ScannerEntity):
     @override
     def available(self) -> bool:
         """Return whether the engine has a present verdict for this device."""
-        return self._verdict.available
+        return super().available and self._verdict.available
 
     @property
     @override

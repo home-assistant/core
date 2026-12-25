@@ -283,19 +283,18 @@ class PresenceEngine:
             for mac in registry_macs:
                 device = self._device(mac)
                 if device.owner_entry_id is None:
-                    device.owner_entry_id = entry_id
+                        device.owner_entry_id = entry_id
+            self._evaluate()
             for mac, device in list(self._devices.items()):
                 active = device.active
                 if (
-                    device.owner_entry_id is None
-                    and active is not None
+                    active is not None
                     and active.entry_id == entry_id
+                    and active.subentry_id in zone.presence.clients.get(mac, {})
+                    and device.owner_entry_id != entry_id
                 ):
-                    # Sighted while this entry's platform was still coming up
-                    # (§4, creation precedes reporting): the entry of the
-                    # latest sighting owns the tracker, and this bootstrap is
-                    # what stands it up.
-                    device.owner_entry_id = entry_id
+                    self._direct_ownership(mac, device)
+                    continue
                 if device.owner_entry_id != entry_id:
                     continue
                 # Stand up the entry's registered trackers and the devices it
@@ -435,7 +434,15 @@ class PresenceEngine:
     # -- the §8 rule ------------------------------------------------------------
 
     def _device(self, mac: str) -> _Device:
-        return self._devices.setdefault(mac, _Device())
+        if (device := self._devices.get(mac)) is not None:
+            return device
+        device = _Device()
+        registry = er.async_get(self._hass)
+        entity_id = registry.async_get_entity_id(DEVICE_TRACKER_DOMAIN, DOMAIN, mac)
+        if entity_id is not None and (entity := registry.async_get(entity_id)) is not None:
+            device.owner_entry_id = entity.config_entry_id
+        self._devices[mac] = device
+        return device
 
     @callback
     def _evaluate(self) -> None:
