@@ -756,6 +756,61 @@ async def test_calendar_skips_period_reversed_by_clock_change(
     assert state.attributes["start_time"] == expected_start
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_legacy")
+@pytest.mark.parametrize(
+    "mock_site_info_weekday_weekend",
+    [
+        {
+            "ON_PEAK": {
+                "periods": [
+                    {
+                        "toDayOfWeek": 6,
+                        "fromHour": 8,
+                        "fromMinute": 30,
+                        "toHour": 9,
+                        "toMinute": 30,
+                    }
+                ]
+            }
+        }
+    ],
+    indirect=True,
+)
+async def test_calendar_lists_period_across_repeated_hour(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_site_info_weekday_weekend: AsyncMock,
+) -> None:
+    """Test a period is listed when both ends read 01:30 in Home Assistant's zone.
+
+    Guards the bug where it was skipped as if it had no duration.
+    """
+    _set_site_time_zone(mock_site_info_weekday_weekend, "UTC")
+    await hass.config.async_set_time_zone("America/Los_Angeles")
+    freezer.move_to("2024-11-03T07:00:00Z")
+
+    await setup_platform(hass, [Platform.CALENDAR])
+
+    result = await hass.services.async_call(
+        CALENDAR_DOMAIN,
+        CalendarService.GET_EVENTS,
+        {
+            TargetKey.ENTITY_ID: [ENTITY_BUY],
+            CalendarServiceArgument.START_DATE_TIME: dt_util.parse_datetime(
+                "2024-11-03T07:00:00Z"
+            ),
+            CalendarServiceArgument.END_DATE_TIME: dt_util.parse_datetime(
+                "2024-11-03T12:00:00Z"
+            ),
+        },
+        blocking=True,
+        return_response=True,
+    )
+    assert [
+        (event["start"], event["end"]) for event in result[ENTITY_BUY]["events"]
+    ] == [("2024-11-03T08:30:00+00:00", "2024-11-03T09:30:00+00:00")]
+
+
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_calendar_invalid_price(
     hass: HomeAssistant,

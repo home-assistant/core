@@ -216,7 +216,7 @@ class TeslemetryTariffSchedule(TeslemetryEnergyInfoEntity, CalendarEntity):
                     continue
                 # A clock change can make a period end before it starts in Home
                 # Assistant's time zone, which CalendarEvent rejects
-                if dt_util.as_local(times[0]) >= dt_util.as_local(times[1]):
+                if dt_util.as_local(times[0]) > dt_util.as_local(times[1]):
                     continue
                 yield _build_event(
                     self.key_base,
