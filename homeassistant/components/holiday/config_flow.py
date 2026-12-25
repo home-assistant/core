@@ -199,7 +199,9 @@ class HolidayConfigFlow(ConfigFlow, domain=DOMAIN):
             if options_schema.schema:
                 return await self.async_step_options()
 
-            self._async_abort_entries_match({CONF_COUNTRY: user_input[CONF_COUNTRY]})
+            data = {CONF_COUNTRY: selected_country, CONF_PROVINCE: None}
+            options = get_entry_options({}, None)
+            self._async_abort_entries_match({**data, **options})
 
             try:
                 locale = Locale.parse(self.hass.config.language, sep="-")
@@ -208,7 +210,7 @@ class HolidayConfigFlow(ConfigFlow, domain=DOMAIN):
                 # Mainly an issue with English flavors such as "en-GB"
                 locale = Locale("en")
             title = locale.territories[selected_country]
-            return self.async_create_entry(title=title, data=user_input)
+            return self.async_create_entry(title=title, data=data, options=options)
 
         user_schema = probatio.Schema(
             {

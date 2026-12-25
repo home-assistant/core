@@ -1,7 +1,7 @@
 {
   "config": {
     "abort": {
-      "already_configured": "Already configured. Only a single configuration for country/province/categories combination is possible."
+      "already_configured": "Already configured. Only a single configuration for country/province/categories/options combination is possible."
     },
     "step": {
       "options": {

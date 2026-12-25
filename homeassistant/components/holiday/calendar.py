@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, override
 
 from holidays import PUBLIC, HolidayBase, country_holidays
+from holidays.constants import HOLIDAY_NAME_DELIMITER
 
 from homeassistant.components.calendar import CalendarEntity, CalendarEvent
 from homeassistant.config_entries import ConfigEntry
@@ -32,7 +33,7 @@ def _exclude_national_holidays(
     selected_categories: list[str] | None,
     country_options: dict[str, Any],
 ) -> dict[date, str]:
-    """Return the holidays that are not on the date of a national holiday."""
+    """Return the holidays without the national holidays."""
     national_holidays = country_holidays(
         country,
         years=obj_holidays.years,
@@ -40,11 +41,16 @@ def _exclude_national_holidays(
         categories=selected_categories,
         **country_options,
     )
-    return {
-        holiday_date: name
-        for holiday_date, name in obj_holidays.items()
-        if holiday_date not in national_holidays
-    }
+    local_holidays: dict[date, str] = {}
+    for holiday_date, holiday_name in obj_holidays.items():
+        names = holiday_name.split(HOLIDAY_NAME_DELIMITER)
+        national_names = national_holidays.get_list(holiday_date)
+        # A region can use another name for a national holiday
+        if not set(national_names).issubset(names):
+            continue
+        if local_names := [name for name in names if name not in national_names]:
+            local_holidays[holiday_date] = HOLIDAY_NAME_DELIMITER.join(local_names)
+    return local_holidays
 
 
 def _get_obj_holidays_and_language(
@@ -97,13 +103,14 @@ async def async_setup_entry(
     """Set up the Holiday Calendar config entry."""
     country: str = config_entry.data[CONF_COUNTRY]
     province: str | None = config_entry.data.get(CONF_PROVINCE)
-    categories: list[str] = [PUBLIC, *config_entry.options[CONF_CATEGORIES]]
+    # Saving the options in an older version removes the ones that are not set
+    categories: list[str] = [PUBLIC, *config_entry.options.get(CONF_CATEGORIES, [])]
+    local_only: bool = config_entry.options.get(CONF_LOCAL_ONLY, False)
     country_options: dict[str, Any] = {
         option: config_entry.options[option]
         for option in COUNTRY_OPTIONS
         if option in config_entry.options
     }
-    local_only: bool = config_entry.options[CONF_LOCAL_ONLY]
     language = hass.config.language
 
     obj_holidays, language = await hass.async_add_executor_job(

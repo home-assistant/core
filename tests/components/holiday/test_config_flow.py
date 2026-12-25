@@ -113,6 +113,7 @@ async def test_form_no_subdivision(hass: HomeAssistant) -> None:
     assert result2["title"] == "Antigua & Barbuda"
     assert result2["data"] == {
         "country": "AG",
+        "province": None,
     }
 
 
@@ -153,7 +154,11 @@ async def test_single_combination_country_province(hass: HomeAssistant) -> None:
         data={**data_de_step_1, **data_de_step_2},
         options={CONF_CATEGORIES: [], CONF_LOCAL_ONLY: False},
     ).add_to_hass(hass)
-    MockConfigEntry(domain=DOMAIN, data=data_al).add_to_hass(hass)
+    MockConfigEntry(
+        domain=DOMAIN,
+        data={**data_al, CONF_PROVINCE: None},
+        options={CONF_CATEGORIES: [], CONF_LOCAL_ONLY: False},
+    ).add_to_hass(hass)
 
     # Test for country without subdivisions
     result_al = await hass.config_entries.flow.async_init(
@@ -775,6 +780,27 @@ async def test_options_local_only_needs_province(
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
+async def test_options_local_only(hass: HomeAssistant) -> None:
+    """Test local holidays can be turned on in the options flow."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_COUNTRY: "DE", CONF_PROVINCE: "BW"},
+        options={CONF_CATEGORIES: [], CONF_LOCAL_ONLY: False},
+        version=1,
+        minor_version=3,
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_LOCAL_ONLY: True}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options == {CONF_CATEGORIES: [], CONF_LOCAL_ONLY: True}
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_reconfigure_local_only(hass: HomeAssistant) -> None:
     """Test local holidays can be turned on and categories removed."""
     entry = MockConfigEntry(
@@ -796,3 +822,19 @@ async def test_reconfigure_local_only(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert entry.options == {CONF_CATEGORIES: [], CONF_LOCAL_ONLY: True}
+
+
+async def test_form_no_subdivision_sets_up_calendar(hass: HomeAssistant) -> None:
+    """Test the calendar of a country without an options step is set up."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_COUNTRY: "AG"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {CONF_COUNTRY: "AG", CONF_PROVINCE: None}
+    assert result["options"] == {CONF_CATEGORIES: [], CONF_LOCAL_ONLY: False}
+    assert hass.states.get("calendar.antigua_barbuda")
