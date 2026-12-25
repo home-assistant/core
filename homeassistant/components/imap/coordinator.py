@@ -463,8 +463,13 @@ class ImapPollingDataUpdateCoordinator(ImapDataUpdateCoordinator):
             self.auth_errors += 1
             await self._cleanup()
             self.async_set_update_error(ex)
-            if self.auth_errors < MAX_ERRORS:
+            # Without scheduled polling there are no retries to wait for
+            if (
+                self.auth_errors < MAX_ERRORS
+                and not self.config_entry.pref_disable_polling
+            ):
                 raise UpdateFailed from ex
+            self.auth_errors = MAX_ERRORS
             raise ConfigEntryAuthFailed from ex
 
         return messages

@@ -22,8 +22,9 @@ from homeassistant.components.imap.const import CONF_CHARSET, MAX_ERRORS
 from homeassistant.components.imap.errors import InvalidAuth, InvalidFolder
 from homeassistant.components.sensor import SensorStateClass
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE
+from homeassistant.const import ATTR_ENTITY_ID, CONF_PASSWORD, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.setup import async_setup_component
 from homeassistant.util.dt import utcnow
@@ -443,6 +444,7 @@ async def test_rejected_login_starts_reauth(
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
+    login_ok = mock_imap_protocol.login.side_effect
     mock_imap_protocol.login.reset_mock()
     mock_imap_protocol.login.side_effect = None
     mock_imap_protocol.login.return_value = Response("NO", [])
@@ -478,6 +480,55 @@ async def test_rejected_login_starts_reauth(
             blocking=True,
         )
     assert mock_imap_protocol.login.await_count == MAX_ERRORS
+
+    # The reloaded entry logs in again with the new password
+    mock_imap_protocol.login.side_effect = login_ok
+    result = await hass.config_entries.flow.async_configure(
+        flows[0]["flow_id"], {CONF_PASSWORD: "new-password"}
+    )
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, utcnow() + timedelta(seconds=60))
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert hass.states.get(entity_id).state == "0"
+
+
+@pytest.mark.parametrize("imap_has_capability", [False], ids=["poll"])
+async def test_rejected_login_with_polling_disabled(
+    hass: HomeAssistant, mock_imap_protocol: MagicMock
+) -> None:
+    """Test reauthentication starts at once without scheduled retries."""
+    entity_id = "sensor.imap_email_email_com_messages"
+    assert await async_setup_component(hass, "homeassistant", {})
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data=MOCK_CONFIG, pref_disable_polling=True
+    )
+    config_entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    mock_imap_protocol.login.reset_mock()
+    mock_imap_protocol.login.side_effect = None
+    mock_imap_protocol.login.return_value = Response("NO", [])
+    mock_imap_protocol.noop.side_effect = [AioImapException("lost"), None]
+
+    # The first update loses the connection, the second one has to log in again
+    for _ in range(2):
+        await hass.services.async_call(
+            "homeassistant",
+            "update_entity",
+            {ATTR_ENTITY_ID: entity_id},
+            blocking=True,
+        )
+        async_fire_time_changed(hass, utcnow() + timedelta(seconds=60))
+        await hass.async_block_till_done()
+
+    assert mock_imap_protocol.login.await_count == 1
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
 
 
 @pytest.mark.parametrize("imap_has_capability", [True], ids=["push"])
