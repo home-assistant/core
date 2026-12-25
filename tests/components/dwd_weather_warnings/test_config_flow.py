@@ -146,7 +146,7 @@ async def test_create_entry_gps(
     assert result["result"].unique_id == registry_entry.id
 
 
-async def test_config_flow_already_configured_by_unique_id(
+async def test_config_flow_already_configured_by_region_unique_id(
     hass: HomeAssistant, mock_dwdwfsapi: MagicMock
 ) -> None:
     """Test aborting if the canonical warncell ID is already configured."""
@@ -168,6 +168,45 @@ async def test_config_flow_already_configured_by_unique_id(
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], user_input=DEMO_CONFIG_ENTRY_REGION
+    )
+
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+async def test_config_flow_already_configured_by_tracker_unique_id(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry, mock_dwdwfsapi: MagicMock
+) -> None:
+    """Test aborting if a device tracker is already configured."""
+    registry_entry = entity_registry.async_get_or_create(
+        "device_tracker", DOMAIN, "uuid", suggested_object_id="test_gps"
+    )
+    hass.states.async_set(
+        DEMO_CONFIG_ENTRY_GPS[CONF_REGION_DEVICE_TRACKER],
+        STATE_HOME,
+        {
+            EntityStateAttribute.LATITUDE: 50.180454,
+            EntityStateAttribute.LONGITUDE: 7.610263,
+        },
+    )
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=DEMO_CONFIG_ENTRY_GPS,
+        unique_id=registry_entry.id,
+        version=2,
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.FORM
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=DEMO_CONFIG_ENTRY_GPS
     )
 
     await hass.async_block_till_done()
