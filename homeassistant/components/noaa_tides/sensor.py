@@ -78,6 +78,10 @@ def setup_platform(
             station_id,
         )
         raise PlatformNotReady from exception
+    except coops.COOPSAPIError as exception:
+        raise PlatformNotReady(
+            f"Could not load NOAA station {station_id}: {exception}"
+        ) from exception
 
     noaa_sensor = NOAATidesAndCurrentsSensor(
         name, station_id, timezone, unit_system, station
