@@ -81,7 +81,9 @@ gets exactly one device tracker for the whole installation, fed by every zone
 entry that can see it. The unique ID keeps deriving exclusively from the
 lowercased MAC address — `aioubus` normalizes every MAC the router reports to
 that form at parse time — so the tracker stays pinned to the device and
-existing Persons, automations, and scripts keep working untouched. The lease
+existing Persons, scripts, and entity automations keep working untouched (a
+device automation tied to a duplicate device that consolidation folds away is
+the one exception — §11). The lease
 hostname is the device's name — and the tracker's `hostname` attribute — but
 has never been a source of identity.
 Ownership is mobile: the config entry that owns the tracker is the one whose
@@ -340,19 +342,25 @@ computes the state and `in_zones` **dynamically** from the global engine's
 merged verdict — the zone of the latest sighting becomes the state, and
 `in_zones` carries that zone alone, as a single-item list (§3.5). Because
 the engine, not the option, names the zone, ubus retires the inherited
-`associated_zone` option and its missing-zone repair alongside the override:
-the option is dropped from the tracker's editable entity options — keeping
-it would only invite a setting ubus ignores — and the repair is suppressed,
-so a deleted `associated_zone` cannot raise an issue for a tracker that no
-longer reads it. Two
-frictions come with the override: `state_attributes` is `@final` on Core's
-base — `ScannerEntity` itself redeclares it `@final` with a
-`type: ignore[misc]` — so ubus redeclares it the same way to emit dynamic
-attributes; and Core's scanners report the *enclosing* zones alongside the
-associated one, while ubus's deliberate single-item list omits them, so an
-automation that checks membership in a zone enclosing the bound zone will not
-fire for ubus trackers — a defensible simplification (§3.5), but a difference
-from Core's behavior users may notice.
+`associated_zone` option and its missing-zone repair alongside the override.
+ubus stops reading the option — it overrides the base's private
+`_async_read_entity_options` with a no-op — so the setting goes inert and the
+missing-zone repair is suppressed, and a deleted `associated_zone` cannot
+raise an issue for a tracker that no longer reads it. (Whether the frontend
+still lists the option in the entity-options panel is Core's device_tracker
+surface, not something ubus controls; if it remains, setting it does nothing.)
+Both the option no-op and the attribute override are reach-ins into Core's
+base, and a deliberate trade. `state_attributes` is `@final` on Core's base —
+a reservation whose comment scopes it to keeping *external* subclasses from
+tampering, naming `ScannerEntity` as the one in-tree extender — so ubus
+redeclares it `@final` with a `type: ignore[misc]` to emit dynamic attributes;
+the clean fix is a supported base-class hook for a dynamic `in_zones`, a Core
+change worth proposing, but until then ubus stacks the redeclaration rather
+than fork the attribute logic. Core's scanners also report the *enclosing*
+zones alongside the associated one, while ubus's deliberate single-item list
+omits them, so an automation that checks membership in a zone enclosing the
+bound zone will not fire for ubus trackers — a defensible simplification
+(§3.5), but a difference from Core's behavior users may notice.
 
 ### 3.3 Why Person requires one entity per device
 
@@ -712,6 +720,20 @@ installation-wide fact that outlives any single entry. It:
   carrying the MACs whose state changed, exactly as the old hub coordinator
   did.
 
+**Why the rule lives in Core, not `aioubus`.** The boundary is deliberate:
+`aioubus` owns the OpenWrt protocol — transport, session, response parsing,
+MAC normalization — and nothing above it. The §8 rule machinery (the active
+sighting, the attestation, the scoped veto, the windows) is not protocol
+logic but Home Assistant product logic: zone semantics, the Person contract,
+and a state machine wired into config entries, the entity registry, and the
+entity lifecycle. It could be extracted as a standalone presence API in
+`aioubus`, but that would encode HA's product decisions into a protocol
+library for a single consumer, and the engine's real weight is HA glue —
+creation directions, ownership hand-off, registry bootstrap — not the
+adjudication core itself. Keeping it in Core puts the protocol in the library
+and the product in the integration; if a second consumer ever appears, the
+adjudication can be lifted into `aioubus` then.
+
 **Bootstrapping from the registry.** The merge is built from sightings, so a
 registered tracker whose MAC is absent from every router's first table would
 never enter it — and the §8 never-seen and post-restart fallback (a device
@@ -836,7 +858,9 @@ stands the entity up directly (§9). The hand-off order is load-bearing. Release
 live object, re-parent the registry entry to the new entry, transfer the
 client device to the new entry — reconciling any same-MAC device the new
 entry already owns by folding the old one's links and user settings into it,
-so the transfer cannot collide — and only then let the new owner's platform
+so the transfer cannot collide (the fold removes the departing device, so a
+device automation tied to it must be re-pointed; §11) — and only then let the
+new owner's platform
 add stand the entity up. The registry entry goes first because moving a
 device cascade-deletes the entity entries linked to it under the old entry;
 the device transfer must precede the platform add because `EntityPlatform`
@@ -1110,10 +1134,14 @@ persisted.
 
 **The state.** Evaluated at every poll and expiry, in priority order:
 
-1. `home` — the active sighting exists and `now − t` is within the keep-home
-   window of the zone the sighting came from. The state is that zone (§3.5),
-   `source` names that router. The router's current health is irrelevant: a
-   fresh sighting holds its zone through the seer's death.
+1. `home` — the active sighting exists, its zone still lists the device, and
+   `now − t` is within the keep-home window of the zone the sighting came
+   from. The state is that zone (§3.5), `source` names that router. The
+   router's current health is irrelevant: a fresh sighting holds its zone
+   through the seer's death. Still listing is load-bearing: a replaced table
+   — a polling-disabled poll that no longer sees the device, or a rehost —
+   drops the claim at once, while a stamp simply ages out under its own
+   window (Polling disabled, below).
 2. `not_home` — otherwise, an attestation exists and `now − attestation` is
    within the keep-home window of the attestation's zone — the default 180
    seconds when the attestation carries no zone.
@@ -1134,13 +1162,20 @@ been seen since the last start; when it has not — a never-seen device, or one
 not yet re-sighted after a restart — the scope is every *loaded* zone, the
 conservative fallback, because there is no recent history to scope with. A
 zone outside the scope is ignored even when its router is dead: a router that
-has never seen the device cannot be holding it. This is the rule's heart. A
-dead router only vetoes *new* absence for devices it has actually seen; it
-cannot freeze a device it never saw, and it cannot erase an absence it
-attested before it died. The cost asymmetry drives the fallback: a false
-`not_home` breaks Persons, “everybody away” automations, and security logic,
-so whenever the evidence is ambiguous the tracker says `unavailable` rather
-than guess.
+has never seen the device carries no veto. This is the rule's heart, and it
+has an honest cost — a phone that first roams onto an unreachable router's
+network leaves no sighting there, stays out of `Seen(D)`, and can be attested
+`not_home` while sitting in that zone. Pulling never-seen but unreachable
+zones into scope would avoid that, but it would freeze every device's absence
+claim whenever any router is down, the exact pathology this rule prevents;
+R6's unreachable repair is the signal, and a recovered router's fresh sighting
+re-homes the device. A dead router only vetoes *new* absence for devices it
+has actually seen; it cannot freeze a device it never saw, and it cannot erase
+an absence it attested before it died. For a device with no recent history —
+never seen, or not yet re-sighted after a restart — the fallback flips to
+conservative: the scope widens to every loaded zone and the tracker says
+`unavailable`, because a false `not_home` that breaks Persons, “everybody
+away” automations, and security logic is never worth guessing at.
 
 **Rulings.**
 
@@ -1418,14 +1453,18 @@ least, the rewrite's suite must establish:
 There are two migrations we must support:
 
 * The existing path of migrating YAML to config entry version (CEV) 1 —
-  kept as-is: the import flow that `device_tracker.py`'s
-  `async_setup_scanner` triggers creates one CEV 1 entry per YAML router,
-  exactly as today.
+  kept, but not literally as-is: `ConfigFlow.async_create_entry` stamps the
+  result with the flow's `VERSION`, now CEV 2, so the import flow sets the
+  result's version back to CEV 1 before the entry is created. The import
+  flow that `device_tracker.py`'s `async_setup_scanner` triggers therefore
+  still creates one CEV 1 entry per YAML router, carrying legacy router data.
 * The new path of migrating from CEV 1 to CEV 2 — machinery we add. It runs
-  at integration load and again whenever the YAML import creates an entry,
-  which hands each one it creates straight to the machinery; it migrates
-  every CEV 1 entry, including the ones the import created. This is the
-  tricky one, and we describe it here at length.
+  at integration load and again whenever the YAML import creates an entry:
+  the import stamps each one CEV 1, and the version mismatch with this
+  handler's CEV 2 triggers the standard `async_migrate_entry` on the same
+  startup — no separate hand-off. The machinery migrates every CEV 1 entry,
+  including the ones the import created. This is the tricky one, and we
+  describe it here at length.
 
 ### Migrating from CEV 1 to CEV 2
 
@@ -1461,9 +1500,13 @@ of the config:
   to one device — folding the departing entry's links and user settings into
   the device the survivor already has — because transferring a second
   same-MAC device into an entry that already owns one raises
-  `DeviceConnectionCollisionError`. Entity IDs stay exactly as they were,
-  so Persons, automations, and scripts keep working; the migration never edits
-  them.
+  `DeviceConnectionCollisionError`. Entity IDs stay exactly as they were, so
+  Persons, scripts, and entity automations keep working; the migration never
+  edits them. The fold does remove the departing device, though: a device
+  automation tied to it (an enters/leaves trigger, say) fails validation
+  until the user re-points it at the survivor — the one reference
+  consolidation cannot preserve, since Core allows one device per MAC per
+  entry and the departing entry is deleted with its devices.
 - **Subsequent config entries are not migrated.**
   Each additional entry's migration **refuses to complete**: the migration
   handler raises the repair and then fails the migration by raising
