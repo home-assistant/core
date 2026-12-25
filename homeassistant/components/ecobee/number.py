@@ -105,6 +105,12 @@ class EcobeeVentilatorMinTime(EcobeeBaseEntity, NumberEntity):
         self._attr_unique_id = f"{self.base_unique_id}_ventilator_{description.key}"
         self.update_without_throttle = False
 
+    @property
+    @override
+    def native_value(self) -> float | None:
+        """Return the current ventilator minimum on time."""
+        return self.thermostat["settings"][self.entity_description.ecobee_setting_key]
+
     async def async_update(self) -> None:
         """Get the latest state from the thermostat."""
         if self.update_without_throttle:
@@ -112,9 +118,6 @@ class EcobeeVentilatorMinTime(EcobeeBaseEntity, NumberEntity):
             self.update_without_throttle = False
         else:
             await self.data.update()
-        self._attr_native_value = self.thermostat["settings"][
-            self.entity_description.ecobee_setting_key
-        ]
 
     @override
     def set_native_value(self, value: float) -> None:
@@ -154,6 +157,12 @@ class EcobeeCompressorMinTemp(EcobeeBaseEntity, NumberEntity):
         self._attr_unique_id = f"{self.base_unique_id}_compressor_protection_min_temp"
         self.update_without_throttle = False
 
+    @property
+    @override
+    def native_value(self) -> float | None:
+        """Return the current compressor minimum temperature."""
+        return self.thermostat["settings"]["compressorProtectionMinTemp"] / 10
+
     async def async_update(self) -> None:
         """Get the latest state from the thermostat."""
         if self.update_without_throttle:
@@ -161,10 +170,6 @@ class EcobeeCompressorMinTemp(EcobeeBaseEntity, NumberEntity):
             self.update_without_throttle = False
         else:
             await self.data.update()
-
-        self._attr_native_value = (
-            (self.thermostat["settings"]["compressorProtectionMinTemp"]) / 10
-        )
 
     @override
     def set_native_value(self, value: float) -> None:
@@ -192,6 +197,12 @@ class EcobeeFanMinOnTime(EcobeeBaseEntity, NumberEntity):
         self._attr_unique_id = f"{self.base_unique_id}_fan_min_on_time"
         self.update_without_throttle = False
 
+    @property
+    @override
+    def native_value(self) -> float | None:
+        """Return the current fan minimum on time."""
+        return self.thermostat["settings"]["fanMinOnTime"]
+
     async def async_update(self) -> None:
         """Get the latest state from the thermostat."""
         if self.update_without_throttle:
@@ -199,7 +210,6 @@ class EcobeeFanMinOnTime(EcobeeBaseEntity, NumberEntity):
             self.update_without_throttle = False
         else:
             await self.data.update()
-        self._attr_native_value = self.thermostat["settings"]["fanMinOnTime"]
 
     @override
     def set_native_value(self, value: float) -> None:
