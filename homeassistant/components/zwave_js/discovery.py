@@ -6,7 +6,6 @@ from typing import cast
 
 from awesomeversion import AwesomeVersion
 from zwave_js_server.const import CURRENT_VALUE_PROPERTY, CommandClass
-from zwave_js_server.const.command_class.color_switch import CURRENT_COLOR_PROPERTY
 from zwave_js_server.exceptions import UnknownValueData
 from zwave_js_server.model.node import Node as ZwaveNode
 from zwave_js_server.model.value import (
@@ -24,6 +23,7 @@ from .button import DISCOVERY_SCHEMAS as BUTTON_SCHEMAS
 from .climate import DISCOVERY_SCHEMAS as CLIMATE_SCHEMAS
 from .const import (
     BASIC_TARGET_VALUE_SCHEMA,
+    COLOR_SWITCH_CURRENT_VALUE_SCHEMA,
     LOGGER,
     SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
     SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
@@ -36,6 +36,7 @@ from .entity import NewZwaveDiscoveryInfo
 from .event import DISCOVERY_SCHEMAS as EVENT_SCHEMAS
 from .fan import DISCOVERY_SCHEMAS as FAN_SCHEMAS
 from .humidifier import DISCOVERY_SCHEMAS as HUMIDIFIER_SCHEMAS
+from .light import DISCOVERY_SCHEMAS as LIGHT_SCHEMAS
 from .lock import DISCOVERY_SCHEMAS as LOCK_SCHEMAS
 from .models import (
     BaseDiscoverySchemaDataTemplate,
@@ -64,6 +65,7 @@ NEW_DISCOVERY_SCHEMAS: dict[Platform, list[NewZWaveDiscoverySchema]] = {
     Platform.EVENT: EVENT_SCHEMAS,
     Platform.FAN: FAN_SCHEMAS,
     Platform.HUMIDIFIER: HUMIDIFIER_SCHEMAS,
+    Platform.LIGHT: LIGHT_SCHEMAS,
     Platform.LOCK: LOCK_SCHEMAS,
     Platform.NUMBER: NUMBER_SCHEMAS,
     Platform.SELECT: SELECT_SCHEMAS,
@@ -124,45 +126,9 @@ class ZWaveDiscoverySchema:
     entity_category: EntityCategory | None = None
 
 
-COLOR_SWITCH_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
-    command_class={CommandClass.SWITCH_COLOR},
-    property={CURRENT_COLOR_PROPERTY},
-    property_key={None},
-)
-
 # For device class mapping see:
 # https://github.com/zwave-js/node-zwave-js/blob/master/packages/config/config/
 DISCOVERY_SCHEMAS = [
-    # ====== START OF DEVICE SPECIFIC MAPPING SCHEMAS =======
-    # ZWA-2, discover LED control as configuration, default disabled
-    ## Production firmware (1.0) -> Color Switch CC
-    ZWaveDiscoverySchema(
-        platform=Platform.LIGHT,
-        manufacturer_id={0x0466},
-        product_id={0x0001},
-        product_type={0x0001},
-        hint="zwa2_led_color",
-        primary_value=COLOR_SWITCH_CURRENT_VALUE_SCHEMA,
-        absent_values=[
-            SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
-            SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        ],
-        entity_category=EntityCategory.CONFIG,
-    ),
-    ## Day-1 firmware update (1.1) -> Binary Switch CC
-    ZWaveDiscoverySchema(
-        platform=Platform.LIGHT,
-        manufacturer_id={0x0466},
-        product_id={0x0001},
-        product_type={0x0001},
-        hint="zwa2_led_onoff",
-        primary_value=SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
-        absent_values=[
-            COLOR_SWITCH_CURRENT_VALUE_SCHEMA,
-            SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        ],
-        entity_category=EntityCategory.CONFIG,
-    ),
     # ====== START OF GENERIC MAPPING SCHEMAS =======
     # cover
     ZWaveDiscoverySchema(

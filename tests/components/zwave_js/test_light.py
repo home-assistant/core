@@ -1,9 +1,13 @@
 """Test the Z-Wave JS light platform."""
 
 from copy import deepcopy
+from unittest.mock import MagicMock
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from zwave_js_server.const import CommandClass
 from zwave_js_server.event import Event
+from zwave_js_server.model.node import Node
 
 from homeassistant.components.light import (
     DOMAIN as LIGHT_DOMAIN,
@@ -13,6 +17,8 @@ from homeassistant.components.light import (
     LightService,
     LightServiceArgument,
 )
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.components.zwave_js.const import DOMAIN
 from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
@@ -1419,3 +1425,39 @@ async def test_basic_cc_light(
         "property": "targetValue",
     }
     assert args["value"] == 0
+
+
+@pytest.mark.parametrize("platforms", [[Platform.LIGHT, Platform.SWITCH]])
+async def test_zwa2_led_onoff_light_discovery(
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    nabu_casa_zwa2: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test the ZWA-2 Binary Switch value creates the LED light and no switch."""
+    unique_id = (
+        f"{client.driver.controller.home_id}.{nabu_casa_zwa2.node_id}"
+        f"-{CommandClass.SWITCH_BINARY}-0-currentValue"
+    )
+    assert (
+        entity_registry.async_get_entity_id(LIGHT_DOMAIN, DOMAIN, unique_id)
+        == "light.home_assistant_connect_zwa_2_led"
+    )
+    assert entity_registry.async_get_entity_id(SWITCH_DOMAIN, DOMAIN, unique_id) is None
+
+
+async def test_zwa2_led_color_light_discovery(
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    nabu_casa_zwa2_legacy: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test the ZWA-2 Color Switch value creates the LED light."""
+    unique_id = (
+        f"{client.driver.controller.home_id}.{nabu_casa_zwa2_legacy.node_id}"
+        f"-{CommandClass.SWITCH_COLOR}-0-currentColor"
+    )
+    assert (
+        entity_registry.async_get_entity_id(LIGHT_DOMAIN, DOMAIN, unique_id)
+        == "light.home_assistant_connect_zwa_2_led"
+    )
