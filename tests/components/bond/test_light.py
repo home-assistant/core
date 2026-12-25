@@ -175,6 +175,80 @@ def light_brightness_increase_decrease_only(name: str):
     }
 
 
+@pytest.mark.parametrize(
+    ("device", "expected"),
+    [
+        pytest.param(
+            ceiling_fan("name-1"),
+            {"light.name_1": (None, "name-1")},
+            id="fan-light",
+        ),
+        pytest.param(
+            up_light_ceiling_fan("name-1"),
+            {"light.name_1_up_light": ("Up light", "name-1 Up light")},
+            id="fan-up-light",
+        ),
+        pytest.param(
+            down_light_ceiling_fan("name-1"),
+            {"light.name_1_down_light": ("Down light", "name-1 Down light")},
+            id="fan-down-light",
+        ),
+        pytest.param(
+            {
+                "name": "name-1",
+                "type": DeviceType.CEILING_FAN,
+                "actions": [
+                    Action.TURN_LIGHT_ON,
+                    Action.TURN_LIGHT_OFF,
+                    Action.TURN_UP_LIGHT_ON,
+                    Action.TURN_UP_LIGHT_OFF,
+                ],
+            },
+            {
+                "light.name_1": (None, "name-1"),
+                "light.name_1_up_light": ("Up light", "name-1 Up light"),
+            },
+            id="fan-light-and-up-light",
+        ),
+        pytest.param(
+            fireplace_with_light("name-1"),
+            {
+                "light.name_1": (None, "name-1"),
+                "light.name_1_light": ("Light", "name-1 Light"),
+            },
+            id="fireplace",
+        ),
+        pytest.param(
+            light("name-1"),
+            {"light.name_1": (None, "name-1")},
+            id="light",
+        ),
+    ],
+)
+async def test_light_names(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    device: dict[str, Any],
+    expected: dict[str, tuple[str | None, str]],
+) -> None:
+    """Test main lights use the device name and other lights add their own."""
+    await setup_platform(hass, LIGHT_DOMAIN, device)
+
+    entries = [
+        entry for entry in entity_registry.entities.values() if entry.platform == DOMAIN
+    ]
+    assert all(entry.has_entity_name for entry in entries)
+    assert {
+        entry.entity_id: (
+            entry.original_name,
+            hass.states.get(entry.entity_id).attributes[
+                EntityStateAttribute.FRIENDLY_NAME
+            ],
+        )
+        for entry in entries
+    } == expected
+
+
 async def test_fan_entity_registry(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
