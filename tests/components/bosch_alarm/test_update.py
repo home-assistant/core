@@ -1,5 +1,6 @@
 """Tests for Bosch Alarm firmware update entities."""
 
+import asyncio
 from collections.abc import AsyncGenerator
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
@@ -17,10 +18,6 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.bosch_alarm.const import DOMAIN
-from homeassistant.components.bosch_alarm.coordinator import (
-    FIRMWARE_COORDINATOR_KEY,
-    BoschAlarmFirmwareCoordinator,
-)
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
     HomeAssistantService,
@@ -158,21 +155,31 @@ async def test_unknown_network_module(
 
 
 @pytest.mark.parametrize("model", ["solution_3000"])
-async def test_catalog_not_loaded_yet(
+async def test_slow_catalog_fetch(
     hass: HomeAssistant,
     mock_panel: AsyncMock,
+    mock_fetch_catalog: AsyncMock,
     mock_config_entry: MockConfigEntry,
-    freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test the update entities wait for a catalog fetch another panel started."""
-    hass.data[FIRMWARE_COORDINATOR_KEY] = BoschAlarmFirmwareCoordinator(hass)
-    await setup_integration(hass, mock_config_entry)
+    """Test a slow catalog fetch does not block setup and survives a reload."""
+    catalog = mock_fetch_catalog.return_value
+    fetch_done = asyncio.Event()
+
+    async def slow_fetch(*args: object) -> FirmwareCatalog:
+        await fetch_done.wait()
+        return catalog
+
+    mock_fetch_catalog.side_effect = slow_fetch
+    async with asyncio.timeout(5):
+        await setup_integration(hass, mock_config_entry)
+    assert mock_config_entry.state is ConfigEntryState.LOADED
     assert hass.states.get(PANEL_ENTITY_ID).state == STATE_UNAVAILABLE
     assert hass.states.get(MODULE_ENTITY_ID).state == STATE_UNAVAILABLE
 
-    freezer.tick(timedelta(hours=24))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    fetch_done.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert mock_fetch_catalog.call_count == 1
     assert hass.states.get(PANEL_ENTITY_ID).state == STATE_ON
     assert hass.states.get(MODULE_ENTITY_ID).state == STATE_ON
 

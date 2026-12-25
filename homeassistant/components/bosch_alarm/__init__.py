@@ -89,14 +89,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: BoschAlarmConfigEntry) -
         sw_version=panel.firmware_version,
     )
 
-    # A failed catalog fetch only makes the update entities unavailable.
-    if (coordinator := hass.data.get(FIRMWARE_COORDINATOR_KEY)) is None:
-        coordinator = BoschAlarmFirmwareCoordinator(hass)
-        hass.data[FIRMWARE_COORDINATOR_KEY] = coordinator
-        await coordinator.async_refresh()
-    elif not coordinator.last_update_success:
-        # Unloading cancels the pending retry, so retry when set up again.
-        await coordinator.async_refresh()
+    coordinator = hass.data.get(FIRMWARE_COORDINATOR_KEY)
+    # Unloading cancels the pending retry, so retry when set up again.
+    if coordinator is None or not coordinator.last_update_success:
+        if coordinator is None:
+            coordinator = BoschAlarmFirmwareCoordinator(hass)
+            hass.data[FIRMWARE_COORDINATOR_KEY] = coordinator
+        # Not tied to the entry, as unloading it would cancel the fetch for all panels.
+        hass.async_create_background_task(
+            coordinator.async_refresh(), "bosch_alarm firmware catalog refresh"
+        )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
