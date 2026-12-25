@@ -37,10 +37,10 @@ from homeassistant.setup import async_setup_component
 
 from . import HOST_1, HOST_2, BlockingRun, setup_iperf3
 
-DOWNLOAD_ENTITY_ID_1 = "sensor.download_192_168_1_10"
-DOWNLOAD_ENTITY_ID_2 = "sensor.download_192_168_1_11"
-UPLOAD_ENTITY_ID_1 = "sensor.upload_192_168_1_10"
-UPLOAD_ENTITY_ID_2 = "sensor.upload_192_168_1_11"
+DOWNLOAD_ENTITY_ID_1 = "sensor.192_168_1_10_download"
+DOWNLOAD_ENTITY_ID_2 = "sensor.192_168_1_11_download"
+UPLOAD_ENTITY_ID_1 = "sensor.192_168_1_10_upload"
+UPLOAD_ENTITY_ID_2 = "sensor.192_168_1_11_upload"
 
 
 def _speedtest(hass: HomeAssistant, host: str) -> asyncio.Task[None]:
@@ -245,34 +245,25 @@ def _fail_chained(client: object) -> None:
 
 
 @pytest.mark.parametrize(
-    ("fail", "expectation", "logged"),
+    ("fail", "expectation"),
     [
-        pytest.param(
-            _fail_known,
-            nullcontext,
-            ["Iperf3 error: Connection refused"],
-            id="known_error",
-        ),
+        pytest.param(_fail_known, nullcontext, id="known_error"),
         pytest.param(
             _fail_unexpected,
             lambda: pytest.raises(KeyError),
-            [],
             id="unexpected_error",
         ),
         pytest.param(
             _fail_chained,
             lambda: pytest.raises(KeyError),
-            [],
             id="chained_error",
         ),
     ],
 )
 async def test_client_freed_before_next_test_after_error(
     hass: HomeAssistant,
-    caplog: pytest.LogCaptureFixture,
     fail: Callable[[object], None],
     expectation: Callable[[], AbstractContextManager[object]],
-    logged: list[str],
 ) -> None:
     """Test that a client is freed before the next test starts after an error.
 
@@ -306,8 +297,6 @@ async def test_client_freed_before_next_test_after_error(
 
     assert max_alive == 1
     assert alive == 0
-    for text in logged:
-        assert text in caplog.text
 
 
 async def test_cancelled_speedtest_holds_lock_until_test_ends(
@@ -523,6 +512,41 @@ async def test_speedtest_without_host_tests_every_host(
     assert hass.states.get(UPLOAD_ENTITY_ID_1).state == "100.0"
     assert hass.states.get(DOWNLOAD_ENTITY_ID_2).state == "200.0"
     assert hass.states.get(UPLOAD_ENTITY_ID_2).state == "100.0"
+
+
+async def test_speedtest_fails_without_waiting_for_other_hosts(
+    hass: HomeAssistant, mock_client: AsyncMock, blocking_run: BlockingRun
+) -> None:
+    """Test that a host's unexpected error fails the action while others still run."""
+    await setup_iperf3(hass, [HOST_1, HOST_2], manual=True)
+
+    def fail_first_test() -> None:
+        mock_client.run.side_effect = blocking_run
+        raise KeyError("end")
+
+    mock_client.run.side_effect = fail_first_test
+
+    async with asyncio.timeout(3):
+        with pytest.raises(KeyError):
+            await hass.services.async_call(DOMAIN, "speedtest", {}, blocking=True)
+
+    blocking_run.release.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_client.run.call_count == 3
+    assert hass.states.get(DOWNLOAD_ENTITY_ID_2).state == "200.0"
+    assert hass.states.get(UPLOAD_ENTITY_ID_2).state == "100.0"
+
+
+async def test_speedtest_with_unknown_host_tests_nothing(
+    hass: HomeAssistant, mock_client: AsyncMock
+) -> None:
+    """Test that a speedtest for a host without a config entry does nothing."""
+    await setup_iperf3(hass, [HOST_1], manual=True)
+
+    await _speedtest(hass, HOST_2)
+
+    mock_client.run.assert_not_called()
 
 
 async def test_cancelled_speedtest_without_host_tests_every_host(

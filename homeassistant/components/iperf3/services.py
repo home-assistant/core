@@ -44,13 +44,15 @@ async def _update(call: ServiceCall) -> None:
         for entry in entries
         if called_host is None or called_host == entry.data[CONF_HOST]
     ]
+    if not updates:
+        return
     # Queued before waiting, and a cancelled caller must not cancel a test
     # that is running in libiperf
-    results = await asyncio.shield(asyncio.gather(*updates, return_exceptions=True))
+    done, _ = await asyncio.wait(updates, return_when=asyncio.FIRST_EXCEPTION)
     # An update is cancelled when its entry unloads, which doesn't fail the call
-    for result in results:
-        if isinstance(result, Exception):
-            raise result
+    for update in done:
+        if not update.cancelled():
+            update.result()
 
 
 @callback
