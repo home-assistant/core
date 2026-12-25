@@ -20,6 +20,8 @@ SCHEDULE_MAX_AGE: Final = timedelta(hours=1)
 NEXT_SP_FROM: Final = "next_sp_from"
 THIS_SP_FROM: Final = "this_sp_from"
 
+MANUFACTURER: Final = "Honeywell"
+
 
 @unique
 class EvoService(StrEnum):
