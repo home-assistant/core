@@ -37,7 +37,7 @@ async def read_config_data(
 
     try:
         packet_a0 = await client.read(PacketA0Notify)
-    except BleakError as exc:
+    except (BleakError, TimeoutError) as exc:
         LOGGER.debug("Failed to read data", exc_info=True)
         raise AbortFlow("failed_to_read_config") from exc
     finally:
