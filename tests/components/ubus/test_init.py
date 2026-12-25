@@ -699,6 +699,37 @@ async def test_migration_second_entry_refuses(
     )
 
 
+async def test_migration_second_entry_refuses_when_first_took_another_zone(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """A later entry never auto-takes a zone by fall-through (§11).
+
+    The first entry keeps the first-entry slot even after migrating with an
+    inferred non-home zone: the second refuses and resolves its zone through
+    the repair, even though zone.home is free.
+    """
+    first = _cev1_entry(hass, entry_id="aaa")
+    second = _cev1_entry(
+        hass, entry_id="bbb", data={**MOCK_CONFIG, CONF_HOST: OTHER_HOST}
+    )
+    _add_tracker_entity(hass, first, MAC_PHONE, associated_zone="zone.work")
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert first.state is ConfigEntryState.LOADED
+    assert first.data[CONF_ZONE] == "zone.work"
+    assert second.state is ConfigEntryState.MIGRATION_ERROR
+    assert (
+        issue_registry.async_get_issue(
+            DOMAIN, f"{ISSUE_MIGRATION_ZONE}_{second.entry_id}"
+        )
+        is not None
+    )
+
+
 async def test_migration_refuses_when_a_cev2_entry_holds_home(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,

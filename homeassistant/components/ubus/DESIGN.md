@@ -1453,7 +1453,9 @@ least, the rewrite's suite must establish:
 - **Error handling (§9):** a failed entry contributes nothing while a
   surviving zone's verdict stands; the 10-minute repair raises at the
   threshold and deletes on success; the non-polling immediate-repair rule.
-- **Migration (§11):** first-enabled-entry keeps `home`; the zone inference
+- **Migration (§11):** first-enabled-entry keeps `home`; the first-entry
+  slot is held permanently — a non-home first entry does not free `zone.home`
+  for a later one; the zone inference
   counts a tracker with no `associated_zone` option as reporting for
   `zone.home`, so a named zone mixed with an unnamed tracker refuses;
   subsequent entries refuse to complete and land in `MIGRATION_ERROR`; a CEV
@@ -1522,6 +1524,11 @@ of the config:
   entry already bound `zone.home`, the entry does not take `home` and follows
   the subsequent-entry rule instead — refuse, `MIGRATION_ERROR`, repair —
   never a contested binding that §3.1's load-time validation would reject.
+  The first-entry slot is held permanently: an entry that reached CEV 2
+  keeps it, so a later entry never auto-takes a zone by fall-through — not
+  even when the first entry took a non-home zone and `zone.home` is free.
+  A later entry takes a zone only through its repair, whose options include
+  the free `zone.home`.
   `aioubus` normalizes every MAC the router reports to a canonical lowercase,
   colon-separated form at parse time, and the tracker's unique ID *is* that
   MAC address — Core's `ScannerEntity.unique_id` is the MAC address — so one

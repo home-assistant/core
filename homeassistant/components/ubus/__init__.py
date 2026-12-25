@@ -290,9 +290,11 @@ async def async_migrate_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> No
             translation_domain=DOMAIN, translation_key="migration_refused"
         )
 
-    # (3) Only the lowest-ID enabled pending entry takes a zone; everyone
-    # else refuses and resolves the decision through the repair.
-    if not _is_first_pending_entry(hass, entry):
+    # (3) Only the lowest-ID enabled entry — migrated or pending — takes a
+    # zone; everyone else refuses and resolves the decision through the
+    # repair. A migrated entry holds the slot permanently, so a later entry
+    # never auto-takes a zone by fall-through (§11).
+    if not _is_first_entry(hass, entry):
         _raise_migration_zone_issue(hass, entry)
         raise ConfigEntryError(
             translation_domain=DOMAIN, translation_key="migration_refused"
@@ -317,21 +319,21 @@ async def async_migrate_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> No
     _complete_migration(hass, entry, zone_id)
 
 
-def _is_first_pending_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> bool:
-    """Return whether the entry is the lowest-ID enabled pending CEV 1 entry.
+def _is_first_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> bool:
+    """Return whether the entry is the lowest-ID enabled entry, any version.
 
-    Pending = version 1, no zone decision yet, not disabled. Entries stuck in
+    The first-entry slot is held permanently: a migrated entry keeps it, so
+    a later entry never auto-takes a zone by fall-through — later entries
+    resolve their zone through the repair (§11). Entries stuck in
     MIGRATION_ERROR count as enabled (they are not disabled), so a refused
-    first entry keeps its place until the user resolves its repair.
+    first entry keeps its place until the user resolves its repair; a
+    disabled entry is dormant and holds no place.
     """
-    pending = [
-        other
+    return entry.entry_id == min(
+        other.entry_id
         for other in hass.config_entries.async_entries(DOMAIN)
-        if other.version == CEV_1
-        and CONF_ZONE not in other.data
-        and other.disabled_by is None
-    ]
-    return bool(pending) and entry.entry_id == min(other.entry_id for other in pending)
+        if other.disabled_by is None
+    )
 
 
 def _infer_zone_from_trackers(
