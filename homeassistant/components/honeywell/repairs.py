@@ -65,6 +65,8 @@ class NullCookieRepairFlow(RepairsFlow):
     ) -> RepairsFlowResult:
         """Confirm and start re-authentication."""
         if user_input is not None:
+            if ir.async_get(self.hass).async_get_issue(DOMAIN, self.issue_id) is None:
+                return self.async_create_entry(data={})
             # Aborting keeps the issue until a successful setup clears it.
             return self.async_abort(
                 reason="reauth_started",
