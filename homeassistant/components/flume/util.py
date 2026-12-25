@@ -17,7 +17,6 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.json import save_json
-from homeassistant.util import raise_if_invalid_filename
 from homeassistant.util.json import JsonObjectType, json_loads_object
 
 from .const import BASE_TOKEN_FILENAME
@@ -44,12 +43,9 @@ def create_client(
 ) -> tuple[FlumeClient, list[Device]]:
     """Authenticate and discover devices in the executor."""
     username = data[CONF_USERNAME]
-    filename = f"{BASE_TOKEN_FILENAME}-{username}"
-    try:
-        raise_if_invalid_filename(filename)
-    except ValueError as err:
-        raise FlumeAuthError("Invalid Flume username") from err
-    token_path = hass.config.path(filename)
+    if any(char in username for char in ("/", "\\", "\0")):
+        raise FlumeAuthError("Invalid Flume username")
+    token_path = hass.config.path(f"{BASE_TOKEN_FILENAME}-{username}")
     auth = PersonalAuth(
         username,
         data[CONF_PASSWORD],

@@ -54,8 +54,8 @@ class FlumeEntity[
 
     @override
     async def async_added_to_hass(self) -> None:
-        """Only the first enabled entity needs to fetch data missing from discovery."""
+        """Start polling when the first enabled entity is added."""
         first = next(self.coordinator.async_contexts(), None) is None
         await super().async_added_to_hass()
-        if first and self.coordinator.data is None:
+        if first:
             await self.coordinator.async_request_refresh()

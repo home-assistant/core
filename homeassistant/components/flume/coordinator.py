@@ -126,8 +126,6 @@ class FlumeDeviceConnectionUpdateCoordinator(DataUpdateCoordinator[dict[str, Dev
             update_interval=DEVICE_CONNECTION_SCAN_INTERVAL,
         )
 
-        self.data = self._by_id(config_entry.runtime_data.devices)
-
     @staticmethod
     def _by_id(devices: list[Device]) -> dict[str, Device]:
         return {str(device.id): device for device in devices if device.id is not None}

@@ -5,7 +5,7 @@ from functools import partial
 from pyflumeng import FlumeAuthError, FlumeRateLimitError
 from requests import Session
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HassJob, HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
@@ -52,6 +52,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: FlumeConfigEntry) -> Non
         ),
     )
 
+    entry.async_on_unload(
+        hass.async_add_shutdown_job(HassJob(entry.runtime_data.async_wait_for_polls))
+    )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
 

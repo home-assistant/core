@@ -1,27 +1,29 @@
 """Test the flume init."""
 
+import asyncio
 from collections.abc import Generator
 from datetime import timedelta
 import json
 from pathlib import Path
 from threading import Event
+from typing import Any
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
-from pyflumeng import Device
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from requests_mock.mocker import Mocker
 
 from homeassistant import config_entries
 from homeassistant.components.flume.const import DOMAIN
-from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.const import CONF_USERNAME, Platform
+from homeassistant.core import HassJob, HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 
 from .conftest import (
     BRIDGE_DEVICE,
     DEVICE_LIST_URL,
+    NOTIFICATIONS_URL,
     TOKEN_URL,
     USER_ID,
     encode_access_token,
@@ -185,13 +187,16 @@ async def test_saved_token_refresh(
         assert token_request.last_request.json()["grant_type"] == "password"
 
 
+@pytest.mark.parametrize("action", ["reload", "shutdown", "cancelled_reload"])
 async def test_reload_during_poll(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     requests_mock: Mocker,
     freezer: FrozenDateTimeFactory,
+    tmp_path: Path,
+    action: str,
 ) -> None:
-    """A reload waits for a delayed poll to rotate and persist the token."""
+    """A reload or shutdown waits for an HTTP refresh to persist the token."""
     devices = requests_mock.get(DEVICE_LIST_URL, json={"data": [BRIDGE_DEVICE]})
     requests_mock.post(
         TOKEN_URL,
@@ -205,38 +210,74 @@ async def test_reload_during_poll(
         },
     )
     assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done(wait_background_tasks=True)
-    runtime = config_entry.runtime_data
-    list_devices = runtime.client.list_devices
-    wait_for_polls = runtime.async_wait_for_polls
-    polling = Event()
-    unloading = Event()
+    await hass.async_block_till_done()
+    refreshing = asyncio.Event()
+    unloading = asyncio.Event()
+    release_refresh = Event()
+    replacement = {
+        "access_token": encode_access_token(expires_in=24 * 3600),
+        "refresh_token": "rotated",
+    }
 
-    def delayed_poll() -> list[Device]:
-        polling.set()
-        assert unloading.wait(timeout=5)
-        return list_devices()
+    def delayed_refresh(_request: Any, _context: Any) -> dict:
+        hass.loop.call_soon_threadsafe(refreshing.set)
+        assert release_refresh.wait(timeout=5)
+        return {"data": [replacement]}
 
-    async def unload() -> None:
-        unloading.set()
-        await wait_for_polls()
+    refresh = requests_mock.post(TOKEN_URL, json=delayed_refresh)
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await asyncio.wait_for(refreshing.wait(), 5)
 
-    token = encode_access_token()
-    refresh = requests_mock.post(
-        TOKEN_URL, json={"data": [{"access_token": token, "refresh_token": "rotated"}]}
-    )
-    with (
-        patch.object(runtime.client, "list_devices", delayed_poll),
-        patch.object(runtime, "async_wait_for_polls", unload),
-    ):
-        freezer.tick(timedelta(hours=1))
-        async_fire_time_changed(hass)
-        assert await hass.async_add_executor_job(polling.wait, 5)
-        assert await hass.config_entries.async_reload(config_entry.entry_id)
+    if action == "cancelled_reload":
+        tasks = [
+            task
+            for task in config_entry._background_tasks
+            if not task.done() and task.get_name().endswith(" - refresh")
+        ]
+        assert len(tasks) == 1
+        tasks[0].cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await tasks[0]
+        assert len(config_entry.runtime_data._polls) == 1
+
+    @callback
+    def entry_state_changed() -> None:
+        if config_entry.state is config_entries.ConfigEntryState.UNLOAD_IN_PROGRESS:
+            unloading.set()
+
+    if action == "shutdown":
+
+        async def shutdown_started() -> None:
+            unloading.set()
+
+        hass.async_add_shutdown_job(HassJob(shutdown_started))
+        task = asyncio.create_task(hass.async_stop())
+    else:
+        config_entry.async_on_state_change(entry_state_changed)
+        task = asyncio.create_task(
+            hass.config_entries.async_reload(config_entry.entry_id)
+        )
+
+    try:
+        await asyncio.wait_for(unloading.wait(), 5)
+        assert not task.done()
+        if action == "shutdown":
+            assert config_entry.runtime_data._stopped
+            assert hass.is_running
+    finally:
+        release_refresh.set()
+    await task
+    if action != "shutdown":
         await hass.async_block_till_done(wait_background_tasks=True)
     assert refresh.call_count == 1
     assert refresh.last_request.json()["refresh_token"] == "old"
-    assert devices.last_request.headers["Authorization"] == f"Bearer {token}"
+    assert (
+        devices.last_request.headers["Authorization"]
+        == f"Bearer {replacement['access_token']}"
+    )
+    path = tmp_path / "FLUME_TOKEN_FILE-test-username"
+    assert json.loads(await hass.async_add_executor_job(path.read_text)) == replacement
 
 
 @pytest.mark.usefixtures("access_token", "device_list", "notifications_list")
@@ -278,3 +319,160 @@ async def test_invalid_saved_token(
     await hass.async_block_till_done()
     assert login.last_request.json()["grant_type"] == "password"
     assert json.loads(await hass.async_add_executor_job(path.read_text)) == token
+
+
+@pytest.mark.usefixtures("access_token")
+async def test_device_list_rate_limit(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    requests_mock: Mocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Respect Retry-After for initial discovery."""
+    devices = requests_mock.get(
+        DEVICE_LIST_URL,
+        [
+            {"status_code": 429, "headers": {"Retry-After": "120"}, "json": {}},
+            {"json": {"data": [BRIDGE_DEVICE]}},
+        ],
+    )
+    assert not await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert config_entry.state is config_entries.ConfigEntryState.SETUP_RETRY
+
+    freezer.tick(timedelta(seconds=119))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert devices.call_count == 1
+
+    freezer.tick(timedelta(seconds=2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert devices.call_count >= 2
+    assert config_entry.state is config_entries.ConfigEntryState.LOADED
+
+
+@pytest.mark.usefixtures("access_token", "device_list", "notifications_list")
+@pytest.mark.parametrize("username", ["a~b@example.com", "a..b@example.com"])
+async def test_legacy_token_filename(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    requests_mock: Mocker,
+    tmp_path: Path,
+    username: str,
+) -> None:
+    """Preserve the token cache path for valid legacy account names."""
+    hass.config_entries.async_update_entry(
+        config_entry, data={**config_entry.data, CONF_USERNAME: username}
+    )
+    path = tmp_path / f"FLUME_TOKEN_FILE-{username}"
+    saved = {"access_token": encode_access_token(), "refresh_token": "saved"}
+    await hass.async_add_executor_job(path.write_text, json.dumps(saved))
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert all(request.url != TOKEN_URL for request in requests_mock.request_history)
+
+
+@pytest.mark.usefixtures("device_list", "notifications_list")
+async def test_concurrent_refresh(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    requests_mock: Mocker,
+    freezer: FrozenDateTimeFactory,
+    tmp_path: Path,
+) -> None:
+    """Usage and notifications polls share one rotated refresh token."""
+    requests_mock.post(
+        TOKEN_URL,
+        json={
+            "data": [
+                {
+                    "access_token": encode_access_token(expires_in=600),
+                    "refresh_token": "old",
+                }
+            ]
+        },
+    )
+    query_url = f"https://api.flumewater.com/users/{USER_ID}/devices/1234/query"
+
+    def usage_response(request: Any, _context: Any) -> dict:
+        return {
+            "data": [
+                {
+                    query["request_id"]: [{"value": 1.0}]
+                    for query in request.json()["queries"]
+                }
+            ]
+        }
+
+    requests_mock.post(query_url, json=usage_response)
+    requests_mock.get(NOTIFICATIONS_URL, json={"data": []})
+    with patch(
+        "homeassistant.components.flume.PLATFORMS",
+        [Platform.BINARY_SENSOR, Platform.SENSOR],
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    replacement = {
+        "access_token": encode_access_token(expires_in=24 * 3600),
+        "refresh_token": "rotated",
+    }
+    path = tmp_path / "FLUME_TOKEN_FILE-test-username"
+    refreshing = asyncio.Event()
+    release_refresh = Event()
+
+    def delayed_refresh(_request: Any, _context: Any) -> dict:
+        hass.loop.call_soon_threadsafe(refreshing.set)
+        assert release_refresh.wait(timeout=5)
+        return {"data": [replacement]}
+
+    def check_token(request: Any) -> None:
+        assert (
+            request.headers["Authorization"] == f"Bearer {replacement['access_token']}"
+        )
+        assert json.loads(path.read_text()) == replacement
+
+    def refreshed_usage(request: Any, context: Any) -> dict:
+        check_token(request)
+        return usage_response(request, context)
+
+    def refreshed_notifications(request: Any, _context: Any) -> dict:
+        check_token(request)
+        return {"data": []}
+
+    refresh = requests_mock.post(TOKEN_URL, json=delayed_refresh)
+    usage = requests_mock.post(query_url, json=refreshed_usage)
+    notifications = requests_mock.get(NOTIFICATIONS_URL, json=refreshed_notifications)
+    freezer.tick(timedelta(minutes=10))
+    async_fire_time_changed(hass)
+    try:
+        await asyncio.wait_for(refreshing.wait(), 5)
+        assert len(config_entry.runtime_data._polls) == 2
+    finally:
+        release_refresh.set()
+
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert refresh.call_count == 1
+    assert refresh.last_request.json()["grant_type"] == "refresh_token"
+    assert refresh.last_request.json()["refresh_token"] == "old"
+    assert usage.call_count == 1
+    assert notifications.call_count == 1
+    assert json.loads(await hass.async_add_executor_job(path.read_text)) == replacement
+
+
+@pytest.mark.parametrize("username", ["a/b", "a\\b", "a\0b"])
+async def test_invalid_token_filename(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    requests_mock: Mocker,
+    username: str,
+) -> None:
+    """Reject token filename path separators and NUL before authentication."""
+    hass.config_entries.async_update_entry(
+        config_entry, data={**config_entry.data, CONF_USERNAME: username}
+    )
+    assert not await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert config_entry.state is config_entries.ConfigEntryState.SETUP_ERROR
+    assert not requests_mock.request_history

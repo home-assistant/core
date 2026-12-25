@@ -157,10 +157,11 @@ async def test_device_disappears(
     requests_mock: Mocker,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Reuse discovery until the first scheduled poll, then handle a missing sensor."""
+    """Handle a missing sensor during a scheduled poll."""
     devices = requests_mock.get(
         DEVICE_LIST_URL,
         [
+            {"json": {"data": [BRIDGE_DEVICE, SENSOR_DEVICE]}},
             {"json": {"data": [BRIDGE_DEVICE, SENSOR_DEVICE]}},
             {"json": {"data": [BRIDGE_DEVICE]}},
         ],
@@ -172,12 +173,12 @@ async def test_device_disappears(
     )
     assert entity_id is not None
     assert hass.states.is_state(entity_id, STATE_ON)
-    assert devices.call_count == 1
+    assert devices.call_count == 2
 
     freezer.tick(timedelta(hours=1))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert devices.call_count == 2
+    assert devices.call_count == 3
     assert hass.states.is_state(entity_id, STATE_UNKNOWN)
 
 
