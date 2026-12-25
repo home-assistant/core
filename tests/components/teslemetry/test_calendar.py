@@ -633,6 +633,66 @@ async def test_calendar_turns_on_after_gap(
     assert state.attributes["start_time"] == "2024-01-09 16:00:00"
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_legacy")
+@pytest.mark.parametrize(
+    ("mock_site_info_weekday_weekend", "expected_changes"),
+    [
+        pytest.param(
+            {
+                "ON_PEAK": {
+                    "periods": [
+                        {"toDayOfWeek": 6, "fromHour": 1, "fromMinute": 30, "toHour": 2}
+                    ]
+                }
+            },
+            ["2024-11-03T09:30:00+00:00", "2024-11-03T10:00:00+00:00"],
+            id="before_next_period",
+        ),
+        pytest.param(
+            {
+                "OFF_PEAK": {
+                    "periods": [
+                        {"toDayOfWeek": 6, "fromHour": 2, "toHour": 1, "toMinute": 30}
+                    ]
+                }
+            },
+            ["2024-11-03T09:30:00+00:00"],
+            id="inside_overnight_period",
+        ),
+    ],
+    indirect=["mock_site_info_weekday_weekend"],
+)
+async def test_calendar_repeated_daylight_saving_hour(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_site_info_weekday_weekend: AsyncMock,
+    expected_changes: list[str],
+) -> None:
+    """Test the next changes are scheduled ahead in the repeated hour.
+
+    Guards the bug where 01:30 resolved to its first pass, already in the past,
+    so the entity rewrote its state in an endless loop.
+    """
+    time_zone = "America/Los_Angeles"
+    site_info = mock_site_info_weekday_weekend.side_effect()
+    site_info["response"]["installation_time_zone"] = time_zone
+    mock_site_info_weekday_weekend.side_effect = lambda: deepcopy(site_info)
+    await hass.config.async_set_time_zone(time_zone)
+    # The second 01:15 local time
+    freezer.move_to("2024-11-03T09:15:00Z")
+
+    # Recorded instead of scheduled, because the loop would hang the test
+    with patch(
+        "homeassistant.components.calendar.entity.async_track_point_in_time"
+    ) as mock_track:
+        await setup_platform(hass, [Platform.CALENDAR])
+
+    changes = [
+        dt_util.as_utc(call.args[2]).isoformat() for call in mock_track.call_args_list
+    ]
+    assert changes == expected_changes
+
+
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_calendar_invalid_price(
     hass: HomeAssistant,
