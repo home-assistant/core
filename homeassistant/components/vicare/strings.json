@@ -312,6 +312,9 @@
       "collector_temperature": {
         "name": "Solar collector temperature"
       },
+      "comfort_heating_temperature": {
+        "name": "[%key:component::vicare::entity::number::comfort_heating_temperature::name%]"
+      },
       "compressor_hours": {
         "name": "Compressor hours"
       },
@@ -634,6 +637,9 @@
       "liquid_gas_temperature": {
         "name": "Liquid gas temperature"
       },
+      "normal_heating_temperature": {
+        "name": "[%key:component::vicare::entity::number::normal_heating_temperature::name%]"
+      },
       "outside_humidity": {
         "name": "Outside humidity"
       },
@@ -718,6 +724,9 @@
       },
       "primary_circuit_supply_temperature": {
         "name": "Primary circuit supply temperature"
+      },
+      "reduced_heating_temperature": {
+        "name": "[%key:component::vicare::entity::number::reduced_heating_temperature::name%]"
       },
       "return_temperature": {
         "name": "Return temperature"
