@@ -227,7 +227,6 @@ class ToGrillCoordinator(DataUpdateCoordinator[dict[tuple[int, int | None], Pack
         except BleakError as exc:
             raise DeviceFailed(f"Device failed {exc}") from exc
         except TimeoutError as exc:
-            # The connection no longer answers, start over with a new one
             self.client = None
             await client.disconnect()
             raise DeviceFailed("Device did not respond") from exc
