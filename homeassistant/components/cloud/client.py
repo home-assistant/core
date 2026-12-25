@@ -6,11 +6,11 @@ from datetime import datetime
 from http import HTTPStatus
 import logging
 from pathlib import Path
-from typing import Any, Literal, override
+from typing import Any, override
 
 import aiohttp
 from hass_nabucasa.client import CloudClient as Interface, RemoteActivationNotAllowed
-from hass_nabucasa.const import DISPATCH_REMOTE_BACKEND_UP
+from hass_nabucasa.const import DISPATCH_REMOTE_BACKEND_UP, RepairSeverity
 from hass_nabucasa.iot import REPAIR_CLOUD_MESSAGE
 from hass_nabucasa.remote import REPAIR_CLIENT_CERTIFICATE_ERROR
 from webrtc_models import RTCIceServer
@@ -472,7 +472,7 @@ class CloudClient(Interface):
         translation_key: str,
         *,
         placeholders: dict[str, str] | None = None,
-        severity: Literal["error", "warning"] = "warning",
+        severity: RepairSeverity = RepairSeverity.WARNING,
     ) -> None:
         """Create a repair issue."""
         if translation_key not in VALID_REPAIR_TRANSLATION_KEYS:

@@ -391,6 +391,7 @@ async def test_send_text_command_media_player(
     # Assert that they cannot be served after the 5 minutes expiration
     freezer.tick(timedelta(seconds=2))
     async_fire_time_changed(hass)
+    await hass.async_block_till_done()
     status, _ = await fetch_api_url(hass_client, audio_url1)
     assert status == http.HTTPStatus.NOT_FOUND
     status, _ = await fetch_api_url(hass_client, audio_url2)

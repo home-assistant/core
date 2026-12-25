@@ -7,12 +7,15 @@ from typing import Any, override
 from skoda_public_api.api_layer.open_api_client import OpenAPIClient
 from skoda_public_api.models.enums import (
     ChargingState,
+    MaxChargeCurrentAcState,
     VehicleCapability,
+    VehicleDependentParameterName,
     VehicleOperationName,
     VentilationState,
 )
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -44,6 +47,18 @@ def _charging_value(entity: SkodaEntity) -> bool | None:
     if charging.status.state in (None, ChargingState.UNKNOWN):
         return None
     return charging.status.state == ChargingState.CHARGING
+
+
+def _reduced_charging_current_value(entity: SkodaEntity) -> bool | None:
+    charging = entity.open_api_charging
+    if not charging or not charging.settings:
+        return None
+    if charging.settings.max_charge_current_ac in (
+        None,
+        MaxChargeCurrentAcState.UNKNOWN,
+    ):
+        return None
+    return charging.settings.max_charge_current_ac == MaxChargeCurrentAcState.REDUCED
 
 
 def _active_ventilation_value(entity: SkodaEntity) -> bool | None:
@@ -78,6 +93,17 @@ SWITCH_TYPES: tuple[SkodaSwitchEntityDescription, ...] = (
         is_on_fn=_active_ventilation_value,
         turn_on_fn=lambda client, vin: client.start_active_ventilation(vin),
         turn_off_fn=lambda client, vin: client.stop_active_ventilation(vin),
+    ),
+    SkodaSwitchEntityDescription(
+        key="reduced_charging_current",
+        translation_key="reduced_charging_current",
+        entity_category=EntityCategory.CONFIG,
+        required_capabilities=frozenset({VehicleCapability.CHARGING}),
+        required_operations=frozenset({VehicleOperationName.SET_CHARGING_CURRENT}),
+        required_parameters=frozenset({VehicleDependentParameterName.CHARGING_CURRENT}),
+        is_on_fn=_reduced_charging_current_value,
+        turn_on_fn=lambda client, vin: client.set_charging_current_reduced(vin, True),
+        turn_off_fn=lambda client, vin: client.set_charging_current_reduced(vin, False),
     ),
 )
 

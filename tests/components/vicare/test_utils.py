@@ -19,8 +19,13 @@ import requests
 from homeassistant.components.vicare.utils import (
     filter_state,
     get_device_name,
+    get_redirect_url,
     retry_after_from,
+    to_snake_case,
 )
+from homeassistant.core import HomeAssistant
+from homeassistant.core_config import async_process_ha_core_config
+from homeassistant.helpers import config_entry_oauth2_flow
 
 # From a real rate limit response: 2026-09-09T00:00:04.144Z.
 QUOTA_RESET_MS = 1788912004144
@@ -42,6 +47,23 @@ async def test_filter_state(
     """Test filter_state."""
 
     assert filter_state(state) == expected_result
+
+
+@pytest.mark.parametrize(
+    ("state", "expected_result"),
+    [
+        ("off", "off"),
+        ("flushCombustionChamber", "flush_combustion_chamber"),
+        ("fillCombustionChamber", "fill_combustion_chamber"),
+        ("filltimeIgnition", "filltime_ignition"),
+        ("refillIgnition", "refill_ignition"),
+        ("trailingLoad", "trailing_load"),
+    ],
+)
+async def test_to_snake_case(state: str, expected_result: str) -> None:
+    """Test to_snake_case."""
+
+    assert to_snake_case(state) == expected_result
 
 
 @pytest.mark.parametrize(
@@ -137,3 +159,17 @@ async def test_get_device_name_not_implemented() -> None:
     `Device` base class the heat pumps and boilers derive from does not.
     """
     assert get_device_name(Mock(spec=PyViCareDevice)) is None
+
+
+async def test_get_redirect_url_with_my(hass: HomeAssistant) -> None:
+    """Test the my callback is used when my is loaded."""
+    hass.config.components.add("my")
+    assert get_redirect_url(hass) == config_entry_oauth2_flow.MY_AUTH_CALLBACK_PATH
+
+
+async def test_get_redirect_url_without_my(hass: HomeAssistant) -> None:
+    """Test the host callback is used when my is not loaded."""
+    await async_process_ha_core_config(
+        hass, {"external_url": "https://example.com:8123"}
+    )
+    assert get_redirect_url(hass) == "https://example.com:8123/auth/external/callback"

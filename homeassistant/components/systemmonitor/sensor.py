@@ -42,12 +42,7 @@ from homeassistant.util import dt as dt_util, slugify
 from . import SystemMonitorConfigEntry
 from .const import CONF_PROCESS, DOMAIN, NET_IO_TYPES
 from .coordinator import SystemMonitorCoordinator
-from .util import (
-    get_all_disk_mounts,
-    get_all_network_interfaces,
-    read_cpu_temperature,
-    split_legacy_disk_resource,
-)
+from .util import read_cpu_temperature, split_legacy_disk_resource
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -725,36 +720,17 @@ IF_ADDRS_FAMILY = {
 }
 
 
-def _restore_network_entities(
-    coordinator: SystemMonitorCoordinator,
-    pending_network: set[str],
-    add_entity: Callable[[str, str, list[SystemMonitorSensor]], None],
-) -> list[SystemMonitorSensor]:
-    """Build sensor entities for newly appeared interfaces that have pending IDs."""
-    discovered = (coordinator.data.io_counters or {}).keys() | (
-        coordinator.data.addresses or {}
-    ).keys()
-    new_entities: list[SystemMonitorSensor] = []
-
-    for interface in discovered:
-        if interface.startswith("veth"):
-            continue
-        if not any(
-            slugify(f"{_type}_{interface}") in pending_network
-            for _type in NETWORK_SENSOR_TYPES
-        ):
-            continue
-        for _type in NETWORK_SENSOR_TYPES:
-            add_entity(_type, interface, new_entities)
-
-    # Remove pending networks for entities that we just added.
-    pending_network.difference_update({e.unique_id for e in new_entities})
-    coordinator.has_pending_network = bool(pending_network)
-
-    return new_entities
+def _sensor_types(sensor_argument: str) -> list[str]:
+    """Return the sensor types that take this kind of argument."""
+    return [
+        _type
+        for _type in SENSOR_TYPES
+        for prefix, argument in SENSORS_WITH_ARG.items()
+        if _type.startswith(prefix) and argument == sensor_argument
+    ]
 
 
-async def async_setup_entry(  # noqa: C901
+async def async_setup_entry(
     hass: HomeAssistant,
     entry: SystemMonitorConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
@@ -764,23 +740,22 @@ async def async_setup_entry(  # noqa: C901
     legacy_resources: set[str] = set(entry.options.get("resources", []))
     loaded_resources: set[str] = set()
     coordinator = entry.runtime_data.coordinator
-    psutil_wrapper = entry.runtime_data.psutil_wrapper
     sensor_data = coordinator.data
-
-    def get_arguments() -> dict[str, Any]:
-        """Return startup information."""
-        return {
-            "disk_arguments": get_all_disk_mounts(hass, psutil_wrapper),
-            "network_arguments": get_all_network_interfaces(hass, psutil_wrapper),
-            "fan_speed_arguments": list(sensor_data.fan_speed),
-        }
 
     cpu_temperature: float | None = None
     with contextlib.suppress(AttributeError):
         cpu_temperature = read_cpu_temperature(sensor_data.temperatures)
 
-    startup_arguments = await hass.async_add_executor_job(get_arguments)
-    startup_arguments["cpu_temperature"] = cpu_temperature
+    # Disks and network interfaces can come and go while running
+    dynamic_arguments: dict[str, set[str]] = {
+        "disk_arguments": set(sensor_data.disk_mounts),
+        "network_arguments": set(sensor_data.network_interfaces),
+    }
+    startup_arguments: dict[str, Any] = {
+        **dynamic_arguments,
+        "fan_speed_arguments": list(sensor_data.fan_speed),
+        "cpu_temperature": cpu_temperature,
+    }
     startup_arguments["processes"] = entry.options.get(BINARY_SENSOR_DOMAIN, {}).get(
         CONF_PROCESS, []
     )
@@ -870,9 +845,6 @@ async def async_setup_entry(  # noqa: C901
                     )
                 )
 
-    pending_network: set[str] = set()
-    net_prefixes = tuple(f"{_type}_" for _type in NETWORK_SENSOR_TYPES)
-
     @callback
     def clean_obsolete_entities() -> None:
         """Remove entities which are disabled and not supported from setup."""
@@ -881,57 +853,59 @@ async def async_setup_entry(  # noqa: C901
             entry.entry_id
         )
         for entity in entities:
-            if entity.unique_id not in loaded_resources:
-                # We ignore entities that are disabled AND not present on the system
-                if entity.disabled is True and (
+            if (
+                entity.unique_id not in loaded_resources
+                and entity.disabled is True
+                and (
                     entity_id := entity_registry.async_get_entity_id(
                         SENSOR_DOMAIN, DOMAIN, entity.unique_id
                     )
-                ):
-                    entity_registry.async_remove(entity_id)
-                # Missing enabled entities may appear later, so we monitor them.
-                elif (
-                    not entity.disabled
-                    and entity.domain == SENSOR_DOMAIN
-                    and entity.unique_id.startswith(net_prefixes)
-                    and not any(
-                        entity.unique_id.startswith(f"{_type}_veth")
-                        for _type in NETWORK_SENSOR_TYPES
-                    )
-                ):
-                    pending_network.add(entity.unique_id)
-                    coordinator.has_pending_network = True
+                )
+            ):
+                entity_registry.async_remove(entity_id)
 
     clean_obsolete_entities()
 
     async_add_entities(entities)
 
-    remove_network_listener: Callable[[], None] | None = None
-
     @callback
-    def _async_remove_network_listener() -> None:
-        nonlocal remove_network_listener
-        if remove_network_listener is not None:
-            remove_network_listener()
-            remove_network_listener = None
+    def _async_update_dynamic_entities() -> None:
+        """Add entities for new disks and network interfaces.
 
-    @callback
-    def _async_check_new_network_interfaces() -> None:
-        """Restore enabled network entities when their interface appears."""
-        if new_entities := _restore_network_entities(
-            coordinator,
-            pending_network,
-            add_sensor_entity,
-        ):
+        Disabled entities of removed ones are removed. Enabled entities are
+        kept, so they work again when the disk or network interface returns.
+        """
+        entity_registry = er.async_get(hass)
+        current_arguments = {
+            "disk_arguments": coordinator.data.disk_mounts,
+            "network_arguments": coordinator.data.network_interfaces,
+        }
+        new_entities: list[SystemMonitorSensor] = []
+        for sensor_argument, arguments in current_arguments.items():
+            known_arguments = dynamic_arguments[sensor_argument]
+            for _type in _sensor_types(sensor_argument):
+                for argument in arguments - known_arguments:
+                    add_sensor_entity(_type, argument, new_entities)
+                # Arguments such as "/media/a" and "/media/A" share a unique ID
+                current_ids = {slugify(f"{_type}_{argument}") for argument in arguments}
+                for argument in known_arguments - arguments:
+                    unique_id = slugify(f"{_type}_{argument}")
+                    if unique_id in current_ids:
+                        continue
+                    if (
+                        entity_id := entity_registry.async_get_entity_id(
+                            SENSOR_DOMAIN, DOMAIN, unique_id
+                        )
+                    ) and entity_registry.entities[entity_id].disabled:
+                        entity_registry.async_remove(entity_id)
+                        loaded_resources.discard(unique_id)
+            dynamic_arguments[sensor_argument] = set(arguments)
+        if new_entities:
             async_add_entities(new_entities)
-        if not pending_network:
-            _async_remove_network_listener()
 
-    if pending_network:
-        remove_network_listener = coordinator.async_add_listener(
-            _async_check_new_network_interfaces
-        )
-        entry.async_on_unload(_async_remove_network_listener)
+    entry.async_on_unload(
+        coordinator.async_add_listener(_async_update_dynamic_entities)
+    )
 
 
 class SystemMonitorSensor(CoordinatorEntity[SystemMonitorCoordinator], SensorEntity):
@@ -973,9 +947,9 @@ class SystemMonitorSensor(CoordinatorEntity[SystemMonitorCoordinator], SensorEnt
     @override
     async def async_added_to_hass(self) -> None:
         """When added to hass."""
-        self.coordinator.update_subscribers[
-            self.entity_description.add_to_update(self)
-        ].add(self._attr_unique_id)
+        self.coordinator.update_subscribers.setdefault(
+            self.entity_description.add_to_update(self), set()
+        ).add(self._attr_unique_id)
         return await super().async_added_to_hass()
 
     @override
@@ -999,6 +973,11 @@ class SystemMonitorSensor(CoordinatorEntity[SystemMonitorCoordinator], SensorEnt
     @override
     def available(self) -> bool:
         """Return if entity is available."""
+        if (
+            self.entity_description.key in NETWORK_SENSOR_TYPES
+            and self.argument not in self.coordinator.data.network_interfaces
+        ):
+            return False
         if self.entity_description.none_is_unavailable:
             return (
                 self.coordinator.last_update_success is True

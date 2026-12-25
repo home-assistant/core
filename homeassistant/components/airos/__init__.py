@@ -3,8 +3,6 @@
 import logging
 
 from aiohttp import ClientSession, TCPConnector
-from airos.airos6 import AirOS6
-from airos.airos8 import AirOS8
 from airos.exceptions import (
     AirOSConnectionAuthenticationError,
     AirOSConnectionSetupError,
@@ -13,8 +11,8 @@ from airos.exceptions import (
     AirOSKeyDataMissingError,
     AirOSTLSCompatibilityError,
 )
-from airos.gigabeam import AirOSGigaBeam, is_gigabeam
-from airos.helpers import DetectDeviceData, async_get_firmware_data
+from airos.helpers import DetectDeviceData, async_get_firmware_data, get_device_class
+from airos.wave import WAVE_FAMILY
 
 from homeassistant.const import (
     CONF_HOST,
@@ -116,14 +114,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AirOSConfigEntry) -> Non
             translation_domain=DOMAIN, translation_key="unknown"
         ) from err
 
-    airos_class: type[AirOS8 | AirOS6 | AirOSGigaBeam] = (
-        AirOS8 if device_data["fw_major"] == 8 else AirOS6
-    )
-    # GigaBeam runs its own firmware line (v1.x), detect it by model
-    if is_gigabeam(device_data["devmodel"]):
-        airos_class = AirOSGigaBeam
-
-    airos_device = airos_class(**conn_data)
+    airos_device = get_device_class(device_data)(**conn_data)
 
     data_coordinator = AirOSDataUpdateCoordinator(
         hass, entry, device_data, airos_device
@@ -133,7 +124,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AirOSConfigEntry) -> Non
         await data_coordinator.async_config_entry_first_refresh()
 
         firmware_coordinator: AirOSFirmwareUpdateCoordinator | None = None
-        if device_data["fw_major"] >= 8:
+        # The library does not check for Wave firmware updates by default
+        if device_data["family"] != WAVE_FAMILY and device_data["fw_major"] >= 8:
             firmware_coordinator = AirOSFirmwareUpdateCoordinator(
                 hass, entry, airos_device
             )

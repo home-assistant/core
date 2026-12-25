@@ -1,4 +1,4 @@
-"""Tests for the ElevenLabs TTS entity."""
+"""Tests for the ElevenLabs integration setup."""
 
 from unittest.mock import MagicMock
 

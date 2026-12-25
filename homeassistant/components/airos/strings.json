@@ -182,11 +182,23 @@
       "radio_60ghz_connected_time": {
         "name": "60 GHz connected time"
       },
+      "radio_60ghz_dl_link_score": {
+        "name": "60 GHz download link score"
+      },
+      "radio_60ghz_eirp": {
+        "name": "60 GHz radiated power"
+      },
+      "radio_60ghz_remote_signal": {
+        "name": "60 GHz remote signal"
+      },
       "radio_60ghz_signal": {
         "name": "60 GHz signal"
       },
       "radio_60ghz_snr": {
         "name": "60 GHz signal-to-noise ratio"
+      },
+      "radio_60ghz_ul_link_score": {
+        "name": "60 GHz upload link score"
       },
       "radio_60ghz_uptime": {
         "name": "60 GHz link uptime"
