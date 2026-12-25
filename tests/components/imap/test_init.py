@@ -18,12 +18,11 @@ from pytest_homeassistant.common import (
 )
 
 from homeassistant.components.imap import DOMAIN
-from homeassistant.components.imap.const import CONF_CHARSET
-from homeassistant.components.imap.coordinator import MAX_ERRORS
+from homeassistant.components.imap.const import CONF_CHARSET, MAX_ERRORS
 from homeassistant.components.imap.errors import InvalidAuth, InvalidFolder
 from homeassistant.components.sensor import SensorStateClass
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.setup import async_setup_component
@@ -407,20 +406,25 @@ async def test_recover_from_rejected_logins(
 
     login_ok = mock_imap_protocol.login.side_effect
     login_rejected = AsyncMock(return_value=Response("NO", []))
-    rejections = iter([login_rejected] * (MAX_ERRORS - 1))
+    rejected = [login_rejected] * (MAX_ERRORS - 1)
+    logins = iter([*rejected, login_ok, *rejected])
 
     async def login(user: str, password: str) -> Response:
-        return await next(rejections, login_ok)(user, password)
+        return await next(logins, login_ok)(user, password)
 
     mock_imap_protocol.login.reset_mock()
     mock_imap_protocol.login.side_effect = login
-    mock_imap_protocol.noop.side_effect = [AioImapException("lost"), *[None] * 20]
+    # The connection is lost again after the first successful login
+    mock_imap_protocol.noop.side_effect = [
+        *[AioImapException("lost")] * 2,
+        *[None] * 20,
+    ]
 
     for _ in range(10):
         async_fire_time_changed(hass, utcnow() + timedelta(seconds=60))
         await hass.async_block_till_done()
 
-    assert mock_imap_protocol.login.await_count >= MAX_ERRORS
+    assert mock_imap_protocol.login.await_count >= 2 * MAX_ERRORS
     assert hass.states.get("sensor.imap_email_email_com_messages").state == "0"
     assert not hass.config_entries.flow.async_progress()
 
@@ -456,7 +460,7 @@ async def test_rejected_login_starts_reauth(
 
     # A manual update must not try to log in again
     await hass.services.async_call(
-        "homeassistant", "update_entity", {"entity_id": entity_id}, blocking=True
+        "homeassistant", "update_entity", {ATTR_ENTITY_ID: entity_id}, blocking=True
     )
     for _ in range(5):
         async_fire_time_changed(hass, utcnow() + timedelta(seconds=60))
@@ -464,6 +468,47 @@ async def test_rejected_login_starts_reauth(
 
     assert mock_imap_protocol.login.await_count == MAX_ERRORS
     assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+    # Actions must not try to log in either
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN,
+            "seen",
+            {"entry": config_entry.entry_id, "uid": "1"},
+            blocking=True,
+        )
+    assert mock_imap_protocol.login.await_count == MAX_ERRORS
+
+
+@pytest.mark.parametrize("imap_has_capability", [True], ids=["push"])
+async def test_update_entity_during_login_backoff(
+    hass: HomeAssistant, mock_imap_protocol: MagicMock
+) -> None:
+    """Test a manual update does not start a second push loop."""
+    assert await async_setup_component(hass, "homeassistant", {})
+    mock_imap_protocol.wait_server_push.side_effect = AioImapException("lost")
+    config_entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG)
+    config_entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    mock_imap_protocol.login.reset_mock()
+    mock_imap_protocol.login.side_effect = None
+    mock_imap_protocol.login.return_value = Response("NO", [])
+    async_fire_time_changed(hass, utcnow() + timedelta(seconds=60))
+    await hass.async_block_till_done()
+    assert mock_imap_protocol.login.await_count == 1
+
+    await hass.services.async_call(
+        "homeassistant",
+        "update_entity",
+        {ATTR_ENTITY_ID: "sensor.imap_email_email_com_messages"},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    assert mock_imap_protocol.login.await_count == 1
 
 
 @pytest.mark.parametrize("imap_has_capability", [True, False], ids=["push", "poll"])

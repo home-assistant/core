@@ -46,6 +46,7 @@ from .const import (
     CONF_SSL_CIPHER_LIST,
     DEFAULT_MAX_MESSAGE_SIZE,
     DOMAIN,
+    MAX_ERRORS,
     MESSAGE_DATA_OPTIONS,
 )
 from .errors import InvalidAuth, InvalidFolder
@@ -58,7 +59,6 @@ _LOGGER = logging.getLogger(__name__)
 BACKOFF_TIME = 10
 
 EVENT_IMAP = "imap_content"
-MAX_ERRORS = 3
 MAX_EVENT_DATA_BYTES = 32168
 
 DIAGNOSTICS_ATTRIBUTES = ["date", "initial"]
@@ -273,6 +273,7 @@ class ImapDataUpdateCoordinator(DataUpdateCoordinator[int | None]):
         """Connect to imap server."""
         if self.imap_client is None:
             self.imap_client = await connect_to_server(self.config_entry.data)
+            self.auth_errors = 0
 
     async def _async_process_event(self, last_message_uid: str) -> None:
         """Send a event for the last message if the last message was changed."""
@@ -466,7 +467,6 @@ class ImapPollingDataUpdateCoordinator(ImapDataUpdateCoordinator):
                 raise UpdateFailed from ex
             raise ConfigEntryAuthFailed from ex
 
-        self.auth_errors = 0
         return messages
 
 
@@ -493,6 +493,8 @@ class ImapPushDataUpdateCoordinator(ImapDataUpdateCoordinator):
     @override
     async def async_start(self) -> None:
         """Start coordinator."""
+        if self._push_wait_task and not self._push_wait_task.done():
+            return
         self._push_wait_task = self.hass.async_create_background_task(
             self._async_wait_push_loop(), "Wait for IMAP data push"
         )
@@ -533,7 +535,6 @@ class ImapPushDataUpdateCoordinator(ImapDataUpdateCoordinator):
                 await asyncio.sleep(BACKOFF_TIME)
                 continue
             else:
-                self.auth_errors = 0
                 self.async_set_updated_data(self.number_of_messages)
 
             try:
