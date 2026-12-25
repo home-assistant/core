@@ -143,7 +143,7 @@ async def test_setup_scanner_imports_yaml(
     entries = hass.config_entries.async_entries(DOMAIN)
     assert len(entries) == 1
     assert entries[0].source == SOURCE_IMPORT
-    assert entries[0].minor_version == 2
+    assert entries[0].version == 2
     assert entries[0].data == {**MOCK_CONFIG, **expected}
 
 

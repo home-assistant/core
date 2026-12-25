@@ -92,7 +92,9 @@ async def test_host_formats(
     expected_port: int | None,
 ) -> None:
     """Test stored hosts with a port or bracketed IPv6 address still connect."""
-    entry = MockConfigEntry(domain=DOMAIN, data={**MOCK_CONFIG, CONF_HOST: host})
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={**MOCK_CONFIG, CONF_HOST: host}, version=2
+    )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
@@ -176,12 +178,12 @@ async def test_only_wifi_clients_are_polled(
 
 @pytest.mark.usefixtures("mock_ubus_client")
 async def test_migrate_dhcp_software(hass: HomeAssistant) -> None:
-    """Test the DHCP software is dropped from an entry of minor version 1."""
+    """Test the DHCP software is dropped from an entry of version 1."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         data={**MOCK_CONFIG, "dhcp_software": "odhcpd"},
         title=MOCK_HOST,
-        minor_version=1,
+        version=1,
     )
     entry.add_to_hass(hass)
 
@@ -189,8 +191,8 @@ async def test_migrate_dhcp_software(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.LOADED
-    assert entry.version == 1
-    assert entry.minor_version == 2
+    assert entry.version == 2
+    assert entry.minor_version == 1
     assert entry.data == MOCK_CONFIG
 
 

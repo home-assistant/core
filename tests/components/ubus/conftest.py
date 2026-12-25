@@ -77,9 +77,7 @@ def mock_setup_entry() -> Generator[AsyncMock]:
 @pytest.fixture
 def mock_config_entry() -> MockConfigEntry:
     """Return a mock config entry."""
-    return MockConfigEntry(
-        domain=DOMAIN, data=MOCK_CONFIG, title=MOCK_HOST, minor_version=2
-    )
+    return MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG, title=MOCK_HOST, version=2)
 
 
 @pytest.fixture

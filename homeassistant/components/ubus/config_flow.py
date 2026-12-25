@@ -31,8 +31,7 @@ STEP_USER_DATA_SCHEMA = probatio.Schema(
 class UbusConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for OpenWrt (ubus)."""
 
-    VERSION = 1
-    MINOR_VERSION = 2
+    VERSION = 2
 
     async def _async_validate_connection(self, data: dict[str, Any]) -> None:
         """Validate that we can log in to the router with the given configuration."""
