@@ -92,10 +92,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: LibreSyncConfigEntry) ->
     update_device = _device_updater(hass, device.id)
     entry.async_on_unload(client.subscribe(update_device))
     update_device(client.state)
-    unsubscribe_logger = client.subscribe(
-        _availability_logger(entry.data[CONF_HOST], client.state.available)
-    )
+    log_availability = _availability_logger(host)
+    unsubscribe_logger = client.subscribe(log_availability)
     entry.async_on_unload(unsubscribe_logger)
+    # The hub may have dropped again while the LSSDP query was pending.
+    log_availability(client.state)
 
     @callback
     def stop_logging(_event: Event) -> None:
@@ -126,8 +127,9 @@ def _device_updater(
     return update
 
 
-def _availability_logger(host: str, available: bool) -> Callable[[DeviceState], None]:
-    """Log the hub going unavailable and coming back, once per entry."""
+def _availability_logger(host: str) -> Callable[[DeviceState], None]:
+    """Log a connected hub going unavailable and coming back, once per entry."""
+    available = True
 
     @callback
     def log(state: DeviceState) -> None:

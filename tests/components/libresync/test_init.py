@@ -193,6 +193,22 @@ async def test_outage_logged_once(
     assert {record.levelno for record in records} == {logging.INFO}
 
 
+async def test_outage_during_setup_logged(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_client: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a hub that connects and drops before setup ends is logged."""
+    caplog.set_level(logging.INFO, logger="homeassistant.components.libresync")
+    mock_client.state = STATE.evolve(available=False)
+    await setup_integration(hass, mock_config_entry)
+    assert caplog.text.count(f"The hub at {HOST} is unavailable") == 1
+
+    push(mock_client, STATE)
+    assert caplog.text.count(f"The hub at {HOST} is back online") == 1
+
+
 async def test_outage_not_logged_on_unload(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
