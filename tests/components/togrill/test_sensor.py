@@ -4,6 +4,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock, patch
 
+from bleak.exc import BleakError
 from freezegun import freeze_time
 from habluetooth import BluetoothServiceInfoBleak
 import pytest
@@ -155,11 +156,19 @@ async def test_device_disconnected(
     assert state.state == "unavailable"
 
 
+@pytest.mark.parametrize(
+    "disconnect_error",
+    [
+        pytest.param(None, id="disconnected"),
+        pytest.param(BleakError("Some error"), id="disconnect_failed"),
+    ],
+)
 async def test_device_not_responding(
     hass: HomeAssistant,
     mock_entry: MockConfigEntry,
     mock_client: Mock,
     mock_client_class: Mock,
+    disconnect_error: Exception | None,
 ) -> None:
     """Test that a device that stops responding is connected to again."""
     inject_bluetooth_service_info(hass, TOGRILL_SERVICE_INFO)
@@ -173,6 +182,7 @@ async def test_device_not_responding(
     assert state.state == "0"
 
     mock_client.write.side_effect = TimeoutError
+    mock_client.disconnect.side_effect = disconnect_error
 
     async_fire_time_changed(hass, dt_util.utcnow() + SCAN_INTERVAL)
     await hass.async_block_till_done()
@@ -183,6 +193,7 @@ async def test_device_not_responding(
     mock_client.disconnect.assert_awaited_once()
 
     mock_client.write.side_effect = None
+    mock_client.disconnect.side_effect = None
 
     async_fire_time_changed(hass, dt_util.utcnow() + SCAN_INTERVAL)
     await hass.async_block_till_done()

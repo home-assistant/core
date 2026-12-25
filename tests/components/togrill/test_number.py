@@ -389,24 +389,16 @@ async def test_set_number(
 
 
 @pytest.mark.parametrize(
-    ("error", "message", "disconnects"),
+    ("error", "message"),
     [
         pytest.param(
             BleakError("Some error"),
             "Communication failed with the device",
-            0,
             id="bleak",
-        ),
-        pytest.param(
-            TimeoutError(),
-            "Communication failed with the device",
-            1,
-            id="timeout",
         ),
         pytest.param(
             BaseError("Some error"),
             "Data was rejected by device",
-            0,
             id="base",
         ),
     ],
@@ -417,7 +409,6 @@ async def test_set_number_write_error(
     mock_client: Mock,
     error,
     message,
-    disconnects: int,
 ) -> None:
     """Test the number set."""
 
@@ -447,7 +438,58 @@ async def test_set_number_write_error(
             blocking=True,
         )
 
-    assert mock_client.disconnect.await_count == disconnects
+    mock_client.disconnect.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "disconnect_error",
+    [
+        pytest.param(None, id="disconnected"),
+        pytest.param(BleakError("Some error"), id="disconnect_failed"),
+    ],
+)
+async def test_set_number_write_timeout(
+    hass: HomeAssistant,
+    mock_entry: MockConfigEntry,
+    mock_client: Mock,
+    mock_client_class: Mock,
+    disconnect_error: Exception | None,
+) -> None:
+    """Test that a write that times out connects again."""
+
+    inject_bluetooth_service_info(hass, TOGRILL_SERVICE_INFO)
+
+    await setup_entry(hass, mock_entry, [Platform.NUMBER])
+
+    mock_client.mocked_notify(
+        PacketA8Notify(
+            probe=1,
+            alarm_type=PacketA8Notify.AlarmType.TEMPERATURE_TARGET,
+            temperature_1=50.0,
+        ),
+    )
+    mock_client.write.side_effect = [TimeoutError, None, None]
+    mock_client.disconnect.side_effect = disconnect_error
+
+    with pytest.raises(
+        HomeAssistantError, match="Communication failed with the device"
+    ):
+        await hass.services.async_call(
+            NUMBER_DOMAIN,
+            NumberService.SET_VALUE,
+            service_data={
+                NumberServiceArgument.VALUE: 100,
+            },
+            target={
+                TargetKey.ENTITY_ID: "number.pro_05_probe_1_target_temperature",
+            },
+            blocking=True,
+        )
+    await hass.async_block_till_done()
+
+    mock_client.disconnect.assert_awaited_once()
+    assert mock_client_class.connect.await_count == 2
+    mock_client.disconnect.side_effect = None
 
 
 async def test_set_number_timeout_after_reconnect(

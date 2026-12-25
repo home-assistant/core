@@ -188,7 +188,11 @@ class ToGrillCoordinator(DataUpdateCoordinator[dict[tuple[int, int | None], Pack
         if self.client is not client:
             return
         self.client = None
-        await client.disconnect()
+        try:
+            await client.disconnect()
+        except BleakError, TimeoutError:
+            self.logger.debug("Failed to disconnect", exc_info=True)
+        self._debounced_refresh.async_schedule_call()
 
     async def _get_connected_client(self) -> Client:
         if self.client:
