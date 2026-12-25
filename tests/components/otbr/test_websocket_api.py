@@ -1683,6 +1683,60 @@ async def test_delete_ephemeral_key_by_key(
 
 
 @pytest.mark.usefixtures("otbr_config_entry_multipan")
+async def test_delete_used_ephemeral_key_after_conflict(
+    aioclient_mock: AiohttpClientMocker,
+    websocket_client: MockHAClientWebSocket,
+) -> None:
+    """Test deleting a used key leaves a key of another controller alone."""
+    responses = [
+        AiohttpClientMockResponse(
+            "POST",
+            URL(f"{BASE_URL}/node/ba-epskc/key"),
+            json={"tap": "700855744", "port": 49154},
+        ),
+        # Another controller activated a key first
+        AiohttpClientMockResponse(
+            "POST", URL(f"{BASE_URL}/node/ba-epskc/key"), status=HTTPStatus.CONFLICT
+        ),
+    ]
+
+    async def activate(method: str, url: URL, data: Any) -> AiohttpClientMockResponse:
+        return responses.pop(0)
+
+    aioclient_mock.put(f"{BASE_URL}/node/ba-epskc/state")
+    aioclient_mock.get(
+        f"{BASE_URL}/node/ba-epskc/key", json={"state": "stopped", "port": 0}
+    )
+    aioclient_mock.post(f"{BASE_URL}/node/ba-epskc/key", side_effect=activate)
+    aioclient_mock.delete(f"{BASE_URL}/node/ba-epskc/key")
+    create_msg = {
+        "type": "otbr/create_ephemeral_key",
+        "extended_address": TEST_BORDER_AGENT_EXTENDED_ADDRESS.hex(),
+    }
+
+    with patch(
+        "python_otbr_api.OTBR.get_extended_address",
+        return_value=TEST_BORDER_AGENT_EXTENDED_ADDRESS,
+    ):
+        await websocket_client.send_json_auto_id(create_msg)
+        assert (await websocket_client.receive_json())["success"]
+        await websocket_client.send_json_auto_id(create_msg)
+        msg = await websocket_client.receive_json()
+        assert msg["error"]["code"] == "ephemeral_key_in_use"
+        await websocket_client.send_json_auto_id(
+            {
+                "type": "otbr/delete_ephemeral_key",
+                "extended_address": TEST_BORDER_AGENT_EXTENDED_ADDRESS.hex(),
+                "ephemeral_key": "700855744",
+            }
+        )
+        msg = await websocket_client.receive_json()
+
+    assert msg["success"]
+    assert not any(call[0] == "DELETE" for call in aioclient_mock.mock_calls)
+
+
+@pytest.mark.usefixtures("otbr_config_entry_multipan")
 async def test_ephemeral_key_lifetime_counts_from_request(
     aioclient_mock: AiohttpClientMocker,
     websocket_client: MockHAClientWebSocket,

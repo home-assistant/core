@@ -273,6 +273,10 @@ class OTBRData:
                 EphemeralKeyState.STOPPED,
             ):
                 raise EphemeralKeyInUse
+            # Another controller may activate the next key, which closing the old
+            # dialog must not revoke
+            self.active_ephemeral_key = None
+            self.active_ephemeral_key_expires = None
 
         # The feature has to be enabled before a key can be activated
         await self.api.set_ephemeral_key_enabled(True)
