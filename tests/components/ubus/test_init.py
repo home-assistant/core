@@ -291,6 +291,53 @@ async def test_concurrent_setup_contests_the_zone_once(
     )
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_zone_rename_refreshes_the_reported_name(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """A renamed zone refreshes the name the tracker reports (§3.5).
+
+    A non-home verdict caches the zone's friendly name; with polling
+    disabled nothing re-evaluates on its own, so the zone listener
+    re-evaluates on the rename — otherwise the tracker reports the old
+    name indefinitely.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=CEV_2,
+        data={CONF_ZONE: "zone.work"},
+        title="zone.work",
+        subentries_data=[router_subentry(host=MOCK_HOST)],
+        pref_disable_polling=True,
+    )
+    entry.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    # The polling-disabled first round hangs off a zero-delay follow-up
+    # timer: fire it, then let the round settle.
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The polling-disabled follow-up sights the phone in zone.work.
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == "Work"
+
+    # The zone is renamed: the cached name is stale until the listener
+    # re-evaluates.
+    zone = hass.states.get("zone.work")
+    hass.states.async_set(
+        "zone.work", zone.state, {**zone.attributes, "friendly_name": "Office"}
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get(entity_id).state == "Office"
+
+
 async def test_clean_load_deletes_the_entrys_repairs(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,

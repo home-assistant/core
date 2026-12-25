@@ -569,22 +569,30 @@ async def async_setup_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None
             hass.config_entries.async_schedule_reload(entry.entry_id)
 
     @callback
-    def _async_zone_removed(event: Event[EventStateChangedData]) -> None:
-        """Re-check a zone removal before reloading for it (§3.1).
+    def _async_zone_changed(event: Event[EventStateChangedData]) -> None:
+        """Re-check a zone removal; refresh verdicts on a rename (§3.1, §3.5).
 
         A YAML zone reload removes and re-adds the zone entity within a
         blink; reloading into that gap fails validation with the zone
-        missing and strands a healthy entry in SETUP_ERROR.
+        missing and strands a healthy entry in SETUP_ERROR. A rename keeps
+        the entry healthy, but a non-home verdict caches the zone's
+        friendly name: with polling disabled nothing re-evaluates on its
+        own, so the trackers would report the old name until the next poll.
         """
-        if event.data["new_state"] is None:
+        new_state = event.data["new_state"]
+        if new_state is None:
             entry.async_on_unload(
                 async_call_later(
                     hass, _ZONE_RECHECK_SECONDS, _async_recheck_zone_removed
                 )
             )
+        elif (old_state := event.data["old_state"]) is not None and (
+            old_state.name != new_state.name
+        ):
+            hass.data[DATA_KEY].async_reevaluate()
 
     entry.async_on_unload(
-        async_track_state_change_event(hass, [zone_id], _async_zone_removed)
+        async_track_state_change_event(hass, [zone_id], _async_zone_changed)
     )
 
     # A clean load resolves the entry's zone-binding and migration repairs (§9).

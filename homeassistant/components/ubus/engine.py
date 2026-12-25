@@ -492,6 +492,18 @@ class PresenceEngine:
         return self._devices.setdefault(mac, _Device())
 
     @callback
+    @callback
+    def async_reevaluate(self) -> None:
+        """Re-evaluate every device and publish the changed verdicts.
+
+        Zone-bound surfaces call this when a zone changes in a way the
+        verdicts cache: a non-home verdict names the device's zone with the
+        zone's friendly name (§3.5), so a rename leaves the old name
+        reported until the next evaluation — and with polling disabled there
+        is none.
+        """
+        self._evaluate()
+
     def _evaluate(self) -> None:
         """Re-evaluate every known device; deliver the changed verdicts."""
         now = dt_util.utcnow()
