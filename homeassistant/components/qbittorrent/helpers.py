@@ -1,17 +1,39 @@
 """Helper functions for qBittorrent."""
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any, cast
 
 from qbittorrentapi import Client, TorrentDictionary, TorrentInfoList
 
+from homeassistant.const import (
+    CONF_API_KEY,
+    CONF_PASSWORD,
+    CONF_URL,
+    CONF_USERNAME,
+    CONF_VERIFY_SSL,
+)
 
-def setup_client(url: str, username: str, password: str, verify_ssl: bool) -> Client:
-    """Create a qBittorrent client."""
+
+def setup_client(data: Mapping[str, Any]) -> Client:
+    """Create a qBittorrent client and check that its credentials work."""
+    if CONF_API_KEY in data:
+        client = Client(
+            data[CONF_URL],
+            api_key=data[CONF_API_KEY],
+            VERIFY_WEBUI_CERTIFICATE=data[CONF_VERIFY_SSL],
+        )
+        # With an API key, auth_log_in() also raises LoginFailed for connection errors
+        client.app_version()
+        return client
+
     client = Client(
-        url, username=username, password=password, VERIFY_WEBUI_CERTIFICATE=verify_ssl
+        data[CONF_URL],
+        username=data[CONF_USERNAME],
+        password=data[CONF_PASSWORD],
+        VERIFY_WEBUI_CERTIFICATE=data[CONF_VERIFY_SSL],
     )
-    client.auth_log_in(username, password)
+    client.auth_log_in()
     return client
 
 
