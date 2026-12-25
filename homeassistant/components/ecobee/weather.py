@@ -1,7 +1,7 @@
 """Support for displaying weather info from Ecobee API."""
 
 from datetime import timedelta
-from typing import override
+from typing import TYPE_CHECKING, override
 
 from pyecobee.const import ECOBEE_STATE_UNKNOWN
 
@@ -43,6 +43,8 @@ async def async_setup_entry(
 ) -> None:
     """Set up the ecobee weather platform."""
     data = config_entry.runtime_data
+    if TYPE_CHECKING:
+        assert data.ecobee.thermostats is not None
     dev = []
     for index in range(len(data.ecobee.thermostats)):
         thermostat = data.ecobee.get_thermostat(index)

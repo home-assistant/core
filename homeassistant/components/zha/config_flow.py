@@ -1077,6 +1077,7 @@ class ZhaOptionsFlowHandler(BaseZhaFlow, OptionsFlow):
     def __init__(self, config_entry: ConfigEntry) -> None:
         """Initialize options flow."""
         super().__init__()
+        self._setup_attempted = False
         self._radio_mgr.device_path = config_entry.data[CONF_DEVICE][CONF_DEVICE_PATH]
         self._radio_mgr.device_settings = config_entry.data[CONF_DEVICE]
         self._radio_mgr.radio_type = RadioType[config_entry.data[CONF_RADIO_TYPE]]
@@ -1158,6 +1159,7 @@ class ZhaOptionsFlowHandler(BaseZhaFlow, OptionsFlow):
 
         # Reload ZHA after we finish
         await self.hass.config_entries.async_setup(self.config_entry.entry_id)
+        self._setup_attempted = True
 
         return self.async_abort(reason="reconfigure_successful")
 
@@ -1165,12 +1167,12 @@ class ZhaOptionsFlowHandler(BaseZhaFlow, OptionsFlow):
     @override
     def async_remove(self):
         """Maybe reload ZHA if the flow is aborted."""
-        if self.config_entry.state not in (
+        # Don't set ZHA up a second time if the flow already finished and did so
+        if self._setup_attempted or self.config_entry.state not in (
             ConfigEntryState.SETUP_ERROR,
             ConfigEntryState.NOT_LOADED,
         ):
             return
 
-        self.hass.async_create_task(
-            self.hass.config_entries.async_setup(self.config_entry.entry_id)
-        )
+        # Unlike `async_setup`, a reload also handles an entry in SETUP_ERROR
+        self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
