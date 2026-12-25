@@ -103,9 +103,25 @@ async def test_failed_connect(
     assert result["reason"] == "failed_to_read_config"
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(BleakError("something went wrong"), id="bleak"),
+        pytest.param(TimeoutError(), id="timeout"),
+    ],
+)
+@pytest.mark.parametrize(
+    "disconnect_error",
+    [
+        pytest.param(None, id="disconnected"),
+        pytest.param(BleakError("Some error"), id="disconnect_failed"),
+    ],
+)
 async def test_failed_read(
     hass: HomeAssistant,
     mock_client: Mock,
+    error: Exception,
+    disconnect_error: Exception | None,
 ) -> None:
     """Test failure to read from device."""
 
@@ -117,7 +133,8 @@ async def test_failed_read(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
 
-    mock_client.read.side_effect = BleakError("something went wrong")
+    mock_client.read.side_effect = error
+    mock_client.disconnect.side_effect = disconnect_error
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],

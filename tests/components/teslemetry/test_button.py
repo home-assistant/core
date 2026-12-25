@@ -114,6 +114,69 @@ async def test_keep_accessory_power_firmware_gate(
     ) == expected
 
 
+@pytest.mark.parametrize(
+    ("firmware", "expected"),
+    [
+        pytest.param("2026.40", False, id="below_threshold"),
+        pytest.param("2026.44", True, id="at_threshold"),
+    ],
+)
+async def test_battery_preconditioning_firmware_gate(
+    hass: HomeAssistant,
+    mock_metadata: AsyncMock,
+    firmware: str,
+    expected: bool,
+) -> None:
+    """Tests that battery preconditioning buttons require firmware >= 2026.44."""
+
+    metadata = deepcopy(METADATA)
+    metadata["vehicles"][VIN]["firmware"] = firmware
+    mock_metadata.return_value = metadata
+
+    await setup_platform(hass, [Platform.BUTTON])
+
+    assert hass.states.get("button.test_wake") is not None
+    assert (
+        hass.states.get("button.test_start_battery_preconditioning") is not None
+    ) == expected
+    assert (
+        hass.states.get("button.test_stop_battery_preconditioning") is not None
+    ) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "func"),
+    [
+        ("start_battery_preconditioning", "manual_preconditioning_start"),
+        ("stop_battery_preconditioning", "manual_preconditioning_stop"),
+    ],
+)
+async def test_press_battery_preconditioning(
+    hass: HomeAssistant,
+    mock_metadata: AsyncMock,
+    name: str,
+    func: str,
+) -> None:
+    """Test pressing the battery preconditioning buttons."""
+    metadata = deepcopy(METADATA)
+    metadata["vehicles"][VIN]["firmware"] = "2026.44"
+    mock_metadata.return_value = metadata
+
+    await setup_platform(hass, [Platform.BUTTON])
+
+    with patch(
+        f"tesla_fleet_api.teslemetry.Vehicle.{func}",
+        return_value=COMMAND_OK,
+    ) as command:
+        await hass.services.async_call(
+            BUTTON_DOMAIN,
+            ButtonService.PRESS,
+            {TargetKey.ENTITY_ID: [f"button.test_{name}"]},
+            blocking=True,
+        )
+        command.assert_called_once_with()
+
+
 async def test_press_insufficient_credits(
     hass: HomeAssistant, issue_registry: ir.IssueRegistry
 ) -> None:

@@ -71,7 +71,7 @@ async def test_config_flow_location_out_benelux(
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
-    assert result["errors"] == {CONF_LOCATION: "out_of_benelux"}
+    assert result["errors"] == {CONF_LOCATION: "out_of_be_lux"}
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],

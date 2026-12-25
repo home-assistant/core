@@ -228,6 +228,15 @@ OBSERVATION_SENSORS: tuple[ForecaSensorEntityDescription[Observation | None], ..
         value_fn=_observed(lambda obs: obs.station),
     ),
     ForecaSensorEntityDescription(
+        key="observation_station_distance",
+        translation_key="observation_station_distance",
+        device_class=SensorDeviceClass.DISTANCE,
+        native_unit_of_measurement=UnitOfLength.KILOMETERS,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        suggested_display_precision=0,
+        value_fn=_observed(lambda obs: obs.distance_km),
+    ),
+    ForecaSensorEntityDescription(
         key="observation_time",
         translation_key="observation_time",
         device_class=SensorDeviceClass.TIMESTAMP,

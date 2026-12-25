@@ -182,7 +182,7 @@ async def test_form_country_without_settings(hass: HomeAssistant) -> None:
     )
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        {CONF_COUNTRY: "AG"},
+        {CONF_COUNTRY: "AQ"},
     )
     assert result["type"] is FlowResultType.FORM
     assert SECTION_CUSTOM_HOLIDAYS in result["data_schema"].schema
@@ -203,7 +203,7 @@ async def test_form_country_without_settings(hass: HomeAssistant) -> None:
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["options"] == {
-        "country": "AG",
+        "country": "AQ",
         "excludes": ["sat", "sun", "holiday"],
         "days_offset": 0,
         "workdays": ["mon", "tue", "wed", "thu", "fri"],

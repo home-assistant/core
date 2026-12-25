@@ -71,7 +71,7 @@ async def test_auth_regions(
             TEST_PASSWORD,
             FGLAIR_APP_CREDENTIALS[mock_config_entry.data[CONF_REGION]][0],
             FGLAIR_APP_CREDENTIALS[mock_config_entry.data[CONF_REGION]][1],
-            europe=mock_config_entry.data[CONF_REGION] == "EU",
+            europe=mock_config_entry.data[CONF_REGION] == REGION_EU,
             websession=aiohttp_client.async_get_clientsession(hass),
             timeout=API_TIMEOUT,
         )

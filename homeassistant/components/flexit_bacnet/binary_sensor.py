@@ -11,6 +11,7 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
     BinarySensorEntityDescription,
 )
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -23,6 +24,7 @@ class FlexitBinarySensorEntityDescription(BinarySensorEntityDescription):
     """Describes a Flexit binary sensor entity."""
 
     value_fn: Callable[[FlexitBACnet], bool | None]
+    exists_fn: Callable[[FlexitBACnet], bool] = lambda _: True
 
 
 SENSOR_TYPES: tuple[FlexitBinarySensorEntityDescription, ...] = (
@@ -31,6 +33,19 @@ SENSOR_TYPES: tuple[FlexitBinarySensorEntityDescription, ...] = (
         device_class=BinarySensorDeviceClass.PROBLEM,
         translation_key="air_filter_polluted",
         value_fn=lambda data: data.air_filter_polluted,
+    ),
+    FlexitBinarySensorEntityDescription(
+        key="free_cooling_active",
+        translation_key="free_cooling_active",
+        value_fn=lambda data: data.free_cooling_active,
+        exists_fn=lambda data: data.free_cooling_active is not None,
+    ),
+    FlexitBinarySensorEntityDescription(
+        key="dehumidification_by_slope",
+        translation_key="dehumidification_by_slope",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda data: data.dehumidification_by_slope,
+        exists_fn=lambda data: data.dehumidification_by_slope is not None,
     ),
 )
 
@@ -44,7 +59,9 @@ async def async_setup_entry(
     coordinator = config_entry.runtime_data
 
     async_add_entities(
-        FlexitBinarySensor(coordinator, description) for description in SENSOR_TYPES
+        FlexitBinarySensor(coordinator, description)
+        for description in SENSOR_TYPES
+        if description.exists_fn(coordinator.data)
     )
 
 

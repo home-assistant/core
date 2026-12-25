@@ -300,6 +300,11 @@ class VoipAssistSatellite(VoIPEntity, AssistSatelliteEntity, RtpDatagramProtocol
             sip_protocol.cancel_call(call_info)
             self.disconnect()
             raise
+        except asyncio.CancelledError:
+            _LOGGER.debug("Announcement cancelled")
+            sip_protocol.cancel_call(call_info)
+            self.disconnect()
+            raise
 
     async def _check_announcement_pickup(self) -> None:
         """Continuously checks if an audio chunk was received within a time limit.

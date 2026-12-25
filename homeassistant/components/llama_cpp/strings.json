@@ -17,7 +17,7 @@
           "chat_model": "[%key:common::generic::model%]"
         },
         "data_description": {
-          "chat_model": "Select the model to use."
+          "chat_model": "[%key:component::llama_cpp::config_subentries::conversation::step::init::data_description::chat_model%]"
         }
       },
       "reauth_confirm": {

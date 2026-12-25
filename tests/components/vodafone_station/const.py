@@ -8,6 +8,7 @@ DEVICE_1_HOST = "WifiDevice0"
 DEVICE_1_MAC = "xx:xx:xx:xx:xx:xx"
 DEVICE_2_HOST = "LanDevice1"
 DEVICE_2_MAC = "yy:yy:yy:yy:yy:yy"
+ROUTER_LAN_MAC = "11:22:33:44:55:66"
 
 TEST_HOST = "fake_host"
 TEST_PASSWORD = "fake_password"

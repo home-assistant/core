@@ -64,7 +64,7 @@ def mock_polling_config_entry() -> MockConfigEntry:
                 title="mock chat 2",
             ),
         ],
-        minor_version=2,
+        minor_version=4,
     )
 
 
@@ -335,7 +335,7 @@ def mock_broadcast_config_entry() -> MockConfigEntry:
                 title="mock chat 2",
             ),
         ],
-        minor_version=2,
+        minor_version=4,
     )
 
 
@@ -384,7 +384,7 @@ def _mock_webhooks_config_entry(
         },
         options={ATTR_PARSER: TelegramBotParseMode.MARKDOWN},
         subentries_data=[_mock_chat_subentry(message_thread_id)],
-        minor_version=2,
+        minor_version=4,
     )
 
 

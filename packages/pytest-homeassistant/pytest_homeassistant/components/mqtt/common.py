@@ -16,7 +16,7 @@ import yaml
 
 from homeassistant import config as module_hass_config
 from homeassistant.components import mqtt
-from homeassistant.components.mqtt import debug_info
+from homeassistant.components.mqtt import MqttService, debug_info
 from homeassistant.components.mqtt.const import (
     DOMAIN,
     MQTT_CONNECTION_STATE,
@@ -28,7 +28,6 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     ATTR_ASSUMED_STATE,
     ATTR_ENTITY_ID,
-    SERVICE_RELOAD,
     STATE_UNAVAILABLE,
     EntityCategory,
 )
@@ -2870,7 +2869,7 @@ async def help_test_reload_with_config(
     with patch.object(module_hass_config, "YAML_CONFIG_FILE", new_yaml_config_file):
         await hass.services.async_call(
             "mqtt",
-            SERVICE_RELOAD,
+            MqttService.RELOAD,
             {},
             blocking=True,
         )
@@ -2927,7 +2926,7 @@ async def help_test_reloadable(
         # Reload the mqtt entry with the new config
         await hass.services.async_call(
             "mqtt",
-            SERVICE_RELOAD,
+            MqttService.RELOAD,
             {},
             blocking=True,
         )

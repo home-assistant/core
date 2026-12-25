@@ -11,10 +11,10 @@
     "step": {
       "discovery_confirm": {
         "data": {
-          "model": "Model"
+          "model": "[%key:component::hegel::config::step::user::data::model%]"
         },
         "data_description": {
-          "model": "Select your Hegel amplifier model for proper input mapping"
+          "model": "[%key:component::hegel::config::step::user::data_description::model%]"
         },
         "description": "Discovered Hegel amplifier **{name}** at `{host}`. Confirm the model to complete setup.",
         "title": "Confirm Hegel amplifier"

@@ -110,6 +110,7 @@ class AnyListTodoListEntity(
     ) -> None:
         """Initialize an AnyList todo entity."""
         super().__init__(coordinator)
+        self._attr_device_info = coordinator.device_info
         self._list_id = list_id
         self._attr_unique_id = f"{account_id}_{list_id}"
 

@@ -42,6 +42,7 @@ class TextToSpeechCommonOption(StrEnum):
     AUDIO_OUTPUT = "audio_output"
     PREFERRED_BITRATE = "preferred_bitrate"
     PREFERRED_FORMAT = "preferred_format"
+    PREFERRED_GAIN = "preferred_gain"
     PREFERRED_SAMPLE_BYTES = "preferred_sample_bytes"
     PREFERRED_SAMPLE_CHANNELS = "preferred_sample_channels"
     PREFERRED_SAMPLE_RATE = "preferred_sample_rate"

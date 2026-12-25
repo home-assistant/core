@@ -56,8 +56,6 @@ from homeassistant.components.vacuum import DOMAIN as VACUUM_DOMAIN, VacuumEntit
 from homeassistant.components.valve import DOMAIN as VALVE_DOMAIN
 from homeassistant.components.water_heater import DOMAIN as WATER_HEATER_DOMAIN
 from homeassistant.const import (
-    ATTR_BATTERY_CHARGING,
-    ATTR_BATTERY_LEVEL,
     ATTR_ENTITY_ID,
     ATTR_SERVICE,
     CONF_NAME,
@@ -95,6 +93,8 @@ from .climate_util import (
     has_swing_off_mode,
 )
 from .const import (
+    ATTR_BATTERY_CHARGING,
+    ATTR_BATTERY_LEVEL,
     ATTR_DISPLAY_NAME,
     ATTR_HW_VERSION,
     ATTR_INTEGRATION,

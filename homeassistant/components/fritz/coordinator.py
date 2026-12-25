@@ -266,6 +266,7 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
         self._current_firmware = normalize_version(info.software_version)
 
         (
+            _,
             self._update_available,
             self._latest_firmware,
             self._release_url,
@@ -560,31 +561,29 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
             )
             return None
 
+    def _get_hosts(self) -> tuple[list[HostAttributes] | None, list[HostInfo]]:
+        """Retrieve the hosts attributes, or the hosts info if they are unsupported."""
+        try:
+            return (
+                cast(list[HostAttributes], self.fritz_hosts.get_hosts_attributes()),
+                [],
+            )
+        except FritzActionError:
+            return None, cast(list[HostInfo], self.fritz_hosts.get_hosts_info())
+
     async def _async_update_hosts_info(self) -> dict[str, Device]:
         """Retrieve latest hosts information from the FRITZ!Box."""
-        hosts_attributes: list[HostAttributes] = []
-        hosts_info: list[HostInfo] = []
         try:
-            try:
-                hosts_attributes = cast(
-                    list[HostAttributes],
-                    await self.hass.async_add_executor_job(
-                        self.fritz_hosts.get_hosts_attributes
-                    ),
-                )
-                self._hosts_attributes_raw = cast(JsonArrayType, hosts_attributes)
-            except FritzActionError:
-                hosts_info = cast(
-                    list[HostInfo],
-                    await self.hass.async_add_executor_job(
-                        self.fritz_hosts.get_hosts_info
-                    ),
-                )
+            hosts_attributes, hosts_info = await self.hass.async_add_executor_job(
+                self._get_hosts
+            )
         except Exception as ex:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="error_refresh_hosts_info",
             ) from ex
+        if hosts_attributes is not None:
+            self._hosts_attributes_raw = cast(JsonArrayType, hosts_attributes)
 
         hosts: dict[str, Device] = {}
         if hosts_attributes:
@@ -630,14 +629,18 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
                 )
         return hosts
 
-    def _update_device_info(self) -> tuple[bool, str | None, str | None]:
+    def _update_device_info(self) -> tuple[str | None, bool, str | None, str | None]:
         """Retrieve latest device information from the FRITZ!Box."""
         info = self.connection.call_action("UserInterface1", "GetInfo")
         version = normalize_version(info.get("NewX_AVM-DE_Version"))
         release_url = info.get("NewX_AVM-DE_InfoURL")
-        return bool(version), version, release_url
+        device_info = self.connection.call_action("DeviceInfo1", "GetInfo")
+        installed = normalize_version(device_info.get("NewSoftwareVersion"))
+        return installed, bool(version), version, release_url
 
-    async def _async_update_device_info(self) -> tuple[bool, str | None, str | None]:
+    async def _async_update_device_info(
+        self,
+    ) -> tuple[str | None, bool, str | None, str | None]:
         """Retrieve latest device information from the FRITZ!Box."""
         return await self.hass.async_add_executor_job(self._update_device_info)
 
@@ -698,10 +701,21 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
 
         LOGGER.debug("Checking host info for FRITZ!Box device %s", self.host)
         (
+            installed_firmware,
             self._update_available,
             self._latest_firmware,
             self._release_url,
         ) = await self._async_update_device_info()
+        if installed_firmware and installed_firmware != self._current_firmware:
+            self._current_firmware = installed_firmware
+            device_registry = dr.async_get(self.hass)
+            device = device_registry.async_get_device_by_identifier(
+                (DOMAIN, self.unique_id), self.config_entry.entry_id
+            )
+            if device is not None:
+                device_registry.async_update_device(
+                    device.id, sw_version=installed_firmware
+                )
 
     async def async_scan_devices(self, now: datetime | None = None) -> None:
         """Scan for new network devices."""

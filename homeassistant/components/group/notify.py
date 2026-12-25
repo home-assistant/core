@@ -173,7 +173,9 @@ class NotifyGroup(GroupEntity, NotifyEntity):
         self._attr_unique_id = unique_id
 
     @override
-    async def async_send_message(self, message: str, title: str | None = None) -> None:
+    async def async_send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a message to all members of the group."""
 
         data: dict[str, Any] = {

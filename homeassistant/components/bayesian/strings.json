@@ -28,7 +28,7 @@
           "prob_given_true": "[%key:component::bayesian::config_subentries::observation::step::state::data_description::prob_given_true%]"
         },
         "description": "[%key:component::bayesian::config_subentries::observation::step::numeric_state::description%]",
-        "title": "[%key:component::bayesian::config_subentries::observation::step::state::title%]"
+        "title": "[%key:component::bayesian::config_subentries::observation::step::user::title%]"
       },
       "observation_selector": {
         "description": "[%key:component::bayesian::config_subentries::observation::step::user::description%]",
@@ -57,7 +57,7 @@
         },
         "description": "[%key:component::bayesian::config_subentries::observation::step::state::description%]",
 
-        "title": "[%key:component::bayesian::config_subentries::observation::step::state::title%]"
+        "title": "[%key:component::bayesian::config_subentries::observation::step::user::title%]"
       },
       "template": {
         "data": {
@@ -73,7 +73,7 @@
           "value_template": "[%key:component::bayesian::config_subentries::observation::step::template::data_description::value_template%]"
         },
         "description": "[%key:component::bayesian::config_subentries::observation::step::template::description%]",
-        "title": "[%key:component::bayesian::config_subentries::observation::step::state::title%]"
+        "title": "[%key:component::bayesian::config_subentries::observation::step::user::title%]"
       },
       "user": {
         "data": {
@@ -124,7 +124,7 @@
             "prob_given_true": "[%key:component::bayesian::config_subentries::observation::step::state::data_description::prob_given_true%]"
           },
           "description": "Add an observation which evaluates to `True` when a numeric sensor is within a chosen range.",
-          "title": "[%key:component::bayesian::config_subentries::observation::step::state::title%]"
+          "title": "[%key:component::bayesian::config_subentries::observation::step::user::title%]"
         },
         "reconfigure": {
           "data": {
@@ -167,7 +167,7 @@
           },
           "description": "Add an observation which evaluates to `True` when the value of the sensor exactly matches *'To state'*. When `False`, it will update the prior with probabilities that are the inverse of those set below. This behavior can be overridden by adding observations for the same entity's other states.",
 
-          "title": "Add a Bayesian sensor"
+          "title": "[%key:component::bayesian::config_subentries::observation::step::user::title%]"
         },
         "template": {
           "data": {
@@ -183,7 +183,7 @@
             "value_template": "A template that evaluates to `True` will update the prior accordingly, A template that returns `False` or `None` will update the prior with inverse probabilities. A template that returns an error will not update probabilities. Results are coerced into being `True` or `False`"
           },
           "description": "Add a custom observation which evaluates whether a template is observed (`True`) or not (`False`).",
-          "title": "[%key:component::bayesian::config_subentries::observation::step::state::title%]"
+          "title": "[%key:component::bayesian::config_subentries::observation::step::user::title%]"
         },
         "user": {
           "description": "'Observations' are the sensor or template values that are monitored and then combined in order to inform the Bayesian sensor's final probability. Each observation will update the probability of the Bayesian sensor if it is detected, or if it is not detected. If the state of the entity becomes `unavailable` or `unknown` it will be ignored. If more than one state or more than one numeric range is configured for the same entity then inverse detections will be ignored.",

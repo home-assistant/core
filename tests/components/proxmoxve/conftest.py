@@ -302,6 +302,7 @@ def mock_config_entry() -> MockConfigEntry:
         title="ProxmoxVE test",
         data=MOCK_TEST_CONFIG,
         entry_id="1234",
+        version=3,
     )
 
 
@@ -313,4 +314,5 @@ def mock_config_entry_token_other() -> MockConfigEntry:
         title="ProxmoxVE test",
         data=MOCK_TEST_TOKEN_OTHER_CONFIG,
         entry_id="1234",
+        version=3,
     )

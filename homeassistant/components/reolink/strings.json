@@ -953,7 +953,7 @@
       "message": "Device returned no data: {err}"
     },
     "no_mac_address": {
-      "message": "Could not get the MAC address of the device"
+      "message": "[%key:component::reolink::config::error::no_mac_address%]"
     },
     "not_supported": {
       "message": "Function not supported by this device: {err}"

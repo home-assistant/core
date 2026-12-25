@@ -8,12 +8,11 @@ from homeassistant.components.notify import (
     BaseNotificationService,
     NotifyServiceArgument,
 )
-from homeassistant.const import ATTR_CONFIG_ENTRY_ID
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
-from .const import ATTR_ICON, DOMAIN
+from .const import ATTR_ICON, CONF_CONFIG_ENTRY_ID, DOMAIN
 from .coordinator import WebOsTvConfigEntry
 
 PARALLEL_UPDATES = 0
@@ -30,7 +29,7 @@ async def async_get_service(
         return None
 
     config_entry = hass.config_entries.async_get_entry(
-        discovery_info[ATTR_CONFIG_ENTRY_ID]
+        discovery_info[CONF_CONFIG_ENTRY_ID]
     )
     assert config_entry is not None
 

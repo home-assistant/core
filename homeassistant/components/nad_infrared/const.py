@@ -5,6 +5,7 @@ from enum import StrEnum
 DOMAIN = "nad_infrared"
 CONF_DEVICE_TYPE = "device_type"
 CONF_INFRARED_ENTITY_ID = "infrared_entity_id"
+CONF_INFRARED_RECEIVER_ENTITY_ID = "infrared_receiver_entity_id"
 
 
 class NADDeviceType(StrEnum):

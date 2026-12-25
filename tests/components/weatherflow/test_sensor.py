@@ -6,6 +6,7 @@ from unittest.mock import patch
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
+    async_load_json_object_fixture,
     load_fixture_bytes,
     load_json_object_fixture,
     mock_restore_cache_with_extra_data,
@@ -244,3 +245,21 @@ async def test_last_strike_out_of_range_not_restored(
 
     assert hass.states.get(LAST_STRIKE_DISTANCE).state == STATE_UNKNOWN
     assert hass.states.get(LAST_STRIKE_ENERGY).state == "3848"
+
+
+async def test_precipitation_type_unknown(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_udp_endpoint: LocalEndpoint,
+) -> None:
+    """Test unknown precipitation type reports unknown instead of unavailable."""
+    await setup_integration(hass, mock_config_entry, mock_udp_endpoint)
+
+    obs_data = await async_load_json_object_fixture(hass, "obs_st.json", "weatherflow")
+    obs_data["obs"][0][13] = 99
+    mock_udp_endpoint.feed_datagram(json.dumps(obs_data).encode(), HUB_ADDRESS)
+    await hass.async_block_till_done()
+
+    assert (
+        hass.states.get("sensor.st_00000001_precipitation_type").state == STATE_UNKNOWN
+    )

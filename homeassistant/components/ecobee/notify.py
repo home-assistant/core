@@ -1,6 +1,6 @@
 """Support for Ecobee Send Message service."""
 
-from typing import override
+from typing import TYPE_CHECKING, Any, override
 
 from homeassistant.components.notify import NotifyEntity
 from homeassistant.core import HomeAssistant
@@ -17,6 +17,8 @@ async def async_setup_entry(
 ) -> None:
     """Set up the ecobee thermostat."""
     data = config_entry.runtime_data
+    if TYPE_CHECKING:
+        assert data.ecobee.thermostats is not None
     async_add_entities(
         EcobeeNotifyEntity(data, index) for index in range(len(data.ecobee.thermostats))
     )
@@ -36,6 +38,8 @@ class EcobeeNotifyEntity(EcobeeBaseEntity, NotifyEntity):
         )
 
     @override
-    def send_message(self, message: str, title: str | None = None) -> None:
+    def send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a message."""
         self.data.ecobee.send_message(self.thermostat_index, message)

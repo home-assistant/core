@@ -57,6 +57,7 @@ PLATFORMS = [
     Platform.BINARY_SENSOR,
     Platform.BUTTON,
     Platform.CAMERA,
+    Platform.LIGHT,
     Platform.SELECT,
     Platform.SENSOR,
     Platform.SIREN,

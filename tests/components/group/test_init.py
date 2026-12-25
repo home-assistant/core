@@ -26,7 +26,6 @@ from homeassistant.components.lock import LockState
 from homeassistant.const import (
     EVENT_HOMEASSISTANT_START,
     EVENT_STATE_CHANGED,
-    SERVICE_RELOAD,
     STATE_CLOSED,
     STATE_HOME,
     STATE_NOT_HOME,
@@ -932,7 +931,7 @@ async def test_reloading_groups(hass: HomeAssistant) -> None:
             "group": {"hello": {"entities": "light.Bowl", "icon": "mdi:work"}}
         },
     ):
-        await hass.services.async_call(group.DOMAIN, SERVICE_RELOAD)
+        await hass.services.async_call(group.DOMAIN, GroupService.RELOAD)
         await hass.async_block_till_done()
 
     assert sorted(hass.states.async_entity_ids()) == [
