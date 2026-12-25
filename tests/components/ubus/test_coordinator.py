@@ -923,6 +923,36 @@ async def test_every_interface_vanishing_mid_poll_raises_no_interfaces(
     assert engine.async_get_verdict(MAC_PHONE).state != STATE_NOT_HOME
 
 
+async def test_window_shrink_rejudges_retained_views_at_once(
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+    mock_ubus_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A shrunken keep-home window re-judges retained views immediately (§4).
+
+    The sighting 100 s old stops claiming home the moment the window shrinks
+    to 60 s: the claim falls at the window change itself, and the router's
+    table still listing the phone vetoes the attestation — the device goes
+    unavailable instead of holding a stale home until the next poll (§8).
+    """
+    entry = _entry(hass)
+    coordinator = _coordinator(hass, engine, entry)
+    await _interval_round(hass, freezer)
+    assert engine.async_get_verdict(MAC_PHONE).state == STATE_HOME
+    # No further interval polls: the retained view must be re-judged by the
+    # window change alone.
+    _manual_rounds_only(coordinator)
+
+    freezer.tick(timedelta(seconds=100))
+    coordinator.async_set_window(timedelta(seconds=60))
+    await hass.async_block_till_done()
+
+    # The sighting aged out under the new window; the zone still lists the
+    # phone, so no absence is attested either: unavailable, not stale home.
+    assert engine.async_get_verdict(MAC_PHONE).available is False
+
+
 async def test_rehost_restarts_the_never_answered_clock(
     hass: HomeAssistant,
     engine: PresenceEngine,

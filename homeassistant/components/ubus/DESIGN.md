@@ -1000,10 +1000,10 @@ coordinator runs rounds the same way; the queue is shared.
      head — the longest-waiting submit — and starts that router's poll;
      one entry per settle.
 6. **The expiry timer fires** at the earliest pending deadline — a sighting
-   leaving the keep-home window, or the oldest router witness lapsing
+   leaving the keep-home window, the oldest router witness lapsing
    (`last_success + W`), the latter a *completeness publication* that
-   recomputes and publishes the zone's `complete` flag — and re-arms for the
-   next; the zone's presence is recomputed and published with no poll in
+   recomputes and publishes the zone's `complete` flag, or the entry's window
+   changing under a live options update — and re-arms for the next; the zone's presence is recomputed and published with no poll in
    flight, which is how a tracker's state changes on schedule and how a lapsed
    witness stops vouching for absence without waiting for the next round.
 
