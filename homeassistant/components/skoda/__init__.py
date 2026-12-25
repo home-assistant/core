@@ -19,6 +19,7 @@ _PLATFORMS: list[Platform] = [
     Platform.CLIMATE,
     Platform.DEVICE_TRACKER,
     Platform.NUMBER,
+    Platform.SELECT,
     Platform.SENSOR,
     Platform.SWITCH,
 ]

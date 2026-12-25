@@ -1629,6 +1629,62 @@ async def test_hmip_sensor_unknown_device_type(
     assert hass.states.get("sensor.unknown_sensor_today_rain").state == "6.5"
 
 
+@pytest.mark.parametrize(
+    ("device_id", "unique_ids"),
+    [
+        ("3014F711AAAA000000000004", ["1_window_state"]),
+        ("3014F711000000000000TACO", ["1_temperature", "2_tilt_angle", "2_tilt_state"]),
+        (
+            "3014F71100000000000SHWSM",
+            ["1_water_flow", "1_water_volume", "1_water_volume_since_open"],
+        ),
+        ("3014F7110000000000ESIGAS", ["1_esi_gas_flow", "1_esi_gas_volume"]),
+        ("3014F7110000000000ESIIE3", ["1_esi_led_energy_high", "1_esi_led_power"]),
+        ("3014F7110000000000000SMS", ["1_soil_moisture", "1_soil_temperature"]),
+    ],
+)
+async def test_hmip_sensor_class_unknown_device_type(
+    hass: HomeAssistant,
+    default_mock_hap_factory: HomeFactory,
+    entity_registry: er.EntityRegistry,
+    device_id: str,
+    unique_ids: list[str],
+) -> None:
+    """Test a device type the library does not know gets its channel sensors."""
+    fixture = await async_load_json_object_fixture(
+        hass, "homematicip_cloud.json", DOMAIN
+    )
+    device_data = fixture["devices"][device_id]
+    device_data.update(id="3014F711000000000000UNKN", label="Unknown", type="NEW")
+    await default_mock_hap_factory.async_get_mock_hap(
+        test_devices=["Unknown"], extra_devices=[device_data]
+    )
+
+    assert sorted(
+        entry.unique_id
+        for entry in entity_registry.entities.values()
+        if entry.domain == "sensor"
+        and entry.unique_id.startswith("3014F711000000000000UNKN")
+    ) == [f"3014F711000000000000UNKN_{unique_id}" for unique_id in unique_ids]
+
+
+async def test_hmip_window_state_unknown_device_type(
+    hass: HomeAssistant, default_mock_hap_factory: HomeFactory
+) -> None:
+    """Test the window state of an unknown device is read from its channel."""
+    fixture = await async_load_json_object_fixture(
+        hass, "homematicip_cloud.json", DOMAIN
+    )
+    device_data = fixture["devices"]["3014F711AAAA000000000004"]
+    device_data.update(id="3014F711000000000000UNKN", label="Unknown", type="NEW")
+    device_data["functionalChannels"]["1"]["windowState"] = "TILTED"
+    await default_mock_hap_factory.async_get_mock_hap(
+        test_devices=["Unknown"], extra_devices=[device_data]
+    )
+
+    assert hass.states.get("sensor.unknown_window_state").state == "tilted"
+
+
 async def test_hmip_sensor_second_channel_of_same_kind(
     hass: HomeAssistant,
     default_mock_hap_factory: HomeFactory,

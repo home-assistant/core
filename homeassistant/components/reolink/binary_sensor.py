@@ -74,7 +74,7 @@ BINARY_PUSH_SENSORS = (
         cmd_id=33,
         device_class=BinarySensorDeviceClass.MOTION,
         lens_entity=True,
-        value=lambda api, ch, sub: api.motion_detected(ch),
+        value=lambda api, ch, sub: api.motion_detected(ch, sub),
         supported=lambda api, ch, sub: api.supported(ch, "motion_detection", sub),
     ),
     ReolinkBinarySensorEntityDescription(
@@ -83,16 +83,16 @@ BINARY_PUSH_SENSORS = (
         translation_key="face",
         device_class=BinarySensorDeviceClass.MOTION,
         lens_entity=True,
-        value=lambda api, ch, sub: api.ai_detected(ch, FACE_DETECTION_TYPE),
+        value=lambda api, ch, sub: api.ai_detected(FACE_DETECTION_TYPE, ch, sub),
         supported=lambda api, ch, sub: api.supported(ch, "ai_face", sub),
     ),
     ReolinkBinarySensorEntityDescription(
-        key=PERSON_DETECTION_TYPE,
+        key="person",
         cmd_id=[33, 600, 696],
         translation_key="person",
         device_class=BinarySensorDeviceClass.MOTION,
         lens_entity=True,
-        value=lambda api, ch, sub: api.ai_detected(ch, PERSON_DETECTION_TYPE),
+        value=lambda api, ch, sub: api.ai_detected(PERSON_DETECTION_TYPE, ch, sub),
         supported=lambda api, ch, sub: api.supported(ch, "ai_people", sub),
     ),
     ReolinkBinarySensorEntityDescription(
@@ -101,7 +101,7 @@ BINARY_PUSH_SENSORS = (
         translation_key="vehicle",
         device_class=BinarySensorDeviceClass.MOTION,
         lens_entity=True,
-        value=lambda api, ch, sub: api.ai_detected(ch, VEHICLE_DETECTION_TYPE),
+        value=lambda api, ch, sub: api.ai_detected(VEHICLE_DETECTION_TYPE, ch, sub),
         supported=lambda api, ch, sub: api.supported(ch, "ai_vehicle", sub),
     ),
     ReolinkBinarySensorEntityDescription(
@@ -110,28 +110,28 @@ BINARY_PUSH_SENSORS = (
         translation_key="non-motor_vehicle",
         device_class=BinarySensorDeviceClass.MOTION,
         lens_entity=True,
-        value=lambda api, ch, sub: api.ai_detected(ch, "non-motor vehicle"),
+        value=lambda api, ch, sub: api.ai_detected("non-motor vehicle", ch, sub),
         supported=lambda api, ch, sub: api.supported(ch, "ai_non-motor vehicle", sub),
     ),
     ReolinkBinarySensorEntityDescription(
-        key=PET_DETECTION_TYPE,
+        key="pet",
         cmd_id=[33, 600, 696],
         translation_key="pet",
         device_class=BinarySensorDeviceClass.MOTION,
         lens_entity=True,
-        value=lambda api, ch, sub: api.ai_detected(ch, PET_DETECTION_TYPE),
+        value=lambda api, ch, sub: api.ai_detected(PET_DETECTION_TYPE, ch, sub),
         supported=lambda api, ch, sub: (
             api.supported(ch, "ai_dog_cat", sub)
             and not api.supported(ch, "ai_animal", sub)
         ),
     ),
     ReolinkBinarySensorEntityDescription(
-        key=PET_DETECTION_TYPE,
+        key="pet",
         cmd_id=[33, 600, 696],
         translation_key="animal",
         device_class=BinarySensorDeviceClass.MOTION,
         lens_entity=True,
-        value=lambda api, ch, sub: api.ai_detected(ch, PET_DETECTION_TYPE),
+        value=lambda api, ch, sub: api.ai_detected(PET_DETECTION_TYPE, ch, sub),
         supported=lambda api, ch, sub: api.supported(ch, "ai_animal", sub),
     ),
     ReolinkBinarySensorEntityDescription(
@@ -140,7 +140,7 @@ BINARY_PUSH_SENSORS = (
         translation_key="package",
         device_class=BinarySensorDeviceClass.MOTION,
         lens_entity=True,
-        value=lambda api, ch, sub: api.ai_detected(ch, PACKAGE_DETECTION_TYPE),
+        value=lambda api, ch, sub: api.ai_detected(PACKAGE_DETECTION_TYPE, ch, sub),
         supported=lambda api, ch, sub: api.supported(ch, "ai_package", sub),
     ),
     ReolinkBinarySensorEntityDescription(
@@ -155,7 +155,7 @@ BINARY_PUSH_SENSORS = (
         key="cry",
         cmd_id=[33],
         translation_key="cry",
-        value=lambda api, ch, sub: api.ai_detected(ch, "cry"),
+        value=lambda api, ch, sub: api.ai_detected("cry", ch, sub),
         supported=lambda api, ch, sub: api.supported(ch, "ai_cry", sub),
     ),
     ReolinkBinarySensorEntityDescription(
@@ -187,7 +187,7 @@ BINARY_SMART_AI_SENSORS = (
         cmd_id=33,
         translation_key="crossline_person",
         value=lambda api, ch, sub, loc: api.baichuan.smart_ai_state(
-            ch, "crossline", loc, "people"
+            ch, "crossline", loc, "people", sub
         ),
         supported=lambda api, ch, sub, loc: (
             api.supported(ch, "ai_crossline", sub)
@@ -200,7 +200,7 @@ BINARY_SMART_AI_SENSORS = (
         cmd_id=33,
         translation_key="crossline_vehicle",
         value=lambda api, ch, sub, loc: api.baichuan.smart_ai_state(
-            ch, "crossline", loc, "vehicle"
+            ch, "crossline", loc, "vehicle", sub
         ),
         supported=lambda api, ch, sub, loc: (
             api.supported(ch, "ai_crossline", sub)
@@ -213,7 +213,7 @@ BINARY_SMART_AI_SENSORS = (
         cmd_id=33,
         translation_key="crossline_dog_cat",
         value=lambda api, ch, sub, loc: api.baichuan.smart_ai_state(
-            ch, "crossline", loc, "dog_cat"
+            ch, "crossline", loc, "dog_cat", sub
         ),
         supported=lambda api, ch, sub, loc: (
             api.supported(ch, "ai_crossline", sub)
@@ -226,7 +226,7 @@ BINARY_SMART_AI_SENSORS = (
         cmd_id=33,
         translation_key="intrusion_person",
         value=lambda api, ch, sub, loc: api.baichuan.smart_ai_state(
-            ch, "intrusion", loc, "people"
+            ch, "intrusion", loc, "people", sub
         ),
         supported=lambda api, ch, sub, loc: (
             api.supported(ch, "ai_intrusion", sub)
@@ -239,7 +239,7 @@ BINARY_SMART_AI_SENSORS = (
         cmd_id=33,
         translation_key="intrusion_vehicle",
         value=lambda api, ch, sub, loc: api.baichuan.smart_ai_state(
-            ch, "intrusion", loc, "vehicle"
+            ch, "intrusion", loc, "vehicle", sub
         ),
         supported=lambda api, ch, sub, loc: (
             api.supported(ch, "ai_intrusion", sub)
@@ -252,7 +252,7 @@ BINARY_SMART_AI_SENSORS = (
         cmd_id=33,
         translation_key="intrusion_dog_cat",
         value=lambda api, ch, sub, loc: api.baichuan.smart_ai_state(
-            ch, "intrusion", loc, "dog_cat"
+            ch, "intrusion", loc, "dog_cat", sub
         ),
         supported=lambda api, ch, sub, loc: (
             api.supported(ch, "ai_intrusion", sub)
@@ -265,7 +265,7 @@ BINARY_SMART_AI_SENSORS = (
         cmd_id=33,
         translation_key="linger_person",
         value=lambda api, ch, sub, loc: api.baichuan.smart_ai_state(
-            ch, "loitering", loc, "people"
+            ch, "loitering", loc, "people", sub
         ),
         supported=lambda api, ch, sub, loc: (
             api.supported(ch, "ai_linger", sub)
@@ -278,7 +278,7 @@ BINARY_SMART_AI_SENSORS = (
         cmd_id=33,
         translation_key="linger_vehicle",
         value=lambda api, ch, sub, loc: api.baichuan.smart_ai_state(
-            ch, "loitering", loc, "vehicle"
+            ch, "loitering", loc, "vehicle", sub
         ),
         supported=lambda api, ch, sub, loc: (
             api.supported(ch, "ai_linger", sub)
@@ -291,7 +291,7 @@ BINARY_SMART_AI_SENSORS = (
         cmd_id=33,
         translation_key="linger_dog_cat",
         value=lambda api, ch, sub, loc: api.baichuan.smart_ai_state(
-            ch, "loitering", loc, "dog_cat"
+            ch, "loitering", loc, "dog_cat", sub
         ),
         supported=lambda api, ch, sub, loc: (
             api.supported(ch, "ai_linger", sub)
@@ -303,7 +303,9 @@ BINARY_SMART_AI_SENSORS = (
         smart_type="legacy",
         cmd_id=33,
         translation_key="forgotten_item",
-        value=lambda api, ch, sub, loc: api.baichuan.smart_ai_state(ch, "legacy", loc),
+        value=lambda api, ch, sub, loc: api.baichuan.smart_ai_state(
+            ch, "legacy", loc, sub_channel=sub
+        ),
         supported=lambda api, ch, sub, loc: api.supported(ch, "ai_forgotten_item", sub),
     ),
     ReolinkSmartAIBinarySensorEntityDescription(
@@ -311,7 +313,9 @@ BINARY_SMART_AI_SENSORS = (
         smart_type="loss",
         cmd_id=33,
         translation_key="taken_item",
-        value=lambda api, ch, sub, loc: api.baichuan.smart_ai_state(ch, "loss", loc),
+        value=lambda api, ch, sub, loc: api.baichuan.smart_ai_state(
+            ch, "loss", loc, sub_channel=sub
+        ),
         supported=lambda api, ch, sub, loc: api.supported(ch, "ai_taken_item", sub),
     ),
 )

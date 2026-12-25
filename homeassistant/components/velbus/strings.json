@@ -154,7 +154,7 @@
       "message": "Module with address {address} not found."
     },
     "no_modules": {
-      "message": "No Velbus modules found, please check your VLP file."
+      "message": "[%key:component::velbus::config::error::no_modules%]"
     },
     "scan_failed": {
       "message": "Failed to scan the Velbus bus."

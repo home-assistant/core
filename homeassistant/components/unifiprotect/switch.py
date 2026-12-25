@@ -498,10 +498,8 @@ async def async_setup_entry(
     entities += _make_entities(ProtectPrivacyModeSwitch, _PRIVACY_DESCRIPTIONS)
     async_add_entities(entities)
 
-    api = data.api
-    if api.has_public_bootstrap:
-        for relay in api.public_bootstrap.relays.values():
-            _add_relay_outputs(relay)
+    for relay in data.api.public_bootstrap.relays.values():
+        _add_relay_outputs(relay)
 
 
 class ProtectRelayOutputSwitch(

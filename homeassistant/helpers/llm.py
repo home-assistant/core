@@ -350,10 +350,24 @@ class API(ABC):
 
 @dataclass(slots=True, kw_only=True)
 class StaticAPI(API):
-    """An API with a prompt and tools that do not depend on the LLM context."""
+    """An API with a prompt and tools that do not depend on the LLM context.
+
+    Tool names have to start with the domain of the integration providing the
+    tool, as in "<domain>__<tool_name>".
+    """
 
     api_prompt: str
     tools: list[Tool]
+
+    def __post_init__(self) -> None:
+        """Reject tools that are not named after their integration."""
+        for tool in self.tools:
+            domain = tool.integration or _tool_integration_domain(tool)
+            if domain is not None and not tool.name.startswith(f"{domain}__"):
+                raise ValueError(
+                    f"The name of the LLM tool {tool.name} has to start with "
+                    f"'{domain}__'"
+                )
 
     @override
     async def async_get_api_instance(self, llm_context: LLMContext) -> APIInstance:

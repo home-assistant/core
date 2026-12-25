@@ -102,7 +102,7 @@
           "confirmed_ok": "[%key:component::generic::config::step::user_confirm::data::confirmed_ok%]"
         },
         "description": "[%key:component::generic::config::step::user_confirm::description%]",
-        "title": "Confirmation"
+        "title": "[%key:component::generic::config::step::user_confirm::title%]"
       }
     }
   },

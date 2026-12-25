@@ -637,6 +637,9 @@
     "no_vehicle_data_for_device": {
       "message": "No vehicle data for device ID: {device_id}"
     },
+    "rear_trunk_state_unknown": {
+      "message": "The rear trunk position is unknown, so it cannot be opened or closed. Wake the vehicle and try again."
+    },
     "update_failed": {
       "message": "{endpoint} data request failed: {message}"
     },

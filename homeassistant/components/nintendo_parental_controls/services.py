@@ -56,6 +56,7 @@ class NintendoParentalServiceArgument(StrEnum):
     """Store keys for Nintendo Parental service arguments."""
 
     BONUS_TIME = "bonus_time"
+    UNLIMITED = "unlimited"
     PIN = "pin"
     DAY_OF_WEEK = "day_of_week"
     BEDTIME_START = "bedtime_start"
@@ -73,13 +74,22 @@ def async_setup_services(
         DOMAIN,
         NintendoParentalService.ADD_BONUS_TIME,
         async_add_bonus_time,
-        probatio.Schema(
-            {
-                probatio.Required(CommonServiceArgument.DEVICE_ID): cv.string,
-                probatio.Required(
-                    NintendoParentalServiceArgument.BONUS_TIME
-                ): probatio.All(int, probatio.Range(min=5, max=30)),
-            }
+        probatio.All(
+            probatio.Schema(
+                {
+                    probatio.Required(CommonServiceArgument.DEVICE_ID): cv.string,
+                    probatio.Exclusive(
+                        NintendoParentalServiceArgument.BONUS_TIME, "bonus"
+                    ): probatio.All(int, probatio.Range(min=5, max=60)),
+                    probatio.Exclusive(
+                        NintendoParentalServiceArgument.UNLIMITED, "bonus"
+                    ): cv.boolean,
+                }
+            ),
+            probatio.AtLeastOne(
+                NintendoParentalServiceArgument.BONUS_TIME,
+                NintendoParentalServiceArgument.UNLIMITED,
+            ),
         ),
     )
     hass.services.async_register(
@@ -214,7 +224,17 @@ async def async_add_bonus_time(call: ServiceCall) -> None:
     """Add bonus time to a device."""
     data = call.data
     device_id: str = data[CommonServiceArgument.DEVICE_ID]
-    bonus_time: int = data[NintendoParentalServiceArgument.BONUS_TIME]
+    bonus_time: int
+    if data.get(NintendoParentalServiceArgument.UNLIMITED):
+        # Nintendo's "unlimited for the rest of the day"; the library sends it for -1
+        bonus_time = -1
+    elif NintendoParentalServiceArgument.BONUS_TIME in data:
+        bonus_time = data[NintendoParentalServiceArgument.BONUS_TIME]
+    else:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="bonus_time_required",
+        )
     device = _get_nintendo_device(call.hass, device_id)
     try:
         await device.add_extra_time(bonus_time)
