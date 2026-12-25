@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING
 from homeassistant.components.device_tracker.const import (
     DOMAIN as DEVICE_TRACKER_DOMAIN,
 )
+from homeassistant.components.zone import async_get_enclosing_zones
 from homeassistant.config_entries import SOURCE_IGNORE
 from homeassistant.const import STATE_HOME, STATE_NOT_HOME
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
@@ -570,7 +571,13 @@ class PresenceEngine:
             return PresenceVerdict(
                 state=state,
                 available=True,
-                in_zones=[sighting.zone_id],
+                # Core's base reports the claimed zone plus the zones that
+                # enclose it; matching that keeps nested-zone automations and
+                # Person membership firing (§3.5).
+                in_zones=[
+                    sighting.zone_id,
+                    *async_get_enclosing_zones(self._hass, sighting.zone_id),
+                ],
                 source=sighting.router,
                 hostname=self._hostname(device, mac, now),
             )

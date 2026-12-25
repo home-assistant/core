@@ -20,6 +20,7 @@ from homeassistant.components.ubus.const import (
 )
 from homeassistant.components.ubus.coordinator import ClientPresence, ClientStamp
 from homeassistant.components.ubus.engine import PresenceEngine, PresenceVerdict
+from homeassistant.components.zone import DATA_ZONE_ENTITY_IDS
 from homeassistant.config_entries import ConfigEntryDisabler
 from homeassistant.const import STATE_HOME, STATE_NOT_HOME
 from homeassistant.core import Event, HomeAssistant, callback
@@ -156,6 +157,36 @@ async def test_fresh_sighting_holds_through_seer_death(
     assert verdict.state is None
     assert verdict.available is False
     assert verdict.in_zones == []
+
+
+async def test_in_zones_append_enclosing_zones(
+    hass: HomeAssistant, engine: PresenceEngine
+) -> None:
+    """A claimed zone's enclosing zones join its in_zones, as Core's base does (§3.5).
+
+    A device sighted inside a small zone nested in a larger one reports both,
+    so automations and Person membership keyed on the enclosing zone fire for
+    ubus trackers as they do for any Core scanner.
+    """
+    # zone.office (r=50) shares zone.work's center (r=100): work encloses it.
+    hass.data[DATA_ZONE_ENTITY_IDS] = ["zone.home", "zone.work", "zone.office"]
+    hass.states.async_set(
+        "zone.office",
+        "office",
+        {
+            "friendly_name": "Office",
+            "latitude": 33.0,
+            "longitude": -117.0,
+            "radius": 50.0,
+            "passive": False,
+        },
+    )
+    coord = _register(engine, "a", "zone.office", W180, "10.0.0.1")
+    engine.async_publish_zone(coord, _listing(ClientStamp(dt_util.utcnow(), "phone")))
+
+    verdict = engine.async_get_verdict(MAC)
+    assert verdict.state == "Office"
+    assert verdict.in_zones == ["zone.office", "zone.work"]
 
 
 async def test_scoped_veto_stamps_not_home(

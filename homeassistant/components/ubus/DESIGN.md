@@ -119,7 +119,7 @@ scripts, or Persons.
 claims, and a claim is made only when the routers' answers back it;
 `unavailable` means “cannot be determined from current evidence”. A device's
 state is the zone of its most recent sighting — whatever that router's current
-health — and `in_zones` carries that zone alone as a single-item list (§3.5). A
+health — and `in_zones` carries that zone plus the zones enclosing it (§3.5). A
 short per-entry grace window absorbs brief gaps (roaming, re-authentication,
 reboots) before absence is declared, and absence is claimed only when every
 zone that has recently seen the device confirms it. A poll that read nothing
@@ -355,7 +355,7 @@ empty only while the device is disconnected or its bound zone no longer
 exists (`device_tracker/entity.py`). The ubus tracker overrides that: it
 computes the state and `in_zones` **dynamically** from the global engine's
 merged verdict — the zone of the latest sighting becomes the state, and
-`in_zones` carries that zone alone, as a single-item list (§3.5). Because
+`in_zones` carries that zone plus the zones enclosing it (§3.5). Because
 the engine, not the option, names the zone, ubus retires the inherited
 `associated_zone` option and its missing-zone repair alongside the override.
 ubus stops reading the option — it overrides the base's private
@@ -371,11 +371,10 @@ tampering, naming `ScannerEntity` as the one in-tree extender — so ubus
 redeclares it `@final` with a `type: ignore[misc]` to emit dynamic attributes;
 the clean fix is a supported base-class hook for a dynamic `in_zones`, a Core
 change worth proposing, but until then ubus stacks the redeclaration rather
-than fork the attribute logic. Core's scanners also report the *enclosing*
-zones alongside the associated one, while ubus's deliberate single-item list
-omits them, so an automation that checks membership in a zone enclosing the
-bound zone will not fire for ubus trackers — a defensible simplification
-(§3.5), but a difference from Core's behavior users may notice.
+than fork the attribute logic. Like Core's scanners, the verdict's `in_zones`
+reports the claimed zone alongside the zones *enclosing* it, so an automation
+that checks membership in a zone enclosing the bound zone fires for ubus
+trackers as it does for any Core scanner (§3.5).
 
 ### 3.3 Why Person requires one entity per device
 
@@ -449,14 +448,16 @@ tracker for the same MAC:
 
 ### 3.5 The state contract
 
-- **Time-based, and `in_zones` is a single entity ID.** A device's zone is the
-  zone of its *latest* sighting — never a smallest-radius choice.
-  Core's `TrackerEntity` sorts `in_zones` by radius and takes the smallest
-  non-passive zone; a router reports a sighting, not a radius, and ubus
-  reports one zone, so that selection never engages. `in_zones` is a
-  single-item list — the entity ID of the zone bound to the latest reporter's
-  config entry — and it is **empty whenever there is no fresh sighting**: it
-  names the zone only while the device is `home`, and is empty for `not_home`
+- **Time-based; `in_zones` is the claimed zone plus its enclosing zones.** A
+  device's zone is the zone of its *latest* sighting — never a smallest-radius
+  choice. Core's `TrackerEntity` sorts `in_zones` by radius and takes the
+  smallest non-passive zone; ubus does not — a router reports a sighting, not
+  a radius, so the zone is the latest sighting's. `in_zones` leads with that
+  zone's entity ID and appends the zones enclosing it
+  (`zone.async_get_enclosing_zones`, as Core's scanner base does), so
+  nested-zone automations and Person membership see the device in the larger
+  zones too. The list is **empty whenever there is no fresh sighting**: it
+  names the zones only while the device is `home`, and is empty for `not_home`
   and `unavailable`. A stale `in_zones` on a `not_home` tracker would be
   adopted by Person's `latest_connected` path and attribute the person to a
   zone they have left, so the emptiness is load-bearing, not cosmetic.
@@ -709,7 +710,7 @@ where its newest observation still showed the device present (§8).
 
 The engine consumes each zone's `ClientPresence` and applies the §8 rule: the
 active sighting — the globally latest stamp, whatever its router's health —
-names the device's zone, `in_zones` carries that zone alone as a single item,
+names the device's zone, `in_zones` carries that zone plus its enclosing zones,
 and the attestation and scoped-veto machinery decides `not_home` and
 `unavailable`.
 
@@ -723,7 +724,7 @@ installation-wide fact that outlives any single entry. It:
 - **Merges** the per-zone evidence into one installation-wide presence map and
   applies the §8 rule: for each MAC, the zone of the most recent sighting —
   whatever its router's health — is that device's zone, and `in_zones` carries
-  that zone alone — a single-item list (§3.5). The engine keeps the per-client
+  that zone plus the zones enclosing it (§3.5). The engine keeps the per-client
   rule machinery the rule needs — the active sighting, the last absence
   attestation, and `Seen(D)` — and evaluates `home`, `not_home`, `unavailable`
   from them.
@@ -834,7 +835,7 @@ the state and availability rules of §8, exposes `source` (the host of the
 subentry with the freshest usable sighting), `hostname` (from that stamp,
 with a fallback to the most recent known hostname inside the window), and
 `in_zones`
-(the single zone holding the device, §3.5). It overrides Core's static
+(the zone holding the device plus its enclosing zones, §3.5). It overrides Core's static
 `associated_zone` / empty-`in_zones` behavior with the dynamic, engine-fed
 values of §3.2.
 
@@ -1310,7 +1311,7 @@ its router, per the Rulings above. It disappears with the stamp. `hostname`
 comes from that stamp, falling back to the most recent hostname known inside
 the window — that fallback is read from the zone's retained `ClientView`, which
 holds the router's stamps and their hostnames pruned to the window. `in_zones`
-is the single zone recorded in that stamp, and is empty whenever there is no
+is the zone recorded in that stamp plus the zones enclosing it, and is empty whenever there is no
 fresh sighting (§3.5).
 
 **Publishing.** A verdict reaches the state machine only through a live
@@ -1467,7 +1468,7 @@ least, the rewrite's suite must establish:
   reconfigure rejection; load-time validation (no-zone, dead-zone, contested
   → `SETUP_ERROR`); the deleted-zone repair's two ways out; the entry's own
   setup clearing its repairs on a clean load.
-- **The state contract (§3.5):** time-based zones, the single-item
+- **The state contract (§3.5):** time-based zones, the claimed-zone-plus-enclosing
   `in_zones`, the friendly-name state, and the `STATE_HOME` exception.
 - **Enabled-ness (R10):** a newly spotted client gets its tracker created
   disabled by default — registry entry and device exist, no state, no
