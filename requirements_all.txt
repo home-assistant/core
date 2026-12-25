@@ -2116,7 +2116,7 @@ pyElectra==2.5.0
 pyEmby==1.12
 
 # homeassistant.components.hikvision
-pyHik==0.5.1
+pyHik==0.5.2
 
 # homeassistant.components.homee
 pyHomee==1.4.9
