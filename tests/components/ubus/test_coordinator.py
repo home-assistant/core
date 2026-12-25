@@ -60,6 +60,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.util import dt as dt_util
 
 from .conftest import (
     MAC_GUEST,
@@ -311,6 +312,40 @@ async def test_only_authorized_clients_are_sighted_and_interfaces_merge(
     assert engine.async_get_verdict(MAC_LAPTOP).state == STATE_HOME
     assert engine.async_get_verdict(MAC_LAPTOP).hostname == "my-laptop"
     assert engine.async_get_verdict(MAC_GUEST).available is False
+
+
+async def test_the_latest_authorized_sighting_wins_across_interfaces(
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+    mock_ubus_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """When two interfaces report the same MAC, the later read wins (§4).
+
+    A client roaming between bands during a poll: the second interface's
+    observation is the freshest evidence. Keeping the first read's stamp
+    would lose it to another zone's older observation under the engine's
+    most-recent-wins, reporting the wrong zone.
+    """
+    entry = _entry(hass)
+    _coordinator(hass, engine, entry)
+    client = mock_ubus_client.return_value
+
+    def side_effect(interface: str) -> HostapdClients:
+        if interface == "phy0-ap0":
+            # The clock advances between the two interface reads, so the
+            # second read is the fresher observation.
+            freezer.tick(timedelta(seconds=5))
+        return HostapdClients.from_json(
+            interface, {"clients": {MAC_PHONE: {"authorized": True}}}
+        )
+
+    client.get_hostapd_clients.side_effect = side_effect
+    await _interval_round(hass, freezer)
+
+    device = engine._devices[MAC_PHONE]
+    assert device.active is not None
+    assert device.active.time == dt_util.utcnow()
 
 
 async def test_router_metadata_is_read_once(

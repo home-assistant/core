@@ -315,7 +315,12 @@ class _UbusHost:
                 continue
             successful_reads += 1
             for mac, client in result.clients.items():
-                if client.authorized and mac not in authorized:
+                # A client roaming between bands can be listed on both
+                # interfaces: the later read is the fresher observation and
+                # wins, so the engine's most-recent-wins sees it (§4).
+                if client.authorized and (
+                    mac not in authorized or interface_read_at > authorized[mac]
+                ):
                     authorized[mac] = interface_read_at
 
         if had_interfaces and not successful_reads:
