@@ -35,10 +35,8 @@ from homeassistant.helpers.typing import ConfigType
 from .const import (
     CEV_1,
     CEV_2,
-    CONF_POLLING,
     CONF_ZONE,
     DATA_KEY,
-    DEFAULT_POLLING,
     DEFAULT_ZONE,
     DOMAIN,
     ISSUE_MIGRATION_CONFLICT,
@@ -433,8 +431,8 @@ async def _async_update_listener(hass: HomeAssistant, entry: UbusConfigEntry) ->
     """Route an entry update to the coordinator's live surfaces (§4, wiring).
 
     Subentry changes get an immediate follow-up round; option changes are
-    applied live (window, polling); a data-only change is a no-op here — the
-    reload Core schedules handles it.
+    applied live (window); a data-only change is a no-op here — the reload
+    Core schedules handles it.
     """
     coordinator: UbusZoneCoordinator | None = getattr(entry, "runtime_data", None)
     if coordinator is None:
@@ -443,10 +441,6 @@ async def _async_update_listener(hass: HomeAssistant, entry: UbusConfigEntry) ->
         coordinator.async_schedule_follow_up()
     if (window := read_window(entry)) != coordinator.window:
         coordinator.async_set_window(window)
-    if (
-        polling := entry.options.get(CONF_POLLING, DEFAULT_POLLING)
-    ) != coordinator.polling:
-        coordinator.async_set_polling(polling)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None:
@@ -511,7 +505,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     # Route subentry changes to an immediate follow-up round and option changes
-    # to a live window/polling update (§4, wiring).
+    # to a live window update (§4, wiring).
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
 
     # The bound zone entity's removal schedules this entry's reload, whose

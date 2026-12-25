@@ -26,11 +26,6 @@ DEFAULT_CONSIDER_HOME = 180  # seconds
 POLL_INTERVAL = 30  # seconds; the zone coordinator's interval
 MIN_CONSIDER_HOME = 2 * POLL_INTERVAL  # 60 seconds
 
-# Whether the entry polls on the interval. Off → presence moves only when a
-# poll completes and the keep-home window is inert (§8, Polling disabled).
-CONF_POLLING = "polling"
-DEFAULT_POLLING = True
-
 # --- Router subentry ---------------------------------------------------------
 SUBENTRY_TYPE_ROUTER = "router"
 # A subentry's unique_id is the router's address, so core's per-entry subentry

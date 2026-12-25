@@ -31,7 +31,6 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.ubus.const import (
     CONF_CONSIDER_HOME,
-    CONF_POLLING,
     CONF_ZONE,
     DEFAULT_CONSIDER_HOME,
     DOMAIN,
@@ -110,6 +109,7 @@ def _entry(
     hass: HomeAssistant,
     zone_id: str = "zone.home",
     host: str = MOCK_HOST,
+    pref_disable_polling: bool = False,
     **options: object,
 ) -> MockConfigEntry:
     """Return a CEV 2 zone entry with one router subentry, added to hass.
@@ -126,6 +126,7 @@ def _entry(
         title=zone_id.partition(".")[2].title() or zone_id,
         subentries_data=[router_subentry(**{CONF_HOST: host})],
         options=options,
+        pref_disable_polling=pref_disable_polling,
     )
     entry.add_to_hass(hass)
     name = zone_id.partition(".")[2].title() or zone_id
@@ -589,7 +590,7 @@ async def test_polling_disabled_recovers_a_skipped_reconfigure(
     reconfigure is chased and applied under the new settings (§8, Polling
     disabled).
     """
-    entry = _entry(hass, **{CONF_POLLING: False})
+    entry = _entry(hass, pref_disable_polling=True)
     coordinator = _coordinator(hass, engine, entry)
     client = mock_ubus_client.return_value
     gate = _Gate(PHONE_TABLE)
@@ -666,7 +667,7 @@ async def test_polling_disabled_replaces_the_table(
     It does not merge into it: a client the latest poll did not see must not
     count as in the zone on a stale sighting (§8, Polling disabled).
     """
-    entry = _entry(hass, **{CONF_POLLING: False})
+    entry = _entry(hass, pref_disable_polling=True)
     coordinator = _coordinator(hass, engine, entry)
     client = mock_ubus_client.return_value
     client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(MAC_PHONE)
@@ -692,7 +693,7 @@ async def test_polling_disabled_arms_no_timer_and_never_prunes(
     Nothing ages out on a timer and no expiry is armed while polling is
     disabled (§8, Polling disabled).
     """
-    entry = _entry(hass, **{CONF_POLLING: False})
+    entry = _entry(hass, pref_disable_polling=True)
     coordinator = _coordinator(hass, engine, entry)
     client = mock_ubus_client.return_value
     client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(MAC_PHONE)
@@ -1116,7 +1117,7 @@ async def test_polling_disabled_raises_unreachable_at_once(
     There is no background retry that might heal the router (§9, Non-polling
     entries).
     """
-    entry = _entry(hass, **{CONF_POLLING: False})
+    entry = _entry(hass, pref_disable_polling=True)
     coordinator = _coordinator(hass, engine, entry)
     client = mock_ubus_client.return_value
     client.get_hostapd_clients.side_effect = UbusConnectionError("boom")
@@ -1136,7 +1137,7 @@ async def test_polling_disabled_raises_no_interfaces_at_once(
     It is worded for a reachable router with no radio — never as
     unreachability (§4, _UbusHost; §9, Non-polling entries).
     """
-    entry = _entry(hass, **{CONF_POLLING: False})
+    entry = _entry(hass, pref_disable_polling=True)
     coordinator = _coordinator(hass, engine, entry)
     client = mock_ubus_client.return_value
     client.list_hostapd_interfaces.return_value = ()

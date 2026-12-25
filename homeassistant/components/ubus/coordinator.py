@@ -48,12 +48,10 @@ from homeassistant.util import dt as dt_util
 from .const import (
     CONF_CONSIDER_HOME,
     CONF_DHCP_SOFTWARE,
-    CONF_POLLING,
     CONF_ZONE,
     DATA_KEY,
     DEFAULT_CONSIDER_HOME,
     DEFAULT_DHCP_SOFTWARE,
-    DEFAULT_POLLING,
     DEFAULT_SSL,
     DEFAULT_VERIFY_SSL,
     DOMAIN,
@@ -363,7 +361,8 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
         self._queue: PollQueue = self._engine.poll_queue
         self._routers: dict[str, _RouterState] = {}
         self._window = read_window(config_entry)
-        self._polling: bool = config_entry.options.get(CONF_POLLING, DEFAULT_POLLING)
+        # Core's system option is the only switch; flipping it reloads (§4).
+        self._polling: bool = not config_entry.pref_disable_polling
         self._expiry_unsub: CALLBACK_TYPE | None = None
         self._follow_up_pending = False
         self._follow_up_unsub: CALLBACK_TYPE | None = None
@@ -418,27 +417,6 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
     def async_set_window(self, window: timedelta) -> None:
         """Apply a new keep-home window live (options flow) and recompute."""
         self._window = window
-        self._engine.async_set_zone_window(
-            self.config_entry.entry_id, self._effective_window
-        )
-        self._async_publish()
-
-    @callback
-    def async_set_polling(self, polling: bool) -> None:
-        """Apply a polling-preference change live and recompute.
-
-        Stopping the interval also cancels a tick already scheduled, so a
-        polling-disabled entry truly has no interval tick (§8); enabling it
-        schedules the next tick one interval out.
-        """
-        self._polling = polling
-        self.update_interval = timedelta(seconds=POLL_INTERVAL) if polling else None
-        if polling:
-            self._schedule_refresh()
-        else:
-            self._async_unsub_refresh()
-        # The engine judges the zone's sightings under the inert window while
-        # polling is off (§8).
         self._engine.async_set_zone_window(
             self.config_entry.entry_id, self._effective_window
         )

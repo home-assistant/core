@@ -22,7 +22,6 @@ from homeassistant.const import (
 from homeassistant.core import callback
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.selector import (
-    BooleanSelector,
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
@@ -36,11 +35,9 @@ from .const import (
     CEV_1,
     CONF_CONSIDER_HOME,
     CONF_DHCP_SOFTWARE,
-    CONF_POLLING,
     CONF_ZONE,
     DEFAULT_CONSIDER_HOME,
     DEFAULT_DHCP_SOFTWARE,
-    DEFAULT_POLLING,
     DEFAULT_SSL,
     DEFAULT_VERIFY_SSL,
     DEFAULT_ZONE,
@@ -83,7 +80,6 @@ OPTIONS_SCHEMA = probatio.Schema(
                 unit_of_measurement="s",
             )
         ),
-        probatio.Optional(CONF_POLLING, default=DEFAULT_POLLING): BooleanSelector(),
     }
 )
 

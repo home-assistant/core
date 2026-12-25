@@ -167,12 +167,10 @@
     "step": {
       "init": {
         "data": {
-          "consider_home": "Keep-home window",
-          "polling": "Poll routers on the interval"
+          "consider_home": "Keep-home window"
         },
         "data_description": {
-          "consider_home": "How long a client stays home after its last sighting, in seconds.",
-          "polling": "When off, presence moves only when a poll completes and the keep-home window is inert."
+          "consider_home": "How long a client stays home after its last sighting, in seconds."
         },
         "title": "OpenWrt (ubus) options"
       }

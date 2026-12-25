@@ -17,7 +17,6 @@ from homeassistant.components.ubus.const import (
     CEV_1,
     CONF_CONSIDER_HOME,
     CONF_DHCP_SOFTWARE,
-    CONF_POLLING,
     CONF_ZONE,
     DEFAULT_ZONE,
     DOMAIN,
@@ -519,14 +518,11 @@ async def test_options_flow_saves_options(
 
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
-        user_input={CONF_CONSIDER_HOME: 600, CONF_POLLING: False},
+        user_input={CONF_CONSIDER_HOME: 600},
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert dict(entry.options) == {
-        CONF_CONSIDER_HOME: 600,
-        CONF_POLLING: False,
-    }
+    assert dict(entry.options) == {CONF_CONSIDER_HOME: 600}
 
 
 async def test_options_flow_floor_rejected_by_schema(
@@ -542,7 +538,7 @@ async def test_options_flow_floor_rejected_by_schema(
     with pytest.raises(InvalidData):
         await hass.config_entries.options.async_configure(
             result["flow_id"],
-            user_input={CONF_CONSIDER_HOME: MIN_CONSIDER_HOME - 1, CONF_POLLING: True},
+            user_input={CONF_CONSIDER_HOME: MIN_CONSIDER_HOME - 1},
         )
     assert not mock_config_entry.options
 
@@ -565,13 +561,14 @@ async def test_options_flow_applies_live(
     result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
-        user_input={CONF_CONSIDER_HOME: 300, CONF_POLLING: False},
+        user_input={CONF_CONSIDER_HOME: 300},
     )
     await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert coordinator.window.total_seconds() == 300
-    assert coordinator.polling is False
+    # Polling no longer rides the options flow: Core's system option does.
+    assert coordinator.polling is True
 
 
 # ---------------------------------------------------------------------------
