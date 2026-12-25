@@ -34,7 +34,7 @@ from homeassistant.components.unifi.errors import (
 from homeassistant.components.unifi.hub import get_unifi_api
 from homeassistant.components.unifi.hub.connection import REQUEST_TIMEOUT
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import EVENT_STATE_REPORTED, Platform
+from homeassistant.const import EVENT_STATE_REPORTED, STATE_ON, Platform
 from homeassistant.core import Event, EventStateReportedData, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -45,7 +45,7 @@ from .conftest import (
     WebsocketStateManager,
     invalid_json,
 )
-from .test_switch import TRAFFIC_RULE
+from .test_switch import TRAFFIC_RULE, WLAN
 
 SITES_UPDATE = "aiounifi.interfaces.sites.Sites.update"
 SYSTEM_INFORMATION_UPDATE = (
@@ -863,6 +863,165 @@ async def test_site_id_changed_not_followed(
     assert config_entry.state is ConfigEntryState.SETUP_ERROR
     assert config_entry.reason == "The configured UniFi Network site no longer exists"
     assert config_entry.unique_id == unique_id
+
+
+OLD_WLAN_ID = WLAN["_id"]
+NEW_WLAN_ID = "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f"
+RENUMBERED_WLAN = {**WLAN, "_id": NEW_WLAN_ID, "legacy_id": OLD_WLAN_ID}
+WLAN_2 = {**WLAN, "_id": "112345678910111213141516", "name": "SSID 2"}
+
+
+def wlan_entries(
+    entity_registry: er.EntityRegistry, wlan_id: str
+) -> dict[str, er.RegistryEntry]:
+    """Return a WLAN's entity registry entries by the kind of entity."""
+    return {
+        entry.unique_id.removesuffix(f"-{wlan_id}"): entry
+        for entry in entity_registry.entities.values()
+        if entry.unique_id.endswith(f"-{wlan_id}")
+    }
+
+
+def assert_wlan_moved(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    old_entries: dict[str, er.RegistryEntry],
+) -> None:
+    """Assert that the entities kept everything but their unique ID."""
+    assert set(old_entries) == {
+        "qr_code",
+        "regenerate_password",
+        "wlan",
+        "wlan_clients",
+    }
+    assert not wlan_entries(entity_registry, OLD_WLAN_ID)
+    new_entries = wlan_entries(entity_registry, NEW_WLAN_ID)
+    assert {
+        kind: (entry.id, entry.entity_id, entry.device_id, entry.disabled_by)
+        for kind, entry in new_entries.items()
+    } == {
+        kind: (entry.id, entry.entity_id, entry.device_id, entry.disabled_by)
+        for kind, entry in old_entries.items()
+    }
+    device = device_registry.async_get(new_entries["wlan"].device_id)
+    assert device is not None
+    assert device.identifiers == {(DOMAIN, NEW_WLAN_ID)}
+    assert hass.states.get("switch.guest_wifi").state == STATE_ON
+    assert hass.states.get("switch.ssid_1_enabled") is None
+
+
+@pytest.mark.parametrize("wlan_payload", [[WLAN]])
+async def test_wlan_id_changed_while_unloaded(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    config_entry_factory: ConfigEntryFactoryType,
+    wlan_payload: list[dict[str, Any]],
+) -> None:
+    """Follow a WLAN to the ID UniFi Network 11 gives it, when setting up."""
+    config_entry = await config_entry_factory()
+    entity_registry.async_update_entity(
+        "switch.ssid_1_enabled", new_entity_id="switch.guest_wifi"
+    )
+    old_entries = wlan_entries(entity_registry, OLD_WLAN_ID)
+    helper = entity_registry.async_get_or_create(
+        "sensor", "other", "helper", device_id=old_entries["wlan"].device_id
+    )
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+
+    aioclient_mock.clear_requests()
+    wlan_payload[:] = [RENUMBERED_WLAN]
+    await config_entry_factory()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert_wlan_moved(hass, device_registry, entity_registry, old_entries)
+    assert entity_registry.async_get(helper.entity_id) == helper
+
+
+@pytest.mark.parametrize("wlan_payload", [[WLAN, WLAN_2]])
+async def test_wlan_id_changed_while_running(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    config_entry_setup: MockConfigEntry,
+    mock_websocket_state: WebsocketStateManager,
+    wlan_payload: list[dict[str, Any]],
+) -> None:
+    """Follow a WLAN to its new ID when the console is upgraded meanwhile."""
+    entity_registry.async_update_entity(
+        "switch.ssid_1_enabled", new_entity_id="switch.guest_wifi"
+    )
+    await hass.async_block_till_done()
+    old_entries = wlan_entries(entity_registry, OLD_WLAN_ID)
+
+    await mock_websocket_state.disconnect()
+    aioclient_mock.clear_requests()
+    wlan_payload[:] = [
+        RENUMBERED_WLAN,
+        {
+            **WLAN_2,
+            "_id": "8d2e3f4a-5b6c-4d7e-9f8a-0b1c2d3e4f5a",
+            "legacy_id": WLAN_2["_id"],
+        },
+    ]
+    with patch.object(
+        hass.config_entries,
+        "async_schedule_reload",
+        wraps=hass.config_entries.async_schedule_reload,
+    ) as schedule_reload:
+        await mock_websocket_state.reconnect()
+
+    schedule_reload.assert_called_once_with(config_entry_setup.entry_id)
+    assert hass.states.get("switch.ssid_2_enabled").state == STATE_ON
+    assert hass.states.get("switch.ssid_2_enabled_2") is None
+    assert config_entry_setup.state is ConfigEntryState.LOADED
+    assert_wlan_moved(hass, device_registry, entity_registry, old_entries)
+
+
+@pytest.mark.parametrize("wlan_payload", [[WLAN]])
+async def test_wlan_already_recreated_is_kept(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entity_registry: er.EntityRegistry,
+    config_entry_factory: ConfigEntryFactoryType,
+    wlan_payload: list[dict[str, Any]],
+) -> None:
+    """Keep entities that replaced the old ones before, they can be in use."""
+    config_entry = await config_entry_factory()
+    wlan_payload[:] = [{**WLAN, "_id": NEW_WLAN_ID}]
+    aioclient_mock.clear_requests()
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    await config_entry_factory()
+    old_entries = wlan_entries(entity_registry, OLD_WLAN_ID)
+    new_entries = wlan_entries(entity_registry, NEW_WLAN_ID)
+    assert old_entries["wlan"].entity_id == "switch.ssid_1_enabled"
+    assert new_entries["wlan"].entity_id == "switch.ssid_1_enabled_2"
+
+    wlan_payload[:] = [RENUMBERED_WLAN]
+    aioclient_mock.clear_requests()
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    await config_entry_factory()
+
+    assert wlan_entries(entity_registry, OLD_WLAN_ID) == old_entries
+    assert wlan_entries(entity_registry, NEW_WLAN_ID) == new_entries
+
+
+async def test_new_wlan_with_unknown_legacy_id(
+    hass: HomeAssistant,
+    config_entry_setup: MockConfigEntry,
+    mock_websocket_message: WebsocketMessageMock,
+) -> None:
+    """Add a WLAN that Home Assistant did not know before, without a reload."""
+    hub = config_entry_setup.runtime_data
+
+    mock_websocket_message(message=MessageKey.WLAN_CONF_ADDED, data=RENUMBERED_WLAN)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("switch.ssid_1_enabled").state == STATE_ON
+    assert config_entry_setup.runtime_data is hub
 
 
 @pytest.mark.parametrize(

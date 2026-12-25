@@ -5,7 +5,7 @@ Make sure expected clients are available for platforms.
 """
 
 import asyncio
-from collections.abc import Callable, Coroutine, Iterator, Sequence
+from collections.abc import Callable, Coroutine, Iterator, Mapping, Sequence
 from datetime import datetime, timedelta
 from functools import partial
 import json
@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 import aiounifi
 from aiounifi.interfaces.api_handlers import APIHandler, ItemEvent
 from aiounifi.models.client import Client
+from aiounifi.models.wlan import Wlan
 
 from homeassistant.const import Platform
 from homeassistant.core import Event, callback
@@ -23,7 +24,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from ..const import CLIENT_RESTORE_MAX_AGE, LOGGER, UNIFI_WIRELESS_CLIENTS
+from ..const import CLIENT_RESTORE_MAX_AGE, DOMAIN, LOGGER, UNIFI_WIRELESS_CLIENTS
 from ..coordinator import (
     FIREWALL_POLICY_POLL_INTERVAL,
     UPDATE_TIMEOUT,
@@ -111,6 +112,8 @@ class UnifiEntityLoader:
         Keyed by entity ID, as a disabled entity only reports its removal
         through the entity registry.
         """
+        self._renumbered_wlans: set[str] = set()
+        """New IDs of WLANs whose entities are moved by a scheduled reload."""
         hub.config.entry.async_on_unload(
             hub.hass.bus.async_listen(
                 er.EVENT_ENTITY_REGISTRY_UPDATED,
@@ -161,6 +164,11 @@ class UnifiEntityLoader:
                 ]
             ),
         )
+        self._move_renumbered_wlans()
+        # Subscribed before the platforms, so that they skip a renumbered WLAN
+        self.hub.config.entry.async_on_unload(
+            self.hub.api.wlans.subscribe(self._async_wlan_added, ItemEvent.ADDED)
+        )
         # Pruning removes the entities of clients that weren't restored, so
         # restore must run first
         self._restore_inactive_clients()
@@ -193,6 +201,61 @@ class UnifiEntityLoader:
         for result in results:
             if result is not None:
                 LOGGER.warning("Exception on update %s", result)
+
+    @callback
+    def _async_device_by_legacy_id(
+        self, wlan: Wlan
+    ) -> tuple[dr.DeviceEntry, str] | None:
+        """Return the device a WLAN has by its ID from before UniFi Network 11.
+
+        The ID is returned with it. A WLAN that already has a device by its new
+        ID is left alone, as the entities of that device can be in use.
+        """
+        raw: Mapping[str, Any] = wlan.raw
+        if (legacy_id := raw.get("legacy_id")) is None:
+            return None
+        device_registry = dr.async_get(self.hub.hass)
+        entry_id = self.hub.config.entry.entry_id
+        if device_registry.async_get_device_by_identifier((DOMAIN, wlan.id), entry_id):
+            return None
+        device = device_registry.async_get_device_by_identifier(
+            (DOMAIN, legacy_id), entry_id
+        )
+        return (device, legacy_id) if device else None
+
+    @callback
+    def _move_renumbered_wlans(self) -> None:
+        """Move the devices and entities of renumbered WLANs to their new ID."""
+        device_registry = dr.async_get(self.hub.hass)
+        entity_registry = er.async_get(self.hub.hass)
+        for wlan in self.hub.api.wlans.values():
+            if (found := self._async_device_by_legacy_id(wlan)) is None:
+                continue
+            device, legacy_id = found
+            LOGGER.info("UniFi WLAN %s changed ID to %s", legacy_id, wlan.id)
+            for entity in er.async_entries_for_device(
+                entity_registry, device.id, include_disabled_entities=True
+            ):
+                if entity.platform == DOMAIN:
+                    entity_registry.async_update_entity(
+                        entity.entity_id,
+                        new_unique_id=entity.unique_id.replace(legacy_id, wlan.id),
+                    )
+            device_registry.async_update_device(
+                device.id, new_identifiers={(DOMAIN, wlan.id)}
+            )
+
+    @callback
+    def _async_wlan_added(self, event: ItemEvent, obj_id: str) -> None:
+        """Reload when WLANs are renumbered, as loaded entities use the old ID."""
+        if self._async_device_by_legacy_id(self.hub.api.wlans[obj_id]) is None:
+            return
+        reload_scheduled = bool(self._renumbered_wlans)
+        self._renumbered_wlans.add(obj_id)
+        if not reload_scheduled:
+            self.hub.hass.config_entries.async_schedule_reload(
+                self.hub.config.entry.entry_id
+            )
 
     @callback
     def _restore_inactive_clients(self) -> None:
@@ -391,7 +454,10 @@ class UnifiEntityLoader:
     @callback
     def is_known(self, description: UnifiEntityDescription, obj_id: str) -> bool:
         """Return if the object has an entity, loaded or disabled."""
-        return (description.key, obj_id) in self.known_objects
+        return (
+            obj_id in self._renumbered_wlans
+            or (description.key, obj_id) in self.known_objects
+        )
 
     @callback
     def _async_disabled_entity_filter(
