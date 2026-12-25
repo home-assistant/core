@@ -334,8 +334,8 @@ async def test_datetime_dates_are_accepted(
         datetime(2024, 5, 1, 11, 0),
         tz="Europe/Rome",
     )
-    naive.local_start_date = datetime(2024, 5, 1, 10, 0)
-    naive.local_end_date = datetime(2024, 5, 1, 11, 0)
+    naive.start_date = datetime(2024, 5, 1, 10, 0)
+    naive.end_date = datetime(2024, 5, 1, 11, 0)
 
     aware = _event(
         "ev2",
