@@ -3,6 +3,7 @@
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+import textwrap
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
@@ -24,18 +25,21 @@ from homeassistant.data_entry_flow import FlowResultType
 
 
 @pytest.fixture
-def mock_ics_content():
+def mock_ics_content() -> bytes:
     """Mock ics file content."""
-    return b"""BEGIN:VCALENDAR
-                VERSION:2.0
-                PRODID:-//hacksw/handcal//NONSGML v1.0//EN
-                END:VCALENDAR
-            """
+    return textwrap.dedent(
+        """\
+        BEGIN:VCALENDAR
+        VERSION:2.0
+        PRODID:-//hacksw/handcal//NONSGML v1.0//EN
+        END:VCALENDAR
+        """
+    ).encode()
 
 
 @pytest.fixture
 def mock_process_uploaded_file(
-    tmp_path: Path, mock_ics_content: str
+    tmp_path: Path, mock_ics_content: bytes
 ) -> Generator[MagicMock]:
     """Mock upload ics file."""
     file_id_ics = str(uuid4())

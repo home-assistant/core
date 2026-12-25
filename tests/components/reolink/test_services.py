@@ -188,7 +188,11 @@ async def test_snapshot_past_service(
     # a naive timestamp is interpreted in the Home Assistant timezone (US/Pacific)
     # and converted to the timezone of the camera (UTC)
     reolink_host.baichuan.snapshot_past.assert_called_once_with(
-        0, datetime(2025, 9, 29, 21, 30, tzinfo=dt_util.UTC), "sub", "ffmpeg"
+        0,
+        datetime(2025, 9, 29, 21, 30, tzinfo=dt_util.UTC),
+        "sub",
+        "ffmpeg",
+        sub_channel=None,
     )
     mopen.assert_called_once_with(TEST_FILE, "wb")
     assert mopen().write.mock_calls[0][1][0] == b"image"

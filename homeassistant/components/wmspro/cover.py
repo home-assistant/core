@@ -113,6 +113,31 @@ class WebControlProAwning(WebControlProCover):
     _attr_device_class = CoverDeviceClass.AWNING
     _drive_action_desc = ACTION_DESC.AwningDrive
 
+    @property
+    @override
+    def current_cover_position(self) -> int | None:
+        """Return current position of awning."""
+        # WMS reports how far the awning is extended, matching HA semantics
+        return self._dest.action(self._drive_action_desc)["percentage"]
+
+    @override
+    async def async_set_cover_position(self, **kwargs: Any) -> None:
+        """Move the awning to a specific position."""
+        action = self._dest.action(self._drive_action_desc)
+        await action(percentage=kwargs[CoverServiceArgument.POSITION])
+
+    @override
+    async def async_open_cover(self, **kwargs: Any) -> None:
+        """Extend the awning."""
+        action = self._dest.action(self._drive_action_desc)
+        await action(percentage=100)
+
+    @override
+    async def async_close_cover(self, **kwargs: Any) -> None:
+        """Retract the awning."""
+        action = self._dest.action(self._drive_action_desc)
+        await action(percentage=0)
+
 
 class WebControlProValance(WebControlProCover):
     """Representation of a WMS based valance."""

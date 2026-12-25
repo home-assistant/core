@@ -1,4 +1,4 @@
-"""Config validation helper for the script integration."""
+"""Configuration for the script integration."""
 
 from collections.abc import Mapping
 from enum import StrEnum
@@ -13,6 +13,7 @@ from homeassistant.components.blueprint import (
 )
 from homeassistant.components.trace import TRACE_CONFIG_SCHEMA
 from homeassistant.config import (
+    SCRIPT_CONFIG_PATH,
     config_per_platform,
     config_without_domain,
     find_annotation,
@@ -27,9 +28,10 @@ from homeassistant.const import (
     CONF_SEQUENCE,
     CONF_VARIABLES,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, entity_registry as er
+from homeassistant.helpers.config_editor import ACTION_DELETE, KeyBasedConfigEditor
 from homeassistant.helpers.script import (
     SCRIPT_MODE_SINGLE,
     async_validate_actions_config,
@@ -37,6 +39,7 @@ from homeassistant.helpers.script import (
     make_script_schema,
 )
 from homeassistant.helpers.selector import validate_selector
+from homeassistant.helpers.singleton import singleton
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.validation_errors import (
     ValidationErrorInfo,
@@ -383,7 +386,7 @@ async def async_validate_config_item(
     object_id: str,
     config: dict[str, Any],
 ) -> ScriptConfig | None:
-    """Validate config item, called by EditScriptConfigView.
+    """Validate a script before saving it.
 
     Raises ValidationErrors if the config is not valid, with all errors which
     were found. The path of each error is its path in config as it was passed.
@@ -443,3 +446,32 @@ async def async_validate_config(hass: HomeAssistant, config: ConfigType) -> Conf
     config[DOMAIN] = scripts
 
     return config
+
+
+@singleton("script_config_editor")
+@callback
+def async_get_config_editor(hass: HomeAssistant) -> KeyBasedConfigEditor:
+    """Return the editor for scripts.yaml."""
+
+    async def hook(action: str, config_key: str) -> None:
+        """Reload or remove scripts."""
+        if action != ACTION_DELETE:
+            await hass.services.async_call(DOMAIN, ScriptService.RELOAD)
+            return
+
+        ent_reg = er.async_get(hass)
+
+        entity_id = ent_reg.async_get_entity_id(DOMAIN, DOMAIN, config_key)
+
+        if entity_id is None:
+            return
+
+        ent_reg.async_remove(entity_id)
+
+    return KeyBasedConfigEditor(
+        hass,
+        SCRIPT_CONFIG_PATH,
+        key_schema=cv.slug,
+        async_validate=async_validate_config_item,
+        post_write_hook=hook,
+    )

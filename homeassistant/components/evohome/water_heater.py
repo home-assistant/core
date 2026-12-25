@@ -56,7 +56,7 @@ async def async_setup_entry(
             "Adding: %s, id=%s, name=%s, location_id=%s",
             dhw.type,
             dhw.id,
-            f"{coordinator.loc.name} DHW",
+            dhw.name,
             coordinator.loc.id,
         )
         entities.append(EvoDHW(coordinator, dhw))
@@ -87,7 +87,6 @@ class EvoDHW(EvoChild, WaterHeaterEntity):
         super().__init__(coordinator, evo_device)
 
         self._attr_unique_id = evo_device.id
-        self._attr_name = evo_device.name  # is static
 
         self._attr_precision = (
             PRECISION_TENTHS if coordinator.account.client_v1 else PRECISION_WHOLE

@@ -21,6 +21,7 @@ from homeassistant.components.vicare.utils import (
     get_device_name,
     get_redirect_url,
     retry_after_from,
+    to_snake_case,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.core_config import async_process_ha_core_config
@@ -46,6 +47,23 @@ async def test_filter_state(
     """Test filter_state."""
 
     assert filter_state(state) == expected_result
+
+
+@pytest.mark.parametrize(
+    ("state", "expected_result"),
+    [
+        ("off", "off"),
+        ("flushCombustionChamber", "flush_combustion_chamber"),
+        ("fillCombustionChamber", "fill_combustion_chamber"),
+        ("filltimeIgnition", "filltime_ignition"),
+        ("refillIgnition", "refill_ignition"),
+        ("trailingLoad", "trailing_load"),
+    ],
+)
+async def test_to_snake_case(state: str, expected_result: str) -> None:
+    """Test to_snake_case."""
+
+    assert to_snake_case(state) == expected_result
 
 
 @pytest.mark.parametrize(

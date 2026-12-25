@@ -1,6 +1,7 @@
 """The tests for the Google Wifi sensor platform."""
 
 from datetime import timedelta
+import logging
 from typing import Any
 from unittest.mock import patch
 
@@ -359,6 +360,73 @@ async def test_sensor_updates_after_failure_and_recovery(
 
 
 @pytest.mark.parametrize(
+    ("mock_kwargs", "expected_level", "expected_log", "unexpected_log"),
+    [
+        pytest.param(
+            {"exc": aiohttp.ClientConnectionError("connection refused")},
+            logging.INFO,
+            "google_wifi is unavailable",
+            "Error fetching google_wifi data",
+            id="connection_error",
+        ),
+        pytest.param(
+            {"exc": TimeoutError()},
+            logging.INFO,
+            "google_wifi is unavailable",
+            "Error fetching google_wifi data",
+            id="timeout",
+        ),
+        pytest.param(
+            {"status": 503},
+            logging.ERROR,
+            "Error fetching google_wifi data",
+            "google_wifi is unavailable",
+            id="http_error",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_default_status_response")
+async def test_outage_and_recovery_logged_once(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+    mock_kwargs: dict[str, Any],
+    expected_level: int,
+    expected_log: str,
+    unexpected_log: str,
+) -> None:
+    """Test outages and recovery are each logged once at the expected level."""
+    caplog.set_level(logging.INFO)
+    await setup_sensor_platform(hass)
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(RESOURCE_URL, **mock_kwargs)
+    caplog.clear()
+
+    await fire_polling_update(hass, 31)
+    await fire_polling_update(hass, 62)
+
+    assert hass.states.get("sensor.google_wifi_status").state == STATE_UNAVAILABLE
+    failure_records = [
+        record for record in caplog.records if expected_log in record.getMessage()
+    ]
+    assert [record.levelno for record in failure_records] == [expected_level]
+    assert unexpected_log not in caplog.text
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(RESOURCE_URL, json=DEFAULT_RESPONSE)
+    await fire_polling_update(hass, 93)
+
+    assert hass.states.get("sensor.google_wifi_status").state == "Online"
+    recovery_records = [
+        record
+        for record in caplog.records
+        if "Fetching google_wifi data recovered" in record.getMessage()
+    ]
+    assert [record.levelno for record in recovery_records] == [logging.INFO]
+
+
+@pytest.mark.parametrize(
     ("mock_kwargs", "expected_key", "expected_placeholders", "expected_log"),
     [
         pytest.param(
@@ -409,6 +477,7 @@ async def test_poll_failure_translates_error(
     expected_log: str,
 ) -> None:
     """Test each coordinator poll failure raises a translated UpdateFailed."""
+    caplog.set_level(logging.INFO)
     await setup_sensor_platform(hass)
     entry = hass.config_entries.async_entries(const.DOMAIN)[0]
 

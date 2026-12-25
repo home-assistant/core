@@ -17,7 +17,11 @@ from googlewifiapi.exception import (
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 
 from .const import DOMAIN, LOGGER
 
@@ -61,13 +65,13 @@ class GoogleWifiCoordinator(DataUpdateCoordinator[GoogleWifiStatus]):
                 translation_placeholders={"host": host},
             ) from err
         except GoogleWifiTimeoutError as err:
-            raise UpdateFailed(
+            raise UpdateFailedUnreachable(
                 translation_domain=DOMAIN,
                 translation_key="timeout",
                 translation_placeholders={"host": host},
             ) from err
         except GoogleWifiConnectionError as err:
-            raise UpdateFailed(
+            raise UpdateFailedUnreachable(
                 translation_domain=DOMAIN,
                 translation_key="unreachable",
                 translation_placeholders={"host": host},

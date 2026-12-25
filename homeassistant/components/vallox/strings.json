@@ -164,6 +164,16 @@
       "message": "The {preset_mode} preset has no fan speed setting"
     }
   },
+  "issues": {
+    "deprecated_fan_speed_action": {
+      "description": "The `{action}` action is deprecated and will be removed in Home Assistant 2027.7. Use the **Fan speed (Home)**, **Fan speed (Away)**, and **Fan speed (Boost)** number entities of your Vallox unit with the `number.set_value` action instead, and update any automations or scripts that use `{action}`.",
+      "title": "The {action} action is being removed"
+    },
+    "deprecated_profile_action": {
+      "description": "The `{action}` action is deprecated and will be removed in Home Assistant 2027.7. Use the `fan.set_preset_mode` action on your Vallox fan instead, or `vallox.set_preset_mode_with_duration` to activate a preset for a set time or without a time limit, and update any automations or scripts that use `{action}`.",
+      "title": "[%key:component::vallox::issues::deprecated_fan_speed_action::title%]"
+    }
+  },
   "selector": {
     "profile": {
       "options": {
@@ -196,7 +206,7 @@
       "name": "Set preset mode with duration"
     },
     "set_profile": {
-      "description": "Activate a profile and optionally set duration.",
+      "description": "Activate a profile and optionally set duration. Deprecated, use Set fan preset mode or Set preset mode with duration instead.",
       "fields": {
         "duration": {
           "description": "Activation duration, if omitted device uses stored duration. Duration of 65535 activates profile without timeout. Duration only applies to Boost, Fireplace and Extra profiles.",
@@ -210,7 +220,7 @@
       "name": "Activate profile for duration"
     },
     "set_profile_fan_speed_away": {
-      "description": "Sets the fan speed of the Away profile.",
+      "description": "Sets the fan speed of the Away profile. Deprecated, use the Fan speed (Away) number entity instead.",
       "fields": {
         "fan_speed": {
           "description": "[%key:component::vallox::services::set_profile_fan_speed_home::fields::fan_speed::description%]",
@@ -220,7 +230,7 @@
       "name": "Set profile fan speed away"
     },
     "set_profile_fan_speed_boost": {
-      "description": "Sets the fan speed of the Boost profile.",
+      "description": "Sets the fan speed of the Boost profile. Deprecated, use the Fan speed (Boost) number entity instead.",
       "fields": {
         "fan_speed": {
           "description": "[%key:component::vallox::services::set_profile_fan_speed_home::fields::fan_speed::description%]",
@@ -230,7 +240,7 @@
       "name": "Set profile fan speed boost"
     },
     "set_profile_fan_speed_home": {
-      "description": "Sets the fan speed of the Home profile.",
+      "description": "Sets the fan speed of the Home profile. Deprecated, use the Fan speed (Home) number entity instead.",
       "fields": {
         "fan_speed": {
           "description": "Relative speed of the built-in fans.",
