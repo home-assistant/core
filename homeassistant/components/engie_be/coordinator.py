@@ -414,7 +414,7 @@ class EngieBePeaksCoordinator(DataUpdateCoordinator[EngieBePeaksData]):
 
 
 class _EngieBeBoundaryCoordinator[_DataT](DataUpdateCoordinator[_DataT], ABC):
-    """Coordinator that wakes its entities at the next transition in its data."""
+    """Coordinator that updates its entities at each transition in its data."""
 
     config_entry: EngieBeConfigEntry
 
@@ -443,7 +443,7 @@ class _EngieBeBoundaryCoordinator[_DataT](DataUpdateCoordinator[_DataT], ABC):
 
     @abstractmethod
     def _next_transition(self, data: _DataT) -> datetime | None:
-        """Return the next moment the entity states change, from now."""
+        """Return the next moment after now that the entity states change."""
 
     @callback
     def _async_arm_next_boundary(self, data: _DataT) -> None:
@@ -464,7 +464,7 @@ class _EngieBeBoundaryCoordinator[_DataT](DataUpdateCoordinator[_DataT], ABC):
 
     @callback
     def _async_boundary(self, _now: datetime) -> None:
-        """Wake the entities at a transition and arm the next one."""
+        """Update the entities at a transition and schedule the next one."""
         self._cancel_boundary = None
         self._async_arm_next_boundary(self.data)
         self.async_update_listeners()
@@ -545,7 +545,7 @@ class EngieBeHappyHoursData:
     event: HappyHourEvent
 
     def current_or_next_window(self, now: datetime) -> HappyHourWindow | None:
-        """Return the window running at the given moment, or else the next one."""
+        """Return the window running at the given moment or the next window."""
         return next((window for window in self.event.windows if window.end > now), None)
 
 

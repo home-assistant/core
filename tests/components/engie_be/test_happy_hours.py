@@ -338,7 +338,7 @@ async def test_happy_hours_household_removed(
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test the entities of an enrolled household go when the account drops it."""
+    """Test the entities are removed when the account no longer has the household."""
     client = mock_engie_client.return_value
     make_mocks_ban_aware(client)
     _enroll(client)
