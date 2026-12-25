@@ -440,6 +440,8 @@ class ImapPollingDataUpdateCoordinator(ImapDataUpdateCoordinator):
     @override
     async def _async_update_data(self) -> int | None:
         """Update the number of unread emails."""
+        if self.auth_errors >= MAX_ERRORS:
+            raise ConfigEntryAuthFailed
         try:
             messages = await self._async_fetch_number_of_messages()
         except (
@@ -457,16 +459,11 @@ class ImapPollingDataUpdateCoordinator(ImapDataUpdateCoordinator):
             self.async_set_update_error(ex)
             raise ConfigEntryError("Selected mailbox folder is invalid.") from ex
         except InvalidAuth as ex:
-            await self._cleanup()
             self.auth_errors += 1
-            if self.auth_errors <= MAX_ERRORS:
-                _LOGGER.warning("Authentication failed, retrying")
-            else:
-                _LOGGER.warning(
-                    "Username or password incorrect, starting reauthentication"
-                )
-                self.config_entry.async_start_reauth(self.hass)
+            await self._cleanup()
             self.async_set_update_error(ex)
+            if self.auth_errors < MAX_ERRORS:
+                raise UpdateFailed from ex
             raise ConfigEntryAuthFailed from ex
 
         self.auth_errors = 0
@@ -488,6 +485,8 @@ class ImapPushDataUpdateCoordinator(ImapDataUpdateCoordinator):
     @override
     async def _async_update_data(self) -> int | None:
         """Update the number of unread emails."""
+        if self.auth_errors >= MAX_ERRORS:
+            raise ConfigEntryAuthFailed
         await self.async_start()
         return self.number_of_messages
 
@@ -501,21 +500,23 @@ class ImapPushDataUpdateCoordinator(ImapDataUpdateCoordinator):
     async def _async_wait_push_loop(self) -> None:
         """Wait for data push from server."""
         idle: asyncio.Future | None = None
-        while True:
+        while self.auth_errors < MAX_ERRORS:
             try:
                 self.number_of_messages = await self._async_fetch_number_of_messages()
             except InvalidAuth as ex:
                 self.auth_errors += 1
                 await self._cleanup()
-                if self.auth_errors <= MAX_ERRORS:
+                self.async_set_update_error(ex)
+                if self.auth_errors < MAX_ERRORS:
                     _LOGGER.warning("Authentication failed, retrying")
+                    await asyncio.sleep(BACKOFF_TIME)
                 else:
                     _LOGGER.warning(
-                        "Username or password incorrect, starting reauthentication"
+                        "Login rejected %s times, starting reauthentication",
+                        MAX_ERRORS,
                     )
                     self.config_entry.async_start_reauth(self.hass)
-                self.async_set_update_error(ex)
-                await asyncio.sleep(BACKOFF_TIME)
+                continue
             except InvalidFolder as ex:
                 _LOGGER.warning("Selected mailbox folder is invalid")
                 await self._cleanup()

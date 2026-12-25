@@ -19,12 +19,14 @@ from pytest_homeassistant.common import (
 
 from homeassistant.components.imap import DOMAIN
 from homeassistant.components.imap.const import CONF_CHARSET
+from homeassistant.components.imap.coordinator import MAX_ERRORS
 from homeassistant.components.imap.errors import InvalidAuth, InvalidFolder
 from homeassistant.components.sensor import SensorStateClass
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.setup import async_setup_component
 from homeassistant.util.dt import utcnow
 
 from .const import (
@@ -391,86 +393,77 @@ async def test_initial_invalid_folder_error(
     assert (state is not None) == success
 
 
-@patch("homeassistant.components.imap.coordinator.MAX_ERRORS", 1)
 @pytest.mark.parametrize("imap_has_capability", [True, False], ids=["push", "poll"])
-async def test_late_authentication_retry(
-    hass: HomeAssistant,
-    caplog: pytest.LogCaptureFixture,
-    mock_imap_protocol: MagicMock,
+async def test_recover_from_rejected_logins(
+    hass: HomeAssistant, mock_imap_protocol: MagicMock
 ) -> None:
-    """Test retrying authentication after a search was failed."""
-
-    # Mock an error in waiting for a pushed update
-    mock_imap_protocol.wait_server_push.side_effect = AioImapException(
-        "Something went wrong"
-    )
-
+    """Test we recover if the server temporarily rejects the login."""
+    mock_imap_protocol.wait_server_push.side_effect = AioImapException("lost")
     config_entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG)
     config_entry.add_to_hass(hass)
 
     assert await hass.config_entries.async_setup(config_entry.entry_id)
-
-    async_fire_time_changed(hass, utcnow() + timedelta(seconds=60))
     await hass.async_block_till_done()
 
-    # Mock that the search fails, this will trigger
-    # that the connection will be restarted
-    # Then fail selecting the folder
-    mock_imap_protocol.search.return_value = Response(*BAD_RESPONSE)
-    mock_imap_protocol.login.side_effect = Response(*BAD_RESPONSE)
+    login_ok = mock_imap_protocol.login.side_effect
+    login_rejected = AsyncMock(return_value=Response("NO", []))
+    rejections = iter([login_rejected] * (MAX_ERRORS - 1))
 
-    async_fire_time_changed(hass, utcnow() + timedelta(seconds=60))
-    await hass.async_block_till_done()
+    async def login(user: str, password: str) -> Response:
+        return await next(rejections, login_ok)(user, password)
 
-    async_fire_time_changed(hass, utcnow() + timedelta(seconds=60))
-    await hass.async_block_till_done()
-    assert "Authentication failed, retrying" in caplog.text
+    mock_imap_protocol.login.reset_mock()
+    mock_imap_protocol.login.side_effect = login
+    mock_imap_protocol.noop.side_effect = [AioImapException("lost"), *[None] * 20]
 
-    # we still should have an entity with an unavailable state
-    state = hass.states.get("sensor.imap_email_email_com_messages")
-    assert state is not None
-    assert state.state == STATE_UNAVAILABLE
+    for _ in range(10):
+        async_fire_time_changed(hass, utcnow() + timedelta(seconds=60))
+        await hass.async_block_till_done()
+
+    assert mock_imap_protocol.login.await_count >= MAX_ERRORS
+    assert hass.states.get("sensor.imap_email_email_com_messages").state == "0"
+    assert not hass.config_entries.flow.async_progress()
 
 
-@patch("homeassistant.components.imap.coordinator.MAX_ERRORS", 0)
 @pytest.mark.parametrize("imap_has_capability", [True, False], ids=["push", "poll"])
-async def test_late_authentication_error(
-    hass: HomeAssistant,
-    caplog: pytest.LogCaptureFixture,
-    mock_imap_protocol: MagicMock,
+async def test_rejected_login_starts_reauth(
+    hass: HomeAssistant, mock_imap_protocol: MagicMock
 ) -> None:
-    """Test authentication error handling after a search was failed."""
-
-    # Mock an error in waiting for a pushed update
-    mock_imap_protocol.wait_server_push.side_effect = AioImapException(
-        "Something went wrong"
-    )
-
+    """Test repeated rejected logins stop logging in until reauthentication."""
+    entity_id = "sensor.imap_email_email_com_messages"
+    assert await async_setup_component(hass, "homeassistant", {})
+    mock_imap_protocol.wait_server_push.side_effect = AioImapException("lost")
     config_entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG)
     config_entry.add_to_hass(hass)
 
     assert await hass.config_entries.async_setup(config_entry.entry_id)
-
-    async_fire_time_changed(hass, utcnow() + timedelta(seconds=60))
     await hass.async_block_till_done()
 
-    # Mock that the search fails, this will trigger
-    # that the connection will be restarted
-    # Then fail selecting the folder
-    mock_imap_protocol.search.return_value = Response(*BAD_RESPONSE)
-    mock_imap_protocol.login.side_effect = Response(*BAD_RESPONSE)
+    mock_imap_protocol.login.reset_mock()
+    mock_imap_protocol.login.side_effect = None
+    mock_imap_protocol.login.return_value = Response("NO", [])
+    mock_imap_protocol.noop.side_effect = [AioImapException("lost"), *[None] * 20]
 
-    async_fire_time_changed(hass, utcnow() + timedelta(seconds=60))
-    await hass.async_block_till_done()
+    for _ in range(5):
+        async_fire_time_changed(hass, utcnow() + timedelta(seconds=60))
+        await hass.async_block_till_done()
 
-    async_fire_time_changed(hass, utcnow() + timedelta(seconds=60))
-    await hass.async_block_till_done()
-    assert "Username or password incorrect, starting reauthentication" in caplog.text
+    assert mock_imap_protocol.login.await_count == MAX_ERRORS
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
 
-    # we still should have an entity with an unavailable state
-    state = hass.states.get("sensor.imap_email_email_com_messages")
-    assert state is not None
-    assert state.state == STATE_UNAVAILABLE
+    # A manual update must not try to log in again
+    await hass.services.async_call(
+        "homeassistant", "update_entity", {"entity_id": entity_id}, blocking=True
+    )
+    for _ in range(5):
+        async_fire_time_changed(hass, utcnow() + timedelta(seconds=60))
+        await hass.async_block_till_done()
+
+    assert mock_imap_protocol.login.await_count == MAX_ERRORS
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
 
 
 @pytest.mark.parametrize("imap_has_capability", [True, False], ids=["push", "poll"])
