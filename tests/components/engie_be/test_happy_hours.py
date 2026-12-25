@@ -48,6 +48,7 @@ HAPPY_HOURS_KEYS = {key for _, key in HAPPY_HOURS_PLATFORM_KEYS}
 HAPPY_HOURS_ENTITIES = tuple(
     (platform, f"{BAN}_{key}") for platform, key in HAPPY_HOURS_PLATFORM_KEYS
 )
+HAPPY_HOURS_ACTIVE = (Platform.BINARY_SENSOR, f"{BAN}_happy_hours_active")
 TODAY_START = datetime(2026, 10, 3, 14, 30, tzinfo=BRUSSELS_TIME_ZONE)
 TODAY_END = datetime(2026, 10, 3, 14, 45, tzinfo=BRUSSELS_TIME_ZONE)
 TOMORROW_START = datetime(2026, 10, 4, 13, 0, tzinfo=BRUSSELS_TIME_ZONE)
@@ -372,7 +373,7 @@ async def test_happy_hours_window_across_dst_change(
         )
     )
     await setup_entry(hass, mock_config_entry)
-    active = HAPPY_HOURS_ENTITIES[0]
+    active = HAPPY_HOURS_ACTIVE
 
     assert get_state(hass, entity_registry, *active).state == STATE_OFF
 

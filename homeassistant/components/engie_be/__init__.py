@@ -24,7 +24,7 @@ from homeassistant.exceptions import (
     ConfigEntryNotReady,
     HomeAssistantError,
 )
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
@@ -311,7 +311,7 @@ class EngieBeRuntimeData:
                         new_bans.append(ban)
                     continue
                 enrolled_bans.discard(ban)
-                _async_remove_happy_hours_entities(platform, keys, coordinator)
+                coordinator.async_remove_entities(platform, keys)
             if new_bans:
                 enrolled_bans.update(new_bans)
                 add_entities(new_bans)
@@ -363,27 +363,6 @@ class EngieBeRuntimeData:
 
 
 type EngieBeConfigEntry = ConfigEntry[EngieBeRuntimeData]
-
-
-@callback
-def _async_remove_happy_hours_entities(
-    platform: Platform,
-    keys: tuple[str, ...],
-    coordinator: EngieBeHappyHoursCoordinator,
-) -> None:
-    """Remove the Happy Hours entities of a household that this entry owns."""
-    entity_registry = er.async_get(coordinator.hass)
-    for key in keys:
-        entity_id = entity_registry.async_get_entity_id(
-            platform, DOMAIN, coordinator.unique_id(key)
-        )
-        if entity_id is None:
-            continue
-        entity_entry = entity_registry.async_get(entity_id)
-        if TYPE_CHECKING:
-            assert entity_entry is not None
-        if entity_entry.config_entry_id == coordinator.config_entry.entry_id:
-            entity_registry.async_remove(entity_id)
 
 
 def _is_loaded(entry: EngieBeConfigEntry) -> bool:

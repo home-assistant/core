@@ -27,8 +27,10 @@ from aioengiebelgium import (
     bare_ean,
 )
 
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.event import (
     async_track_point_in_time,
@@ -570,6 +572,22 @@ class EngieBeHappyHoursCoordinator(_EngieBeBoundaryCoordinator[EngieBeHappyHours
     def unique_id(self, key: str) -> str:
         """Return the unique ID of the Happy Hours entity with the given key."""
         return f"{self.ban}_{key}"
+
+    @callback
+    def async_remove_entities(self, platform: Platform, keys: tuple[str, ...]) -> None:
+        """Remove the Happy Hours entities of this household that this entry owns."""
+        entity_registry = er.async_get(self.hass)
+        for key in keys:
+            entity_id = entity_registry.async_get_entity_id(
+                platform, DOMAIN, self.unique_id(key)
+            )
+            if entity_id is None:
+                continue
+            entity_entry = entity_registry.async_get(entity_id)
+            if TYPE_CHECKING:
+                assert entity_entry is not None
+            if entity_entry.config_entry_id == self.config_entry.entry_id:
+                entity_registry.async_remove(entity_id)
 
     @override
     async def _async_update_data(self) -> EngieBeHappyHoursData:
