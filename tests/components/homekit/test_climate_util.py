@@ -50,6 +50,35 @@ def test_resolve_target_temp_range(
 
 
 @pytest.mark.parametrize(
+    ("current_high", "current_low", "new_high", "new_low", "expected"),
+    [
+        # Low dragged to the max: the deadband is kept below max - margin.
+        (20.0, 18.0, None, 30.0, (30.0, 29.5 - HEAT_COOL_DEADBAND)),
+        # Low raised just past the high, close to the max: the high stays and
+        # the low moves down so the gap holds even if the max is margin lower.
+        (20.0, 18.0, None, 24.8, (29.8, 29.5 - HEAT_COOL_DEADBAND)),
+        # High dragged to the min: the deadband is kept above min + margin.
+        (24.0, 20.0, 7.0, None, (7.5 + HEAT_COOL_DEADBAND, 7.0)),
+        # A crossed range away from the bounds is not affected by the margin.
+        (24.0, 20.0, 18.0, None, (18.0, 18.0 - HEAT_COOL_DEADBAND)),
+        # An ordered pair at the bounds is left alone.
+        (24.0, 20.0, 30.0, 7.0, (30.0, 7.0)),
+    ],
+)
+def test_resolve_target_temp_range_margin(
+    current_high: float,
+    current_low: float,
+    new_high: float | None,
+    new_low: float | None,
+    expected: tuple[float, float],
+) -> None:
+    """Test an enforced deadband holds against bounds narrowed by the margin."""
+    assert resolve_target_temp_range(
+        current_high, current_low, new_high, new_low, 7.0, 30.0, 0.5
+    ) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
     ("attrs", "expected"),
     [
         # A reported bound of exactly 0 is honored, not treated as missing.

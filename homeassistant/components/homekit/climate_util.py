@@ -205,11 +205,14 @@ def resolve_target_temp_range(
     new_low: float | None,
     min_temp: float,
     max_temp: float,
+    margin: float = 0,
 ) -> tuple[float, float]:
     """Return an ordered (high, low) target range within the temperature bounds.
 
     The unchanged side keeps its current value and a deadband is enforced so
-    the range is never inverted.
+    the range is never inverted. A setpoint within margin of a bound may still
+    be clamped by the entity, so an enforced deadband is kept against the
+    bounds narrowed by margin.
     """
     high = current_high
     low = current_low
@@ -228,9 +231,12 @@ def resolve_target_temp_range(
     low = max(low, min_temp)
     # Clamping a deadband-adjusted setpoint to a bound can erase the gap it just
     # enforced; restore it by moving the setpoint that is not pinned to the bound.
-    if deadband_enforced and high - low < HEAT_COOL_DEADBAND:
-        if high >= max_temp:
-            low = max(min_temp, high - HEAT_COOL_DEADBAND)
-        else:
-            high = min(max_temp, low + HEAT_COOL_DEADBAND)
+    if deadband_enforced:
+        inner_high = min(high, max_temp - margin)
+        inner_low = max(low, min_temp + margin)
+        if inner_high - inner_low < HEAT_COOL_DEADBAND:
+            if high >= max_temp - margin:
+                low = max(min_temp, inner_high - HEAT_COOL_DEADBAND)
+            else:
+                high = min(max_temp, inner_low + HEAT_COOL_DEADBAND)
     return high, low
