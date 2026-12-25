@@ -223,7 +223,8 @@ class UbusRouterSubentryFlow(ConfigSubentryFlow):
             host: str = normalize_router_address(user_input[CONF_HOST])
             entry = self._get_entry()
             if any(
-                subentry.data.get(CONF_HOST) == host
+                (stored := subentry.data.get(CONF_HOST)) is not None
+                and normalize_router_address(stored) == host
                 for subentry in entry.subentries.values()
             ) or (
                 async_entry_for_router_address(
@@ -243,7 +244,8 @@ class UbusRouterSubentryFlow(ConfigSubentryFlow):
                     # The login await may have let another flow claim the
                     # address: re-check before committing.
                     if any(
-                        subentry.data.get(CONF_HOST) == host
+                        (stored := subentry.data.get(CONF_HOST)) is not None
+                        and normalize_router_address(stored) == host
                         for subentry in entry.subentries.values()
                     ) or (
                         async_entry_for_router_address(
@@ -273,7 +275,8 @@ class UbusRouterSubentryFlow(ConfigSubentryFlow):
             host: str = normalize_router_address(user_input[CONF_HOST])
             if any(
                 other.subentry_id != subentry.subentry_id
-                and other.data.get(CONF_HOST) == host
+                and (stored := other.data.get(CONF_HOST)) is not None
+                and normalize_router_address(stored) == host
                 for other in entry.subentries.values()
             ) or (
                 async_entry_for_router_address(
@@ -294,7 +297,8 @@ class UbusRouterSubentryFlow(ConfigSubentryFlow):
                     # address: re-check before committing.
                     if any(
                         other.subentry_id != subentry.subentry_id
-                        and other.data.get(CONF_HOST) == host
+                        and (stored := other.data.get(CONF_HOST)) is not None
+                        and normalize_router_address(stored) == host
                         for other in entry.subentries.values()
                     ) or (
                         async_entry_for_router_address(

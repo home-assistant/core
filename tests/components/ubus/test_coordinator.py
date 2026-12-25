@@ -449,6 +449,40 @@ async def test_address_change_clears_the_retained_table(
     assert client.list_hostapd_interfaces.call_count == 2  # a fresh session
 
 
+async def test_notation_only_address_change_keeps_the_retained_table(
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+    mock_ubus_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A settings-only change on a bracketed address keeps the retained table.
+
+    The stored ``[fd00::1]`` and its canonical form are one router (§3.1): a
+    credentials-only reconfigure must not read as a rehost — the retained
+    sightings and witness history survive until the next poll answers, even
+    when that poll fails.
+    """
+    entry = _entry(hass, host="[fd00::1]")
+    _coordinator(hass, engine, entry)
+    await _interval_round(hass, freezer)
+    assert engine.async_get_verdict(MAC_PHONE).state == STATE_HOME
+
+    # A credentials-only change, router dark afterwards: had the reconcile
+    # read the unchanged address as a rehost, the cleared table would leave
+    # the phone without a claim; retained, its fresh sighting holds.
+    hass.config_entries.async_update_subentry(
+        entry,
+        _subentry(entry),
+        data={**MOCK_CONFIG, CONF_HOST: "[fd00::1]", CONF_PASSWORD: "newpass"},
+    )
+    mock_ubus_client.return_value.get_hostapd_clients.side_effect = UbusConnectionError(
+        "boom"
+    )
+    await _interval_round(hass, freezer)
+
+    assert engine.async_get_verdict(MAC_PHONE).state == STATE_HOME
+
+
 async def test_same_address_settings_change_keeps_the_table(
     hass: HomeAssistant,
     engine: PresenceEngine,
@@ -963,6 +997,11 @@ async def test_window_shrink_rejudges_retained_views_at_once(
         ("  [FD00::1]  ", "fd00::1"),
         ("10.0.0.1", "10.0.0.1"),
         ("Router.Local", "router.local"),
+        ("[fd00::1]:8080", "[fd00::1]:8080"),
+        ("[fd00:0:0:0:0:0:0:1]:8080", "[fd00::1]:8080"),
+        ("[FD00::1]:80", "[fd00::1]:80"),
+        ("10.0.0.1:8080", "10.0.0.1:8080"),
+        ("Router.Local:8080", "router.local:8080"),
     ],
 )
 def test_normalize_router_address(given: str, canonical: str) -> None:

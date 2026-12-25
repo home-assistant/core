@@ -230,18 +230,34 @@ class PollOutcome:
 def normalize_router_address(address: str) -> str:
     """Return a router address in canonical form (§3.1).
 
-    ``fd00::1`` and ``[fd00::1]`` are one router: brackets around IPv6
-    literals are stripped, IPs take their canonical form, hostnames are
-    lowercased. Uniqueness checks and queue keys compare canonical to
-    canonical, so an address entered two ways is one router.
+    ``fd00::1``, ``[fd00::1]`` and ``[fd00:0:0:0:0:0:0:1]`` are one router:
+    IPs take their canonical form, hostnames are lowercased, and a port
+    survives canonicalization — an IPv6 literal keeps its brackets so the
+    address stays unambiguous next to the port. Uniqueness checks and queue
+    keys compare canonical to canonical, so an address entered two ways is
+    one router.
     """
     address = address.strip()
-    if address.startswith("[") and address.endswith("]"):
-        address = address[1:-1]
     try:
         return str(ip_address(address))
     except ValueError:
+        pass
+    # The host[:port] form, split the way the client splits it (§4,
+    # async_create_client); a malformed address stays lowercased as-is.
+    try:
+        url = URL(f"http://{address}")
+    except ValueError:
         return address.lower()
+    host = url.host or address
+    try:
+        canonical = str(ip_address(host))
+    except ValueError:
+        canonical = host.lower()
+    if url.explicit_port is not None:
+        if ":" in canonical:
+            canonical = f"[{canonical}]"
+        return f"{canonical}:{url.explicit_port}"
+    return canonical
 
 
 # ---------------------------------------------------------------------------
@@ -491,7 +507,9 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
                 )
                 continue
             if state.host.signature != new_signature:
-                address_changed = state.host.address != subentry.data[CONF_HOST]
+                address_changed = state.host.address != normalize_router_address(
+                    subentry.data[CONF_HOST]
+                )
                 old_host = state.host
                 state.host = _UbusHost(self._hass, subentry)
                 if address_changed:

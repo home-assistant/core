@@ -36,7 +36,7 @@ from .const import (
     ISSUE_MIGRATION_ZONE,
     SUBENTRY_TYPE_ROUTER,
 )
-from .coordinator import UbusConfigEntry
+from .coordinator import UbusConfigEntry, normalize_router_address
 
 CONF_RESOLUTION = "resolution"
 
@@ -128,7 +128,7 @@ class MigrationZoneRepairFlow(_MigrationRepairFlow):
         entry = self._entry()
         if entry is None or entry.state is not ConfigEntryState.MIGRATION_ERROR:
             return self._async_dismiss()
-        host: str = entry.data[CONF_HOST]
+        host: str = normalize_router_address(entry.data[CONF_HOST])
         holder = async_entry_for_zone(
             self.hass, DEFAULT_ZONE, exclude_entry_id=self.entry_id
         )
@@ -142,8 +142,11 @@ class MigrationZoneRepairFlow(_MigrationRepairFlow):
         router_data = {
             key: value for key, value in entry.data.items() if key != CONF_ZONE
         }
+        router_data = {**router_data, CONF_HOST: host}
         if not any(
-            subentry.unique_id == host for subentry in holder.subentries.values()
+            (uid := subentry.unique_id) is not None
+            and normalize_router_address(uid) == host
+            for subentry in holder.subentries.values()
         ):
             self.hass.config_entries.async_add_subentry(
                 holder,

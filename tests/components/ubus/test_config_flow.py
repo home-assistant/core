@@ -333,6 +333,34 @@ async def test_subentry_add_already_configured_same_entry(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
+async def test_subentry_add_rejects_same_router_different_notation(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_ubus_client: MagicMock,
+) -> None:
+    """A bracketed and a bare IPv6 subentry are one router: the add is refused (§3.1).
+
+    The same-entry guards compare in canonical form, so a subentry migrated
+    as ``[fd00::1]`` blocks adding ``fd00::1`` — two configurations sharing
+    one poll-queue address are one router, not two.
+    """
+    entry = _zone_entry(hass, "zone.home", host="[fd00::1]")
+
+    result = await _start_subentry_flow(hass, entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input={**USER_INPUT, CONF_HOST: "fd00::1"}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "already_configured"}
+
+    # The flow stays usable: a genuinely new address still creates.
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input={**USER_INPUT, CONF_HOST: OTHER_HOST}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
 async def test_subentry_add_rejects_bracketed_ipv6_of_other_entry(
     hass: HomeAssistant,
     mock_setup_entry: AsyncMock,

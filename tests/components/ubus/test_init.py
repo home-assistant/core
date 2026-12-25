@@ -20,6 +20,7 @@ from homeassistant.components.device_tracker.const import (
     CONF_ASSOCIATED_ZONE,
     DOMAIN as DEVICE_TRACKER_DOMAIN,
 )
+from homeassistant.components.ubus import _router_config_of
 from homeassistant.components.ubus.const import (
     CEV_1,
     CEV_2,
@@ -811,6 +812,36 @@ async def test_dedupe_removal_failure_leaves_entries_whole(
         )
         is not None
     )
+
+
+def test_router_config_of_matches_equivalent_addresses() -> None:
+    """The repair lookup compares addresses in canonical form (§3.1).
+
+    A survivor storing the bracketed form still matches the bare IPv6 the
+    conflict repair looks up, in both its legacy data and its subentries, so
+    Merge folds the config instead of failing with an invalid state.
+    """
+    survivor = MockConfigEntry(
+        domain=DOMAIN,
+        version=CEV_2,
+        data={CONF_ZONE: "zone.home"},
+        subentries_data=[router_subentry(host="[fd00::1]")],
+    )
+    config = _router_config_of(survivor, "fd00::1")
+    assert config is not None
+    assert config[CONF_HOST] == "[fd00::1]"
+    assert _router_config_of(survivor, "10.9.9.9") is None
+
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        version=CEV_1,
+        data={**MOCK_CONFIG, CONF_HOST: "[fd00::1]"},
+        title="bracketed",
+    )
+    assert _router_config_of(legacy, "fd00::1") == {
+        **MOCK_CONFIG,
+        CONF_HOST: "[fd00::1]",
+    }
 
 
 # ---------------------------------------------------------------------------
