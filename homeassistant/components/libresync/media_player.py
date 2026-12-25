@@ -311,8 +311,12 @@ class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity, RestoreEntity):
     @handle_errors
     @override
     async def async_set_volume_level(self, volume: float) -> None:
-        """Set the volume."""
+        """Set the volume, which cancels a simulated mute."""
         await self._client.async_set_volume(round(volume * 100))
+        if self._muted_volume is not None:
+            # Set to zero, where a muted hub already is, so nothing was pushed.
+            self._muted_volume = None
+            self.async_write_ha_state()
 
     @handle_errors
     @override
