@@ -11,9 +11,11 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant.components.recorder import Recorder
 from homeassistant.components.tibber import DOMAIN
 from homeassistant.components.tibber.const import AUTH_IMPLEMENTATION
+from homeassistant.components.tibber.services import TibberService
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import CONF_ACCESS_TOKEN
+from homeassistant.const import CONF_ACCESS_TOKEN, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 
 async def test_entry_unload(
@@ -62,12 +64,9 @@ async def test_entry_unload_rt_disconnect_error(
 
 
 async def _async_trigger_client_fetch(hass: HomeAssistant) -> None:
-    """Make the integration fetch its client through a public entity action."""
+    """Make the integration fetch its client through a public action."""
     await hass.services.async_call(
-        "notify",
-        "send_message",
-        {"entity_id": "notify.tibber", "message": "message"},
-        blocking=True,
+        DOMAIN, TibberService.GET_PRICES, blocking=True, return_response=True
     )
 
 
@@ -141,3 +140,21 @@ async def test_setup_missing_access_token_triggers_reauth(
     flows = hass.config_entries.flow.async_progress()
     assert len(flows) == 1
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
+
+
+@pytest.mark.usefixtures("recorder_mock", "tibber_mock", "setup_credentials")
+async def test_setup_removes_notify_entity(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Ensure setup removes the notify entity the integration no longer provides."""
+    notify_entity = entity_registry.async_get_or_create(
+        Platform.NOTIFY, DOMAIN, config_entry.entry_id, config_entry=config_entry
+    )
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert entity_registry.async_get(notify_entity.entity_id) is None
