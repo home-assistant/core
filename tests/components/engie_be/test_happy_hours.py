@@ -373,18 +373,17 @@ async def test_happy_hours_window_across_dst_change(
         )
     )
     await setup_entry(hass, mock_config_entry)
-    active = HAPPY_HOURS_ACTIVE
 
-    assert get_state(hass, entity_registry, *active).state == STATE_OFF
+    assert get_state(hass, entity_registry, *HAPPY_HOURS_ACTIVE).state == STATE_OFF
 
     await advance_time(hass, freezer, timedelta(minutes=30))
-    assert get_state(hass, entity_registry, *active).state == STATE_ON
+    assert get_state(hass, entity_registry, *HAPPY_HOURS_ACTIVE).state == STATE_ON
 
     await advance_time(hass, freezer, timedelta(minutes=59))
-    assert get_state(hass, entity_registry, *active).state == STATE_ON
+    assert get_state(hass, entity_registry, *HAPPY_HOURS_ACTIVE).state == STATE_ON
 
     await advance_time(hass, freezer, timedelta(minutes=1))
-    assert get_state(hass, entity_registry, *active).state == STATE_OFF
+    assert get_state(hass, entity_registry, *HAPPY_HOURS_ACTIVE).state == STATE_OFF
 
 
 @pytest.mark.usefixtures("frozen_afternoon", "mock_engie_client")
