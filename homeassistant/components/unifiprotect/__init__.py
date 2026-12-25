@@ -413,6 +413,7 @@ async def async_remove_config_entry_device(
     for device in async_get_devices(api.bootstrap, DEVICES_THAT_ADOPT):
         if device.is_adopted_by_us and device.mac in unifi_macs:
             return False
+    config_entry.runtime_data.async_forget_devices(unifi_macs)
     return True
 
 
