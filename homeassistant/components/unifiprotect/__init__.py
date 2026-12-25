@@ -254,7 +254,7 @@ async def _async_setup_public_only_entry(
         connections={(dr.CONNECTION_NETWORK_MAC, unifi_mac)},
         identifiers={(DOMAIN, unifi_mac)},
         manufacturer=DEFAULT_BRAND,
-        name=nvr.display_name or None,
+        name=nvr.display_name or entry.title,
         model=nvr.type,
         sw_version=str(meta.version),
     )
@@ -320,14 +320,16 @@ async def _async_setup_entry(
     # Create the NVR device before loading platforms
     # This ensures via_device references work for all device entities
     nvr = bootstrap.nvr
+    unifi_mac = _async_unifi_mac_from_hass(nvr.mac)
     device_registry = dr.async_get(hass)
     nvr_device = device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
-        connections={(dr.CONNECTION_NETWORK_MAC, nvr.mac)},
-        identifiers={(DOMAIN, nvr.mac)},
-        manufacturer="Ubiquiti",
-        name=nvr.display_name or None,
-        model=nvr.type,
+        connections={(dr.CONNECTION_NETWORK_MAC, unifi_mac)},
+        identifiers={(DOMAIN, unifi_mac)},
+        manufacturer=DEFAULT_BRAND,
+        name=nvr.display_name,
+        model=nvr.market_name or nvr.type,
+        model_id=nvr.type,
         sw_version=str(nvr.version),
         configuration_url=nvr.api.base_url,
     )
@@ -413,6 +415,7 @@ async def async_remove_config_entry_device(
     for device in async_get_devices(api.bootstrap, DEVICES_THAT_ADOPT):
         if device.is_adopted_by_us and device.mac in unifi_macs:
             return False
+    config_entry.runtime_data.async_forget_devices(unifi_macs)
     return True
 
 

@@ -31,6 +31,8 @@ TEMPLATE_ENTITY_COMMON_CONFIG_ENTRY_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_NAME): cv.template,
         probatio.Optional(CONF_DEVICE_ID): selector.DeviceSelector(),
+        probatio.Optional(CONF_ICON): cv.template,
+        probatio.Optional(CONF_PICTURE): cv.template,
     }
 ).extend(TEMPLATE_ENTITY_AVAILABILITY_SCHEMA.schema)
 

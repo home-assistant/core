@@ -7,7 +7,6 @@ from typing import Final
 DOMAIN: Final = "evohome"
 
 STORAGE_VER: Final = 1
-STORAGE_KEY: Final = DOMAIN
 
 CONF_LOCATION_IDX: Final = "location_idx"
 
@@ -19,6 +18,8 @@ SCHEDULE_MAX_AGE: Final = timedelta(hours=1)
 
 NEXT_SP_FROM: Final = "next_sp_from"
 THIS_SP_FROM: Final = "this_sp_from"
+
+MANUFACTURER: Final = "Honeywell"
 
 
 @unique
