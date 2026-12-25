@@ -697,25 +697,33 @@ def _unique_points(
             for address, points in fitting.items():
                 if role in points and address not in measurements:
                     points.remove(role)
-    # an address of the point's subtype beats one of only its main number (a
-    # lock object of 1.x); those without a subtype only compete with each other
+    # a point that several addresses fit would be a guess as well, also when
+    # another of them fits further points or is only sent by a sensor - but an
+    # address of the point's subtype beats one of only its main number (a lock
+    # object of 1.x), which still takes a point only if it fits that one alone
+    untyped = {
+        address
+        for address in fitting
+        if (dpt := view.dpt_of(address)) is not None and dpt["sub"] is None
+    }
     exact = {
         role
         for address, points in fitting.items()
-        if (dpt := view.dpt_of(address)) is not None and dpt["sub"] is not None
+        if address not in untyped
         for role in points
     }
-    for address, points in fitting.items():
-        if (dpt := view.dpt_of(address)) is not None and dpt["sub"] is None:
-            points[:] = [role for role in points if role not in exact]
-    # a point that several addresses fit would be a guess as well, also when
-    # another of them fits further points or is only sent by a sensor
-    fitted_by = Counter(role for points in fitting.values() for role in points)
+    fitted_by = Counter(
+        role
+        for address, points in fitting.items()
+        for role in points
+        if address not in untyped or role not in exact
+    )
     return {
         role: address
         for address, points in fitting.items()
         if len(points) == 1
         and fitted_by[role := points[0]] == 1
+        and not (address in untyped and role in exact)
         # an address only sent takes a measurement, the sensor's value, or a
         # state no command of the function fits (a valve position), and no
         # other state without a command beside it

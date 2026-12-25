@@ -273,6 +273,20 @@ def test_lock_object_without_a_subtype(
     assert _build_platform_suggestion(project, function) is not None
 
 
+def test_lock_object_beside_a_feedback_only_sent() -> None:
+    """Test a lock object of a bare DPT 1 takes no command a feedback leaves."""
+    project = {
+        **TEST_PROJECT,
+        "communication_objects": {
+            # the actuator sends its feedback, nothing receives it or the lock
+            "O-1": _com_object("1/0/2", write=False, read=False, device="1.1.1"),
+        },
+    }
+    function = _function("Light", "FT-1", "P-2", ("1/0/2", ""), ("2/0/4", ""))
+    assert _function_roles(project, function).addresses == {}
+    assert _build_platform_suggestion(project, function) is None
+
+
 def test_status_address_of_a_push_button_feedback() -> None:
     """Test a status address a push button's feedback object receives."""
     project = {
