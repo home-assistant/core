@@ -575,6 +575,30 @@ async def test_config_entry_rename_does_not_double_friendly_name(
 
 
 @pytest.mark.usefixtures("mock_default_status_response")
+async def test_device_rename_updates_friendly_name(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test renaming the device updates sensor friendly names."""
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    device = device_registry.async_get_device_by_identifier(
+        (const.DOMAIN, mock_config_entry.entry_id), mock_config_entry.entry_id
+    )
+    assert device is not None
+
+    device_registry.async_update_device(device.id, name_by_user="Living Room Wifi")
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.google_wifi_uptime")
+    assert state is not None
+    assert state.attributes[ATTR_FRIENDLY_NAME] == "Living Room Wifi Uptime"
+
+
+@pytest.mark.usefixtures("mock_default_status_response")
 async def test_yaml_import_already_configured_creates_deprecation_issue(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
