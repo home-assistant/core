@@ -41,7 +41,10 @@ async def read_config_data(
         LOGGER.debug("Failed to read data", exc_info=True)
         raise AbortFlow("failed_to_read_config") from exc
     finally:
-        await client.disconnect()
+        try:
+            await client.disconnect()
+        except BleakError, TimeoutError:
+            LOGGER.debug("Failed to disconnect", exc_info=True)
 
     return {
         CONF_MODEL: info.name,
