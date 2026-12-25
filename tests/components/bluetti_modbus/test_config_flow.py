@@ -294,9 +294,9 @@ async def test_user_flow_probes_only_the_fields_setup_reads(
     hass: HomeAssistant, mock_modbus_unit: MockModbusUnit
 ) -> None:
     """A register setup leaves out of its read plan is not read by the probe either."""
-    fault = get_device("balco260").get_field("d_inverter_fault")
-    assert fault is not None
-    mock_modbus_unit.fail_read(fault.address, IllegalDataAddressError())
+    excluded = get_device("balco260").get_field("b_protect")
+    assert excluded is not None
+    mock_modbus_unit.fail_read(excluded.address, IllegalDataAddressError())
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
