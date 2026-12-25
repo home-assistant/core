@@ -47,7 +47,11 @@ from .data import (
     async_get_manager,
     source_id_prefix,
 )
-from .helpers import generate_power_sensor_entity_id, generate_power_sensor_unique_id
+from .helpers import (
+    cost_sensor_unique_id,
+    generate_power_sensor_entity_id,
+    generate_power_sensor_unique_id,
+)
 from .resources import ENERGY_RESOURCES, SourceAdapter, UnitClassSpec
 
 SUPPORTED_STATE_CLASSES = {
@@ -118,13 +122,15 @@ class SensorManager:
         fixed_cost_to_remove = dict(self.current_fixed_cost_entities)
 
         async def finish() -> None:
-            if to_add:
-                self.async_add_entities(to_add)
-                await asyncio.wait(ent.add_finished for ent in to_add)
-
+            # Remove first, so a cost sensor moved to another source type can
+            # take over the entity_id of the old one
             for key, entity in to_remove.items():
                 self.current_entities.pop(key)
                 await _async_remove_if_added(entity)
+
+            if to_add:
+                self.async_add_entities(to_add)
+                await asyncio.wait(ent.add_finished for ent in to_add)
 
             for rate_key, rate_entity in rate_to_remove.items():
                 self.current_rate_entities.pop(rate_key)
@@ -668,15 +674,12 @@ class EnergyCostSensor(RestoreSensor):
     @override
     def unique_id(self) -> str | None:
         """Return the unique ID of the sensor."""
-        entity_registry = er.async_get(self.hass)
-        if registry_entry := entity_registry.async_get(
-            self._config[self._adapter.stat_energy_key]
-        ):
-            prefix = registry_entry.id
-        else:
-            prefix = self._config[self._adapter.stat_energy_key]
-
-        return f"{prefix}_{self._adapter.id_prefix}_{self._adapter.entity_id_suffix}"
+        return cost_sensor_unique_id(
+            self.hass,
+            self._config[self._adapter.stat_energy_key],
+            self._adapter.id_prefix,
+            self._adapter.entity_id_suffix,
+        )
 
 
 class EnergyRateSensor(SensorEntity):

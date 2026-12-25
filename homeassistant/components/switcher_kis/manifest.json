@@ -10,6 +10,6 @@
   "iot_class": "local_push",
   "loggers": ["aioswitcher"],
   "quality_scale": "platinum",
-  "requirements": ["aioswitcher==6.8.1"],
+  "requirements": ["aioswitcher==6.9.0"],
   "single_config_entry": true
 }

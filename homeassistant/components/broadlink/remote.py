@@ -40,7 +40,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import BROADLINK_DATA, DOMAIN
 from .entity import BroadlinkEntity
-from .helpers import data_packet
+from .helpers import data_packet, validate_rf_learn_frequency
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -420,49 +420,12 @@ class BroadlinkRemote(BroadlinkEntity, RemoteEntity, RestoreEntity):
         """Learn a radiofrequency command."""
         device = self._device
 
-        try:
-            await device.async_request(device.api.sweep_frequency)
-
-        except (BroadlinkException, OSError) as err:
-            _LOGGER.debug("Failed to sweep frequency: %s", err)
-            raise
-
-        persistent_notification.async_create(
-            self.hass,
-            f"Press and hold the '{command}' button.",
-            title="Sweep frequency",
-            notification_id="sweep_frequency",
-        )
-
-        try:
-            start_time = dt_util.utcnow()
-            while (dt_util.utcnow() - start_time) < LEARNING_TIMEOUT:
-                await asyncio.sleep(LEARNING_POLL_INTERVAL)
-                is_found, frequency = await device.async_request(
-                    device.api.check_frequency
-                )
-                if is_found:
-                    _LOGGER.debug("Radiofrequency detected: %s MHz", frequency)
-                    break
-            else:
-                raise TimeoutError(
-                    "No radiofrequency found within "
-                    f"{LEARNING_TIMEOUT.total_seconds()} seconds"
-                )
-
-        except BroadlinkException, OSError, asyncio.CancelledError:
-            # Leave the device out of sweep mode so later learning still works,
-            # also when the action is cancelled while polling.
-            with suppress(BroadlinkException, OSError):
-                await device.async_request(device.api.cancel_sweep_frequency)
-            raise
-
-        finally:
-            persistent_notification.async_dismiss(
-                self.hass, notification_id="sweep_frequency"
-            )
-
-        await asyncio.sleep(1)
+        swept = (frequency := device.rf_learn_frequency) is None
+        if swept:
+            frequency = await self._async_sweep_rf_frequency(command)
+            await asyncio.sleep(1)
+        else:
+            validate_rf_learn_frequency(frequency)
 
         try:
             await device.async_request(device.api.find_rf_packet, frequency)
@@ -473,7 +436,9 @@ class BroadlinkRemote(BroadlinkEntity, RemoteEntity, RestoreEntity):
 
         persistent_notification.async_create(
             self.hass,
-            f"Press the '{command}' button again.",
+            f"Press the '{command}' button again."
+            if swept
+            else f"Press the '{command}' button.",
             title="Learn command",
             notification_id="learn_command",
         )
@@ -503,6 +468,52 @@ class BroadlinkRemote(BroadlinkEntity, RemoteEntity, RestoreEntity):
         finally:
             persistent_notification.async_dismiss(
                 self.hass, notification_id="learn_command"
+            )
+
+    async def _async_sweep_rf_frequency(self, command: str) -> float:
+        """Sweep for the remote's carrier while its button is held."""
+        device = self._device
+
+        try:
+            await device.async_request(device.api.sweep_frequency)
+
+        except (BroadlinkException, OSError) as err:
+            _LOGGER.debug("Failed to sweep frequency: %s", err)
+            raise
+
+        persistent_notification.async_create(
+            self.hass,
+            f"Press and hold the '{command}' button.",
+            title="Sweep frequency",
+            notification_id="sweep_frequency",
+        )
+
+        try:
+            start_time = dt_util.utcnow()
+            while (dt_util.utcnow() - start_time) < LEARNING_TIMEOUT:
+                await asyncio.sleep(LEARNING_POLL_INTERVAL)
+                is_found, frequency = await device.async_request(
+                    device.api.check_frequency
+                )
+                if is_found:
+                    _LOGGER.debug("Radiofrequency detected: %s MHz", frequency)
+                    return frequency
+
+            raise TimeoutError(
+                "No radiofrequency found within "
+                f"{LEARNING_TIMEOUT.total_seconds()} seconds"
+            )
+
+        except BroadlinkException, OSError, asyncio.CancelledError:
+            # Leave the device out of sweep mode so later learning still works,
+            # also when the action is cancelled while polling.
+            with suppress(BroadlinkException, OSError):
+                await device.async_request(device.api.cancel_sweep_frequency)
+            raise
+
+        finally:
+            persistent_notification.async_dismiss(
+                self.hass, notification_id="sweep_frequency"
             )
 
     @override

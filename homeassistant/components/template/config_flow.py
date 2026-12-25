@@ -22,6 +22,7 @@ from homeassistant.const import (
     CONF_DEVICE_CLASS,
     CONF_DEVICE_ID,
     CONF_HS,
+    CONF_ICON,
     CONF_LATITUDE,
     CONF_LONGITUDE,
     CONF_NAME,
@@ -85,6 +86,7 @@ from .const import (
     CONF_AVAILABILITY,
     CONF_MAX,
     CONF_MIN,
+    CONF_PICTURE,
     CONF_PRESS,
     CONF_STEP,
     CONF_TURN_OFF,
@@ -271,6 +273,17 @@ _CONFIG_DEVICE_CLASS_DOMAINS = (
 )
 
 
+def _platform_flow_schema(
+    platform_options: TemplatePlatformOptions,
+    flow_type: str,
+    options: Mapping[str, Any] | None,
+) -> tuple[dict[probatio.Marker, Any], dict[probatio.Marker, Any]]:
+    """Return the platform's form fields and its fields in the additional options."""
+    schema = platform_options.flow_schema(flow_type, options or {})
+    additional = schema.pop(probatio.Optional(CONF_ADDITIONAL_OPTIONS), None)
+    return schema, {} if additional is None else dict(additional.schema.schema)
+
+
 def generate_schema(
     domain: str, flow_type: str, options: Mapping[str, Any] | None = None
 ) -> probatio.Schema:
@@ -386,15 +399,11 @@ def generate_schema(
         }
 
     if (platform_options := _PLATFORM_OPTIONS.get(domain)) is not None:
-        platform_schema = platform_options.flow_schema(flow_type, options or {})
-        # Platform options in the shared section are added after availability
-        if (
-            additional := platform_schema.pop(
-                probatio.Optional(CONF_ADDITIONAL_OPTIONS), None
-            )
-        ) is not None:
-            additional_options |= additional.schema.schema
+        platform_schema, platform_additional = _platform_flow_schema(
+            platform_options, flow_type, options
+        )
         schema |= platform_schema
+        additional_options |= platform_additional
 
     if domain == Platform.DEVICE_TRACKER:
         schema |= {
@@ -771,11 +780,21 @@ def generate_schema(
             ),
         }
 
+    appearance_options: dict[probatio.Marker, Any] = {
+        probatio.Optional(CONF_ICON): selector.TemplateSelector(),
+    }
+    # The entity picture of an image entity is the image itself
+    if domain != Platform.IMAGE:
+        appearance_options[probatio.Optional(CONF_PICTURE)] = (
+            selector.TemplateSelector()
+        )
+
     schema |= {
         probatio.Optional(CONF_DEVICE_ID): selector.DeviceSelector(),
         probatio.Optional(CONF_ADDITIONAL_OPTIONS): collapsible_section(
             {
                 probatio.Optional(CONF_AVAILABILITY): selector.TemplateSelector(),
+                **appearance_options,
                 **additional_options,
             }
         ),

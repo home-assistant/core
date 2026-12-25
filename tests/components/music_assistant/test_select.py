@@ -1,13 +1,9 @@
 """Test Music Assistant select entities."""
 
-from collections.abc import Callable
-from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call
 
 from music_assistant_models.dsp import DSPConfig, DSPConfigPreset
 from music_assistant_models.enums import EventType
-from music_assistant_models.errors import MusicAssistantError
-from music_assistant_models.event import MassEvent
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
@@ -164,6 +160,19 @@ async def test_name_translation_availability(
         )
 
 
+NIGHT = DSPConfigPreset(name="Night", config=DSPConfig(), preset_id="night")
+PARTY = DSPConfigPreset(name="Party", config=DSPConfig(), preset_id="party")
+
+
+def _mock_dsp_state(
+    client: MagicMock,
+    presets: list[DSPConfigPreset],
+    player_configs: dict[str, DSPConfig],
+) -> None:
+    client.config.dsp_presets = presets
+    client.config.player_dsp_config = MagicMock(side_effect=player_configs.get)
+
+
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_dsp_preset_select(
     hass: HomeAssistant,
@@ -171,16 +180,9 @@ async def test_dsp_preset_select(
 ) -> None:
     """Test the DSP preset select shows and applies the preset of a player."""
     music_assistant_client.server_info.schema_version = 101
+    player_configs = {"00:00:00:00:00:01": DSPConfig(enabled=True, preset_id="night")}
+    _mock_dsp_state(music_assistant_client, [NIGHT, PARTY], player_configs)
     config = music_assistant_client.config
-    config.get_dsp_preset = AsyncMock(
-        return_value=[
-            DSPConfigPreset(name="Night", config=DSPConfig(), preset_id="night"),
-            DSPConfigPreset(name="Party", config=DSPConfig(), preset_id="party"),
-        ]
-    )
-    config.get_player_dsp_config = AsyncMock(
-        return_value=DSPConfig(enabled=True, preset_id="night")
-    )
     config.apply_dsp_preset = AsyncMock()
     await setup_integration_from_fixtures(hass, music_assistant_client)
     entity_id = "select.test_player_1_dsp_preset"
@@ -203,20 +205,23 @@ async def test_dsp_preset_select(
     # the select follows the config the server reports, also while DSP is off,
     # and shows no preset when the config matches none of them
     for preset_id, expected_state in (("deleted", STATE_UNKNOWN), ("party", "Party")):
+        player_configs["00:00:00:00:00:01"] = DSPConfig(
+            enabled=False, preset_id=preset_id
+        )
         await trigger_subscription_callback(
             hass,
             music_assistant_client,
             EventType.PLAYER_DSP_CONFIG_UPDATED,
             "00:00:00:00:00:01",
-            DSPConfig(enabled=False, preset_id=preset_id).to_dict(),
+            player_configs["00:00:00:00:00:01"].to_dict(),
         )
         state = hass.states.get(entity_id)
         assert state
         assert state.state == expected_state
 
     # the presets follow the server, without any the select is unavailable
-    party = DSPConfigPreset(name="Party", config=DSPConfig(), preset_id="party")
-    for presets, expected_state in (([party], "Party"), ([], STATE_UNAVAILABLE)):
+    for presets, expected_state in (([PARTY], "Party"), ([], STATE_UNAVAILABLE)):
+        config.dsp_presets = presets
         await trigger_subscription_callback(
             hass,
             music_assistant_client,
@@ -247,20 +252,19 @@ async def test_dsp_preset_select_same_names(
 ) -> None:
     """Test presets with the same name or label can each be shown and applied."""
     music_assistant_client.server_info.schema_version = 101
-    config = music_assistant_client.config
-    config.get_dsp_preset = AsyncMock(
-        return_value=[
+    _mock_dsp_state(
+        music_assistant_client,
+        [
             DSPConfigPreset(name="Night", config=DSPConfig(), preset_id="night_1"),
             DSPConfigPreset(name="Night", config=DSPConfig(), preset_id="night_2"),
-            DSPConfigPreset(name="Party", config=DSPConfig(), preset_id="party"),
+            PARTY,
             DSPConfigPreset(
                 name="Night (night_1)", config=DSPConfig(), preset_id="copy"
             ),
-        ]
+        ],
+        {"00:00:00:00:00:01": DSPConfig(enabled=True, preset_id="night_2")},
     )
-    config.get_player_dsp_config = AsyncMock(
-        return_value=DSPConfig(enabled=True, preset_id="night_2")
-    )
+    config = music_assistant_client.config
     config.apply_dsp_preset = AsyncMock()
     await setup_integration_from_fixtures(hass, music_assistant_client)
     entity_id = "select.test_player_1_dsp_preset"
@@ -288,48 +292,62 @@ async def test_dsp_preset_select_same_names(
     )
 
 
+@pytest.mark.parametrize(
+    ("presets", "player_configs", "event", "object_id"),
+    [
+        pytest.param(
+            [],
+            {"00:00:00:00:00:01": DSPConfig(preset_id="night")},
+            EventType.DSP_PRESETS_UPDATED,
+            None,
+            id="no_presets",
+        ),
+        pytest.param(
+            [NIGHT],
+            {},
+            EventType.PLAYER_DSP_CONFIG_UPDATED,
+            "00:00:00:00:00:01",
+            id="no_player_config",
+        ),
+    ],
+)
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_dsp_preset_select_update_while_loading(
+async def test_dsp_preset_select_unavailable(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    presets: list[DSPConfigPreset],
+    player_configs: dict[str, DSPConfig],
+    event: EventType,
+    object_id: str | None,
+) -> None:
+    """Test the DSP preset select is unavailable until the DSP state arrives."""
+    music_assistant_client.server_info.schema_version = 101
+    _mock_dsp_state(music_assistant_client, presets, player_configs)
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    entity_id = "select.test_player_1_dsp_preset"
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+
+    music_assistant_client.config.dsp_presets = [NIGHT]
+    player_configs["00:00:00:00:00:01"] = DSPConfig(preset_id="night")
+    await trigger_subscription_callback(hass, music_assistant_client, event, object_id)
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "Night"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_dsp_preset_select_dsp_state_not_loaded(
     hass: HomeAssistant,
     music_assistant_client: MagicMock,
 ) -> None:
-    """Test an update that arrives while loading wins over the older response."""
+    """Test the DSP preset select is unavailable while the client has no DSP state."""
     music_assistant_client.server_info.schema_version = 101
-    night = DSPConfigPreset(name="Night", config=DSPConfig(), preset_id="night")
-    old = DSPConfigPreset(name="Old", config=DSPConfig(), preset_id="old")
-
-    def subscription(*filters: Any) -> Callable[[MassEvent], None]:
-        # the latest subscription is the one of the select that is loading
-        return next(
-            sub.args[0]
-            for sub in reversed(music_assistant_client.subscribe.call_args_list)
-            if sub.args[1:] == filters
-        )
-
-    async def presets_while_loading() -> list[DSPConfigPreset]:
-        subscription(EventType.DSP_PRESETS_UPDATED)(
-            MassEvent(EventType.DSP_PRESETS_UPDATED, data=[night.to_dict()])
-        )
-        return [old]
-
-    async def config_while_loading(player_id: str) -> DSPConfig:
-        subscription(EventType.PLAYER_DSP_CONFIG_UPDATED, player_id)(
-            MassEvent(
-                EventType.PLAYER_DSP_CONFIG_UPDATED,
-                object_id=player_id,
-                data=DSPConfig(enabled=True, preset_id="night").to_dict(),
-            )
-        )
-        return DSPConfig(enabled=True, preset_id="old")
-
-    config = music_assistant_client.config
-    config.get_dsp_preset = AsyncMock(side_effect=presets_while_loading)
-    config.get_player_dsp_config = AsyncMock(side_effect=config_while_loading)
     await setup_integration_from_fixtures(hass, music_assistant_client)
     state = hass.states.get("select.test_player_1_dsp_preset")
     assert state
-    assert state.state == "Night"
-    assert state.attributes["options"] == ["Night"]
+    assert state.state == STATE_UNAVAILABLE
 
 
 async def test_dsp_preset_select_registry(
@@ -356,66 +374,3 @@ async def test_dsp_preset_select_older_server(
     music_assistant_client.server_info.schema_version = 100
     await setup_integration_from_fixtures(hass, music_assistant_client)
     assert entity_registry.async_get("select.test_player_1_dsp_preset") is None
-
-
-@pytest.mark.parametrize(
-    ("failing_request", "recovery_event", "object_id", "data"),
-    [
-        pytest.param(
-            "get_dsp_preset",
-            EventType.DSP_PRESETS_UPDATED,
-            None,
-            [
-                DSPConfigPreset(
-                    name="Night", config=DSPConfig(), preset_id="night"
-                ).to_dict()
-            ],
-            id="presets",
-        ),
-        pytest.param(
-            "get_player_dsp_config",
-            EventType.PLAYER_DSP_CONFIG_UPDATED,
-            "00:00:00:00:00:01",
-            DSPConfig(enabled=True, preset_id="night").to_dict(),
-            id="player_config",
-        ),
-    ],
-)
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_dsp_preset_select_request_fails(
-    hass: HomeAssistant,
-    music_assistant_client: MagicMock,
-    failing_request: str,
-    recovery_event: EventType,
-    object_id: str | None,
-    data: Any,
-) -> None:
-    """Test a failing request keeps the DSP preset select, unavailable until an update."""
-    music_assistant_client.server_info.schema_version = 101
-    config = music_assistant_client.config
-    config.get_dsp_preset = AsyncMock(
-        return_value=[
-            DSPConfigPreset(name="Night", config=DSPConfig(), preset_id="night")
-        ]
-    )
-    config.get_player_dsp_config = AsyncMock(
-        return_value=DSPConfig(enabled=True, preset_id="night")
-    )
-    setattr(
-        config,
-        failing_request,
-        AsyncMock(side_effect=MusicAssistantError("Connection lost")),
-    )
-    await setup_integration_from_fixtures(hass, music_assistant_client)
-    assert hass.states.get("select.test_player_1_link_audio_delay")
-    entity_id = "select.test_player_1_dsp_preset"
-    state = hass.states.get(entity_id)
-    assert state
-    assert state.state == STATE_UNAVAILABLE
-
-    await trigger_subscription_callback(
-        hass, music_assistant_client, recovery_event, object_id, data
-    )
-    state = hass.states.get(entity_id)
-    assert state
-    assert state.state == "Night"

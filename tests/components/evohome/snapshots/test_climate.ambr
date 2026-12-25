@@ -3161,11 +3161,11 @@
     'state': 'auto',
   })
 # ---
-# name: test_setup_platform[sys_006][climate.my_home_1-state]
+# name: test_setup_platform[sys_006][climate.my_home-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 19.5,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'My Home 1',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'My Home',
       <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
         <HVACMode.OFF: 'off'>,
         <HVACMode.HEAT: 'heat'>,
@@ -3203,18 +3203,18 @@
       <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
     }),
     'context': <ANY>,
-    'entity_id': 'climate.my_home_1',
+    'entity_id': 'climate.my_home',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'heat',
   })
 # ---
-# name: test_setup_platform[sys_006][climate.my_home_2-state]
+# name: test_setup_platform[sys_006][climate.the_office-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 19.5,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'My Home 2',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'The Office',
       <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
         <HVACMode.OFF: 'off'>,
         <HVACMode.HEAT: 'heat'>,
@@ -3248,7 +3248,7 @@
       <ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: 'temperature_unit'>: <UnitOfTemperature.CELSIUS: '°C'>,
     }),
     'context': <ANY>,
-    'entity_id': 'climate.my_home_2',
+    'entity_id': 'climate.the_office',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
