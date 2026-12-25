@@ -122,6 +122,42 @@ async def test_update_failure_keeps_last_data(
     assert setup_entry.runtime_data.data is data_before
 
 
+async def test_connection_error_logs_unavailable_once(
+    hass: HomeAssistant,
+    setup_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    mock_london_air_client: AsyncMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a connection error logs unavailable once and recovered once."""
+    state = hass.states.get("sensor.merton_air_quality")
+    assert state is not None
+    assert state.state == "Low"
+
+    mock_london_air_client.async_update.side_effect = LondonAirConnectionError(
+        "Request to London Air API failed"
+    )
+    for _ in range(2):
+        freezer.tick(SCAN_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.merton_air_quality")
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+    assert caplog.text.count("london_air is unavailable") == 1
+
+    mock_london_air_client.async_update.side_effect = None
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.merton_air_quality")
+    assert state is not None
+    assert state.state == "Low"
+    assert "Fetching london_air data recovered" in caplog.text
+
+
 @pytest.mark.parametrize(
     ("locations", "entity_id"),
     [
