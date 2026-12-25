@@ -25,13 +25,11 @@ from homeassistant.const import (
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_validation as cv, issue_registry as ir
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
     AddEntitiesCallback,
 )
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import slugify
 
 from . import GoogleWifiConfigEntry
@@ -47,6 +45,7 @@ from .const import (
     DOMAIN,
 )
 from .coordinator import GoogleWifiCoordinator
+from .entity import GoogleWifiEntity
 
 PARALLEL_UPDATES = 0  # Coordinator fetches the data
 
@@ -173,7 +172,7 @@ async def async_setup_platform(
     )
 
 
-class GoogleWifiSensor(CoordinatorEntity[GoogleWifiCoordinator], SensorEntity):
+class GoogleWifiSensor(GoogleWifiEntity, SensorEntity):
     """Representation of a Google Wifi sensor."""
 
     # pyrefly: ignore[bad-override-mutable-attribute]
@@ -185,13 +184,7 @@ class GoogleWifiSensor(CoordinatorEntity[GoogleWifiCoordinator], SensorEntity):
         description: GoogleWifiSensorEntityDescription,
     ) -> None:
         """Initialize a Google Wifi sensor."""
-        super().__init__(coordinator)
-        self.entity_description = description
-        self._attr_name = f"{coordinator.config_entry.title} {description.name}"
-        self._attr_unique_id = f"{coordinator.config_entry.entry_id}_{description.key}"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, coordinator.config_entry.entry_id)},
-        )
+        super().__init__(coordinator, description)
         # Set entity_id to avoid prefixing the device name onto a legacy namespace.
         if namespace := coordinator.config_entry.data.get(CONF_ENTITY_NAMESPACE):
             self.entity_id = (

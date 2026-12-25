@@ -13,7 +13,7 @@ from homeassistant.components.select import (
     SelectService,
     SelectServiceArgument,
 )
-from homeassistant.const import Platform, TargetKey
+from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -402,3 +402,41 @@ async def command_test(
     assert appliances.send_command.mock_calls == [
         call(appliance_id, command) for command in commands
     ]
+
+
+UNMAPPED_OPTION_LOG = "Unmapped Electrolux option found for program: %s"
+
+
+@pytest.mark.parametrize("appliance_fixture", ["supex_structured_oven"])
+@pytest.mark.parametrize(
+    "unmapped_program",
+    [
+        pytest.param("GUIDED_STEAM", id="supported_program"),
+        pytest.param("ASSIST_BAGUETTE", id="unsupported_program"),
+    ],
+)
+async def test_unmapped_program_logged_once(
+    hass: HomeAssistant,
+    appliances: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+    unmapped_program: str,
+) -> None:
+    """Test an unmapped program is logged once, not on every state update."""
+    await setup_integration(hass, mock_config_entry)
+
+    handle_event = appliances.add_listener.call_args.args[1]
+    for _ in range(3):
+        handle_event(
+            {
+                "applianceId": get_appliance_id("supex_structured_oven"),
+                "property": "upperOven/program",
+                "value": unmapped_program,
+            }
+        )
+        await hass.async_block_till_done()
+
+    assert caplog.text.count(UNMAPPED_OPTION_LOG % unmapped_program) == 1
+    state = hass.states.get("select.supex_oven_upper_cavity_program")
+    assert state is not None
+    assert state.state == STATE_UNKNOWN

@@ -8,6 +8,7 @@ from unittest.mock import patch
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import async_capture_events, async_mock_service
+from webrtc_models import RTCConfiguration, RTCIceServer
 
 from homeassistant.components import (
     alarm_control_panel,
@@ -126,6 +127,8 @@ from homeassistant.const import (
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, State
 from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.helpers import area_registry as ar, entity_registry as er
+from homeassistant.helpers.network import NoURLAvailableError
+from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import TemperatureConverter
 from homeassistant.util.unit_system import (
@@ -134,7 +137,7 @@ from homeassistant.util.unit_system import (
     UnitSystem,
 )
 
-from . import BASIC_CONFIG, MockConfig
+from . import BASIC_CONFIG, MockConfig, mock_camera_entity
 
 REQ_ID = "ff36a3cc-ec34-11e6-b1a0-64510650abcf"
 
@@ -201,6 +204,7 @@ async def test_camera_stream(hass: HomeAssistant) -> None:
     assert trait.CameraStreamTrait.supported(
         camera.DOMAIN, CameraEntityFeature.STREAM, None, None
     )
+    mock_camera_entity(hass, {camera.StreamType.HLS})
 
     trt = trait.CameraStreamTrait(
         hass, State("camera.bla", camera.CameraState.IDLE, {}), BASIC_CONFIG
@@ -221,9 +225,221 @@ async def test_camera_stream(hass: HomeAssistant) -> None:
         await trt.execute(trait.COMMAND_GET_CAMERA_STREAM, BASIC_DATA, {}, {})
 
     assert trt.query_attributes() == {
+        "cameraStreamProtocol": "hls",
         "cameraStreamAccessUrl": "https://example.com/api/streams/bla",
         "cameraStreamReceiverAppId": "B45F4572",
     }
+
+
+@pytest.mark.parametrize(
+    ("stream_types", "protocols"),
+    [
+        pytest.param({camera.StreamType.HLS}, ["hls"], id="hls"),
+        pytest.param({camera.StreamType.WEB_RTC}, ["webrtc"], id="webrtc"),
+        pytest.param(
+            {camera.StreamType.HLS, camera.StreamType.WEB_RTC},
+            ["hls", "webrtc"],
+            id="hls_and_webrtc",
+        ),
+    ],
+)
+async def test_camera_stream_protocols(
+    hass: HomeAssistant, stream_types: set[camera.StreamType], protocols: list[str]
+) -> None:
+    """Test the camera stream protocols, with HLS preferred."""
+    mock_camera_entity(hass, stream_types)
+    trt = trait.CameraStreamTrait(
+        hass, State("camera.bla", camera.CameraState.IDLE, {}), BASIC_CONFIG
+    )
+
+    assert trt.sync_attributes()["cameraStreamSupportedProtocols"] == protocols
+
+
+async def test_camera_stream_hls_preferred(hass: HomeAssistant) -> None:
+    """Test a camera with HLS and WebRTC streams over HLS when Google requests both."""
+    await async_process_ha_core_config(
+        hass,
+        {"external_url": "https://example.com"},
+    )
+    mock_camera_entity(hass, {camera.StreamType.HLS, camera.StreamType.WEB_RTC})
+    trt = trait.CameraStreamTrait(
+        hass, State("camera.bla", camera.CameraState.IDLE, {}), BASIC_CONFIG
+    )
+
+    with patch(
+        "homeassistant.components.camera.async_request_stream",
+        return_value="/api/streams/bla",
+    ):
+        await trt.execute(
+            trait.COMMAND_GET_CAMERA_STREAM,
+            BASIC_DATA,
+            {"SupportedStreamProtocols": ["webrtc", "hls"]},
+            {},
+        )
+
+    assert trt.query_attributes() == {
+        "cameraStreamProtocol": "hls",
+        "cameraStreamAccessUrl": "https://example.com/api/streams/bla",
+        "cameraStreamReceiverAppId": "B45F4572",
+    }
+
+
+@pytest.mark.parametrize(
+    ("stream_types", "params"),
+    [
+        pytest.param({camera.StreamType.WEB_RTC}, {}, id="webrtc_only"),
+        pytest.param(
+            {camera.StreamType.HLS, camera.StreamType.WEB_RTC},
+            {"SupportedStreamProtocols": ["webrtc", "progressive_mp4"]},
+            id="hls_not_requested",
+        ),
+    ],
+)
+async def test_camera_stream_webrtc(
+    hass: HomeAssistant,
+    stream_types: set[camera.StreamType],
+    params: dict[str, Any],
+) -> None:
+    """Test a camera streams over WebRTC when Google can't use HLS."""
+    await async_setup_component(hass, "http", {})
+    await async_process_ha_core_config(
+        hass,
+        {
+            "internal_url": "http://example.local:8123",
+            "external_url": "https://example.com",
+        },
+    )
+    camera_entity = mock_camera_entity(hass, stream_types)
+    camera_entity.async_get_webrtc_client_configuration.return_value = (
+        camera.WebRTCClientConfiguration(
+            configuration=RTCConfiguration(
+                ice_servers=[
+                    RTCIceServer(urls="stun:stun.example.com"),
+                    RTCIceServer(
+                        urls=["turn:turn.example.com"],
+                        username="user",
+                        credential="pass",
+                    ),
+                ]
+            )
+        )
+    )
+    trt = trait.CameraStreamTrait(
+        hass, State("camera.bla", camera.CameraState.IDLE, {}), BASIC_CONFIG
+    )
+
+    with patch(
+        "homeassistant.components.google_assistant.webrtc.secrets.token_urlsafe",
+        return_value="token",
+    ):
+        await trt.execute(trait.COMMAND_GET_CAMERA_STREAM, BASIC_DATA, params, {})
+
+    assert trt.query_attributes() == {
+        "cameraStreamProtocol": "webrtc",
+        "cameraStreamSignalingUrl": (
+            "https://example.com/api/google_assistant/camera_stream/token"
+        ),
+        "cameraStreamIceServers": (
+            '[{"urls":"stun:stun.example.com"},'
+            '{"urls":["turn:turn.example.com"],"username":"user","credential":"pass"}]'
+        ),
+    }
+
+
+@pytest.mark.parametrize(
+    ("core_config", "base_url"),
+    [
+        pytest.param(
+            {
+                "internal_url": "https://example.local",
+                "external_url": "http://example.com",
+            },
+            "https://example.local",
+            id="https_internal",
+        ),
+        pytest.param(
+            {"internal_url": "http://example.local:8123"},
+            "http://example.local:8123",
+            id="no_https",
+        ),
+    ],
+)
+async def test_camera_stream_webrtc_signaling_url(
+    hass: HomeAssistant, core_config: dict[str, str], base_url: str
+) -> None:
+    """Test the signaling URL prefers https, then falls back to the default URL.
+
+    Without ICE servers from the camera, Google uses its own STUN servers.
+    """
+    await async_setup_component(hass, "http", {})
+    await async_process_ha_core_config(hass, core_config)
+    mock_camera_entity(hass, {camera.StreamType.WEB_RTC})
+    trt = trait.CameraStreamTrait(
+        hass, State("camera.bla", camera.CameraState.IDLE, {}), BASIC_CONFIG
+    )
+
+    with patch(
+        "homeassistant.components.google_assistant.webrtc.secrets.token_urlsafe",
+        return_value="token",
+    ):
+        await trt.execute(trait.COMMAND_GET_CAMERA_STREAM, BASIC_DATA, {}, {})
+
+    assert trt.query_attributes() == {
+        "cameraStreamProtocol": "webrtc",
+        "cameraStreamSignalingUrl": (
+            f"{base_url}/api/google_assistant/camera_stream/token"
+        ),
+    }
+
+
+async def test_camera_stream_webrtc_no_url(hass: HomeAssistant) -> None:
+    """Test an error when Home Assistant has no URL for the signaling."""
+    mock_camera_entity(hass, {camera.StreamType.WEB_RTC})
+    trt = trait.CameraStreamTrait(
+        hass, State("camera.bla", camera.CameraState.IDLE, {}), BASIC_CONFIG
+    )
+
+    with (
+        patch(
+            "homeassistant.components.google_assistant.trait.get_url",
+            side_effect=NoURLAvailableError,
+        ),
+        pytest.raises(error.SmartHomeError) as err,
+    ):
+        await trt.execute(trait.COMMAND_GET_CAMERA_STREAM, BASIC_DATA, {}, {})
+
+    assert err.value.code == const.ERR_UNKNOWN_ERROR
+
+
+async def test_camera_stream_webrtc_camera_off(hass: HomeAssistant) -> None:
+    """Test a WebRTC stream of a camera that is off reports the device offline."""
+    mock_camera_entity(hass, {camera.StreamType.WEB_RTC}, is_on=False)
+    trt = trait.CameraStreamTrait(
+        hass, State("camera.bla", camera.CameraState.IDLE, {}), BASIC_CONFIG
+    )
+
+    with pytest.raises(error.SmartHomeError) as err:
+        await trt.execute(trait.COMMAND_GET_CAMERA_STREAM, BASIC_DATA, {}, {})
+
+    assert err.value.code == const.ERR_DEVICE_OFFLINE
+
+
+async def test_camera_stream_protocol_not_requested(hass: HomeAssistant) -> None:
+    """Test an error when Google requests none of the camera's protocols."""
+    mock_camera_entity(hass, {camera.StreamType.HLS})
+    trt = trait.CameraStreamTrait(
+        hass, State("camera.bla", camera.CameraState.IDLE, {}), BASIC_CONFIG
+    )
+
+    with pytest.raises(error.SmartHomeError) as err:
+        await trt.execute(
+            trait.COMMAND_GET_CAMERA_STREAM,
+            BASIC_DATA,
+            {"SupportedStreamProtocols": ["webrtc"]},
+            {},
+        )
+
+    assert err.value.code == const.ERR_NOT_SUPPORTED
 
 
 async def test_onoff_group(hass: HomeAssistant) -> None:

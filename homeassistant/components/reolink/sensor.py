@@ -160,7 +160,7 @@ SENSORS = (
         value=lambda api, ch, sub: api.baichuan.ai_detect_type(ch, "people"),
         supported=lambda api, ch, sub: (
             api.supported(ch, "ai_yolo_type", sub)
-            and api.supported(ch, "ai_people", sub)
+            and api.supported(ch, "ai_people", any_sub=True)
         ),
     ),
     ReolinkSensorEntityDescription(
@@ -172,7 +172,7 @@ SENSORS = (
         value=lambda api, ch, sub: api.baichuan.ai_detect_type(ch, "vehicle"),
         supported=lambda api, ch, sub: (
             api.supported(ch, "ai_yolo_type", sub)
-            and api.supported(ch, "ai_vehicle", sub)
+            and api.supported(ch, "ai_vehicle", any_sub=True)
         ),
     ),
     ReolinkSensorEntityDescription(
@@ -184,7 +184,7 @@ SENSORS = (
         value=lambda api, ch, sub: api.baichuan.ai_detect_type(ch, "dog_cat"),
         supported=lambda api, ch, sub: (
             api.supported(ch, "ai_yolo_type", sub)
-            and api.supported(ch, "ai_dog_cat", sub)
+            and api.supported(ch, "ai_dog_cat", any_sub=True)
         ),
     ),
 )

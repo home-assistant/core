@@ -8,10 +8,21 @@ import pizone
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity import EntityDescription
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import IZoneCoordinator
+
+
+def controller_device_info(controller: pizone.Controller) -> DeviceInfo:
+    """Return the device info for a controller."""
+    return DeviceInfo(
+        identifiers={(DOMAIN, controller.device_uid)},
+        manufacturer="IZone",
+        model=controller.sys_type,
+        name=f"iZone Controller {controller.device_uid}",
+    )
 
 
 def zone_device_info(coordinator: IZoneCoordinator, zone: pizone.Zone) -> DeviceInfo:
@@ -32,6 +43,8 @@ def zone_device_info(coordinator: IZoneCoordinator, zone: pizone.Zone) -> Device
 
 class IZoneCoordinatorEntity(CoordinatorEntity[IZoneCoordinator]):
     """Coordinator entity with soft-fault availability and command helper."""
+
+    _attr_has_entity_name = True
 
     @property
     def controller(self) -> pizone.Controller:
@@ -79,3 +92,22 @@ class IZoneCoordinatorEntity(CoordinatorEntity[IZoneCoordinator]):
             ) from ex
         else:
             self.coordinator.async_set_updated_data(self.controller)
+
+
+class IZoneZoneEntity(IZoneCoordinatorEntity):
+    """Entity described by an entity description for one zone."""
+
+    def __init__(
+        self,
+        coordinator: IZoneCoordinator,
+        description: EntityDescription,
+        zone: pizone.Zone,
+    ) -> None:
+        """Initialize the entity for *zone*."""
+        super().__init__(coordinator)
+        self.entity_description = description
+        self._zone = zone
+        self._attr_unique_id = (
+            f"{coordinator.controller.device_uid}_z{zone.index + 1}_{description.key}"
+        )
+        self._attr_device_info = zone_device_info(coordinator, zone)

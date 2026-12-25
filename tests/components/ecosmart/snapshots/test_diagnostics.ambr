@@ -1,0 +1,80 @@
+# serializer version: 1
+# name: test_entry_diagnostics
+  dict({
+    'entry': dict({
+      'data': dict({
+        'api_key': '**REDACTED**',
+      }),
+      'disabled_by': None,
+      'discovery_keys': dict({
+      }),
+      'domain': 'ecosmart',
+      'entry_id': '01K3QW9YH2T4V6X8Z0B2D4F6H8',
+      'minor_version': 1,
+      'options': dict({
+      }),
+      'pref_disable_new_entities': False,
+      'pref_disable_polling': False,
+      'source': 'user',
+      'subentries': list([
+      ]),
+      'title': '**REDACTED**',
+      'unique_id': '**REDACTED**',
+      'version': 1,
+    }),
+    'identity': dict({
+      'account_ref': '**REDACTED**',
+      'allowed_icps': list([
+        dict({
+          'icp': '**REDACTED**',
+          'network': 'COUP',
+          'poc': 'BOB1101',
+          'price_category_code': 'RSUC',
+        }),
+      ]),
+      'gst_rate_percent': 15.0,
+      'key_prefix': '**REDACTED**',
+      'label': '**REDACTED**',
+      'last_used_at': '2026-08-21T01:42:02.443745+00:00',
+      'prices_are': 'Wholesale energy prices at the grid exit point. Not a retail price: lines charges, metering, levies and retailer margin are not included.',
+      'rate_limit_per_minute': 60,
+    }),
+    'spot': dict({
+      'BOB1101': dict({
+        'age_seconds': 453,
+        'gst_rate_percent': 15.0,
+        'is_stale': False,
+        'observed_at': '2026-08-24T12:20:00+00:00',
+        'poc': 'BOB1101',
+        'price_cents_per_kwh': 0.2,
+        'price_cents_per_kwh_incl_gst': 0.23,
+        'price_dollars_per_mwh': 2.0,
+      }),
+    }),
+  })
+# ---
+# name: test_entry_diagnostics_after_failed_setup
+  dict({
+    'entry': dict({
+      'data': dict({
+        'api_key': '**REDACTED**',
+      }),
+      'disabled_by': None,
+      'discovery_keys': dict({
+      }),
+      'domain': 'ecosmart',
+      'entry_id': '01K3QW9YH2T4V6X8Z0B2D4F6H8',
+      'minor_version': 1,
+      'options': dict({
+      }),
+      'pref_disable_new_entities': False,
+      'pref_disable_polling': False,
+      'source': 'user',
+      'subentries': list([
+      ]),
+      'title': '**REDACTED**',
+      'unique_id': '**REDACTED**',
+      'version': 1,
+    }),
+  })
+# ---

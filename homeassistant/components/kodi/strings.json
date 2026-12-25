@@ -85,8 +85,29 @@
     }
   },
   "exceptions": {
+    "communication_error": {
+      "message": "Could not communicate with {name}."
+    },
+    "invalid_media_id": {
+      "message": "Media ID {media_id} is not a number."
+    },
+    "invalid_seek_position": {
+      "message": "Seek position {position} is out of range."
+    },
+    "kodi_error": {
+      "message": "{name} returned an error or an invalid response."
+    },
+    "kodi_off": {
+      "message": "Cannot run the action while {name} is off."
+    },
     "login_failed": {
       "message": "Login to {host} failed"
+    },
+    "no_active_player": {
+      "message": "Shuffle cannot be set while {name} is not playing anything."
+    },
+    "no_active_player_seek": {
+      "message": "Cannot seek while {name} is not playing anything."
     },
     "notify_failed": {
       "message": "Unable to send the notification to Kodi. Is Kodi online?"

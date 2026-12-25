@@ -3,6 +3,7 @@
 from collections.abc import Callable, Mapping
 from datetime import UTC, timedelta
 import logging
+import re
 from typing import Any
 
 from PyViCare.PyViCare import PyViCare
@@ -232,6 +233,11 @@ def filter_state(state: str) -> str | None:
 def normalize_state(state: str) -> str:
     """Return the state with underscores instead of hyphens."""
     return state.replace("-", "_")
+
+
+def to_snake_case(state: str) -> str:
+    """Return a camelCase state in snake_case."""
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", state).lower()
 
 
 def retry_after_from(error: PyViCareRateLimitError, floor: timedelta) -> float:
