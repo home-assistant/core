@@ -3108,6 +3108,16 @@ REQUIRED_OPTION_ERROR = (
         ("binary_sensor", "{{", {}, {"state": EARLY_END_ERROR}),
         ("sensor", "{{", {}, {"state": EARLY_END_ERROR}),
         (
+            "cover",
+            "{{ 'open' }}",
+            {},
+            {
+                "open_cover": (
+                    "at least one of ['open_cover', 'set_cover_position'] is required"
+                )
+            },
+        ),
+        (
             "light",
             "",
             {"hs_options": {"hs": "{{ (40, 50) }}"}},
@@ -3512,6 +3522,17 @@ async def test_config_flow_media_player_required_options(
     ("template_type", "user_input", "error", "fixed_input", "options"),
     [
         pytest.param(
+            "cover",
+            {"state": "{{ 'open' }}"},
+            "open_or_position_action_required",
+            {
+                "state": "{{ 'open' }}",
+                "position_options": {"set_cover_position": []},
+            },
+            {"state": "{{ 'open' }}", "set_cover_position": []},
+            id="cover_without_open_or_position_action",
+        ),
+        pytest.param(
             "climate",
             {
                 **CLIMATE_HVAC_MODE_INPUT,
@@ -3760,6 +3781,47 @@ async def test_options_light_required_actions(
         **LIGHT_ACTIONS,
         **user_input,
         **missing_option,
+    }
+
+
+async def test_options_cover_required_action(hass: HomeAssistant) -> None:
+    """Test the cover options flow rejects a cover without open or position actions."""
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "name": "My template",
+            "template_type": "cover",
+            "state": "{{ 'open' }}",
+            "open_cover": [],
+            "close_cover": [],
+        },
+        title="My template",
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={"state": "{{ 'open' }}"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "open_or_position_action_required"}
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "state": "{{ 'open' }}",
+            "position_options": {"set_cover_position": []},
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "name": "My template",
+        "template_type": "cover",
+        "state": "{{ 'open' }}",
+        "set_cover_position": [],
     }
 
 
