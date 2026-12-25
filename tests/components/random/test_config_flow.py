@@ -110,17 +110,32 @@ async def test_config_flow(
 
 
 @pytest.mark.parametrize(
-    ("device_class", "unit_of_measurement", "valid_unit"),
+    ("device_class", "unit_input", "valid_unit"),
     [
-        (SensorDeviceClass.POWER, UnitOfEnergy.WATT_HOUR, UnitOfPower.WATT),
-        (SensorDeviceClass.ILLUMINANCE, UnitOfEnergy.WATT_HOUR, LIGHT_LUX),
-        (SensorDeviceClass.POWER, None, UnitOfPower.WATT),
+        pytest.param(
+            SensorDeviceClass.POWER,
+            {"unit_of_measurement": UnitOfEnergy.WATT_HOUR},
+            UnitOfPower.WATT,
+            id="power",
+        ),
+        pytest.param(
+            SensorDeviceClass.ILLUMINANCE,
+            {"unit_of_measurement": UnitOfEnergy.WATT_HOUR},
+            LIGHT_LUX,
+            id="illuminance",
+        ),
+        pytest.param(
+            SensorDeviceClass.POWER,
+            {},
+            UnitOfPower.WATT,
+            id="no_unit",
+        ),
     ],
 )
 async def test_wrong_uom(
     hass: HomeAssistant,
     device_class: SensorDeviceClass,
-    unit_of_measurement: str | None,
+    unit_input: dict[str, str],
     valid_unit: str,
 ) -> None:
     """Test entering a wrong unit of measurement."""
@@ -143,11 +158,7 @@ async def test_wrong_uom(
         {
             "name": "My random entity",
             "device_class": device_class,
-            **(
-                {"unit_of_measurement": unit_of_measurement}
-                if unit_of_measurement is not None
-                else {}
-            ),
+            **unit_input,
         },
     )
     assert result["type"] is FlowResultType.FORM
