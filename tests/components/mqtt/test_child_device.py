@@ -2061,12 +2061,26 @@ async def test_remove_child_device_after_failed_parent_update(
 
 
 @pytest.mark.parametrize(
-    ("parent_components", "disabled_by"),
+    ("other_components", "disabled_by"),
     [
         pytest.param(
             {"cmps": {"sw2": {**DISCOVERY_SWITCH, "uniq_id": "sw2"}}},
             None,
             id="topic_with_parent_component",
+        ),
+        pytest.param(
+            {
+                "cdevs": [
+                    {"ids": ["sub"], "name": "Sub", "cmps": {"sw1": DISCOVERY_SWITCH}},
+                    {
+                        "ids": ["sub2"],
+                        "name": "Sub 2",
+                        "cmps": {"sw2": {**DISCOVERY_SWITCH, "uniq_id": "sw2"}},
+                    },
+                ]
+            },
+            None,
+            id="topic_with_other_child_device",
         ),
         pytest.param({}, None, id="topic_with_child_device_only"),
         pytest.param(
@@ -2083,7 +2097,7 @@ async def test_remove_child_device_to_move_it_to_new_parent(
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     caplog: pytest.LogCaptureFixture,
-    parent_components: dict[str, Any],
+    other_components: dict[str, Any],
     disabled_by: er.RegistryEntryDisabler | None,
 ) -> None:
     """Test removing a child device to move it to a new parent device.
@@ -2096,7 +2110,7 @@ async def test_remove_child_device_to_move_it_to_new_parent(
         "dev": {"ids": ["parent"], "name": "Parent"},
         "o": {"name": "Foo2Mqtt"},
         "cdevs": [{"ids": ["sub"], "name": "Sub", "cmps": {"sw1": DISCOVERY_SWITCH}}],
-        **parent_components,
+        **other_components,
     }
     async_fire_mqtt_message(hass, DEVICE_TOPIC, json.dumps(payload))
     await hass.async_block_till_done()
@@ -2115,7 +2129,6 @@ async def test_remove_child_device_to_move_it_to_new_parent(
     mqtt_mock.async_publish.reset_mock()
 
     assert (await _remove_device(hass, hass_ws_client, child_device.id))["success"]
-    assert _get_device(hass, device_registry, "parent") is None
     # Clearing the topic would remove the config with the new parent device
     mqtt_mock.async_publish.assert_not_called()
 

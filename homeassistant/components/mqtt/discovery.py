@@ -426,18 +426,6 @@ async def async_clear_removed_device_discovery_topics(
     )
     device_name = device_entry.name_by_user or device_entry.name or device_entry.id
     if is_child:
-        if shared_topics := sorted(child_device_topics.keys() & other_topics):
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="child_device_removal_not_possible",
-                translation_placeholders={
-                    "device": device_name,
-                    "application": ", ".join(
-                        sorted({child_device_topics[topic] for topic in shared_topics})
-                    ),
-                    "topic": ", ".join(shared_topics),
-                },
-            )
         # The topic of a rejected update, like a parent change, is needed to
         # add the child device again after a reload
         rejected_topics = {
@@ -451,6 +439,20 @@ async def async_clear_removed_device_discovery_topics(
             )
             if discovery_data.get(ATTR_DISCOVERY_UPDATE_REJECTED)
         }
+        if shared_topics := sorted(
+            (child_device_topics.keys() & other_topics) - rejected_topics
+        ):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="child_device_removal_not_possible",
+                translation_placeholders={
+                    "device": device_name,
+                    "application": ", ".join(
+                        sorted({child_device_topics[topic] for topic in shared_topics})
+                    ),
+                    "topic": ", ".join(shared_topics),
+                },
+            )
         if not configured_entity_ids:
             # Remove the child device first, so its parent device can be cleaned up
             device_registry.async_remove_device(device_entry.id)
