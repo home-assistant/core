@@ -216,7 +216,9 @@ class Light(HomeAccessory):
             elif self.rgbw_supported:
                 params[LightServiceArgument.RGBW_COLOR] = (*(0,) * 3, bright_val)
             elif self.white_supported:
-                params[LightServiceArgument.WHITE] = bright_val
+                params[LightServiceArgument.WHITE] = True
+                if not brightness_pct:
+                    params[LightServiceArgument.BRIGHTNESS] = bright_val
 
         elif CHAR_HUE in char_values or CHAR_SATURATION in char_values:
             hue_sat = (

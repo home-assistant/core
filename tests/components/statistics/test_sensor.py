@@ -3,6 +3,7 @@
 from asyncio import Event as AsyncioEvent
 from collections.abc import Sequence
 from datetime import datetime, timedelta
+import logging
 import statistics
 from threading import Event as ThreadingEvent
 from typing import Any
@@ -688,8 +689,12 @@ async def test_age_limit_expiry(hass: HomeAssistant) -> None:
         )
 
 
-async def test_age_limit_expiry_with_keep_last_sample(hass: HomeAssistant) -> None:
+async def test_age_limit_expiry_with_keep_last_sample(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
     """Test that values are removed with given max age."""
+    # The purge logs details only with debug logging
+    caplog.set_level(logging.DEBUG, logger="homeassistant.components.statistics")
     now = dt_util.utcnow()
     current_time = datetime(now.year + 1, 8, 2, 12, 23, tzinfo=dt_util.UTC)
 
@@ -808,6 +813,25 @@ async def test_age_limit_expiry_with_keep_last_sample(hass: HomeAssistant) -> No
         assert (
             state.attributes.get(StatisticsEntityStateAttribute.AGE_COVERAGE_RATIO) == 0
         )
+
+        # A source update without a new value keeps the expired last value
+
+        current_time += timedelta(minutes=1)
+        freezer.move_to(current_time)
+        hass.states.async_set(
+            "sensor.test_monitored",
+            STATE_UNKNOWN,
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        )
+        await hass.async_block_till_done()
+
+        state = hass.states.get("sensor.test")
+        assert state is not None
+        assert state.state == str(float(VALUES_NUMERIC[-1]))
+        assert state.attributes.get(
+            StatisticsEntityStateAttribute.BUFFER_USAGE_RATIO
+        ) == round(1 / 20, 2)
+        assert "preserving expired record" in caplog.text
 
         # New sensor value within max_age, preserved expired value should be dropped
         last_update_val = 123.0

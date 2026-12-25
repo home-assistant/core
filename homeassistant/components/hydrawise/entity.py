@@ -82,7 +82,7 @@ class HydrawiseEntity(CoordinatorEntity[HydrawiseDataUpdateCoordinator]):
 
     def _update_attrs(self) -> None:
         """Update state attributes."""
-        return  # pragma: no cover
+        raise NotImplementedError
 
     @callback
     @override

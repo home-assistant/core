@@ -65,6 +65,7 @@ from .utils import (
     get_rooms,
     is_supported,
     normalize_state,
+    to_snake_case,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -163,6 +164,23 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
         value_getter=lambda api: api.getBoilerTemperature(),
         device_class=SensorDeviceClass.TEMPERATURE,
         state_class=SensorStateClass.MEASUREMENT,
+    ),
+    ViCareSensorEntityDescription(
+        key="boiler_operating_phase",
+        translation_key="boiler_operating_phase",
+        device_class=SensorDeviceClass.ENUM,
+        options=[
+            "off",
+            "flush_combustion_chamber",
+            "fill_combustion_chamber",
+            "filltime_ignition",
+            "refill_ignition",
+            "load",
+            "trailing_load",
+            "cleaning_grate",
+            "cleaning",
+        ],
+        value_getter=lambda api: to_snake_case(api.getBoilerOperatingPhase()),
     ),
     ViCareSensorEntityDescription(
         key="boiler_supply_temperature",

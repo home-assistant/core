@@ -6,7 +6,7 @@
     "climate.water_heaters",
     "climate.thermostats_heating"
   ],
-  "codeowners": ["@my-pv", "@rrooggiieerr"],
+  "codeowners": ["@my-PV", "@rrooggiieerr"],
   "config_flow": true,
   "connectivity": ["network"],
   "dhcp": [

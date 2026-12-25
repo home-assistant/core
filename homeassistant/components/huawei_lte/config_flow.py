@@ -132,9 +132,6 @@ class HuaweiLteConfigFlow(ConfigFlow, domain=DOMAIN):
                 }
             ),
             errors=errors or {},
-            description_placeholders={
-                "sample_ip": "http://192.168.X.1",
-            },
         )
 
     async def _connect(
@@ -418,10 +415,4 @@ class HuaweiLteOptionsFlow(OptionsFlow):
                 ): bool,
             }
         )
-        return self.async_show_form(
-            step_id="init",
-            data_schema=data_schema,
-            description_placeholders={
-                "sample_ip": "http://192.168.X.1",
-            },
-        )
+        return self.async_show_form(step_id="init", data_schema=data_schema)

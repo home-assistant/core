@@ -376,6 +376,50 @@ async def test_lock_with_unbolt(
     assert state.state == LockState.OPEN
 
 
+@pytest.mark.parametrize(
+    ("node_fixture", "entity_id", "service"),
+    [
+        pytest.param("mock_door_lock", "lock.mock_door_lock", "unlock", id="unlock"),
+        pytest.param(
+            "mock_door_lock_with_unbolt",
+            "lock.mock_door_lock_with_unbolt",
+            "unlock",
+            id="unbolt",
+        ),
+        pytest.param(
+            "mock_door_lock_with_unbolt",
+            "lock.mock_door_lock_with_unbolt",
+            "open",
+            id="open",
+        ),
+    ],
+)
+async def test_lock_command_failure_resets_optimistic_state(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    entity_id: str,
+    service: str,
+) -> None:
+    """Test a failed unlock or open command does not stay unlocking or opening."""
+    # set LockState to locked
+    set_node_attribute(matter_node, 1, 257, 0, 1)
+    await trigger_subscription_callback(hass, matter_client)
+
+    matter_client.send_device_command = AsyncMock(
+        side_effect=MatterError("Device communication failed")
+    )
+    with pytest.raises(HomeAssistantError, match="Device communication failed"):
+        await hass.services.async_call(
+            "lock",
+            service,
+            {"entity_id": entity_id},
+            blocking=True,
+        )
+
+    assert hass.states.get(entity_id).state == LockState.LOCKED
+
+
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
 async def test_lock_operation_updates_changed_by(
     hass: HomeAssistant,

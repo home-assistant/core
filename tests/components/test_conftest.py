@@ -60,6 +60,45 @@ async def test_authorization_errors_do_not_require_integration_translations(
     assert not translation_errors
 
 
+@pytest.mark.parametrize(
+    ("key", "expected_errors"),
+    [
+        pytest.param("version", {}, id="translated"),
+        pytest.param(
+            "missing",
+            {
+                "component.homeassistant.system_health.info.missing": (
+                    "Translation not found for homeassistant: "
+                    "`system_health.info.missing`. Please add to "
+                    "homeassistant/components/homeassistant/strings.json"
+                )
+            },
+            id="missing",
+        ),
+        pytest.param(
+            "version.",
+            {
+                "component.homeassistant.system_health.info.version.": (
+                    "Invalid system health info key for homeassistant: `version.`"
+                )
+            },
+            id="trailing-dot",
+        ),
+    ],
+)
+async def test_check_system_health_info_translations(
+    hass: HomeAssistant, key: str, expected_errors: dict[str, str]
+) -> None:
+    """Test system health info keys are checked for translations."""
+    translation_errors: dict[str, str] = {}
+
+    await components_conftest._check_system_health_info_translations(
+        hass, "homeassistant", (key,), translation_errors, set()
+    )
+
+    assert translation_errors == expected_errors
+
+
 _DEVICE_AUTOMATIONS: dict[DeviceAutomationType, dict[str, str]] = {
     DeviceAutomationType.TRIGGER: {"platform": "device", "domain": "test"},
     DeviceAutomationType.CONDITION: {"condition": "device", "domain": "test"},

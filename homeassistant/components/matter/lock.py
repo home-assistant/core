@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Any, override
 
 from chip.clusters import Objects as clusters
+from chip.clusters.Objects import ClusterCommand
 from matter_server.common.errors import MatterError
 from matter_server.common.models import EventType, MatterNodeEvent
 
@@ -192,19 +193,22 @@ class MatterLock(MatterEntity, LockEntity):
             )
         code: str | None = kwargs.get(LockServiceArgument.CODE)
         code_bytes = code.encode() if code else None
-        if self._attr_supported_features & LockEntityFeature.OPEN:
-            # if the lock reports it has separate unbolt support,
-            # the unlock command should unbolt only on the unlock command
-            # and unlatch on the HA 'open' command.
+        # if the lock reports it has separate unbolt support,
+        # the unlock command should unbolt only on the unlock command
+        # and unlatch on the HA 'open' command.
+        command: ClusterCommand = (
+            clusters.DoorLock.Commands.UnboltDoor(code_bytes)
+            if self._attr_supported_features & LockEntityFeature.OPEN
+            else clusters.DoorLock.Commands.UnlockDoor(code_bytes)
+        )
+        try:
             await self.send_device_command(
-                command=clusters.DoorLock.Commands.UnboltDoor(code_bytes),
+                command=command,
                 timed_request_timeout_ms=LOCK_TIMED_REQUEST_TIMEOUT_MS,
             )
-        else:
-            await self.send_device_command(
-                command=clusters.DoorLock.Commands.UnlockDoor(code_bytes),
-                timed_request_timeout_ms=LOCK_TIMED_REQUEST_TIMEOUT_MS,
-            )
+        except HomeAssistantError:
+            self._reset_optimistic_state()
+            raise
 
     @override
     async def async_open(self, **kwargs: Any) -> None:
@@ -219,10 +223,14 @@ class MatterLock(MatterEntity, LockEntity):
         )
         code: str | None = kwargs.get(LockServiceArgument.CODE)
         code_bytes = code.encode() if code else None
-        await self.send_device_command(
-            command=clusters.DoorLock.Commands.UnlockDoor(code_bytes),
-            timed_request_timeout_ms=LOCK_TIMED_REQUEST_TIMEOUT_MS,
-        )
+        try:
+            await self.send_device_command(
+                command=clusters.DoorLock.Commands.UnlockDoor(code_bytes),
+                timed_request_timeout_ms=LOCK_TIMED_REQUEST_TIMEOUT_MS,
+            )
+        except HomeAssistantError:
+            self._reset_optimistic_state()
+            raise
 
     @callback
     @override

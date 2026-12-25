@@ -7,7 +7,14 @@ from datetime import datetime, timedelta
 import logging
 from typing import Any
 
-from pykodi import CannotConnectError, Kodi, ProtocolError, TransportError
+from aiohttp import ClientError
+from pykodi import (
+    CannotConnectError,
+    Kodi,
+    ProtocolError,
+    TransportError,
+    is_error_response,
+)
 from pykodi.kodi import KodiHTTPConnection, KodiWSConnection
 
 from homeassistant.config_entries import ConfigEntry
@@ -16,6 +23,21 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.start import async_at_started
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _error_text(error: BaseException) -> str:
+    """Return a short text of the error behind a failed Kodi request."""
+    if isinstance(error, TransportError) and error.args:
+        # jsonrpc passes the network error after the text
+        if isinstance(error.args[-1], (ClientError, TimeoutError)):
+            error = error.args[-1]
+        else:
+            return str(error.args[0])
+    elif isinstance(error, ProtocolError) and is_error_response(error):
+        # An error response from Kodi: code, message and the whole response
+        return f"{error.args[1]} ({error.args[0]})"
+    return str(error) or type(error).__name__
+
 
 WEBSOCKET_WATCHDOG_INTERVAL = timedelta(seconds=10)
 

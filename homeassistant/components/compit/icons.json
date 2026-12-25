@@ -117,7 +117,6 @@
       "mixer_mode": {
         "default": "mdi:valve",
         "state": {
-          "disabled": "mdi:cancel",
           "nano_nr_1": "mdi:thermostat-box",
           "nano_nr_2": "mdi:thermostat-box",
           "nano_nr_3": "mdi:thermostat-box",
@@ -230,9 +229,6 @@
       },
       "fuel_level": {
         "default": "mdi:gauge"
-      },
-      "humidity": {
-        "default": "mdi:water-percent"
       },
       "mixer_temperature": {
         "default": "mdi:thermometer"

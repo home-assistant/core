@@ -21,7 +21,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, PlatformNotReady
-from homeassistant.helpers import discovery, template
+from homeassistant.helpers import config_validation as cv, discovery, template
 from homeassistant.helpers.condition import async_validate_conditions_config
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import (
@@ -156,6 +156,13 @@ async def async_validate_block[_T](
     except Exception as err:
         _LOGGER.exception("Unexpected error validating %s", config)
         raise unexpected_validation_error(err) from err
+
+
+async def async_validate_actions(hass: HomeAssistant, actions: Any) -> list[ConfigType]:
+    """Validate actions like a template entity does when it is set up."""
+    return await async_validate_block(
+        hass, async_validate_actions_config, cv.SCRIPT_SCHEMA(actions)
+    )
 
 
 async def validate_actions_and_conditions_config(
