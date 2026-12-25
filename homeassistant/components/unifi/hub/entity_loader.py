@@ -44,13 +44,6 @@ if TYPE_CHECKING:
 CHECK_HEARTBEAT_INTERVAL = timedelta(seconds=1)
 
 
-@callback
-def legacy_wlan_id(wlan: Wlan) -> str | None:
-    """Return the ID a WLAN had before UniFi Network 11."""
-    raw: Mapping[str, Any] = wlan.raw
-    return raw.get("legacy_id")
-
-
 class UnifiEntityLoader:
     """UniFi Network integration handling platforms for entity registration."""
 
@@ -210,52 +203,54 @@ class UnifiEntityLoader:
                 LOGGER.warning("Exception on update %s", result)
 
     @callback
-    def _async_new_unique_ids(self, wlan: Wlan, legacy_id: str) -> dict[str, str]:
-        """Return new unique IDs by entity ID for entities with a WLAN's legacy ID."""
-        return {
-            entity.entity_id: entity.unique_id.replace(legacy_id, wlan.id)
-            for entity in er.async_entries_for_config_entry(
-                er.async_get(self.hub.hass), self.hub.config.entry.entry_id
-            )
-            if entity.unique_id.endswith(f"-{legacy_id}")
-        }
+    def _async_wlan_to_move(
+        self, wlan: Wlan
+    ) -> tuple[dict[str, str], dr.DeviceEntry | None] | None:
+        """Return what a WLAN still has by its ID from before UniFi Network 11.
 
-    @callback
-    def _async_is_recreated(self, new_unique_ids: dict[str, str]) -> bool:
-        """Return if a WLAN already has entities by its new ID, they can be in use."""
-        entity_registry = er.async_get(self.hub.hass)
-        return any(
-            entity_registry.async_get_entity_id(
-                entity_id.partition(".")[0], DOMAIN, unique_id
-            )
-            for entity_id, unique_id in new_unique_ids.items()
-        )
-
-    @callback
-    def _move_renumbered_wlans(self) -> None:
-        """Move WLANs to the ID UniFi Network 11 gave them.
-
-        The registries are saved separately, so a crash can leave a move that is
-        only done for the entities or for the device.
+        That is the new unique IDs by entity ID, and the device. The registries
+        are saved separately, so a crash can leave only one of them to move.
+        A WLAN that was already added again by its new ID is left alone, as those
+        entities can be in use.
         """
+        raw: Mapping[str, Any] = wlan.raw
+        if (legacy_id := raw.get("legacy_id")) is None:
+            return None
         device_registry = dr.async_get(self.hub.hass)
         entity_registry = er.async_get(self.hub.hass)
         entry_id = self.hub.config.entry.entry_id
+        old_device = device_registry.async_get_device_by_identifier(
+            (DOMAIN, legacy_id), entry_id
+        )
+        if old_device and device_registry.async_get_device_by_identifier(
+            (DOMAIN, wlan.id), entry_id
+        ):
+            return None
+        new_unique_ids: dict[str, str] = {}
+        for entity in er.async_entries_for_config_entry(entity_registry, entry_id):
+            if not entity.unique_id.endswith(f"-{legacy_id}"):
+                continue
+            unique_id = entity.unique_id.replace(legacy_id, wlan.id)
+            if entity_registry.async_get_entity_id(entity.domain, DOMAIN, unique_id):
+                return None
+            new_unique_ids[entity.entity_id] = unique_id
+        if not new_unique_ids and old_device is None:
+            return None
+        return new_unique_ids, old_device
+
+    @callback
+    def _move_renumbered_wlans(self) -> None:
+        """Move WLANs to the ID UniFi Network 11 gave them."""
+        device_registry = dr.async_get(self.hub.hass)
+        entity_registry = er.async_get(self.hub.hass)
         for wlan in self.hub.api.wlans.values():
-            if (legacy_id := legacy_wlan_id(wlan)) is None:
+            if (to_move := self._async_wlan_to_move(wlan)) is None:
                 continue
-            new_unique_ids = self._async_new_unique_ids(wlan, legacy_id)
-            if self._async_is_recreated(new_unique_ids):
-                continue
+            new_unique_ids, device = to_move
+            LOGGER.info("Moving UniFi WLAN %s to its new ID %s", wlan.name, wlan.id)
             for entity_id, unique_id in new_unique_ids.items():
                 entity_registry.async_update_entity(entity_id, new_unique_id=unique_id)
-            device = device_registry.async_get_device_by_identifier(
-                (DOMAIN, legacy_id), entry_id
-            )
-            if device and not device_registry.async_get_device_by_identifier(
-                (DOMAIN, wlan.id), entry_id
-            ):
-                LOGGER.info("UniFi WLAN %s changed ID to %s", legacy_id, wlan.id)
+            if device:
                 device_registry.async_update_device(
                     device.id, new_identifiers={(DOMAIN, wlan.id)}
                 )
@@ -263,11 +258,7 @@ class UnifiEntityLoader:
     @callback
     def _async_wlan_added(self, event: ItemEvent, obj_id: str) -> None:
         """Reload when WLANs are renumbered, as loaded entities use the old ID."""
-        wlan = self.hub.api.wlans[obj_id]
-        if (legacy_id := legacy_wlan_id(wlan)) is None:
-            return
-        new_unique_ids = self._async_new_unique_ids(wlan, legacy_id)
-        if not new_unique_ids or self._async_is_recreated(new_unique_ids):
+        if self._async_wlan_to_move(self.hub.api.wlans[obj_id]) is None:
             return
         reload_scheduled = bool(self._renumbered_wlans)
         self._renumbered_wlans.add(obj_id)

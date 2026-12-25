@@ -927,7 +927,7 @@ async def test_wlan_id_changed_while_unloaded(
     )
     old_entries = wlan_entries(entity_registry, OLD_WLAN_ID)
     helper = entity_registry.async_get_or_create(
-        "sensor", "other", "helper", device_id=old_entries["wlan"].device_id
+        Platform.SENSOR, "other", "helper", device_id=old_entries["wlan"].device_id
     )
     assert await hass.config_entries.async_unload(config_entry.entry_id)
 
@@ -1008,6 +1008,54 @@ async def test_wlan_recreated_without_device_is_kept(
     assert config_entry.state is ConfigEntryState.LOADED
     assert wlan_entries(entity_registry, OLD_WLAN_ID) == old_entries
     assert hass.states.get(replacement.entity_id).state == STATE_ON
+
+
+@pytest.mark.parametrize("wlan_payload", [[WLAN]], indirect=True)
+async def test_wlan_with_two_devices_is_kept(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    config_entry_factory: ConfigEntryFactoryType,
+    wlan_payload: list[dict[str, Any]],
+) -> None:
+    """Keep the entities on their device if the WLAN has a new device as well."""
+    config_entry = await config_entry_factory()
+    old_entries = wlan_entries(entity_registry, OLD_WLAN_ID)
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id, identifiers={(DOMAIN, NEW_WLAN_ID)}
+    )
+
+    aioclient_mock.clear_requests()
+    wlan_payload[:] = [RENUMBERED_WLAN]
+    await config_entry_factory()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert wlan_entries(entity_registry, OLD_WLAN_ID) == old_entries
+
+
+async def test_wlan_device_without_entities_moved_while_running(
+    aioclient_mock: AiohttpClientMocker,
+    device_registry: dr.DeviceRegistry,
+    config_entry_setup: MockConfigEntry,
+    mock_websocket_state: WebsocketStateManager,
+    wlan_payload: list[dict[str, Any]],
+) -> None:
+    """Move a device that has no entities by the old ID."""
+    device = device_registry.async_get_or_create(
+        config_entry_id=config_entry_setup.entry_id,
+        identifiers={(DOMAIN, OLD_WLAN_ID)},
+    )
+
+    await mock_websocket_state.disconnect()
+    aioclient_mock.clear_requests()
+    wlan_payload[:] = [RENUMBERED_WLAN]
+    await mock_websocket_state.reconnect()
+
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, NEW_WLAN_ID), config_entry_setup.entry_id
+    ) == device_registry.async_get(device.id)
 
 
 @pytest.mark.parametrize("wlan_payload", [[WLAN, WLAN_2]], indirect=True)
