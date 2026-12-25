@@ -8,7 +8,7 @@ import socket
 import ssl
 import time
 from typing import Any
-from unittest.mock import ANY, MagicMock, Mock, call, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, Mock, call, patch
 
 import certifi
 import paho.mqtt.client as paho_mqtt
@@ -27,6 +27,7 @@ from pytest_homeassistant.typing import (
 )
 
 from homeassistant.components import mqtt
+from homeassistant.components.hassio import AddonError
 from homeassistant.components.mqtt.client import (
     RECONNECT_INTERVAL_SECONDS,
     SubscribePayloadType,
@@ -35,6 +36,8 @@ from homeassistant.components.mqtt.const import (
     CONF_CERTIFICATE_FILE,
     CONF_CLIENT_CERT_FILE,
     CONF_CLIENT_KEY_FILE,
+    CONF_SOCKET,
+    CONF_USE_UNIX_SOCKET,
     DOMAIN,
     SUPPORTED_COMPONENTS,
 )
@@ -45,6 +48,11 @@ from homeassistant.components.mqtt.models import (
 )
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import (
+    CONF_CLIENT_ID,
+    CONF_DISCOVERY,
+    CONF_PASSWORD,
+    CONF_PORT,
+    CONF_USERNAME,
     EVENT_HOMEASSISTANT_STARTED,
     EVENT_HOMEASSISTANT_STOP,
     UnitOfTemperature,
@@ -1857,6 +1865,31 @@ async def test_setup_uses_certificate_on_certificate_set_to_auto_and_insecure(
 
 
 @pytest.mark.parametrize(
+    "mqtt_config_entry_data",
+    [
+        {
+            "broker": "test-broker",
+            "socket": "/share/mosquitto/mosquitto.sock",
+            "use_unix_socket": True,
+            "certificate": "auto",
+            "tls_insecure": True,
+        }
+    ],
+)
+async def test_setup_uses_unix_socket_and_ignores_tls_settings(
+    hass: HomeAssistant, mqtt_mock_entry: MqttMockHAClientGenerator
+) -> None:
+    """Test the unix socket is used, and TLS settings kept in the entry are not."""
+    with patch("homeassistant.components.mqtt.client.AsyncMQTTClient") as mock_client:
+        await mqtt_mock_entry()
+        await hass.async_block_till_done()
+
+    assert mock_client.call_args_list[0].kwargs["transport"] == "unix"
+    mock_client().tls_set.assert_not_called()
+    mock_client().tls_insecure_set.assert_not_called()
+
+
+@pytest.mark.parametrize(
     ("mqtt_config_entry_data", "client_id"),
     [
         (
@@ -2837,3 +2870,375 @@ async def test_subscriptions_id_generation(hass: HomeAssistant) -> None:
         generator.get_or_generate("test7/#")
     assert exc.value.translation_domain == DOMAIN
     assert exc.value.translation_key == "mqtt_max_subscription_id_reached"
+
+
+SOCKET_ENTRY_DATA = {
+    mqtt.CONF_BROKER: "core-mosquitto",
+    CONF_PORT: 1883,
+    CONF_USERNAME: "old-user",
+    CONF_PASSWORD: "old-pass",
+    CONF_SOCKET: "/share/core-mosquitto/mosquitto.sock",
+    CONF_USE_UNIX_SOCKET: True,
+}
+ADDON_DISCOVERY = {
+    "host": "core-mosquitto",
+    "port": 1884,
+    "username": "mock-user",
+    "password": "mock-pass",
+}
+
+
+async def _async_lose_connection(
+    hass: HomeAssistant, mqtt_client_mock: MqttMockPahoClient
+) -> None:
+    """Lose the connection and let the reconnect fail."""
+    mqtt_client_mock.reconnect.side_effect = FileNotFoundError("no socket")
+    mqtt_client_mock.disconnect()
+    mqtt_client_mock.on_disconnect(None, None, 0, MockMqttReasonCode())
+    await hass.async_block_till_done()
+    async_fire_time_changed(
+        hass, utcnow() + timedelta(seconds=RECONNECT_INTERVAL_SECONDS)
+    )
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("mqtt_config_entry_data", [SOCKET_ENTRY_DATA])
+@pytest.mark.parametrize(
+    (
+        "hassio",
+        "discovery",
+        "addon_error",
+        "network_available",
+        "fallback_active",
+        "issue_created",
+    ),
+    [
+        pytest.param(
+            True, ADDON_DISCOVERY, None, True, True, True, id="socket_disabled"
+        ),
+        pytest.param(
+            True,
+            ADDON_DISCOVERY | {"socket": SOCKET_ENTRY_DATA[CONF_SOCKET]},
+            None,
+            True,
+            True,
+            False,
+            id="socket_still_advertised",
+        ),
+        pytest.param(
+            True,
+            {k: v for k, v in ADDON_DISCOVERY.items() if k != "password"},
+            None,
+            True,
+            True,
+            False,
+            id="incomplete_discovery",
+        ),
+        pytest.param(
+            True, ADDON_DISCOVERY, None, False, False, False, id="network_unavailable"
+        ),
+        pytest.param(
+            True, ADDON_DISCOVERY, AddonError, True, False, False, id="no_discovery"
+        ),
+        pytest.param(
+            True,
+            ADDON_DISCOVERY | {"host": "other-broker"},
+            None,
+            True,
+            False,
+            False,
+            id="other_broker",
+        ),
+        pytest.param(False, ADDON_DISCOVERY, None, True, False, False, id="not_hassio"),
+    ],
+)
+async def test_unix_socket_fallback_to_network(
+    hass: HomeAssistant,
+    setup_with_birth_msg_client_mock: MqttMockPahoClient,
+    issue_registry: ir.IssueRegistry,
+    hassio: bool,
+    discovery: dict[str, Any],
+    addon_error: type[Exception] | None,
+    network_available: bool,
+    fallback_active: bool,
+    issue_created: bool,
+) -> None:
+    """Test falling back to the network of the app when the unix socket is lost."""
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    addon_manager = MagicMock()
+    addon_manager.async_get_addon_discovery_info = AsyncMock(
+        return_value=discovery, side_effect=addon_error
+    )
+
+    with (
+        patch("homeassistant.components.mqtt.repairs.is_hassio", return_value=hassio),
+        patch(
+            "homeassistant.components.mqtt.repairs.get_addon_manager",
+            return_value=addon_manager,
+        ),
+        patch(
+            "homeassistant.components.mqtt.client.try_connection",
+            return_value=network_available,
+        ),
+    ):
+        await _async_lose_connection(hass, setup_with_birth_msg_client_mock)
+
+    assert (hass.data[DATA_MQTT].socket_fallback is not None) is fallback_active
+    assert hass.data[DATA_MQTT].client.conf[CONF_USE_UNIX_SOCKET] is not (
+        fallback_active
+    )
+    issue = issue_registry.async_get_issue(DOMAIN, "unix_socket_unavailable")
+    assert (issue is not None) is issue_created
+    assert dict(entry.data) == SOCKET_ENTRY_DATA
+
+
+@pytest.mark.parametrize(
+    "mqtt_config_entry_data",
+    [{k: v for k, v in SOCKET_ENTRY_DATA.items() if k != mqtt.CONF_BROKER}],
+)
+async def test_unix_socket_no_fallback_without_broker(
+    hass: HomeAssistant,
+    setup_with_birth_msg_client_mock: MqttMockPahoClient,
+) -> None:
+    """Test there is no fallback for an entry that has no network settings."""
+    with patch(
+        "homeassistant.components.mqtt.client.try_connection"
+    ) as mock_try_connection:
+        await _async_lose_connection(hass, setup_with_birth_msg_client_mock)
+
+    mock_try_connection.assert_not_called()
+    assert hass.data[DATA_MQTT].socket_fallback is None
+
+
+@pytest.mark.parametrize("mqtt_config_entry_data", [SOCKET_ENTRY_DATA])
+@pytest.mark.parametrize(
+    ("socket_exists", "socket_connectable", "restored"),
+    [
+        pytest.param(True, True, True, id="socket_restored"),
+        pytest.param(False, True, False, id="socket_missing"),
+        pytest.param(True, False, False, id="socket_not_connectable"),
+    ],
+)
+async def test_unix_socket_restored_after_fallback(
+    hass: HomeAssistant,
+    setup_with_birth_msg_client_mock: MqttMockPahoClient,
+    issue_registry: ir.IssueRegistry,
+    caplog: pytest.LogCaptureFixture,
+    socket_exists: bool,
+    socket_connectable: bool,
+    restored: bool,
+) -> None:
+    """Test the unix socket is used again when it becomes available."""
+    mqtt_client_mock = setup_with_birth_msg_client_mock
+    addon_manager = MagicMock()
+    addon_manager.async_get_addon_discovery_info = AsyncMock(
+        return_value=ADDON_DISCOVERY
+    )
+    with (
+        patch("homeassistant.components.mqtt.repairs.is_hassio", return_value=True),
+        patch(
+            "homeassistant.components.mqtt.repairs.get_addon_manager",
+            return_value=addon_manager,
+        ),
+        patch("homeassistant.components.mqtt.client.try_connection", return_value=True),
+    ):
+        await _async_lose_connection(hass, mqtt_client_mock)
+    assert hass.data[DATA_MQTT].client.conf[CONF_USE_UNIX_SOCKET] is False
+    assert issue_registry.async_get_issue(DOMAIN, "unix_socket_unavailable")
+
+    mqtt_client_mock.reconnect.side_effect = None
+    with (
+        patch("pathlib.Path.is_socket", return_value=socket_exists),
+        patch(
+            "homeassistant.components.mqtt.client.try_connection",
+            return_value=socket_connectable,
+        ),
+    ):
+        async_fire_time_changed(
+            hass, utcnow() + timedelta(seconds=RECONNECT_INTERVAL_SECONDS * 3)
+        )
+        await hass.async_block_till_done()
+    assert (hass.data[DATA_MQTT].socket_fallback is None) is restored
+    assert hass.data[DATA_MQTT].client.conf[CONF_USE_UNIX_SOCKET] is restored
+    assert ("The MQTT unix socket is available again" in caplog.text) is restored
+
+    mqtt_client_mock.on_connect(None, None, None, MockMqttReasonCode(), None)
+    await hass.async_block_till_done()
+    issue = issue_registry.async_get_issue(DOMAIN, "unix_socket_unavailable")
+    assert (issue is None) is restored
+
+
+@pytest.mark.parametrize("mqtt_config_entry_data", [SOCKET_ENTRY_DATA])
+async def test_unix_socket_fallback_network_probe_error(
+    hass: HomeAssistant,
+    setup_with_birth_msg_client_mock: MqttMockPahoClient,
+) -> None:
+    """Test an error in the network probe does not stop the reconnect loop."""
+    mqtt_client_mock = setup_with_birth_msg_client_mock
+    addon_manager = MagicMock()
+    addon_manager.async_get_addon_discovery_info = AsyncMock(
+        return_value=ADDON_DISCOVERY
+    )
+    with (
+        patch("homeassistant.components.mqtt.repairs.is_hassio", return_value=True),
+        patch(
+            "homeassistant.components.mqtt.repairs.get_addon_manager",
+            return_value=addon_manager,
+        ),
+        patch(
+            "homeassistant.components.mqtt.client.try_connection",
+            side_effect=FileNotFoundError("no certificate"),
+        ) as mock_try_connection,
+    ):
+        await _async_lose_connection(hass, mqtt_client_mock)
+        reconnects = mqtt_client_mock.reconnect.call_count
+        async_fire_time_changed(
+            hass, utcnow() + timedelta(seconds=RECONNECT_INTERVAL_SECONDS * 2)
+        )
+        await hass.async_block_till_done()
+
+    mock_try_connection.assert_called()
+    assert hass.data[DATA_MQTT].socket_fallback is None
+    assert mqtt_client_mock.reconnect.call_count > reconnects
+
+
+@pytest.mark.parametrize(
+    "mqtt_config_entry_data", [SOCKET_ENTRY_DATA | {CONF_CLIENT_ID: "my-client"}]
+)
+async def test_unix_socket_restore_probe_uses_other_client_id(
+    hass: HomeAssistant,
+    setup_with_birth_msg_client_mock: MqttMockPahoClient,
+) -> None:
+    """Test the restore probe does not evict the active client."""
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    hass.data[DATA_MQTT].socket_fallback = dict(entry.data)
+    await hass.config_entries.async_reload(entry.entry_id)
+
+    with (
+        patch("pathlib.Path.is_socket", return_value=True),
+        patch(
+            "homeassistant.components.mqtt.client.try_connection", return_value=True
+        ) as mock_try_connection,
+    ):
+        async_fire_time_changed(
+            hass, utcnow() + timedelta(seconds=RECONNECT_INTERVAL_SECONDS * 3)
+        )
+        await hass.async_block_till_done()
+
+    probed_config = mock_try_connection.call_args.args[0]
+    assert CONF_CLIENT_ID not in probed_config
+    assert probed_config[CONF_USE_UNIX_SOCKET] is True
+    assert entry.data[CONF_CLIENT_ID] == "my-client"
+
+
+@pytest.mark.parametrize("mqtt_config_entry_data", [SOCKET_ENTRY_DATA])
+async def test_unix_socket_fallback_kept_on_unrelated_update(
+    hass: HomeAssistant,
+    setup_with_birth_msg_client_mock: MqttMockPahoClient,
+) -> None:
+    """Test the fallback stays when no connection setting is changed."""
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    hass.data[DATA_MQTT].socket_fallback = dict(entry.data)
+
+    hass.config_entries.async_update_entry(
+        entry, options=entry.options | {CONF_DISCOVERY: False}
+    )
+    await hass.async_block_till_done()
+
+    assert hass.data[DATA_MQTT].socket_fallback == dict(entry.data)
+    assert hass.data[DATA_MQTT].client.conf[CONF_USE_UNIX_SOCKET] is False
+
+
+@pytest.mark.parametrize(
+    "mqtt_config_entry_data", [SOCKET_ENTRY_DATA | {CONF_CLIENT_ID: "my-client"}]
+)
+async def test_unix_socket_fallback_cleared_on_removed_setting(
+    hass: HomeAssistant,
+    setup_with_birth_msg_client_mock: MqttMockPahoClient,
+) -> None:
+    """Test the fallback is reset when a setting is removed from the entry."""
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    hass.data[DATA_MQTT].socket_fallback = dict(entry.data)
+
+    hass.config_entries.async_update_entry(
+        entry, data={k: v for k, v in entry.data.items() if k != CONF_CLIENT_ID}
+    )
+    await hass.async_block_till_done()
+
+    assert hass.data[DATA_MQTT].socket_fallback is None
+
+
+@pytest.mark.parametrize("mqtt_config_entry_data", [SOCKET_ENTRY_DATA])
+async def test_unix_socket_fallback_cleared_on_entry_update(
+    hass: HomeAssistant,
+    setup_with_birth_msg_client_mock: MqttMockPahoClient,
+) -> None:
+    """Test the fallback is reset when the entry is updated."""
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    hass.data[DATA_MQTT].socket_fallback = dict(entry.data)
+
+    hass.config_entries.async_update_entry(
+        entry, data=entry.data | {CONF_USERNAME: "new-user"}
+    )
+    await hass.async_block_till_done()
+
+    assert hass.data[DATA_MQTT].socket_fallback is None
+    assert hass.data[DATA_MQTT].client.conf[CONF_USE_UNIX_SOCKET] is True
+
+
+async def test_unix_socket_fallback_cleared_on_entry_removal(
+    hass: HomeAssistant,
+    setup_with_birth_msg_client_mock: MqttMockPahoClient,
+) -> None:
+    """Test the fallback is reset when the entry is removed."""
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    hass.data[DATA_MQTT].socket_fallback = dict(entry.data)
+
+    await hass.config_entries.async_remove(entry.entry_id)
+
+    assert hass.data[DATA_MQTT].socket_fallback is None
+
+
+@pytest.mark.parametrize(
+    ("mqtt_config_entry_data", "fallback_state", "issue_removed"),
+    [
+        pytest.param(SOCKET_ENTRY_DATA, {}, True, id="connected_via_socket"),
+        pytest.param(
+            SOCKET_ENTRY_DATA | {CONF_USE_UNIX_SOCKET: False},
+            {},
+            True,
+            id="network_made_permanent",
+        ),
+        pytest.param(
+            SOCKET_ENTRY_DATA, SOCKET_ENTRY_DATA, False, id="network_fallback"
+        ),
+    ],
+)
+async def test_unix_socket_unavailable_issue_removed_on_socket_connect(
+    hass: HomeAssistant,
+    setup_with_birth_msg_client_mock: MqttMockPahoClient,
+    issue_registry: ir.IssueRegistry,
+    fallback_state: dict[str, Any],
+    issue_removed: bool,
+) -> None:
+    """Test the issue is only kept during a temporary network fallback."""
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    hass.data[DATA_MQTT].socket_fallback = fallback_state
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        "unix_socket_unavailable",
+        config_entry_id=entry.entry_id,
+        is_fixable=True,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key="unix_socket_unavailable",
+        translation_placeholders={"broker": "core-mosquitto"},
+    )
+
+    setup_with_birth_msg_client_mock.on_connect(
+        None, None, None, MockMqttReasonCode(), None
+    )
+    await hass.async_block_till_done()
+
+    issue = issue_registry.async_get_issue(DOMAIN, "unix_socket_unavailable")
+    assert (issue is None) is issue_removed

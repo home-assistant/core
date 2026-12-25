@@ -92,6 +92,9 @@
     "bedtime_out_of_range": {
       "message": "The specified bedtime start or end time is outside of the allowed range. Please ensure bedtime start is between {bedtime_alarm_min} and {bedtime_alarm_max}, or {bedtime_alarm_disable}, and bedtime end is between {bedtime_end_time_min} and {bedtime_end_time_max}."
     },
+    "bonus_time_required": {
+      "message": "Give a bonus time in minutes, or set unlimited."
+    },
     "cancel_bonus_time_failed": {
       "message": "Nintendo did not cancel the bonus time."
     },
@@ -144,12 +147,16 @@
       "description": "Add bonus screen time to the selected Nintendo Switch.",
       "fields": {
         "bonus_time": {
-          "description": "The amount of bonus time to add in minutes. Maximum is 30 minutes, minimum is 5.",
+          "description": "The amount of bonus time to add in minutes, from 5 to 60. Leave it out when using unlimited.",
           "name": "Bonus time"
         },
         "device_id": {
           "description": "The ID of the device to add bonus time to.",
           "name": "Device"
+        },
+        "unlimited": {
+          "description": "Allow unlimited play for the rest of the day instead of a number of minutes.",
+          "name": "Unlimited"
         }
       },
       "name": "Add bonus time"

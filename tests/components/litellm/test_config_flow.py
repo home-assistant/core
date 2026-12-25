@@ -18,9 +18,12 @@ from homeassistant.components.litellm.const import (
     CONF_STT_CUSTOM_PROMPT_KEYWORDS,
     CONF_STT_KEYWORDS,
     CONF_STT_PROMPT,
+    CONF_TTS_PREFERRED_FORMAT,
     CONF_TTS_VOICE,
     CONF_WEB_SEARCH,
+    DEFAULT_TTS_FORMAT,
     DOMAIN,
+    SUPPORTED_TTS_FORMATS,
 )
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.const import CONF_API_KEY, CONF_LLM_HASS_API, CONF_MODEL, CONF_URL
@@ -306,7 +309,7 @@ async def test_create_ai_task_evaluate_subentry(
 async def test_create_tts_subentry(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
-    """Test creating a TTS subentry and changing its voice."""
+    """Test creating a TTS subentry and changing its voice and format."""
     await setup_integration(hass, mock_config_entry)
 
     result = await hass.config_entries.subentries.async_init(
@@ -316,21 +319,42 @@ async def test_create_tts_subentry(
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "init"
+    schema = result["data_schema"].schema
+    format_key = next(k for k in schema if k == CONF_TTS_PREFERRED_FORMAT)
+    assert format_key.default() == DEFAULT_TTS_FORMAT
+    assert schema[format_key].config["options"] == SUPPORTED_TTS_FORMATS
 
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_MODEL: "gpt-4", CONF_TTS_VOICE: "alloy"}
+        result["flow_id"],
+        {
+            CONF_MODEL: "gpt-4",
+            CONF_TTS_VOICE: "alloy",
+            CONF_TTS_PREFERRED_FORMAT: "wav",
+        },
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "gpt-4"
-    assert result["data"] == {CONF_MODEL: "gpt-4", CONF_TTS_VOICE: "alloy"}
+    assert result["data"] == {
+        CONF_MODEL: "gpt-4",
+        CONF_TTS_VOICE: "alloy",
+        CONF_TTS_PREFERRED_FORMAT: "wav",
+    }
 
     subentry_id = get_subentry_id(mock_config_entry, "tts")
     result = await mock_config_entry.start_subentry_reconfigure_flow(hass, subentry_id)
     assert result["type"] is FlowResultType.FORM
+    schema = result["data_schema"].schema
+    format_key = next(k for k in schema if k == CONF_TTS_PREFERRED_FORMAT)
+    assert format_key.default() == "wav"
 
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_MODEL: "gpt-4", CONF_TTS_VOICE: "af_bella"}
+        result["flow_id"],
+        {
+            CONF_MODEL: "gpt-4",
+            CONF_TTS_VOICE: "af_bella",
+            CONF_TTS_PREFERRED_FORMAT: "opus",
+        },
     )
 
     assert result["type"] is FlowResultType.ABORT
@@ -338,6 +362,7 @@ async def test_create_tts_subentry(
     assert mock_config_entry.subentries[subentry_id].data == {
         CONF_MODEL: "gpt-4",
         CONF_TTS_VOICE: "af_bella",
+        CONF_TTS_PREFERRED_FORMAT: "opus",
     }
 
 
