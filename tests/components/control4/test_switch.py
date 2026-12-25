@@ -464,10 +464,8 @@ async def test_corrupt_scene_response_body_not_logged(
     mock_advanced_lighting: MagicMock,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test the body of an unparsable scene response stays out of the log.
-
-    Only the opt-in debug traceback still carries the original exception.
-    """
+    """Test the body of an unparsable scene response is never logged."""
+    caplog.set_level(logging.DEBUG)
     mock_advanced_lighting.get_scenes.side_effect = C4CorruptResponse(
         "Could not parse JSON response (Expecting value): <html>secret-body</html>"
     )
@@ -475,13 +473,7 @@ async def test_corrupt_scene_response_body_not_logged(
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
     assert "Could not parse the scenes from the Control4 director" in caplog.text
-    logged = [
-        record
-        for record in caplog.records
-        if record.levelno >= logging.INFO and record.name.startswith("homeassistant")
-    ]
-    assert not any("secret-body" in record.getMessage() for record in logged)
-    assert not any(record.exc_info for record in logged)
+    assert "secret-body" not in caplog.text
 
 
 @pytest.mark.usefixtures(
