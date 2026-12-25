@@ -866,6 +866,10 @@ DHCP: Final[list[dict[str, str | bool]]] = [
     },
     {
         "domain": "playstation_network",
+        "macaddress": "D4F7D5*",
+    },
+    {
+        "domain": "playstation_network",
         "hostname": "ps5-*",
     },
     {
