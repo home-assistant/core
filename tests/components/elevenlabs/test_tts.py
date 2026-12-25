@@ -675,6 +675,8 @@ async def test_stream_tts_with_request_ids(
     [
         pytest.param("eleven_v3", id="eleven_v3"),
         pytest.param("eleven_v3_conversational", id="eleven_v3_conversational"),
+        pytest.param("eleven_v4", id="eleven_v4"),
+        pytest.param("eleven_v4_turbo", id="eleven_v4_turbo"),
     ],
 )
 async def test_stream_tts_without_previous_info(
@@ -688,7 +690,7 @@ async def test_stream_tts_without_previous_info(
     request_ids: list[str],
     model: str,
 ) -> None:
-    """Test streaming TTS without request-id stitching for eleven_v3 models."""
+    """Test streaming TTS without request-id stitching."""
     calls, set_next_return, patch_stream = capture_stream_calls
     tts_entity = hass.data[tts.DOMAIN].get_entity("tts.elevenlabs_text_to_speech")
     patch_stream(tts_entity)
