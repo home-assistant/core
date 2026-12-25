@@ -183,11 +183,12 @@ class ToGrillCoordinator(DataUpdateCoordinator[dict[tuple[int, int | None], Pack
             await self.client.disconnect()
         self.client = None
 
-    async def async_disconnect(self) -> None:
-        """Disconnect from the device, so that the next update connects again."""
-        if client := self.client:
-            self.client = None
-            await client.disconnect()
+    async def async_disconnect(self, client: Client) -> None:
+        """Disconnect a client, so that the next update connects again."""
+        if self.client is not client:
+            return
+        self.client = None
+        await client.disconnect()
 
     async def _get_connected_client(self) -> Client:
         if self.client:
@@ -237,7 +238,7 @@ class ToGrillCoordinator(DataUpdateCoordinator[dict[tuple[int, int | None], Pack
         except BleakError as exc:
             raise DeviceFailed(f"Device failed {exc}") from exc
         except TimeoutError as exc:
-            await self.async_disconnect()
+            await self.async_disconnect(client)
             raise DeviceFailedUnavailable("Device did not respond") from exc
         return self.data
 

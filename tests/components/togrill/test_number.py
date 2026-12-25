@@ -8,6 +8,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from pytest_homeassistant.components.bluetooth import inject_bluetooth_service_info
 from syrupy.assertion import SnapshotAssertion
+from togrill_bluetooth.client import Client
 from togrill_bluetooth.exceptions import BaseError
 from togrill_bluetooth.packets import (
     PacketA0Notify,
@@ -16,6 +17,7 @@ from togrill_bluetooth.packets import (
     PacketA8Notify,
     PacketA300Write,
     PacketA301Write,
+    PacketWrite,
 )
 
 from homeassistant.components.number import (
@@ -446,6 +448,50 @@ async def test_set_number_write_error(
         )
 
     assert mock_client.disconnect.await_count == disconnects
+
+
+async def test_set_number_timeout_after_reconnect(
+    hass: HomeAssistant,
+    mock_entry: MockConfigEntry,
+    mock_client: Mock,
+) -> None:
+    """Test that a write that times out late keeps a newer connection."""
+
+    inject_bluetooth_service_info(hass, TOGRILL_SERVICE_INFO)
+
+    await setup_entry(hass, mock_entry, [Platform.NUMBER])
+
+    mock_client.mocked_notify(
+        PacketA8Notify(
+            probe=1,
+            alarm_type=PacketA8Notify.AlarmType.TEMPERATURE_TARGET,
+            temperature_1=50.0,
+        ),
+    )
+    new_client = Mock(spec=Client)
+
+    async def _write(packet: PacketWrite) -> None:
+        mock_entry.runtime_data.client = new_client
+        raise TimeoutError
+
+    mock_client.write.side_effect = _write
+
+    with pytest.raises(
+        HomeAssistantError, match="Communication failed with the device"
+    ):
+        await hass.services.async_call(
+            NUMBER_DOMAIN,
+            NumberService.SET_VALUE,
+            service_data={
+                NumberServiceArgument.VALUE: 100,
+            },
+            target={
+                TargetKey.ENTITY_ID: "number.pro_05_probe_1_target_temperature",
+            },
+            blocking=True,
+        )
+
+    new_client.disconnect.assert_not_awaited()
 
 
 async def test_set_number_disconnected(
