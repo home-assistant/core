@@ -58,6 +58,10 @@ class DeviceFailed(UpdateFailed):
     """Update failed due to device disconnected."""
 
 
+class DeviceFailedUnavailable(DeviceFailed):
+    """Update failed due to device not responding."""
+
+
 class ToGrillCoordinator(DataUpdateCoordinator[dict[tuple[int, int | None], Packet]]):
     """Class to manage fetching data."""
 
@@ -234,7 +238,7 @@ class ToGrillCoordinator(DataUpdateCoordinator[dict[tuple[int, int | None], Pack
             raise DeviceFailed(f"Device failed {exc}") from exc
         except TimeoutError as exc:
             await self.async_disconnect()
-            raise DeviceFailed("Device did not respond") from exc
+            raise DeviceFailedUnavailable("Device did not respond") from exc
         return self.data
 
     @callback
