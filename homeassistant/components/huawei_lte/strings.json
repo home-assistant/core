@@ -426,7 +426,7 @@
           "name": "Router"
         },
         "sms_id": {
-          "description": "ID of the message, or a list of IDs, as returned by the 'Get SMS list' action.",
+          "description": "ID of the message, or a list of IDs, as returned by the 'Get SMS list' action. Get it shortly before deleting, as routers may reuse the IDs of deleted messages.",
           "name": "Message ID"
         }
       },

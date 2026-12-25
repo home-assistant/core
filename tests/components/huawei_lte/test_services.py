@@ -7,6 +7,7 @@ from huawei_lte_api.exceptions import (
     ResponseErrorException,
     ResponseErrorLoginRequiredException,
 )
+import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, MockUser
 from requests.exceptions import ReadTimeout
@@ -86,6 +87,12 @@ async def _call(
     )
 
 
+def _assert_inbox_untouched(client: MagicMock) -> None:
+    client.sms.get_sms_list.assert_not_called()
+    client.sms.set_read.assert_not_called()
+    client.sms.delete_sms.assert_not_called()
+
+
 @pytest.mark.parametrize(
     ("data", "page", "count"),
     [
@@ -125,12 +132,19 @@ async def test_get_sms_list_empty(
     assert response == {"messages": []}
 
 
-@pytest.mark.parametrize(("action", "method", "translation_key"), MODIFY_ACTIONS)
+@pytest.mark.parametrize(
+    ("action", "method"),
+    [
+        pytest.param(HuaweiLteService.MARK_SMS_READ, "set_read", id="read"),
+        pytest.param(HuaweiLteService.DELETE_SMS, "delete_sms", id="delete"),
+    ],
+)
 @pytest.mark.parametrize(
     ("sms_id", "expected_ids"),
     [
         pytest.param(40000, [40000], id="single"),
         pytest.param([40000, 40001], [40000, 40001], id="list"),
+        pytest.param(["40000", 40001.0], [40000, 40001], id="whole_numbers"),
     ],
 )
 async def test_modify_sms(
@@ -139,7 +153,6 @@ async def test_modify_sms(
     entry: MockConfigEntry,
     action: HuaweiLteService,
     method: str,
-    translation_key: str,
     sms_id: int | list[int],
     expected_ids: list[int],
 ) -> None:
@@ -263,19 +276,121 @@ async def test_unknown_entry(hass: HomeAssistant) -> None:
         await _call(hass, HuaweiLteService.GET_SMS_LIST, "unknown")
 
 
+@pytest.mark.parametrize(
+    ("action", "data"),
+    [
+        pytest.param(
+            HuaweiLteService.DELETE_SMS,
+            {HuaweiLteServiceArgument.SMS_ID: 40000.9},
+            id="fractional_id",
+        ),
+        pytest.param(
+            HuaweiLteService.DELETE_SMS,
+            {HuaweiLteServiceArgument.SMS_ID: [40000, True]},
+            id="boolean_id",
+        ),
+        pytest.param(
+            HuaweiLteService.MARK_SMS_READ,
+            {HuaweiLteServiceArgument.SMS_ID: -1},
+            id="negative_id",
+        ),
+        pytest.param(
+            HuaweiLteService.GET_SMS_LIST,
+            {HuaweiLteServiceArgument.PAGE: 2.9},
+            id="fractional_page",
+        ),
+        pytest.param(
+            HuaweiLteService.GET_SMS_LIST,
+            {HuaweiLteServiceArgument.COUNT: 50.9},
+            id="fractional_count",
+        ),
+    ],
+)
+async def test_invalid_data(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entry: MockConfigEntry,
+    action: HuaweiLteService,
+    data: dict[str, Any],
+) -> None:
+    """Test values which are not whole numbers are refused."""
+    with pytest.raises(probatio.Invalid):
+        await _call(hass, action, entry.entry_id, data)
+
+    _assert_inbox_untouched(client)
+
+
+@pytest.mark.parametrize(
+    "first_result",
+    [
+        pytest.param("OK", id="between_messages"),
+        pytest.param(
+            ResponseErrorLoginRequiredException("Login required", 100003),
+            id="before_login",
+        ),
+    ],
+)
+async def test_suspended_during_batch(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entry: MockConfigEntry,
+    first_result: str | Exception,
+) -> None:
+    """Test suspending stops the remaining requests."""
+
+    def _suspend(sms_id: int) -> str:
+        entry.runtime_data.suspended = True
+        if isinstance(first_result, Exception):
+            raise first_result
+        return first_result
+
+    client.sms.delete_sms.side_effect = _suspend
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await _call(
+            hass,
+            HuaweiLteService.DELETE_SMS,
+            entry.entry_id,
+            {HuaweiLteServiceArgument.SMS_ID: [1, 2]},
+        )
+
+    assert exc_info.value.translation_key == "router_suspended"
+    client.sms.delete_sms.assert_called_once_with(1)
+    client.user.login.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("action", "data"),
+    [
+        pytest.param(HuaweiLteService.GET_SMS_LIST, {}, id="list"),
+        pytest.param(
+            HuaweiLteService.MARK_SMS_READ,
+            {HuaweiLteServiceArgument.SMS_ID: 1},
+            id="read",
+        ),
+        pytest.param(
+            HuaweiLteService.DELETE_SMS,
+            {HuaweiLteServiceArgument.SMS_ID: 1},
+            id="delete",
+        ),
+    ],
+)
 async def test_admin_only(
     hass: HomeAssistant,
     client: MagicMock,
     entry: MockConfigEntry,
     hass_read_only_user: MockUser,
+    action: HuaweiLteService,
+    data: dict[str, int],
 ) -> None:
-    """Test only administrators may read messages."""
+    """Test only administrators may access messages."""
     with pytest.raises(Unauthorized):
         await _call(
             hass,
-            HuaweiLteService.GET_SMS_LIST,
+            action,
             entry.entry_id,
+            data,
             context=Context(user_id=hass_read_only_user.id),
         )
 
-    client.sms.get_sms_list.assert_not_called()
+    _assert_inbox_untouched(client)

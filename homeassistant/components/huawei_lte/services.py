@@ -56,6 +56,22 @@ class HuaweiLteServiceArgument(StrEnum):
     URL = "url"
 
 
+def _whole_number(value: Any) -> int:
+    """Validate a whole number, which Coerce(int) would truncate a fraction to."""
+    if isinstance(value, bool):
+        raise probatio.Invalid("expected a whole number")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            pass
+    raise probatio.Invalid("expected a whole number")
+
+
 SERVICE_SCHEMA = probatio.Schema(
     {probatio.Optional(HuaweiLteServiceArgument.URL): cv.url}
 )
@@ -64,10 +80,10 @@ GET_SMS_LIST_SCHEMA = probatio.Schema(
     {
         probatio.Required(CommonServiceArgument.CONFIG_ENTRY_ID): str,
         probatio.Optional(HuaweiLteServiceArgument.PAGE, default=1): probatio.All(
-            probatio.Coerce(int), probatio.Range(min=1)
+            _whole_number, probatio.Range(min=1)
         ),
         probatio.Optional(HuaweiLteServiceArgument.COUNT, default=20): probatio.All(
-            probatio.Coerce(int), probatio.Range(min=1, max=50)
+            _whole_number, probatio.Range(min=1, max=50)
         ),
     }
 )
@@ -76,7 +92,8 @@ SMS_ID_SCHEMA = probatio.Schema(
     {
         probatio.Required(CommonServiceArgument.CONFIG_ENTRY_ID): str,
         probatio.Required(HuaweiLteServiceArgument.SMS_ID): probatio.All(
-            probatio.EnsureList(), [cv.positive_int]
+            probatio.EnsureList(),
+            [probatio.All(_whole_number, probatio.NonNegative())],
         ),
     }
 )
@@ -115,8 +132,9 @@ def _service_handler(service: ServiceCall) -> None:
         router.suspended = False
         _LOGGER.debug("%s: %s", service.service, "done")
     elif service.service == HuaweiLteService.SUSPEND_INTEGRATION:
-        router.logout()
+        # Set first, so that nothing logs back in while logging out
         router.suspended = True
+        router.logout()
         _LOGGER.debug("%s: %s", service.service, "done")
     else:
         _LOGGER.error("%s: unsupported service", service.service)
@@ -129,20 +147,28 @@ def _async_get_router(call: ServiceCall) -> Router:
         call.hass, DOMAIN, call.data[CommonServiceArgument.CONFIG_ENTRY_ID]
     )
     router = entry.runtime_data
+    _raise_if_suspended(router)
+    return router
+
+
+def _raise_if_suspended(router: Router) -> None:
+    """Refuse to access a suspended router."""
     if router.suspended:
         raise ServiceValidationError(
             translation_domain=DOMAIN, translation_key="router_suspended"
         )
-    return router
 
 
 def _call_router[_T](router: Router, func: Callable[[], _T]) -> _T:
     """Call the router, logging in again if the session has expired."""
+    # The router may get suspended while a job is queued or between messages
+    _raise_if_suspended(router)
     try:
         return func()
     except ResponseErrorLoginRequiredException:
         if router.config_entry.options.get(CONF_UNAUTHENTICATED_MODE):
             raise
+        _raise_if_suspended(router)
         router.client.user.login(
             router.config_entry.data.get(CONF_USERNAME, ""),
             router.config_entry.data.get(CONF_PASSWORD, ""),
