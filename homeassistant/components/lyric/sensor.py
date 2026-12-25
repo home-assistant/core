@@ -70,7 +70,7 @@ DEVICE_SENSORS: list[LyricSensorEntityDescription] = [
         device_class=SensorDeviceClass.TEMPERATURE,
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda device: device.indoor_temperature,
-        suitable_fn=lambda device: device.indoor_temperature,
+        suitable_fn=lambda device: device.indoor_temperature is not None,
     ),
     LyricSensorEntityDescription(
         key="indoor_humidity",
@@ -79,7 +79,7 @@ DEVICE_SENSORS: list[LyricSensorEntityDescription] = [
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=PERCENTAGE,
         value_fn=lambda device: device.indoor_humidity,
-        suitable_fn=lambda device: device.indoor_humidity,
+        suitable_fn=lambda device: device.indoor_humidity is not None,
     ),
     LyricSensorEntityDescription(
         key="outdoor_temperature",
@@ -87,7 +87,7 @@ DEVICE_SENSORS: list[LyricSensorEntityDescription] = [
         device_class=SensorDeviceClass.TEMPERATURE,
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda device: device.outdoor_temperature,
-        suitable_fn=lambda device: device.outdoor_temperature,
+        suitable_fn=lambda device: device.outdoor_temperature is not None,
     ),
     LyricSensorEntityDescription(
         key="outdoor_humidity",
@@ -96,7 +96,7 @@ DEVICE_SENSORS: list[LyricSensorEntityDescription] = [
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=PERCENTAGE,
         value_fn=lambda device: device.displayed_outdoor_humidity,
-        suitable_fn=lambda device: device.displayed_outdoor_humidity,
+        suitable_fn=lambda device: device.displayed_outdoor_humidity is not None,
     ),
     LyricSensorEntityDescription(
         key="next_period_time",

@@ -633,7 +633,7 @@ arris-tg2492lg==2.2.0
 arwn-client==0.2.1
 
 # homeassistant.components.asuswrt
-asusrouter==2.0.1
+asusrouter==2.0.3
 
 # homeassistant.components.dlna_dmr
 # homeassistant.components.dlna_dms
@@ -3393,7 +3393,7 @@ tmodbus==1.1.0
 todoist-api-python==4.0.1
 
 # homeassistant.components.togrill
-togrill-bluetooth[estimator]==0.13.0
+togrill-bluetooth[estimator]==0.14.0
 
 # homeassistant.components.tolo
 tololib==1.2.2
