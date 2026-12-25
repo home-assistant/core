@@ -214,6 +214,10 @@ class TeslemetryTariffSchedule(TeslemetryEnergyInfoEntity, CalendarEntity):
             for period_def in period_group.get("periods", []):
                 if (times := _parse_period_times(period_def, base_day)) is None:
                     continue
+                # A clock change can make a period end before it starts in Home
+                # Assistant's time zone, which CalendarEvent rejects
+                if dt_util.as_local(times[0]) >= dt_util.as_local(times[1]):
+                    continue
                 yield _build_event(
                     self.key_base,
                     season_name,
