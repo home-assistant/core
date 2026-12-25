@@ -9,14 +9,12 @@ from googlewifiapi import GoogleWifiStatus
 import probatio
 
 from homeassistant.components.sensor import (
-    DOMAIN as SENSOR_DOMAIN,
     PLATFORM_SCHEMA as SENSOR_PLATFORM_SCHEMA,
     SensorEntity,
     SensorEntityDescription,
 )
 from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import (
-    CONF_ENTITY_NAMESPACE,
     CONF_HOST,
     CONF_MONITORED_CONDITIONS,
     CONF_NAME,
@@ -30,7 +28,6 @@ from homeassistant.helpers.entity_platform import (
     AddEntitiesCallback,
 )
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
-from homeassistant.util import slugify
 
 from . import GoogleWifiConfigEntry
 from .const import (
@@ -44,7 +41,6 @@ from .const import (
     DEFAULT_NAME,
     DOMAIN,
 )
-from .coordinator import GoogleWifiCoordinator
 from .entity import GoogleWifiEntity
 
 PARALLEL_UPDATES = 0  # Coordinator fetches the data
@@ -177,20 +173,6 @@ class GoogleWifiSensor(GoogleWifiEntity, SensorEntity):
 
     # pyrefly: ignore[bad-override-mutable-attribute]
     entity_description: GoogleWifiSensorEntityDescription
-
-    def __init__(
-        self,
-        coordinator: GoogleWifiCoordinator,
-        description: GoogleWifiSensorEntityDescription,
-    ) -> None:
-        """Initialize a Google Wifi sensor."""
-        super().__init__(coordinator, description)
-        # Set entity_id to avoid prefixing the device name onto a legacy namespace.
-        if namespace := coordinator.config_entry.data.get(CONF_ENTITY_NAMESPACE):
-            self.entity_id = (
-                f"{SENSOR_DOMAIN}."
-                f"{slugify(f'{namespace} {coordinator.config_entry.title}_{description.key}')}"
-            )
 
     @property
     @override
