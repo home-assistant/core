@@ -113,11 +113,7 @@ IMAGE_DESCRIPTIONS: tuple[SteamImageEntityDescription, ...] = (
     SteamImageEntityDescription(
         key=SteamImage.PAGE_BACKGROUND,
         translation_key=SteamImage.PAGE_BACKGROUND,
-        image_url_fn=lambda x, c: (
-            c.game_asset_url(x.gameid, "page_background", "page_bg_generated_v6b.jpg")
-            if x.gameid
-            else None
-        ),
+        image_url_fn=lambda x, c: c.page_background_url(x.gameid) if x.gameid else None,
     ),
     SteamImageEntityDescription(
         key=SteamImage.VERTICAL_CAPSULE,

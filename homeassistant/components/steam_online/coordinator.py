@@ -20,6 +20,10 @@ type SteamConfigEntry = ConfigEntry[SteamDataUpdateCoordinator]
 
 _LOGGER = logging.getLogger(__name__)
 
+STEAM_PAGE_BACKGROUND_URL = (
+    "https://store.fastly.steamstatic.com/images/storepagebackground/"
+)
+
 
 @dataclass(kw_only=True, frozen=True)
 class PlayerData:
@@ -90,6 +94,13 @@ class SteamDataUpdateCoordinator(DataUpdateCoordinator[dict[str, PlayerData]]):
             return STEAM_ASSET_URL + url_format.replace("${FILENAME}", filename)
         # An asset the store gives no path for keeps the old fixed one
         return f"{STEAM_API_URL}{gameid}/{fallback}"
+
+    def page_background_url(self, gameid: str) -> str:
+        """Return the URL of a game's store page background."""
+        # The store has a path of its own for it, on another host than the assets
+        if path := self.game_assets.get(gameid, {}).get("page_background_path"):
+            return STEAM_PAGE_BACKGROUND_URL + path
+        return f"{STEAM_API_URL}{gameid}/page_bg_generated_v6b.jpg"
 
     def _fetch_game_assets(self, gameids: set[str]) -> None:
         """Fetch the store asset paths of games, which can be in hashed folders."""

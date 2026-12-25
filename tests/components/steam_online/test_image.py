@@ -141,6 +141,49 @@ async def test_load_image_from_url(
 
 @respx.mock
 @pytest.mark.parametrize(
+    ("assets", "url"),
+    [
+        pytest.param(
+            {"page_background_path": "app/20900?t=1700000000"},
+            "https://store.fastly.steamstatic.com/images/storepagebackground/app/20900?t=1700000000",
+            id="store_path",
+        ),
+        pytest.param(
+            {}, f"{STEAM_API_URL}20900/page_bg_generated_v6b.jpg", id="fixed_path"
+        ),
+    ],
+)
+async def test_page_background(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    hass_client: ClientSessionGenerator,
+    steam_api: MagicMock,
+    assets: dict[str, str],
+    url: str,
+) -> None:
+    """Test the page background is loaded from the store's own path for it."""
+
+    respx.get(url).respond(
+        status_code=HTTPStatus.OK, content_type="image/webp", content=b"Background"
+    )
+    steam_api.return_value.GetItems.return_value = {
+        "response": {"store_items": [{"id": 20900, "assets": assets}]}
+    }
+
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get("image.testaccount1_page_background"))
+    client = await hass_client()
+    resp = await client.get(state.attributes["entity_picture"])
+    assert resp.status == HTTPStatus.OK
+    assert await resp.read() == b"Background"
+    assert resp.content_type == "image/webp"
+
+
+@respx.mock
+@pytest.mark.parametrize(
     "exception",
     [
         pytest.param(
