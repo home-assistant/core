@@ -15,6 +15,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.loader import async_get_custom_components
+from homeassistant.util.json import json_loads_object
 
 from ..const import (
     DOMAIN,
@@ -34,12 +35,12 @@ from .backup import backed_up_paths
 from .identity import one_stored_entry_per_name
 from .logger import LOGGER
 from .path import is_safe
-from .regex import extract_repository_from_url
 from .storage import (
     async_load_from_storage,
     async_save_to_storage,
     corrupt_copy_of_missing_file,
 )
+from .validate import VALID_FULL_NAME
 
 if TYPE_CHECKING:
     from homeassistant.loader import Integration
@@ -87,7 +88,7 @@ EXPORTED_INSTALLED_REPOSITORY_DATA: tuple[tuple[str, Any], ...] = (
 )
 
 
-def _github_repository(link: str | None) -> str | None:
+def _github_repository(link: object) -> str | None:
     """Read the GitHub repository named by a manifest link."""
     if not isinstance(link, str):
         return None
@@ -98,14 +99,18 @@ def _github_repository(link: str | None) -> str | None:
         return None
     if host not in ("github.com", "www.github.com") or url.scheme != "https":
         return None
-    return extract_repository_from_url(url.path.removeprefix("/"))
+    parts = url.path.split("/", 3)
+    if len(parts) < 3:
+        return None
+    repository = f"{parts[1]}/{parts[2].removesuffix('.git')}"
+    return repository.lower() if VALID_FULL_NAME.fullmatch(repository) else None
 
 
 def _recoverable_integrations(
     root: Path,
     candidates: dict[str, list[Repository]],
     integrations: dict[str, Integration],
-) -> list[tuple[Repository, Integration]]:
+) -> list[tuple[Repository, dict[str, Any]]]:
     """Match old update entities to their original local packages."""
     if root.is_symlink():
         return []
@@ -120,24 +125,40 @@ def _recoverable_integrations(
         ):
             continue
         folder = integration.file_path
+        manifest_path = folder / "manifest.json"
         if (
             folder.parent != root
             or folder.name != domain
             or folder.is_symlink()
             or (folder / ".git").exists()
-            or (folder / "manifest.json").is_symlink()
+            or manifest_path.is_symlink()
+            or not manifest_path.is_file()
             or not (folder / "__init__.py").is_file()
             or (folder / "__init__.py").is_symlink()
+        ):
+            continue
+        # The loader can still describe a package that has since been replaced.
+        try:
+            manifest = json_loads_object(manifest_path.read_bytes())
+        except OSError, ValueError:
+            continue
+        manifest_name = manifest.get("name")
+        if (
+            manifest.get("domain") != domain
+            or not isinstance(manifest.get("version"), str)
+            or manifest["version"] != integration.manifest["version"]
+            or not isinstance(manifest_name, str)
+            or not manifest_name.strip()
         ):
             continue
         repository = repositories[0]
         links = {
             name
-            for link in (integration.documentation, integration.issue_tracker)
+            for link in (manifest.get("documentation"), manifest.get("issue_tracker"))
             if (name := _github_repository(link))
         }
         if links == {repository.data.full_name_lower}:
-            recovered.append((repository, integration))
+            recovered.append((repository, manifest))
     return recovered
 
 
@@ -461,12 +482,13 @@ class MarketplaceData:
                 candidates,
                 integrations,
             )
-            for repo, integration in recovered:
+            for repo, manifest in recovered:
+                repo.content.path.local = repo.localpath
                 repo.data.installed = True
                 repo.data.releases = True
-                repo.data.installed_version = integration.manifest["version"]
-                repo.data.manifest_name = integration.name
-                repo.data.config_flow = integration.config_flow
+                repo.data.installed_version = manifest["version"]
+                repo.data.manifest_name = manifest["name"]
+                repo.data.config_flow = manifest.get("config_flow") is True
                 async_dispatcher_send(hass, SIGNAL_REPOSITORY_INSTALLED, repo)
                 self.logger.info(
                     "Recovered the install record for %s", repo.data.full_name

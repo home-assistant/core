@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.marketplace.const import (
     DOMAIN,
@@ -19,6 +20,7 @@ from homeassistant.components.update import ATTR_INSTALLED_VERSION, ATTR_LATEST_
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.loader import async_get_custom_components
 
 from . import setup_integration
 from .const import REPOSITORY_INTEGRATION, REPOSITORY_INTEGRATION_ID
@@ -41,13 +43,14 @@ def disconnected_manifest(
             "full_name": REPOSITORY_INTEGRATION,
         },
     }
-    if getattr(request, "param", DOMAIN) == LEGACY_HACS_DOMAIN:
+    source = getattr(request, "param", DOMAIN)
+    if source == LEGACY_HACS_DOMAIN:
         storage = config_dir / ".storage"
         storage.mkdir(exist_ok=True)
         (storage / "hacs.repositories").write_text(
             json.dumps({"version": LEGACY_HACS_STORAGE_VERSION, "data": records})
         )
-    else:
+    elif source == DOMAIN:
         hass_storage[f"{DOMAIN}.repositories"] = {
             "version": STORAGE_VERSION,
             "data": records,
@@ -143,6 +146,12 @@ async def test_unmanaged_install_stays_unmanaged(
     "issue_tracker",
     [
         pytest.param("https://github.com/test/fork/issues", id="fork"),
+        pytest.param("https://github.com/org", id="missing-repository"),
+        pytest.param("https://[invalid", id="invalid-url"),
+        pytest.param(
+            f"https://github.com/other/fork/issues/github.com/{REPOSITORY_INTEGRATION}/issues",
+            id="nested-repository",
+        ),
         pytest.param(
             f"https://example.com/github.com/{REPOSITORY_INTEGRATION}/issues",
             id="unrelated-host",
@@ -166,3 +175,89 @@ async def test_does_not_claim_another_source(
     state = hass.states.get(old_update_entity.entity_id)
     assert state is not None
     assert state.state == STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("enable_custom_integrations")
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(
+            {"issue_tracker": "https://github.com/other/fork/issues"}, id="fork"
+        ),
+        pytest.param({"domain": "other"}, id="domain"),
+        pytest.param({"version": "0.9.1"}, id="different-version"),
+        pytest.param({"name": "  "}, id="empty-name"),
+        pytest.param(None, id="malformed-json"),
+    ],
+)
+async def test_replaced_manifest(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    old_update_entity: er.RegistryEntry,
+    disconnected_manifest: Path,
+    change: dict[str, str] | None,
+) -> None:
+    """A cached integration cannot establish ownership after a replacement."""
+    assert "example" in await async_get_custom_components(hass)
+    manifest = json.loads(disconnected_manifest.read_text())
+    disconnected_manifest.write_text(
+        "{" if change is None else json.dumps(manifest | change)
+    )
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(old_update_entity.entity_id)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("enable_custom_integrations")
+async def test_missing_manifest_name(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    old_update_entity: er.RegistryEntry,
+    disconnected_manifest: Path,
+    hass_storage: dict[str, Any],
+) -> None:
+    """A package without a name must not interrupt Marketplace startup."""
+    manifest = json.loads(disconnected_manifest.read_text())
+    del manifest["name"]
+    disconnected_manifest.write_text(json.dumps(manifest))
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(old_update_entity.entity_id)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+    # Unloading awaits the startup task and saves the repository records.
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    saved = hass_storage[f"{DOMAIN}.repositories"]["data"][REPOSITORY_INTEGRATION_ID]
+    assert not saved.get("installed")
+
+
+@pytest.mark.usefixtures("enable_custom_integrations")
+@pytest.mark.parametrize("github_token", [None])
+@pytest.mark.parametrize("disconnected_manifest", [None], indirect=True)
+async def test_uninstall_recovered_catalog_repository(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    old_update_entity: er.RegistryEntry,
+    disconnected_manifest: Path,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Uninstall the recovered package without a stored record or GitHub account."""
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    state = hass.states.get(old_update_entity.entity_id)
+    assert state is not None
+    assert state.attributes[ATTR_INSTALLED_VERSION] == VERSION
+
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {
+            "type": "marketplace/repository/uninstall",
+            "repository": REPOSITORY_INTEGRATION_ID,
+        }
+    )
+    assert (await client.receive_json())["success"]
+    assert not disconnected_manifest.parent.exists()
