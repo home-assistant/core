@@ -441,6 +441,10 @@ class PlexFlowHandler(ConfigFlow, domain=DOMAIN):
         self._reauth_config = {
             CONF_SERVER_IDENTIFIER: entry_data[CONF_SERVER_IDENTIFIER]
         }
+        self.context["title_placeholders"] = {
+            "host": urlparse(entry_data[PLEX_SERVER_CONFIG][CONF_URL]).netloc,
+            "name": entry_data[CONF_SERVER],
+        }
         return await self.async_step_user()
 
 
