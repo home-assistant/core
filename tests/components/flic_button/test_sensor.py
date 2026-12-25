@@ -9,7 +9,7 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.flic_button.sensor import _estimate_battery_percentage
-from homeassistant.const import STATE_UNKNOWN, Platform
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -69,19 +69,28 @@ async def test_voltage_disabled_by_default(
     "mock_no_ble_device_from_address",
     "mock_bluetooth_register_callback",
 )
-@pytest.mark.parametrize("connected", [True, False])
-async def test_state_update_and_cached_values(
+async def test_state_updates_and_availability(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_flic_client: MagicMock,
-    connected: bool,
 ) -> None:
-    """Refresh measurements and retain them after disconnection."""
+    """Follow the connection state and refresh the measurements on reconnect."""
     await setup_integration(hass, mock_config_entry)
+    state_callbacks = [
+        call.args[0] for call in mock_flic_client.register_state_callback.call_args_list
+    ]
+
+    mock_flic_client.state.connected = False
+    for state_callback in state_callbacks:
+        state_callback(mock_flic_client.state)
+    await hass.async_block_till_done()
+    assert hass.states.get(BATTERY_ENTITY_ID).state == STATE_UNAVAILABLE
+    assert hass.states.get(VOLTAGE_ENTITY_ID).state == STATE_UNAVAILABLE
+
+    mock_flic_client.state.connected = True
     mock_flic_client.state.battery_voltage = 2.9
-    mock_flic_client.state.connected = connected
-    for registration in mock_flic_client.register_state_callback.call_args_list:
-        registration.args[0](mock_flic_client.state)
+    for state_callback in state_callbacks:
+        state_callback(mock_flic_client.state)
     await hass.async_block_till_done()
     assert hass.states.get(BATTERY_ENTITY_ID).state == "42"
     assert hass.states.get(VOLTAGE_ENTITY_ID).state == "2.9"
@@ -100,8 +109,7 @@ async def test_unknown_battery_voltage(
     mock_flic_client: MagicMock,
     voltage: float | None,
 ) -> None:
-    """Do not invent a measurement before a valid reading is available."""
-    mock_flic_client.state.connected = False
+    """Do not invent a measurement when a connected button has no valid reading."""
     mock_flic_client.state.battery_voltage = voltage
     await setup_integration(hass, mock_config_entry)
     assert hass.states.get(BATTERY_ENTITY_ID).state == STATE_UNKNOWN

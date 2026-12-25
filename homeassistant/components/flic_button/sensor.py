@@ -87,12 +87,6 @@ class FlicBatterySensor(FlicButtonEntity, SensorEntity):
 
     @property
     @override
-    def available(self) -> bool:
-        """Retain cached measurements when a button disconnects."""
-        return True
-
-    @property
-    @override
     def native_value(self) -> float | None:
         """Return the last known voltage without querying the device."""
         voltage = self._client.state.battery_voltage
