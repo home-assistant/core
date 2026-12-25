@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 
 from aiolibresync import DiscoveredDevice
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
 
 from homeassistant.components.libresync.const import DOMAIN
 from homeassistant.config_entries import (
@@ -330,6 +330,7 @@ async def test_reconfigure(
     result = await mock_config_entry.start_reconfigure_flow(hass)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "reconfigure"
+    assert get_schema_suggested_value(result["data_schema"].schema, CONF_HOST) == HOST
 
     mock_probe.return_value = replace(FOUND, host=NEW_HOST)
     result = await hass.config_entries.flow.async_configure(
@@ -367,6 +368,9 @@ async def test_reconfigure_errors(
     )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": error}
+    assert (
+        get_schema_suggested_value(result["data_schema"].schema, CONF_HOST) == NEW_HOST
+    )
 
     mock_probe.return_value = replace(FOUND, host=NEW_HOST)
     result = await hass.config_entries.flow.async_configure(
