@@ -695,6 +695,29 @@ class ControllerEvents:
             )
         self.remove_device(child_device)
 
+    @callback
+    def remove_node_device(
+        self, device: dr.DeviceEntry, node_device_id: tuple[str, str]
+    ) -> None:
+        """Remove the device of a node that left the network.
+
+        The node identifier is removed from the device and its endpoint child devices
+        first, so the device registry doesn't restore them for a different node that
+        joins with the same node ID. The hardware identifier is taken from the device,
+        because the node may not know its hardware yet, for example a replacement node
+        that is removed before its interview completes. A device without a hardware
+        identifier keeps the node identifier, because a device must have an identifier.
+        """
+        device_id_ext: tuple[str, str] | None = None
+        if len(device.identifiers) == 2 and node_device_id in device.identifiers:
+            (device_id_ext,) = device.identifiers - {node_device_id}
+        for child_device in dr.async_entries_for_parent_device(self.dev_reg, device.id):
+            self.remove_child_device(child_device, node_device_id, device_id_ext)
+        if device_id_ext is not None:
+            self.dev_reg.async_update_device(device.id, new_identifiers={device_id_ext})
+        self.remove_device(device)
+        async_delete_issue(self.hass, DOMAIN, f"device_config_file_changed.{device.id}")
+
     async def async_on_node_added(
         self, node: ZwaveNode, provisioning_entry: ProvisioningEntry | None
     ) -> None:
@@ -820,7 +843,7 @@ class ControllerEvents:
         self.node_events.value_updates_disc_info.pop(node.node_id, None)
         self.node_events.endpoint_devices_by_node.pop(node.node_id, None)
         self.node_events.async_remove_node_listeners(node.node_id)
-        self.remove_device(device)
+        self.remove_node_device(device, dev_id)
 
     @callback
     def async_on_identify(self, event: dict) -> None:
