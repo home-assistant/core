@@ -1,6 +1,6 @@
 """Support for MQTT notify."""
 
-from typing import override
+from typing import Any, override
 
 import probatio
 
@@ -87,7 +87,9 @@ class MqttNotify(MqttEntity, NotifyEntity):
         """(Re)Subscribe to topics."""
 
     @override
-    async def async_send_message(self, message: str, title: str | None = None) -> None:
+    async def async_send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a message."""
         payload = self._command_template(message)
         await self.async_publish_with_config(self._config[CONF_COMMAND_TOPIC], payload)

@@ -42,10 +42,8 @@ from homeassistant.components.sensor import SensorStateClass
 from homeassistant.const import (
     ATTR_DOMAIN,
     ATTR_ENTITY_ID,
-    ATTR_FRIENDLY_NAME,
     ATTR_NAME,
     ATTR_SERVICE,
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_DOMAINS,
     CONF_ENTITIES,
     CONF_EXCLUDE,
@@ -59,6 +57,7 @@ from homeassistant.const import (
     STATE_ON,
     STATE_UNKNOWN,
     CommonServiceArgument,
+    EntityStateAttribute,
 )
 from homeassistant.core import Context, Event, HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -203,7 +202,7 @@ async def test_filter_sensor(
     attributes_1 = None
     # Unregistered sensor with a unit of measurement - should be excluded from logbook
     entity_id2 = "sensor.blu"
-    attributes_2 = {ATTR_UNIT_OF_MEASUREMENT: "cats"}
+    attributes_2 = {EntityStateAttribute.UNIT_OF_MEASUREMENT: "cats"}
     # Registered sensor with state class - should be excluded from logbook
     entity_id3 = entity_registry.async_get_or_create(
         "sensor",
@@ -771,10 +770,14 @@ async def test_logbook_entity_no_longer_in_state_machine(
 
     entity_id_test = "alarm_control_panel.area_001"
     hass.states.async_set(
-        entity_id_test, STATE_OFF, {ATTR_FRIENDLY_NAME: "Alarm Control Panel"}
+        entity_id_test,
+        STATE_OFF,
+        {EntityStateAttribute.FRIENDLY_NAME: "Alarm Control Panel"},
     )
     hass.states.async_set(
-        entity_id_test, STATE_ON, {ATTR_FRIENDLY_NAME: "Alarm Control Panel"}
+        entity_id_test,
+        STATE_ON,
+        {EntityStateAttribute.FRIENDLY_NAME: "Alarm Control Panel"},
     )
 
     await async_wait_recording_done(hass)
@@ -1008,7 +1011,7 @@ async def test_logbook_entity_context_id(
     hass.states.async_set(
         automation_entity_id_test,
         STATE_ON,
-        {ATTR_FRIENDLY_NAME: "Alarm Automation"},
+        {EntityStateAttribute.FRIENDLY_NAME: "Alarm Automation"},
         context=context,
     )
 
@@ -1261,7 +1264,7 @@ async def test_logbook_entity_context_parent_id(
     hass.states.async_set(
         automation_entity_id_test,
         STATE_ON,
-        {ATTR_FRIENDLY_NAME: "Alarm Automation"},
+        {EntityStateAttribute.FRIENDLY_NAME: "Alarm Automation"},
         context=child_context,
     )
 
@@ -2849,7 +2852,7 @@ async def test_logbook_select_entities_context_id(
     hass.states.async_set(
         automation_entity_id_test,
         STATE_ON,
-        {ATTR_FRIENDLY_NAME: "Alarm Automation"},
+        {EntityStateAttribute.FRIENDLY_NAME: "Alarm Automation"},
         context=context,
     )
 
@@ -3128,7 +3131,7 @@ async def test_logbook_user_id_from_parent_context_state_changes_only(
     hass.states.async_set(
         "climate.living_room",
         "off",
-        {ATTR_FRIENDLY_NAME: "Living Room Thermostat"},
+        {EntityStateAttribute.FRIENDLY_NAME: "Living Room Thermostat"},
     )
     hass.states.async_set("switch.heater", STATE_OFF)
     await hass.async_block_till_done()
@@ -3143,7 +3146,7 @@ async def test_logbook_user_id_from_parent_context_state_changes_only(
     hass.states.async_set(
         "climate.living_room",
         "heat",
-        {ATTR_FRIENDLY_NAME: "Living Room Thermostat"},
+        {EntityStateAttribute.FRIENDLY_NAME: "Living Room Thermostat"},
         context=parent_context,
     )
     await hass.async_block_till_done()
@@ -3158,7 +3161,7 @@ async def test_logbook_user_id_from_parent_context_state_changes_only(
     hass.states.async_set(
         "switch.heater",
         STATE_ON,
-        {ATTR_FRIENDLY_NAME: "Heater"},
+        {EntityStateAttribute.FRIENDLY_NAME: "Heater"},
         context=child_context,
     )
     await hass.async_block_till_done()
@@ -3167,7 +3170,7 @@ async def test_logbook_user_id_from_parent_context_state_changes_only(
     hass.states.async_set(
         "climate.living_room",
         "heat",
-        {ATTR_FRIENDLY_NAME: "Living Room Thermostat"},
+        {EntityStateAttribute.FRIENDLY_NAME: "Living Room Thermostat"},
         context=child_context,
     )
     await hass.async_block_till_done()

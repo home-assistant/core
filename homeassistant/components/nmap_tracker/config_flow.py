@@ -9,7 +9,6 @@ import probatio
 from homeassistant.components import network
 from homeassistant.components.device_tracker import (
     CONF_CONSIDER_HOME,
-    CONF_SCAN_INTERVAL,
     DEFAULT_CONSIDER_HOME,
 )
 from homeassistant.components.network import MDNS_TARGET_IP
@@ -28,6 +27,7 @@ from .const import (
     CONF_HOME_INTERVAL,
     CONF_HOSTS_EXCLUDE,
     CONF_HOSTS_LIST,
+    CONF_INTERVAL_SECONDS,
     CONF_MAC_EXCLUDE,
     CONF_OPTIONS,
     DEFAULT_OPTIONS,
@@ -152,12 +152,16 @@ async def _async_build_schema_with_user_input(
         probatio.Required(
             CONF_HOME_INTERVAL, default=user_input.get(CONF_HOME_INTERVAL, 0)
         ): int,
-        probatio.Optional(CONF_HOSTS_EXCLUDE, default=ip_exclude): TextSelector(
-            TextSelectorConfig(multiple=True)
-        ),
-        probatio.Optional(CONF_MAC_EXCLUDE, default=mac_exclude): TextSelector(
-            TextSelectorConfig(multiple=True)
-        ),
+        probatio.Optional(
+            CONF_HOSTS_EXCLUDE,
+            default=[],
+            description={"suggested_value": ip_exclude},
+        ): TextSelector(TextSelectorConfig(multiple=True)),
+        probatio.Optional(
+            CONF_MAC_EXCLUDE,
+            default=[],
+            description={"suggested_value": mac_exclude},
+        ): TextSelector(TextSelectorConfig(multiple=True)),
         probatio.Optional(
             CONF_OPTIONS, default=user_input.get(CONF_OPTIONS, DEFAULT_OPTIONS)
         ): str,
@@ -168,8 +172,10 @@ async def _async_build_schema_with_user_input(
                 # Approved exemption: nmap scan interval is user-configurable
                 # pylint: disable-next=home-assistant-config-flow-polling-field
                 probatio.Optional(
-                    CONF_SCAN_INTERVAL,
-                    default=user_input.get(CONF_SCAN_INTERVAL, TRACKER_SCAN_INTERVAL),
+                    CONF_INTERVAL_SECONDS,
+                    default=user_input.get(
+                        CONF_INTERVAL_SECONDS, TRACKER_SCAN_INTERVAL
+                    ),
                 ): probatio.All(
                     probatio.Coerce(int), probatio.Range(min=10, max=MAX_SCAN_INTERVAL)
                 ),

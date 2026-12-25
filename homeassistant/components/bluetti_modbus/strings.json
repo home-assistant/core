@@ -2,7 +2,12 @@
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
-      "unique_id_mismatch": "The power station at this address has a different serial number than expected. Make sure you enter the address for the correct power station."
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "invalid_serial": "[%key:component::bluetti_modbus::config::error::invalid_serial%]",
+      "link_settings_in_use": "[%key:component::bluetti_modbus::config::error::link_settings_in_use%]",
+      "unique_id_mismatch": "The power station at this address has a different serial number than expected. Make sure you enter the address for the correct power station.",
+      "unknown": "[%key:common::config_flow::error::unknown%]",
+      "unsupported_device": "[%key:component::bluetti_modbus::config::error::unsupported_device%]"
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
@@ -11,6 +16,7 @@
       "unknown": "[%key:common::config_flow::error::unknown%]",
       "unsupported_device": "The device at this address does not report itself as a BLUETTI Balco 260, the only supported model."
     },
+    "flow_title": "{name} ({host})",
     "step": {
       "reconfigure": {
         "data": {
@@ -37,10 +43,239 @@
           "unit_id": "The Modbus device ID of the power station. The BLUETTI default is 1."
         },
         "description": "Connect to your BLUETTI power station over Modbus to monitor it locally."
+      },
+      "zeroconf_confirm": {
+        "description": "Do you want to add the {name} found at {host}?"
       }
     }
   },
+  "device": {
+    "built_in_battery": {
+      "name": "Built-in battery"
+    }
+  },
   "entity": {
+    "binary_sensor": {
+      "e001": {
+        "name": "E001: inverter overload"
+      },
+      "e002": {
+        "name": "E002: inverter over-temperature"
+      },
+      "e003": {
+        "name": "E003: inverter short circuit"
+      },
+      "e004": {
+        "name": "E004: inverter output fault"
+      },
+      "e005": {
+        "name": "E005: LLC output fault"
+      },
+      "e006": {
+        "name": "E006: bus overvoltage"
+      },
+      "e007": {
+        "name": "E007: bus undervoltage"
+      },
+      "e008": {
+        "name": "E008: hardware inverter overcurrent"
+      },
+      "e009": {
+        "name": "E009: hardware input overcurrent"
+      },
+      "e010": {
+        "name": "E010: battery voltage too high"
+      },
+      "e011": {
+        "name": "E011: battery voltage too low"
+      },
+      "e012": {
+        "name": "E012: main relay failure"
+      },
+      "e013": {
+        "name": "E013: grid relay failure"
+      },
+      "e014": {
+        "name": "E014: zero drift abnormality"
+      },
+      "e015": {
+        "name": "E015: auxiliary power supply fault"
+      },
+      "e016": {
+        "name": "E016: fan fault"
+      },
+      "e017": {
+        "name": "E017: multiple master error"
+      },
+      "e018": {
+        "name": "E018: phase loss"
+      },
+      "e019": {
+        "name": "E019: multi-unit communication abnormality"
+      },
+      "e020": {
+        "name": "E020: multi-unit synchronization abnormality"
+      },
+      "e021": {
+        "name": "E021: multi-unit configuration abnormality"
+      },
+      "e022": {
+        "name": "E022: generator voltage abnormality"
+      },
+      "e023": {
+        "name": "E023: system initialization abnormality"
+      },
+      "e024": {
+        "name": "E024: parallel relay fault"
+      },
+      "e025": {
+        "name": "E025: grid input overcurrent"
+      },
+      "e026": {
+        "name": "E026: whole unit overload"
+      },
+      "e027": {
+        "name": "E027: DC output overload"
+      },
+      "e028": {
+        "name": "E028: inverter under-temperature"
+      },
+      "e033": {
+        "name": "E033: PV 1 overvoltage"
+      },
+      "e034": {
+        "name": "E034: PV 2 overvoltage"
+      },
+      "e035": {
+        "name": "E035: PV 3 overvoltage"
+      },
+      "e036": {
+        "name": "E036: PV 1 overcurrent"
+      },
+      "e037": {
+        "name": "E037: PV 2 overcurrent"
+      },
+      "e038": {
+        "name": "E038: PV 3 overcurrent"
+      },
+      "e039": {
+        "name": "E039: PV 1 over-temperature"
+      },
+      "e040": {
+        "name": "E040: PV 2 over-temperature"
+      },
+      "e041": {
+        "name": "E041: PV 3 over-temperature"
+      },
+      "e042": {
+        "name": "E042: PV pre-charge fault"
+      },
+      "e043": {
+        "name": "E043: PV 1 hardware fault"
+      },
+      "e044": {
+        "name": "E044: PV 2 hardware fault"
+      },
+      "e065": {
+        "name": "E065: DC output short circuit"
+      },
+      "e066": {
+        "name": "E066: DC output overvoltage"
+      },
+      "e067": {
+        "name": "E067: DC output overcurrent"
+      },
+      "e068": {
+        "name": "E068: DC output over-temperature"
+      },
+      "e069": {
+        "name": "E069: DC output fault"
+      },
+      "e070": {
+        "name": "E070: battery pack communication fault"
+      },
+      "e071": {
+        "name": "E071: inverter group communication fault"
+      },
+      "e072": {
+        "name": "E072: RTC error"
+      },
+      "e073": {
+        "name": "E073: EEPROM error"
+      },
+      "e074": {
+        "name": "E074: BMS system fault"
+      },
+      "e075": {
+        "name": "E075: controller temperature too high"
+      },
+      "e076": {
+        "name": "E076: DSP zero drift abnormality"
+      },
+      "e077": {
+        "name": "E077: DC output under-temperature"
+      },
+      "e113": {
+        "name": "E113: grid voltage too high"
+      },
+      "e114": {
+        "name": "E114: grid voltage too low"
+      },
+      "e115": {
+        "name": "E115: grid frequency too high"
+      },
+      "e116": {
+        "name": "E116: grid frequency too low"
+      },
+      "e117": {
+        "name": "E117: grid oscillation"
+      },
+      "e118": {
+        "name": "E118: networking operation abnormality"
+      },
+      "e119": {
+        "name": "E119: grid port fault"
+      },
+      "e120": {
+        "name": "E120: accessory operation abnormality"
+      },
+      "e121": {
+        "name": "E121: PV configuration error"
+      },
+      "e127": {
+        "name": "E127: grid not connected"
+      },
+      "e129": {
+        "name": "E129: battery pack communication abnormality"
+      },
+      "e130": {
+        "name": "E130: IoT communication abnormality"
+      },
+      "inverter_fault": {
+        "name": "Inverter fault"
+      },
+      "inverter_warning": {
+        "name": "Inverter warning"
+      }
+    },
+    "number": {
+      "battery_soc_high": {
+        "name": "Charge limit"
+      },
+      "battery_soc_low": {
+        "name": "Discharge limit"
+      }
+    },
+    "select": {
+      "working_mode": {
+        "name": "Working mode",
+        "state": {
+          "backup": "Backup",
+          "custom": "Custom",
+          "self_consumption": "Self-consumption"
+        }
+      }
+    },
     "sensor": {
       "ac_output_current": {
         "name": "AC output current"
@@ -51,23 +286,22 @@
       "ac_output_voltage": {
         "name": "AC output voltage"
       },
-      "battery_current": {
-        "name": "Battery current"
+      "battery_pack_count": {
+        "name": "Battery pack count"
       },
-      "battery_cycle_count": {
-        "name": "Battery cycle count"
-      },
-      "battery_soc": {
-        "name": "Battery SoC"
-      },
-      "battery_soh": {
-        "name": "Battery SoH"
-      },
-      "battery_voltage": {
-        "name": "Battery voltage"
+      "battery_status": {
+        "name": "Battery status",
+        "state": {
+          "charging": "[%key:common::state::charging%]",
+          "discharging": "[%key:common::state::discharging%]",
+          "idle": "[%key:common::state::idle%]"
+        }
       },
       "cell_count": {
         "name": "Cell count"
+      },
+      "cycle_count": {
+        "name": "Cycle count"
       },
       "dc_pv_input_count": {
         "name": "DC PV input count"
@@ -132,17 +366,35 @@
       "pv_input_voltage": {
         "name": "PV {input} input voltage"
       },
+      "soc": {
+        "name": "SoC"
+      },
+      "soh": {
+        "name": "SoH"
+      },
       "temperature_sensor_count": {
         "name": "Temperature sensor count"
+      },
+      "time_to_empty": {
+        "name": "Time to empty"
+      },
+      "time_to_full": {
+        "name": "Time to full charge"
       },
       "total_ac_output_energy": {
         "name": "Total AC output energy"
       },
-      "total_battery_charged_energy": {
-        "name": "Total battery charged energy"
+      "total_battery_soc": {
+        "name": "Total battery SoC"
       },
-      "total_battery_discharged_energy": {
-        "name": "Total battery discharged energy"
+      "total_battery_soh": {
+        "name": "Total battery SoH"
+      },
+      "total_charged_energy": {
+        "name": "Total charged energy"
+      },
+      "total_discharged_energy": {
+        "name": "Total discharged energy"
       },
       "total_grid_export_energy": {
         "name": "Total grid export energy"
@@ -162,11 +414,20 @@
     }
   },
   "exceptions": {
+    "battery_firmware_unreadable": {
+      "message": "The firmware version of the built-in battery could not be read from the BLUETTI power station."
+    },
     "communication_error": {
-      "message": "An error occurred while communicating with the BLUETTI power station: {error}"
+      "message": "An error occurred while communicating with the BLUETTI power station."
+    },
+    "device_unreachable": {
+      "message": "The BLUETTI power station cannot be reached."
     },
     "link_settings_in_use": {
-      "message": "The device cannot be set up with these link settings: {error}"
+      "message": "[%key:component::bluetti_modbus::config::error::link_settings_in_use%]"
+    },
+    "write_failed": {
+      "message": "The setting could not be written to the BLUETTI power station."
     },
     "wrong_device": {
       "message": "The device at this address is a different device than the one this entry was set up for."

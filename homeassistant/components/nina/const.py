@@ -13,9 +13,10 @@ DOMAIN: str = "nina"
 NO_MATCH_REGEX: str = "/(?!)/"
 ALL_MATCH_REGEX: str = ".*"
 
-SEVERITY_VALUES: list[str] = ["extreme", "severe", "moderate", "minor", "unknown"]
+DEFAULT_HEADLINE_FILTER = NO_MATCH_REGEX
+DEFAULT_AREA_FILTER = ALL_MATCH_REGEX
 
-SERVICE_GET_DETAILS: str = "get_details"
+SEVERITY_VALUES: list[str] = ["extreme", "severe", "moderate", "minor", "unknown"]
 
 SERVICE_DATA_HEADLINE: str = "headline"
 SERVICE_DATA_DESCRIPTION: str = "description"

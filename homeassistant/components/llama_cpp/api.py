@@ -12,6 +12,7 @@ from typing import Any, cast
 
 import openai
 from openai._streaming import AsyncStream
+from openai._types import Omit
 from openai.types.chat import (
     ChatCompletionChunk,
     ChatCompletionMessageParam,
@@ -64,9 +65,13 @@ async def async_create_client(
         base_url=config_entry_data[CONF_BASE_URL],
         http_client=get_async_client(hass),
     )
-    # Cache current platform data which gets added to each request
-    # (caching done by library)
-    _ = await hass.async_add_executor_job(client.platform_headers)
+
+    def warm_up_client() -> None:
+        """Cache platform headers and resolve the SDK's lazy chat resources."""
+        client.platform_headers()
+        _ = client.chat.completions
+
+    await hass.async_add_executor_job(warm_up_client)
     return client
 
 
@@ -81,13 +86,14 @@ async def async_validate_completions(
     client: openai.AsyncOpenAI,
     model: str,
     stream: bool = False,
+    with_tools: bool = True,
 ) -> None:
     """Validate that we can speak to the model over the completions API."""
     with api_error_handler():
         result = await client.chat.completions.create(
             model=model,
             messages=_TEST_MESSAGES,
-            tools=_TEST_TOOLS,
+            tools=_TEST_TOOLS if with_tools else Omit(),
             max_tokens=_TEST_MAX_TOKENS,
             stream=stream,
         )

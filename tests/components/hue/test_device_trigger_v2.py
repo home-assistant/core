@@ -14,6 +14,7 @@ from pytest_homeassistant.common import (
 from pytest_unordered import unordered
 
 from homeassistant.components import automation, hue
+from homeassistant.components.automation import AutomationService
 from homeassistant.components.device_automation import (
     DeviceAutomationType,
     InvalidDeviceAutomationConfig,
@@ -23,13 +24,12 @@ from homeassistant.components.hue.v2.device import async_setup_devices
 from homeassistant.components.hue.v2.hue_event import async_setup_hue_events
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_DEVICE_ID,
     CONF_DOMAIN,
     CONF_PLATFORM,
     CONF_TYPE,
-    SERVICE_TURN_OFF,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -420,8 +420,8 @@ async def _turn_off_automation(hass: HomeAssistant) -> None:
     """Turn off the automation created by `_automation_config`."""
     await hass.services.async_call(
         automation.DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: "automation.automation_0"},
+        AutomationService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "automation.automation_0"},
         blocking=True,
     )
     await hass.async_block_till_done()

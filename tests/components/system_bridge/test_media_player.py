@@ -1,12 +1,16 @@
 """Tests for the System Bridge media player platform."""
 
+import base64
 from collections.abc import Generator
 from dataclasses import replace
+from http import HTTPStatus
 from typing import Any
 from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.typing import ClientSessionGenerator
 from syrupy.assertion import SnapshotAssertion
 from systembridgeconnector.const import EventType
 from systembridgeconnector.exceptions import ConnectionClosedException
@@ -21,36 +25,21 @@ from systembridgeconnector.models.modules.system import System
 from systembridgeconnector.models.response import Response
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_REPEAT,
-    ATTR_MEDIA_SEEK_POSITION,
-    ATTR_MEDIA_SHUFFLE,
-    ATTR_MEDIA_TITLE,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_SEEK,
-    SERVICE_MEDIA_STOP,
-    SERVICE_REPEAT_SET,
-    SERVICE_SELECT_SOURCE,
-    SERVICE_SHUFFLE_SET,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_SET,
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
     RepeatMode,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -101,68 +90,68 @@ async def test_media_player_platform(
     ("service", "service_data", "expected"),
     [
         pytest.param(
-            SERVICE_MEDIA_PLAY,
+            MediaPlayerService.MEDIA_PLAY,
             {},
             MediaControl(action=MediaAction.PLAY.value),
             id="play",
         ),
         pytest.param(
-            SERVICE_MEDIA_PAUSE,
+            MediaPlayerService.MEDIA_PAUSE,
             {},
             MediaControl(action=MediaAction.PAUSE.value),
             id="pause",
         ),
         pytest.param(
-            SERVICE_MEDIA_STOP,
+            MediaPlayerService.MEDIA_STOP,
             {},
             MediaControl(action=MediaAction.STOP.value),
             id="stop",
         ),
         pytest.param(
-            SERVICE_MEDIA_PREVIOUS_TRACK,
+            MediaPlayerService.MEDIA_PREVIOUS_TRACK,
             {},
             MediaControl(action=MediaAction.PREVIOUS.value),
             id="previous",
         ),
         pytest.param(
-            SERVICE_MEDIA_NEXT_TRACK,
+            MediaPlayerService.MEDIA_NEXT_TRACK,
             {},
             MediaControl(action=MediaAction.NEXT.value),
             id="next",
         ),
         pytest.param(
-            SERVICE_MEDIA_SEEK,
-            {ATTR_MEDIA_SEEK_POSITION: 42},
+            MediaPlayerService.MEDIA_SEEK,
+            {MediaPlayerServiceArgument.SEEK_POSITION: 42},
             MediaControl(action=MediaAction.SEEK.value, position=42),
             id="seek",
         ),
         pytest.param(
-            SERVICE_VOLUME_SET,
-            {ATTR_MEDIA_VOLUME_LEVEL: 0.3},
+            MediaPlayerService.VOLUME_SET,
+            {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.3},
             MediaControl(action=MediaAction.SET_VOLUME.value, volume=0.3),
             id="volume",
         ),
         pytest.param(
-            SERVICE_SHUFFLE_SET,
-            {ATTR_MEDIA_SHUFFLE: False},
+            MediaPlayerService.SHUFFLE_SET,
+            {MediaPlayerServiceArgument.SHUFFLE: False},
             MediaControl(action=MediaAction.SET_SHUFFLE.value, shuffle=False),
             id="shuffle",
         ),
         pytest.param(
-            SERVICE_REPEAT_SET,
-            {ATTR_MEDIA_REPEAT: RepeatMode.OFF},
+            MediaPlayerService.REPEAT_SET,
+            {MediaPlayerServiceArgument.REPEAT: RepeatMode.OFF},
             MediaControl(action=MediaAction.SET_REPEAT.value, repeat="NONE"),
             id="repeat_off",
         ),
         pytest.param(
-            SERVICE_REPEAT_SET,
-            {ATTR_MEDIA_REPEAT: RepeatMode.ONE},
+            MediaPlayerService.REPEAT_SET,
+            {MediaPlayerServiceArgument.REPEAT: RepeatMode.ONE},
             MediaControl(action=MediaAction.SET_REPEAT.value, repeat="TRACK"),
             id="repeat_one",
         ),
         pytest.param(
-            SERVICE_REPEAT_SET,
-            {ATTR_MEDIA_REPEAT: RepeatMode.ALL},
+            MediaPlayerService.REPEAT_SET,
+            {MediaPlayerServiceArgument.REPEAT: RepeatMode.ALL},
             MediaControl(action=MediaAction.SET_REPEAT.value, repeat="LIST"),
             id="repeat_all",
         ),
@@ -180,7 +169,7 @@ async def test_media_control(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID, **service_data},
+        {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
         blocking=True,
     )
 
@@ -210,7 +199,9 @@ async def test_media_without_player(
     await hass.async_block_till_done()
 
     assert (state := hass.states.get(ENTITY_ID))
-    features = MediaPlayerEntityFeature(state.attributes[ATTR_SUPPORTED_FEATURES])
+    features = MediaPlayerEntityFeature(
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+    )
     assert features == (
         MediaPlayerEntityFeature.PAUSE
         | MediaPlayerEntityFeature.PLAY
@@ -225,29 +216,29 @@ async def test_media_without_player(
     [
         pytest.param(
             OUTPUT_ENTITY_ID,
-            SERVICE_VOLUME_SET,
-            {ATTR_MEDIA_VOLUME_LEVEL: 0.3},
+            MediaPlayerService.VOLUME_SET,
+            {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.3},
             AudioControl(id=OUTPUT_ID, volume=30),
             id="volume",
         ),
         pytest.param(
             OUTPUT_ENTITY_ID,
-            SERVICE_VOLUME_MUTE,
-            {ATTR_MEDIA_VOLUME_MUTED: True},
+            MediaPlayerService.VOLUME_MUTE,
+            {MediaPlayerServiceArgument.IS_VOLUME_MUTED: True},
             AudioControl(id=OUTPUT_ID, muted=True),
             id="mute",
         ),
         pytest.param(
             DEFAULT_OUTPUT_ENTITY_ID,
-            SERVICE_VOLUME_SET,
-            {ATTR_MEDIA_VOLUME_LEVEL: 0.3},
+            MediaPlayerService.VOLUME_SET,
+            {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.3},
             AudioControl(id=OUTPUT_ID, volume=30),
             id="default_output_volume",
         ),
         pytest.param(
             DEFAULT_OUTPUT_ENTITY_ID,
-            SERVICE_SELECT_SOURCE,
-            {ATTR_INPUT_SOURCE: "HDMI Output"},
+            MediaPlayerService.SELECT_SOURCE,
+            {MediaPlayerServiceArgument.SOURCE: "HDMI Output"},
             AudioControl(id=HDMI_OUTPUT_ID, default=True),
             id="default_output_source",
         ),
@@ -266,7 +257,7 @@ async def test_audio_control(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id, **service_data},
+        {TargetKey.ENTITY_ID: entity_id, **service_data},
         blocking=True,
     )
 
@@ -292,21 +283,21 @@ async def test_media_player_source(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOURCE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_INPUT_SOURCE: "Spotify"},
+        MediaPlayerService.SELECT_SOURCE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.SOURCE: "Spotify"},
         blocking=True,
     )
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == MediaPlayerState.PAUSED
-    assert state.attributes[ATTR_INPUT_SOURCE] == "Spotify"
-    assert state.attributes[ATTR_MEDIA_TITLE] == "Song"
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.2
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "Spotify"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE] == "Song"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.2
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_MEDIA_PLAY,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        MediaPlayerService.MEDIA_PLAY,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     mock_websocket_client.media_control.assert_awaited_once_with(
@@ -315,14 +306,20 @@ async def test_media_player_source(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOURCE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_INPUT_SOURCE: "Automatic"},
+        MediaPlayerService.SELECT_SOURCE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.SOURCE: "Automatic",
+        },
         blocking=True,
     )
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_INPUT_SOURCE] == "Automatic"
-    assert state.attributes[ATTR_MEDIA_TITLE] == FIXTURE_MEDIA.title
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "Automatic"
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE]
+        == FIXTURE_MEDIA.title
+    )
 
 
 @pytest.mark.parametrize(
@@ -356,8 +353,8 @@ async def test_media_player_source_cleared(
     await hass.async_block_till_done()
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOURCE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_INPUT_SOURCE: "Spotify"},
+        MediaPlayerService.SELECT_SOURCE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.SOURCE: "Spotify"},
         blocking=True,
     )
 
@@ -368,7 +365,7 @@ async def test_media_player_source_cleared(
     await hass.async_block_till_done()
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_INPUT_SOURCE] == "Automatic"
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "Automatic"
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -386,14 +383,20 @@ async def test_media_player_source_named_automatic(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOURCE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_INPUT_SOURCE: "Automatic (auto)"},
+        MediaPlayerService.SELECT_SOURCE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.SOURCE: "Automatic (auto)",
+        },
         blocking=True,
     )
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_INPUT_SOURCE] == "Automatic (auto)"
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == [
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE]
+        == "Automatic (auto)"
+    )
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
         "Automatic",
         "Automatic (auto)",
     ]
@@ -413,9 +416,11 @@ async def test_media_player_source_needs_player_details(
     await hass.async_block_till_done()
 
     assert (state := hass.states.get(ENTITY_ID))
-    features = MediaPlayerEntityFeature(state.attributes[ATTR_SUPPORTED_FEATURES])
+    features = MediaPlayerEntityFeature(
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+    )
     assert MediaPlayerEntityFeature.SELECT_SOURCE not in features
-    assert ATTR_INPUT_SOURCE not in state.attributes
+    assert MediaPlayerEntityStateAttribute.INPUT_SOURCE not in state.attributes
 
 
 @pytest.mark.parametrize(
@@ -443,8 +448,8 @@ async def test_select_unknown_source(
     with pytest.raises(ServiceValidationError, match=message):
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_SELECT_SOURCE,
-            {ATTR_ENTITY_ID: entity_id, ATTR_INPUT_SOURCE: source},
+            MediaPlayerService.SELECT_SOURCE,
+            {TargetKey.ENTITY_ID: entity_id, MediaPlayerServiceArgument.SOURCE: source},
             blocking=True,
         )
 
@@ -469,12 +474,15 @@ async def test_default_output_follows_default(
     await hass.async_block_till_done()
 
     assert (state := hass.states.get(DEFAULT_OUTPUT_ENTITY_ID))
-    assert state.attributes[ATTR_MEDIA_VOLUME_MUTED] is True
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is True
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_VOLUME_MUTE,
-        {ATTR_ENTITY_ID: DEFAULT_OUTPUT_ENTITY_ID, ATTR_MEDIA_VOLUME_MUTED: False},
+        MediaPlayerService.VOLUME_MUTE,
+        {
+            TargetKey.ENTITY_ID: DEFAULT_OUTPUT_ENTITY_ID,
+            MediaPlayerServiceArgument.IS_VOLUME_MUTED: False,
+        },
         blocking=True,
     )
     mock_websocket_client.audio_control.assert_awaited_once_with(
@@ -489,7 +497,7 @@ async def test_default_output_follows_default(
     # With no default, the source list still picks one
     assert (state := hass.states.get(DEFAULT_OUTPUT_ENTITY_ID))
     assert state.state == STATE_ON
-    assert ATTR_INPUT_SOURCE not in state.attributes
+    assert MediaPlayerEntityStateAttribute.INPUT_SOURCE not in state.attributes
 
     await coordinator.async_handle_module(
         Module.AUDIO, replace(FIXTURE_AUDIO, outputs=[])
@@ -533,16 +541,16 @@ async def test_audio_device_added_and_disconnected(
     [
         pytest.param(
             ENTITY_ID,
-            SERVICE_MEDIA_SEEK,
-            {ATTR_MEDIA_SEEK_POSITION: 42},
+            MediaPlayerService.MEDIA_SEEK,
+            {MediaPlayerServiceArgument.SEEK_POSITION: 42},
             "media_control",
             "Failed to control the media player: Not supported",
             id="media",
         ),
         pytest.param(
             OUTPUT_ENTITY_ID,
-            SERVICE_VOLUME_SET,
-            {ATTR_MEDIA_VOLUME_LEVEL: 0.3},
+            MediaPlayerService.VOLUME_SET,
+            {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.3},
             "audio_control",
             "Failed to control audio device Headphones: Not supported",
             id="audio",
@@ -571,7 +579,7 @@ async def test_control_error(
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id, **service_data},
+            {TargetKey.ENTITY_ID: entity_id, **service_data},
             blocking=True,
         )
 
@@ -581,18 +589,27 @@ async def test_control_error(
     [
         pytest.param(
             ENTITY_ID,
-            SERVICE_MEDIA_PLAY,
+            MediaPlayerService.MEDIA_PLAY,
             {},
             "media_control",
             id="media",
         ),
         pytest.param(
             OUTPUT_ENTITY_ID,
-            SERVICE_VOLUME_MUTE,
-            {ATTR_MEDIA_VOLUME_MUTED: True},
+            MediaPlayerService.VOLUME_MUTE,
+            {MediaPlayerServiceArgument.IS_VOLUME_MUTED: True},
             "audio_control",
             id="audio",
         ),
+    ],
+)
+@pytest.mark.parametrize(
+    "side_effect",
+    [
+        pytest.param(
+            ConnectionClosedException("Connection is closed"), id="connection_closed"
+        ),
+        pytest.param(ConnectionResetError, id="connection_reset"),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -603,11 +620,10 @@ async def test_control_connection_closed(
     service: str,
     service_data: dict[str, Any],
     client_method: str,
+    side_effect: Exception | type[Exception],
 ) -> None:
-    """Test a closed connection raises."""
-    getattr(
-        mock_websocket_client, client_method
-    ).side_effect = ConnectionClosedException("Connection is closed")
+    """Test a lost connection raises."""
+    getattr(mock_websocket_client, client_method).side_effect = side_effect
 
     with pytest.raises(
         HomeAssistantError,
@@ -616,6 +632,217 @@ async def test_control_connection_closed(
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id, **service_data},
+            {TargetKey.ENTITY_ID: entity_id, **service_data},
             blocking=True,
         )
+
+
+async def test_media_player_image_data_url(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    hass_client_no_auth: ClientSessionGenerator,
+) -> None:
+    """Test media player entity picture with a data URL thumbnail and updates."""
+    b64_png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    png_bytes = base64.b64decode(b64_png)
+    data_url_png = f"data:image/png;base64,{b64_png}"
+
+    coordinator = init_integration.runtime_data
+    await coordinator.async_handle_module(
+        Module.MEDIA,
+        Media(
+            title="Test Song",
+            thumbnail=data_url_png,
+        ),
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    entity_picture = state.attributes.get("entity_picture")
+    assert entity_picture is not None
+    assert entity_picture.startswith(f"/api/media_player_proxy/{ENTITY_ID}?")
+
+    client = await hass_client_no_auth()
+    resp = await client.get(entity_picture)
+    assert resp.status == HTTPStatus.OK
+    assert resp.headers["Content-Type"] == "image/png"
+    assert await resp.read() == png_bytes
+
+    # Update with a different thumbnail (JPEG) and verify cache token and image change
+    b64_jpeg = (
+        "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP///////////////////////////////////"
+        "///////////////////////////////////////////////////wgALCAABAAEBAREA"
+        "/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA="
+    )
+    jpeg_bytes = base64.b64decode(b64_jpeg)
+    data_url_jpeg = f"data:image/jpeg;base64,{b64_jpeg}"
+
+    await coordinator.async_handle_module(
+        Module.MEDIA,
+        Media(
+            title="Another Song",
+            thumbnail=data_url_jpeg,
+        ),
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    entity_picture_updated = state.attributes.get("entity_picture")
+    assert entity_picture_updated is not None
+    assert entity_picture_updated != entity_picture
+
+    cache_1 = parse_qs(urlsplit(entity_picture).query)["cache"][0]
+    cache_2 = parse_qs(urlsplit(entity_picture_updated).query)["cache"][0]
+    assert cache_1 != cache_2
+
+    resp = await client.get(entity_picture_updated)
+    assert resp.status == HTTPStatus.OK
+    assert resp.headers["Content-Type"] == "image/jpeg"
+    assert await resp.read() == jpeg_bytes
+
+    # Update with thumbnail cleared and verify entity_picture is removed
+    await coordinator.async_handle_module(
+        Module.MEDIA,
+        Media(
+            title="Track Without Artwork",
+            thumbnail=None,
+        ),
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert state.attributes.get("entity_picture") is None
+
+
+async def test_media_player_image_http_url(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    hass_client_no_auth: ClientSessionGenerator,
+) -> None:
+    """Test media player entity picture with an HTTP URL thumbnail."""
+    coordinator = init_integration.runtime_data
+    await coordinator.async_handle_module(
+        Module.MEDIA,
+        Media(
+            title="Test Song",
+            thumbnail="https://example.com/cover.jpg",
+        ),
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    entity_picture = state.attributes.get("entity_picture")
+    assert entity_picture is not None
+    assert entity_picture.startswith(f"/api/media_player_proxy/{ENTITY_ID}?")
+
+    client = await hass_client_no_auth()
+    with patch(
+        "homeassistant.components.media_player.MediaPlayerEntity.async_get_media_image",
+        return_value=(b"image_bytes", "image/jpeg"),
+    ) as mock_get_image:
+        resp = await client.get(entity_picture)
+        assert resp.status == HTTPStatus.OK
+        assert resp.headers["Content-Type"] == "image/jpeg"
+        assert await resp.read() == b"image_bytes"
+        mock_get_image.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "thumbnail",
+    [
+        pytest.param("data:text/plain;base64,aGVsbG8=", id="unsupported_mime"),
+        pytest.param("data:image/png;base64,invalid!@#$", id="invalid_base64"),
+        pytest.param("data:image/png,not_base64", id="missing_base64"),
+        pytest.param("invalid_string", id="invalid_string"),
+        pytest.param(None, id="none"),
+    ],
+)
+async def test_media_player_image_invalid_or_none(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    hass_client: ClientSessionGenerator,
+    thumbnail: str | None,
+) -> None:
+    """Test media player entity picture is absent for invalid thumbnails."""
+    coordinator = init_integration.runtime_data
+    await coordinator.async_handle_module(
+        Module.MEDIA,
+        Media(
+            title="Test Song",
+            thumbnail=thumbnail,
+        ),
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert "entity_picture" not in state.attributes
+
+    client = await hass_client()
+    resp = await client.get(f"/api/media_player_proxy/{ENTITY_ID}")
+    assert resp.status == HTTPStatus.NOT_FOUND
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_media_player_image_follows_source(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    hass_client_no_auth: ClientSessionGenerator,
+) -> None:
+    """Test media player artwork follows the selected player source."""
+    b64_png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    png_bytes = base64.b64decode(b64_png)
+    data_url_png = f"data:image/png;base64,{b64_png}"
+
+    coordinator = mock_config_entry.runtime_data
+    vlc = replace(FIXTURE_MEDIA.players[0], thumbnail=None)
+    spotify = replace(
+        vlc,
+        id="spotify",
+        name="Spotify",
+        title="Spotify Song",
+        thumbnail=data_url_png,
+    )
+    await coordinator.async_handle_module(
+        Module.MEDIA,
+        replace(FIXTURE_MEDIA, thumbnail=None, players=[vlc, spotify]),
+    )
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.attributes.get("entity_picture") is None
+
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.SELECT_SOURCE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.SOURCE: "Spotify"},
+        blocking=True,
+    )
+
+    assert (state := hass.states.get(ENTITY_ID))
+    entity_picture = state.attributes.get("entity_picture")
+    assert entity_picture is not None
+    assert entity_picture.startswith(f"/api/media_player_proxy/{ENTITY_ID}?")
+
+    client = await hass_client_no_auth()
+    resp = await client.get(entity_picture)
+    assert resp.status == HTTPStatus.OK
+    assert resp.headers["Content-Type"] == "image/png"
+    assert await resp.read() == png_bytes
+
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.SELECT_SOURCE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.SOURCE: "Automatic",
+        },
+        blocking=True,
+    )
+
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.attributes.get("entity_picture") is None

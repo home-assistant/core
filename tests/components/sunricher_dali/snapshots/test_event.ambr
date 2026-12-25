@@ -1,0 +1,131 @@
+# serializer version: 1
+# name: test_setup_entry[event.2_key_panel_0000_30_button_1-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <EventEntityCapabilityAttribute.EVENT_TYPES: 'event_types'>: list([
+        <ButtonEventType.SINGLE_PRESS: 'single_press'>,
+        <ButtonEventType.MULTI_PRESS: 'multi_press'>,
+        <ButtonEventType.LONG_PRESS_START: 'long_press_start'>,
+        <ButtonEventType.LONG_PRESS_END: 'long_press_end'>,
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('sunricher_dali', '03020000306A242121110E')]>,
+    'disabled_by': None,
+    'domain': 'event',
+    'entity_category': None,
+    'entity_id': 'event.2_key_panel_0000_30_button_1',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Button 1',
+    'options': dict({
+    }),
+    'original_device_class': <EventDeviceClass.BUTTON: 'button'>,
+    'original_icon': None,
+    'original_name': 'Button 1',
+    'platform': 'sunricher_dali',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'button',
+    'unique_id': '03020000306A242121110E_button_1',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_setup_entry[event.2_key_panel_0000_30_button_1-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'button',
+      <EventEntityStateAttribute.EVENT_TYPE: 'event_type'>: None,
+      <EventEntityCapabilityAttribute.EVENT_TYPES: 'event_types'>: list([
+        <ButtonEventType.SINGLE_PRESS: 'single_press'>,
+        <ButtonEventType.MULTI_PRESS: 'multi_press'>,
+        <ButtonEventType.LONG_PRESS_START: 'long_press_start'>,
+        <ButtonEventType.LONG_PRESS_END: 'long_press_end'>,
+      ]),
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '2-Key Panel 0000-30 Button 1',
+    }),
+    'context': <ANY>,
+    'entity_id': 'event.2_key_panel_0000_30_button_1',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
+  })
+# ---
+# name: test_setup_entry[event.2_key_panel_0000_30_button_2-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <EventEntityCapabilityAttribute.EVENT_TYPES: 'event_types'>: list([
+        <ButtonEventType.SINGLE_PRESS: 'single_press'>,
+        <ButtonEventType.MULTI_PRESS: 'multi_press'>,
+        <ButtonEventType.LONG_PRESS_START: 'long_press_start'>,
+        <ButtonEventType.LONG_PRESS_END: 'long_press_end'>,
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('sunricher_dali', '03020000306A242121110E')]>,
+    'disabled_by': None,
+    'domain': 'event',
+    'entity_category': None,
+    'entity_id': 'event.2_key_panel_0000_30_button_2',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Button 2',
+    'options': dict({
+    }),
+    'original_device_class': <EventDeviceClass.BUTTON: 'button'>,
+    'original_icon': None,
+    'original_name': 'Button 2',
+    'platform': 'sunricher_dali',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'button',
+    'unique_id': '03020000306A242121110E_button_2',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_setup_entry[event.2_key_panel_0000_30_button_2-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'button',
+      <EventEntityStateAttribute.EVENT_TYPE: 'event_type'>: None,
+      <EventEntityCapabilityAttribute.EVENT_TYPES: 'event_types'>: list([
+        <ButtonEventType.SINGLE_PRESS: 'single_press'>,
+        <ButtonEventType.MULTI_PRESS: 'multi_press'>,
+        <ButtonEventType.LONG_PRESS_START: 'long_press_start'>,
+        <ButtonEventType.LONG_PRESS_END: 'long_press_end'>,
+      ]),
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '2-Key Panel 0000-30 Button 2',
+    }),
+    'context': <ANY>,
+    'entity_id': 'event.2_key_panel_0000_30_button_2',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
+  })
+# ---

@@ -5,10 +5,10 @@ from typing import Any, override
 from bond_async import Action, DeviceType
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -17,6 +17,8 @@ from . import BondConfigEntry
 from .entity import BondEntity
 from .models import BondData
 from .utils import BondDevice
+
+PARALLEL_UPDATES = 0
 
 
 def _bond_to_hass_position(bond_position: int) -> int:
@@ -82,7 +84,9 @@ class BondCover(BondEntity, CoverEntity):
         """Set the cover position."""
         await self._bond.action(
             self._device_id,
-            Action.set_position(_hass_to_bond_position(kwargs[ATTR_POSITION])),
+            Action.set_position(
+                _hass_to_bond_position(kwargs[CoverServiceArgument.POSITION])
+            ),
         )
 
     @override

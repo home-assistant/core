@@ -11,6 +11,7 @@ from switchbot_api import (
     VacuumCleanMode,
     VacuumCommands,
 )
+from switchbot_api.vacuum import ROBOT_VACUUM_K11_PRO
 
 from homeassistant.components.vacuum import (
     StateVacuumEntity,
@@ -18,10 +19,12 @@ from homeassistant.components.vacuum import (
     VacuumEntityFeature,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import SwitchbotCloudConfigEntry
 from .const import (
+    DOMAIN,
     VACUUM_FAN_SPEED_MAX,
     VACUUM_FAN_SPEED_QUIET,
     VACUUM_FAN_SPEED_STANDARD,
@@ -136,20 +139,44 @@ class SwitchBotCloudVacuum(SwitchBotCloudEntity, StateVacuumEntity):
 
 
 class SwitchBotCloudVacuumV2(SwitchBotCloudVacuum):
-    """Representation of a SwitchBot K20+ Pro & Robot Vacuum Cleaner K11 Plus."""
+    """Representation of SwitchBot K20+ Pro, K11+, and K11+ Pro vacuums."""
+
+    def __init__(
+        self,
+        api: SwitchBotAPI,
+        device: Device | Remote,
+        coordinator: SwitchBotCoordinator,
+    ) -> None:
+        """Initialize the vacuum."""
+        super().__init__(api, device, coordinator)
+        self._use_online_status = device.device_type == ROBOT_VACUUM_K11_PRO
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return whether the vacuum is reachable."""
+        return super().available and (
+            not self._use_online_status or self._attr_available
+        )
 
     @override
     async def async_set_fan_speed(self, fan_speed: str, **kwargs: Any) -> None:
         """Set fan speed."""
-        self._attr_fan_speed = fan_speed
+        if (speed := VACUUM_FAN_SPEED_TO_SWITCHBOT_FAN_SPEED.get(fan_speed)) is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_fan_speed",
+                translation_placeholders={"fan_speed": fan_speed},
+            )
         await self.send_api_command(
             VacuumCleanerV2Commands.CHANGE_PARAM,
             parameters={
-                "fanLevel": int(VACUUM_FAN_SPEED_TO_SWITCHBOT_FAN_SPEED[fan_speed]) + 1,
+                "fanLevel": int(speed) + 1,
                 "waterLevel": 1,
                 "times": 1,
             },
         )
+        self._attr_fan_speed = fan_speed
         await self.coordinator.async_request_refresh()
 
     @override
@@ -253,7 +280,11 @@ def _async_make_entity(
     | SwitchBotCloudVacuumK10PlusProCombo
 ):
     """Make a SwitchBotCloudVacuum."""
-    if device.device_type in ["K20+ Pro", "Robot Vacuum Cleaner K11 Plus"]:
+    if device.device_type in [
+        "K20+ Pro",
+        "Robot Vacuum Cleaner K11 Plus",
+        "Robot Vacuum Cleaner K11 Plus Pro",
+    ]:
         return SwitchBotCloudVacuumV2(api, device, coordinator)
     if device.device_type == "Robot Vacuum Cleaner K10+ Pro Combo":
         return SwitchBotCloudVacuumK10PlusProCombo(api, device, coordinator)

@@ -3,6 +3,7 @@
 from collections.abc import AsyncGenerator
 from unittest.mock import MagicMock, patch
 
+from pyHomee.const import NodeProfile
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
@@ -10,29 +11,23 @@ from websockets import frames
 from websockets.exceptions import ConnectionClosed
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     DOMAIN as COVER_DOMAIN,
+    CoverDeviceClass,
     CoverEntityFeature,
+    CoverService,
+    CoverServiceArgument,
     CoverState,
 )
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.homee.const import DOMAIN
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_CLOSE_COVER,
-    SERVICE_CLOSE_COVER_TILT,
-    SERVICE_OPEN_COVER,
-    SERVICE_OPEN_COVER_TILT,
-    SERVICE_SET_COVER_POSITION,
-    SERVICE_SET_COVER_TILT_POSITION,
-    SERVICE_STOP_COVER,
-    SERVICE_STOP_COVER_TILT,
     STATE_UNAVAILABLE,
+    CommonServiceArgument,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -49,6 +44,75 @@ async def platforms() -> AsyncGenerator[None]:
         yield
 
 
+@pytest.mark.parametrize(
+    ("profile", "device_class"),
+    [
+        pytest.param(
+            NodeProfile.ELECTRIC_MOTOR_METERING_SWITCH,
+            None,
+            id="electric-motor-metering-switch",
+        ),
+        pytest.param(
+            NodeProfile.ELECTRIC_MOTOR_METERING_SWITCH_WITHOUT_SLAT_POSITION,
+            None,
+            id="electric-motor-metering-switch-without-slat-position",
+        ),
+        pytest.param(
+            NodeProfile.GARAGE_DOOR_OPERATOR,
+            CoverDeviceClass.GARAGE,
+            id="garage-door-operator",
+        ),
+        pytest.param(
+            NodeProfile.ENTRANCE_GATE_OPERATOR,
+            CoverDeviceClass.GATE,
+            id="entrance-gate-operator",
+        ),
+        pytest.param(
+            NodeProfile.SHUTTER_POSITION_SWITCH,
+            CoverDeviceClass.SHUTTER,
+            id="shutter-position-switch",
+        ),
+        pytest.param(
+            NodeProfile.WINDOW_MOTOR_SWITCH,
+            CoverDeviceClass.WINDOW,
+            id="window-motor-switch",
+        ),
+    ],
+)
+async def test_device_class_for_profile(
+    hass: HomeAssistant,
+    mock_homee: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    profile: NodeProfile,
+    device_class: CoverDeviceClass | None,
+) -> None:
+    """Test the device class for each supported cover profile."""
+    cover = build_mock_node("cover_without_position.json")
+    cover.profile = profile
+    mock_homee.nodes = [cover]
+
+    await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get("cover.no_position")
+    assert state is not None
+    assert state.attributes.get("device_class") == device_class
+
+
+async def test_unknown_profile_is_not_added(
+    hass: HomeAssistant,
+    mock_homee: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a cover with an unknown profile is not added."""
+    cover = build_mock_node("cover_without_position.json")
+    cover.profile = NodeProfile.CAMERA
+    mock_homee.nodes = [cover]
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get("cover.no_position") is None
+
+
 async def test_open_close_stop_cover(
     hass: HomeAssistant,
     mock_homee: MagicMock,
@@ -62,20 +126,20 @@ async def test_open_close_stop_cover(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_OPEN_COVER,
-        {ATTR_ENTITY_ID: "cover.shutter_with_position_and_slats"},
+        CoverService.OPEN,
+        {TargetKey.ENTITY_ID: "cover.shutter_with_position_and_slats"},
         blocking=True,
     )
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_CLOSE_COVER,
-        {ATTR_ENTITY_ID: "cover.shutter_with_position_and_slats"},
+        CoverService.CLOSE,
+        {TargetKey.ENTITY_ID: "cover.shutter_with_position_and_slats"},
         blocking=True,
     )
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_STOP_COVER,
-        {ATTR_ENTITY_ID: "cover.shutter_with_position_and_slats"},
+        CoverService.STOP,
+        {TargetKey.ENTITY_ID: "cover.shutter_with_position_and_slats"},
         blocking=True,
     )
 
@@ -100,14 +164,14 @@ async def test_open_close_reverse_cover(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_OPEN_COVER,
-        {ATTR_ENTITY_ID: "cover.shutter_with_position_and_slats"},
+        CoverService.OPEN,
+        {TargetKey.ENTITY_ID: "cover.shutter_with_position_and_slats"},
         blocking=True,
     )
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_CLOSE_COVER,
-        {ATTR_ENTITY_ID: "cover.shutter_with_position_and_slats"},
+        CoverService.CLOSE,
+        {TargetKey.ENTITY_ID: "cover.shutter_with_position_and_slats"},
         blocking=True,
     )
 
@@ -120,40 +184,68 @@ async def test_open_close_reverse_cover(
         assert f"{enum_value}" in ("0", "1")
 
 
+@pytest.mark.parametrize(
+    ("profile", "expected_positions"),
+    [
+        pytest.param(
+            NodeProfile.SHUTTER_POSITION_SWITCH,
+            [0, 100, 50],
+            id="shutter",
+        ),
+        pytest.param(
+            NodeProfile.WINDOW_MOTOR_SWITCH,
+            [100, 0, 50],
+            id="window",
+        ),
+    ],
+)
 async def test_set_cover_position(
     hass: HomeAssistant,
     mock_homee: MagicMock,
     mock_config_entry: MockConfigEntry,
+    profile: NodeProfile,
+    expected_positions: list[int],
 ) -> None:
     """Test setting the cover position."""
-    mock_homee.nodes = [build_mock_node("cover_with_position_slats.json")]
+    cover = build_mock_node("cover_with_position_slats.json")
+    cover.profile = profile
+    mock_homee.nodes = [cover]
     mock_homee.get_node_by_id.return_value = mock_homee.nodes[0]
 
     await setup_integration(hass, mock_config_entry)
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_SET_COVER_POSITION,
-        {ATTR_ENTITY_ID: "cover.shutter_with_position_and_slats", ATTR_POSITION: 100},
+        CoverService.SET_POSITION,
+        {
+            TargetKey.ENTITY_ID: "cover.shutter_with_position_and_slats",
+            CoverServiceArgument.POSITION: 100,
+        },
         blocking=True,
     )
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_SET_COVER_POSITION,
-        {ATTR_ENTITY_ID: "cover.shutter_with_position_and_slats", ATTR_POSITION: 0},
+        CoverService.SET_POSITION,
+        {
+            TargetKey.ENTITY_ID: "cover.shutter_with_position_and_slats",
+            CoverServiceArgument.POSITION: 0,
+        },
         blocking=True,
     )
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_SET_COVER_POSITION,
-        {ATTR_ENTITY_ID: "cover.shutter_with_position_and_slats", ATTR_POSITION: 50},
+        CoverService.SET_POSITION,
+        {
+            TargetKey.ENTITY_ID: "cover.shutter_with_position_and_slats",
+            CoverServiceArgument.POSITION: 50,
+        },
         blocking=True,
     )
 
     calls = mock_homee.set_value.call_args_list
-    positions = [0, 100, 50]
-    for call in calls:
-        assert call[0] == (3, 2, positions.pop(0))
+    assert [call[0] for call in calls] == [
+        (3, 2, position) for position in expected_positions
+    ]
 
 
 async def test_close_open_slats(
@@ -176,20 +268,20 @@ async def test_close_open_slats(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_STOP_COVER_TILT,
-        {ATTR_ENTITY_ID: "cover.slats_position"},
+        CoverService.STOP_TILT,
+        {TargetKey.ENTITY_ID: "cover.slats_position"},
         blocking=True,
     )
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_CLOSE_COVER_TILT,
-        {ATTR_ENTITY_ID: "cover.slats_position"},
+        CoverService.CLOSE_TILT,
+        {TargetKey.ENTITY_ID: "cover.slats_position"},
         blocking=True,
     )
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_OPEN_COVER_TILT,
-        {ATTR_ENTITY_ID: "cover.slats_position"},
+        CoverService.OPEN_TILT,
+        {TargetKey.ENTITY_ID: "cover.slats_position"},
         blocking=True,
     )
 
@@ -221,14 +313,14 @@ async def test_close_open_reversed_slats(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_CLOSE_COVER_TILT,
-        {ATTR_ENTITY_ID: "cover.slats_position"},
+        CoverService.CLOSE_TILT,
+        {TargetKey.ENTITY_ID: "cover.slats_position"},
         blocking=True,
     )
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_OPEN_COVER_TILT,
-        {ATTR_ENTITY_ID: "cover.slats_position"},
+        CoverService.OPEN_TILT,
+        {TargetKey.ENTITY_ID: "cover.slats_position"},
         blocking=True,
     )
 
@@ -254,20 +346,29 @@ async def test_set_slat_position(
     # Slats have a range of -45 to 90 on this device.
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_SET_COVER_TILT_POSITION,
-        {ATTR_ENTITY_ID: "cover.slats_position", ATTR_TILT_POSITION: 100},
+        CoverService.SET_TILT_POSITION,
+        {
+            TargetKey.ENTITY_ID: "cover.slats_position",
+            CoverServiceArgument.TILT_POSITION: 100,
+        },
         blocking=True,
     )
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_SET_COVER_TILT_POSITION,
-        {ATTR_ENTITY_ID: "cover.slats_position", ATTR_TILT_POSITION: 0},
+        CoverService.SET_TILT_POSITION,
+        {
+            TargetKey.ENTITY_ID: "cover.slats_position",
+            CoverServiceArgument.TILT_POSITION: 0,
+        },
         blocking=True,
     )
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_SET_COVER_TILT_POSITION,
-        {ATTR_ENTITY_ID: "cover.slats_position", ATTR_TILT_POSITION: 50},
+        CoverService.SET_TILT_POSITION,
+        {
+            TargetKey.ENTITY_ID: "cover.slats_position",
+            CoverServiceArgument.TILT_POSITION: 50,
+        },
         blocking=True,
     )
 
@@ -407,8 +508,8 @@ async def test_send_error(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             COVER_DOMAIN,
-            SERVICE_OPEN_COVER,
-            {ATTR_ENTITY_ID: "cover.no_position"},
+            CoverService.OPEN,
+            {TargetKey.ENTITY_ID: "cover.no_position"},
             blocking=True,
         )
 
@@ -455,8 +556,8 @@ async def test_node_entity_update_action(
 
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: "cover.shutter_with_position_and_slats"},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: "cover.shutter_with_position_and_slats"},
         blocking=True,
     )
 

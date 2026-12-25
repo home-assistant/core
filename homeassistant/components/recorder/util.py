@@ -5,8 +5,12 @@ import contextlib
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 import functools
+import hashlib
 import logging
 import os
+from pathlib import Path
+import re
+import stat
 import time
 from typing import TYPE_CHECKING, Any, Concatenate, NamedTuple, NoReturn, cast
 
@@ -65,6 +69,12 @@ _LOGGER = logging.getLogger(__name__)
 RETRIES = 3
 QUERY_RETRY_WAIT = 0.1
 SQLITE3_POSTFIXES = ["", "-wal", "-shm"]
+
+CORRUPT_DATABASE_ISSUE_PREFIX = "corrupt_database_files"
+# The UTC isoformat() time that move_away_broken_database appends.
+CORRUPT_DATABASE_TIME = re.compile(
+    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{6})?\+00:00"
+)
 
 
 # Our minimum versions for each database
@@ -175,7 +185,8 @@ def execute(qry: Query) -> list[Row]:
     This method also retries a few times in the case of stale connections.
     """
     debug = _LOGGER.isEnabledFor(logging.DEBUG)
-    for tryno in range(RETRIES):
+    tryno = 0
+    while True:
         try:
             if debug:
                 timer_start = time.perf_counter()
@@ -192,15 +203,13 @@ def execute(qry: Query) -> list[Row]:
         except SQLAlchemyError as err:
             _LOGGER.error("Error executing query: %s", err)
 
-            if tryno == RETRIES - 1:
+            tryno += 1
+            if tryno == RETRIES:
                 raise
             _rollback_read_only_session(qry.session)
             time.sleep(QUERY_RETRY_WAIT)
         else:
             return result
-
-    # Unreachable
-    raise RuntimeError  # pragma: no cover
 
 
 def execute_stmt_lambda_element(
@@ -216,7 +225,8 @@ def execute_stmt_lambda_element(
     avoids promoting large result sets into the oldest garbage collector
     generation. Errors raised while consuming the rows are not retried.
     """
-    for tryno in range(RETRIES):
+    tryno = 0
+    while True:
         try:
             if orm_rows:
                 executed = session.execute(stmt)
@@ -227,13 +237,11 @@ def execute_stmt_lambda_element(
             return executed.all()
         except SQLAlchemyError as err:
             _LOGGER.error("Error executing query: %s", err)
-            if tryno == RETRIES - 1:
+            tryno += 1
+            if tryno == RETRIES:
                 raise
             _rollback_read_only_session(session)
             time.sleep(QUERY_RETRY_WAIT)
-
-    # Unreachable
-    raise RuntimeError  # pragma: no cover
 
 
 def execute_stmt_lambda_element_streamed[_T](
@@ -271,18 +279,17 @@ def execute_select(
     Unlike execute_stmt_lambda_element, the statement is not analyzed on every
     call, which matters for lookups that run on every write.
     """
-    for tryno in range(RETRIES):
+    tryno = 0
+    while True:
         try:
             return session.connection().execute(stmt, params).all()
         except SQLAlchemyError as err:
             _LOGGER.error("Error executing query: %s", err)
-            if tryno == RETRIES - 1:
+            tryno += 1
+            if tryno == RETRIES:
                 raise
             _rollback_read_only_session(session)
             time.sleep(QUERY_RETRY_WAIT)
-
-    # Unreachable
-    raise RuntimeError  # pragma: no cover
 
 
 def get_engine_db_url(db_url: str) -> URL:
@@ -421,6 +428,78 @@ def move_away_broken_database(dbfile: str) -> None:
         if not os.path.exists(path):
             continue
         os.rename(path, f"{path}{corrupt_postfix}")
+
+
+def find_corrupt_database_files(dbfile: str) -> dict[Path, int]:
+    """Return the files move_away_broken_database kept, with their size."""
+    # The path from a sqlite://// URL starts with //, which resolve() normalizes.
+    path = Path(dbfile).resolve()
+    postfixes = "|".join(re.escape(postfix) for postfix in SQLITE3_POSTFIXES)
+    corrupt_name = re.compile(
+        rf"{re.escape(path.name)}(?:{postfixes})\.corrupt\.{CORRUPT_DATABASE_TIME.pattern}"
+    )
+    corrupt_files: dict[Path, int] = {}
+    # Unlike glob, iterdir raises when the directory can't be listed.
+    for corrupt_file in path.parent.iterdir():
+        if not corrupt_name.fullmatch(corrupt_file.name):
+            continue
+        try:
+            file_stat = corrupt_file.stat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(file_stat.st_mode):
+            corrupt_files[corrupt_file] = file_stat.st_size
+    return corrupt_files
+
+
+def delete_corrupt_database_files(dbfile: str, names: Iterable[str]) -> None:
+    """Delete the given corrupt database files next to the database."""
+    directory = Path(dbfile).resolve().parent
+    for name in names:
+        (directory / name).unlink(missing_ok=True)
+
+
+@callback
+def async_update_corrupt_database_issue(
+    hass: HomeAssistant, corrupt_files: dict[Path, int]
+) -> None:
+    """Create or delete the repair issue for kept corrupt database files."""
+    issue_id: str | None = None
+    if corrupt_files:
+        # Joined with "/", which can't be in a file name.
+        names = "/".join(sorted(file.name for file in corrupt_files))
+        # Other files get a new issue, so ignoring an older one doesn't hide them.
+        issue_id = f"{CORRUPT_DATABASE_ISSUE_PREFIX}_{hashlib.sha256(names.encode()).hexdigest()[:16]}"
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            issue_id,
+            is_fixable=True,
+            severity=ir.IssueSeverity.WARNING,
+            learn_more_url="https://www.home-assistant.io/integrations/recorder/#handling-disk-corruption-and-hardware-failures",
+            translation_key="corrupt_database_files",
+            # The fix flow deletes only these files.
+            data={"files": names},
+            translation_placeholders={
+                "date": dt_util.as_local(
+                    max(
+                        datetime.fromisoformat(file.name.rpartition(".corrupt.")[2])
+                        for file in corrupt_files
+                    )
+                )
+                .date()
+                .isoformat(),
+                "size": f"{sum(corrupt_files.values()) / 1_000_000:.1f}",
+                "path": str(next(iter(corrupt_files)).parent),
+            },
+        )
+    for domain, other_issue_id in list(ir.async_get(hass).issues):
+        if (
+            domain == DOMAIN
+            and other_issue_id.startswith(CORRUPT_DATABASE_ISSUE_PREFIX)
+            and other_issue_id != issue_id
+        ):
+            ir.async_delete_issue(hass, DOMAIN, other_issue_id)
 
 
 def execute_on_connection(dbapi_connection: DBAPIConnection, statement: str) -> None:

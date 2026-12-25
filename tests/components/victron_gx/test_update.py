@@ -16,26 +16,19 @@ from victron_mqtt import (
 from victron_mqtt.testing import finalize_injection, inject_message
 
 from homeassistant.components.update import (
-    ATTR_IN_PROGRESS,
-    ATTR_INSTALLED_VERSION,
-    ATTR_LATEST_VERSION,
-    ATTR_SKIPPED_VERSION,
-    ATTR_TITLE,
-    ATTR_UPDATE_PERCENTAGE,
     DOMAIN as UPDATE_DOMAIN,
-    SERVICE_INSTALL,
-    SERVICE_SKIP,
     UpdateDeviceClass,
     UpdateEntityFeature,
+    UpdateEntityStateAttribute,
+    UpdateService,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     EntityCategory,
+    EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -85,15 +78,18 @@ async def test_firmware_update_entity(
     state = hass.states.get(update_entry.entity_id)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_DEVICE_CLASS] == UpdateDeviceClass.FIRMWARE
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == UpdateDeviceClass.FIRMWARE
+    )
     assert update_entry.entity_category is EntityCategory.CONFIG
     assert update_entry.translation_key is None
-    assert state.attributes[ATTR_TITLE] == "Venus OS"
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "v3.80~45"
-    assert state.attributes[ATTR_LATEST_VERSION] == "v3.80~36"
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == (
+    assert state.attributes[UpdateEntityStateAttribute.TITLE] == "Venus OS"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "v3.80~45"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "v3.80~36"
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == (
         UpdateEntityFeature.INSTALL | UpdateEntityFeature.PROGRESS
     )
 
@@ -112,8 +108,8 @@ async def test_firmware_update_entity(
 
     state = hass.states.get(update_entry.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_IN_PROGRESS] is True
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] == 25
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] == 25
 
     await inject_message(
         victron_hub,
@@ -125,8 +121,8 @@ async def test_firmware_update_entity(
 
     state = hass.states.get(update_entry.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
 
 
 async def test_firmware_without_available_version(
@@ -154,8 +150,8 @@ async def test_firmware_without_available_version(
     state = hass.states.get(update_entry.entity_id)
     assert state is not None
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "v3.60"
-    assert state.attributes[ATTR_LATEST_VERSION] == "v3.60"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "v3.60"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "v3.60"
 
 
 @pytest.mark.parametrize(
@@ -183,15 +179,15 @@ async def test_firmware_check_preserves_skipped_update(
     )
     await hass.services.async_call(
         UPDATE_DOMAIN,
-        SERVICE_SKIP,
-        {ATTR_ENTITY_ID: update_entry.entity_id},
+        UpdateService.SKIP,
+        {TargetKey.ENTITY_ID: update_entry.entity_id},
         blocking=True,
     )
 
     state = hass.states.get(update_entry.entity_id)
     assert state is not None
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_SKIPPED_VERSION] == "v3.70"
+    assert state.attributes[UpdateEntityStateAttribute.SKIPPED_VERSION] == "v3.70"
 
     await inject_message(
         victron_hub,
@@ -209,8 +205,8 @@ async def test_firmware_check_preserves_skipped_update(
     state = hass.states.get(update_entry.entity_id)
     assert state is not None
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_LATEST_VERSION] == "v3.70"
-    assert state.attributes[ATTR_SKIPPED_VERSION] == "v3.70"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "v3.70"
+    assert state.attributes[UpdateEntityStateAttribute.SKIPPED_VERSION] == "v3.70"
 
     await inject_message(
         victron_hub,
@@ -222,15 +218,15 @@ async def test_firmware_check_preserves_skipped_update(
     state = hass.states.get(update_entry.entity_id)
     assert state is not None
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_SKIPPED_VERSION] == "v3.70"
+    assert state.attributes[UpdateEntityStateAttribute.SKIPPED_VERSION] == "v3.70"
 
     await _async_inject_firmware_versions(hass, victron_hub, "v3.60", "v3.80")
 
     state = hass.states.get(update_entry.entity_id)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_LATEST_VERSION] == "v3.80"
-    assert state.attributes[ATTR_SKIPPED_VERSION] is None
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "v3.80"
+    assert state.attributes[UpdateEntityStateAttribute.SKIPPED_VERSION] is None
 
 
 @pytest.mark.parametrize(
@@ -262,7 +258,7 @@ async def test_install_firmware_update_service(
     ) -> None:
         state = hass.states.get(update_entry.entity_id)
         assert state is not None
-        assert state.attributes[ATTR_IN_PROGRESS] is True
+        assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
 
         progress_callback(42)
         await inject_message(
@@ -275,20 +271,20 @@ async def test_install_firmware_update_service(
 
         state = hass.states.get(update_entry.entity_id)
         assert state is not None
-        assert state.attributes[ATTR_IN_PROGRESS] is True
-        assert state.attributes[ATTR_UPDATE_PERCENTAGE] == 42
+        assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
+        assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] == 42
 
         progress_callback(84)
         state = hass.states.get(update_entry.entity_id)
         assert state is not None
-        assert state.attributes[ATTR_IN_PROGRESS] is True
-        assert state.attributes[ATTR_UPDATE_PERCENTAGE] == 84
+        assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
+        assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] == 84
 
         with pytest.raises(HomeAssistantError) as err:
             await hass.services.async_call(
                 UPDATE_DOMAIN,
-                SERVICE_INSTALL,
-                {ATTR_ENTITY_ID: update_entry.entity_id},
+                UpdateService.INSTALL,
+                {TargetKey.ENTITY_ID: update_entry.entity_id},
                 blocking=True,
             )
 
@@ -302,16 +298,16 @@ async def test_install_firmware_update_service(
     ) as install:
         await hass.services.async_call(
             UPDATE_DOMAIN,
-            SERVICE_INSTALL,
-            {ATTR_ENTITY_ID: update_entry.entity_id},
+            UpdateService.INSTALL,
+            {TargetKey.ENTITY_ID: update_entry.entity_id},
             blocking=True,
         )
 
     install.assert_awaited_once()
     state = hass.states.get(update_entry.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
 
     await inject_message(
         victron_hub,
@@ -323,8 +319,8 @@ async def test_install_firmware_update_service(
 
     state = hass.states.get(update_entry.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
 
 
 @pytest.mark.parametrize(
@@ -371,8 +367,8 @@ async def test_install_propagates_translated_failure_and_clears_progress(
         progress_callback(42)
         state = hass.states.get(update_entry.entity_id)
         assert state is not None
-        assert state.attributes[ATTR_IN_PROGRESS] is True
-        assert state.attributes[ATTR_UPDATE_PERCENTAGE] == 42
+        assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
+        assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] == 42
         raise error
 
     with (
@@ -385,8 +381,8 @@ async def test_install_propagates_translated_failure_and_clears_progress(
     ):
         await hass.services.async_call(
             UPDATE_DOMAIN,
-            SERVICE_INSTALL,
-            {ATTR_ENTITY_ID: update_entry.entity_id},
+            UpdateService.INSTALL,
+            {TargetKey.ENTITY_ID: update_entry.entity_id},
             blocking=True,
         )
 
@@ -395,8 +391,8 @@ async def test_install_propagates_translated_failure_and_clears_progress(
     assert err.value.__cause__ is error
     state = hass.states.get(update_entry.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
 
     await inject_message(
         victron_hub,
@@ -408,5 +404,5 @@ async def test_install_propagates_translated_failure_and_clears_progress(
 
     state = hass.states.get(update_entry.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None

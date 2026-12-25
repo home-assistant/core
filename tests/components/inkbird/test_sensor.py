@@ -15,9 +15,14 @@ from inkbird_ble import (
 )
 from inkbird_ble.parser import Model
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from pytest_homeassistant.components.bluetooth import inject_bluetooth_service_info
 from sensor_state_data import SensorDeviceClass
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.bluetooth import async_last_service_info
 from homeassistant.components.inkbird.const import (
@@ -29,10 +34,11 @@ from homeassistant.components.inkbird.coordinator import (
     ACTIVE_SCAN_DURATION,
     FALLBACK_POLL_INTERVAL,
 )
-from homeassistant.components.sensor import ATTR_STATE_CLASS
+from homeassistant.components.sensor import SensorEntityCapabilityAttribute
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_FRIENDLY_NAME, ATTR_UNIT_OF_MEASUREMENT
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from . import (
@@ -73,7 +79,12 @@ def _make_sensor_update(name: str, humidity: float) -> SensorUpdate:
     )
 
 
-async def test_sensors(hass: HomeAssistant) -> None:
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_sensors(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test setting up creates the sensors."""
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -87,14 +98,8 @@ async def test_sensors(hass: HomeAssistant) -> None:
     assert len(hass.states.async_all()) == 0
     inject_bluetooth_service_info(hass, SPS_SERVICE_INFO)
     await hass.async_block_till_done()
-    assert len(hass.states.async_all()) == 3
 
-    temp_sensor = hass.states.get("sensor.ibs_th_8105_battery")
-    temp_sensor_attribtes = temp_sensor.attributes
-    assert temp_sensor.state == "87"
-    assert temp_sensor_attribtes[ATTR_FRIENDLY_NAME] == "IBS-TH 8105 Battery"
-    assert temp_sensor_attribtes[ATTR_UNIT_OF_MEASUREMENT] == "%"
-    assert temp_sensor_attribtes[ATTR_STATE_CLASS] == "measurement"
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
 
     # Make sure we remember the device type
     # in case the name is corrupted later
@@ -143,16 +148,27 @@ async def test_device_with_corrupt_name(hass: HomeAssistant) -> None:
     temp_sensor = hass.states.get("sensor.ibs_th_eeff_battery")
     temp_sensor_attribtes = temp_sensor.attributes
     assert temp_sensor.state == "87"
-    assert temp_sensor_attribtes[ATTR_FRIENDLY_NAME] == "IBS-TH EEFF Battery"
-    assert temp_sensor_attribtes[ATTR_UNIT_OF_MEASUREMENT] == "%"
-    assert temp_sensor_attribtes[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        temp_sensor_attribtes[EntityStateAttribute.FRIENDLY_NAME]
+        == "IBS-TH EEFF Battery"
+    )
+    assert temp_sensor_attribtes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "%"
+    assert (
+        temp_sensor_attribtes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == "measurement"
+    )
 
     assert entry.data[CONF_DEVICE_TYPE] == "IBS-TH"
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 
 
-async def test_polling_sensor(hass: HomeAssistant) -> None:
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_polling_sensor(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test setting up a device that needs polling."""
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -172,14 +188,8 @@ async def test_polling_sensor(hass: HomeAssistant) -> None:
     ):
         inject_bluetooth_service_info(hass, SPS_PASSIVE_SERVICE_INFO)
         await hass.async_block_till_done()
-    assert len(hass.states.async_all()) == 1
 
-    temp_sensor = hass.states.get("sensor.ibs_th_eeff_humidity")
-    temp_sensor_attribtes = temp_sensor.attributes
-    assert temp_sensor.state == "10.24"
-    assert temp_sensor_attribtes[ATTR_FRIENDLY_NAME] == "IBS-TH EEFF Humidity"
-    assert temp_sensor_attribtes[ATTR_UNIT_OF_MEASUREMENT] == "%"
-    assert temp_sensor_attribtes[ATTR_STATE_CLASS] == "measurement"
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
 
     assert entry.data[CONF_DEVICE_TYPE] == "IBS-TH"
 
@@ -192,7 +202,6 @@ async def test_polling_sensor(hass: HomeAssistant) -> None:
         await hass.async_block_till_done()
 
     temp_sensor = hass.states.get("sensor.ibs_th_eeff_humidity")
-    temp_sensor_attribtes = temp_sensor.attributes
     assert temp_sensor.state == "20.24"
 
     assert await hass.config_entries.async_unload(entry.entry_id)
@@ -311,9 +320,15 @@ async def test_notify_sensor(hass: HomeAssistant) -> None:
     temp_sensor = hass.states.get("sensor.iam_t1_eeff_humidity")
     temp_sensor_attribtes = temp_sensor.attributes
     assert temp_sensor.state == "10.24"
-    assert temp_sensor_attribtes[ATTR_FRIENDLY_NAME] == "IAM-T1 EEFF Humidity"
-    assert temp_sensor_attribtes[ATTR_UNIT_OF_MEASUREMENT] == "%"
-    assert temp_sensor_attribtes[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        temp_sensor_attribtes[EntityStateAttribute.FRIENDLY_NAME]
+        == "IAM-T1 EEFF Humidity"
+    )
+    assert temp_sensor_attribtes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "%"
+    assert (
+        temp_sensor_attribtes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == "measurement"
+    )
 
     assert entry.data[CONF_DEVICE_TYPE] == "IAM-T1"
 
@@ -327,7 +342,12 @@ async def test_notify_sensor(hass: HomeAssistant) -> None:
     assert entry.data[CONF_DEVICE_DATA] == {"temp_unit": "C"}
 
 
-async def test_ibs_p02b_sensors(hass: HomeAssistant) -> None:
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_ibs_p02b_sensors(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test setting up creates the sensors for an IBS-P02B."""
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -341,21 +361,8 @@ async def test_ibs_p02b_sensors(hass: HomeAssistant) -> None:
     assert len(hass.states.async_all()) == 0
     inject_bluetooth_service_info(hass, IBS_P02B_SERVICE_INFO)
     await hass.async_block_till_done()
-    assert len(hass.states.async_all()) == 2
 
-    temp_sensor = hass.states.get("sensor.ibs_p02b_0065_battery")
-    temp_sensor_attribtes = temp_sensor.attributes
-    assert temp_sensor.state == "95"
-    assert temp_sensor_attribtes[ATTR_FRIENDLY_NAME] == "IBS-P02B 0065 Battery"
-    assert temp_sensor_attribtes[ATTR_UNIT_OF_MEASUREMENT] == "%"
-    assert temp_sensor_attribtes[ATTR_STATE_CLASS] == "measurement"
-
-    temp_sensor = hass.states.get("sensor.ibs_p02b_0065_temperature")
-    temp_sensor_attribtes = temp_sensor.attributes
-    assert temp_sensor.state == "36.6"
-    assert temp_sensor_attribtes[ATTR_FRIENDLY_NAME] == "IBS-P02B 0065 Temperature"
-    assert temp_sensor_attribtes[ATTR_UNIT_OF_MEASUREMENT] == "°C"
-    assert temp_sensor_attribtes[ATTR_STATE_CLASS] == "measurement"
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
 
     # Make sure we remember the device type
     # in case the name is corrupted later

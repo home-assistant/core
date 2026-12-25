@@ -13,8 +13,8 @@ from uhooapi.errors import UhooError
 
 from homeassistant.components.uhoo.const import UPDATE_INTERVAL
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant
@@ -140,4 +140,7 @@ async def test_different_unit(
 
     state = hass.states.get("sensor.test_device_temperature")
     assert state.state == "-5.55555555555556"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )

@@ -28,6 +28,9 @@
     },
     {
       "local_name": "LD-0003"
+    },
+    {
+      "local_name": "Trick-*"
     }
   ],
   "categories": ["lighting.led_strips_controllers"],
@@ -38,5 +41,5 @@
   "documentation": "https://www.home-assistant.io/integrations/led_ble",
   "integration_type": "device",
   "iot_class": "local_polling",
-  "requirements": ["bluetooth-data-tools==1.29.24", "led-ble==1.1.11"]
+  "requirements": ["bluetooth-data-tools==1.29.24", "led-ble==1.1.13"]
 }

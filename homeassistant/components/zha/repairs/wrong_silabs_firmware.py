@@ -3,6 +3,9 @@
 import enum
 import logging
 
+from homeassistant.components.homeassistant_connect_zbt2 import (
+    hardware as connect_zbt2_hardware,
+)
 from homeassistant.components.homeassistant_hardware.util import (
     ApplicationType,
     probe_silabs_firmware_type,
@@ -31,6 +34,7 @@ class HardwareType(enum.StrEnum):
     """Detected Zigbee hardware type."""
 
     SKYCONNECT = "skyconnect"
+    CONNECT_ZBT2 = "connect_zbt2"
     YELLOW = "yellow"
     OTHER = "other"
 
@@ -48,17 +52,21 @@ def _detect_radio_hardware(hass: HomeAssistant, device: str) -> HardwareType:
         if device == YELLOW_RADIO_DEVICE:
             return HardwareType.YELLOW
 
-    try:
-        info = skyconnect_hardware.async_info(hass)
-    except HomeAssistantError:
-        pass
-    else:
+    for hardware, hardware_type in (
+        (skyconnect_hardware, HardwareType.SKYCONNECT),
+        (connect_zbt2_hardware, HardwareType.CONNECT_ZBT2),
+    ):
+        try:
+            info = hardware.async_info(hass)
+        except HomeAssistantError:
+            continue
+
         for hardware_info in info:
             for entry_id in hardware_info.config_entries or []:
                 entry = hass.config_entries.async_get_entry(entry_id)
 
                 if entry is not None and entry.data["device"] == device:
-                    return HardwareType.SKYCONNECT
+                    return hardware_type
 
     return HardwareType.OTHER
 
@@ -98,6 +106,14 @@ async def warn_on_wrong_silabs_firmware(
     if app_type == ApplicationType.SPINEL_ZIGGURAT:
         # ZHA uses this firmware through the Ziggurat radio type
         return False
+
+    # The entry may have been removed or disabled while probing, issues linked to
+    # disabled entries are hidden
+    if config_entry_id is not None and (
+        (entry := hass.config_entries.async_get_entry(config_entry_id)) is None
+        or entry.disabled_by is not None
+    ):
+        config_entry_id = None
 
     hardware_type = _detect_radio_hardware(hass, device)
     ir.async_create_issue(

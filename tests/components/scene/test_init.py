@@ -1,23 +1,24 @@
 """The tests for the Scene component."""
 
+from enum import StrEnum
 import io
 from unittest.mock import patch
 
 import pytest
 from pytest_homeassistant.common import (
     async_mock_service,
+    import_and_test_deprecated_constant_enum,
     mock_restore_cache,
     setup_test_component_platform,
 )
 
 from homeassistant.components import light, scene
-from homeassistant.components.scene import DOMAIN, SceneService
+from homeassistant.components.scene import DOMAIN, SceneService, SceneServiceArgument
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ENTITY_MATCH_ALL,
-    SERVICE_TURN_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, State
 from homeassistant.setup import async_setup_component
@@ -228,9 +229,11 @@ async def activate(hass: HomeAssistant, entity_id: str = ENTITY_MATCH_ALL) -> No
     data = {}
 
     if entity_id:
-        data[ATTR_ENTITY_ID] = entity_id
+        data[TargetKey.ENTITY_ID] = entity_id
 
-    await hass.services.async_call(scene.DOMAIN, SERVICE_TURN_ON, data, blocking=True)
+    await hass.services.async_call(
+        scene.DOMAIN, SceneService.TURN_ON, data, blocking=True
+    )
 
 
 async def test_services_registered(hass: HomeAssistant) -> None:
@@ -285,3 +288,19 @@ async def test_invalid_platform(
     await hass.async_block_till_done()
     assert "Invalid platform specified" in caplog.text
     assert "does_not_exist" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("replacement", "prefix"),
+    [
+        pytest.param(SceneServiceArgument.TRANSITION, "ATTR_", id="ATTR_TRANSITION"),
+        pytest.param(SceneService.TURN_ON, "SERVICE_", id="SERVICE_TURN_ON"),
+    ],
+)
+def test_deprecated_reexports(
+    caplog: pytest.LogCaptureFixture, replacement: StrEnum, prefix: str
+) -> None:
+    """Test deprecated re-exports of light and core constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, scene, replacement, prefix, "2028.2.0"
+    )

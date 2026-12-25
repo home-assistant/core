@@ -27,7 +27,7 @@
       "duplicate_topic": "Topic already in use",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
       "invalid_device": "Invalid device",
-      "invalid_ip": "Invalid IP address",
+      "invalid_ip": "[%key:component::mysensors::config::abort::invalid_ip%]",
       "invalid_persistence_file": "Invalid persistence file",
       "invalid_port": "Invalid port number",
       "invalid_publish_topic": "Invalid publish topic",
@@ -85,6 +85,9 @@
     }
   },
   "exceptions": {
+    "gateway_not_loaded": {
+      "message": "The gateway is not loaded. Reload the integration and try again"
+    },
     "gateway_setup_failed": {
       "message": "Gateway setup failed"
     }

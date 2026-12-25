@@ -68,6 +68,9 @@ def mock_satel() -> Generator[AsyncMock]:
         ),
     ):
         client = mock_client.return_value
+        client.scan_partitions.return_value = []
+        client.scan_zones.return_value = []
+        client.scan_outputs.return_value = []
         client.add_connection_status_callback.return_value = MagicMock(
             return_value=None
         )
@@ -97,7 +100,12 @@ def mock_satel() -> Generator[AsyncMock]:
         client.read_panel_info = AsyncMock(
             return_value=SatelPanelInfo(
                 type_code=2,
-                model=SatelPanelModel("INTEGRA 64"),
+                model=SatelPanelModel(
+                    name="INTEGRA 64",
+                    max_zones=64,
+                    max_outputs=64,
+                    max_partitions=32,
+                ),
                 firmware=SatelFirmwareVersion(
                     version="1.24", release_date="2025-03-12"
                 ),
@@ -110,7 +118,9 @@ def mock_satel() -> Generator[AsyncMock]:
         client.set_output = AsyncMock()
 
         # Immediately push baseline values so entities have stable states for snapshots
-        async def _start(**_: object) -> None:
+        async def _start(enable_monitoring: bool = True) -> None:
+            if not enable_monitoring:
+                return
             get_alarm_status_callback(client)()
             get_zone_changed_callback(client)()
             get_output_changed_callback(client)()

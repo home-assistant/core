@@ -45,6 +45,23 @@
     "binary_sensor": {
       "heating": {
         "name": "[%key:component::climate::entity_component::_::state_attributes::hvac_action::state::heating%]"
+      },
+      "purifier_online": {
+        "name": "Purifier online"
+      }
+    },
+    "fan": {
+      "lifaair": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "anti_allergy": "Anti-allergy",
+              "auto": "Auto",
+              "night": "Night",
+              "turbo": "Turbo"
+            }
+          }
+        }
       }
     },
     "infrared": {
@@ -58,6 +75,9 @@
       },
       "min_temp": {
         "name": "Minimum setpoint"
+      },
+      "rf_learn_custom_frequency": {
+        "name": "Custom RF learning frequency"
       }
     },
     "radio_frequency": {
@@ -77,9 +97,21 @@
           "tuesday": "[%key:common::time::tuesday%]",
           "wednesday": "[%key:common::time::wednesday%]"
         }
+      },
+      "rf_learn_frequency": {
+        "name": "RF learning frequency",
+        "state": {
+          "315": "315 MHz",
+          "433_92": "433.92 MHz",
+          "custom": "Custom",
+          "sweep": "Sweep"
+        }
       }
     },
     "sensor": {
+      "formaldehyde": {
+        "name": "Formaldehyde"
+      },
       "light": {
         "name": "[%key:component::sensor::entity_component::illuminance::name%]"
       },
@@ -113,11 +145,17 @@
     "invalid_command": {
       "message": "Invalid command: {error}"
     },
+    "invalid_rf_timings": {
+      "message": "Broadlink devices cannot transmit these RF timings"
+    },
     "learn_command_failed": {
       "message": "Failed to learn command {command}: {error}"
     },
     "learn_commands_failed": {
       "message": "Failed to learn commands {commands}: {error}"
+    },
+    "rf_learn_frequency_not_supported": {
+      "message": "This device can't learn RF codes on {frequency} MHz, only on {ranges}"
     },
     "rf_not_supported": {
       "message": "{entity_id} doesn't support RF commands"
@@ -130,6 +168,9 @@
     },
     "setup_failed": {
       "message": "Failed to set up the device at {host}"
+    },
+    "timing_too_long": {
+      "message": "Broadlink devices cannot transmit an RF timing of {duration} s; the maximum is about 2 s"
     },
     "transmit_failed": {
       "message": "Failed to transmit RF command: {error}"

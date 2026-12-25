@@ -44,11 +44,7 @@ rules:
   # Gold
   devices: done
   diagnostics: done
-  discovery:
-    status: todo
-    comment: |
-      Controllers live on the local network, investigate if they can be
-      discovered using DHCP.
+  discovery: done
   discovery-update-info:
     status: exempt
     comment: This integration connects to a cloud service, not to the device.

@@ -6,7 +6,7 @@
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]"
     },
     "error": {
-      "bad_data": "The heater did not provide the required identification information. Verify that the host points to a supported controller and the correct endpoint.",
+      "bad_data": "[%key:component::guntamatic::config::abort::bad_data%]",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },

@@ -392,6 +392,9 @@ class MusicCastMediaPlayer(MusicCastDeviceEntity, MediaPlayerEntity):
         ]
 
         if add_media_source:
+            for child in children:
+                if child.can_expand and not child.thumbnail:
+                    child.thumbnail = f"/api/brands/integration/{DOMAIN}/logo.png"
             # pylint: disable-next=home-assistant-action-swallowed-exception
             with contextlib.suppress(BrowseError):
                 item = await media_source.async_browse_media(

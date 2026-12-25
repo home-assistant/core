@@ -22,8 +22,6 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import (
-    ATTR_BATTERY_LEVEL,
-    ATTR_TEMPERATURE,
     CONF_DEVICE,
     CONF_HOST,
     CONF_MODEL,
@@ -48,6 +46,7 @@ from homeassistant.util import dt as dt_util
 
 from . import VacuumCoordinatorData, VacuumCoordinatorDataAttributes
 from .const import (
+    ATTR_HUMIDITY,
     CONF_FLOW_TYPE,
     CONF_GATEWAY,
     DOMAIN,
@@ -100,6 +99,7 @@ ATTR_AIR_QUALITY = "air_quality"
 ATTR_TVOC = "tvoc"
 ATTR_AQI = "aqi"
 ATTR_BATTERY = "battery"
+ATTR_BATTERY_LEVEL = "battery_level"
 ATTR_CARBON_DIOXIDE = "co2"
 ATTR_CHARGING = "charging"
 ATTR_CONTROL_SPEED = "control_speed"
@@ -113,7 +113,6 @@ ATTR_DUST_FILTER_LIFE_REMAINING_DAYS = "dust_filter_life_remaining_days"
 ATTR_UPPER_FILTER_LIFE_REMAINING = "upper_filter_life_remaining"
 ATTR_UPPER_FILTER_LIFE_REMAINING_DAYS = "upper_filter_life_remaining_days"
 ATTR_FILTER_USE = "filter_use"
-ATTR_HUMIDITY = "humidity"
 ATTR_ILLUMINANCE = "illuminance"
 ATTR_ILLUMINANCE_LUX = "illuminance_lux"
 ATTR_LOAD_POWER = "load_power"
@@ -129,6 +128,7 @@ ATTR_POWER = "power"
 ATTR_PRESSURE = "pressure"
 ATTR_PURIFY_VOLUME = "purify_volume"
 ATTR_SENSOR_STATE = "sensor_state"
+ATTR_TEMPERATURE = "temperature"
 ATTR_USE_TIME = "use_time"
 ATTR_WATER_LEVEL = "water_level"
 ATTR_DND_START = "start"

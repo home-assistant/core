@@ -41,8 +41,8 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: HereConfigEntry) 
     async def _async_update_at_start(_: HomeAssistant) -> None:
         await data_coordinator.async_refresh()
 
-    config_entry.async_on_unload(async_at_started(hass, _async_update_at_start))
     await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
+    config_entry.async_on_unload(async_at_started(hass, _async_update_at_start))
 
 
 def alert_for_multiple_entries(hass: HomeAssistant) -> None:
@@ -56,9 +56,6 @@ def alert_for_multiple_entries(hass: HomeAssistant) -> None:
             is_fixable=False,
             severity=IssueSeverity.WARNING,
             translation_key="multiple_here_travel_time_entries",
-            translation_placeholders={
-                "pricing_page": "https://www.here.com/get-started/pricing",
-            },
         )
     else:
         async_delete_issue(

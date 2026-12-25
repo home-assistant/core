@@ -6,7 +6,7 @@ import blebox_uniapi
 import pytest
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
-from homeassistant.const import ATTR_DEVICE_CLASS, STATE_OFF, STATE_ON
+from homeassistant.const import STATE_OFF, STATE_ON, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
@@ -116,7 +116,9 @@ async def test_init(
 
     state = hass.states.get(entity_id)
     assert state.name == expected_name
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == expected_device_class
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == expected_device_class
+    )
     assert state.state == expected_state
 
     device = device_registry.async_get(entry.device_id)
@@ -156,7 +158,10 @@ async def test_open_sensor_init(
 
     state = hass.states.get(entity_id)
     assert state.name == "My open sensor Window"
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.WINDOW
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.WINDOW
+    )
 
     device = device_registry.async_get(entry.device_id)
     assert device.name == "My open sensor"

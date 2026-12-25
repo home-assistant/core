@@ -5,7 +5,7 @@ from typing import Any, override
 
 from pyhomeworks.pyhomeworks import HW_LIGHT_CHANGED, Homeworks
 
-from homeassistant.components.light import ATTR_BRIGHTNESS, ColorMode, LightEntity
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -76,8 +76,8 @@ class HomeworksLight(HomeworksEntity, LightEntity):
     @override
     def turn_on(self, **kwargs: Any) -> None:
         """Turn on the light."""
-        if ATTR_BRIGHTNESS in kwargs:
-            new_level = kwargs[ATTR_BRIGHTNESS]
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            new_level = kwargs[LightServiceArgument.BRIGHTNESS]
         elif self._prev_level == 0:
             new_level = 255
         else:

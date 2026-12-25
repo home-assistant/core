@@ -116,7 +116,9 @@ STARTUP_REPAIR_DELAY = 1  # 1 hour
 ALEXA_ENTITY_SCHEMA = probatio.Schema(
     {
         probatio.Optional(CONF_DESCRIPTION): cv.string,
-        probatio.Optional(alexa.CONF_DISPLAY_CATEGORIES): cv.string,
+        probatio.Optional(
+            alexa.CONF_DISPLAY_CATEGORIES
+        ): alexa.DISPLAY_CATEGORIES_SCHEMA,
         probatio.Optional(CONF_NAME): cv.string,
     }
 )
@@ -563,6 +565,9 @@ def _handle_prefs_updated(hass: HomeAssistant, cloud: Cloud[CloudClient]) -> Non
 
 async def async_setup_entry(hass: HomeAssistant, entry: CloudConfigEntry) -> None:
     """Set up a config entry."""
+    if entry.title == "Home Assistant Cloud":
+        hass.config_entries.async_update_entry(entry, title="Home Assistant Link")
+
     platforms = PLATFORMS.copy()
     if (cloud := hass.data[DATA_CLOUD]).is_logged_in:
         with suppress(NabuCasaBaseError):

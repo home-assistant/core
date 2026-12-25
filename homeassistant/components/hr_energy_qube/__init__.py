@@ -3,11 +3,11 @@
 from modbus_connection import ModbusTcpParams
 from python_qube_heatpump import QubeClient
 
-from homeassistant.components.modbus import async_get_unit
+from homeassistant.components.modbus import ModbusDeviceInUseError, async_get_unit
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
+from homeassistant.exceptions import ConfigEntryError
 
 from .const import DOMAIN, PLATFORMS, UNIT_ID
 from .coordinator import QubeCoordinator
@@ -25,7 +25,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: QubeConfigEntry) -> None
         unit = async_get_unit(
             hass, entry, ModbusTcpParams(host=host, port=port), UNIT_ID
         )
-    except HomeAssistantError as err:
+    except ModbusDeviceInUseError as err:
         # The device is already in use over different link settings
         raise ConfigEntryError(
             translation_domain=DOMAIN,

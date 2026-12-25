@@ -43,7 +43,9 @@ class FileNotifyEntity(NotifyEntity):
         self._attr_unique_id = unique_id
 
     @override
-    def send_message(self, message: str, title: str | None = None) -> None:
+    def send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a message to a file."""
         file: TextIO
         filepath = self._file_path

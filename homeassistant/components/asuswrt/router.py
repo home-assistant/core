@@ -12,7 +12,6 @@ from homeassistant.components.device_tracker import (
     DEFAULT_CONSIDER_HOME,
     DOMAIN as TRACKER_DOMAIN,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import entity_registry as er
@@ -59,7 +58,7 @@ def unnamed_client_name(mac: str) -> str:
     return mac.replace(":", "_")
 
 
-def get_device_identifier(entry: ConfigEntry) -> tuple[str, str]:
+def get_device_identifier(entry: AsusWrtConfigEntry) -> tuple[str, str]:
     """Return the device registry identifier of the router."""
     return (DOMAIN, entry.unique_id or "AsusWRT")
 
@@ -146,8 +145,11 @@ class AsusWrtDevInfo:
         """Update AsusWrt device info."""
         utc_point_in_time = dt_util.utcnow()
         if dev_info:
-            if not self._name:
-                self._name = dev_info.name or None
+            # AsusRouter reports the MAC address of a client the router has no name for
+            if dev_info.name and (
+                not self._name or format_mac(dev_info.name) != self._mac
+            ):
+                self._name = dev_info.name
             self._ip_address = dev_info.ip
             self._last_activity = utc_point_in_time
             self._connected = True
@@ -189,7 +191,7 @@ class AsusWrtDevInfo:
 class AsusWrtRouter:
     """Representation of a AsusWrt router."""
 
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+    def __init__(self, hass: HomeAssistant, entry: AsusWrtConfigEntry) -> None:
         """Initialize a AsusWrt router."""
         self.hass = hass
         self._entry = entry

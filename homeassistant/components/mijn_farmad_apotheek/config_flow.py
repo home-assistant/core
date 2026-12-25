@@ -13,8 +13,15 @@ from aiofarmad import (
 )
 import probatio
 
-from homeassistant.config_entries import SOURCE_REAUTH, ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    SOURCE_REAUTH,
+    SOURCE_RECONFIGURE,
+    ConfigFlow,
+    ConfigFlowResult,
+)
 from homeassistant.const import CONF_ACCESS_TOKEN, CONF_CODE, CONF_EMAIL, CONF_PASSWORD
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     TextSelector,
     TextSelectorConfig,
@@ -58,6 +65,7 @@ STEP_MFA_DATA_SCHEMA = probatio.Schema(
 
 
 async def _async_login(
+    hass: HomeAssistant,
     data: dict[str, Any],
     otp_provider: Callable[[], Awaitable[str]] | None = None,
 ) -> tuple[FarmadAccount, str, str | None]:
@@ -67,18 +75,14 @@ async def _async_login(
     multi-factor authentication and is ignored by accounts without one.
     """
     client = FarmadClient(
+        session=async_get_clientsession(hass),
         email=data[CONF_EMAIL],
         password=data[CONF_PASSWORD],
         otp_provider=otp_provider,
     )
-    try:
-        await client.async_login()
-        account = await client.async_get_account()
-        if (access_token := client.access_token) is None:
-            raise FarmadAuthenticationError("Login returned no access token")
-        return account, access_token, client.refresh_token
-    finally:
-        await client.async_close()
+    tokens = await client.async_login()
+    account = await client.async_get_account()
+    return account, tokens.access_token, tokens.refresh_token
 
 
 class FarmadConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -135,6 +139,25 @@ class FarmadConfigFlow(ConfigFlow, domain=DOMAIN):
         """Start reauthentication after an authentication error."""
         return await self.async_step_reauth_confirm()
 
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Change the credentials of the existing entry."""
+        errors: dict[str, str] = {}
+        entry = self._get_reconfigure_entry()
+        if user_input is not None:
+            result, errors = await self._async_attempt_login(user_input)
+            if result is not None:
+                return result
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                STEP_USER_DATA_SCHEMA, {CONF_EMAIL: entry.data[CONF_EMAIL]}
+            ),
+            errors=errors,
+        )
+
     async def async_step_reauth_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -169,7 +192,7 @@ class FarmadConfigFlow(ConfigFlow, domain=DOMAIN):
         self._login_data = data
         try:
             account, access_token, refresh_token = await _async_login(
-                data, otp_provider
+                self.hass, data, otp_provider
             )
         except FarmadAuthenticationError as err:
             if otp_provider is not None:
@@ -189,19 +212,17 @@ class FarmadConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Create the config entry, or renew it during reauthentication."""
         await self.async_set_unique_id(account.id)
-        if self.source == SOURCE_REAUTH:
+        data = {
+            CONF_EMAIL: self._login_data[CONF_EMAIL],
+            CONF_ACCESS_TOKEN: access_token,
+            CONF_REFRESH_TOKEN: refresh_token,
+        }
+        if self.source in (SOURCE_REAUTH, SOURCE_RECONFIGURE):
             self._abort_if_unique_id_mismatch(reason="wrong_account")
-            data_updates = {CONF_ACCESS_TOKEN: access_token}
-            if refresh_token is not None:
-                data_updates[CONF_REFRESH_TOKEN] = refresh_token
             return self.async_update_reload_and_abort(
-                self._get_reauth_entry(), data_updates=data_updates
+                self._get_reauth_entry()
+                if self.source == SOURCE_REAUTH
+                else self._get_reconfigure_entry(),
+                data_updates=data,
             )
-        return self.async_create_entry(
-            title=account.full_name,
-            data={
-                CONF_EMAIL: self._login_data[CONF_EMAIL],
-                CONF_ACCESS_TOKEN: access_token,
-                CONF_REFRESH_TOKEN: refresh_token,
-            },
-        )
+        return self.async_create_entry(title=account.full_name, data=data)

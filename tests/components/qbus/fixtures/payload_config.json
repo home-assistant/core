@@ -850,6 +850,51 @@
           },
           "refId": "000001/33101",
           "type": "multicolor"
+        },
+        {
+          "id": "UL102",
+          "location": "Living",
+          "locationId": 9,
+          "name": "Spots",
+          "originalName": "Spots",
+          "properties": {
+            "brightness": {
+              "max": 100,
+              "min": 0,
+              "read": true,
+              "step": 0.10000000000000001,
+              "type": "percent",
+              "unit": "%",
+              "write": true
+            },
+            "currRegime": {
+              "enumValues": ["ColorSelect", "ColorWheel", "MovieSelect"],
+              "read": true,
+              "type": "enumString",
+              "write": true
+            },
+            "on": { "read": true, "type": "boolean", "write": true },
+            "presetMovie": {
+              "read": true,
+              "type": "number",
+              "valueList": [
+                { "name": "Sunrise", "value": 1 },
+                { "name": "Sunset", "value": 2 }
+              ],
+              "write": true
+            },
+            "temperature": {
+              "max": 100,
+              "min": 0,
+              "read": true,
+              "step": 0.10000000000000001,
+              "type": "percent",
+              "unit": "%",
+              "write": true
+            }
+          },
+          "refId": "000001/34101",
+          "type": "wwcw"
         }
       ]
     }

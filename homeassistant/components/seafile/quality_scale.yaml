@@ -55,7 +55,7 @@ rules:
     status: exempt
     comment: Seafile servers can't be discovered on the network.
   docs-data-update: done
-  docs-examples: todo
+  docs-examples: done
   docs-known-limitations: done
   docs-supported-devices: done
   docs-supported-functions: done
@@ -66,13 +66,15 @@ rules:
     comment: Libraries are added by the user as subentries; their devices are not created automatically.
   entity-category: todo
   entity-device-class: done
-  entity-disabled-by-default: todo
+  entity-disabled-by-default: done
   entity-translations: done
   exception-translations: done
   icon-translations: done
   reconfiguration-flow: done
-  repair-issues: todo
-  stale-devices: todo
+  repair-issues: done
+  stale-devices:
+    status: done
+    comment: Each library device belongs to a library subentry; when the library is gone from the server, a fixable repair issue removes the subentry with its device.
 
   # Platinum
   async-dependency: done

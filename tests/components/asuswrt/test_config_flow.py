@@ -5,7 +5,6 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 from asusrouter import AsusRouterError
-from asusrouter.modules.identity import AsusDevice
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -150,11 +149,7 @@ async def test_user_http(
     assert flow_result["type"] is FlowResultType.FORM
     assert flow_result["step_id"] == "user"
 
-    connect_http.return_value.async_get_identity.return_value = AsusDevice(
-        mac=unique_id,
-        model="FAKE_MODEL",
-        firmware="FAKE_FIRMWARE",
-    )
+    connect_http.return_value.description.mac = unique_id
 
     # test with all provided
     result = await hass.config_entries.flow.async_configure(
@@ -470,6 +465,7 @@ async def test_on_connect_http_failed(
     )
 
     connect_http.return_value.connected = False
+    connect_http.return_value.async_connect.return_value = False
     connect_http.return_value.async_connect.side_effect = side_effect
 
     result = await hass.config_entries.flow.async_configure(
@@ -481,6 +477,7 @@ async def test_on_connect_http_failed(
     assert result["errors"] == {CONF_BASE: error}
 
     connect_http.return_value.connected = True
+    connect_http.return_value.async_connect.return_value = True
     connect_http.return_value.async_connect.side_effect = None
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], user_input=CONFIG_SCHEMA_HTTP
@@ -734,6 +731,7 @@ async def test_reconfigure_connection_errors(
     )
     entry.add_to_hass(hass)
     connect_http.return_value.connected = False
+    connect_http.return_value.async_connect.return_value = False
     connect_http.return_value.async_connect.side_effect = side_effect
 
     result = await entry.start_reconfigure_flow(hass)
@@ -747,6 +745,7 @@ async def test_reconfigure_connection_errors(
     assert result["errors"] == {CONF_BASE: error}
 
     connect_http.return_value.connected = True
+    connect_http.return_value.async_connect.return_value = True
     connect_http.return_value.async_connect.side_effect = None
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],

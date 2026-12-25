@@ -7,9 +7,9 @@ import probatio
 from webexpythonsdk import ApiError, WebexAPI, exceptions
 
 from homeassistant.components.notify import (
-    ATTR_TITLE,
     PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
 from homeassistant.const import CONF_TOKEN
 from homeassistant.core import HomeAssistant
@@ -61,8 +61,8 @@ class CiscoWebexNotificationService(BaseNotificationService):
         """Send a message to a user."""
 
         title = ""
-        if kwargs.get(ATTR_TITLE) is not None:
-            title = f"{kwargs.get(ATTR_TITLE)}<br>"
+        if kwargs.get(NotifyServiceArgument.TITLE) is not None:
+            title = f"{kwargs.get(NotifyServiceArgument.TITLE)}<br>"
 
         try:
             self.client.messages.create(roomId=self.room, html=f"{title}{message}")

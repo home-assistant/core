@@ -78,6 +78,24 @@ async def test_import_changed_setup_error(hass: HomeAssistant) -> None:
     mock_remove.assert_awaited_once_with(old_entry.entry_id)
 
 
+async def test_yaml_removed_setup_error(hass: HomeAssistant) -> None:
+    """Test an imported entry is removed once its YAML configuration is gone."""
+    old_entry = MockConfigEntry(
+        domain=ga.DOMAIN, data={ga.const.CONF_PROJECT_ID: "1234"}, source="import"
+    )
+    old_entry.add_to_hass(hass)
+
+    with patch.object(hass.config_entries, "async_remove", AsyncMock()) as mock_remove:
+        await async_setup_component(hass, ga.DOMAIN, {})
+        await hass.async_block_till_done()
+
+    assert old_entry.state is ConfigEntryState.SETUP_ERROR
+    assert old_entry.reason == (
+        "Google Assistant is no longer in configuration.yaml, the entry will be removed"
+    )
+    mock_remove.assert_awaited_once_with(old_entry.entry_id)
+
+
 async def test_request_sync_service(
     aioclient_mock: AiohttpClientMocker, hass: HomeAssistant
 ) -> None:

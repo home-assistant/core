@@ -22,6 +22,7 @@ from uiprotect.data import (
     SmartDetectAudioType,
     SmartDetectObjectType,
     WSAction,
+    WSSubscriptionMessage,
 )
 from uiprotect.data.public_devices import SensorFeatureCapability
 from uiprotect.data.types import SensorAlarmType
@@ -37,11 +38,16 @@ from homeassistant.components.unifiprotect.const import (
     VEHICLE_EVENT_DELAY_SECONDS,
 )
 from homeassistant.components.unifiprotect.event import (
-    _MAX_TRACKED_EVENTS,
     EVENT_DESCRIPTIONS,
     SENSOR_EVENT_DESCRIPTIONS,
 )
-from homeassistant.const import ATTR_ATTRIBUTION, STATE_UNAVAILABLE, Platform
+from homeassistant.const import (
+    EVENT_HOMEASSISTANT_STOP,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    EntityStateAttribute,
+    Platform,
+)
 from homeassistant.core import Event as HAEvent, HomeAssistant, callback
 from homeassistant.helpers.entity_registry import EntityRegistry
 from homeassistant.helpers.event import async_track_state_change_event
@@ -122,7 +128,7 @@ async def test_doorbell_ring(
     assert len(events) == 1
     state = events[0].data["new_state"]
     assert state
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
     assert state.attributes[ATTR_EVENT_ID] == "test_ring_event"
 
     # A non-ring event on the same camera must not fire the doorbell entity.
@@ -222,7 +228,7 @@ async def test_package_detected(
     assert len(events) == 1
     state = events[0].data["new_state"]
     assert state
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
     assert state.attributes[ATTR_EVENT_ID] == "test_package_event"
     assert state.attributes[ATTR_EVENT_SOURCE] == event_type.value
     assert state.attributes["event_type"] == EVENT_TYPE_PACKAGE_DETECTED
@@ -411,7 +417,7 @@ async def test_doorbell_nfc_scanned(
     assert len(events) == 1
     state = events[0].data["new_state"]
     assert state
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
     assert state.attributes[ATTR_EVENT_ID] == "test_event_id"
     assert state.attributes["nfc_id"] == "test_nfc_id"
     assert state.attributes["full_name"] == test_user_full_name
@@ -486,7 +492,7 @@ async def test_doorbell_nfc_scanned_ulpusr_deactivated(
     assert len(events) == 1
     state = events[0].data["new_state"]
     assert state
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
     assert state.attributes[ATTR_EVENT_ID] == "test_event_id"
     assert state.attributes["nfc_id"] == "test_nfc_id"
     assert state.attributes["full_name"] == "Test User"
@@ -555,7 +561,7 @@ async def test_doorbell_nfc_scanned_no_ulpusr(
     assert len(events) == 1
     state = events[0].data["new_state"]
     assert state
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
     assert state.attributes[ATTR_EVENT_ID] == "test_event_id"
     assert state.attributes["nfc_id"] == "test_nfc_id"
     assert state.attributes["full_name"] == ""
@@ -616,7 +622,7 @@ async def test_doorbell_nfc_scanned_no_keyring(
     assert len(events) == 1
     state = events[0].data["new_state"]
     assert state
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
     assert state.attributes[ATTR_EVENT_ID] == "test_event_id"
     assert state.attributes["nfc_id"] == "test_nfc_id"
     assert state.attributes["full_name"] == ""
@@ -684,7 +690,7 @@ async def test_doorbell_fingerprint_identified(
     assert len(events) == 1
     state = events[0].data["new_state"]
     assert state
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
     assert state.attributes[ATTR_EVENT_ID] == "test_event_id"
     assert state.attributes["ulp_id"] == ulp_id
     assert state.attributes["full_name"] == test_user_full_name
@@ -752,7 +758,7 @@ async def test_doorbell_fingerprint_identified_user_deactivated(
     assert len(events) == 1
     state = events[0].data["new_state"]
     assert state
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
     assert state.attributes[ATTR_EVENT_ID] == "test_event_id"
     assert state.attributes["ulp_id"] == ulp_id
     assert state.attributes["full_name"] == "Test User"
@@ -814,7 +820,7 @@ async def test_doorbell_fingerprint_identified_no_user(
     assert len(events) == 1
     state = events[0].data["new_state"]
     assert state
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
     assert state.attributes[ATTR_EVENT_ID] == "test_event_id"
     assert state.attributes["ulp_id"] == ulp_id
     assert state.attributes["full_name"] == ""
@@ -873,7 +879,7 @@ async def test_doorbell_fingerprint_not_identified(
     assert len(events) == 1
     state = events[0].data["new_state"]
     assert state
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
     assert state.attributes[ATTR_EVENT_ID] == "test_event_id"
     assert state.attributes["ulp_id"] == ""
 
@@ -947,7 +953,7 @@ async def test_vehicle_detection_basic(
     assert len(events) == 1
     state = events[0].data["new_state"]
     assert state
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
     assert state.attributes[ATTR_EVENT_ID] == "test_vehicle_event_id"
     assert state.attributes["confidence"] == 95
     assert "clock_best_wall" in state.attributes
@@ -2527,60 +2533,14 @@ async def test_smart_detection_event_interleaved_dedup(
     ] * 2
 
 
-async def test_detection_event_dedup_is_bounded(
+async def test_detection_event_dedup_follows_library_cache(
     hass: HomeAssistant,
     ufp: MockUFPFixture,
     doorbell: Camera,
     unadopted_camera: Camera,
     fixed_now: datetime,
 ) -> None:
-    """The fire-dedup tracker is bounded; distinct events keep firing."""
-    setup_public_camera(ufp)
-    await init_entry(hass, ufp, [doorbell, unadopted_camera])
-
-    description = next(d for d in EVENT_DESCRIPTIONS if d.key == "motion_detection")
-    _, entity_id = await ids_from_device_description(
-        hass, Platform.EVENT, doorbell, description
-    )
-
-    events: list[HAEvent] = []
-
-    @callback
-    def _capture(event: HAEvent) -> None:
-        events.append(event)
-
-    unsub = async_track_state_change_event(hass, entity_id, _capture)
-    for index in range(20):
-        ufp.events_msg(
-            ProtectEvent(
-                id=f"motion-{index}",
-                type=EventType.MOTION,
-                channel=ProtectEventChannel.DETECTION,
-                device_id=doorbell.id,
-                device_mac=doorbell.mac,
-                start=fixed_now - timedelta(seconds=1),
-                end=fixed_now,
-            ),
-            EventChange.STARTED,
-        )
-    await hass.async_block_till_done()
-    unsub()
-
-    assert len(events) == 20
-
-
-async def test_detection_event_dedup_evicts_oldest(
-    hass: HomeAssistant,
-    ufp: MockUFPFixture,
-    doorbell: Camera,
-    unadopted_camera: Camera,
-    fixed_now: datetime,
-) -> None:
-    """Exceeding the dedup cap evicts the oldest event id, letting it refire.
-
-    An unbounded tracker would also pass ``test_detection_event_dedup_is_bounded``
-    (it only sends distinct ids), so this replays an id that should have aged out.
-    """
+    """An event id is remembered as long as the library caches the event."""
     setup_public_camera(ufp)
     await init_entry(hass, ufp, [doorbell, unadopted_camera])
 
@@ -2597,7 +2557,7 @@ async def test_detection_event_dedup_evicts_oldest(
 
     unsub = async_track_state_change_event(hass, entity_id, _capture)
 
-    def _send(index: int) -> None:
+    def _send(index: int, end: datetime | None = None) -> None:
         ufp.events_msg(
             ProtectEvent(
                 id=f"motion-{index}",
@@ -2605,24 +2565,75 @@ async def test_detection_event_dedup_evicts_oldest(
                 channel=ProtectEventChannel.DETECTION,
                 device_id=doorbell.id,
                 device_mac=doorbell.mac,
-                start=fixed_now - timedelta(seconds=1),
-                end=fixed_now,
+                start=fixed_now,
+                end=end,
             ),
-            EventChange.STARTED,
+            EventChange.STARTED if end is None else EventChange.ENDED,
         )
 
-    # A (cap + 1)th distinct id evicts the oldest tracked id ("motion-0").
-    for index in range(_MAX_TRACKED_EVENTS + 1):
-        _send(index)
+    _send(0)
+    _send(1)
+    _send(0, end=fixed_now)
+    _send(2)
+    _send(0)
     await hass.async_block_till_done()
-    assert len(events) == _MAX_TRACKED_EVENTS + 1
+    assert len(events) == 3
 
-    # Replaying the evicted id fires again; a bug that never evicts would dedup it.
+    # Dropping the oldest event does not affect the others.
+    del ufp.api.public_bootstrap.events["motion-0"]
+    _send(3)
+    _send(1, end=fixed_now)
+    await hass.async_block_till_done()
+    assert len(events) == 4
+
+    # The dropped id was forgotten, so the memory stays bounded.
     _send(0)
     await hass.async_block_till_done()
     unsub()
 
-    assert len(events) == _MAX_TRACKED_EVENTS + 2
+    assert len(events) == 5
+
+
+async def test_ring_not_fired_again_when_stale_events_end(
+    hass: HomeAssistant,
+    ufp: MockUFPFixture,
+    doorbell: Camera,
+    unadopted_camera: Camera,
+    fixed_now: datetime,
+) -> None:
+    """Rings the library ends later as stale do not fire a second time."""
+    setup_public_camera(ufp)
+    await init_entry(hass, ufp, [doorbell, unadopted_camera])
+    _, entity_id = await ids_from_device_description(
+        hass, Platform.EVENT, doorbell, EVENT_DESCRIPTIONS[0]
+    )
+    events: list[HAEvent] = []
+    unsub = async_track_state_change_event(hass, entity_id, events.append)
+
+    def _send_all(end: datetime | None, change: EventChange) -> None:
+        for index in range(20):
+            ufp.events_msg(
+                ProtectEvent(
+                    id=f"ring-{index}",
+                    type=EventType.RING,
+                    channel=ProtectEventChannel.DETECTION,
+                    device_id=doorbell.id,
+                    device_mac=doorbell.mac,
+                    start=fixed_now,
+                    end=end,
+                ),
+                change,
+            )
+
+    _send_all(None, EventChange.STARTED)
+    await hass.async_block_till_done()
+    assert len(events) == 20
+
+    _send_all(fixed_now + timedelta(minutes=30), EventChange.ENDED)
+    await hass.async_block_till_done()
+    unsub()
+
+    assert len(events) == 20
 
 
 async def test_event_entities_unavailable_on_events_ws_disconnect(
@@ -3245,3 +3256,65 @@ async def test_public_only_sensor_added_after_setup(
     assert registered_keys(entity_registry, Platform.EVENT, sensor.mac) == (
         _SENSOR_EVENT_KEYS
     )
+
+
+async def test_event_keeps_timestamp_when_hass_stops(
+    hass: HomeAssistant,
+    ufp: MockUFPFixture,
+    doorbell: Camera,
+    unadopted_camera: Camera,
+    fixed_now: datetime,
+) -> None:
+    """Stopping Home Assistant leaves the event timestamp for the restore dump."""
+    setup_public_camera(ufp)
+    subscribe_messages = ufp.api.subscribe_devices_websocket
+    subscribe_state = ufp.api.subscribe_devices_websocket_state
+    state_callbacks: list[Callable[[WebsocketState], None]] = []
+
+    def subscribe_devices_websocket_state(
+        state_callback: Callable[[WebsocketState], None],
+    ) -> Callable[[], None]:
+        subscribe_state(state_callback)
+        state_callbacks.append(state_callback)
+        return lambda: state_callbacks.remove(state_callback)
+
+    def subscribe_devices_websocket(
+        ws_callback: Callable[[WSSubscriptionMessage], None],
+    ) -> Callable[[], None]:
+        subscribe_messages(ws_callback)
+
+        # The library stops the websocket with its last message subscriber
+        # and reports the disconnect to the remaining state subscribers.
+        def unsubscribe() -> None:
+            for state_callback in state_callbacks:
+                state_callback(WebsocketState.DISCONNECTED)
+
+        return unsubscribe
+
+    ufp.api.subscribe_devices_websocket = subscribe_devices_websocket
+    ufp.api.subscribe_devices_websocket_state = subscribe_devices_websocket_state
+    await init_entry(hass, ufp, [doorbell, unadopted_camera])
+    _, entity_id = await ids_from_device_description(
+        hass, Platform.EVENT, doorbell, EVENT_DESCRIPTIONS[0]
+    )
+    ufp.events_msg(
+        ProtectEvent(
+            id="test_ring_event",
+            type=EventType.RING,
+            channel=ProtectEventChannel.DETECTION,
+            device_id=doorbell.id,
+            device_mac=doorbell.mac,
+            start=fixed_now - timedelta(seconds=1),
+            end=fixed_now,
+        ),
+        EventChange.STARTED,
+    )
+    await hass.async_block_till_done()
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state not in (STATE_UNKNOWN, STATE_UNAVAILABLE)
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(entity_id) == state

@@ -4,9 +4,11 @@ from collections.abc import Generator
 from dataclasses import replace
 from datetime import timedelta
 from ipaddress import ip_address
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 
+from aioshelly.ble.const import BLE_MAX_ALLOWED_ADDRESSES
 from aioshelly.const import (
     DEFAULT_HTTP_PORT,
     DEFAULT_HTTPS_PORT,
@@ -36,6 +38,9 @@ from homeassistant import config_entries
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.components.shelly import MacAddressMismatchError, config_flow
 from homeassistant.components.shelly.const import (
+    CONF_BLE_ALLOWED_ADDRESSES,
+    CONF_BLE_FILTER,
+    CONF_BLE_MIN_RSSI,
     CONF_BLE_SCANNER_MODE,
     CONF_GEN,
     CONF_SLEEP_PERIOD,
@@ -56,6 +61,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers.selector import SelectSelectorMode
 from homeassistant.helpers.service_info.zeroconf import (
     ATTR_PROPERTIES_ID,
     ZeroconfServiceInfo,
@@ -1098,7 +1104,10 @@ async def test_form_already_configured(hass: HomeAssistant) -> None:
     """Test we get the form."""
 
     entry = MockConfigEntry(
-        domain=DOMAIN, unique_id="test-mac", data={CONF_HOST: "0.0.0.0"}
+        domain=DOMAIN,
+        minor_version=3,
+        unique_id="test-mac",
+        data={CONF_HOST: "0.0.0.0"},
     )
     entry.add_to_hass(hass)
 
@@ -1132,6 +1141,7 @@ async def test_user_setup_ignored_device(
 
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=3,
         unique_id="test-mac",
         data={CONF_HOST: "0.0.0.0"},
         source=config_entries.SOURCE_IGNORE,
@@ -2441,6 +2451,32 @@ async def test_zeroconf(
     assert len(mock_setup_entry.mock_calls) == 1
 
 
+@pytest.mark.usefixtures("mock_rpc_device")
+async def test_zeroconf_xmod_device(hass: HomeAssistant) -> None:
+    """Test zeroconf discovery of an XMOD device shows the XMOD model name."""
+    with patch(
+        "homeassistant.components.shelly.config_flow.get_info",
+        return_value={
+            "mac": "AABBCCDDEEFF",
+            "model": "S3XT-0S",
+            "auth": False,
+            "gen": 3,
+            "jwt": {"n": "Irrigation controller FK-06X"},
+        },
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            data=DISCOVERY_INFO,
+            context={"source": config_entries.SOURCE_ZEROCONF},
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "confirm_discovery"
+    assert result["description_placeholders"]["model"] == (
+        "Irrigation controller FK-06X"
+    )
+
+
 @pytest.mark.parametrize(
     ("gen", "model", "get_info"),
     [
@@ -2640,12 +2676,22 @@ async def test_zeroconf_sleeping_device_error(hass: HomeAssistant) -> None:
     assert result["reason"] == "cannot_connect"
 
 
+@pytest.mark.parametrize(
+    "failing_method",
+    [
+        pytest.param("initialize", id="initialize"),
+        pytest.param("script_getcode", id="script_events"),
+    ],
+)
 async def test_options_flow_abort_setup_retry(
-    hass: HomeAssistant, mock_rpc_device: Mock, monkeypatch: pytest.MonkeyPatch
+    hass: HomeAssistant,
+    mock_rpc_device: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+    failing_method: str,
 ) -> None:
     """Test ble options abort if device is in setup retry."""
     monkeypatch.setattr(
-        mock_rpc_device, "initialize", AsyncMock(side_effect=DeviceConnectionError)
+        mock_rpc_device, failing_method, AsyncMock(side_effect=DeviceConnectionError)
     )
     entry = await init_integration(hass, 2)
 
@@ -2698,7 +2744,10 @@ async def test_zeroconf_already_configured(
     """Test zeroconf updates a configured IP but keeps a configured hostname."""
 
     entry = MockConfigEntry(
-        domain=DOMAIN, unique_id="test-mac", data={CONF_HOST: configured_host}
+        domain=DOMAIN,
+        minor_version=3,
+        unique_id="test-mac",
+        data={CONF_HOST: configured_host},
     )
     entry.add_to_hass(hass)
 
@@ -2846,6 +2895,7 @@ async def test_reauth_successful(
     """Test starting a reauthentication flow."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=3,
         unique_id="test-mac",
         data={CONF_HOST: "0.0.0.0", CONF_GEN: gen},
     )
@@ -2955,6 +3005,7 @@ async def test_reauth_enhanced_security(
     """Test reauth flow with enhanced_security does not upgrade port from 80."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=3,
         unique_id="test-mac",
         data={CONF_HOST: "0.0.0.0", CONF_GEN: 2, CONF_PORT: DEFAULT_HTTP_PORT},
     )
@@ -3060,6 +3111,10 @@ async def test_options_flow_ble(hass: HomeAssistant, mock_rpc_device: Mock) -> N
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "init"
     assert result["errors"] is None
+    assert (
+        result["data_schema"].schema[CONF_BLE_SCANNER_MODE].config["mode"]
+        == SelectSelectorMode.DROPDOWN
+    )
 
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
@@ -3569,6 +3624,7 @@ async def test_reconfigure_successful(
     """Test starting a reconfiguration flow."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=3,
         unique_id="test-mac",
         data={CONF_HOST: "0.0.0.0", CONF_GEN: gen},
     )
@@ -3603,6 +3659,7 @@ async def test_reconfigure_unsuccessful(
     """Test reconfiguration flow failed."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=3,
         unique_id="test-mac",
         data={CONF_HOST: "0.0.0.0", CONF_GEN: gen},
     )
@@ -3646,7 +3703,10 @@ async def test_reconfigure_with_exception(
 ) -> None:
     """Test reconfiguration flow when an exception is raised."""
     entry = MockConfigEntry(
-        domain=DOMAIN, unique_id="test-mac", data={CONF_HOST: "0.0.0.0", CONF_GEN: 2}
+        domain=DOMAIN,
+        minor_version=3,
+        unique_id="test-mac",
+        data={CONF_HOST: "0.0.0.0", CONF_GEN: 2},
     )
     entry.add_to_hass(hass)
 
@@ -3708,6 +3768,7 @@ async def test_reconfigure_enhanced_security(
     """Test reconfigure flow with enhanced_security does not upgrade port from 80 or 443."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=3,
         unique_id="test-mac",
         data={CONF_HOST: "0.0.0.0", CONF_PORT: port, CONF_GEN: 2},
     )
@@ -5789,3 +5850,157 @@ async def test_user_flow_select_ble_unsupported_device(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "unsupported_device"
     assert result["description_placeholders"] == {"model": "Shelly AZ H&T"}
+
+
+@pytest.mark.usefixtures("mock_rpc_device")
+async def test_options_flow_ble_filter(hass: HomeAssistant) -> None:
+    """Test setting the on-device advertisement filter for gen2 devices."""
+    entry = await init_integration(hass, 2)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_BLE_SCANNER_MODE: BLEScannerMode.PASSIVE,
+            CONF_BLE_FILTER: {
+                CONF_BLE_ALLOWED_ADDRESSES: ["aa:bb:cc:dd:ee:ff", "AA:BB:CC:DD:EE:FF"],
+                CONF_BLE_MIN_RSSI: -85,
+            },
+        },
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {
+        CONF_BLE_SCANNER_MODE: BLEScannerMode.PASSIVE,
+        CONF_BLE_FILTER: {
+            CONF_BLE_ALLOWED_ADDRESSES: ["AA:BB:CC:DD:EE:FF"],
+            CONF_BLE_MIN_RSSI: -85,
+        },
+    }
+    await hass.async_block_till_done()
+
+    # Clearing the filter removes the options again
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_BLE_SCANNER_MODE: BLEScannerMode.PASSIVE,
+            CONF_BLE_FILTER: {CONF_BLE_ALLOWED_ADDRESSES: []},
+        },
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {CONF_BLE_SCANNER_MODE: BLEScannerMode.PASSIVE}
+    await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("mock_rpc_device")
+async def test_options_flow_ble_filter_address_options(hass: HomeAssistant) -> None:
+    """Test the address list shows devices this Shelly hears and saved ones."""
+    entry = await init_integration(
+        hass,
+        2,
+        options={
+            CONF_BLE_SCANNER_MODE: BLEScannerMode.PASSIVE,
+            CONF_BLE_FILTER: {CONF_BLE_ALLOWED_ADDRESSES: ["11:22:33:44:55:66"]},
+        },
+    )
+    scanner = SimpleNamespace(
+        discovered_devices_and_advertisement_data={
+            "AA:BB:CC:DD:EE:FF": (
+                SimpleNamespace(name=None),
+                SimpleNamespace(local_name="Victron"),
+            ),
+            "CC:DD:EE:FF:00:11": (
+                SimpleNamespace(name="CC:DD:EE:FF:00:11"),
+                SimpleNamespace(local_name=None),
+            ),
+        }
+    )
+
+    with patch(
+        "homeassistant.components.shelly.config_flow.async_scanner_by_source",
+        return_value=scanner,
+    ) as mock_scanner_by_source:
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+
+    mock_scanner_by_source.assert_called_once_with(
+        hass, entry.runtime_data.rpc.bluetooth_source
+    )
+    assert result["type"] is FlowResultType.FORM
+    ble_filter = result["data_schema"].schema[CONF_BLE_FILTER]
+    assert ble_filter.options == {"collapsed": True}
+    options = ble_filter.schema.schema[CONF_BLE_ALLOWED_ADDRESSES].config["options"]
+    assert options == [
+        {"value": "11:22:33:44:55:66", "label": "11:22:33:44:55:66"},
+        {"value": "AA:BB:CC:DD:EE:FF", "label": "Victron (AA:BB:CC:DD:EE:FF)"},
+        {"value": "CC:DD:EE:FF:00:11", "label": "CC:DD:EE:FF:00:11"},
+    ]
+
+
+@pytest.mark.usefixtures("mock_rpc_device")
+async def test_options_flow_ble_filter_too_many_addresses(hass: HomeAssistant) -> None:
+    """Test selecting more Bluetooth devices than the script supports."""
+    entry = await init_integration(hass, 2)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    addresses = [f"AA:BB:CC:DD:EE:{i:02X}" for i in range(BLE_MAX_ALLOWED_ADDRESSES)]
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_BLE_SCANNER_MODE: BLEScannerMode.PASSIVE,
+            CONF_BLE_FILTER: {
+                CONF_BLE_ALLOWED_ADDRESSES: [*addresses, "AA:BB:CC:DD:EF:00"]
+            },
+        },
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "too_many_ble_addresses"}
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_BLE_SCANNER_MODE: BLEScannerMode.PASSIVE,
+            CONF_BLE_FILTER: {CONF_BLE_ALLOWED_ADDRESSES: addresses},
+        },
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_BLE_FILTER][CONF_BLE_ALLOWED_ADDRESSES] == addresses
+    await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("mock_rpc_device")
+async def test_options_flow_ble_filter_errors(hass: HomeAssistant) -> None:
+    """Test an invalid Bluetooth address shows an error and can recover."""
+    entry = await init_integration(hass, 2)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_BLE_SCANNER_MODE: BLEScannerMode.PASSIVE,
+            CONF_BLE_FILTER: {CONF_BLE_ALLOWED_ADDRESSES: ["not-an-address"]},
+        },
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "invalid_ble_address"}
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_BLE_SCANNER_MODE: BLEScannerMode.PASSIVE,
+            CONF_BLE_FILTER: {CONF_BLE_ALLOWED_ADDRESSES: ["AA:BB:CC:DD:EE:FF"]},
+        },
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {
+        CONF_BLE_SCANNER_MODE: BLEScannerMode.PASSIVE,
+        CONF_BLE_FILTER: {CONF_BLE_ALLOWED_ADDRESSES: ["AA:BB:CC:DD:EE:FF"]},
+    }
+    await hass.async_block_till_done()

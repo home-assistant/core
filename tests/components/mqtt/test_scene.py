@@ -36,7 +36,8 @@ from pytest_homeassistant.typing import MqttMockHAClientGenerator, MqttMockPahoC
 
 from homeassistant.components import scene
 from homeassistant.components.mqtt.const import DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_ON, STATE_UNKNOWN
+from homeassistant.components.scene import SceneService
+from homeassistant.const import STATE_UNKNOWN, CommonServiceArgument
 from homeassistant.core import HomeAssistant, State
 
 DEFAULT_CONFIG = {
@@ -76,8 +77,10 @@ async def test_sending_mqtt_commands(
     state = hass.states.get("scene.test")
     assert state.state == STATE_UNKNOWN
 
-    data = {ATTR_ENTITY_ID: "scene.test"}
-    await hass.services.async_call(scene.DOMAIN, SERVICE_TURN_ON, data, blocking=True)
+    data = {CommonServiceArgument.ENTITY_ID: "scene.test"}
+    await hass.services.async_call(
+        scene.DOMAIN, SceneService.TURN_ON, data, blocking=True
+    )
 
     mqtt_mock.async_publish.assert_called_once_with(
         "command-topic", "beer on", 0, False, message_expiry_interval=None
@@ -340,7 +343,7 @@ async def test_entity_debug_info_message(
         mqtt_mock_entry,
         scene.DOMAIN,
         DEFAULT_CONFIG,
-        scene.SERVICE_TURN_ON,
+        SceneService.TURN_ON,
         command_payload="test-payload-on",
         state_topic=None,
     )
@@ -349,7 +352,7 @@ async def test_entity_debug_info_message(
 @pytest.mark.parametrize(
     ("service", "topic", "parameters", "payload", "template"),
     [
-        (scene.SERVICE_TURN_ON, "command_topic", None, "test-payload-on", None),
+        (SceneService.TURN_ON, "command_topic", None, "test-payload-on", None),
     ],
 )
 async def test_publishing_with_custom_encoding(

@@ -22,10 +22,12 @@ from homeassistant.components.keyboard_remote.const import (
     CONF_EMULATE_KEY_HOLD,
     CONF_EMULATE_KEY_HOLD_DELAY,
     CONF_EMULATE_KEY_HOLD_REPEAT,
+    CONF_EXCLUSIVE,
     CONF_KEY_TYPES,
     DEFAULT_EMULATE_KEY_HOLD,
     DEFAULT_EMULATE_KEY_HOLD_DELAY,
     DEFAULT_EMULATE_KEY_HOLD_REPEAT,
+    DEFAULT_EXCLUSIVE,
     DEFAULT_KEY_TYPES,
     DEVINPUT,
     DEVINPUT_BY_ID,
@@ -78,6 +80,7 @@ def mock_config_entry() -> MockConfigEntry:
         },
         options={
             CONF_KEY_TYPES: DEFAULT_KEY_TYPES,
+            CONF_EXCLUSIVE: DEFAULT_EXCLUSIVE,
             CONF_EMULATE_KEY_HOLD: DEFAULT_EMULATE_KEY_HOLD,
             CONF_EMULATE_KEY_HOLD_DELAY: DEFAULT_EMULATE_KEY_HOLD_DELAY,
             CONF_EMULATE_KEY_HOLD_REPEAT: DEFAULT_EMULATE_KEY_HOLD_REPEAT,
@@ -249,6 +252,8 @@ class FakeInput:
         self.hass = hass
         # A device of None exists but cannot be opened
         self.devices: dict[str, MagicMock | None] = {}
+        # Nodes that can be read but not written
+        self.read_only: set[str] = set()
         self.links: dict[str, str] = {}
         self.watch_errors: dict[str, OSError] = {}
         self.rm_watch_errors: dict[str, OSError] = {}
@@ -281,10 +286,13 @@ class FakeInput:
         sends_keys: bool = True,
         bustype: int = BUS_USB,
         uniq: str = "",
+        read_only: bool = False,
     ) -> MagicMock:
         """Add a device that is present before setup, without any events."""
         dev = self._make_device(path, name, sends_keys, bustype, uniq)
         self.devices[path] = dev
+        if read_only:
+            self.read_only.add(path)
         if link is not None:
             self.links[link] = path
         return dev
@@ -503,7 +511,9 @@ class FakeInput:
         self._next_fd += 1
         return _Handle(dev, self._next_fd)
 
-    def _list(self, input_device_dir: str = DEVINPUT) -> list[str]:
+    def _list(
+        self, input_device_dir: str = DEVINPUT, writable: bool = True
+    ) -> list[str]:
         if (gate := self._listing_gate) is not None:
             self._listing_gate = None
             waiting, release = gate
@@ -511,7 +521,9 @@ class FakeInput:
             release.wait(5)
         if self.listing_error is not None:
             raise self.listing_error
-        return list(self.devices)
+        return [
+            path for path in self.devices if not (writable and path in self.read_only)
+        ]
 
     def _new_inotify(self) -> _FakeInotify:
         if self.inotify_error is not None:

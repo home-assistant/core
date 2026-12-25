@@ -7,6 +7,7 @@ import io
 import threading
 from typing import Any
 from unittest.mock import AsyncMock, Mock, call as mock_call, patch
+import warnings
 
 import probatio
 import pytest
@@ -146,6 +147,7 @@ def floor_area_mock(hass: HomeAssistant) -> None:
         picture=None,
         temperature_entity_id=None,
         humidity_entity_id=None,
+        occupancy_entity_id=None,
     )
     area_in_floor_a = ar.AreaEntry(
         id="area-a",
@@ -156,6 +158,7 @@ def floor_area_mock(hass: HomeAssistant) -> None:
         picture=None,
         temperature_entity_id=None,
         humidity_entity_id=None,
+        occupancy_entity_id=None,
     )
     mock_area_registry(
         hass,
@@ -320,6 +323,7 @@ def label_mock(hass: HomeAssistant) -> None:
         picture=None,
         temperature_entity_id=None,
         humidity_entity_id=None,
+        occupancy_entity_id=None,
     )
     area_without_labels = ar.AreaEntry(
         id="area-no-labels",
@@ -331,6 +335,7 @@ def label_mock(hass: HomeAssistant) -> None:
         picture=None,
         temperature_entity_id=None,
         humidity_entity_id=None,
+        occupancy_entity_id=None,
     )
     mock_area_registry(
         hass,
@@ -1165,7 +1170,7 @@ async def test_async_get_all_descriptions_filter(hass: HomeAssistant) -> None:
                         "selector": {
                             "number": {
                                 "mode": "box",
-                                "step": 1.0,
+                                "step": "any",
                             }
                         },
                     },
@@ -1193,7 +1198,7 @@ async def test_async_get_all_descriptions_filter(hass: HomeAssistant) -> None:
                 "selector": {
                     "number": {
                         "mode": "box",
-                        "step": 1.0,
+                        "step": "any",
                     }
                 },
             },
@@ -1225,6 +1230,91 @@ async def test_async_get_all_descriptions_filter(hass: HomeAssistant) -> None:
     assert descriptions == {
         "test_domain": {"test_service": test_service_schema},
     }
+
+
+@pytest.mark.parametrize(
+    "service_descriptions",
+    [
+        pytest.param(
+            """
+            test_service:
+              fields:
+                mode:
+                  selector:
+                    text:
+                duration:
+                  visible:
+                    field: mode
+                    operator: greater_than
+                    value: 1
+                  selector:
+                    duration:
+            """,
+            id="field",
+        ),
+        pytest.param(
+            """
+            test_service:
+              fields:
+                mode:
+                  selector:
+                    text:
+                advanced:
+                  visible:
+                    field: mode
+                    operator: greater_than
+                    value: 1
+                  fields:
+                    duration:
+                      selector:
+                        duration:
+            """,
+            id="section",
+        ),
+        pytest.param(
+            """
+            test_service:
+              fields:
+                mode:
+                  selector:
+                    text:
+                advanced:
+                  fields:
+                    duration:
+                      visible:
+                        field: mode
+                        operator: greater_than
+                        value: 1
+                      selector:
+                        duration:
+            """,
+            id="field_in_section",
+        ),
+    ],
+)
+async def test_async_get_all_descriptions_invalid_visible(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    service_descriptions: str,
+) -> None:
+    """Test async_get_all_descriptions with an invalid visible condition."""
+    domain = "test_domain"
+
+    hass.services.async_register(domain, "test_service", lambda call: None)
+    mock_integration(hass, MockModule(domain), top_level_files={"services.yaml"})
+    assert await async_setup_component(hass, domain, {})
+
+    def load_yaml(fname, secrets=None):
+        with io.StringIO(service_descriptions) as file:
+            return parse_yaml(file)
+
+    with patch("annotatedyaml.loader.load_yaml", side_effect=load_yaml):
+        descriptions = await service.async_get_all_descriptions(hass)
+
+    assert descriptions == {"test_domain": {"test_service": {"fields": {}}}}
+    assert (
+        "Unable to parse services.yaml for the test_domain integration" in caplog.text
+    )
 
 
 async def test_async_get_all_descriptions_failing_integration(
@@ -2094,6 +2184,50 @@ async def test_call_single_entity_uses_parallel_updates(
     mock_entities_method.assert_called_once_with(entity)
 
 
+@pytest.mark.parametrize(
+    "entity_ids",
+    [
+        pytest.param(["light.kitchen"], id="single"),
+        pytest.param(["light.kitchen", "light.living_room"], id="multiple"),
+    ],
+)
+async def test_call_cancelled_while_waiting_for_parallel_updates(
+    hass: HomeAssistant,
+    mock_entities: dict[str, MockEntity],
+    mock_entities_method: AsyncMock,
+    entity_ids: list[str],
+) -> None:
+    """Test a call cancelled while waiting for a slot leaves no coroutine unawaited."""
+    semaphore = asyncio.Semaphore(1)
+    for entity_id in entity_ids:
+        mock_entities[entity_id].parallel_updates = semaphore
+    await semaphore.acquire()
+
+    task = hass.async_create_task(
+        service.entity_service_call(
+            hass,
+            mock_entities,
+            "test_method",
+            ServiceCall(hass, "test_domain", "test_service", {"entity_id": entity_ids}),
+        )
+    )
+    await asyncio.sleep(0)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        task.cancel()
+        await asyncio.wait([task])
+        # Drop the last reference so unawaited coroutines are finalized in this block
+        del task
+
+    assert [
+        str(warning.message)
+        for warning in caught
+        if "was never awaited" in str(warning.message)
+    ] == []
+    mock_entities_method.assert_not_called()
+
+
 async def test_call_context_user_not_exist(hass: HomeAssistant) -> None:
     """Check we don't allow deleted users to do things."""
     with pytest.raises(exceptions.UnknownUser) as err:
@@ -2876,6 +3010,49 @@ async def test_async_extract_config_entry_ids(hass: HomeAssistant) -> None:
     )
 
     assert await service.async_extract_config_entry_ids(call) == {"abc"}
+
+
+@pytest.mark.parametrize(
+    "cancelled_caller",
+    [pytest.param(0, id="active"), pytest.param(1, id="waiting")],
+)
+async def test_reload_service_helper_cancellation(
+    hass: HomeAssistant, cancelled_caller: int
+) -> None:
+    """Cancelling active or waiting callers preserves serialized reloads."""
+    finish = asyncio.Event()
+    reloaded: list[str] = []
+
+    async def reload_service_handler(service_call: ServiceCall) -> None:
+        await finish.wait()
+        reloaded.append(service_call.data["target"])
+
+    handler = AsyncMock(side_effect=reload_service_handler)
+    reloader = service.ReloadServiceHelper(handler, lambda call: {call.data["target"]})
+    callers = [
+        hass.async_create_task(
+            reloader.execute_service(
+                ServiceCall(hass, "test", "reload", {"target": target})
+            ),
+            eager_start=True,
+        )
+        for target in ("first", "second")
+    ]
+    callers[cancelled_caller].cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await callers[cancelled_caller]
+
+    assert handler.await_count == 1
+    assert not reloaded
+    finish.set()
+    await asyncio.gather(*callers, return_exceptions=True)
+    await hass.async_block_till_done()
+    assert reloaded == ["first", "second"]
+
+    await reloader.execute_service(
+        ServiceCall(hass, "test", "reload", {"target": "third"})
+    )
+    assert reloaded == ["first", "second", "third"]
 
 
 async def test_reload_service_helper(hass: HomeAssistant) -> None:

@@ -4,6 +4,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 from PySrDaliGateway import CallbackEventType
+from PySrDaliGateway.exceptions import DaliGatewayError
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -12,13 +13,14 @@ from pytest_homeassistant.common import (
 )
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     DOMAIN as LIGHT_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
+    LightService,
+    LightServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.components.sunricher_dali.const import DOMAIN
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import find_device_listener, trigger_availability_callback
@@ -75,12 +77,12 @@ async def test_turn_on_light(
     """Test turning on a light."""
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: TEST_DIMMER_ENTITY_ID},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: TEST_DIMMER_ENTITY_ID},
         blocking=True,
     )
 
-    mock_devices[0].turn_on.assert_called_once()
+    mock_devices[0].async_turn_on.assert_awaited_once()
 
 
 async def test_turn_off_light(
@@ -91,12 +93,45 @@ async def test_turn_off_light(
     """Test turning off a light."""
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: TEST_DIMMER_ENTITY_ID},
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: TEST_DIMMER_ENTITY_ID},
         blocking=True,
     )
 
-    mock_devices[0].turn_off.assert_called_once()
+    mock_devices[0].async_turn_off.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("service", "method"),
+    [
+        pytest.param(LightService.TURN_ON, "async_turn_on", id="turn_on"),
+        pytest.param(LightService.TURN_OFF, "async_turn_off", id="turn_off"),
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_light_action_error(
+    hass: HomeAssistant,
+    mock_devices: list[MagicMock],
+    service: LightService,
+    method: str,
+) -> None:
+    """Test light actions raise HomeAssistantError on gateway failure."""
+    getattr(mock_devices[0], method).side_effect = DaliGatewayError("Gateway error")
+
+    with pytest.raises(
+        HomeAssistantError, match="Failed to send command to the DALI gateway"
+    ) as exc_info:
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: TEST_DIMMER_ENTITY_ID},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "command_failed"
+    assert isinstance(exc_info.value.__cause__, DaliGatewayError)
+    getattr(mock_devices[0], method).assert_awaited_once()
 
 
 async def test_turn_on_with_brightness(
@@ -107,12 +142,15 @@ async def test_turn_on_with_brightness(
     """Test turning on light with brightness."""
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: TEST_DIMMER_ENTITY_ID, ATTR_BRIGHTNESS: 128},
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: TEST_DIMMER_ENTITY_ID,
+            LightServiceArgument.BRIGHTNESS: 128,
+        },
         blocking=True,
     )
 
-    mock_devices[0].turn_on.assert_called_once_with(
+    mock_devices[0].async_turn_on.assert_awaited_once_with(
         brightness=128,
         color_temp_kelvin=None,
         hs_color=None,

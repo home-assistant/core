@@ -15,7 +15,8 @@ from .coordinator import LIFXConfigEntry, LIFXUpdateCoordinator
 from .discovery import async_setup_discovery
 from .entity import async_repair_device_registry
 from .manager import LIFXManager
-from .migration import async_migrate_serials
+from .migration import async_migrate_components, async_migrate_serials
+from .repairs import async_deprecate_infrared_select
 from .services import async_setup_services
 from .util import async_resolve_host, normalize_serial
 
@@ -50,6 +51,7 @@ PLATFORMS = [
     Platform.BINARY_SENSOR,
     Platform.BUTTON,
     Platform.LIGHT,
+    Platform.NUMBER,
     Platform.SELECT,
     Platform.SENSOR,
 ]
@@ -69,6 +71,18 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: LIFXConfigEntry) -> None:
+    """Migrate a LIFX config entry to the current version."""
+    if entry.version == 1:
+        await _async_migrate_to_version_2(hass, entry)
+    # The legacy shared entry stays at version 1 while it is removed
+    if entry.version == 2 and entry.minor_version < 2:
+        async_migrate_components(hass, entry)
+        hass.config_entries.async_update_entry(entry, minor_version=2)
+
+
+async def _async_migrate_to_version_2(
+    hass: HomeAssistant, entry: LIFXConfigEntry
+) -> None:
     """Migrate a LIFX config entry to version 2."""
     if entry.unique_id is None or entry.unique_id == DOMAIN:
         # The shared entry that predates one entry per device holds no host for
@@ -143,6 +157,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: LIFXConfigEntry) -> None
     async_repair_device_registry(hass, entry, coordinator.data)
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # The issue names the number entity, which only exists once it is set up
+    async_deprecate_infrared_select(hass, entry)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: LIFXConfigEntry) -> None:

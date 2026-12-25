@@ -2,7 +2,7 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import timedelta, tzinfo
 from functools import partial
 import logging
 from typing import override
@@ -20,10 +20,12 @@ from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import (
     TimestampDataUpdateCoordinator,
     UpdateFailed,
 )
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 
@@ -55,6 +57,20 @@ type _GoogleWeatherDataType = (
     CurrentConditionsResponse | DailyForecastResponse | HourlyForecastResponse | None
 )
 type GoogleWeatherConfigEntry = ConfigEntry[GoogleWeatherRuntimeData]
+
+
+def create_api(
+    hass: HomeAssistant, api_key: str, referrer: str | None
+) -> GoogleWeatherApi:
+    """Create a Google Weather API client."""
+    return GoogleWeatherApi(
+        session=async_get_clientsession(hass),
+        api_key=api_key,
+        referrer=referrer,
+        language_code=hass.config.language,
+        # The entities report native values in metric units.
+        units_system="METRIC",
+    )
 
 
 class GoogleWeatherBaseCoordinator[T: _GoogleWeatherDataType](
@@ -138,6 +154,8 @@ class GoogleWeatherDailyForecastCoordinator(
 ):
     """Handle fetching daily weather forecast."""
 
+    time_zone: tzinfo | None = None
+
     def __init__(
         self,
         hass: HomeAssistant,
@@ -154,6 +172,13 @@ class GoogleWeatherDailyForecastCoordinator(
             timedelta(hours=1),
             api.async_get_daily_forecast,
         )
+
+    @override
+    async def _async_update_data(self) -> DailyForecastResponse:
+        """Fetch daily forecast and resolve its time zone."""
+        data = await super()._async_update_data()
+        self.time_zone = await dt_util.async_get_time_zone(data.time_zone.id)
+        return data
 
 
 class GoogleWeatherHourlyForecastCoordinator(
