@@ -972,15 +972,17 @@ async def test_remove_entry_moves_trackers_to_a_survivor(
     (§4).
     """
     # Only the owner sights the device: the survivor's router answers with an
-    # empty table.
+    # empty table. The polled methods are awaited by the coordinator, so they
+    # must be awaitable: a plain MagicMock's tuple answer would fail the poll
+    # with a TypeError and turn the survivor into a failing router.
     owner_client = mock_ubus_client.return_value
     survivor_client = MagicMock()
     survivor_client.close = AsyncMock()
-    survivor_client.list_hostapd_interfaces.return_value = ("phy0-ap0",)
-    survivor_client.get_hostapd_clients.return_value = HostapdClients.from_json(
-        "phy0-ap0", {"clients": {}}
+    survivor_client.list_hostapd_interfaces = AsyncMock(return_value=("phy0-ap0",))
+    survivor_client.get_hostapd_clients = AsyncMock(
+        return_value=HostapdClients.from_json("phy0-ap0", {"clients": {}})
     )
-    survivor_client.get_dnsmasq_leases.return_value = ()
+    survivor_client.get_dnsmasq_leases = AsyncMock(return_value=())
     mock_ubus_client.side_effect = lambda *args, **kwargs: (
         owner_client if args[0] == MOCK_HOST else survivor_client
     )
@@ -993,6 +995,9 @@ async def test_remove_entry_moves_trackers_to_a_survivor(
     await hass.async_block_till_done(wait_background_tasks=True)
     assert owner.state is ConfigEntryState.LOADED
     assert survivor.state is ConfigEntryState.LOADED
+    # The survivor really answered its empty table: a failing poll would never
+    # reach the client-table read.
+    survivor_client.get_hostapd_clients.assert_awaited_once()
 
     entity_id = entity_registry.async_get_entity_id(
         DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
