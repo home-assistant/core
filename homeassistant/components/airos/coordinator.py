@@ -8,7 +8,7 @@ from typing import Any, override
 from aiohttp import ClientSession
 from airos.airos6 import AirOS6, AirOS6Data
 from airos.airos8 import AirOS8, AirOS8Data
-from airos.data import GigaBeamData
+from airos.data import GigaBeamData, WaveData
 from airos.exceptions import (
     AirOSConnectionAuthenticationError,
     AirOSConnectionSetupError,
@@ -17,6 +17,7 @@ from airos.exceptions import (
 )
 from airos.gigabeam import AirOSGigaBeam
 from airos.helpers import DetectDeviceData
+from airos.wave import AirOSWave
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -27,8 +28,8 @@ from .const import DOMAIN, SCAN_INTERVAL, UPDATE_SCAN_INTERVAL
 
 _LOGGER = logging.getLogger(__name__)
 
-type AirOSDeviceDetect = AirOS8 | AirOS6 | AirOSGigaBeam
-type AirOSDataDetect = AirOS8Data | AirOS6Data | GigaBeamData
+type AirOSDeviceDetect = AirOS8 | AirOS6 | AirOSGigaBeam | AirOSWave
+type AirOSDataDetect = AirOS8Data | AirOS6Data | GigaBeamData | WaveData
 type AirOSUpdateData = dict[str, Any]
 
 type AirOSConfigEntry = ConfigEntry[AirOSRuntimeData]
