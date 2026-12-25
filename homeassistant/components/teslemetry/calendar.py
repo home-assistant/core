@@ -1,5 +1,6 @@
 """Calendar platform for Teslemetry integration."""
 
+from collections.abc import Iterator
 from datetime import datetime, timedelta, tzinfo
 from typing import Any, override
 
@@ -136,41 +137,30 @@ class TeslemetryTariffSchedule(TeslemetryEnergyInfoEntity, CalendarEntity):
     @property
     @override
     def event(self) -> CalendarEvent | None:
-        """Return the current active tariff event."""
+        """Return the active tariff event, or the next upcoming one."""
         now = dt_util.now(self._time_zone)
-        current_season_name = self._get_current_season(now)
 
-        if not current_season_name or not self.seasons.get(current_season_name):
-            return None
+        if season_name := self._get_current_season(now):
+            # Yesterday's instances cover the periods that cross midnight
+            for base_day in (now, now - timedelta(days=1)):
+                for event in self._get_day_events(season_name, base_day):
+                    if event.start <= now < event.end:
+                        return event
 
-        # Time of use (TOU) periods define the tariff schedule within a season
-        tou_periods = self.seasons[current_season_name].get("tou_periods", {})
-
-        for period_name, period_group in tou_periods.items():
-            for period_def in period_group.get("periods", []):
-                result = _parse_period_times(period_def, now)
-                if result is None:
-                    continue
-
-                start_time, end_time = result
-
-                # Check if now falls within this period
-                if not (start_time <= now < end_time):
-                    # For cross-midnight periods, check yesterday's instance
-                    start_time -= timedelta(days=1)
-                    end_time -= timedelta(days=1)
-                    if not (start_time <= now < end_time):
-                        continue
-
-                price = self._get_price_for_period(current_season_name, period_name)
-                return _build_event(
-                    self.key_base,
-                    current_season_name,
-                    period_name,
-                    price,
-                    start_time,
-                    end_time,
-                )
+        # The calendar entity only schedules its next state change from an event,
+        # so a gap in the tariff has to expose the period that ends it. Seasons
+        # recur yearly, so a year ahead reaches every period.
+        for days in range(367):
+            base_day = now + timedelta(days=days)
+            if not (season_name := self._get_current_season(base_day)):
+                continue
+            upcoming = [
+                event
+                for event in self._get_day_events(season_name, base_day)
+                if event.start > now
+            ]
+            if upcoming:
+                return min(upcoming, key=lambda event: event.start)
 
         return None
 
@@ -193,38 +183,34 @@ class TeslemetryTariffSchedule(TeslemetryEnergyInfoEntity, CalendarEntity):
             hour=0, minute=0, second=0, microsecond=0
         ) - timedelta(days=1)
         while current_day < end_date:
-            season_name = self._get_current_season(current_day)
-            if not season_name or not self.seasons.get(season_name):
-                current_day += timedelta(days=1)
-                continue
-
-            tou_periods = self.seasons[season_name].get("tou_periods", {})
-
-            for period_name, period_group in tou_periods.items():
-                for period_def in period_group.get("periods", []):
-                    result = _parse_period_times(period_def, current_day)
-                    if result is None:
-                        continue
-
-                    start_time, end_time = result
-
-                    if start_time < end_date and end_time > start_date:
-                        price = self._get_price_for_period(season_name, period_name)
-                        events.append(
-                            _build_event(
-                                self.key_base,
-                                season_name,
-                                period_name,
-                                price,
-                                start_time,
-                                end_time,
-                            )
-                        )
-
+            if season_name := self._get_current_season(current_day):
+                events.extend(
+                    event
+                    for event in self._get_day_events(season_name, current_day)
+                    if event.start < end_date and event.end > start_date
+                )
             current_day += timedelta(days=1)
 
         events.sort(key=lambda x: x.start)
         return events
+
+    def _get_day_events(
+        self, season_name: str, base_day: datetime
+    ) -> Iterator[CalendarEvent]:
+        """Yield the season's tariff periods that start on the given day."""
+        # Time of use (TOU) periods define the tariff schedule within a season
+        tou_periods = self.seasons[season_name].get("tou_periods", {})
+        for period_name, period_group in tou_periods.items():
+            for period_def in period_group.get("periods", []):
+                if (times := _parse_period_times(period_def, base_day)) is None:
+                    continue
+                yield _build_event(
+                    self.key_base,
+                    season_name,
+                    period_name,
+                    self._get_price_for_period(season_name, period_name),
+                    *times,
+                )
 
     def _get_current_season(self, date_to_check: datetime) -> str | None:
         """Determine the active season for a given date."""
