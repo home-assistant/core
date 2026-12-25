@@ -333,6 +333,33 @@ async def test_subentry_add_already_configured_same_entry(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
+async def test_subentry_add_rejects_bracketed_ipv6_of_other_entry(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_ubus_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """An address entered bracketed is the same router: the add is rejected (§3.1)."""
+    mock_config_entry.add_to_hass(hass)
+    other = _zone_entry(hass, "zone.work", host="fd00::1")
+    other.add_to_hass(hass)
+
+    result = await _start_subentry_flow(hass, mock_config_entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input={**USER_INPUT, CONF_HOST: "[fd00::1]"}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "already_configured"}
+
+    # A fresh address creates the subentry: the rejection did not strand
+    # the flow.
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input={**USER_INPUT, CONF_HOST: OTHER_HOST}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
 @pytest.mark.parametrize("legacy", [False, True], ids=["cev2_subentry", "cev1_data"])
 async def test_subentry_add_already_configured_other_entry(
     hass: HomeAssistant,

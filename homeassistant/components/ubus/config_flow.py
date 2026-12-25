@@ -48,7 +48,7 @@ from .const import (
     SCHEMA_VERSION,
     SUBENTRY_TYPE_ROUTER,
 )
-from .coordinator import UbusConfigEntry, async_create_client
+from .coordinator import UbusConfigEntry, async_create_client, normalize_router_address
 
 ROUTER_DATA_SCHEMA = probatio.Schema(
     {
@@ -185,7 +185,7 @@ class UbusConfigFlow(ConfigFlow, domain=DOMAIN):
         # subsequent-entry refusal and conflict repair. Resolve the host against
         # both legacy entry data and CEV 2 subentry addresses before creating an
         # imported entry.
-        host: str = import_data[CONF_HOST]
+        host: str = normalize_router_address(import_data[CONF_HOST])
         if async_entry_for_router_address(self.hass, host) is not None:
             return self.async_abort(reason="already_configured")
 
@@ -196,7 +196,9 @@ class UbusConfigFlow(ConfigFlow, domain=DOMAIN):
         except UbusError, ValueError:
             return self.async_abort(reason="cannot_connect")
 
-        result = self.async_create_entry(title=host, data=import_data)
+        result = self.async_create_entry(
+            title=host, data={**import_data, CONF_HOST: host}
+        )
         # §11: the YAML import path is kept as-is and still creates one CEV 1
         # entry per YAML router; the CEV 1 → CEV 2 machinery migrates each one
         # at once (async_add awaits setup, and the version mismatch with this
@@ -218,7 +220,7 @@ class UbusRouterSubentryFlow(ConfigSubentryFlow):
         """Handle the initial subentry step."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            host: str = user_input[CONF_HOST]
+            host: str = normalize_router_address(user_input[CONF_HOST])
             entry = self._get_entry()
             if any(
                 subentry.data.get(CONF_HOST) == host
@@ -252,7 +254,9 @@ class UbusRouterSubentryFlow(ConfigSubentryFlow):
                         errors["base"] = "already_configured"
                     else:
                         return self.async_create_entry(
-                            title=host, data=user_input, unique_id=host
+                            title=host,
+                            data={**user_input, CONF_HOST: host},
+                            unique_id=host,
                         )
         return self.async_show_form(
             step_id="user", data_schema=ROUTER_DATA_SCHEMA, errors=errors
@@ -266,7 +270,7 @@ class UbusRouterSubentryFlow(ConfigSubentryFlow):
         subentry = self._get_reconfigure_subentry()
         errors: dict[str, str] = {}
         if user_input is not None:
-            host: str = user_input[CONF_HOST]
+            host: str = normalize_router_address(user_input[CONF_HOST])
             if any(
                 other.subentry_id != subentry.subentry_id
                 and other.data.get(CONF_HOST) == host
@@ -307,7 +311,7 @@ class UbusRouterSubentryFlow(ConfigSubentryFlow):
                             subentry,
                             unique_id=host,
                             title=host,
-                            data=user_input,
+                            data={**user_input, CONF_HOST: host},
                         )
         return self.async_show_form(
             step_id="reconfigure",

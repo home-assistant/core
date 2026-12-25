@@ -227,6 +227,23 @@ class PollOutcome:
     read_at: datetime
 
 
+def normalize_router_address(address: str) -> str:
+    """Return a router address in canonical form (§3.1).
+
+    ``fd00::1`` and ``[fd00::1]`` are one router: brackets around IPv6
+    literals are stripped, IPs take their canonical form, hostnames are
+    lowercased. Uniqueness checks and queue keys compare canonical to
+    canonical, so an address entered two ways is one router.
+    """
+    address = address.strip()
+    if address.startswith("[") and address.endswith("]"):
+        address = address[1:-1]
+    try:
+        return str(ip_address(address))
+    except ValueError:
+        return address.lower()
+
+
 # ---------------------------------------------------------------------------
 # Per-router bookkeeping (DESIGN.md §4)
 # ---------------------------------------------------------------------------
@@ -239,7 +256,7 @@ class _UbusHost:
         """Initialize the host from a router subentry."""
         self._data: Mapping[str, Any] = dict(subentry.data)
         self.signature = _signature(self._data, subentry.title, subentry.unique_id)
-        self.address: str = self._data[CONF_HOST]
+        self.address: str = normalize_router_address(self._data[CONF_HOST])
         self.dhcp_software: str = self._data.get(
             CONF_DHCP_SOFTWARE, DEFAULT_DHCP_SOFTWARE
         )

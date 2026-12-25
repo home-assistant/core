@@ -46,7 +46,12 @@ from .const import (
     ISSUE_ZONE_MISSING,
     SUBENTRY_TYPE_ROUTER,
 )
-from .coordinator import UbusConfigEntry, UbusZoneCoordinator, read_window
+from .coordinator import (
+    UbusConfigEntry,
+    UbusZoneCoordinator,
+    normalize_router_address,
+    read_window,
+)
 from .engine import PresenceEngine, transfer_client_device
 
 _LOGGER = logging.getLogger(__name__)
@@ -192,12 +197,19 @@ def async_entry_for_router_address(
 
 
 def _entry_configures_address(entry: UbusConfigEntry, address: str) -> bool:
-    """Return whether an entry configures the router address (any version)."""
-    if entry.data.get(CONF_HOST) == address:
+    """Return whether an entry configures the router address (any version).
+
+    Both sides compare in canonical form (§3.1), so an address stored in a
+    non-canonical form still matches the same router entered canonically.
+    """
+    canonical = normalize_router_address(address)
+    stored = entry.data.get(CONF_HOST)
+    if stored is not None and normalize_router_address(stored) == canonical:
         return True
     return any(
         subentry.subentry_type == SUBENTRY_TYPE_ROUTER
-        and subentry.data.get(CONF_HOST) == address
+        and (host := subentry.data.get(CONF_HOST)) is not None
+        and normalize_router_address(host) == canonical
         for subentry in entry.subentries.values()
     )
 

@@ -45,6 +45,7 @@ from homeassistant.components.ubus.const import (
 from homeassistant.components.ubus.coordinator import (
     UbusZoneCoordinator,
     async_create_client,
+    normalize_router_address,
     read_window,
 )
 from homeassistant.components.ubus.engine import PresenceEngine
@@ -951,6 +952,35 @@ async def test_window_shrink_rejudges_retained_views_at_once(
     # The sighting aged out under the new window; the zone still lists the
     # phone, so no absence is attested either: unavailable, not stale home.
     assert engine.async_get_verdict(MAC_PHONE).available is False
+
+
+@pytest.mark.parametrize(
+    ("given", "canonical"),
+    [
+        ("fd00::1", "fd00::1"),
+        ("[fd00::1]", "fd00::1"),
+        ("0:0:0:0:0:0:0:1", "::1"),
+        ("  [FD00::1]  ", "fd00::1"),
+        ("10.0.0.1", "10.0.0.1"),
+        ("Router.Local", "router.local"),
+    ],
+)
+def test_normalize_router_address(given: str, canonical: str) -> None:
+    """Addresses compare and key in canonical form (§3.1)."""
+    assert normalize_router_address(given) == canonical
+
+
+async def test_host_address_is_stored_canonical(
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+    mock_ubus_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A bracketed IPv6 literal enters the host as its canonical form (§3.1)."""
+    entry = _entry(hass, host="[fd00::1]")
+    coordinator = _coordinator(hass, engine, entry)
+    await _interval_round(hass, freezer)
+    assert coordinator.router_addresses == {_subentry(entry).subentry_id: "fd00::1"}
 
 
 async def test_rehost_restarts_the_never_answered_clock(

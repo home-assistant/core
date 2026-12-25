@@ -285,6 +285,12 @@ entry end in that same reload. The entry's own setup removes its
 repair issues once it loads cleanly, and Core removes them when the entry is
 deleted, so a repair never outlives the defect.
 
+Router addresses are canonicalized the same way MACs are: brackets around
+IPv6 literals stripped, IPs in canonical form, hostnames lowercased, as they
+enter the system and on both sides of every comparison — cross-entry and
+subentry uniqueness, queue keys — so an address entered two ways is one
+router.
+
 Binding to a zone means binding to a real Home Assistant **zone** entity
 (`zone.home`, `zone.vacation_home`, …) — the thing the rest of Home Assistant
 already reasons about in terms of latitude, longitude, and radius. The zone is
@@ -500,7 +506,8 @@ running for this address”, “which polls are running”, and the settle
 notification that wakes a skipped submitter — the drain below is
 internal to the queue.
 
-Its rules: at most one poll per router address (a second concurrent poll of
+Its rules: at most one poll per router address (addresses keyed in canonical
+form, §3.1; a second concurrent poll of
 the same router would only duplicate work the running poll already answers),
 at most `MAX_CONCURRENT_POLLS` (8) polls in flight installation-wide, and
 at most one deferred entry per address. An address belongs to exactly one
@@ -1400,6 +1407,12 @@ Ownership is unchanged by the cycle — the same entry, the same sightings.
 The design's claims are only as good as the tests that pin them. At the very
 least, the rewrite's suite must establish:
 
+- **The five revision regressions, provably.** A poll in which every interface
+  vanishes publishes nothing and raises the no-interfaces repair; a shrunken
+  keep-home window re-judges retained views at once and attests nothing from
+  expired evidence; a lapsed witness vetoes through a stale `complete` flag;
+  a YAML zone blink stands down the zone-removal re-check; and an address
+  entered bracketed is refused as the same router.
 - **Every case of §8's rule, provably.** Unit tests for the
   presence engine drive synthetic sightings and assert the resulting state,
   `in_zones`, `source`, and `hostname` for each case — a fresh sighting holding
