@@ -1,5 +1,6 @@
 """Test the Control4 integration setup."""
 
+import logging
 from unittest.mock import MagicMock
 
 from pyControl4.error_handling import BadCredentials, C4CorruptResponse, C4Exception
@@ -67,6 +68,34 @@ async def test_setup_retries_when_first_poll_fails(
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
     assert hass.states.async_all() == []
+
+
+@pytest.mark.usefixtures("mock_c4_account")
+async def test_corrupt_response_body_not_logged(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_c4_director: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the body of an unparseable response stays out of the log.
+
+    Only the opt-in debug traceback still carries the original exception.
+    """
+    mock_c4_director.get_all_item_variable_value.side_effect = C4CorruptResponse(
+        "Could not parse JSON response (Expecting value): <html>secret-body</html>"
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert "Could not parse the response from the Control4 director" in caplog.text
+    logged = [
+        record
+        for record in caplog.records
+        if record.levelno >= logging.INFO and record.name.startswith("homeassistant")
+    ]
+    assert not any("secret-body" in record.getMessage() for record in logged)
+    assert not any(record.exc_info for record in logged)
 
 
 @pytest.mark.usefixtures("mock_c4_account", "mock_room_variables")
