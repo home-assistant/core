@@ -353,7 +353,17 @@ async def async_clear_removed_device_discovery_topics(
         if domain == DOMAIN
     }
     device_registry = dr.async_get(hass)
+    entity_registry = er.async_get(hass)
     mqtt_data = hass.data[DATA_MQTT]
+    main_device_ids = {
+        main_device_id,
+        *(
+            child_device.id
+            for child_device in dr.async_entries_for_parent_device(
+                device_registry, main_device_id
+            )
+        ),
+    }
     # The topics that describe the removed child device, with their origin
     child_device_topics: dict[str, str] = {}
     other_topics: set[str] = set()
@@ -362,6 +372,15 @@ async def async_clear_removed_device_discovery_topics(
         (
             disabled.discovery_data[ATTR_DISCOVERY_PAYLOAD]
             for disabled in mqtt_data.discovery_discovered_and_disabled.values()
+            # A disabled entity keeps an update, even when its device rejected it
+            if (
+                entity_id := entity_registry.entities.get_entity_id(
+                    disabled.registry_key
+                )
+            )
+            is None
+            or (entity_entry := entity_registry.async_get(entity_id)) is None
+            or entity_entry.device_id in main_device_ids
         ),
         (
             discovery_data[ATTR_DISCOVERY_PAYLOAD]
@@ -407,7 +426,6 @@ async def async_clear_removed_device_discovery_topics(
         for config in configs
         if CONF_UNIQUE_ID in config
     }
-    entity_registry = er.async_get(hass)
     # Entities from YAML or a subentry add the device again, also on a child device
     configured_entity_ids = sorted(
         entity_entry.entity_id

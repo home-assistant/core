@@ -2178,13 +2178,20 @@ async def test_remove_child_device_after_reverted_parent_change(
     )
 
 
+@pytest.mark.parametrize(
+    "disabled_by",
+    [
+        pytest.param(None, id="enabled"),
+        pytest.param(er.RegistryEntryDisabler.USER, id="disabled_before_move"),
+    ],
+)
 async def test_remove_parent_device_child_device_failed_to_move_to(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     mqtt_mock_entry: MqttMockHAClientGenerator,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
-    caplog: pytest.LogCaptureFixture,
+    disabled_by: er.RegistryEntryDisabler | None,
 ) -> None:
     """Test removing the parent device a child device could not be moved to."""
     mqtt_mock = await mqtt_mock_entry()
@@ -2196,10 +2203,13 @@ async def test_remove_parent_device_child_device_failed_to_move_to(
     }
     async_fire_mqtt_message(hass, DEVICE_TOPIC, json.dumps(payload))
     await hass.async_block_till_done()
+    entity_id = entity_registry.async_get_entity_id("switch", DOMAIN, "sw1")
+    assert entity_id is not None
+    entity_registry.async_update_entity(entity_id, disabled_by=disabled_by)
+    await hass.async_block_till_done()
     payload["dev"] = {"ids": ["other"], "name": "Other"}
     async_fire_mqtt_message(hass, DEVICE_TOPIC, json.dumps(payload))
     await hass.async_block_till_done()
-    assert REGISTRATION_WARNING in caplog.text
     other = _get_device(hass, device_registry, "other")
     assert other is not None
     mqtt_mock.async_publish.reset_mock()
