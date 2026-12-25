@@ -572,11 +572,19 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
         if self._shutdown:
             return
         state = self._routers.get(subentry_id)
-        # Discard if the subentry was removed or the router replaced (rehost),
-        # or if the router was reconfigured mid-poll (stale signature).
+        # Discard if the subentry was removed or the router replaced (rehost).
         if state is None or state.host is not host:
             return
-        if host.signature != expected_signature:
+        # The live subentry is the authority until the next reconcile adopts
+        # a change: a poll can settle after the user removed or reconfigured
+        # the subentry but before the deferred reconcile runs, and the cached
+        # host still matches it. Obsolete sightings or failures against a
+        # removed or superseded subentry are discarded, not applied (§6).
+        subentry = self.config_entry.subentries.get(subentry_id)
+        if subentry is None or (
+            _signature(subentry.data, subentry.title, subentry.unique_id)
+            != expected_signature
+        ):
             return
         if outcome is STALE_OUTCOME or (
             not isinstance(outcome, Exception)

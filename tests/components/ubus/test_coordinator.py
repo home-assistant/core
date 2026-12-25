@@ -419,6 +419,50 @@ async def test_removed_subentry_drops_stamps_closes_repairs_and_attests_absence(
     assert engine.async_get_verdict(MAC_PHONE).state == STATE_NOT_HOME
 
 
+async def test_apply_discards_outcomes_for_removed_or_reconfigured_subentries(
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+    mock_ubus_client: MagicMock,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """An outcome settling before the reconcile is checked against the live subentry (§6).
+
+    A poll can settle after the user reconfigured or removed its subentry but
+    before the deferred reconcile adopts the change: the cached host still
+    matches it, so the live subentry's existence and signature are the
+    authority — an obsolete failure must not raise a repair for a router the
+    entry no longer configures in that shape.
+    """
+    entry = _entry(hass)
+    coordinator = _coordinator(hass, engine, entry)
+    await _interval_round(hass, freezer)
+    subentry_id = _subentry(entry).subentry_id
+    state = coordinator._routers[subentry_id]
+    host = state.host
+    issue_id = f"{ISSUE_INVALID_AUTH}_{subentry_id}"
+
+    # The reconfigure in flight: the cached host keeps the old fingerprint
+    # while the live data has changed — the obsolete failure is discarded.
+    hass.config_entries.async_update_subentry(
+        entry,
+        _subentry(entry),
+        data={**MOCK_CONFIG, CONF_PASSWORD: "newpass"},
+    )
+    coordinator._async_apply(
+        subentry_id, host, host.signature, UbusAuthenticationError("nope")
+    )
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+    # The removal in flight: the subentry is gone from the live entry — the
+    # obsolete failure is discarded against its absence.
+    hass.config_entries.async_remove_subentry(entry, subentry_id)
+    coordinator._async_apply(
+        subentry_id, host, host.signature, UbusAuthenticationError("nope")
+    )
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
 async def test_address_change_clears_the_retained_table(
     hass: HomeAssistant,
     engine: PresenceEngine,
