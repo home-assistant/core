@@ -50,9 +50,11 @@ async def test_valid_state(
     assert state.attributes["updated"] == "2017-08-03 03:00:00"
     assert state.attributes["sites"] == 2
     assert state.attributes["friendly_name"] == "Merton Air Quality"
+    assert state.attributes["options"] == ["Low", "Moderate", "High", "Very Poor"]
 
     entity_entry = entity_registry.async_get("sensor.merton_air_quality")
     assert entity_entry is not None
+    assert entity_entry.original_device_class == "enum"
     assert entity_entry == snapshot(name="entity")
     assert device_registry.async_get(entity_entry.device_id) == snapshot(name="device")
 
