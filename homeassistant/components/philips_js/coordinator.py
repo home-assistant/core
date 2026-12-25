@@ -13,8 +13,8 @@ from haphilipsjs import (
 )
 from haphilipsjs.typing import SystemType
 
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -136,26 +136,26 @@ class PhilipsTVDataUpdateCoordinator(DataUpdateCoordinator[None]):
         super()._unschedule_refresh()
         self._async_notify_stop()
 
-    @callback
-    @override
-    def _async_refresh_finished(self) -> None:
-        """Update entities, their availability depends on the type of failure."""
-        # Listeners are not updated when a failure follows another failure
-        if not self.last_update_success:
-            self.async_update_listeners()
-
     @override
     async def _async_update_data(self):
         """Fetch the latest data from the source."""
         try:
             reachable = await self.api.update()
+            self._async_notify_schedule()
         except AutenticationFailure as exception:
             raise ConfigEntryAuthFailed(str(exception)) from exception
         except GeneralFailure as exception:
             raise UpdateFailed(str(exception)) from exception
 
-        if not reachable:
+        # Turn on triggers are attached only when Home Assistant is running
+        if (
+            not reachable
+            and self.config_entry.state is ConfigEntryState.LOADED
+            and self.hass.state is CoreState.running
+        ):
+            # Listeners are not updated when a failure follows another failure
+            if not self.last_update_success:
+                self.async_update_listeners()
             raise UpdateFailedUnreachable(
                 translation_domain=DOMAIN, translation_key="device_unreachable"
             )
-        self._async_notify_schedule()

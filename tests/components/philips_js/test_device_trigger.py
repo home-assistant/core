@@ -1,7 +1,7 @@
 """The tests for Philips TV device triggers."""
 
 from freezegun.api import FrozenDateTimeFactory
-from haphilipsjs import PhilipsTV
+from haphilipsjs import GeneralFailure, PhilipsTV
 import pytest
 from pytest_homeassistant.common import async_get_device_automations
 from pytest_unordered import unordered
@@ -9,7 +9,7 @@ from pytest_unordered import unordered
 from homeassistant.components import automation
 from homeassistant.components.device_automation import DeviceAutomationType
 from homeassistant.components.philips_js.const import DOMAIN
-from homeassistant.const import Platform
+from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
@@ -53,9 +53,6 @@ async def test_if_fires_on_turn_on_request(
 ) -> None:
     """Test the turn_on trigger fires when turning on an unreachable TV."""
 
-    set_reachable(mock_tv, False)
-    await async_poll(hass, freezer)
-
     assert await async_setup_component(
         hass,
         automation.DOMAIN,
@@ -79,6 +76,15 @@ async def test_if_fires_on_turn_on_request(
             ]
         },
     )
+
+    mock_tv.update.side_effect = GeneralFailure
+    await async_poll(hass, freezer)
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+    mock_tv.update.side_effect = None
+    set_reachable(mock_tv, False)
+    await async_poll(hass, freezer)
+    assert hass.states.get(entity_id).state == STATE_OFF
 
     await hass.services.async_call(
         domain,
