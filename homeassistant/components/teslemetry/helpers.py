@@ -171,12 +171,20 @@ async def async_verify_local_gateway(
     async with create_powerwall_client(
         hass, host, password, key_pem, legacy_gateway=legacy_gateway
     ) as client:
-        check_gateway_din(await client.connect(), gateway_din)
+        din = await client.connect()
+        # The part number tells a leader Powerwall from a Backup Gateway.
+        LOGGER.debug(
+            "Powerwall at %s accepted the password, part number %s",
+            host,
+            din.split("-", 1)[0],
+        )
+        check_gateway_din(din, gateway_din)
         try:
             # connect() passed the password, so a failure here is key rejection.
             await client.get_status()
         except PowerwallAuthenticationError as err:
             raise PowerwallKeyRejectedError from err
+        LOGGER.info("Powerwall at %s verified for local control", host)
 
 
 async def async_get_ble_parent(hass: HomeAssistant) -> TeslaBluetooth:
@@ -299,6 +307,20 @@ async def handle_energy_site_command(
             translation_domain=DOMAIN,
             translation_key="local_command_failed",
         ) from e
+
+
+async def handle_config_json_command(
+    hass: HomeAssistant,
+    entry: TeslemetryConfigEntry,
+    command: Awaitable[dict[str, Any]],
+) -> None:
+    """Handle a gateway config.json write, which is not applied if the file changed meanwhile."""
+    result = await handle_energy_site_command(hass, entry, command)
+    if not result["response"]["applied"]:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="config_not_applied",
+        )
 
 
 async def handle_vehicle_command(
