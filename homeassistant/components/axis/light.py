@@ -6,10 +6,10 @@ from typing import Any, override
 from axis.models.event import Event, EventTopic
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     ColorMode,
     LightEntity,
     LightEntityDescription,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -104,8 +104,10 @@ class AxisLight(AxisEventEntity, LightEntity):
         if not self.is_on:
             await self.hub.api.vapix.light_control.activate_light(self._light_id)
 
-        if ATTR_BRIGHTNESS in kwargs:
-            intensity = int((kwargs[ATTR_BRIGHTNESS] / 255) * self.max_intensity)
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            intensity = int(
+                (kwargs[LightServiceArgument.BRIGHTNESS] / 255) * self.max_intensity
+            )
             await self.hub.api.vapix.light_control.set_manual_intensity(
                 self._light_id, intensity
             )

@@ -15,8 +15,6 @@ from switchbot_api import (
 
 from homeassistant.components import climate as FanState
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
-    ATTR_TEMPERATURE,
     PRESET_BOOST,
     PRESET_COMFORT,
     PRESET_ECO,
@@ -25,6 +23,7 @@ from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
     ClimateEntityStateAttribute,
+    ClimateServiceArgument,
     HVACMode,
     RestoreClimate,
 )
@@ -193,9 +192,9 @@ class SwitchBotCloudAirConditioner(SwitchBotCloudEntity, RestoreClimate):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set target temperature."""
-        if (temperature := kwargs.get(ATTR_TEMPERATURE)) is None:
+        if (temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
             return
-        hvac_mode: HVACMode | None = kwargs.get(ATTR_HVAC_MODE)
+        hvac_mode: HVACMode | None = kwargs.get(ClimateServiceArgument.HVAC_MODE)
         if hvac_mode is not None:
             self._valid_mode_or_raise("hvac", hvac_mode, self.hvac_modes)
 
@@ -264,7 +263,9 @@ class SwitchBotCloudSmartRadiatorThermostat(SwitchBotCloudEntity, ClimateEntity)
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set target temperature."""
-        self._attr_native_target_temperature = kwargs["temperature"]
+        self._attr_native_target_temperature = kwargs[
+            ClimateServiceArgument.TEMPERATURE
+        ]
         await self.send_api_command(
             command=SmartRadiatorThermostatCommands.SET_MANUAL_MODE_TEMPERATURE,
             parameters=str(self._attr_native_target_temperature),

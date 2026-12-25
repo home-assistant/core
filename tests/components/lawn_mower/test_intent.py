@@ -9,7 +9,7 @@ from homeassistant.components.lawn_mower import (
     LawnMowerService,
     intent as lawn_mower_intent,
 )
-from homeassistant.const import ATTR_SUPPORTED_FEATURES
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import intent
 
@@ -22,7 +22,7 @@ async def test_start_lawn_mower_intent(hass: HomeAssistant) -> None:
     hass.states.async_set(
         entity_id,
         LawnMowerActivity.DOCKED,
-        {ATTR_SUPPORTED_FEATURES: LawnMowerEntityFeature.START_MOWING},
+        {EntityStateAttribute.SUPPORTED_FEATURES: LawnMowerEntityFeature.START_MOWING},
     )
     calls = async_mock_service(hass, DOMAIN, LawnMowerService.START_MOWING)
 
@@ -50,7 +50,7 @@ async def test_start_lawn_mower_without_name(hass: HomeAssistant) -> None:
     hass.states.async_set(
         entity_id,
         LawnMowerActivity.DOCKED,
-        {ATTR_SUPPORTED_FEATURES: LawnMowerEntityFeature.START_MOWING},
+        {EntityStateAttribute.SUPPORTED_FEATURES: LawnMowerEntityFeature.START_MOWING},
     )
     calls = async_mock_service(hass, DOMAIN, LawnMowerService.START_MOWING)
 
@@ -75,7 +75,7 @@ async def test_stop_lawn_mower_intent(hass: HomeAssistant) -> None:
     hass.states.async_set(
         entity_id,
         LawnMowerActivity.MOWING,
-        {ATTR_SUPPORTED_FEATURES: LawnMowerEntityFeature.DOCK},
+        {EntityStateAttribute.SUPPORTED_FEATURES: LawnMowerEntityFeature.DOCK},
     )
     calls = async_mock_service(hass, DOMAIN, LawnMowerService.DOCK)
 
@@ -103,7 +103,7 @@ async def test_stop_lawn_mower_without_name(hass: HomeAssistant) -> None:
     hass.states.async_set(
         entity_id,
         LawnMowerActivity.MOWING,
-        {ATTR_SUPPORTED_FEATURES: LawnMowerEntityFeature.DOCK},
+        {EntityStateAttribute.SUPPORTED_FEATURES: LawnMowerEntityFeature.DOCK},
     )
     calls = async_mock_service(hass, DOMAIN, LawnMowerService.DOCK)
 

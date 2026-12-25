@@ -9,7 +9,6 @@ See https://modelcontextprotocol.io/docs/concepts/architecture#implementation-ex
 
 from collections.abc import Callable
 from dataclasses import replace
-import json
 import logging
 from typing import Any, cast
 
@@ -20,8 +19,10 @@ import probatio
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import llm
+from homeassistant.helpers.json import json_dumps
 
 from .const import DOMAIN, STATELESS_LLM_API
+from .types import MCPRequestContext
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -45,9 +46,10 @@ def _format_tool(
         custom_serializer=custom_serializer,
         openapi_version="3.1.0",
     )
+    # to_openapi omits "properties" for an open object without declared keys.
     mcp_schema: dict[str, Any] = {
         "type": "object",
-        "properties": input_schema["properties"],
+        "properties": input_schema.get("properties", {}),
     }
     # Omitted by to_openapi when the tool has no required parameters.
     if required := input_schema.get("required"):
@@ -98,9 +100,14 @@ async def create_server(
     the client used to reach this instance and is used for absolute URLs.
     """
 
-    async def get_api_instance(ctx: ServerRequestContext[Any]) -> llm.APIInstance:
+    async def get_api_instance(
+        ctx: ServerRequestContext[Any, MCPRequestContext],
+    ) -> llm.APIInstance:
         """Get the LLM API selected."""
-        device_id = ctx.meta.get(META_DEVICE_ID) if ctx.meta else None
+        device_id: object = ctx.request.device_id if ctx.request is not None else None
+        # Request metadata is authoritative, including an explicit null device ID.
+        if ctx.meta is not None:
+            device_id = ctx.meta.get(META_DEVICE_ID, device_id)
         if device_id is not None and not isinstance(device_id, str):
             raise ValueError(f"{META_DEVICE_ID} must be a string")
 
@@ -165,6 +172,12 @@ async def create_server(
                 )
             ]
         )
+
+    async def handle_list_resource_templates(
+        ctx: ServerRequestContext[Any],
+        params: types.PaginatedRequestParams | None = None,
+    ) -> types.ListResourceTemplatesResult:
+        return types.ListResourceTemplatesResult(resource_templates=[])
 
     async def handle_read_resource(
         ctx: ServerRequestContext[Any],
@@ -233,7 +246,7 @@ async def create_server(
             content=[
                 types.TextContent(
                     type="text",
-                    text=json.dumps(tool_response.data, ensure_ascii=False),
+                    text=json_dumps(tool_response.data),
                 )
             ],
             is_error=tool_response.error,
@@ -251,6 +264,7 @@ async def create_server(
         on_list_prompts=handle_list_prompts,
         on_get_prompt=handle_get_prompt,
         on_list_resources=handle_list_resources,
+        on_list_resource_templates=handle_list_resource_templates,
         on_read_resource=handle_read_resource,
         on_list_tools=list_tools,
         on_call_tool=call_tool,

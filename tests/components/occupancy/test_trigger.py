@@ -18,7 +18,7 @@ from pytest_homeassistant.components.common import (
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.occupancy.trigger import TRIGGERS
-from homeassistant.const import ATTR_DEVICE_CLASS, STATE_OFF, STATE_ON
+from homeassistant.const import STATE_OFF, STATE_ON, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 
 
@@ -75,7 +75,7 @@ def test_trigger_target_support() -> None:
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
             required_filter_attributes={
-                ATTR_DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY
             },
             trigger_from_none=False,
         ),
@@ -84,7 +84,7 @@ def test_trigger_target_support() -> None:
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
             required_filter_attributes={
-                ATTR_DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY
             },
             trigger_from_none=False,
         ),
@@ -125,7 +125,7 @@ async def test_occupancy_trigger_binary_sensor_behavior_each(
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
             required_filter_attributes={
-                ATTR_DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY
             },
             trigger_from_none=False,
         ),
@@ -134,7 +134,7 @@ async def test_occupancy_trigger_binary_sensor_behavior_each(
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
             required_filter_attributes={
-                ATTR_DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY
             },
             trigger_from_none=False,
         ),
@@ -175,7 +175,7 @@ async def test_occupancy_trigger_binary_sensor_behavior_first(
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
             required_filter_attributes={
-                ATTR_DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY
             },
             trigger_from_none=False,
         ),
@@ -184,7 +184,7 @@ async def test_occupancy_trigger_binary_sensor_behavior_first(
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
             required_filter_attributes={
-                ATTR_DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY
             },
             trigger_from_none=False,
         ),

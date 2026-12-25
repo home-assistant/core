@@ -31,15 +31,33 @@ class MockModbusApi:
 
 # uint32 fields span 2 registers, big word order: [high_word, low_word].
 VENTILATION_HOLDING: dict[int, list[int]] = {
+    226: [0, 1],  # general.revisionstuer
     1174: [0, 3],  # general.wochentag
+    1048: [0, 1],  # carbon_dioxide.co2_measurement
+    1066: [0, 2],  # ventilation.aktive_luefterstufe
     202: [0, 123],  # outside_temperature.temp_aussenluft (scale 0.001 -> 0.123)
+    1092: [0, 4175],  # supply fan output (41.75%)
+    1094: [0, 6325],  # extract fan output (63.25%)
+    5002: [0, 4],  # ventilation.betriebsart: Automatikbetrieb
     5016: [0, 21000],  # room_temperature.temp_raumluft_soll (-> 21.0)
+    5038: [0, 7200],  # boost_functions_ventilation party duration (-> 120 min)
+    5492: [0, 0],  # boost_functions_ventilation heating boost disabled
+    5494: [0, 3600],  # boost_functions_ventilation heating boost duration (-> 60 min)
+    5496: [0, 1000],  # boost_functions_ventilation temperature increase (-> 1 K)
 }
 HEAT_PUMP_HOLDING: dict[int, list[int]] = {
+    222: [0, 1],  # heat_pump.wp_hochdruck
+    224: [0, 0],  # heat_pump.wp_niederdruck
+    910: [0, 60],  # compressor runtime in minutes (1 h)
+    916: [0, 90],  # liquid refrigerant valve runtime (1.5 h)
+    918: [0, 120],  # hot gas valve runtime (2 h)
+    920: [0, 150],  # air condenser valve runtime (2.5 h)
+    922: [0, 180],  # electric heater runtime (3 h)
     1044: [0, 1],  # heat_pump.waermepumpe
     1314: [0, 1],  # heat_pump.wp_status: Wärmepumpe aus
     212: [0, 45000],  # hot_water_heat_pump.warmwasser_speicher_oben (-> 45.0)
     1212: [0, 45],  # hot_water_heat_pump.wp_vorruebergehende_boilertemperatur
+    5036: [0, 0],  # boost_functions_heat_pump bathroom boost disabled
     5064: [0, 50000],  # hot_water_heat_pump.wp_brauchwasser_soll_temp (-> 50.0)
 }
 

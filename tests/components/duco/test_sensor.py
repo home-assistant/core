@@ -29,6 +29,9 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from . import async_fire_coordinator_update, setup_platform_integration
 
 FILTER_REMAINING_ENTITY_ID = "sensor.living_filter_remaining"
+BOX_HUMIDITY_ENTITY_ID = "sensor.living_humidity"
+BOX_CO2_ENTITY_ID = "sensor.living_carbon_dioxide"
+BOX_IAQ_CO2_ENTITY_ID = "sensor.living_co2_air_quality_index"
 VENTILATION_TEMPERATURE_ENTITY_IDS = (
     "sensor.living_outdoor_air_temperature",
     "sensor.living_supply_air_temperature",
@@ -172,6 +175,89 @@ async def test_sensor_entities_state(
 ) -> None:
     """Test that sensor entities are created with the correct state."""
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+
+async def test_box_humidity_without_sensor_data_on_bsrh_node(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_duco_client: AsyncMock,
+    mock_sensor_nodes: list[Node],
+) -> None:
+    """Test firmware that reports humidity only on the box."""
+    box_node = replace(mock_sensor_nodes[0], sensor=NodeSensorInfo(rh=61, iaq_rh=87))
+    humidity_node = next(
+        node for node in mock_sensor_nodes if node.general.node_type == NodeType.BSRH
+    )
+    mock_duco_client.async_get_nodes.return_value = [
+        box_node,
+        replace(humidity_node, sensor=None),
+    ]
+
+    await setup_platform_integration(hass, mock_config_entry, [Platform.SENSOR])
+
+    state = hass.states.get(BOX_HUMIDITY_ENTITY_ID)
+    assert state is not None
+    assert state.state == "61.0"
+    assert hass.states.get(BOX_CO2_ENTITY_ID) is None
+    assert entity_registry.async_get(BOX_IAQ_CO2_ENTITY_ID) is None
+
+    entry = entity_registry.async_get("sensor.living_humidity_air_quality_index")
+    assert entry is not None
+    assert entry.disabled_by == er.RegistryEntryDisabler.INTEGRATION
+
+    state = hass.states.get("sensor.bathroom_rh_humidity")
+    assert state is not None
+    assert state.state == STATE_UNKNOWN
+
+
+async def test_box_co2_discovered_on_refresh_with_separate_sensor_node(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_duco_client: AsyncMock,
+    mock_sensor_nodes: list[Node],
+    dynamic_sensor_nodes: dict[int, Node],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test that box CO2 appears on refresh without replacing the BSCO2 entity."""
+    box_node = mock_sensor_nodes[0]
+    other_nodes = [*mock_sensor_nodes[1:], dynamic_sensor_nodes[202]]
+    mock_duco_client.async_get_nodes.return_value = [box_node, *other_nodes]
+
+    await setup_platform_integration(hass, mock_config_entry, [Platform.SENSOR])
+
+    assert hass.states.get(BOX_CO2_ENTITY_ID) is None
+
+    mock_duco_client.async_get_nodes.return_value = [
+        replace(box_node, sensor=NodeSensorInfo(co2=421)),
+        *other_nodes,
+    ]
+    await async_fire_coordinator_update(hass, freezer)
+
+    state = hass.states.get(BOX_CO2_ENTITY_ID)
+    assert state is not None
+    assert state.state == "421"
+    assert hass.states.get(BOX_HUMIDITY_ENTITY_ID) is None
+    assert entity_registry.async_get(BOX_IAQ_CO2_ENTITY_ID) is None
+
+    state = hass.states.get("sensor.new_box_co2_sensor_carbon_dioxide")
+    assert state is not None
+    assert state.state == "421"
+
+    mock_duco_client.async_get_nodes.return_value = [
+        replace(box_node, sensor=NodeSensorInfo(iaq_co2=100)),
+        *other_nodes,
+    ]
+    await async_fire_coordinator_update(hass, freezer)
+
+    state = hass.states.get(BOX_CO2_ENTITY_ID)
+    assert state is not None
+    assert state.state == STATE_UNKNOWN
+
+    entry = entity_registry.async_get(BOX_IAQ_CO2_ENTITY_ID)
+    assert entry is not None
+    assert entry.disabled_by == er.RegistryEntryDisabler.INTEGRATION
 
 
 @pytest.mark.usefixtures("init_integration")

@@ -31,7 +31,7 @@ from homeassistant.components.zha.helpers import (
     get_zha_gateway,
     get_zha_gateway_proxy,
 )
-from homeassistant.const import ATTR_DEVICE_CLASS, STATE_UNKNOWN, Platform
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
 
@@ -189,7 +189,7 @@ async def test_event_entity(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == device_class
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == device_class
     assert state.attributes[EventEntityCapabilityAttribute.EVENT_TYPES] == event_types
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] is None
 

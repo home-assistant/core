@@ -9,17 +9,12 @@ import pytest
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.fan import (
-    ATTR_PERCENTAGE,
-    ATTR_PRESET_MODE,
     DOMAIN as FAN_DOMAIN,
-    SERVICE_SET_PERCENTAGE,
-    SERVICE_SET_PRESET_MODE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
+    FanEntityStateAttribute,
     FanService,
     FanServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, Platform, TargetKey
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_registry import EntityRegistry
@@ -103,44 +98,44 @@ async def test_rpc_fan_state(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == expected_state
-    assert state.attributes[ATTR_PERCENTAGE] == expected_percentage
-    assert state.attributes[ATTR_PRESET_MODE] == expected_preset
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == expected_percentage
+    assert state.attributes[FanEntityStateAttribute.PRESET_MODE] == expected_preset
 
 
 @pytest.mark.parametrize(
     ("service", "service_data", "expected_call"),
     [
-        (SERVICE_TURN_ON, {}, call(0, "manual", on=True, speed=None)),
+        (FanService.TURN_ON, {}, call(0, "manual", on=True, speed=None)),
         (
-            SERVICE_TURN_ON,
-            {ATTR_PERCENTAGE: 30},
+            FanService.TURN_ON,
+            {FanServiceArgument.PERCENTAGE: 30},
             call(0, "manual", on=True, speed=30),
         ),
         (
-            SERVICE_TURN_ON,
-            {ATTR_PERCENTAGE: 0},
+            FanService.TURN_ON,
+            {FanServiceArgument.PERCENTAGE: 0},
             call(0, "manual", on=False),
         ),
-        (SERVICE_TURN_ON, {ATTR_PRESET_MODE: "auto"}, call(0, "auto")),
+        (FanService.TURN_ON, {FanServiceArgument.PRESET_MODE: "auto"}, call(0, "auto")),
         (
-            SERVICE_TURN_ON,
-            {ATTR_PRESET_MODE: "manual"},
+            FanService.TURN_ON,
+            {FanServiceArgument.PRESET_MODE: "manual"},
             call(0, "manual", on=True, speed=None),
         ),
-        (SERVICE_TURN_OFF, {}, call(0, "manual", on=False)),
+        (FanService.TURN_OFF, {}, call(0, "manual", on=False)),
         (
-            SERVICE_SET_PERCENTAGE,
-            {ATTR_PERCENTAGE: 80},
+            FanService.SET_PERCENTAGE,
+            {FanServiceArgument.PERCENTAGE: 80},
             call(0, "manual", on=True, speed=80),
         ),
         (
-            SERVICE_SET_PERCENTAGE,
-            {ATTR_PERCENTAGE: 0},
+            FanService.SET_PERCENTAGE,
+            {FanServiceArgument.PERCENTAGE: 0},
             call(0, "manual", on=False),
         ),
         (
-            SERVICE_SET_PRESET_MODE,
-            {ATTR_PRESET_MODE: "auto"},
+            FanService.SET_PRESET_MODE,
+            {FanServiceArgument.PRESET_MODE: "auto"},
             call(0, "auto"),
         ),
     ],
@@ -158,7 +153,7 @@ async def test_rpc_fan_services(
     await hass.services.async_call(
         FAN_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID, **service_data},
+        {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
         blocking=True,
     )
 

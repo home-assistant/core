@@ -753,60 +753,17 @@ async def _async_find_timer(
     """Match a single timer with constraints or raise an error."""
     hass = intent_obj.hass
     device_id = intent_obj.device_id
-    matching_timers = await _async_get_voice_timers(intent_obj, POLICY_CONTROL)
-    has_filter = False
+    matching_timers = _filter_timers_by_slots(
+        await _async_get_voice_timers(intent_obj, POLICY_CONTROL), slots
+    )
 
     if status is not None:
-        has_filter = True
-        matching_timers = [t for t in matching_timers if t.item.status == status]
+        timers_in_status = [t for t in matching_timers if t.item.status == status]
+        # A named timer already in the status is kept, so the action is a no-op
+        if timers_in_status or not _has_timer_filter(slots):
+            matching_timers = timers_in_status
 
-        if len(matching_timers) == 1:
-            # Only 1 match
-            return matching_timers[0]
-
-    # Search by name first
-    name: str | None = None
-    if "name" in slots:
-        has_filter = True
-        name = slots["name"]["value"]
-        assert name is not None
-        name_norm = _normalize_name(name)
-
-        matching_timers = [t for t in matching_timers if t.name_normalized == name_norm]
-        if len(matching_timers) == 1:
-            # Only 1 match
-            return matching_timers[0]
-
-    # Search by area name
-    area_name: str | None = None
-    if "area" in slots:
-        has_filter = True
-        area_name = slots["area"]["value"]
-        assert area_name is not None
-        area_name_norm = _normalize_name(area_name)
-
-        matching_timers = [t for t in matching_timers if t.area_name == area_name_norm]
-        if len(matching_timers) == 1:
-            # Only 1 match
-            return matching_timers[0]
-
-    # Use starting time to disambiguate
-    start_total_seconds: int | None = None
-    if _has_start_time(slots):
-        has_filter = True
-        start_total_seconds = _get_total_seconds(slots, "start_")
-        matching_timers = [
-            t
-            for t in matching_timers
-            if round(t.item.created_duration.total_seconds()) == start_total_seconds
-        ]
-
-        if len(matching_timers) == 1:
-            # Only 1 match remaining
-            return matching_timers[0]
-
-    if (not has_filter) and (len(matching_timers) == 1):
-        # Only 1 match remaining with no filter
+    if len(matching_timers) == 1:
         return matching_timers[0]
 
     # Use device id
@@ -846,10 +803,9 @@ async def _async_find_timer(
         raise MultipleTimersMatchedError
 
     _LOGGER.warning(
-        "Timer not found: name=%s, area=%s, start_seconds=%s, device_id=%s",
-        name,
-        area_name,
-        start_total_seconds,
+        "Timer not found: slots=%s, status=%s, device_id=%s",
+        {key: slot["value"] for key, slot in slots.items()},
+        status,
         device_id,
     )
 
@@ -862,46 +818,11 @@ async def _async_find_timers(
     """Match multiple timers with constraints or raise an error."""
     hass = intent_obj.hass
     device_id = intent_obj.device_id
-    matching_timers = await _async_get_voice_timers(intent_obj, permission)
+    matching_timers = _filter_timers_by_slots(
+        await _async_get_voice_timers(intent_obj, permission), slots
+    )
 
-    # Filter by name first
-    name: str | None = None
-    if "name" in slots:
-        name = slots["name"]["value"]
-        assert name is not None
-        name_norm = _normalize_name(name)
-
-        matching_timers = [t for t in matching_timers if t.name_normalized == name_norm]
-        if not matching_timers:
-            # No matches
-            return matching_timers
-
-    # Filter by area name
-    area_name: str | None = None
-    if "area" in slots:
-        area_name = slots["area"]["value"]
-        assert area_name is not None
-        area_name_norm = _normalize_name(area_name)
-
-        matching_timers = [t for t in matching_timers if t.area_name == area_name_norm]
-        if not matching_timers:
-            # No matches
-            return matching_timers
-
-    # Use starting time to filter, if present
-    if _has_start_time(slots):
-        start_total_seconds = _get_total_seconds(slots, "start_")
-        matching_timers = [
-            t
-            for t in matching_timers
-            if round(t.item.created_duration.total_seconds()) == start_total_seconds
-        ]
-        if not matching_timers:
-            # No matches
-            return matching_timers
-
-    if not device_id:
-        # Can't order using area/floor
+    if not matching_timers or not device_id:
         return matching_timers
 
     # Use device id to order remaining timers
@@ -931,6 +852,34 @@ async def _async_find_timers(
     matching_timers.sort(key=area_floor_sort)
 
     return matching_timers
+
+
+def _filter_timers_by_slots(
+    timers: list[_VoiceTimer], slots: dict[str, Any]
+) -> list[_VoiceTimer]:
+    """Return the timers that match every name, area and starting duration slot."""
+    if "name" in slots:
+        name_norm = _normalize_name(slots["name"]["value"])
+        timers = [t for t in timers if t.name_normalized == name_norm]
+
+    if "area" in slots:
+        area_name_norm = _normalize_name(slots["area"]["value"])
+        timers = [t for t in timers if t.area_name == area_name_norm]
+
+    if _has_start_time(slots):
+        start_total_seconds = _get_total_seconds(slots, "start_")
+        timers = [
+            t
+            for t in timers
+            if round(t.item.created_duration.total_seconds()) == start_total_seconds
+        ]
+
+    return timers
+
+
+def _has_timer_filter(slots: dict[str, Any]) -> bool:
+    """Return True if the slots name, place or time a specific timer."""
+    return "name" in slots or "area" in slots or _has_start_time(slots)
 
 
 def _normalize_name(name: str) -> str:
@@ -1141,7 +1090,7 @@ class StartTimerIntentHandler(intent.IntentHandler):
             return True
 
         # check for intent
-        if (await conversation_agent.async_recognize_intent(test_input)) is not None:
+        if await conversation_agent.async_recognize_intents(test_input):
             return True
 
         return False

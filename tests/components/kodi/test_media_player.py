@@ -3,12 +3,14 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
+import logging
+import math
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
+from aiohttp import ClientConnectionError
 from freezegun.api import FrozenDateTimeFactory
-from jsonrpc_base.jsonrpc import TransportError
-from pykodi import CannotConnectError
+from pykodi import CannotConnectError, ProtocolError, TransportError
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -22,31 +24,35 @@ from syrupy.filters import props
 
 from homeassistant.components.kodi.const import DOMAIN
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_ALBUM_NAME,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_EPISODE,
-    ATTR_MEDIA_POSITION,
-    ATTR_MEDIA_POSITION_UPDATED_AT,
-    ATTR_MEDIA_SEASON,
-    ATTR_MEDIA_SERIES_TITLE,
-    ATTR_MEDIA_TITLE,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
     SCAN_INTERVAL,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerState,
     MediaType,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_PICTURE,
+    ATTR_ENTITY_ID,
+    CONF_NAME,
     EVENT_HOMEASSISTANT_STARTED,
+    EVENT_HOMEASSISTANT_STOP,
+    EVENT_STATE_CHANGED,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
+    Platform,
 )
-from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.core import (
+    CoreState,
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    callback,
+)
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from . import AUDIO_PLAYER, VIDEO_PLAYER, set_idle, set_playing, setup_integration
-from .util import UUID
+from .util import UUID, login_page_error
 
 ENTITY_ID = "media_player.name"
 ATTR_DYNAMIC_RANGE = "dynamic_range"
@@ -75,6 +81,46 @@ async def advance_time(
     await hass.async_block_till_done()
 
 
+def allow_connect(connection: MagicMock) -> None:
+    """Let the next connects to Kodi succeed."""
+
+    async def connect() -> None:
+        connection.connected = True
+
+    connection.connect.side_effect = connect
+
+
+def hold_request(
+    mock_kodi: MagicMock, request_name: str
+) -> tuple[asyncio.Event, asyncio.Event]:
+    """Hold back the reply of a request until it is released.
+
+    Return the event set when the request is sent and the one that releases it.
+    """
+    request = getattr(mock_kodi, request_name)
+    reply = request.side_effect
+    requested = asyncio.Event()
+    released = asyncio.Event()
+
+    async def pending_request(*args: Any) -> Any:
+        result = reply(*args) if reply else request.return_value
+        requested.set()
+        await released.wait()
+        return result
+
+    request.side_effect = pending_request
+    return requested, released
+
+
+def entity_states(events: list[Event[EventStateChangedData]]) -> list[str]:
+    """Return the states written for the media player."""
+    return [
+        event.data["new_state"].state
+        for event in events
+        if event.data["entity_id"] == ENTITY_ID
+    ]
+
+
 async def start_home_assistant(hass: HomeAssistant) -> None:
     """Announce that Home Assistant has started."""
     hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
@@ -100,13 +146,64 @@ async def test_entity_and_device(
     snapshot: SnapshotAssertion,
 ) -> None:
     """Test the registered entity and device."""
-    await setup_integration(hass, mock_config_entry)
+    with patch("homeassistant.components.kodi.PLATFORMS", [Platform.MEDIA_PLAYER]):
+        await setup_integration(hass, mock_config_entry)
 
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
     devices = dr.async_entries_for_config_entry(
         device_registry, mock_config_entry.entry_id
     )
     assert devices == snapshot(name="devices")
+
+
+@pytest.mark.parametrize(
+    "can_subscribe",
+    [pytest.param(True, id="websocket"), pytest.param(False, id="http")],
+)
+async def test_added_with_the_state_of_kodi(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+) -> None:
+    """Test the media player is added and reloaded with the state Kodi reports."""
+    allow_connect(mock_connection)
+    await set_playing(hass, mock_kodi)
+    players = mock_kodi.get_players.return_value
+
+    async def get_players() -> list[dict[str, Any]]:
+        await asyncio.sleep(0)
+        return players
+
+    mock_kodi.get_players.side_effect = get_players
+    events = async_capture_events(hass, EVENT_STATE_CHANGED)
+
+    await setup_integration(hass, mock_config_entry)
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entity_states(events) == [
+        MediaPlayerState.PLAYING,
+        STATE_UNAVAILABLE,
+        MediaPlayerState.PLAYING,
+    ]
+
+
+@websocket
+async def test_websocket_added_without_kodi(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+) -> None:
+    """Test the media player is added without a request while Kodi is off."""
+    mock_connection.connected = False
+    mock_connection.connect.side_effect = CannotConnectError
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.OFF
+    mock_kodi.get_players.assert_not_awaited()
 
 
 @pytest.mark.usefixtures("mock_connection")
@@ -167,7 +264,7 @@ async def test_polled_state_turns_off(
 
     state = hass.states.get(ENTITY_ID)
     assert state.state == MediaPlayerState.OFF
-    assert ATTR_MEDIA_TITLE not in state.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_TITLE not in state.attributes
 
 
 @pytest.mark.usefixtures("mock_connection")
@@ -202,7 +299,9 @@ async def test_state_attributes(
     await advance_time(hass, freezer, SCAN_INTERVAL)
 
     # The entity picture contains a random access token
-    assert hass.states.get(ENTITY_ID) == snapshot(exclude=props(ATTR_ENTITY_PICTURE))
+    assert hass.states.get(ENTITY_ID) == snapshot(
+        exclude=props(EntityStateAttribute.ENTITY_PICTURE)
+    )
 
 
 @pytest.mark.usefixtures("mock_connection", "mock_kodi")
@@ -255,7 +354,12 @@ async def test_media_title_fallback(
 
     await advance_time(hass, freezer, SCAN_INTERVAL)
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_MEDIA_TITLE] == expected_title
+    assert (
+        hass.states.get(ENTITY_ID).attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_TITLE
+        ]
+        == expected_title
+    )
 
 
 @pytest.mark.usefixtures("mock_connection")
@@ -291,7 +395,10 @@ async def test_media_content_type(
     await advance_time(hass, freezer, SCAN_INTERVAL)
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_CONTENT_TYPE] == expected_content_type
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE]
+        == expected_content_type
+    )
 
 
 @pytest.mark.usefixtures("mock_connection")
@@ -305,15 +412,20 @@ async def test_media_position_updated_at(
     await set_playing(hass, mock_kodi)
     await setup_integration(hass, mock_config_entry)
 
-    await advance_time(hass, freezer, SCAN_INTERVAL)
     first_update = dt_util.utcnow()
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_POSITION] == 4205
-    assert state.attributes[ATTR_MEDIA_POSITION_UPDATED_AT] == first_update
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 4205
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT]
+        == first_update
+    )
 
     await advance_time(hass, freezer, SCAN_INTERVAL)
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_POSITION_UPDATED_AT] == first_update
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT]
+        == first_update
+    )
 
     await set_playing(
         hass,
@@ -322,8 +434,11 @@ async def test_media_position_updated_at(
     )
     await advance_time(hass, freezer, SCAN_INTERVAL)
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_POSITION] == 4260
-    assert state.attributes[ATTR_MEDIA_POSITION_UPDATED_AT] == dt_util.utcnow()
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 4260
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT]
+        == dt_util.utcnow()
+    )
 
 
 @pytest.mark.usefixtures("mock_connection")
@@ -342,13 +457,19 @@ async def test_media_position_updated_at_after_idle(
     await advance_time(hass, freezer, SCAN_INTERVAL)
     state = hass.states.get(ENTITY_ID)
     assert state.state == MediaPlayerState.IDLE
-    assert ATTR_MEDIA_POSITION_UPDATED_AT not in state.attributes
+    assert (
+        MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT
+        not in state.attributes
+    )
 
     await set_playing(hass, mock_kodi)
     await advance_time(hass, freezer, SCAN_INTERVAL)
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_POSITION] == 4205
-    assert state.attributes[ATTR_MEDIA_POSITION_UPDATED_AT] == dt_util.utcnow()
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 4205
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT]
+        == dt_util.utcnow()
+    )
 
 
 @pytest.mark.usefixtures("mock_connection")
@@ -366,7 +487,7 @@ async def test_entity_picture(
 
     await advance_time(hass, freezer, SCAN_INTERVAL)
 
-    assert ATTR_ENTITY_PICTURE in hass.states.get(ENTITY_ID).attributes
+    assert EntityStateAttribute.ENTITY_PICTURE in hass.states.get(ENTITY_ID).attributes
     mock_kodi.thumbnail_url.assert_called_with("image://movie.jpg/")
 
 
@@ -536,7 +657,9 @@ async def test_websocket_player_notification(
 
     state = hass.states.get(ENTITY_ID)
     assert state.state == expected_state
-    assert state.attributes[ATTR_MEDIA_TITLE] == "Movie title"
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE] == "Movie title"
+    )
 
 
 @websocket
@@ -555,6 +678,415 @@ async def test_websocket_refresh_failure(
     await hass.async_block_till_done()
 
     assert hass.states.get(ENTITY_ID).state == MediaPlayerState.PAUSED
+
+
+async def stop_playback(connection: MagicMock) -> None:
+    """Let Kodi report that the playback stopped."""
+    connection.server.Player.OnStop(
+        "xbmc", {"end": False, "item": {"id": 1, "type": "movie"}}
+    )
+
+
+async def quit_kodi(connection: MagicMock) -> None:
+    """Let Kodi report that it quits."""
+    await connection.server.System.OnQuit("xbmc", None)
+
+
+REFRESH_REQUESTS = [
+    "get_players",
+    "get_application_properties",
+    "get_player_properties",
+    "get_playing_item_properties",
+]
+
+
+@websocket
+@pytest.mark.parametrize("request_name", REFRESH_REQUESTS)
+@pytest.mark.parametrize(
+    ("notification", "expected_state"),
+    [
+        pytest.param(stop_playback, MediaPlayerState.IDLE, id="stop"),
+        pytest.param(quit_kodi, MediaPlayerState.OFF, id="quit"),
+    ],
+)
+async def test_websocket_reset_during_refresh(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+    request_name: str,
+    notification: Callable[[MagicMock], Awaitable[None]],
+    expected_state: MediaPlayerState,
+) -> None:
+    """Test a stop or quit ends a refresh that waits for a reply."""
+    await set_playing(hass, mock_kodi)
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.PLAYING
+    request = getattr(mock_kodi, request_name)
+    reply = request.side_effect
+    requested = asyncio.Event()
+    replied = asyncio.Event()
+
+    async def pending_request(*args: Any) -> Any:
+        result = reply(*args) if reply else request.return_value
+        requested.set()
+        await replied.wait()
+        return result
+
+    request.side_effect = pending_request
+    mock_kodi.reset_mock()
+
+    async with asyncio.timeout(5):
+        mock_connection.server.Player.OnPause("xbmc", player_notification(0))
+        await requested.wait()
+        await notification(mock_connection)
+        replied.set()
+        await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == expected_state
+    assert MediaPlayerEntityStateAttribute.MEDIA_TITLE not in state.attributes
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+    for later_request in REFRESH_REQUESTS[REFRESH_REQUESTS.index(request_name) + 1 :]:
+        getattr(mock_kodi, later_request).assert_not_awaited()
+
+
+@websocket
+async def test_websocket_seek_refreshes_position(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+) -> None:
+    """Test a seek in the playing library item refreshes the position."""
+    item = await async_load_json_object_fixture(hass, "movie.json", DOMAIN)
+    await set_playing(hass, mock_kodi, item)
+    await setup_integration(hass, mock_config_entry)
+    await set_playing(
+        hass,
+        mock_kodi,
+        item,
+        time={"hours": 1, "minutes": 11, "seconds": 0, "milliseconds": 0},
+    )
+
+    mock_connection.server.Player.OnSeek(
+        "xbmc",
+        {
+            "item": {"id": item["id"], "type": "movie"},
+            "player": {"playerid": 1, "speed": 1},
+        },
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 4260
+
+
+@websocket
+async def test_websocket_playback_starts_during_refresh(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+) -> None:
+    """Test a playback that starts while a refresh waits for the players."""
+    await setup_integration(hass, mock_config_entry)
+    requested, released = hold_request(mock_kodi, "get_players")
+
+    async with asyncio.timeout(5):
+        mock_connection.server.Player.OnPlay("xbmc", player_notification(1))
+        await requested.wait()
+        await set_playing(hass, mock_kodi)
+        mock_connection.server.Player.OnAVStart("xbmc", player_notification(1))
+        mock_connection.server.Player.OnAVChange("xbmc", player_notification(1))
+        released.set()
+        await hass.async_block_till_done()
+
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.PLAYING
+    # Two for the setup, the refresh that was held, and one for both notifications
+    assert mock_kodi.get_players.await_count == 4
+
+
+@websocket
+async def test_websocket_pause_during_refresh(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+) -> None:
+    """Test a pause while a refresh waits for the speed read before it."""
+    await set_playing(hass, mock_kodi)
+    await setup_integration(hass, mock_config_entry)
+    requested, released = hold_request(mock_kodi, "get_player_properties")
+
+    async with asyncio.timeout(5):
+        mock_connection.server.Player.OnSeek("xbmc", player_notification(1))
+        await requested.wait()
+        await set_playing(hass, mock_kodi, speed=0)
+        mock_connection.server.Player.OnPause("xbmc", player_notification(0))
+        released.set()
+        await hass.async_block_till_done()
+
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.PAUSED
+
+
+@websocket
+async def test_websocket_seek_during_refresh(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+) -> None:
+    """Test a seek while a refresh waits for the position read before it."""
+    await set_playing(hass, mock_kodi)
+    await setup_integration(hass, mock_config_entry)
+    requested, released = hold_request(mock_kodi, "get_player_properties")
+
+    async with asyncio.timeout(5):
+        mock_connection.server.Player.OnSeek("xbmc", player_notification(1))
+        await requested.wait()
+        await set_playing(
+            hass,
+            mock_kodi,
+            time={"hours": 1, "minutes": 11, "seconds": 0, "milliseconds": 0},
+        )
+        mock_connection.server.Player.OnSeek("xbmc", player_notification(1))
+        released.set()
+        await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 4260
+
+
+@websocket
+async def test_websocket_new_item_after_failed_refresh(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+) -> None:
+    """Test a new item is read when the refresh before it fails."""
+    await set_playing(hass, mock_kodi)
+    await setup_integration(hass, mock_config_entry)
+    requested = asyncio.Event()
+    released = asyncio.Event()
+
+    async def failing_request(*args: Any) -> dict[str, Any]:
+        requested.set()
+        await released.wait()
+        raise ProtocolError(-32100, "Failed to execute method.", {"error": {}})
+
+    mock_kodi.get_playing_item_properties.side_effect = failing_request
+
+    async with asyncio.timeout(5):
+        mock_connection.server.Player.OnSeek("xbmc", player_notification(1))
+        await requested.wait()
+        await set_playing(
+            hass,
+            mock_kodi,
+            await async_load_json_object_fixture(hass, "song.json", DOMAIN),
+            [AUDIO_PLAYER],
+        )
+        mock_connection.server.Player.OnPlay("xbmc", player_notification(1))
+        released.set()
+        await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE] == "Song title"
+
+
+@websocket
+async def test_websocket_pause_during_repeated_refresh(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+) -> None:
+    """Test a pause during the refresh repeated for a playback start."""
+    await setup_integration(hass, mock_config_entry)
+    players_requested, players_released = hold_request(mock_kodi, "get_players")
+
+    async with asyncio.timeout(5):
+        mock_connection.server.Player.OnPlay("xbmc", player_notification(1))
+        await players_requested.wait()
+        await set_playing(hass, mock_kodi)
+        requested, released = hold_request(mock_kodi, "get_player_properties")
+        mock_connection.server.Player.OnAVStart("xbmc", player_notification(1))
+        players_released.set()
+        await requested.wait()
+        await set_playing(hass, mock_kodi, speed=0)
+        mock_connection.server.Player.OnPause("xbmc", player_notification(0))
+        released.set()
+        await hass.async_block_till_done()
+
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.PAUSED
+
+
+@websocket
+async def test_websocket_pause_during_first_refresh(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+) -> None:
+    """Test the entity is added paused after a pause during its first refresh."""
+    await set_playing(hass, mock_kodi)
+    requested, released = hold_request(mock_kodi, "get_player_properties")
+    events = async_capture_events(hass, EVENT_STATE_CHANGED)
+
+    async with asyncio.timeout(5):
+        setup = hass.async_create_task(setup_integration(hass, mock_config_entry))
+        await requested.wait()
+        await set_playing(hass, mock_kodi, speed=0)
+        mock_connection.server.Player.OnPause("xbmc", player_notification(0))
+        released.set()
+        await setup
+
+    assert entity_states(events) == [MediaPlayerState.PAUSED]
+
+
+@websocket
+@pytest.mark.parametrize("request_name", REFRESH_REQUESTS)
+@pytest.mark.parametrize(
+    ("notification", "expected_state"),
+    [
+        pytest.param(stop_playback, MediaPlayerState.IDLE, id="stop"),
+        pytest.param(quit_kodi, MediaPlayerState.OFF, id="quit"),
+    ],
+)
+async def test_websocket_reset_during_first_refresh(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+    request_name: str,
+    notification: Callable[[MagicMock], Awaitable[None]],
+    expected_state: MediaPlayerState,
+) -> None:
+    """Test a stop or quit while the first refresh waits for a reply."""
+    await set_playing(hass, mock_kodi)
+    requested, released = hold_request(mock_kodi, request_name)
+    events = async_capture_events(hass, EVENT_STATE_CHANGED)
+
+    async with asyncio.timeout(5):
+        setup = hass.async_create_task(setup_integration(hass, mock_config_entry))
+        await requested.wait()
+        set_idle(mock_kodi)
+        await notification(mock_connection)
+        released.set()
+        await setup
+
+    assert entity_states(events) == [expected_state]
+
+
+@websocket
+async def test_websocket_disable_during_first_refresh(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+) -> None:
+    """Test an entity disabled during its first refresh gets no state."""
+    allow_connect(mock_connection)
+    await set_playing(hass, mock_kodi)
+    await setup_integration(hass, mock_config_entry)
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    requested, released = hold_request(mock_kodi, "get_player_properties")
+
+    async with asyncio.timeout(5):
+        setup = hass.async_create_task(
+            hass.config_entries.async_setup(mock_config_entry.entry_id)
+        )
+        await requested.wait()
+        entity_registry.async_update_entity(
+            ENTITY_ID, disabled_by=er.RegistryEntryDisabler.USER
+        )
+        released.set()
+        await setup
+        await hass.async_block_till_done()
+
+    assert hass.states.get(ENTITY_ID) is None
+
+
+@websocket
+@pytest.mark.parametrize(
+    "initial_players",
+    [pytest.param([VIDEO_PLAYER], id="playing"), pytest.param([], id="idle")],
+)
+async def test_websocket_volume_after_stop_during_refresh(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+    initial_players: list[dict[str, Any]],
+) -> None:
+    """Test a stop drops the refresh a notification asked for before it."""
+    await set_playing(hass, mock_kodi)
+    mock_kodi.get_players.return_value = initial_players
+    await setup_integration(hass, mock_config_entry)
+    await set_playing(hass, mock_kodi)
+    requested, released = hold_request(mock_kodi, "get_players")
+
+    async with asyncio.timeout(5):
+        mock_connection.server.Player.OnPlay("xbmc", player_notification(1))
+        await requested.wait()
+        mock_connection.server.Player.OnPause("xbmc", player_notification(0))
+        set_idle(mock_kodi)
+        await stop_playback(mock_connection)
+        mock_connection.server.Application.OnVolumeChanged(
+            "xbmc", {"volume": 35, "muted": True}
+        )
+        released.set()
+        await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == MediaPlayerState.IDLE
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.35
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is True
+    # Two for the setup and the refresh that was held
+    assert mock_kodi.get_players.await_count == 3
+
+
+@websocket
+async def test_websocket_no_refresh_after_disable(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+) -> None:
+    """Test a refresh requested during a refresh is dropped when disabled."""
+    await set_playing(hass, mock_kodi)
+    await setup_integration(hass, mock_config_entry)
+    requested, released = hold_request(mock_kodi, "get_players")
+    removed = asyncio.Event()
+
+    @callback
+    def is_removal(data: EventStateChangedData) -> bool:
+        return data["entity_id"] == ENTITY_ID and data["new_state"] is None
+
+    @callback
+    def set_removed(event: Event[EventStateChangedData]) -> None:
+        removed.set()
+
+    hass.bus.async_listen(EVENT_STATE_CHANGED, set_removed, event_filter=is_removal)
+
+    async with asyncio.timeout(5):
+        mock_connection.server.Player.OnSeek("xbmc", player_notification(1))
+        await requested.wait()
+        mock_connection.server.Player.OnSeek("xbmc", player_notification(1))
+        # The entry reloads 30 s later, the connection stays open until then
+        entity_registry.async_update_entity(
+            ENTITY_ID, disabled_by=er.RegistryEntryDisabler.USER
+        )
+        await removed.wait()
+        released.set()
+        await hass.async_block_till_done()
+
+    # Two for the setup and the refresh that was held
+    assert mock_kodi.get_players.await_count == 3
 
 
 @websocket
@@ -591,8 +1123,8 @@ async def test_websocket_volume_changed(
     await set_playing(hass, mock_kodi)
     await setup_integration(hass, mock_config_entry)
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.8
-    assert state.attributes[ATTR_MEDIA_VOLUME_MUTED] is False
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.8
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is False
     mock_kodi.get_players.reset_mock()
 
     mock_connection.server.Application.OnVolumeChanged(
@@ -601,8 +1133,8 @@ async def test_websocket_volume_changed(
     await hass.async_block_till_done()
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.35
-    assert state.attributes[ATTR_MEDIA_VOLUME_MUTED] is True
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.35
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is True
     mock_kodi.get_players.assert_not_awaited()
 
 
@@ -696,6 +1228,9 @@ async def test_watchdog_connects(
 
 
 @websocket
+@pytest.mark.parametrize(
+    "error", [CannotConnectError("Timeout"), TransportError("Connection lost")]
+)
 async def test_watchdog_ping_failure(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -703,12 +1238,13 @@ async def test_watchdog_ping_failure(
     mock_kodi: MagicMock,
     freezer: FrozenDateTimeFactory,
     caplog: pytest.LogCaptureFixture,
+    error: Exception,
 ) -> None:
     """Test a failed ping turns the state off and warns only once."""
     await set_playing(hass, mock_kodi)
     await setup_integration(hass, mock_config_entry)
     assert hass.states.get(ENTITY_ID).state == MediaPlayerState.PLAYING
-    mock_kodi.ping.side_effect = TransportError("Connection lost")
+    mock_kodi.ping.side_effect = error
 
     await advance_time(hass, freezer, WATCHDOG_INTERVAL)
 
@@ -718,6 +1254,7 @@ async def test_watchdog_ping_failure(
     await advance_time(hass, freezer, WATCHDOG_INTERVAL)
 
     assert caplog.text.count("Unable to ping Kodi via websocket") == 1
+    assert "Unable to connect to Kodi via websocket" not in caplog.text
 
 
 @websocket
@@ -802,11 +1339,303 @@ async def test_watchdog_warns_again_after_reconnect(
 
 
 @websocket
-async def test_unload(
+@pytest.mark.parametrize(
+    "error", [TransportError("No reply"), ProtocolError("No version")]
+)
+async def test_watchdog_reconnect_without_version(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_connection: MagicMock,
     mock_kodi: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+) -> None:
+    """Test a reconnected Kodi that does not report its version stays off."""
+
+    async def connect() -> None:
+        mock_connection.connected = True
+
+    mock_connection.connect.side_effect = connect
+    await setup_integration(hass, mock_config_entry)
+    get_application_properties = mock_kodi.get_application_properties.side_effect
+
+    mock_connection.connected = False
+    mock_kodi.get_application_properties.side_effect = error
+    await advance_time(hass, freezer, WATCHDOG_INTERVAL)
+
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.OFF
+    assert caplog.text.count("Unable to connect to Kodi via websocket") == 1
+
+    mock_kodi.get_application_properties.side_effect = get_application_properties
+    await advance_time(hass, freezer, WATCHDOG_INTERVAL)
+
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.IDLE
+
+
+@websocket
+@pytest.mark.usefixtures("mock_kodi")
+async def test_reload_keeps_version_while_kodi_is_off(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+) -> None:
+    """Test the device keeps its version if Kodi is off when the entry loads."""
+    await setup_integration(hass, mock_config_entry)
+    mock_connection.connect.side_effect = CannotConnectError
+
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.OFF
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, mock_config_entry.unique_id), mock_config_entry.entry_id
+    )
+    assert device.sw_version == "21.2"
+
+
+@websocket
+async def test_watchdog_reconnects_after_quit(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the state returns once Kodi is back after it quit."""
+
+    async def connect() -> None:
+        mock_connection.connected = True
+
+    mock_connection.connect.side_effect = connect
+    await set_playing(hass, mock_kodi)
+    await setup_integration(hass, mock_config_entry)
+
+    await mock_connection.server.System.OnQuit("xbmc", None)
+    await mock_connection.server.System.OnQuit("xbmc", None)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.OFF
+    assert not mock_connection.connected
+
+    await advance_time(hass, freezer, WATCHDOG_INTERVAL)
+
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.PLAYING
+
+
+@websocket
+async def test_watchdog_reconnect_refreshes_state_and_version(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a reconnect after a silently lost connection refreshes the entity."""
+
+    async def connect() -> None:
+        mock_connection.connected = True
+
+    async def get_application_properties(properties: list[str]) -> dict[str, Any]:
+        return {"version": {"major": 22, "minor": 0}, "volume": 50, "muted": False}
+
+    mock_connection.connect.side_effect = connect
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.IDLE
+
+    mock_connection.connected = False
+    await set_playing(hass, mock_kodi)
+    await advance_time(hass, freezer, WATCHDOG_INTERVAL)
+
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.PLAYING
+
+    mock_connection.connected = False
+    mock_kodi.get_application_properties.side_effect = get_application_properties
+    await advance_time(hass, freezer, WATCHDOG_INTERVAL)
+
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, mock_config_entry.unique_id), mock_config_entry.entry_id
+    )
+    assert device.sw_version == "22.0"
+
+
+@websocket
+async def test_websocket_reconnect_during_refresh(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+) -> None:
+    """Test a reconnect while a refresh on the new connection waits for Kodi."""
+    allow_connect(mock_connection)
+    await setup_integration(hass, mock_config_entry)
+    mock_connection.connected = False
+    version_requested, version_released = hold_request(
+        mock_kodi, "get_application_properties"
+    )
+    players_requested, players_released = hold_request(mock_kodi, "get_players")
+
+    async_fire_time_changed(hass, dt_util.utcnow() + WATCHDOG_INTERVAL)
+    async with asyncio.timeout(5):
+        await version_requested.wait()
+        # Kodi sends a notification on the new connection before the version
+        mock_connection.server.Player.OnPlay("xbmc", player_notification(1))
+        await players_requested.wait()
+        await set_playing(hass, mock_kodi)
+        version_released.set()
+        # The watchdog takes the version before the players reply
+        await asyncio.sleep(0)
+        players_released.set()
+        await hass.async_block_till_done()
+
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.PLAYING
+
+
+@websocket
+async def test_websocket_stop_during_refresh_after_reconnect(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+) -> None:
+    """Test a stop while the refresh after a reconnect waits for the players."""
+    allow_connect(mock_connection)
+    await setup_integration(hass, mock_config_entry)
+    await quit_kodi(mock_connection)
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.OFF
+    await set_playing(hass, mock_kodi)
+    requested, released = hold_request(mock_kodi, "get_players")
+
+    async_fire_time_changed(hass, dt_util.utcnow() + WATCHDOG_INTERVAL)
+    async with asyncio.timeout(5):
+        await requested.wait()
+        await stop_playback(mock_connection)
+        released.set()
+        await hass.async_block_till_done()
+
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.IDLE
+
+
+@websocket
+async def test_websocket_stop_without_version(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+) -> None:
+    """Test a stop of a playback that started before Kodi reported its version."""
+    allow_connect(mock_connection)
+    await setup_integration(hass, mock_config_entry)
+    await quit_kodi(mock_connection)
+    await set_playing(hass, mock_kodi)
+    mock_kodi.get_application_properties.side_effect = [
+        TransportError("Timed out"),
+        {"volume": 80, "muted": False},
+    ]
+    await pass_watchdog_interval(hass)
+    mock_connection.server.Player.OnPlay("xbmc", player_notification(1))
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.PLAYING
+
+    await stop_playback(mock_connection)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.IDLE
+
+
+@websocket
+async def test_watchdog_recovers_from_failed_version_request(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_kodi: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the watchdog asks for the version again if Kodi did not answer."""
+    get_application_properties = mock_kodi.get_application_properties.side_effect
+    failed = False
+
+    def fail_once(properties: list[str]) -> dict[str, Any]:
+        nonlocal failed
+        if not failed:
+            failed = True
+            raise TransportError("No reply")
+        return get_application_properties(properties)
+
+    mock_kodi.get_application_properties.side_effect = fail_once
+    await set_playing(hass, mock_kodi)
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.PLAYING
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, mock_config_entry.unique_id), mock_config_entry.entry_id
+    )
+    assert device.sw_version == "21.2"
+    assert "Unable to" not in caplog.text
+
+
+@websocket
+@pytest.mark.parametrize(
+    "error", [ProtocolError("No version"), TransportError("No reply")]
+)
+async def test_watchdog_closes_connection_without_version(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+) -> None:
+    """Test a Kodi that answers the ping but not the version request is off."""
+    mock_kodi.get_application_properties.side_effect = error
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.OFF
+    mock_connection.close.assert_awaited_once()
+    assert caplog.text.count("Unable to connect to Kodi via websocket") == 1
+    assert "Unable to ping Kodi via websocket" not in caplog.text
+
+
+@websocket
+@pytest.mark.usefixtures("mock_kodi")
+async def test_watchdog_waits_for_slow_connect(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the watchdog does not connect again while a connect is pending."""
+    connected = asyncio.Event()
+
+    async def connect() -> None:
+        await connected.wait()
+        mock_connection.connected = True
+
+    await setup_integration(hass, mock_config_entry)
+    mock_connection.connected = False
+    mock_connection.connect.reset_mock()
+    mock_connection.connect.side_effect = connect
+
+    freezer.tick(WATCHDOG_INTERVAL)
+    async_fire_time_changed(hass)
+    freezer.tick(WATCHDOG_INTERVAL)
+    async_fire_time_changed(hass)
+    connected.set()
+    await hass.async_block_till_done()
+
+    mock_connection.connect.assert_awaited_once()
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.IDLE
+
+
+@websocket
+@pytest.mark.usefixtures("mock_kodi")
+async def test_unload(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test unloading closes the connection and stops the watchdog."""
@@ -817,11 +1646,48 @@ async def test_unload(
 
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
     mock_connection.close.assert_awaited_once()
-    mock_kodi.ping.reset_mock()
+    mock_connection.connect.reset_mock()
 
     await advance_time(hass, freezer, WATCHDOG_INTERVAL)
+    await mock_connection.server.System.OnQuit("xbmc", None)
+    hass.set_state(CoreState.stopping)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
 
-    mock_kodi.ping.assert_not_awaited()
+    mock_connection.connect.assert_not_awaited()
+    mock_connection.close.assert_awaited_once()
+
+
+@websocket
+async def test_removed_entity_ignores_kodi(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an entity removed from a loaded entry no longer follows Kodi."""
+
+    async def connect() -> None:
+        mock_connection.connected = True
+
+    mock_connection.connect.side_effect = connect
+    await setup_integration(hass, mock_config_entry)
+    events = async_capture_events(hass, f"{DOMAIN}_keypress")
+    entity_registry.async_remove(ENTITY_ID)
+    await hass.async_block_till_done()
+    mock_kodi.reset_mock()
+
+    mock_connection.server.Player.OnPause("xbmc", player_notification(0))
+    mock_connection.server.Other.OnKeyPress("xbmc", {"key": "volume_up"})
+    await mock_connection.server.System.OnQuit("xbmc", None)
+    await advance_time(hass, freezer, WATCHDOG_INTERVAL)
+
+    assert hass.states.get(ENTITY_ID) is None
+    assert not events
+    mock_kodi.get_players.assert_not_awaited()
+    assert mock_connection.connected
 
 
 @pytest.mark.usefixtures("mock_connection")
@@ -854,8 +1720,13 @@ async def test_season_and_episode(
     await advance_time(hass, freezer, SCAN_INTERVAL)
 
     attributes = hass.states.get(ENTITY_ID).attributes
-    assert attributes.get(ATTR_MEDIA_SEASON) == expected_season
-    assert attributes.get(ATTR_MEDIA_EPISODE) == expected_episode
+    assert (
+        attributes.get(MediaPlayerEntityStateAttribute.MEDIA_SEASON) == expected_season
+    )
+    assert (
+        attributes.get(MediaPlayerEntityStateAttribute.MEDIA_EPISODE)
+        == expected_episode
+    )
 
 
 @pytest.mark.usefixtures("mock_connection")
@@ -872,5 +1743,587 @@ async def test_empty_series_title_and_album(
     await advance_time(hass, freezer, SCAN_INTERVAL)
 
     attributes = hass.states.get(ENTITY_ID).attributes
-    assert ATTR_MEDIA_SERIES_TITLE not in attributes
-    assert ATTR_MEDIA_ALBUM_NAME not in attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_SERIES_TITLE not in attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME not in attributes
+
+
+def command(service: str, data: dict[str, Any], method: str) -> Any:
+    """Return a media player action and the Kodi request it sends."""
+    return pytest.param(service, data, method, id=service)
+
+
+COMMANDS = [
+    command("volume_up", {}, "volume_up"),
+    command("volume_down", {}, "volume_down"),
+    command("volume_set", {"volume_level": 0.5}, "set_volume_level"),
+    command("volume_mute", {"is_volume_muted": True}, "mute"),
+    command("media_play_pause", {}, "play_pause"),
+    command("media_play", {}, "play"),
+    command("media_pause", {}, "pause"),
+    command("media_stop", {}, "stop"),
+    command("media_next_track", {}, "next_track"),
+    command("media_previous_track", {}, "previous_track"),
+    command("media_seek", {"seek_position": 10}, "media_seek"),
+    command(
+        "play_media",
+        {"media_content_type": "channel", "media_content_id": "5"},
+        "play_channel",
+    ),
+]
+
+
+async def media_player_action(
+    hass: HomeAssistant, service: str, data: dict[str, Any]
+) -> None:
+    """Call a media player action on the Kodi media player."""
+    await hass.services.async_call(
+        "media_player",
+        service,
+        {ATTR_ENTITY_ID: ENTITY_ID, **data},
+        blocking=True,
+    )
+
+
+async def make_kodi_idle(
+    hass: HomeAssistant,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Let a poll find Kodi with nothing playing."""
+    set_idle(mock_kodi)
+    await advance_time(hass, freezer, SCAN_INTERVAL)
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.IDLE
+
+
+async def turn_off_by_poll(
+    hass: HomeAssistant,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Let a poll find Kodi gone, which turns the state off."""
+    mock_connection.connected = False
+    await advance_time(hass, freezer, SCAN_INTERVAL)
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.OFF
+
+
+@pytest.mark.parametrize(
+    ("service", "data", "method"),
+    [*COMMANDS, command("shuffle_set", {"shuffle": True}, "set_shuffle")],
+)
+async def test_command_error(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+    service: str,
+    data: dict[str, Any],
+    method: str,
+) -> None:
+    """Test a command Kodi fails raises a translated error."""
+    await set_playing(hass, mock_kodi)
+    await setup_integration(hass, mock_config_entry)
+    error = TransportError("Connection lost")
+    getattr(mock_kodi, method).side_effect = error
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await media_player_action(hass, service, data)
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "communication_error"
+    assert exc_info.value.translation_placeholders == {"name": "name"}
+    assert exc_info.value.__cause__ is error
+
+
+@pytest.mark.parametrize(
+    ("error", "translation_key", "text"),
+    [
+        pytest.param(
+            TransportError("Transport Error", None, ClientConnectionError("Reset")),
+            "communication_error",
+            "Reset",
+            id="connection_error",
+        ),
+        pytest.param(
+            ProtocolError(-32100, "Failed to execute method.", {"error": {}}),
+            "kodi_error",
+            "Failed to execute method. (-32100)",
+            id="kodi_error",
+        ),
+    ],
+)
+async def test_command_error_reason(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+    translation_key: str,
+    text: str,
+) -> None:
+    """Test the error of a command names the kind of failure and logs its reason."""
+    await set_playing(hass, mock_kodi)
+    await setup_integration(hass, mock_config_entry)
+    mock_kodi.play_pause.side_effect = error
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await media_player_action(hass, "media_play_pause", {})
+
+    assert exc_info.value.translation_key == translation_key
+    assert exc_info.value.translation_placeholders == {"name": "name"}
+    assert exc_info.value.__cause__ is error
+    assert [
+        (record.name, record.levelno, record.getMessage())
+        for record in caplog.records
+        if record.getMessage().startswith("Running ")
+    ] == [
+        (
+            "homeassistant.components.kodi.media_player",
+            logging.DEBUG,
+            f"Running async_media_play_pause on name failed: {text}",
+        )
+    ]
+
+
+@pytest.mark.parametrize(("service", "data", "method"), COMMANDS)
+async def test_command_while_kodi_is_off(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    service: str,
+    data: dict[str, Any],
+    method: str,
+) -> None:
+    """Test a command Kodi fails while it is off says that Kodi is off."""
+    await set_playing(hass, mock_kodi)
+    await setup_integration(hass, mock_config_entry)
+    await turn_off_by_poll(hass, mock_connection, mock_kodi, freezer)
+    error = TransportError("Connection lost")
+    getattr(mock_kodi, method).side_effect = error
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await media_player_action(hass, service, data)
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "kodi_off"
+    assert exc_info.value.translation_placeholders == {"name": "name"}
+    assert exc_info.value.__cause__ is error
+
+
+@pytest.mark.parametrize(
+    ("error", "translation_key"),
+    [
+        pytest.param(
+            TransportError("Connection lost"), "communication_error", id="transport"
+        ),
+        pytest.param(
+            ProtocolError(-32100, "Failed", {"error": {}}), "kodi_error", id="protocol"
+        ),
+    ],
+)
+async def test_command_error_while_idle(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+    error: Exception,
+    translation_key: str,
+) -> None:
+    """Test a command Kodi fails while nothing plays is not reported as off."""
+    set_idle(mock_kodi)
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.IDLE
+    mock_kodi.volume_up.side_effect = error
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await media_player_action(hass, "volume_up", {})
+
+    assert exc_info.value.translation_key == translation_key
+
+
+async def test_kodi_error_response_while_kodi_is_off(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an error response of a Kodi that answers again while off says off."""
+    await set_playing(hass, mock_kodi)
+    await setup_integration(hass, mock_config_entry)
+    await turn_off_by_poll(hass, mock_connection, mock_kodi, freezer)
+    mock_kodi.volume_up.side_effect = ProtocolError(-32100, "Failed", {"error": {}})
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await media_player_action(hass, "volume_up", {})
+
+    assert exc_info.value.translation_key == "kodi_off"
+
+
+@pytest.mark.parametrize(
+    ("make_state", "translation_key"),
+    [
+        pytest.param(make_kodi_idle, "communication_error", id="idle"),
+        pytest.param(turn_off_by_poll, "kodi_off", id="off"),
+    ],
+)
+async def test_command_error_names_the_renamed_device(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    make_state: Callable[
+        [HomeAssistant, MagicMock, MagicMock, FrozenDateTimeFactory],
+        Awaitable[None],
+    ],
+    translation_key: str,
+) -> None:
+    """Test the error of a command uses the name the user gave the device."""
+    await set_playing(hass, mock_kodi)
+    await setup_integration(hass, mock_config_entry)
+    await make_state(hass, mock_connection, mock_kodi, freezer)
+    (device,) = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    device_registry.async_update_device(device.id, name_by_user="Living room")
+    mock_kodi.volume_up.side_effect = TransportError("Connection lost")
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await media_player_action(hass, "volume_up", {})
+
+    assert exc_info.value.translation_key == translation_key
+    assert exc_info.value.translation_placeholders["name"] == "Living room"
+
+
+@pytest.mark.usefixtures("mock_connection")
+async def test_command_error_names_a_kodi_added_by_hand(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_kodi: MagicMock,
+) -> None:
+    """Test the error of a command for a Kodi without a name uses the entry title."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="1.1.1.1",
+        data={**mock_config_entry.data, CONF_NAME: None},
+    )
+    await set_playing(hass, mock_kodi)
+    await setup_integration(hass, entry)
+    (entity,) = [
+        entity
+        for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
+        if entity.domain == "media_player"
+    ]
+    mock_kodi.volume_up.side_effect = TransportError("Connection lost")
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            "media_player",
+            "volume_up",
+            {ATTR_ENTITY_ID: entity.entity_id},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_placeholders["name"] == "1.1.1.1"
+
+
+@pytest.mark.parametrize(
+    "can_subscribe",
+    [pytest.param(False, id="http"), pytest.param(True, id="websocket")],
+)
+async def test_refresh_error_keeps_the_credentials_out_of_the_log(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the log of a failed refresh leaves out the login sent to Kodi."""
+    assert await async_setup_component(hass, "homeassistant", {})
+    await set_playing(hass, mock_kodi)
+    await setup_integration(hass, mock_config_entry)
+    mock_kodi.get_player_properties.side_effect = login_page_error()
+
+    await hass.services.async_call(
+        "homeassistant",
+        "update_entity",
+        {ATTR_ENTITY_ID: ENTITY_ID},
+        blocking=True,
+    )
+
+    assert [
+        (record.levelno, record.getMessage())
+        for record in caplog.records
+        if record.getMessage().startswith("Error refreshing")
+    ] == [
+        (
+            logging.ERROR,
+            "Error refreshing name: 200, message='Attempt to decode JSON "
+            "with unexpected mimetype: text/html', url='http://1.1.1.1:8080/jsonrpc'",
+        )
+    ]
+    assert "dXNlcjpwYXNz" not in caplog.text
+
+
+@websocket
+async def test_refresh_error_while_kodi_is_off_is_a_debug_message(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a refresh Kodi fails while it is off is logged at debug level."""
+    # Without its version Kodi is off, while the connection stays open
+    mock_kodi.get_application_properties.side_effect = TransportError("Timed out")
+    mock_kodi.get_players.side_effect = TransportError("Gone")
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.OFF
+    assert [
+        (record.levelno, record.getMessage())
+        for record in caplog.records
+        if record.getMessage().startswith("Error refreshing")
+    ] == [(logging.DEBUG, "Error refreshing name: Gone")]
+
+
+@pytest.mark.parametrize(
+    ("make_state", "message"),
+    [
+        pytest.param(
+            make_kodi_idle,
+            "Could not communicate with name",
+            id="idle",
+        ),
+        pytest.param(
+            turn_off_by_poll,
+            "Cannot run the action while name is off",
+            id="off",
+        ),
+    ],
+)
+async def test_background_command_error_keeps_the_credentials_out_of_the_log(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+    make_state: Callable[
+        [HomeAssistant, MagicMock, MagicMock, FrozenDateTimeFactory],
+        Awaitable[None],
+    ],
+    message: str,
+) -> None:
+    """Test the logged error of a command run in the background leaves out the login."""
+    await set_playing(hass, mock_kodi)
+    await setup_integration(hass, mock_config_entry)
+    await make_state(hass, mock_connection, mock_kodi, freezer)
+    mock_kodi.volume_up.side_effect = login_page_error()
+
+    await hass.services.async_call(
+        "media_player", "volume_up", {ATTR_ENTITY_ID: ENTITY_ID}
+    )
+    await hass.async_block_till_done()
+
+    assert [
+        str(record.exc_info[1])
+        for record in caplog.records
+        if record.name == "homeassistant.core" and record.exc_info
+    ] == [message]
+    assert (
+        "Running async_volume_up on name failed: 200, message='Attempt to decode "
+        "JSON with unexpected mimetype: text/html', url='http://1.1.1.1:8080/jsonrpc'"
+    ) in caplog.text
+    assert "dXNlcjpwYXNz" not in caplog.text
+
+
+@pytest.mark.usefixtures("mock_connection")
+@pytest.mark.parametrize(
+    "media_type",
+    [
+        pytest.param(value, id=value)
+        for value in (
+            "channel",
+            "playlist",
+            "movie",
+            "episode",
+            "season",
+            "tvshow",
+            "artist",
+            "album",
+            "track",
+        )
+    ],
+)
+async def test_play_media_rejects_an_id_that_is_not_a_number(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_kodi: MagicMock,
+    media_type: str,
+) -> None:
+    """Test play_media with a media ID that is not a number leaves Kodi alone."""
+    await setup_integration(hass, mock_config_entry)
+    mock_kodi.reset_mock()
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await media_player_action(
+            hass,
+            "play_media",
+            {"media_content_type": media_type, "media_content_id": "five"},
+        )
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "invalid_media_id"
+    assert exc_info.value.translation_placeholders == {"media_id": "five"}
+    assert mock_kodi.method_calls == []
+
+
+@pytest.mark.usefixtures("mock_connection")
+@pytest.mark.parametrize(
+    ("name_by_user", "name"),
+    [
+        pytest.param(None, "name", id="name"),
+        pytest.param("Living room", "Living room", id="name_by_user"),
+    ],
+)
+async def test_shuffle_without_a_player(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_kodi: MagicMock,
+    name_by_user: str | None,
+    name: str,
+) -> None:
+    """Test shuffle while Kodi plays nothing names the device."""
+    await set_playing(hass, mock_kodi)
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.PLAYING
+    (device,) = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    device_registry.async_update_device(device.id, name_by_user=name_by_user)
+    # Kodi stopped after the last poll, so pykodi finds no player
+    mock_kodi.set_shuffle.return_value = False
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await media_player_action(hass, "shuffle_set", {"shuffle": True})
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "no_active_player"
+    assert exc_info.value.translation_placeholders == {"name": name}
+    mock_kodi.set_shuffle.assert_awaited_once_with(True)
+
+
+@pytest.mark.usefixtures("mock_connection")
+@pytest.mark.parametrize(
+    "shuffle", [pytest.param(True, id="on"), pytest.param(False, id="off")]
+)
+async def test_shuffle_once_kodi_plays_again(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_kodi: MagicMock,
+    shuffle: bool,
+) -> None:
+    """Test shuffle reaches Kodi that started playing after the last poll."""
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.IDLE
+    mock_kodi.set_shuffle.return_value = True
+
+    await media_player_action(hass, "shuffle_set", {"shuffle": shuffle})
+
+    mock_kodi.set_shuffle.assert_awaited_once_with(shuffle)
+
+
+@pytest.mark.usefixtures("mock_connection")
+@pytest.mark.parametrize(
+    ("position", "text"),
+    [
+        pytest.param("1e309", "inf", id="overflow_string"),
+        pytest.param(math.inf, "inf", id="positive_infinity"),
+        pytest.param(1e306, "1e+306", id="too_large_in_milliseconds"),
+    ],
+)
+async def test_media_seek_to_an_invalid_position(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_kodi: MagicMock,
+    position: str | float,
+    text: str,
+) -> None:
+    """Test a seek to a position Kodi cannot take leaves Kodi alone."""
+    await setup_integration(hass, mock_config_entry)
+    mock_kodi.reset_mock()
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await media_player_action(hass, "media_seek", {"seek_position": position})
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "invalid_seek_position"
+    assert exc_info.value.translation_placeholders == {"position": text}
+    assert mock_kodi.method_calls == []
+
+
+@pytest.mark.usefixtures("mock_connection")
+@pytest.mark.parametrize(
+    "position",
+    [
+        pytest.param(0.0, id="zero"),
+        pytest.param(10.5, id="fraction"),
+        pytest.param(86401.25, id="over_a_day"),
+        pytest.param(1e300, id="largest_in_milliseconds"),
+    ],
+)
+async def test_media_seek_to_a_valid_position(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_kodi: MagicMock,
+    position: float,
+) -> None:
+    """Test a seek passes a valid position to Kodi unchanged."""
+    await setup_integration(hass, mock_config_entry)
+
+    await media_player_action(hass, "media_seek", {"seek_position": position})
+
+    mock_kodi.media_seek.assert_awaited_once_with(position)
+
+
+@pytest.mark.usefixtures("mock_connection")
+@pytest.mark.parametrize(
+    ("name_by_user", "name"),
+    [
+        pytest.param(None, "name", id="name"),
+        pytest.param("Living room", "Living room", id="name_by_user"),
+    ],
+)
+async def test_media_seek_without_a_player(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_kodi: MagicMock,
+    name_by_user: str | None,
+    name: str,
+) -> None:
+    """Test a seek while Kodi plays nothing names the device."""
+    await setup_integration(hass, mock_config_entry)
+    (device,) = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    device_registry.async_update_device(device.id, name_by_user=name_by_user)
+    mock_kodi.media_seek.return_value = False
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await media_player_action(hass, "media_seek", {"seek_position": 10})
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "no_active_player_seek"
+    assert exc_info.value.translation_placeholders == {"name": name}
+    mock_kodi.media_seek.assert_awaited_once_with(10)

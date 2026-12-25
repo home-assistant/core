@@ -8,8 +8,8 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.water_heater import ATTR_TEMPERATURE
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.components.water_heater import WaterHeaterServiceArgument
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -64,8 +64,8 @@ async def test_water_heater_set_temperature(
         "water_heater",
         "set_temperature",
         {
-            ATTR_ENTITY_ID: "water_heater.r_900",
-            ATTR_TEMPERATURE: 60.0,
+            TargetKey.ENTITY_ID: "water_heater.r_900",
+            WaterHeaterServiceArgument.TEMPERATURE: 60.0,
         },
         blocking=True,
     )
@@ -87,7 +87,7 @@ async def test_water_heater_turn_on(
     await hass.services.async_call(
         "water_heater",
         "turn_on",
-        {ATTR_ENTITY_ID: "water_heater.r_900"},
+        {TargetKey.ENTITY_ID: "water_heater.r_900"},
         blocking=True,
     )
 
@@ -104,7 +104,7 @@ async def test_water_heater_turn_off(
     await hass.services.async_call(
         "water_heater",
         "turn_off",
-        {ATTR_ENTITY_ID: "water_heater.r_900"},
+        {TargetKey.ENTITY_ID: "water_heater.r_900"},
         blocking=True,
     )
 
@@ -124,7 +124,7 @@ async def test_water_heater_current_operation(
     await hass.services.async_call(
         "water_heater",
         "set_operation_mode",
-        {ATTR_ENTITY_ID: "water_heater.r_900", "operation_mode": "eco"},
+        {TargetKey.ENTITY_ID: "water_heater.r_900", "operation_mode": "eco"},
         blocking=True,
     )
     await hass.async_block_till_done()

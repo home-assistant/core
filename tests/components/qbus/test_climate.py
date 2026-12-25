@@ -8,18 +8,16 @@ from pytest_homeassistant.common import async_fire_mqtt_message, async_fire_time
 from pytest_homeassistant.typing import MqttMockHAClient
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_HVAC_ACTION,
-    ATTR_PRESET_MODE,
     DOMAIN as CLIMATE_DOMAIN,
     ClimateEntity,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
 from homeassistant.components.qbus.climate import STATE_REQUEST_DELAY
-from homeassistant.const import ATTR_TEMPERATURE, TargetKey
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import EntityPlatform
@@ -96,10 +94,13 @@ async def test_climate(
     # Check state
     entity = hass.states.get(_CLIMATE_ENTITY_ID)
     assert entity
-    assert entity.attributes[ATTR_TEMPERATURE] == _SET_TEMPERATURE
-    assert entity.attributes[ATTR_CURRENT_TEMPERATURE] is None
-    assert entity.attributes[ATTR_PRESET_MODE] == "MANUEEL"
-    assert entity.attributes[ATTR_HVAC_ACTION] == HVACAction.IDLE
+    assert (
+        entity.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE]
+        == _SET_TEMPERATURE
+    )
+    assert entity.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] is None
+    assert entity.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "MANUEEL"
+    assert entity.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.IDLE
     assert entity.state == HVACMode.HEAT
 
     # After a delay, a full state request should've been sent
@@ -114,10 +115,16 @@ async def test_climate(
     # Check state after full state response
     entity = hass.states.get(_CLIMATE_ENTITY_ID)
     assert entity
-    assert entity.attributes[ATTR_TEMPERATURE] == _SET_TEMPERATURE
-    assert entity.attributes[ATTR_CURRENT_TEMPERATURE] == _CURRENT_TEMPERATURE
-    assert entity.attributes[ATTR_PRESET_MODE] == "MANUEEL"
-    assert entity.attributes[ATTR_HVAC_ACTION] == HVACAction.IDLE
+    assert (
+        entity.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE]
+        == _SET_TEMPERATURE
+    )
+    assert (
+        entity.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE]
+        == _CURRENT_TEMPERATURE
+    )
+    assert entity.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "MANUEEL"
+    assert entity.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.IDLE
     assert entity.state == HVACMode.HEAT
 
     # Set preset
@@ -147,10 +154,16 @@ async def test_climate(
     # Check state
     entity = hass.states.get(_CLIMATE_ENTITY_ID)
     assert entity
-    assert entity.attributes[ATTR_TEMPERATURE] == _SET_TEMPERATURE
-    assert entity.attributes[ATTR_CURRENT_TEMPERATURE] == _CURRENT_TEMPERATURE
-    assert entity.attributes[ATTR_PRESET_MODE] == _REGIME
-    assert entity.attributes[ATTR_HVAC_ACTION] == HVACAction.IDLE
+    assert (
+        entity.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE]
+        == _SET_TEMPERATURE
+    )
+    assert (
+        entity.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE]
+        == _CURRENT_TEMPERATURE
+    )
+    assert entity.attributes[ClimateEntityStateAttribute.PRESET_MODE] == _REGIME
+    assert entity.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.IDLE
     assert entity.state == HVACMode.HEAT
 
     # After a delay, a full state request should've been sent
@@ -165,10 +178,15 @@ async def test_climate(
     # Check state after full state response
     entity = hass.states.get(_CLIMATE_ENTITY_ID)
     assert entity
-    assert entity.attributes[ATTR_TEMPERATURE] == 22.0
-    assert entity.attributes[ATTR_CURRENT_TEMPERATURE] == _CURRENT_TEMPERATURE
-    assert entity.attributes[ATTR_PRESET_MODE] == _REGIME
-    assert entity.attributes[ATTR_HVAC_ACTION] == HVACAction.HEATING
+    assert entity.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22.0
+    assert (
+        entity.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE]
+        == _CURRENT_TEMPERATURE
+    )
+    assert entity.attributes[ClimateEntityStateAttribute.PRESET_MODE] == _REGIME
+    assert (
+        entity.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.HEATING
+    )
     assert entity.state == HVACMode.HEAT
 
 

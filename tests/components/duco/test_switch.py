@@ -22,17 +22,13 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.duco.const import SCAN_INTERVAL
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -58,7 +54,7 @@ async def _async_set_identify(hass: HomeAssistant, service: str) -> None:
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: _IDENTIFY_ENTITY},
+        {TargetKey.ENTITY_ID: _IDENTIFY_ENTITY},
         blocking=True,
     )
 
@@ -111,8 +107,8 @@ async def test_non_boolean_identify_action_is_ignored(
 @pytest.mark.parametrize(
     ("service", "identify", "expected_state"),
     [
-        pytest.param(SERVICE_TURN_ON, True, STATE_ON, id="on"),
-        pytest.param(SERVICE_TURN_OFF, False, STATE_OFF, id="off"),
+        pytest.param(SwitchService.TURN_ON, True, STATE_ON, id="on"),
+        pytest.param(SwitchService.TURN_OFF, False, STATE_OFF, id="off"),
     ],
 )
 async def test_set_identify(
@@ -159,7 +155,7 @@ async def test_identify_write_error(
     mock_duco_client.async_set_node_identify.side_effect = exception
 
     with pytest.raises(HomeAssistantError, match=match):
-        await _async_set_identify(hass, SERVICE_TURN_ON)
+        await _async_set_identify(hass, SwitchService.TURN_ON)
 
 
 async def test_identify_switch_is_added_when_action_discovery_succeeds_later(
@@ -214,7 +210,7 @@ async def test_targeted_identify_readback_keeps_coordinator_poll_schedule(
     mock_duco_client.async_get_node_info.side_effect = None
 
     freezer.tick(SCAN_INTERVAL / 2)
-    await _async_set_identify(hass, SERVICE_TURN_ON)
+    await _async_set_identify(hass, SwitchService.TURN_ON)
 
     freezer.tick(SCAN_INTERVAL / 2)
     async_fire_time_changed(hass)

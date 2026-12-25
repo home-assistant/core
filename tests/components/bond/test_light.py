@@ -1,33 +1,34 @@
 """Tests for the Bond light device."""
 
+import asyncio
 from datetime import timedelta
-from unittest.mock import call
+from typing import Any
+from unittest.mock import call, patch
 
-from bond_async import Action, DeviceType
+from bond_async import Action, BPUPSubscriptions, DeviceType
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed
+from pytest_homeassistant.common import (
+    async_fire_time_changed,
+    mock_restore_cache_with_extra_data,
+)
 
-from homeassistant.components.bond.const import DOMAIN
+from homeassistant.components.bond.const import DOMAIN, SET_HSV
 from homeassistant.components.bond.services import BondService, BondServiceArgument
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_SUPPORTED_COLOR_MODES,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
-    TargetKey,
-)
-from homeassistant.core import HomeAssistant
+from homeassistant.const import ATTR_ENTITY_ID, EntityStateAttribute, TargetKey
+from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.restore_state import (
+    async_get as async_get_restore_state_data,
+)
 from homeassistant.util import utcnow
 
 from .common import (
@@ -45,6 +46,20 @@ def light(name: str):
         "name": name,
         "type": DeviceType.LIGHT,
         "actions": [Action.TURN_LIGHT_ON, Action.TURN_LIGHT_OFF, Action.SET_BRIGHTNESS],
+    }
+
+
+def dimmable_color_light(name: str):
+    """Create a dimmable color (HSV) light with a given name."""
+    return {
+        "name": name,
+        "type": DeviceType.LIGHT,
+        "actions": [
+            Action.TURN_LIGHT_ON,
+            Action.TURN_LIGHT_OFF,
+            Action.SET_BRIGHTNESS,
+            SET_HSV,
+        ],
     }
 
 
@@ -275,7 +290,7 @@ async def test_sbb_trust_state(hass: HomeAssistant) -> None:
     )
 
     device = hass.states.get("light.name_1")
-    assert device.attributes.get(ATTR_ASSUMED_STATE) is not True
+    assert device.attributes.get(EntityStateAttribute.ASSUMED_STATE) is not True
 
 
 async def test_trust_state_not_specified(hass: HomeAssistant) -> None:
@@ -283,7 +298,7 @@ async def test_trust_state_not_specified(hass: HomeAssistant) -> None:
     await setup_platform(hass, LIGHT_DOMAIN, ceiling_fan("name-1"))
 
     device = hass.states.get("light.name_1")
-    assert device.attributes.get(ATTR_ASSUMED_STATE) is True
+    assert device.attributes.get(EntityStateAttribute.ASSUMED_STATE) is True
 
 
 async def test_trust_state(hass: HomeAssistant) -> None:
@@ -293,7 +308,7 @@ async def test_trust_state(hass: HomeAssistant) -> None:
     )
 
     device = hass.states.get("light.name_1")
-    assert device.attributes.get(ATTR_ASSUMED_STATE) is True
+    assert device.attributes.get(EntityStateAttribute.ASSUMED_STATE) is True
 
 
 async def test_no_trust_state(hass: HomeAssistant) -> None:
@@ -302,7 +317,7 @@ async def test_no_trust_state(hass: HomeAssistant) -> None:
         hass, LIGHT_DOMAIN, ceiling_fan("name-1"), props={"trust_state": True}
     )
     device = hass.states.get("light.name_1")
-    assert device.attributes.get(ATTR_ASSUMED_STATE) is not True
+    assert device.attributes.get(EntityStateAttribute.ASSUMED_STATE) is not True
 
 
 async def test_light_set_brightness_belief_full(hass: HomeAssistant) -> None:
@@ -744,9 +759,11 @@ async def test_brightness_support(hass: HomeAssistant) -> None:
 
     state = hass.states.get("light.name_1")
     assert state.state == "off"
-    assert state.attributes[ATTR_COLOR_MODE] is None
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.BRIGHTNESS]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] is None
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.BRIGHTNESS
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     with patch_bond_device_state(return_value={"light": 1, "brightness": 50}):
         async_fire_time_changed(hass, utcnow() + timedelta(seconds=30))
@@ -754,9 +771,13 @@ async def test_brightness_support(hass: HomeAssistant) -> None:
 
     state = hass.states.get("light.name_1")
     assert state.state == "on"
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.BRIGHTNESS
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.BRIGHTNESS]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.BRIGHTNESS
+    )
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.BRIGHTNESS
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
 
 async def test_brightness_not_supported(hass: HomeAssistant) -> None:
@@ -770,9 +791,11 @@ async def test_brightness_not_supported(hass: HomeAssistant) -> None:
 
     state = hass.states.get("light.name_1")
     assert state.state == "off"
-    assert state.attributes[ATTR_COLOR_MODE] is None
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.ONOFF]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] is None
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.ONOFF
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     with patch_bond_device_state(return_value={"light": 1}):
         async_fire_time_changed(hass, utcnow() + timedelta(seconds=30))
@@ -780,13 +803,26 @@ async def test_brightness_not_supported(hass: HomeAssistant) -> None:
 
     state = hass.states.get("light.name_1")
     assert state.state == "on"
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.ONOFF
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.ONOFF]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.ONOFF
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.ONOFF
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
 
-async def test_turn_on_light_with_brightness(hass: HomeAssistant) -> None:
-    """Tests turning on a dimmable light delegates to API and parses brightness."""
+@pytest.mark.parametrize(
+    ("brightness", "bond_brightness"),
+    [
+        pytest.param(1, 1, id="min_rounds_to_zero"),
+        pytest.param(2, 1, id="low"),
+        pytest.param(128, 50, id="mid"),
+        pytest.param(255, 100, id="max"),
+    ],
+)
+async def test_turn_on_light_with_brightness_in_bond_range(
+    hass: HomeAssistant, brightness: int, bond_brightness: int
+) -> None:
+    """Tests a nonzero brightness is sent within Bond's 1-100 range."""
     await setup_platform(
         hass,
         LIGHT_DOMAIN,
@@ -798,13 +834,16 @@ async def test_turn_on_light_with_brightness(hass: HomeAssistant) -> None:
         await hass.services.async_call(
             LIGHT_DOMAIN,
             LightService.TURN_ON,
-            {TargetKey.ENTITY_ID: "light.name_1", LightServiceArgument.BRIGHTNESS: 128},
+            {
+                TargetKey.ENTITY_ID: "light.name_1",
+                LightServiceArgument.BRIGHTNESS: brightness,
+            },
             blocking=True,
         )
         await hass.async_block_till_done()
 
     mock_set_brightness.assert_called_once_with(
-        "test-device-id", Action(Action.SET_BRIGHTNESS, 50)
+        "test-device-id", Action(Action.SET_BRIGHTNESS, bond_brightness)
     )
 
 
@@ -820,9 +859,11 @@ async def test_color_temp_support(hass: HomeAssistant) -> None:
 
     state = hass.states.get("light.name_1")
     assert state.state == "off"
-    assert state.attributes[ATTR_COLOR_MODE] is None
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.COLOR_TEMP]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] is None
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.COLOR_TEMP
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     with patch_bond_device_state(
         return_value={"light": 1, "brightness": 50, "color_temp": 3000}
@@ -832,10 +873,14 @@ async def test_color_temp_support(hass: HomeAssistant) -> None:
 
     state = hass.states.get("light.name_1")
     assert state.state == "on"
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.COLOR_TEMP]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
-    assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 3000
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
+    )
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.COLOR_TEMP
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 3000
 
 
 async def test_turn_on_light_with_color(hass: HomeAssistant) -> None:
@@ -1088,7 +1133,10 @@ async def test_flame_converted_to_brightness(hass: HomeAssistant) -> None:
         async_fire_time_changed(hass, utcnow() + timedelta(seconds=30))
         await hass.async_block_till_done()
 
-    assert hass.states.get("light.name_1").attributes[ATTR_BRIGHTNESS] == 128
+    assert (
+        hass.states.get("light.name_1").attributes[LightEntityStateAttribute.BRIGHTNESS]
+        == 128
+    )
 
 
 async def test_light_available(hass: HomeAssistant) -> None:
@@ -1106,7 +1154,10 @@ async def test_parse_brightness(hass: HomeAssistant) -> None:
         async_fire_time_changed(hass, utcnow() + timedelta(seconds=30))
         await hass.async_block_till_done()
 
-    assert hass.states.get("light.name_1").attributes[ATTR_BRIGHTNESS] == 128
+    assert (
+        hass.states.get("light.name_1").attributes[LightEntityStateAttribute.BRIGHTNESS]
+        == 128
+    )
 
 
 async def test_parse_color_temp(hass: HomeAssistant) -> None:
@@ -1133,3 +1184,544 @@ async def test_parse_color_temp(hass: HomeAssistant) -> None:
     mock_set_color.assert_called_once_with(
         "test-device-id", Action.set_color_temperature(3200)
     )
+
+
+async def test_hs_color_support(hass: HomeAssistant) -> None:
+    """Tests that a light with SetHSV supports the HS color mode."""
+    await setup_platform(
+        hass,
+        LIGHT_DOMAIN,
+        dimmable_color_light("name-1"),
+        bond_device_id="test-device-id",
+    )
+
+    state = hass.states.get("light.name_1")
+    assert state.state == "off"
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.HS
+    ]
+
+    with patch_bond_device_state(
+        return_value={
+            "light": 1,
+            "brightness": 50,
+            "hsv": {"h": 240, "s": 100, "v": 50},
+        }
+    ):
+        async_fire_time_changed(hass, utcnow() + timedelta(seconds=30))
+        await hass.async_block_till_done()
+
+    state = hass.states.get("light.name_1")
+    assert state.state == "on"
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.HS
+    assert state.attributes[LightEntityStateAttribute.HS_COLOR] == (240, 100)
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+
+
+async def test_turn_on_light_with_hs_color(hass: HomeAssistant) -> None:
+    """Tests turning on a color light with an HS color sends SetHSV."""
+    await setup_platform(
+        hass,
+        LIGHT_DOMAIN,
+        dimmable_color_light("name-1"),
+        bond_device_id="test-device-id",
+    )
+
+    with patch_bond_action() as mock_action, patch_bond_device_state():
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {
+                TargetKey.ENTITY_ID: "light.name_1",
+                LightServiceArgument.HS_COLOR: (120, 75),
+            },
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+
+    mock_action.assert_called_once_with(
+        "test-device-id", Action(SET_HSV, {"h": 120, "s": 75})
+    )
+
+
+async def test_turn_on_light_with_hs_color_and_brightness(hass: HomeAssistant) -> None:
+    """Tests brightness and HS color are both sent, without TurnLightOn."""
+    await setup_platform(
+        hass,
+        LIGHT_DOMAIN,
+        dimmable_color_light("name-1"),
+        bond_device_id="test-device-id",
+    )
+
+    with patch_bond_action() as mock_action, patch_bond_device_state():
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {
+                TargetKey.ENTITY_ID: "light.name_1",
+                LightServiceArgument.BRIGHTNESS: 128,
+                LightServiceArgument.HS_COLOR: (120, 75),
+            },
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+
+    assert mock_action.call_args_list == [
+        call("test-device-id", Action(Action.SET_BRIGHTNESS, 50)),
+        call("test-device-id", Action(SET_HSV, {"h": 120, "s": 75})),
+    ]
+
+
+async def test_turn_on_hs_hue_wraps(hass: HomeAssistant) -> None:
+    """Tests a hue of 360 is sent as 0, which Bond accepts."""
+    await setup_platform(
+        hass,
+        LIGHT_DOMAIN,
+        dimmable_color_light("name-1"),
+        bond_device_id="test-device-id",
+    )
+
+    with patch_bond_action() as mock_action, patch_bond_device_state():
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {
+                TargetKey.ENTITY_ID: "light.name_1",
+                LightServiceArgument.HS_COLOR: (360, 50),
+            },
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+
+    mock_action.assert_called_once_with(
+        "test-device-id", Action(SET_HSV, {"h": 0, "s": 50})
+    )
+
+
+async def test_hs_state_missing(hass: HomeAssistant) -> None:
+    """Tests a color light whose state has no hsv key reports no HS color."""
+    await setup_platform(
+        hass,
+        LIGHT_DOMAIN,
+        dimmable_color_light("name-1"),
+        bond_device_id="test-device-id",
+    )
+
+    with patch_bond_device_state(return_value={"light": 1, "brightness": 50}):
+        async_fire_time_changed(hass, utcnow() + timedelta(seconds=30))
+        await hass.async_block_till_done()
+
+    state = hass.states.get("light.name_1")
+    assert state.state == "on"
+    assert state.attributes[LightEntityStateAttribute.HS_COLOR] is None
+
+
+async def test_hs_and_color_temp_device(hass: HomeAssistant) -> None:
+    """Tests a light with both HSV and color temp tracks the last commanded mode."""
+    device = dimmable_color_light("name-1")
+    device["actions"] = [*device["actions"], Action.SET_COLOR_TEMP]
+    await setup_platform(hass, LIGHT_DOMAIN, device, bond_device_id="test-device-id")
+
+    state = hass.states.get("light.name_1")
+    assert sorted(
+        state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES]
+    ) == [
+        ColorMode.COLOR_TEMP,
+        ColorMode.HS,
+    ]
+
+    with (
+        patch_bond_action(),
+        patch_bond_device_state(
+            return_value={"light": 1, "brightness": 50, "color_temp": 3000}
+        ),
+    ):
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {
+                TargetKey.ENTITY_ID: "light.name_1",
+                LightServiceArgument.COLOR_TEMP_KELVIN: 3000,
+            },
+            blocking=True,
+        )
+        async_fire_time_changed(hass, utcnow() + timedelta(seconds=30))
+        await hass.async_block_till_done()
+    assert hass.states.get("light.name_1").attributes[
+        LightEntityStateAttribute.COLOR_MODE
+    ] == (ColorMode.COLOR_TEMP)
+
+    with (
+        patch_bond_action(),
+        patch_bond_device_state(
+            return_value={
+                "light": 1,
+                "brightness": 50,
+                "hsv": {"h": 10, "s": 10, "v": 50},
+            }
+        ),
+    ):
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {
+                TargetKey.ENTITY_ID: "light.name_1",
+                LightServiceArgument.HS_COLOR: (10, 10),
+            },
+            blocking=True,
+        )
+        async_fire_time_changed(hass, utcnow() + timedelta(seconds=30))
+        await hass.async_block_till_done()
+    assert (
+        hass.states.get("light.name_1").attributes[LightEntityStateAttribute.COLOR_MODE]
+        == ColorMode.HS
+    )
+
+
+@pytest.mark.parametrize(
+    ("restored_mode", "expected_mode"),
+    [
+        (ColorMode.COLOR_TEMP, ColorMode.COLOR_TEMP),
+        (ColorMode.HS, ColorMode.HS),
+        (ColorMode.BRIGHTNESS, ColorMode.HS),
+        (None, ColorMode.HS),
+    ],
+)
+async def test_hs_and_color_temp_device_restores_color_mode(
+    hass: HomeAssistant, restored_mode: ColorMode | None, expected_mode: ColorMode
+) -> None:
+    """Tests a dual-mode light restores its last color mode, even if it was off."""
+    mock_restore_cache_with_extra_data(
+        hass, [(State("light.name_1", "off"), {"color_mode": restored_mode})]
+    )
+    device = dimmable_color_light("name-1")
+    device["actions"] = [*device["actions"], Action.SET_COLOR_TEMP]
+    await setup_platform(
+        hass,
+        LIGHT_DOMAIN,
+        device,
+        bond_device_id="test-device-id",
+        state={
+            "light": 1,
+            "brightness": 50,
+            "color_temp": 3000,
+            "hsv": {"h": 10, "s": 10, "v": 50},
+        },
+    )
+
+    assert (
+        hass.states.get("light.name_1").attributes[LightEntityStateAttribute.COLOR_MODE]
+        == expected_mode
+    )
+
+
+async def test_hs_and_color_temp_device_saves_color_mode_while_off(
+    hass: HomeAssistant,
+) -> None:
+    """Tests a dual-mode light stores its last commanded mode after turning off."""
+    device = dimmable_color_light("name-1")
+    device["actions"] = [*device["actions"], Action.SET_COLOR_TEMP]
+    await setup_platform(hass, LIGHT_DOMAIN, device, bond_device_id="test-device-id")
+
+    with patch_bond_action(), patch_bond_device_state():
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {
+                TargetKey.ENTITY_ID: "light.name_1",
+                LightServiceArgument.COLOR_TEMP_KELVIN: 3000,
+            },
+            blocking=True,
+        )
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_OFF,
+            {TargetKey.ENTITY_ID: "light.name_1"},
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+
+    stored = next(
+        stored
+        for stored in async_get_restore_state_data(hass).async_get_stored_states()
+        if stored.state.entity_id == "light.name_1"
+    )
+    assert stored.state.state == "off"
+    assert stored.extra_data.as_dict() == {"color_mode": ColorMode.COLOR_TEMP}
+
+
+async def test_hs_color_mode_published_when_push_update_arrives_first(
+    hass: HomeAssistant,
+) -> None:
+    """Tests the new mode is published even if BPUP reports state mid-command."""
+    bpup_subs = BPUPSubscriptions()
+    device = dimmable_color_light("name-1")
+    device["actions"] = [*device["actions"], Action.SET_COLOR_TEMP]
+    with patch(
+        "homeassistant.components.bond.BPUPSubscriptions", return_value=bpup_subs
+    ):
+        await setup_platform(
+            hass, LIGHT_DOMAIN, device, bond_device_id="test-device-id"
+        )
+
+    def push_state(*_: Any) -> None:
+        bpup_subs.notify(
+            {
+                "s": 200,
+                "t": "devices/test-device-id/state",
+                "b": {"light": 1, "brightness": 50, "color_temp": 3000},
+            }
+        )
+
+    with patch("homeassistant.components.bond.Bond.action", side_effect=push_state):
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {
+                TargetKey.ENTITY_ID: "light.name_1",
+                LightServiceArgument.COLOR_TEMP_KELVIN: 3000,
+            },
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+
+    assert (
+        hass.states.get("light.name_1").attributes[LightEntityStateAttribute.COLOR_MODE]
+        == ColorMode.COLOR_TEMP
+    )
+
+
+async def test_hs_state_missing_keeps_last_known_color(hass: HomeAssistant) -> None:
+    """Tests a state update without hsv keeps the last known HS color."""
+    await setup_platform(
+        hass,
+        LIGHT_DOMAIN,
+        dimmable_color_light("name-1"),
+        bond_device_id="test-device-id",
+        state={"light": 1, "brightness": 50, "hsv": {"h": 240, "s": 100, "v": 50}},
+    )
+
+    with patch_bond_device_state(return_value={"light": 1, "brightness": 50}):
+        async_fire_time_changed(hass, utcnow() + timedelta(seconds=30))
+        await hass.async_block_till_done()
+
+    state = hass.states.get("light.name_1")
+    assert state.state == "on"
+    assert state.attributes[LightEntityStateAttribute.HS_COLOR] == (240, 100)
+
+
+async def test_hs_color_command_updates_color_when_state_omits_hsv(
+    hass: HomeAssistant,
+) -> None:
+    """Tests a successful SetHSV is shown when the device does not report hsv."""
+    await setup_platform(
+        hass,
+        LIGHT_DOMAIN,
+        dimmable_color_light("name-1"),
+        bond_device_id="test-device-id",
+        state={"light": 1, "brightness": 50, "hsv": {"h": 240, "s": 100, "v": 50}},
+    )
+    with patch_bond_device_state(return_value={"light": 1, "brightness": 50}):
+        async_fire_time_changed(hass, utcnow() + timedelta(seconds=30))
+        await hass.async_block_till_done()
+
+    with patch_bond_action():
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {
+                TargetKey.ENTITY_ID: "light.name_1",
+                LightServiceArgument.HS_COLOR: (120, 75),
+            },
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+
+    assert hass.states.get("light.name_1").attributes[
+        LightEntityStateAttribute.HS_COLOR
+    ] == (120, 75)
+
+
+async def test_hs_color_command_keeps_newer_reported_color(
+    hass: HomeAssistant,
+) -> None:
+    """Tests an hsv report that arrives during SetHSV wins over the request."""
+    bpup_subs = BPUPSubscriptions()
+    with patch(
+        "homeassistant.components.bond.BPUPSubscriptions", return_value=bpup_subs
+    ):
+        await setup_platform(
+            hass,
+            LIGHT_DOMAIN,
+            dimmable_color_light("name-1"),
+            bond_device_id="test-device-id",
+        )
+
+    def push_state(*_: Any) -> None:
+        bpup_subs.notify(
+            {
+                "s": 200,
+                "t": "devices/test-device-id/state",
+                "b": {"light": 1, "brightness": 50, "hsv": {"h": 121, "s": 74}},
+            }
+        )
+
+    with patch("homeassistant.components.bond.Bond.action", side_effect=push_state):
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {
+                TargetKey.ENTITY_ID: "light.name_1",
+                LightServiceArgument.HS_COLOR: (120, 75),
+            },
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+
+    assert hass.states.get("light.name_1").attributes[
+        LightEntityStateAttribute.HS_COLOR
+    ] == (121, 74)
+
+
+async def test_overlapping_color_commands_publish_last_mode(
+    hass: HomeAssistant,
+) -> None:
+    """Tests overlapping color temp and HS commands publish the HS mode last set."""
+    bpup_subs = BPUPSubscriptions()
+    device = dimmable_color_light("name-1")
+    device["actions"] = [*device["actions"], Action.SET_COLOR_TEMP]
+    with patch(
+        "homeassistant.components.bond.BPUPSubscriptions", return_value=bpup_subs
+    ):
+        await setup_platform(
+            hass,
+            LIGHT_DOMAIN,
+            device,
+            bond_device_id="test-device-id",
+            state={"light": 1, "brightness": 50},
+        )
+
+    release = {
+        Action.SET_COLOR_TEMP: asyncio.Event(),
+        SET_HSV: asyncio.Event(),
+    }
+
+    async def wait_for_release(_device_id: str, action: Action) -> None:
+        await release[action.name].wait()
+
+    with patch(
+        "homeassistant.components.bond.Bond.action", side_effect=wait_for_release
+    ):
+        color_temp_call = hass.async_create_task(
+            hass.services.async_call(
+                LIGHT_DOMAIN,
+                LightService.TURN_ON,
+                {
+                    TargetKey.ENTITY_ID: "light.name_1",
+                    LightServiceArgument.COLOR_TEMP_KELVIN: 3000,
+                },
+                blocking=True,
+            )
+        )
+        hs_call = hass.async_create_task(
+            hass.services.async_call(
+                LIGHT_DOMAIN,
+                LightService.TURN_ON,
+                {
+                    TargetKey.ENTITY_ID: "light.name_1",
+                    LightServiceArgument.HS_COLOR: (10, 10),
+                },
+                blocking=True,
+            )
+        )
+        # Let both calls reach their Bond action before releasing either
+        for _ in range(10):
+            await asyncio.sleep(0)
+
+        release[Action.SET_COLOR_TEMP].set()
+        await color_temp_call
+        assert (
+            hass.states.get("light.name_1").attributes[
+                LightEntityStateAttribute.COLOR_MODE
+            ]
+            == ColorMode.COLOR_TEMP
+        )
+
+        release[SET_HSV].set()
+        await hs_call
+        await hass.async_block_till_done()
+
+    assert (
+        hass.states.get("light.name_1").attributes[LightEntityStateAttribute.COLOR_MODE]
+        == ColorMode.HS
+    )
+
+
+async def test_hs_color_command_shows_color_when_cached_hsv_not_updated(
+    hass: HomeAssistant,
+) -> None:
+    """Tests SetHSV shows the requested color if no new hsv report arrives."""
+    await setup_platform(
+        hass,
+        LIGHT_DOMAIN,
+        dimmable_color_light("name-1"),
+        bond_device_id="test-device-id",
+        state={"light": 1, "brightness": 50, "hsv": {"h": 240, "s": 100, "v": 50}},
+    )
+
+    with patch_bond_action():
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {
+                TargetKey.ENTITY_ID: "light.name_1",
+                LightServiceArgument.HS_COLOR: (120, 75),
+            },
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+
+    assert hass.states.get("light.name_1").attributes[
+        LightEntityStateAttribute.HS_COLOR
+    ] == (120, 75)
+
+
+async def test_hs_color_command_keeps_report_followed_by_update_without_hsv(
+    hass: HomeAssistant,
+) -> None:
+    """Tests an hsv report during SetHSV wins even if a later update omits hsv."""
+    bpup_subs = BPUPSubscriptions()
+    with patch(
+        "homeassistant.components.bond.BPUPSubscriptions", return_value=bpup_subs
+    ):
+        await setup_platform(
+            hass,
+            LIGHT_DOMAIN,
+            dimmable_color_light("name-1"),
+            bond_device_id="test-device-id",
+        )
+
+    def push_states(*_: Any) -> None:
+        for state in (
+            {"light": 1, "brightness": 50, "hsv": {"h": 121, "s": 74}},
+            {"light": 1, "brightness": 50},
+        ):
+            bpup_subs.notify(
+                {"s": 200, "t": "devices/test-device-id/state", "b": state}
+            )
+
+    with patch("homeassistant.components.bond.Bond.action", side_effect=push_states):
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {
+                TargetKey.ENTITY_ID: "light.name_1",
+                LightServiceArgument.HS_COLOR: (120, 75),
+            },
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+
+    assert hass.states.get("light.name_1").attributes[
+        LightEntityStateAttribute.HS_COLOR
+    ] == (121, 74)

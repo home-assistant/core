@@ -5,12 +5,7 @@ from unittest.mock import patch
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SwitchService,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.tessie.switch import DESCRIPTIONS
 from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
@@ -63,7 +58,7 @@ async def test_switches(
             blocking=True,
         )
         mock_start_charging.assert_called_once()
-    assert hass.states.get(entity_id) == snapshot(name=SERVICE_TURN_ON)
+    assert hass.states.get(entity_id) == snapshot(name=SwitchService.TURN_ON)
 
     with patch(
         "homeassistant.components.tessie.switch.stop_charging",
@@ -77,7 +72,7 @@ async def test_switches(
         )
         mock_stop_charging.assert_called_once()
 
-    assert hass.states.get(entity_id) == snapshot(name=SERVICE_TURN_OFF)
+    assert hass.states.get(entity_id) == snapshot(name=SwitchService.TURN_OFF)
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

@@ -14,10 +14,10 @@ from ring_doorbell import (
 )
 
 from homeassistant.components.siren import (
-    ATTR_TONE,
     SirenEntity,
     SirenEntityDescription,
     SirenEntityFeature,
+    SirenServiceArgument,
     SirenTurnOnServiceParameters,
 )
 from homeassistant.core import HomeAssistant, callback
@@ -61,7 +61,8 @@ SIRENS: tuple[RingSirenEntityDescription[Any], ...] = (
         unique_id_fn=lambda device: f"{device.device_api_id}-siren",
         exists_fn=lambda device: isinstance(device, RingChime),
         turn_on_fn=lambda device, kwargs: device.async_test_sound(
-            kind=str(kwargs.get(ATTR_TONE) or "") or RingEventKind.DING.value
+            kind=str(kwargs.get(SirenServiceArgument.TONE) or "")
+            or RingEventKind.DING.value
         ),
     ),
     RingSirenEntityDescription[RingStickUpCam](

@@ -1,32 +1,49 @@
 """Test the Qingping sensors."""
 
+from collections.abc import Generator
 from datetime import timedelta
 import time
+from unittest.mock import patch
 
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from pytest_homeassistant.components.bluetooth import (
     inject_bluetooth_service_info,
     patch_all_discovered_devices,
     patch_bluetooth_time,
 )
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.bluetooth import (
     FALLBACK_MAXIMUM_STALE_ADVERTISEMENT_SECONDS,
 )
 from homeassistant.components.qingping.const import DOMAIN
-from homeassistant.components.sensor import ATTR_STATE_CLASS
-from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
-    ATTR_UNIT_OF_MEASUREMENT,
-    STATE_UNAVAILABLE,
-)
+from homeassistant.components.sensor import SensorEntityCapabilityAttribute
+from homeassistant.const import STATE_UNAVAILABLE, EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from . import LIGHT_SERVICE_INFO, NO_DATA_SERVICE_INFO, VOC_NOISE_SERVICE_INFO
 
 
-async def test_sensors(hass: HomeAssistant) -> None:
+@pytest.fixture(autouse=True)
+def platforms_fixture() -> Generator[None]:
+    """Limit the loaded platforms."""
+    with patch("homeassistant.components.qingping.PLATFORMS", [Platform.SENSOR]):
+        yield
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_sensors(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test setting up creates the sensors."""
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -40,20 +57,19 @@ async def test_sensors(hass: HomeAssistant) -> None:
     assert len(hass.states.async_all("sensor")) == 0
     inject_bluetooth_service_info(hass, LIGHT_SERVICE_INFO)
     await hass.async_block_till_done()
-    assert len(hass.states.async_all("sensor")) == 1
 
-    lux_sensor = hass.states.get("sensor.motion_light_eeff_illuminance")
-    lux_sensor_attrs = lux_sensor.attributes
-    assert lux_sensor.state == "13"
-    assert lux_sensor_attrs[ATTR_FRIENDLY_NAME] == "Motion & Light EEFF Illuminance"
-    assert lux_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "lx"
-    assert lux_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 
 
-async def test_voc_index_and_noise_sensors(hass: HomeAssistant) -> None:
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_voc_index_and_noise_sensors(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test VOC index (unitless) and noise sensors."""
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -67,21 +83,8 @@ async def test_voc_index_and_noise_sensors(hass: HomeAssistant) -> None:
     assert len(hass.states.async_all("sensor")) == 0
     inject_bluetooth_service_info(hass, VOC_NOISE_SERVICE_INFO)
     await hass.async_block_till_done()
-    assert len(hass.states.async_all("sensor")) == 2
 
-    voc_sensor = hass.states.get("sensor.motion_light_eeff_voc_index")
-    voc_sensor_attrs = voc_sensor.attributes
-    assert voc_sensor.state == "57"
-    assert voc_sensor_attrs[ATTR_FRIENDLY_NAME] == "Motion & Light EEFF VOC Index"
-    assert ATTR_UNIT_OF_MEASUREMENT not in voc_sensor_attrs
-    assert voc_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
-
-    noise_sensor = hass.states.get("sensor.motion_light_eeff_noise")
-    noise_sensor_attrs = noise_sensor.attributes
-    assert noise_sensor.state == "50"
-    assert noise_sensor_attrs[ATTR_FRIENDLY_NAME] == "Motion & Light EEFF Noise"
-    assert noise_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "dB"
-    assert noise_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -107,9 +110,14 @@ async def test_binary_sensor_restore_state(hass: HomeAssistant) -> None:
     lux_sensor = hass.states.get("sensor.motion_light_eeff_illuminance")
     lux_sensor_attrs = lux_sensor.attributes
     assert lux_sensor.state == "13"
-    assert lux_sensor_attrs[ATTR_FRIENDLY_NAME] == "Motion & Light EEFF Illuminance"
-    assert lux_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "lx"
-    assert lux_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        lux_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+        == "Motion & Light EEFF Illuminance"
+    )
+    assert lux_sensor_attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "lx"
+    assert (
+        lux_sensor_attrs[SensorEntityCapabilityAttribute.STATE_CLASS] == "measurement"
+    )
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

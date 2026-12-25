@@ -9,8 +9,8 @@
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-      "unsupported_api_version": "The device uses an unsupported local API version",
-      "unsupported_product": "The device reported an unsupported product type"
+      "unsupported_api_version": "[%key:component::haven_iaq::config::abort::unsupported_api_version%]",
+      "unsupported_product": "[%key:component::haven_iaq::config::abort::unsupported_product%]"
     },
     "flow_title": "{name}",
     "step": {

@@ -90,6 +90,12 @@ def save_dynalite_config(
     message_data = {
         conf: message_conf[conf] for conf in RELEVANT_CONFS if conf in message_conf
     }
+    # Only the reconfigure flow changes the address. The panel sends back the one
+    # it loaded, which is out of date if the entry was reconfigured since then.
+    for conf in (CONF_HOST, CONF_PORT):
+        message_data.pop(conf, None)
+        if conf in entry.data:
+            message_data[conf] = entry.data[conf]
     LOGGER.debug("Updating Dynalite config entry")
     hass.config_entries.async_update_entry(entry, data=message_data)
     connection.send_result(msg["id"], {})

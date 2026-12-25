@@ -103,7 +103,7 @@ class PalazzettiConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
         await self.async_set_unique_id(dr.format_mac(discovery_info.macaddress))
-        self._abort_if_unique_id_configured()
+        self._abort_if_unique_id_configured(updates={CONF_HOST: discovery_info.ip})
         self._discovered_device = PalazzettiClient(
             hostname=discovery_info.ip,
             session=async_get_clientsession(self.hass),

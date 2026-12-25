@@ -3,6 +3,7 @@
 import abc
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import timedelta
 import logging
 from typing import Any, override
 
@@ -13,7 +14,7 @@ from homeassistant.components.switch import (
     SwitchEntity,
     SwitchEntityDescription,
 )
-from homeassistant.const import STATE_ON
+from homeassistant.const import STATE_ON, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -21,7 +22,11 @@ from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import AIRPURIFIER_BASIC_MODELS, AIRPURIFIER_TABLE_MODELS, DOMAIN
 from .coordinator import SwitchbotConfigEntry, SwitchbotDataUpdateCoordinator
-from .entity import SwitchbotSwitchedEntity, exception_handler
+from .entity import (
+    SwitchbotConnectionPolledEntity,
+    SwitchbotSwitchedEntity,
+    exception_handler,
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -68,6 +73,7 @@ CIRCULATOR_FAN_PRO_SWITCHES: tuple[SwitchbotSwitchEntityDescription, ...] = (
 )
 
 PARALLEL_UPDATES = 0
+SCAN_INTERVAL = timedelta(days=7)
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -112,7 +118,10 @@ async def async_setup_entry(
             for desc in CIRCULATOR_FAN_PRO_SWITCHES
         )
     else:
-        async_add_entities([SwitchBotSwitch(coordinator)])
+        entities: list[SwitchEntity] = [SwitchBotSwitch(coordinator)]
+        if isinstance(coordinator.device, switchbot.Switchbot):
+            entities.append(SwitchBotReverseOnOffDirectionsSwitch(coordinator))
+        async_add_entities(entities)
 
 
 class SwitchbotGenericSwitch(SwitchbotSwitchedEntity, SwitchEntity):
@@ -202,6 +211,56 @@ class SwitchBotSwitch(SwitchbotSwitchedEntity, SwitchEntity, RestoreEntity):
             **super().extra_state_attributes,
             "switch_mode": self._device.switch_mode(),
         }
+
+
+class SwitchBotReverseOnOffDirectionsSwitch(
+    SwitchbotConnectionPolledEntity, SwitchEntity
+):
+    """Representation of the Bot's reverse on/off directions setting."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_translation_key = "reverse_on_off_directions"
+    _device: switchbot.Switchbot
+
+    def __init__(self, coordinator: SwitchbotDataUpdateCoordinator) -> None:
+        """Initialize the setting switch."""
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.base_unique_id}_reverse_on_off_directions"
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return whether the setting is available."""
+        return super().available and self._device.switch_mode() is True
+
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        """Return the cached reverse direction setting."""
+        return self._device.inverse_direction()
+
+    @exception_handler
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Reverse the Bot's on/off directions."""
+        self._last_run_success = bool(
+            await self._device.set_inverse_direction(inverse=True)
+        )
+        self.async_write_ha_state()
+
+    @exception_handler
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Use the Bot's normal on/off directions."""
+        self._last_run_success = bool(
+            await self._device.set_inverse_direction(inverse=False)
+        )
+        self.async_write_ha_state()
+
+    @override
+    async def _async_read_value(self) -> None:
+        """Fetch the latest Bot settings."""
+        await self._device.update()
 
 
 class SwitchbotMultiChannelSwitch(SwitchbotSwitchedEntity, SwitchEntity):

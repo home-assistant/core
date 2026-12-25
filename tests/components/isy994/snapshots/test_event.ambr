@@ -147,7 +147,7 @@
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('isy994', '00:00:00:00:00:00_33 33 33 1')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'event',
     'entity_category': None,
     'entity_id': 'event.hallway_keypad_b',

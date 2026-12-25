@@ -6,15 +6,13 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -44,13 +42,13 @@ async def test_switches(
         (
             "switch.smart_plug_50",
             "dev_plug_001",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             "async_plug_on",
         ),
         (
             "switch.smart_plug_50",
             "dev_plug_001",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             "async_plug_off",
         ),
     ],
@@ -71,7 +69,7 @@ async def test_turn_on_off(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     getattr(mock_api_client, method).assert_called_once_with(device_id)

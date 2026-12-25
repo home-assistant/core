@@ -8,7 +8,6 @@ from typing import Final, TypedDict, cast
 import probatio
 
 from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
-from homeassistant.const import ATTR_TEMPERATURE
 from homeassistant.core import (
     HomeAssistant,
     ServiceCall,
@@ -35,8 +34,6 @@ ATTR_THURSDAY: Final = "thursday"
 ATTR_FRIDAY: Final = "friday"
 ATTR_SATURDAY: Final = "saturday"
 ATTR_SUNDAY: Final = "sunday"
-ATTR_START: Final = "start"
-ATTR_END: Final = "end"
 ATTR_FROM: Final = "from"
 ATTR_TO: Final = "to"
 
@@ -157,8 +154,8 @@ def _validate_cometblue_schedule(
                 },
             )
 
-        normalized_schedule[f"{ATTR_START}{i}"] = start
-        normalized_schedule[f"{ATTR_END}{i}"] = end
+        normalized_schedule[f"start{i}"] = start
+        normalized_schedule[f"end{i}"] = end
         previous_to = end
 
     return normalized_schedule
@@ -212,8 +209,8 @@ async def get_schedule(
                     ATTR_TO: end,
                 }
                 for i in range(1, 5)
-                if (start := day_schedule.get(f"{ATTR_START}{i}")) is not None
-                and (end := day_schedule.get(f"{ATTR_END}{i}")) is not None
+                if (start := day_schedule.get(f"start{i}")) is not None
+                and (end := day_schedule.get(f"end{i}")) is not None
             ]
             week_schedule[day] = curr_day_schedule
 
@@ -276,11 +273,9 @@ async def set_holiday(
         {
             "number": 1,
             "values": {
-                ATTR_START: service_call.data[CometBlueServiceArgument.FROM],
-                ATTR_END: service_call.data[CometBlueServiceArgument.TO],
-                ATTR_TEMPERATURE: service_call.data[
-                    CometBlueServiceArgument.TEMPERATURE
-                ],
+                "start": service_call.data[CometBlueServiceArgument.FROM],
+                "end": service_call.data[CometBlueServiceArgument.TO],
+                "temperature": service_call.data[CometBlueServiceArgument.TEMPERATURE],
             },
         },
     )

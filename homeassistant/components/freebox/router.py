@@ -22,7 +22,7 @@ from freebox_api.exceptions import HttpRequestError, NotOpenError
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
@@ -81,7 +81,7 @@ def _unlink_if_exists(path: Path) -> None:
     path.unlink(missing_ok=True)
 
 
-async def get_api(hass: HomeAssistant, host: str) -> Freepybox:
+async def get_api(hass: HomeAssistant, host: str, registration_name: str) -> Freepybox:
     """Get the Freebox API."""
     freebox_path = Store(hass, STORAGE_VERSION, STORAGE_KEY).path
 
@@ -90,7 +90,9 @@ async def get_api(hass: HomeAssistant, host: str) -> Freepybox:
 
     token_file = _get_token_file(hass, host)
 
-    return Freepybox(APP_DESC, token_file, API_VERSION)
+    return Freepybox(
+        {**APP_DESC, "device_name": registration_name}, token_file, API_VERSION
+    )
 
 
 def is_invalid_token_error(error: Exception) -> bool:
@@ -207,6 +209,14 @@ class FreeboxRouter:
         self.home_granted = True
         self.home_devices: dict[str, Any] = {}
         self.listeners: list[Callable[[], None]] = []
+        self.available = True
+
+    @callback
+    def async_set_available(self, available: bool) -> None:
+        """Set whether the Freebox answers and refresh the polled entities."""
+        self.available = available
+        async_dispatcher_send(self.hass, self.signal_device_update)
+        async_dispatcher_send(self.hass, self.signal_sensor_update)
 
     async def update_all(self, now: datetime | None = None) -> None:
         """Update all Freebox platforms."""
@@ -303,13 +313,16 @@ class FreeboxRouter:
         # None at first request
         fbx_disks: list[dict[str, Any]] = await self._api.storage.get_disks() or []
 
+        # Rebuilt from scratch so that disks that disappeared are dropped
+        disks: dict[int, dict[str, Any]] = {}
         for fbx_disk in fbx_disks:
             disk: dict[str, Any] = {**fbx_disk}
             disk_part: dict[int, dict[str, Any]] = {}
             for fbx_disk_part in fbx_disk["partitions"]:
                 disk_part[fbx_disk_part["id"]] = fbx_disk_part
             disk["partitions"] = disk_part
-            self.disks[fbx_disk["id"]] = disk
+            disks[fbx_disk["id"]] = disk
+        self.disks = disks
 
     async def _update_raids_sensors(self) -> None:
         """Update Freebox raids."""

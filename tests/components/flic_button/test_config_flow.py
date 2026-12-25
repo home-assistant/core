@@ -458,10 +458,9 @@ async def test_pairing_submission_during_entry_setup_ignored(
     started = asyncio.Event()
     release = asyncio.Event()
 
-    async def _setup_entry(*args: Any) -> bool:
+    async def _setup_entry(*args: Any) -> None:
         started.set()
         await release.wait()
-        return True
 
     mock_setup_entry.side_effect = _setup_entry
 

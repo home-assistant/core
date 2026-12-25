@@ -7,7 +7,8 @@
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-      "cannot_read_modbus": "Connected, but cannot read from the Modbus device. Check the unit ID and the connection settings."
+      "cannot_read_modbus": "Connected, but cannot read from the Modbus device. Check the unit ID and the connection settings.",
+      "device_in_use": "This connection is already in use with different Modbus link settings. All devices on one connection must use the same settings."
     },
     "step": {
       "reconfigure": {
@@ -606,6 +607,9 @@
     }
   },
   "options": {
+    "abort": {
+      "entry_not_loaded": "The options can be changed once the device has been set up."
+    },
     "step": {
       "init": {
         "data": {
@@ -644,8 +648,8 @@
       "description": "Write the current Home Assistant time to the device RTC.",
       "fields": {
         "device_id": {
-          "description": "The NeoPool device to target. Optional when only one is configured.",
-          "name": "Device"
+          "description": "[%key:component::neopool::services::get_device_time::fields::device_id::description%]",
+          "name": "[%key:component::neopool::services::get_device_time::fields::device_id::name%]"
         }
       },
       "name": "Set device time"

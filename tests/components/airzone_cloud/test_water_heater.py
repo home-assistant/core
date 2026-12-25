@@ -6,16 +6,15 @@ from aioairzone_cloud.exceptions import AirzoneCloudError
 import pytest
 
 from homeassistant.components.water_heater import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP,
     DOMAIN as WATER_HEATER_DOMAIN,
     STATE_ECO,
     STATE_PERFORMANCE,
+    WaterHeaterCapabilityAttribute,
     WaterHeaterService,
     WaterHeaterServiceArgument,
+    WaterHeaterStateAttribute,
 )
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE, STATE_OFF
+from homeassistant.const import STATE_OFF, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -29,10 +28,10 @@ async def test_airzone_create_water_heater(hass: HomeAssistant) -> None:
 
     state = hass.states.get("water_heater.airzone_cloud_dhw")
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 45.5
-    assert state.attributes[ATTR_MAX_TEMP] == 60
-    assert state.attributes[ATTR_MIN_TEMP] == 40
-    assert state.attributes[ATTR_TEMPERATURE] == 48
+    assert state.attributes[WaterHeaterStateAttribute.CURRENT_TEMPERATURE] == 45.5
+    assert state.attributes[WaterHeaterCapabilityAttribute.MAX_TEMP] == 60
+    assert state.attributes[WaterHeaterCapabilityAttribute.MIN_TEMP] == 40
+    assert state.attributes[WaterHeaterStateAttribute.TARGET_TEMPERATURE] == 48
 
 
 async def test_airzone_water_heater_turn_on_off(hass: HomeAssistant) -> None:
@@ -48,7 +47,7 @@ async def test_airzone_water_heater_turn_on_off(hass: HomeAssistant) -> None:
             WATER_HEATER_DOMAIN,
             WaterHeaterService.TURN_ON,
             {
-                ATTR_ENTITY_ID: "water_heater.airzone_cloud_dhw",
+                TargetKey.ENTITY_ID: "water_heater.airzone_cloud_dhw",
             },
             blocking=True,
         )
@@ -64,7 +63,7 @@ async def test_airzone_water_heater_turn_on_off(hass: HomeAssistant) -> None:
             WATER_HEATER_DOMAIN,
             WaterHeaterService.TURN_OFF,
             {
-                ATTR_ENTITY_ID: "water_heater.airzone_cloud_dhw",
+                TargetKey.ENTITY_ID: "water_heater.airzone_cloud_dhw",
             },
             blocking=True,
         )
@@ -86,7 +85,7 @@ async def test_airzone_water_heater_set_operation(hass: HomeAssistant) -> None:
             WATER_HEATER_DOMAIN,
             WaterHeaterService.SET_OPERATION_MODE,
             {
-                ATTR_ENTITY_ID: "water_heater.airzone_cloud_dhw",
+                TargetKey.ENTITY_ID: "water_heater.airzone_cloud_dhw",
                 WaterHeaterServiceArgument.OPERATION_MODE: STATE_ECO,
             },
             blocking=True,
@@ -103,7 +102,7 @@ async def test_airzone_water_heater_set_operation(hass: HomeAssistant) -> None:
             WATER_HEATER_DOMAIN,
             WaterHeaterService.SET_OPERATION_MODE,
             {
-                ATTR_ENTITY_ID: "water_heater.airzone_cloud_dhw",
+                TargetKey.ENTITY_ID: "water_heater.airzone_cloud_dhw",
                 WaterHeaterServiceArgument.OPERATION_MODE: STATE_PERFORMANCE,
             },
             blocking=True,
@@ -120,7 +119,7 @@ async def test_airzone_water_heater_set_operation(hass: HomeAssistant) -> None:
             WATER_HEATER_DOMAIN,
             WaterHeaterService.SET_OPERATION_MODE,
             {
-                ATTR_ENTITY_ID: "water_heater.airzone_cloud_dhw",
+                TargetKey.ENTITY_ID: "water_heater.airzone_cloud_dhw",
                 WaterHeaterServiceArgument.OPERATION_MODE: STATE_OFF,
             },
             blocking=True,
@@ -143,14 +142,14 @@ async def test_airzone_water_heater_set_temp(hass: HomeAssistant) -> None:
             WATER_HEATER_DOMAIN,
             WaterHeaterService.SET_TEMPERATURE,
             {
-                ATTR_ENTITY_ID: "water_heater.airzone_cloud_dhw",
+                TargetKey.ENTITY_ID: "water_heater.airzone_cloud_dhw",
                 WaterHeaterServiceArgument.TEMPERATURE: 50,
             },
             blocking=True,
         )
 
     state = hass.states.get("water_heater.airzone_cloud_dhw")
-    assert state.attributes[ATTR_TEMPERATURE] == 50
+    assert state.attributes[WaterHeaterStateAttribute.TARGET_TEMPERATURE] == 50
 
 
 async def test_airzone_water_heater_set_temp_error(hass: HomeAssistant) -> None:
@@ -169,11 +168,11 @@ async def test_airzone_water_heater_set_temp_error(hass: HomeAssistant) -> None:
             WATER_HEATER_DOMAIN,
             WaterHeaterService.SET_TEMPERATURE,
             {
-                ATTR_ENTITY_ID: "water_heater.airzone_cloud_dhw",
+                TargetKey.ENTITY_ID: "water_heater.airzone_cloud_dhw",
                 WaterHeaterServiceArgument.TEMPERATURE: 80,
             },
             blocking=True,
         )
 
     state = hass.states.get("water_heater.airzone_cloud_dhw")
-    assert state.attributes[ATTR_TEMPERATURE] == 48
+    assert state.attributes[WaterHeaterStateAttribute.TARGET_TEMPERATURE] == 48

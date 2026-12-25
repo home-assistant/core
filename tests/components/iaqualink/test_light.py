@@ -1,7 +1,5 @@
 """Light platform tests for iAquaLink."""
 
-from __future__ import annotations
-
 from unittest.mock import AsyncMock
 
 import httpx2
@@ -21,7 +19,6 @@ from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_EFFECT,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
     LightEntityFeature,
@@ -141,7 +138,7 @@ async def test_light_turn_on_with_effect_updates_state(
 
     system.set_light = AsyncMock(side_effect=set_light)
 
-    await entity.async_turn_on(**{ATTR_EFFECT: "Alpine White"})
+    await entity.async_turn_on(**{LightServiceArgument.EFFECT: "Alpine White"})
 
     entity_state = hass.states.get(entity_id)
     assert entity_state is not None

@@ -5278,6 +5278,45 @@
       "uiClass": "TemperatureSensor"
     },
     {
+      "creationTime": 1602324374000,
+      "lastUpdateTime": 1602324374000,
+      "label": "Living Room Heater Window",
+      "deviceURL": "io://1234-5678-5643/11009627#3",
+      "shortcut": false,
+      "controllableName": "io:ContactIOSystemDeviceSensor",
+      "definition": {
+        "commands": [],
+        "states": [
+          {
+            "type": "DiscreteState",
+            "values": ["closed", "opened"],
+            "qualifiedName": "core:ContactState"
+          }
+        ],
+        "dataProperties": [],
+        "widgetName": "ContactSensor",
+        "uiProfiles": ["ContactDetector"],
+        "uiClass": "ContactSensor",
+        "qualifiedName": "io:ContactIOSystemDeviceSensor",
+        "type": "SENSOR"
+      },
+      "states": [
+        {
+          "name": "core:ContactState",
+          "type": 3,
+          "value": "opened"
+        }
+      ],
+      "attributes": [],
+      "available": true,
+      "enabled": true,
+      "placeOID": "61435d6a-4ba6-4c96-b7b5-105bb31d3b87",
+      "widget": "ContactSensor",
+      "type": 2,
+      "oid": "8a470134-59e4-45f3-9259-881fb1e46492",
+      "uiClass": "ContactSensor"
+    },
+    {
       "creationTime": 1734454147000,
       "lastUpdateTime": 1734454147000,
       "label": "Water Heater",

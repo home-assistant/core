@@ -6,6 +6,7 @@ CONF_STABILITY = "stability"
 CONF_SIMILARITY = "similarity"
 CONF_STT_AUTO_LANGUAGE = "stt_auto_language"
 CONF_STT_MODEL = "stt_model"
+CONF_STT_KEYTERMS = "stt_keyterms"
 CONF_STYLE = "style"
 CONF_USE_SPEAKER_BOOST = "use_speaker_boost"
 DOMAIN = "elevenlabs"
@@ -15,6 +16,14 @@ DEFAULT_STABILITY = 0.5
 DEFAULT_SIMILARITY = 0.75
 DEFAULT_STT_AUTO_LANGUAGE = False
 DEFAULT_STT_MODEL = "scribe_v2"
+
+# Limits from the ElevenLabs speech-to-text API for keyterms
+MAX_STT_KEYTERMS = 1000
+MAX_STT_KEYTERM_LENGTH = 50
+MAX_STT_KEYTERM_WORDS = 5
+STT_KEYTERM_INVALID_CHARS = frozenset("<>{}[]\\")
+# Keyterm prompting is not available with the Scribe v1 models.
+STT_MODELS_WITHOUT_KEYTERMS = frozenset({"scribe_v1", "scribe_v1_experimental"})
 DEFAULT_STYLE = 0
 DEFAULT_USE_SPEAKER_BOOST = True
 

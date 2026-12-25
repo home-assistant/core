@@ -10,11 +10,9 @@ from pushbullet.channel import Channel
 from pushbullet.device import Device
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_TARGET,
-    ATTR_TITLE,
     ATTR_TITLE_DEFAULT,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -75,9 +73,9 @@ class PushBulletNotificationService(BaseNotificationService):
         Email is special, these are assumed to always exist. We use a special
         call which doesn't require a push object.
         """
-        targets: list[str] = kwargs.get(ATTR_TARGET, [])
-        title: str = kwargs.get(ATTR_TITLE, ATTR_TITLE_DEFAULT)
-        data: dict[str, Any] = kwargs[ATTR_DATA] or {}
+        targets: list[str] = kwargs.get(NotifyServiceArgument.TARGET, [])
+        title: str = kwargs.get(NotifyServiceArgument.TITLE, ATTR_TITLE_DEFAULT)
+        data: dict[str, Any] = kwargs[NotifyServiceArgument.DATA] or {}
 
         if not targets:
             # Backward compatibility, notify all devices in own account.

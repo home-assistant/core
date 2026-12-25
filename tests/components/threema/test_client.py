@@ -6,8 +6,6 @@ and key generation are implemented and tested in that library itself, so
 this file only tests the wiring this integration owns.
 """
 
-from __future__ import annotations
-
 from unittest.mock import MagicMock, patch
 
 from aiothreema import ThreemaGatewayClient

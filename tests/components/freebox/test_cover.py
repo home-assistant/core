@@ -9,16 +9,16 @@ import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
     DOMAIN as COVER_DOMAIN,
     CoverDeviceClass,
     CoverEntityFeature,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
     CoverState,
 )
 from homeassistant.components.freebox import SCAN_INTERVAL
-from homeassistant.const import ATTR_DEVICE_CLASS, STATE_UNKNOWN, TargetKey
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 
 from .common import setup_platform
@@ -32,8 +32,11 @@ async def test_cover_attributes(hass: HomeAssistant, router: Mock) -> None:
     shutter_1 = hass.states.get("cover.shutter_1")
     assert shutter_1 is not None
     assert shutter_1.state == CoverState.OPEN
-    assert shutter_1.attributes[ATTR_CURRENT_POSITION] == 100
-    assert shutter_1.attributes[ATTR_DEVICE_CLASS] == CoverDeviceClass.SHUTTER
+    assert shutter_1.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
+    assert (
+        shutter_1.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == CoverDeviceClass.SHUTTER
+    )
     assert shutter_1.attributes["supported_features"] == (
         CoverEntityFeature.OPEN
         | CoverEntityFeature.CLOSE
@@ -44,13 +47,18 @@ async def test_cover_attributes(hass: HomeAssistant, router: Mock) -> None:
     shutter_2 = hass.states.get("cover.shutter_2")
     assert shutter_2 is not None
     assert shutter_2.state == CoverState.OPEN
-    assert shutter_2.attributes[ATTR_CURRENT_POSITION] == 100
+    assert shutter_2.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
 
     rts_shutter = hass.states.get("cover.rts_shutter")
     assert rts_shutter is not None
     assert rts_shutter.state == CoverState.OPEN
-    assert rts_shutter.attributes.get(ATTR_CURRENT_POSITION) is None
-    assert rts_shutter.attributes[ATTR_DEVICE_CLASS] == CoverDeviceClass.SHUTTER
+    assert (
+        rts_shutter.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION) is None
+    )
+    assert (
+        rts_shutter.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == CoverDeviceClass.SHUTTER
+    )
     assert rts_shutter.attributes["supported_features"] == (
         CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE | CoverEntityFeature.STOP
     )
@@ -118,7 +126,7 @@ async def test_cover_commands_from_hass(
 
     shutter_1 = hass.states.get("cover.shutter_1")
     assert shutter_1.state == CoverState.OPEN
-    assert shutter_1.attributes[ATTR_CURRENT_POSITION] == 70
+    assert shutter_1.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 70
 
 
 async def test_basic_shutter_commands_from_hass(
@@ -166,7 +174,7 @@ async def test_cover_state_update(
     shutter_1 = hass.states.get("cover.shutter_1")
     assert shutter_1 is not None
     assert shutter_1.state == CoverState.OPEN
-    assert shutter_1.attributes[ATTR_CURRENT_POSITION] == 100
+    assert shutter_1.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
 
     # Simulate shutter movement: router gets updated nodes
     data_home_nodes = deepcopy(DATA_HOME_GET_NODES)
@@ -184,7 +192,7 @@ async def test_cover_state_update(
     shutter_1 = hass.states.get("cover.shutter_1")
     assert shutter_1 is not None
     assert shutter_1.state == CoverState.OPEN
-    assert shutter_1.attributes[ATTR_CURRENT_POSITION] == 60
+    assert shutter_1.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 60
 
 
 async def test_cover_unknown_state(hass: HomeAssistant, router: Mock) -> None:
@@ -202,7 +210,7 @@ async def test_cover_unknown_state(hass: HomeAssistant, router: Mock) -> None:
     shutter_1 = hass.states.get("cover.shutter_1")
     assert shutter_1 is not None
     assert shutter_1.state == STATE_UNKNOWN
-    assert shutter_1.attributes.get(ATTR_CURRENT_POSITION) is None
+    assert shutter_1.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION) is None
 
 
 def _make_state_frame(flag: int) -> str:
@@ -248,5 +256,8 @@ async def test_cover_encoded_state(
     await hass.async_block_till_done()
 
     shutter_1 = hass.states.get("cover.shutter_1")
-    assert shutter_1.attributes[ATTR_CURRENT_POSITION] == expected_position
+    assert (
+        shutter_1.attributes[CoverEntityStateAttribute.CURRENT_POSITION]
+        == expected_position
+    )
     assert shutter_1.state == expected_state

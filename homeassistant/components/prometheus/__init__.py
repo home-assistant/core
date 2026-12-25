@@ -38,7 +38,6 @@ from homeassistant.components.water_heater import (
     WaterHeaterStateAttribute,
 )
 from homeassistant.const import (
-    ATTR_BATTERY_LEVEL,
     CONTENT_TYPE_TEXT_PLAIN,
     EVENT_STATE_CHANGED,
     PERCENTAGE,
@@ -644,7 +643,7 @@ class PrometheusMetrics:
         return area_id
 
     def _battery_metric(self, state: State) -> None:
-        if (battery_level := state.attributes.get(ATTR_BATTERY_LEVEL)) is None:
+        if (battery_level := state.attributes.get("battery_level")) is None:
             return
 
         try:

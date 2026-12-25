@@ -2,15 +2,17 @@
 
 from typing import Any, override
 
-from aiowebostv import WebOsClient
+from aiowebostv import WebOsClient, WebOsTvCommandError
 
-from homeassistant.components.notify import ATTR_DATA, BaseNotificationService
-from homeassistant.const import ATTR_CONFIG_ENTRY_ID
+from homeassistant.components.notify import (
+    BaseNotificationService,
+    NotifyServiceArgument,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
-from .const import ATTR_ICON, DOMAIN, WEBOSTV_EXCEPTIONS
+from .const import ATTR_ICON, CONF_CONFIG_ENTRY_ID, DOMAIN
 from .coordinator import WebOsTvConfigEntry
 
 PARALLEL_UPDATES = 0
@@ -27,7 +29,7 @@ async def async_get_service(
         return None
 
     config_entry = hass.config_entries.async_get_entry(
-        discovery_info[ATTR_CONFIG_ENTRY_ID]
+        discovery_info[CONF_CONFIG_ENTRY_ID]
     )
     assert config_entry is not None
 
@@ -45,7 +47,7 @@ class LgWebOSNotificationService(BaseNotificationService):
     async def async_send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send a message to the tv."""
         client: WebOsClient = self._entry.runtime_data.client
-        data = kwargs[ATTR_DATA]
+        data = kwargs[NotifyServiceArgument.DATA]
         icon_path = data.get(ATTR_ICON) if data else None
 
         if not client.tv_state.is_on:
@@ -65,7 +67,7 @@ class LgWebOSNotificationService(BaseNotificationService):
                     "icon_path": str(icon_path),
                 },
             ) from error
-        except WEBOSTV_EXCEPTIONS as error:
+        except WebOsTvCommandError as error:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="notify_communication_error",

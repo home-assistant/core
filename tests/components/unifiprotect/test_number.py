@@ -32,10 +32,10 @@ from homeassistant.components.unifiprotect.number import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ATTRIBUTION,
     ATTR_ENTITY_ID,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant
@@ -117,7 +117,7 @@ async def test_number_setup_light(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == "45"
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_number_setup_camera_all(
@@ -153,7 +153,7 @@ async def test_number_setup_camera_all(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == "1"
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_number_setup_camera_none(
@@ -661,7 +661,7 @@ async def test_chime_ring_volume_setup(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == "75"
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
     # Hybrid keeps the private chime's device info, which carries the firmware.
     platform = next(
         p for p in async_get_platforms(hass, DOMAIN) if p.domain == Platform.NUMBER

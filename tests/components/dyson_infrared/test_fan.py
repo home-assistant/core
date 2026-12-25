@@ -7,9 +7,8 @@ from pytest_homeassistant.components.infrared.common import MockInfraredEmitterE
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.fan import (
-    ATTR_OSCILLATING,
-    ATTR_PERCENTAGE,
     DOMAIN as FAN_DOMAIN,
+    FanEntityStateAttribute,
     FanService,
     FanServiceArgument,
 )
@@ -120,7 +119,7 @@ async def test_turn_on_with_percentage_equal_to_current_speed(
     state = hass.states.get(fan_entity_id)
     assert state
     assert state.state == "on"
-    assert state.attributes[ATTR_PERCENTAGE] == 50
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -200,7 +199,7 @@ async def test_set_percentage_speed_up(
 
     state = hass.states.get(fan_entity_id)
     assert state
-    assert state.attributes[ATTR_PERCENTAGE] == expected_percentage
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == expected_percentage
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -231,7 +230,7 @@ async def test_set_percentage_speed_down(
 
     state = hass.states.get(fan_entity_id)
     assert state
-    assert state.attributes[ATTR_PERCENTAGE] == 30
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 30
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -252,4 +251,4 @@ async def test_oscillate_sends_swing_command(
 
     state = hass.states.get(fan_entity_id)
     assert state
-    assert state.attributes[ATTR_OSCILLATING] is True
+    assert state.attributes[FanEntityStateAttribute.OSCILLATING] is True

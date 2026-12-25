@@ -6,11 +6,9 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
-from homeassistant.components.dremel_3d_printer.const import DOMAIN
 from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.setup import async_setup_component
 
 
 @pytest.mark.parametrize(
@@ -30,7 +28,6 @@ async def test_buttons(
 ) -> None:
     """Test button entities function."""
     await hass.config_entries.async_setup(config_entry.entry_id)
-    assert await async_setup_component(hass, DOMAIN, {})
     with patch(
         f"homeassistant.components.dremel_3d_printer.Dremel3DPrinter.{function}_print"
     ) as mock:

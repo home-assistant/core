@@ -1,16 +1,27 @@
 """Test config flow."""
 
-from collections.abc import Generator, Iterator
+from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager
 from copy import deepcopy
+from datetime import timedelta
 from pathlib import Path
-from ssl import SSLError
+from ssl import PROTOCOL_TLS_CLIENT, SSLError
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 from uuid import uuid4
 
 from aiohasupervisor import SupervisorError
 from aiohasupervisor.models import Discovery
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.serialization import (
+    BestAvailableEncryption,
+    Encoding,
+    NoEncryption,
+    PrivateFormat,
+)
+from cryptography.x509.oid import NameOID
 import probatio
 import pytest
 from pytest_homeassistant.common import (
@@ -70,16 +81,24 @@ from homeassistant.components.mqtt.config_flow import (
     SET_CLIENT_CERT,
     TRANSLATION_DESCRIPTION_PLACEHOLDERS,
 )
-from homeassistant.components.mqtt.const import CONF_DISCOVERY_QOS, DOMAIN
-from homeassistant.components.mqtt.util import learn_more_url
-from homeassistant.config_entries import ConfigSubentry, ConfigSubentryData
-from homeassistant.const import (
-    CONF_CLIENT_ID,
-    CONF_PASSWORD,
-    CONF_PORT,
-    CONF_PROTOCOL,
-    CONF_USERNAME,
+from homeassistant.components.mqtt.const import (
+    CONF_CERTIFICATE_FILE,
+    CONF_CLIENT_CERT_FILE,
+    CONF_CLIENT_KEY_FILE,
+    CONF_DISCOVERY_QOS,
+    CONF_SOCKET,
+    CONF_USE_UNIX_SOCKET,
+    DOMAIN,
 )
+from homeassistant.components.mqtt.models import DATA_MQTT
+from homeassistant.components.mqtt.util import learn_more_url
+from homeassistant.config_entries import (
+    ConfigEntryState,
+    ConfigFlowResult,
+    ConfigSubentry,
+    ConfigSubentryData,
+)
+from homeassistant.const import CONF_CLIENT_ID, CONF_PASSWORD, CONF_PORT, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import (
@@ -89,6 +108,7 @@ from homeassistant.helpers import (
     selector,
 )
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
+from homeassistant.util import dt as dt_util
 
 ADD_ON_DISCOVERY_INFO = {
     "addon": "Mosquitto Mqtt Broker",
@@ -99,11 +119,20 @@ ADD_ON_DISCOVERY_INFO = {
     "protocol": "3.1.1",
     "ssl": False,
 }
+SOCKET_PATH = "/share/core-mosquitto/mosquitto.sock"
+ADD_ON_SOCKET_DISCOVERY_INFO = ADD_ON_DISCOVERY_INFO | {"socket": SOCKET_PATH}
+ADD_ON_TCP_ENTRY_DATA = {
+    "broker": "core-mosquitto",
+    "port": 1883,
+    "username": "mock-user",
+    "password": "mock-pass",
+}
+ADD_ON_TCP_SOCKET_ENTRY_DATA = ADD_ON_TCP_ENTRY_DATA | {"socket": SOCKET_PATH}
+ADD_ON_SOCKET_ENTRY_DATA = ADD_ON_TCP_SOCKET_ENTRY_DATA | {"use_unix_socket": True}
 
 MOCK_BROKER_FORM_DATA = {
     mqtt.CONF_BROKER: "127.0.0.1",
-    mqtt.CONF_PORT: "1883",
-    mqtt.CONF_PROTOCOL: "5",
+    CONF_PORT: "1883",
     OTHER_SETTINGS: {
         mqtt.CONF_TRANSPORT: "tcp",
         SET_CLIENT_CERT: False,
@@ -113,7 +142,6 @@ MOCK_BROKER_FORM_DATA = {
 MOCK_BROKER_ENTRY_DATA = {
     "broker": "127.0.0.1",
     "port": 1883,
-    "protocol": "5",
     "transport": "tcp",
 }
 
@@ -182,6 +210,32 @@ def mock_finish_setup() -> Generator[MagicMock]:
         "homeassistant.components.mqtt.MQTT.async_connect", return_value=True
     ) as mock_finish:
         yield mock_finish
+
+
+async def async_start_broker_flow(
+    hass: HomeAssistant, connection: str = "broker"
+) -> ConfigFlowResult:
+    """Start the user flow and choose how to connect."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "connection"
+    return await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": connection}
+    )
+
+
+async def async_start_reconfigure_broker_flow(
+    hass: HomeAssistant, entry: MockConfigEntry, connection: str = "broker"
+) -> ConfigFlowResult:
+    """Start the reconfigure flow and choose how to connect."""
+    result = await entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "reconfigure"
+    return await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": connection}
+    )
 
 
 @pytest.fixture
@@ -372,6 +426,21 @@ def mock_process_uploaded_file(
         yield mock_upload
 
 
+@pytest.fixture
+def mock_certificate_files(tmp_path: Path) -> dict[str, str]:
+    """Write the certificate files to load from a file path."""
+    file_paths: dict[str, str] = {}
+    for key, file_name, data in (
+        (CONF_CERTIFICATE_FILE, "ca.pem", MOCK_CA_CERT),
+        (CONF_CLIENT_CERT_FILE, "client.pem", MOCK_CLIENT_CERT),
+        (CONF_CLIENT_KEY_FILE, "client_key.pem", MOCK_CLIENT_KEY),
+    ):
+        file_path = tmp_path / file_name
+        file_path.write_bytes(data)
+        file_paths[key] = str(file_path)
+    return file_paths
+
+
 @pytest.fixture(name="supervisor")
 def supervisor_fixture() -> Generator[MagicMock]:
     """Mock Supervisor."""
@@ -404,9 +473,7 @@ async def test_user_connection_works(
     """Test we can finish a config flow."""
     mock_try_connection.return_value = True
 
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
+    result = await async_start_broker_flow(hass)
     assert result["type"] is FlowResultType.FORM
 
     result = await hass.config_entries.flow.async_configure(
@@ -437,8 +504,16 @@ async def test_user_connection_works_with_supervisor(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
     assert result["type"] is FlowResultType.MENU
-    assert result["menu_options"] == ["addon", "broker"]
+    assert result["menu_options"] == ["addon", "connection"]
     assert result["step_id"] == "user"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"next_step_id": "connection"},
+    )
+    assert result["type"] is FlowResultType.MENU
+    assert result["menu_options"] == ["broker", "socket"]
+    assert result["step_id"] == "connection"
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
@@ -470,10 +545,7 @@ async def test_user_v5_connection_works(
     """Test we can finish a config flow."""
     mock_try_connection.return_value = True
 
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": config_entries.SOURCE_USER},
-    )
+    result = await async_start_broker_flow(hass)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "broker"
 
@@ -495,9 +567,7 @@ async def test_user_connection_fails(
     mock_finish_setup: MagicMock,
 ) -> None:
     """Test if connection cannot be made."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
+    result = await async_start_broker_flow(hass)
     assert result["type"] is FlowResultType.FORM
 
     result = await hass.config_entries.flow.async_configure(
@@ -534,9 +604,7 @@ async def test_manual_config_set(
     mock_try_connection.return_value = True
 
     # Start config flow
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
+    result = await async_start_broker_flow(hass)
     assert result["type"] is FlowResultType.FORM
 
     # Submit form data
@@ -639,7 +707,6 @@ async def test_hassio_confirm(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].data == {
         "broker": "core-mosquitto",
-        "protocol": "5",
         "port": 1883,
         "username": "mock-user",
         "password": "mock-pass",
@@ -694,6 +761,174 @@ async def test_hassio_cannot_connect(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
+SOCKET_DISCOVERY = [
+    Discovery(
+        addon="core_mosquitto",
+        service="mqtt",
+        uuid=uuid4(),
+        config=ADD_ON_SOCKET_DISCOVERY_INFO.copy(),
+    )
+]
+
+
+def _socket_hassio_discovery() -> HassioServiceInfo:
+    return HassioServiceInfo(
+        config=ADD_ON_SOCKET_DISCOVERY_INFO.copy(),
+        name="Mosquitto Mqtt Broker",
+        slug="mosquitto",
+        uuid="1234",
+    )
+
+
+@pytest.mark.parametrize(
+    ("choice", "expected_data"),
+    [
+        pytest.param("hassio_socket", ADD_ON_SOCKET_ENTRY_DATA, id="socket"),
+        pytest.param("hassio_network", ADD_ON_TCP_SOCKET_ENTRY_DATA, id="network"),
+    ],
+)
+async def test_hassio_discovery_asks_to_use_socket(
+    hass: HomeAssistant,
+    mock_try_connection_success: MqttMockPahoClient,
+    mock_finish_setup: MagicMock,
+    choice: str,
+    expected_data: dict[str, Any],
+) -> None:
+    """Test the discovery asks how to connect if the unix socket is reachable."""
+    with patch("pathlib.Path.is_socket", return_value=True):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            data=_socket_hassio_discovery(),
+            context={"source": config_entries.SOURCE_HASSIO},
+        )
+        assert result["type"] is FlowResultType.MENU
+        assert result["step_id"] == "hassio_connection"
+        assert result["menu_options"] == ["hassio_socket", "hassio_network"]
+        assert result["description_placeholders"] == {"addon": "Mosquitto Mqtt Broker"}
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"next_step_id": choice}
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].data == expected_data
+    assert len(mock_finish_setup.mock_calls) == 1
+
+
+async def test_hassio_discovery_socket_not_reachable(
+    hass: HomeAssistant,
+    mock_try_connection_success: MqttMockPahoClient,
+    mock_finish_setup: MagicMock,
+) -> None:
+    """Test the discovery connects over the network if the socket is not reachable."""
+    with patch("pathlib.Path.is_socket", return_value=False):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            data=_socket_hassio_discovery(),
+            context={"source": config_entries.SOURCE_HASSIO},
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "hassio_confirm"
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].data == ADD_ON_TCP_SOCKET_ENTRY_DATA
+    assert len(mock_finish_setup.mock_calls) == 1
+
+
+@pytest.mark.usefixtures("mqtt_client_mock", "mock_finish_setup")
+async def test_hassio_discovery_socket_cannot_connect(
+    hass: HomeAssistant, mock_try_connection: MagicMock
+) -> None:
+    """Test an error is shown and the connection can be retried."""
+    mock_try_connection.side_effect = [False, True]
+    with patch("pathlib.Path.is_socket", return_value=True):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            data=_socket_hassio_discovery(),
+            context={"source": config_entries.SOURCE_HASSIO},
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"next_step_id": "hassio_socket"}
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "hassio_socket"
+    assert result["errors"] == {"base": "cannot_connect"}
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].data == ADD_ON_SOCKET_ENTRY_DATA
+
+
+@pytest.mark.usefixtures(
+    "mqtt_client_mock", "supervisor", "addon_info", "addon_running"
+)
+@pytest.mark.parametrize("discovery_info", [SOCKET_DISCOVERY])
+@pytest.mark.parametrize(
+    ("choice", "expected_data"),
+    [
+        pytest.param("hassio_socket", ADD_ON_SOCKET_ENTRY_DATA, id="socket"),
+        pytest.param("hassio_network", ADD_ON_TCP_SOCKET_ENTRY_DATA, id="network"),
+    ],
+)
+async def test_addon_flow_asks_to_use_socket(
+    hass: HomeAssistant,
+    mock_try_connection_success: MagicMock,
+    mock_finish_setup: MagicMock,
+    choice: str,
+    expected_data: dict[str, Any],
+) -> None:
+    """Test the add-on flow asks how to connect if the unix socket is reachable."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.MENU
+
+    with patch("pathlib.Path.is_socket", return_value=True):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {"next_step_id": "addon"},
+        )
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert result["type"] is FlowResultType.MENU
+        assert result["step_id"] == "hassio_connection"
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"next_step_id": choice}
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].data == expected_data
+    assert len(mock_finish_setup.mock_calls) == 1
+
+
+@pytest.mark.usefixtures(
+    "mqtt_client_mock", "supervisor", "addon_info", "addon_running"
+)
+@pytest.mark.parametrize("discovery_info", [SOCKET_DISCOVERY])
+async def test_addon_flow_socket_not_reachable(
+    hass: HomeAssistant,
+    mock_try_connection_success: MagicMock,
+    mock_finish_setup: MagicMock,
+) -> None:
+    """Test the add-on flow connects over the network if the socket is not reachable."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    with patch("pathlib.Path.is_socket", return_value=False):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {"next_step_id": "addon"},
+        )
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].data == ADD_ON_TCP_SOCKET_ENTRY_DATA
+    assert len(mock_finish_setup.mock_calls) == 1
+    mock_try_connection_success.connect_async.assert_called_once()
+
+
 @pytest.mark.usefixtures(
     "mqtt_client_mock", "supervisor", "addon_info", "addon_running"
 )
@@ -724,7 +959,7 @@ async def test_addon_flow_with_supervisor_addon_running(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
     assert result["type"] is FlowResultType.MENU
-    assert result["menu_options"] == ["addon", "broker"]
+    assert result["menu_options"] == ["addon", "connection"]
     assert result["step_id"] == "user"
 
     # select install via add-on
@@ -737,7 +972,6 @@ async def test_addon_flow_with_supervisor_addon_running(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].data == {
         "broker": "core-mosquitto",
-        "protocol": "5",
         "port": 1883,
         "username": "mock-user",
         "password": "mock-pass",
@@ -778,7 +1012,7 @@ async def test_addon_flow_with_supervisor_addon_installed(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
     assert result["type"] is FlowResultType.MENU
-    assert result["menu_options"] == ["addon", "broker"]
+    assert result["menu_options"] == ["addon", "connection"]
     assert result["step_id"] == "user"
 
     # select install via add-on
@@ -804,7 +1038,6 @@ async def test_addon_flow_with_supervisor_addon_installed(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].data == {
         "broker": "core-mosquitto",
-        "protocol": "5",
         "port": 1883,
         "username": "mock-user",
         "password": "mock-pass",
@@ -844,7 +1077,7 @@ async def test_addon_flow_with_supervisor_addon_running_connection_fails(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
     assert result["type"] is FlowResultType.MENU
-    assert result["menu_options"] == ["addon", "broker"]
+    assert result["menu_options"] == ["addon", "connection"]
     assert result["step_id"] == "user"
 
     # select install via add-on but the connection fails and the flow will be aborted.
@@ -877,7 +1110,7 @@ async def test_addon_not_running_api_error(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
     assert result["type"] is FlowResultType.MENU
-    assert result["menu_options"] == ["addon", "broker"]
+    assert result["menu_options"] == ["addon", "connection"]
     assert result["step_id"] == "user"
 
     result = await hass.config_entries.flow.async_configure(
@@ -921,7 +1154,7 @@ async def test_addon_discovery_info_error(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
     assert result["type"] is FlowResultType.MENU
-    assert result["menu_options"] == ["addon", "broker"]
+    assert result["menu_options"] == ["addon", "connection"]
     assert result["step_id"] == "user"
 
     result = await hass.config_entries.flow.async_configure(
@@ -964,7 +1197,7 @@ async def test_addon_info_error(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
     assert result["type"] is FlowResultType.MENU
-    assert result["menu_options"] == ["addon", "broker"]
+    assert result["menu_options"] == ["addon", "connection"]
     assert result["step_id"] == "user"
 
     result = await hass.config_entries.flow.async_configure(
@@ -1011,7 +1244,7 @@ async def test_addon_flow_with_supervisor_addon_not_installed(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
     assert result["type"] is FlowResultType.MENU
-    assert result["menu_options"] == ["addon", "broker"]
+    assert result["menu_options"] == ["addon", "connection"]
     assert result["step_id"] == "user"
 
     result = await hass.config_entries.flow.async_configure(
@@ -1043,7 +1276,6 @@ async def test_addon_flow_with_supervisor_addon_not_installed(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].data == {
         "broker": "core-mosquitto",
-        "protocol": "5",
         "port": 1883,
         "username": "mock-user",
         "password": "mock-pass",
@@ -1075,7 +1307,7 @@ async def test_addon_not_installed_failures(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
     assert result["type"] is FlowResultType.MENU
-    assert result["menu_options"] == ["addon", "broker"]
+    assert result["menu_options"] == ["addon", "connection"]
     assert result["step_id"] == "user"
 
     result = await hass.config_entries.flow.async_configure(
@@ -1140,7 +1372,6 @@ async def test_option_flow(
         await hass.async_block_till_done(wait_background_tasks=True)
         assert config_entry.data == {
             mqtt.CONF_BROKER: "mock-broker",
-            CONF_PROTOCOL: "5",
         }
         assert config_entry.options == {
             mqtt.CONF_DISCOVERY: True,
@@ -1231,7 +1462,6 @@ async def test_bad_certificate_validation(
     test_input = {
         mqtt.CONF_BROKER: "another-broker",
         CONF_PORT: 2345,
-        mqtt.CONF_PROTOCOL: "5",
         OTHER_SETTINGS: {
             mqtt.CONF_CERTIFICATE: file_id[mqtt.CONF_CERTIFICATE],
             mqtt.CONF_CLIENT_CERT: file_id[mqtt.CONF_CLIENT_CERT],
@@ -1277,7 +1507,7 @@ async def test_bad_certificate_validation(
 
     mqtt_mock.async_connect.reset_mock()
 
-    result = await config_entry.start_reconfigure_flow(hass)
+    result = await async_start_reconfigure_broker_flow(hass, config_entry)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "broker"
 
@@ -1332,7 +1562,7 @@ async def test_keepalive_validation(
     config_entry: MockConfigEntry = hass.config_entries.async_entries(DOMAIN)[0]
     mqtt_mock.async_connect.reset_mock()
 
-    result = await config_entry.start_reconfigure_flow(hass)
+    result = await async_start_reconfigure_broker_flow(hass, config_entry)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "broker"
 
@@ -1673,7 +1903,16 @@ async def test_step_reauth(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "reauth_confirm"
 
+    # Simulate the certificate files cannot be loaded
+    mock_try_connection.side_effect = FileNotFoundError(2, "No such file")
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=user_input
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "cannot_load_certificates"}
+
     # Simulate re-auth fails
+    mock_try_connection.side_effect = None
     mock_try_connection.return_value = False
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], user_input=user_input
@@ -1750,12 +1989,72 @@ async def test_step_hassio_reauth(
     mock_try_connection.assert_called_once_with(
         {
             "broker": "core-mosquitto",
-            CONF_PROTOCOL: "5",
             "port": 1883,
             "username": "mock-user",
             "password": "mock-pass",
         }
     )
+
+
+@pytest.mark.parametrize(
+    "discovery_info",
+    [
+        [
+            Discovery(
+                addon="core_mosquitto",
+                service="mqtt",
+                uuid=uuid4(),
+                config=ADD_ON_SOCKET_DISCOVERY_INFO.copy(),
+            )
+        ]
+    ],
+)
+@pytest.mark.parametrize(
+    ("entry_data", "expected_data"),
+    [
+        pytest.param(
+            ADD_ON_TCP_ENTRY_DATA | {"password": "stale-secret"},
+            ADD_ON_TCP_ENTRY_DATA,
+            id="tcp_entry",
+        ),
+        pytest.param(
+            ADD_ON_SOCKET_ENTRY_DATA | {"password": "stale-secret"},
+            ADD_ON_SOCKET_ENTRY_DATA,
+            id="unix_entry",
+        ),
+    ],
+)
+@pytest.mark.usefixtures(
+    "mqtt_client_mock", "mock_reload_after_entry_update", "supervisor", "addon_running"
+)
+async def test_step_hassio_reauth_with_socket(
+    hass: HomeAssistant,
+    mock_try_connection: MagicMock,
+    addon_info: AsyncMock,
+    entry_data: dict[str, Any],
+    expected_data: dict[str, Any],
+) -> None:
+    """Test reauth recovers the add-on secrets for a TCP and a unix socket entry."""
+    addon_info["hostname"] = "core-mosquitto"
+
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=entry_data,
+        version=mqtt.CONFIG_ENTRY_VERSION,
+        minor_version=mqtt.CONFIG_ENTRY_MINOR_VERSION,
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    assert config_entry.data.get(CONF_PASSWORD) == "stale-secret"
+
+    mock_try_connection.reset_mock()
+    mock_try_connection.return_value = True
+    config_entry.async_start_reauth(hass)
+    await hass.async_block_till_done()
+    assert len(hass.config_entries.flow.async_progress()) == 0
+
+    assert config_entry.data == expected_data
+    mock_try_connection.assert_called_once_with(expected_data)
 
 
 @pytest.mark.parametrize(
@@ -1855,7 +2154,7 @@ async def test_reconfigure_user_connection_fails(
         config_entry,
         data=MOCK_BROKER_ENTRY_DATA,
     )
-    result = await config_entry.start_reconfigure_flow(hass)
+    result = await async_start_reconfigure_broker_flow(hass, config_entry)
     assert result["type"] is FlowResultType.FORM
 
     mock_try_connection_time_out.reset_mock()
@@ -1998,7 +2297,6 @@ async def test_reconfigure_with_tls_client_key_formats(
         config_entry,
         data={
             mqtt.CONF_BROKER: "test-broker",
-            CONF_PROTOCOL: "5",
             CONF_PORT: 1234,
             CONF_USERNAME: "user",
             CONF_PASSWORD: "pass",
@@ -2014,7 +2312,7 @@ async def test_reconfigure_with_tls_client_key_formats(
     )
 
     # Test default/suggested values from config
-    result = await config_entry.start_reconfigure_flow(hass)
+    result = await async_start_reconfigure_broker_flow(hass, config_entry)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "broker"
     defaults = {CONF_PORT: 1883}
@@ -2022,13 +2320,11 @@ async def test_reconfigure_with_tls_client_key_formats(
         CONF_USERNAME: "user",
         CONF_PASSWORD: PWD_NOT_CHANGED,
         mqtt.CONF_TLS_INSECURE: None,
-        CONF_PROTOCOL: "5",
     }
     suggested_other_settings = {
         "username": None,
         "password": None,
         "tls_insecure": True,
-        "protocol": None,
         OTHER_SETTINGS: None,
     }
 
@@ -2051,7 +2347,6 @@ async def test_reconfigure_with_tls_client_key_formats(
         user_input={
             mqtt.CONF_BROKER: "another-broker",
             CONF_PORT: 2345,
-            CONF_PROTOCOL: "5",
             CONF_USERNAME: "us3r",
             CONF_PASSWORD: "p4ss",
             OTHER_SETTINGS: {
@@ -2133,7 +2428,7 @@ async def test_setup_with_advanced_settings(
 
     mock_try_connection.return_value = True
 
-    result = await config_entry.start_reconfigure_flow(hass)
+    result = await async_start_reconfigure_broker_flow(hass, config_entry)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "broker"
 
@@ -2144,7 +2439,6 @@ async def test_setup_with_advanced_settings(
             CONF_PORT: 2345,
             CONF_USERNAME: "user",
             CONF_PASSWORD: "secret",
-            CONF_PROTOCOL: "5",
             OTHER_SETTINGS: {
                 mqtt.CONF_KEEPALIVE: 30,
                 SET_CA_CERT: "auto",
@@ -2160,8 +2454,6 @@ async def test_setup_with_advanced_settings(
             },
         },
     )
-
-    assert result["data_schema"].schema[CONF_PROTOCOL]
 
     for key in (
         CONF_CLIENT_ID,
@@ -2188,7 +2480,6 @@ async def test_setup_with_advanced_settings(
         user_input={
             mqtt.CONF_BROKER: "test-broker",
             CONF_PORT: 2345,
-            CONF_PROTOCOL: "5",
             CONF_USERNAME: "user",
             CONF_PASSWORD: "secret",
             OTHER_SETTINGS: {
@@ -2213,7 +2504,6 @@ async def test_setup_with_advanced_settings(
     # Check config entry result
     assert config_entry.data == {
         mqtt.CONF_BROKER: "test-broker",
-        CONF_PROTOCOL: "5",
         CONF_PORT: 2345,
         CONF_USERNAME: "user",
         CONF_PASSWORD: "secret",
@@ -2266,9 +2556,7 @@ async def test_setup_with_certificates(
     """Test config flow setup with PEM and DER encoded certificates."""
     file_id = mock_process_uploaded_file.file_id
 
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
+    result = await async_start_broker_flow(hass)
     assert result["type"] is FlowResultType.FORM
     mock_try_connection.return_value = False
 
@@ -2286,7 +2574,6 @@ async def test_setup_with_certificates(
             user_input={
                 mqtt.CONF_BROKER: "test-broker",
                 CONF_PORT: 2345,
-                CONF_PROTOCOL: "5",
                 CONF_USERNAME: "user",
                 CONF_PASSWORD: "secret",
                 OTHER_SETTINGS: {
@@ -2309,7 +2596,6 @@ async def test_setup_with_certificates(
         user_input={
             mqtt.CONF_BROKER: "test-broker",
             CONF_PORT: 2345,
-            CONF_PROTOCOL: "5",
             CONF_USERNAME: "user",
             CONF_PASSWORD: "secret",
             OTHER_SETTINGS: {
@@ -2339,7 +2625,6 @@ async def test_setup_with_certificates(
             user_input={
                 mqtt.CONF_BROKER: "test-broker",
                 CONF_PORT: 1234,
-                CONF_PROTOCOL: "5",
                 CONF_USERNAME: "user",
                 CONF_PASSWORD: "secret",
                 OTHER_SETTINGS: {
@@ -2361,7 +2646,6 @@ async def test_setup_with_certificates(
     # Check config entry data is set
     assert result["data"] == {
         mqtt.CONF_BROKER: "test-broker",
-        CONF_PROTOCOL: "5",
         CONF_PORT: 1234,
         CONF_USERNAME: "user",
         CONF_PASSWORD: "secret",
@@ -2390,7 +2674,6 @@ async def test_change_websockets_transport_to_tcp(
         data={
             mqtt.CONF_BROKER: "test-broker",
             CONF_PORT: 1234,
-            CONF_PROTOCOL: "5",
             mqtt.CONF_TRANSPORT: "websockets",
             mqtt.CONF_WS_HEADERS: {"header_1": "custom_header1"},
             mqtt.CONF_WS_PATH: "/some_path",
@@ -2399,7 +2682,7 @@ async def test_change_websockets_transport_to_tcp(
 
     mock_try_connection.return_value = True
 
-    result = await config_entry.start_reconfigure_flow(hass)
+    result = await async_start_reconfigure_broker_flow(hass, config_entry)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "broker"
 
@@ -2409,7 +2692,6 @@ async def test_change_websockets_transport_to_tcp(
         user_input={
             mqtt.CONF_BROKER: "test-broker",
             CONF_PORT: 1234,
-            CONF_PROTOCOL: "5",
             OTHER_SETTINGS: {
                 SET_CA_CERT: "off",
                 SET_CLIENT_CERT: False,
@@ -2426,9 +2708,395 @@ async def test_change_websockets_transport_to_tcp(
     assert config_entry.data == {
         mqtt.CONF_BROKER: "test-broker",
         CONF_PORT: 1234,
-        CONF_PROTOCOL: "5",
         mqtt.CONF_TRANSPORT: "tcp",
     }
+
+
+SOCKET_USER_INPUT_PATH = "/share/mosquitto/mosquitto.sock"
+
+
+@pytest.mark.usefixtures("mqtt_client_mock")
+async def test_user_flow_connection_menu(
+    hass: HomeAssistant, mock_try_connection: MagicMock
+) -> None:
+    """Test the user can choose how to connect when no app is available."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "connection"
+    assert result["menu_options"] == ["broker", "socket"]
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "socket"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "socket"
+    assert set(result["data_schema"].schema) == {
+        CONF_SOCKET,
+        CONF_USERNAME,
+        CONF_PASSWORD,
+        OTHER_SETTINGS,
+    }
+
+
+@pytest.mark.usefixtures("mqtt_client_mock")
+async def test_broker_port_is_optional(
+    hass: HomeAssistant,
+    mock_try_connection: MagicMock,
+    mock_finish_setup: MagicMock,
+) -> None:
+    """Test the default port is used when no port is entered."""
+    mock_try_connection.return_value = True
+
+    result = await async_start_broker_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+
+    user_input = {
+        key: value for key, value in MOCK_BROKER_FORM_DATA.items() if key != CONF_PORT
+    }
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].data == MOCK_BROKER_ENTRY_DATA
+
+
+@pytest.mark.parametrize(
+    ("user_input", "expected_data"),
+    [
+        pytest.param(
+            {CONF_SOCKET: SOCKET_USER_INPUT_PATH, OTHER_SETTINGS: {}},
+            {
+                CONF_SOCKET: SOCKET_USER_INPUT_PATH,
+                CONF_PORT: 1883,
+                CONF_USE_UNIX_SOCKET: True,
+            },
+            id="no_credentials",
+        ),
+        pytest.param(
+            {
+                CONF_SOCKET: SOCKET_USER_INPUT_PATH,
+                CONF_USERNAME: "user",
+                CONF_PASSWORD: "secret",
+                OTHER_SETTINGS: {},
+            },
+            {
+                CONF_SOCKET: SOCKET_USER_INPUT_PATH,
+                CONF_PORT: 1883,
+                CONF_USE_UNIX_SOCKET: True,
+                CONF_USERNAME: "user",
+                CONF_PASSWORD: "secret",
+            },
+            id="with_credentials",
+        ),
+        pytest.param(
+            {
+                CONF_SOCKET: SOCKET_USER_INPUT_PATH,
+                OTHER_SETTINGS: {CONF_CLIENT_ID: "my-client", mqtt.CONF_KEEPALIVE: 30},
+            },
+            {
+                CONF_SOCKET: SOCKET_USER_INPUT_PATH,
+                CONF_PORT: 1883,
+                CONF_USE_UNIX_SOCKET: True,
+                CONF_CLIENT_ID: "my-client",
+                mqtt.CONF_KEEPALIVE: 30,
+            },
+            id="with_client_id_and_keepalive",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mqtt_client_mock")
+async def test_unix_socket_config_flow(
+    hass: HomeAssistant,
+    mock_try_connection: MagicMock,
+    mock_finish_setup: MagicMock,
+    user_input: dict[str, str],
+    expected_data: dict[str, Any],
+) -> None:
+    """Test setting up the connection through a unix socket."""
+    mock_try_connection.return_value = True
+
+    result = await async_start_broker_flow(hass, "socket")
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "socket"
+
+    with patch("pathlib.Path.is_socket", return_value=True):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == SOCKET_USER_INPUT_PATH
+    assert result["result"].data == expected_data
+    mock_try_connection.assert_called_once_with(expected_data)
+    assert len(mock_finish_setup.mock_calls) == 1
+
+
+@pytest.mark.usefixtures("mqtt_client_mock")
+async def test_unix_socket_not_found(
+    hass: HomeAssistant,
+    mock_try_connection: MagicMock,
+    mock_finish_setup: MagicMock,
+) -> None:
+    """Test the unix socket must exist."""
+    mock_try_connection.return_value = True
+    user_input = {CONF_SOCKET: SOCKET_USER_INPUT_PATH, OTHER_SETTINGS: {}}
+
+    result = await async_start_broker_flow(hass, "socket")
+    assert result["type"] is FlowResultType.FORM
+
+    with patch("pathlib.Path.is_socket", return_value=False):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "socket"
+    assert result["errors"] == {"base": "unix_socket_not_found"}
+    mock_try_connection.assert_not_called()
+
+    with patch("pathlib.Path.is_socket", return_value=True):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].data == {
+        CONF_SOCKET: SOCKET_USER_INPUT_PATH,
+        CONF_PORT: 1883,
+        CONF_USE_UNIX_SOCKET: True,
+    }
+    mock_try_connection.assert_called_once()
+
+
+@pytest.mark.usefixtures("mqtt_client_mock")
+async def test_unix_socket_cannot_connect(
+    hass: HomeAssistant, mock_try_connection: MagicMock
+) -> None:
+    """Test an error is shown when the broker does not accept the connection."""
+    mock_try_connection.return_value = False
+
+    result = await async_start_broker_flow(hass, "socket")
+    with patch("pathlib.Path.is_socket", return_value=True):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_SOCKET: SOCKET_USER_INPUT_PATH, OTHER_SETTINGS: {}}
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "socket"
+    assert result["errors"] == {"base": "cannot_connect"}
+
+    mock_try_connection.return_value = True
+    with patch("pathlib.Path.is_socket", return_value=True):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_SOCKET: SOCKET_USER_INPUT_PATH, OTHER_SETTINGS: {}}
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.usefixtures("mock_ssl_context", "mock_process_uploaded_file")
+async def test_reconfigure_network_entry_to_unix_socket(
+    hass: HomeAssistant, mock_try_connection: MagicMock
+) -> None:
+    """Test switching to a unix socket keeps all other settings."""
+    entry_data = {
+        mqtt.CONF_BROKER: "test-broker",
+        CONF_PORT: 1234,
+        CONF_USERNAME: "user",
+        CONF_PASSWORD: "secret",
+        CONF_CLIENT_ID: "my-client",
+        mqtt.CONF_KEEPALIVE: 30,
+        mqtt.CONF_TRANSPORT: "websockets",
+        mqtt.CONF_WS_HEADERS: {"header_1": "custom_header1"},
+        mqtt.CONF_WS_PATH: "/some_path",
+        mqtt.CONF_CERTIFICATE: "auto",
+    }
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=mqtt.CONFIG_ENTRY_VERSION,
+        minor_version=mqtt.CONFIG_ENTRY_MINOR_VERSION,
+        data=entry_data,
+    )
+    config_entry.add_to_hass(hass)
+    mock_try_connection.return_value = True
+
+    result = await async_start_reconfigure_broker_flow(hass, config_entry, "socket")
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "socket"
+    suggested = {
+        key: get_schema_suggested_value(result["data_schema"].schema, key)
+        for key in (CONF_SOCKET, CONF_USERNAME, CONF_PASSWORD)
+    }
+    assert suggested == {
+        CONF_SOCKET: None,
+        CONF_USERNAME: "user",
+        CONF_PASSWORD: PWD_NOT_CHANGED,
+    }
+
+    with patch("pathlib.Path.is_socket", return_value=True):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={
+                CONF_SOCKET: SOCKET_USER_INPUT_PATH,
+                CONF_USERNAME: "user",
+                CONF_PASSWORD: PWD_NOT_CHANGED,
+                OTHER_SETTINGS: {CONF_CLIENT_ID: "my-client", mqtt.CONF_KEEPALIVE: 30},
+            },
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+
+    expected_data = entry_data | {
+        CONF_SOCKET: SOCKET_USER_INPUT_PATH,
+        CONF_USE_UNIX_SOCKET: True,
+    }
+    assert config_entry.data == expected_data
+    mock_try_connection.assert_called_once_with(expected_data)
+
+
+@pytest.mark.usefixtures("mock_ssl_context", "mock_process_uploaded_file")
+async def test_reconfigure_unix_socket_entry_to_network(
+    hass: HomeAssistant, mock_try_connection: MagicMock
+) -> None:
+    """Test switching back to the network keeps the broker and the socket path."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=mqtt.CONFIG_ENTRY_VERSION,
+        minor_version=mqtt.CONFIG_ENTRY_MINOR_VERSION,
+        data=ADD_ON_SOCKET_ENTRY_DATA | {mqtt.CONF_KEEPALIVE: 30},
+    )
+    config_entry.add_to_hass(hass)
+    mock_try_connection.return_value = True
+
+    result = await async_start_reconfigure_broker_flow(hass, config_entry)
+    assert result["step_id"] == "broker"
+    schema = result["data_schema"].schema
+    other_settings_schema = schema[OTHER_SETTINGS].schema.schema
+    assert get_schema_suggested_value(schema, mqtt.CONF_BROKER) == "core-mosquitto"
+    assert get_schema_suggested_value(schema, CONF_PORT) == 1883
+    assert get_schema_suggested_value(schema, CONF_USERNAME) == "mock-user"
+    assert get_schema_suggested_value(other_settings_schema, mqtt.CONF_KEEPALIVE) == 30
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={
+            mqtt.CONF_BROKER: "core-mosquitto",
+            CONF_PORT: 1883,
+            CONF_USERNAME: "mock-user",
+            CONF_PASSWORD: PWD_NOT_CHANGED,
+            OTHER_SETTINGS: {
+                mqtt.CONF_TRANSPORT: "tcp",
+                mqtt.CONF_KEEPALIVE: 30,
+                SET_CLIENT_CERT: False,
+                SET_CA_CERT: "off",
+            },
+        },
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert config_entry.data == ADD_ON_TCP_SOCKET_ENTRY_DATA | {
+        mqtt.CONF_KEEPALIVE: 30,
+        mqtt.CONF_TRANSPORT: "tcp",
+    }
+
+
+@pytest.mark.parametrize("discovery_info", [SOCKET_DISCOVERY])
+@pytest.mark.parametrize(
+    ("entry_data", "expected_path"),
+    [
+        pytest.param(ADD_ON_TCP_ENTRY_DATA, SOCKET_PATH, id="broker_of_the_app"),
+        pytest.param(
+            ADD_ON_TCP_ENTRY_DATA | {mqtt.CONF_BROKER: "other-broker"},
+            None,
+            id="other_broker",
+        ),
+        pytest.param(
+            ADD_ON_TCP_SOCKET_ENTRY_DATA | {"socket": "/share/other/mosquitto.sock"},
+            "/share/other/mosquitto.sock",
+            id="entry_has_socket",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mqtt_client_mock", "supervisor", "addon_running")
+async def test_reconfigure_network_to_socket_suggests_socket(
+    hass: HomeAssistant, entry_data: dict[str, Any], expected_path: str | None
+) -> None:
+    """Test the socket path of the entry or of the app is suggested."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=entry_data,
+        version=mqtt.CONFIG_ENTRY_VERSION,
+        minor_version=mqtt.CONFIG_ENTRY_MINOR_VERSION,
+    )
+    config_entry.add_to_hass(hass)
+
+    result = await async_start_reconfigure_broker_flow(hass, config_entry, "socket")
+
+    assert result["step_id"] == "socket"
+    assert (
+        get_schema_suggested_value(result["data_schema"].schema, CONF_SOCKET)
+        == expected_path
+    )
+
+
+@pytest.mark.usefixtures("mqtt_client_mock", "supervisor")
+async def test_reconfigure_network_to_socket_discovery_unavailable(
+    hass: HomeAssistant,
+) -> None:
+    """Test no socket path is suggested when the app discovery is unavailable."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=ADD_ON_TCP_ENTRY_DATA,
+        version=mqtt.CONFIG_ENTRY_VERSION,
+        minor_version=mqtt.CONFIG_ENTRY_MINOR_VERSION,
+    )
+    config_entry.add_to_hass(hass)
+    addon_manager = MagicMock()
+    addon_manager.async_get_addon_discovery_info = AsyncMock(side_effect=AddonError)
+
+    with patch(
+        "homeassistant.components.mqtt.config_flow.get_addon_manager",
+        return_value=addon_manager,
+    ):
+        result = await async_start_reconfigure_broker_flow(hass, config_entry, "socket")
+
+    assert result["step_id"] == "socket"
+    assert get_schema_suggested_value(result["data_schema"].schema, CONF_SOCKET) is None
+
+
+@pytest.mark.parametrize(
+    ("entry_data", "placeholders"),
+    [
+        pytest.param(
+            MOCK_BROKER_ENTRY_DATA,
+            {"broker_marker": "✓ ", "socket_marker": ""},
+            id="network",
+        ),
+        pytest.param(
+            ADD_ON_SOCKET_ENTRY_DATA,
+            {"broker_marker": "", "socket_marker": "✓ "},
+            id="unix_socket",
+        ),
+    ],
+)
+async def test_reconfigure_menu_marks_current_connection(
+    hass: HomeAssistant, entry_data: dict[str, Any], placeholders: dict[str, str]
+) -> None:
+    """Test the reconfigure menu shows how Home Assistant is connected now."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=entry_data,
+        version=mqtt.CONFIG_ENTRY_VERSION,
+        minor_version=mqtt.CONFIG_ENTRY_MINOR_VERSION,
+    )
+    config_entry.add_to_hass(hass)
+
+    result = await config_entry.start_reconfigure_flow(hass)
+
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "reconfigure"
+    assert result["menu_options"] == ["broker", "socket"]
+    assert result["description_placeholders"] == placeholders
 
 
 @pytest.mark.usefixtures("mock_ssl_context", "mock_process_uploaded_file")
@@ -2463,7 +3131,7 @@ async def test_reconfigure_flow_form(
     hass.config_entries.async_update_entry(entry, data=entry_data)
     await hass.async_block_till_done()
 
-    result = await entry.start_reconfigure_flow(hass)
+    result = await async_start_reconfigure_broker_flow(hass, entry)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "broker"
     assert result["errors"] == {}
@@ -2487,7 +3155,6 @@ async def test_reconfigure_flow_form(
         user_input={
             mqtt.CONF_BROKER: "10.10.10,10",
             CONF_PORT: 1234,
-            CONF_PROTOCOL: "5",
             OTHER_SETTINGS: {
                 SET_CA_CERT: "custom",
                 SET_CLIENT_CERT: True,
@@ -2503,7 +3170,6 @@ async def test_reconfigure_flow_form(
     assert entry.data == {
         mqtt.CONF_BROKER: "10.10.10,10",
         CONF_PORT: 1234,
-        CONF_PROTOCOL: "5",
         mqtt.CONF_TRANSPORT: "websockets",
         mqtt.CONF_WS_HEADERS: {"header_1": "custom_header1"},
         mqtt.CONF_WS_PATH: "/some_new_path",
@@ -2512,6 +3178,620 @@ async def test_reconfigure_flow_form(
         mqtt.CONF_CLIENT_KEY: MOCK_CLIENT_KEY.decode(encoding="utf-8"),
     }
     await hass.async_block_till_done(wait_background_tasks=True)
+
+
+@pytest.mark.usefixtures("mock_ssl_context")
+async def test_reconfigure_with_certificate_files(
+    hass: HomeAssistant,
+    mock_try_connection_success: MqttMockPahoClient,
+    mock_certificate_files: dict[str, str],
+) -> None:
+    """Test replacing uploaded certificates with certificate file paths."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=mqtt.CONFIG_ENTRY_VERSION,
+        minor_version=mqtt.CONFIG_ENTRY_MINOR_VERSION,
+        data={
+            mqtt.CONF_BROKER: "test-broker",
+            CONF_PORT: 8883,
+            mqtt.CONF_CERTIFICATE: MOCK_GENERIC_CERT.decode(encoding="utf-8"),
+            mqtt.CONF_CLIENT_CERT: MOCK_GENERIC_CERT.decode(encoding="utf-8"),
+            mqtt.CONF_CLIENT_KEY: MOCK_CLIENT_KEY.decode(encoding="utf-8"),
+        },
+    )
+    config_entry.add_to_hass(hass)
+
+    result = await async_start_reconfigure_broker_flow(hass, config_entry)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "broker"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={
+            mqtt.CONF_BROKER: "test-broker",
+            CONF_PORT: 8883,
+            OTHER_SETTINGS: {
+                SET_CA_CERT: "custom",
+                SET_CLIENT_CERT: True,
+                mqtt.CONF_TRANSPORT: "tcp",
+            }
+            | mock_certificate_files,
+        },
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+
+    # The uploaded certificates are replaced by the file paths
+    assert config_entry.data == {
+        mqtt.CONF_BROKER: "test-broker",
+        CONF_PORT: 8883,
+        mqtt.CONF_TRANSPORT: "tcp",
+        CONF_CERTIFICATE_FILE: mock_certificate_files[CONF_CERTIFICATE_FILE],
+        CONF_CLIENT_CERT_FILE: mock_certificate_files[CONF_CLIENT_CERT_FILE],
+        CONF_CLIENT_KEY_FILE: mock_certificate_files[CONF_CLIENT_KEY_FILE],
+    }
+    assert mock_try_connection_success.tls_set.mock_calls[0] == call(
+        mock_certificate_files[CONF_CERTIFICATE_FILE],
+        certfile=mock_certificate_files[CONF_CLIENT_CERT_FILE],
+        keyfile=mock_certificate_files[CONF_CLIENT_KEY_FILE],
+        tls_version=PROTOCOL_TLS_CLIENT,
+    )
+
+    # Test the suggested values when the file paths are set
+    result = await async_start_reconfigure_broker_flow(hass, config_entry)
+    assert result["type"] is FlowResultType.FORM
+    other_settings_schema = result["data_schema"].schema[OTHER_SETTINGS].schema.schema
+    for key, value in (
+        {SET_CA_CERT: "custom", SET_CLIENT_CERT: True} | mock_certificate_files
+    ).items():
+        assert get_schema_suggested_value(other_settings_schema, key) == value
+
+
+@pytest.mark.usefixtures("mock_ssl_context")
+@pytest.mark.parametrize(
+    ("update_listeners", "reloads"),
+    [
+        # The update listener reloads the entry
+        pytest.param([AsyncMock()], 0, id="update_listener"),
+        # The client failed to set up before the update listener was registered
+        pytest.param([], 1, id="no_update_listener"),
+    ],
+)
+async def test_reconfigure_reloads_entry_that_failed_to_set_up(
+    hass: HomeAssistant,
+    mock_try_connection: MagicMock,
+    mock_certificate_files: dict[str, str],
+    update_listeners: list[AsyncMock],
+    reloads: int,
+) -> None:
+    """Test reconfiguring an entry without an update listener reloads it."""
+    mock_try_connection.return_value = True
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=mqtt.CONFIG_ENTRY_VERSION,
+        minor_version=mqtt.CONFIG_ENTRY_MINOR_VERSION,
+        data={mqtt.CONF_BROKER: "test-broker", CONF_PORT: 8883},
+        state=ConfigEntryState.SETUP_RETRY,
+    )
+    config_entry.add_to_hass(hass)
+    config_entry.update_listeners.extend(update_listeners)
+
+    result = await async_start_reconfigure_broker_flow(hass, config_entry)
+    with patch.object(hass.config_entries, "async_schedule_reload") as mock_reload:
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={
+                mqtt.CONF_BROKER: "test-broker",
+                CONF_PORT: 8883,
+                OTHER_SETTINGS: {
+                    SET_CA_CERT: "custom",
+                    SET_CLIENT_CERT: True,
+                    mqtt.CONF_TRANSPORT: "tcp",
+                }
+                | mock_certificate_files,
+            },
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert mock_reload.call_count == reloads
+
+
+@pytest.mark.usefixtures("mock_ssl_context")
+@pytest.mark.parametrize(
+    ("set_ca_cert", "expected_ca_settings"),
+    [
+        pytest.param("off", {}, id="ca_validation_off"),
+        pytest.param("auto", {mqtt.CONF_CERTIFICATE: "auto"}, id="ca_validation_auto"),
+    ],
+)
+async def test_reconfigure_ignores_file_paths_of_disabled_settings(
+    hass: HomeAssistant,
+    mock_try_connection: MagicMock,
+    mock_certificate_files: dict[str, str],
+    set_ca_cert: str,
+    expected_ca_settings: dict[str, str],
+) -> None:
+    """Test pre-filled file paths are not used when their setting is disabled."""
+    mock_try_connection.return_value = True
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=mqtt.CONFIG_ENTRY_VERSION,
+        minor_version=mqtt.CONFIG_ENTRY_MINOR_VERSION,
+        data={
+            mqtt.CONF_BROKER: "test-broker",
+            CONF_PORT: 8883,
+        }
+        | mock_certificate_files,
+    )
+    config_entry.add_to_hass(hass)
+
+    result = await async_start_reconfigure_broker_flow(hass, config_entry)
+    assert result["type"] is FlowResultType.FORM
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={
+            mqtt.CONF_BROKER: "test-broker",
+            CONF_PORT: 8883,
+            OTHER_SETTINGS: {
+                SET_CA_CERT: set_ca_cert,
+                SET_CLIENT_CERT: False,
+                mqtt.CONF_TRANSPORT: "tcp",
+            }
+            | mock_certificate_files,
+        },
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert (
+        config_entry.data
+        == {
+            mqtt.CONF_BROKER: "test-broker",
+            CONF_PORT: 8883,
+            mqtt.CONF_TRANSPORT: "tcp",
+        }
+        | expected_ca_settings
+    )
+
+
+@pytest.mark.usefixtures("mock_ssl_context")
+@pytest.mark.parametrize(
+    ("uploads", "file_paths", "missing_file_paths", "error"),
+    [
+        pytest.param(
+            (mqtt.CONF_CERTIFICATE,),
+            (CONF_CERTIFICATE_FILE,),
+            (),
+            "upload_and_file_path",
+            id="ca_cert_upload_and_file_path",
+        ),
+        pytest.param(
+            (mqtt.CONF_CLIENT_CERT, mqtt.CONF_CLIENT_KEY),
+            (CONF_CLIENT_CERT_FILE,),
+            (),
+            "upload_and_file_path",
+            id="client_cert_upload_and_file_path",
+        ),
+        pytest.param(
+            (mqtt.CONF_CLIENT_CERT, mqtt.CONF_CLIENT_KEY),
+            (CONF_CLIENT_KEY_FILE,),
+            (),
+            "upload_and_file_path",
+            id="client_key_upload_and_file_path",
+        ),
+        pytest.param(
+            (),
+            (CONF_CLIENT_CERT_FILE,),
+            (),
+            "invalid_inclusion",
+            id="client_cert_file_path_without_key",
+        ),
+        pytest.param(
+            (mqtt.CONF_CLIENT_KEY,),
+            (CONF_CLIENT_CERT_FILE,),
+            (),
+            "invalid_inclusion",
+            id="client_cert_file_path_with_uploaded_key",
+        ),
+        pytest.param(
+            (mqtt.CONF_CLIENT_CERT,),
+            (CONF_CLIENT_KEY_FILE,),
+            (),
+            "invalid_inclusion",
+            id="uploaded_client_cert_with_key_file_path",
+        ),
+        pytest.param(
+            (),
+            (CONF_CERTIFICATE_FILE, CONF_CLIENT_KEY_FILE),
+            (CONF_CLIENT_CERT_FILE,),
+            "cannot_read_client_cert_file",
+            id="missing_client_cert_file",
+        ),
+        pytest.param(
+            (),
+            (CONF_CERTIFICATE_FILE, CONF_CLIENT_CERT_FILE),
+            (CONF_CLIENT_KEY_FILE,),
+            "cannot_read_client_key_file",
+            id="missing_client_key_file",
+        ),
+        pytest.param(
+            (),
+            (CONF_CLIENT_CERT_FILE, CONF_CLIENT_KEY_FILE),
+            (CONF_CERTIFICATE_FILE,),
+            "cannot_read_certificate_file",
+            id="missing_ca_cert_file",
+        ),
+        pytest.param(
+            (),
+            (CONF_CLIENT_CERT_FILE, CONF_CLIENT_KEY_FILE),
+            (),
+            "ca_certificate_missing",
+            id="custom_ca_cert_without_certificate",
+        ),
+        pytest.param(
+            (),
+            (CONF_CERTIFICATE_FILE,),
+            (),
+            "client_certificate_missing",
+            id="client_cert_without_certificate",
+        ),
+    ],
+)
+async def test_certificate_file_path_validation(
+    hass: HomeAssistant,
+    tmp_path: Path,
+    mock_try_connection: MagicMock,
+    mock_process_uploaded_file: MagicMock,
+    mock_certificate_files: dict[str, str],
+    uploads: tuple[str, ...],
+    file_paths: tuple[str, ...],
+    missing_file_paths: tuple[str, ...],
+    error: str,
+) -> None:
+    """Test validation of certificate file paths in the config flow."""
+    mock_try_connection.return_value = True
+    result = await async_start_broker_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+
+    other_settings: dict[str, Any] = {
+        SET_CA_CERT: "custom",
+        SET_CLIENT_CERT: True,
+        mqtt.CONF_TRANSPORT: "tcp",
+    }
+    other_settings |= {key: mock_process_uploaded_file.file_id[key] for key in uploads}
+    other_settings |= {key: mock_certificate_files[key] for key in file_paths}
+    other_settings |= {
+        key: str(tmp_path / "does_not_exist.pem") for key in missing_file_paths
+    }
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={
+            mqtt.CONF_BROKER: "test-broker",
+            CONF_PORT: 8883,
+            OTHER_SETTINGS: other_settings,
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": error}
+
+    # Correct the settings by only using file paths
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={
+            mqtt.CONF_BROKER: "test-broker",
+            CONF_PORT: 8883,
+            OTHER_SETTINGS: {
+                SET_CA_CERT: "custom",
+                SET_CLIENT_CERT: True,
+                mqtt.CONF_TRANSPORT: "tcp",
+            }
+            | mock_certificate_files,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {
+        mqtt.CONF_BROKER: "test-broker",
+        CONF_PORT: 8883,
+        mqtt.CONF_TRANSPORT: "tcp",
+        CONF_CERTIFICATE_FILE: mock_certificate_files[CONF_CERTIFICATE_FILE],
+        CONF_CLIENT_CERT_FILE: mock_certificate_files[CONF_CLIENT_CERT_FILE],
+        CONF_CLIENT_KEY_FILE: mock_certificate_files[CONF_CLIENT_KEY_FILE],
+    }
+
+
+@pytest.mark.usefixtures("mock_ssl_context")
+@pytest.mark.parametrize(
+    ("settings", "error"),
+    [
+        pytest.param(
+            {CONF_CLIENT_CERT_FILE: "ssl/client.pem"},
+            "file_path_not_absolute",
+            id="relative_client_cert_file_path",
+        ),
+        pytest.param(
+            {CONF_CERTIFICATE_FILE: "ssl/ca.pem"},
+            "file_path_not_absolute",
+            id="relative_ca_cert_file_path",
+        ),
+        pytest.param(
+            {CONF_CLIENT_KEY_PASSWORD: "secret"},
+            "client_key_password_with_file",
+            id="client_key_password_with_file_path",
+        ),
+    ],
+)
+async def test_certificate_file_path_settings_invalid(
+    hass: HomeAssistant,
+    mock_try_connection: MagicMock,
+    mock_certificate_files: dict[str, str],
+    settings: dict[str, str],
+    error: str,
+) -> None:
+    """Test certificate file path settings that are not supported."""
+    mock_try_connection.return_value = True
+    user_input = {
+        mqtt.CONF_BROKER: "test-broker",
+        CONF_PORT: 8883,
+        OTHER_SETTINGS: {
+            SET_CA_CERT: "custom",
+            SET_CLIENT_CERT: True,
+            mqtt.CONF_TRANSPORT: "tcp",
+        }
+        | mock_certificate_files,
+    }
+    result = await async_start_broker_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input=user_input | {OTHER_SETTINGS: user_input[OTHER_SETTINGS] | settings},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": error}
+    mock_try_connection.assert_not_called()
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=user_input
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.usefixtures("mock_ssl_context")
+@pytest.mark.parametrize(
+    ("unreadable_file", "error"),
+    [
+        pytest.param(
+            CONF_CLIENT_CERT_FILE,
+            "cannot_read_client_cert_file",
+            id="unreadable_client_cert_file",
+        ),
+        pytest.param(
+            CONF_CLIENT_KEY_FILE,
+            "cannot_read_client_key_file",
+            id="unreadable_client_key_file",
+        ),
+        pytest.param(
+            CONF_CERTIFICATE_FILE,
+            "cannot_read_certificate_file",
+            id="unreadable_ca_cert_file",
+        ),
+    ],
+)
+async def test_certificate_file_cannot_be_read(
+    hass: HomeAssistant,
+    mock_try_connection: MagicMock,
+    mock_certificate_files: dict[str, str],
+    unreadable_file: str,
+    error: str,
+) -> None:
+    """Test an existing certificate file that cannot be read."""
+    mock_try_connection.return_value = True
+    user_input = {
+        mqtt.CONF_BROKER: "test-broker",
+        CONF_PORT: 8883,
+        OTHER_SETTINGS: {
+            SET_CA_CERT: "custom",
+            SET_CLIENT_CERT: True,
+            mqtt.CONF_TRANSPORT: "tcp",
+        }
+        | mock_certificate_files,
+    }
+    result = await async_start_broker_flow(hass)
+
+    def _open(file: str, *args: Any, **kwargs: Any) -> Any:
+        """Refuse to open the unreadable file."""
+        if file == mock_certificate_files[unreadable_file]:
+            raise PermissionError(13, "Permission denied")
+        return open(file, *args, **kwargs)
+
+    def _access(path: str, mode: int) -> bool:
+        """Refuse access to the unreadable file."""
+        return path != mock_certificate_files[unreadable_file]
+
+    with (
+        patch(
+            "homeassistant.components.mqtt.config_flow.open",
+            side_effect=_open,
+            create=True,
+        ),
+        patch(
+            "homeassistant.components.mqtt.config_flow.os.access",
+            side_effect=_access,
+        ),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input=user_input
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": error}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=user_input
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.usefixtures("mock_ssl_context")
+async def test_certificate_files_cannot_be_loaded(
+    hass: HomeAssistant,
+    mock_try_connection: MagicMock,
+    mock_certificate_files: dict[str, str],
+) -> None:
+    """Test an error is shown when the certificates cannot be loaded to connect."""
+    user_input = {
+        mqtt.CONF_BROKER: "test-broker",
+        CONF_PORT: 8883,
+        OTHER_SETTINGS: {
+            SET_CA_CERT: "custom",
+            SET_CLIENT_CERT: True,
+            mqtt.CONF_TRANSPORT: "tcp",
+        }
+        | mock_certificate_files,
+    }
+    result = await async_start_broker_flow(hass)
+    # The files were replaced after they were checked
+    mock_try_connection.side_effect = FileNotFoundError(2, "No such file")
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=user_input
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "cannot_load_certificates"}
+
+    mock_try_connection.side_effect = None
+    mock_try_connection.return_value = True
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=user_input
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+def _generate_certificate_and_key() -> tuple[bytes, bytes, ec.EllipticCurvePrivateKey]:
+    """Generate a self signed PEM encoded certificate and private key."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "mqtt-client")])
+    now = dt_util.utcnow()
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=90))
+        .sign(key, hashes.SHA256())
+    )
+    return (
+        certificate.public_bytes(Encoding.PEM),
+        key.private_bytes(
+            Encoding.PEM, PrivateFormat.TraditionalOpenSSL, NoEncryption()
+        ),
+        key,
+    )
+
+
+def _invalid_client_cert(files: dict[str, Path]) -> None:
+    """Install an invalid client certificate file."""
+    files[CONF_CLIENT_CERT_FILE].write_text("invalid")
+
+
+def _invalid_client_key(files: dict[str, Path]) -> None:
+    """Install an invalid private key file."""
+    files[CONF_CLIENT_KEY_FILE].write_text("invalid")
+
+
+def _encrypted_client_key(files: dict[str, Path]) -> None:
+    """Install an encrypted private key file."""
+    _, _, key = _generate_certificate_and_key()
+    files[CONF_CLIENT_KEY_FILE].write_bytes(
+        key.private_bytes(
+            Encoding.PEM,
+            PrivateFormat.TraditionalOpenSSL,
+            BestAvailableEncryption(b"secret"),
+        )
+    )
+
+
+def _mismatching_client_key(files: dict[str, Path]) -> None:
+    """Install a private key that does not match the client certificate."""
+    _, key, _ = _generate_certificate_and_key()
+    files[CONF_CLIENT_KEY_FILE].write_bytes(key)
+
+
+def _invalid_ca_cert(files: dict[str, Path]) -> None:
+    """Install an invalid CA certificate file."""
+    files[CONF_CERTIFICATE_FILE].write_text(
+        "-----BEGIN CERTIFICATE-----\ninvalid\n-----END CERTIFICATE-----\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("install_invalid_file", "error"),
+    [
+        pytest.param(_invalid_client_cert, "bad_client_cert", id="invalid_client_cert"),
+        pytest.param(_invalid_client_key, "client_key_error", id="invalid_client_key"),
+        pytest.param(
+            _encrypted_client_key, "client_key_error", id="encrypted_client_key"
+        ),
+        pytest.param(
+            _mismatching_client_key, "bad_client_cert_key", id="mismatching_client_key"
+        ),
+        pytest.param(_invalid_ca_cert, "bad_certificate", id="invalid_ca_cert"),
+    ],
+)
+async def test_certificate_file_content_validation(
+    hass: HomeAssistant,
+    tmp_path: Path,
+    mock_try_connection: MagicMock,
+    install_invalid_file: Callable[[dict[str, Path]], None],
+    error: str,
+) -> None:
+    """Test the content of certificate files is validated in the config flow."""
+    mock_try_connection.return_value = True
+    certificate, key, _ = _generate_certificate_and_key()
+    files = {
+        CONF_CERTIFICATE_FILE: tmp_path / "ca.pem",
+        CONF_CLIENT_CERT_FILE: tmp_path / "client.pem",
+        CONF_CLIENT_KEY_FILE: tmp_path / "client_key.pem",
+    }
+    # Use the self signed client certificate as CA certificate
+    files[CONF_CERTIFICATE_FILE].write_bytes(certificate)
+    files[CONF_CLIENT_CERT_FILE].write_bytes(certificate)
+    files[CONF_CLIENT_KEY_FILE].write_bytes(key)
+    install_invalid_file(files)
+    file_paths = {conf: str(file_path) for conf, file_path in files.items()}
+    user_input = {
+        mqtt.CONF_BROKER: "test-broker",
+        CONF_PORT: 8883,
+        OTHER_SETTINGS: {
+            SET_CA_CERT: "custom",
+            SET_CLIENT_CERT: True,
+            mqtt.CONF_TRANSPORT: "tcp",
+        }
+        | file_paths,
+    }
+
+    result = await async_start_broker_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=user_input
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": error}
+
+    # Install valid files again
+    files[CONF_CERTIFICATE_FILE].write_bytes(certificate)
+    files[CONF_CLIENT_CERT_FILE].write_bytes(certificate)
+    files[CONF_CLIENT_KEY_FILE].write_bytes(key)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=user_input
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert (
+        result["data"]
+        == {
+            mqtt.CONF_BROKER: "test-broker",
+            CONF_PORT: 8883,
+            mqtt.CONF_TRANSPORT: "tcp",
+        }
+        | file_paths
+    )
 
 
 @pytest.mark.usefixtures(
@@ -2525,7 +3805,6 @@ async def test_reconfigure_flow_form(
             CONF_USERNAME: "mqtt-user",
             CONF_PASSWORD: "mqtt-password",
             CONF_PORT: 1234,
-            CONF_PROTOCOL: "5",
             mqtt.CONF_TRANSPORT: "websockets",
             mqtt.CONF_WS_HEADERS: {"header_1": "custom_header1"},
             mqtt.CONF_WS_PATH: "/some_path",
@@ -2539,7 +3818,7 @@ async def test_reconfigure_no_changed_password(
     """Test reconfigure flow."""
     await mqtt_mock_entry()
     entry: MockConfigEntry = hass.config_entries.async_entries(DOMAIN)[0]
-    result = await entry.start_reconfigure_flow(hass)
+    result = await async_start_reconfigure_broker_flow(hass, entry)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "broker"
     assert result["errors"] == {}
@@ -2568,7 +3847,6 @@ async def test_reconfigure_no_changed_password(
         CONF_USERNAME: "mqtt-user",
         CONF_PASSWORD: "mqtt-password",
         CONF_PORT: 1234,
-        CONF_PROTOCOL: "5",
         mqtt.CONF_CERTIFICATE: "auto",
         mqtt.CONF_TRANSPORT: "websockets",
         mqtt.CONF_WS_HEADERS: {"header_1": "custom_header1"},
@@ -5682,3 +6960,146 @@ async def test_subentry_configflow_section_feature(
     data_schema = result["data_schema"].schema
     assert "fan_speed_settings" in data_schema
     assert "fan_preset_mode_settings" not in data_schema
+
+
+@pytest.mark.parametrize(
+    "discovery_info",
+    [
+        [
+            Discovery(
+                addon="core_mosquitto",
+                service="mqtt",
+                uuid=uuid4(),
+                config=ADD_ON_DISCOVERY_INFO.copy(),
+            )
+        ]
+    ],
+)
+@pytest.mark.usefixtures(
+    "mqtt_client_mock", "mock_reload_after_entry_update", "supervisor", "addon_running"
+)
+async def test_step_hassio_reauth_unix_socket_entry_without_broker(
+    hass: HomeAssistant,
+    mock_try_connection: MagicMock,
+    addon_info: AsyncMock,
+) -> None:
+    """Test reauth of a manual unix socket entry without a broker host."""
+    addon_info["hostname"] = "core-mosquitto"
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_SOCKET: SOCKET_PATH,
+            CONF_PORT: 1883,
+            CONF_USERNAME: "mock-user",
+            CONF_PASSWORD: "wrong-pass",
+            CONF_USE_UNIX_SOCKET: True,
+        },
+        version=mqtt.CONFIG_ENTRY_VERSION,
+        minor_version=mqtt.CONFIG_ENTRY_MINOR_VERSION,
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+
+    config_entry.async_start_reauth(hass)
+    await hass.async_block_till_done()
+
+    [flow] = hass.config_entries.flow.async_progress()
+    assert flow["step_id"] == "reauth_confirm"
+    assert config_entry.data[CONF_PASSWORD] == "wrong-pass"
+
+
+@pytest.mark.parametrize(
+    ("fallback_state", "probe_uses_socket"),
+    [
+        pytest.param({"fallback": True}, False, id="fallback_active"),
+        pytest.param({}, True, id="socket_active"),
+    ],
+)
+@pytest.mark.usefixtures("mqtt_client_mock", "mock_reload_after_entry_update")
+async def test_reauth_probe_transport_during_socket_fallback(
+    hass: HomeAssistant,
+    mock_try_connection: MagicMock,
+    fallback_state: dict[str, Any],
+    probe_uses_socket: bool,
+) -> None:
+    """Test reauth validates the credentials on the active transport."""
+    mock_try_connection.return_value = True
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            mqtt.CONF_BROKER: "core-mosquitto",
+            CONF_PORT: 1883,
+            CONF_SOCKET: SOCKET_PATH,
+            CONF_USERNAME: "mock-user",
+            CONF_PASSWORD: "old-pass",
+            CONF_USE_UNIX_SOCKET: True,
+        },
+        version=mqtt.CONFIG_ENTRY_VERSION,
+        minor_version=mqtt.CONFIG_ENTRY_MINOR_VERSION,
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    hass.data[DATA_MQTT].socket_fallback = fallback_state
+
+    result = await config_entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={CONF_USERNAME: "mock-user", CONF_PASSWORD: "new-pass"},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    probed_config = mock_try_connection.call_args.args[0]
+    assert probed_config[CONF_USE_UNIX_SOCKET] is probe_uses_socket
+    assert config_entry.data[CONF_USE_UNIX_SOCKET] is True
+    assert config_entry.data[CONF_PASSWORD] == "new-pass"
+
+
+@pytest.mark.usefixtures("mock_reload_after_entry_update")
+async def test_reconfigure_unix_socket_errors(
+    hass: HomeAssistant, mock_try_connection: MagicMock
+) -> None:
+    """Test the socket step of the reconfigure flow recovers from errors."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            mqtt.CONF_BROKER: "test-broker",
+            CONF_PORT: 1883,
+            CONF_USERNAME: "user",
+            CONF_PASSWORD: "secret",
+        },
+        version=mqtt.CONFIG_ENTRY_VERSION,
+        minor_version=mqtt.CONFIG_ENTRY_MINOR_VERSION,
+    )
+    config_entry.add_to_hass(hass)
+    user_input = {
+        CONF_SOCKET: SOCKET_USER_INPUT_PATH,
+        CONF_USERNAME: "user",
+        CONF_PASSWORD: PWD_NOT_CHANGED,
+        OTHER_SETTINGS: {},
+    }
+
+    result = await async_start_reconfigure_broker_flow(hass, config_entry, "socket")
+    with patch("pathlib.Path.is_socket", return_value=False):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "unix_socket_not_found"}
+
+    mock_try_connection.return_value = False
+    with patch("pathlib.Path.is_socket", return_value=True):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "cannot_connect"}
+
+    mock_try_connection.return_value = True
+    with patch("pathlib.Path.is_socket", return_value=True):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert config_entry.data[CONF_USE_UNIX_SOCKET] is True

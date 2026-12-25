@@ -31,6 +31,8 @@ DOMAIN: Final = "shelly"
 
 LOGGER: Logger = getLogger(__package__)
 
+STORAGE_ID: Final = 0
+
 # BLE provisioning
 PROVISIONING_TIMEOUT: Final = 35  # 35 seconds to wait for device to connect to WiFi
 CONF_SSID: Final = "ssid"
@@ -223,6 +225,9 @@ SHELLY_GAS_MODELS = [MODEL_GAS]
 SHELLY_WALL_DISPLAY_MODEL_PREFIX = "SAWD"
 
 CONF_BLE_SCANNER_MODE = "ble_scanner_mode"
+CONF_BLE_FILTER = "ble_filter"
+CONF_BLE_ALLOWED_ADDRESSES = "ble_allowed_addresses"
+CONF_BLE_MIN_RSSI = "ble_min_rssi"
 
 
 class BLEScannerMode(StrEnum):
@@ -348,7 +353,6 @@ MODEL_NEO_WATER_VALVE = "NeoWaterValve"
 MODEL_FRANKEVER_WATER_VALVE = "WaterValve"
 MODEL_LINKEDGO_ST802_THERMOSTAT = "ST-802"
 MODEL_LINKEDGO_ST1820_THERMOSTAT = "ST1820"
-MODEL_TOP_EV_CHARGER_EVE01 = "EVE01"
 MODEL_FRANKEVER_IRRIGATION_CONTROLLER = "Irrigation"
 
 ROLE_GENERIC = "generic"

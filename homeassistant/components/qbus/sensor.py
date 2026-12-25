@@ -5,14 +5,11 @@ from enum import StrEnum
 from typing import override
 
 from qbusmqttapi.discovery import QbusMqttOutput
-from qbusmqttapi.state import (
-    GaugeStateProperty,
-    QbusMqttGaugeState,
-    QbusMqttHumidityState,
-    QbusMqttThermoState,
-    QbusMqttVentilationState,
-    QbusMqttWeatherState,
-)
+from qbusmqttapi.state.gauge import GaugeStateProperty, QbusMqttGaugeState
+from qbusmqttapi.state.humidity import QbusMqttHumidityState
+from qbusmqttapi.state.thermo import QbusMqttThermoState
+from qbusmqttapi.state.ventilation import QbusMqttVentilationState
+from qbusmqttapi.state.weather import QbusMqttWeatherState
 
 from homeassistant.components.sensor import (
     DEVICE_CLASS_UNITS,

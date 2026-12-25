@@ -1,12 +1,23 @@
 """Tests for the sensors provided by the RDW integration."""
 
-from pytest_homeassistant.common import MockConfigEntry
+from collections.abc import Generator
+from unittest.mock import patch
 
-from homeassistant.components.binary_sensor import BinarySensorDeviceClass
+import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
+
 from homeassistant.components.rdw.const import DOMAIN
-from homeassistant.const import ATTR_DEVICE_CLASS, ATTR_FRIENDLY_NAME, ATTR_ICON
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+
+@pytest.fixture(autouse=True)
+def platforms() -> Generator[None]:
+    """Only set up the binary sensor platform."""
+    with patch("homeassistant.components.rdw.PLATFORMS", [Platform.BINARY_SENSOR]):
+        yield
 
 
 async def test_vehicle_binary_sensors(
@@ -14,27 +25,13 @@ async def test_vehicle_binary_sensors(
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     init_integration: MockConfigEntry,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test the RDW vehicle binary sensors."""
-    state = hass.states.get("binary_sensor.skoda_11zkz3_liability_insured")
-    entry = entity_registry.async_get("binary_sensor.skoda_11zkz3_liability_insured")
-    assert entry
-    assert state
-    assert entry.unique_id == "11ZKZ3_liability_insured"
-    assert state.state == "off"
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "Skoda 11ZKZ3 Liability insured"
-    assert ATTR_DEVICE_CLASS not in state.attributes
+    await snapshot_platform(hass, entity_registry, snapshot, init_integration.entry_id)
 
-    state = hass.states.get("binary_sensor.skoda_11zkz3_pending_recall")
     entry = entity_registry.async_get("binary_sensor.skoda_11zkz3_pending_recall")
     assert entry
-    assert state
-    assert entry.unique_id == "11ZKZ3_pending_recall"
-    assert state.state == "off"
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "Skoda 11ZKZ3 Pending recall"
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == BinarySensorDeviceClass.PROBLEM
-    assert ATTR_ICON not in state.attributes
-
     assert entry.device_id
     device_entry = device_registry.async_get(entry.device_id)
     assert device_entry

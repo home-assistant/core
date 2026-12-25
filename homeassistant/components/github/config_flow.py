@@ -1,34 +1,25 @@
 """Config flow for GitHub integration."""
 
 import asyncio
-from typing import TYPE_CHECKING, Any, override
+from collections.abc import Mapping
+import logging
+from typing import Any, override
 
-from aiogithubapi import (
-    GitHubAPI,
-    GitHubDeviceAPI,
-    GitHubException,
-    GitHubLoginDeviceModel,
-    GitHubLoginOauthModel,
-)
-from aiogithubapi.const import OAUTH_USER_LOGIN
+from aiogithubapi import GitHubAPI, GitHubException
 import probatio
 
 from homeassistant.config_entries import (
-    ConfigFlow,
+    SOURCE_REAUTH,
     ConfigFlowResult,
     ConfigSubentryFlow,
     SubentryFlowResult,
 )
-from homeassistant.const import CONF_ACCESS_TOKEN
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.aiohttp_client import (
-    SERVER_SOFTWARE,
-    async_get_clientsession,
-)
+from homeassistant.helpers import config_entry_oauth2_flow
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import SelectSelector, SelectSelectorConfig
 
 from .const import (
-    CLIENT_ID,
     CONF_REPOSITORY,
     DEFAULT_REPOSITORIES,
     DOMAIN,
@@ -104,18 +95,19 @@ async def get_repositories(hass: HomeAssistant, access_token: str) -> list[str]:
     return sorted(repositories, key=str.casefold)
 
 
-class GitHubConfigFlow(ConfigFlow, domain=DOMAIN):
+class GitHubConfigFlow(
+    config_entry_oauth2_flow.AbstractOAuth2DeviceFlowHandler, domain=DOMAIN
+):
     """Handle a config flow for GitHub."""
 
-    MINOR_VERSION = 2
+    DOMAIN = DOMAIN
+    VERSION = 2
 
-    login_task: asyncio.Task | None = None
-
-    def __init__(self) -> None:
-        """Initialize."""
-        self._device: GitHubDeviceAPI | None = None
-        self._login: GitHubLoginOauthModel | None = None
-        self._login_device: GitHubLoginDeviceModel | None = None
+    @property
+    @override
+    def logger(self) -> logging.Logger:
+        """Return logger."""
+        return LOGGER
 
     @classmethod
     @callback
@@ -135,82 +127,39 @@ class GitHubConfigFlow(ConfigFlow, domain=DOMAIN):
         if self._async_current_entries():
             return self.async_abort(reason="already_configured")
 
-        return await self.async_step_device(user_input)
+        return await super().async_step_user(user_input)
 
-    async def async_step_device(
-        self,
-        user_input: dict[str, Any] | None = None,
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
     ) -> ConfigFlowResult:
-        """Handle device steps."""
+        """Handle reauthentication when the token is no longer valid."""
+        return await self.async_step_reauth_confirm()
 
-        async def _wait_for_login() -> None:
-            if TYPE_CHECKING:
-                # mypy is not aware that we can't get here
-                # without having these set already
-                assert self._device is not None
-                assert self._login_device is not None
-
-            response = await self._device.activation(
-                device_code=self._login_device.device_code
-            )
-            self._login = response.data
-
-        if not self._device:
-            self._device = GitHubDeviceAPI(
-                client_id=CLIENT_ID,
-                session=async_get_clientsession(self.hass),
-                client_name=SERVER_SOFTWARE,
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Confirm reauthentication."""
+        if user_input is None:
+            # The entry has no title to name in the dialog
+            return self.async_show_form(
+                step_id="reauth_confirm", description_placeholders={"name": "GitHub"}
             )
 
-            try:
-                response = await self._device.register()
-                self._login_device = response.data
-            except GitHubException as exception:
-                LOGGER.exception(exception)
-                return self.async_abort(reason="could_not_register")
-
-        if self.login_task is None:
-            self.login_task = self.hass.async_create_task(_wait_for_login())
-
-        if self.login_task.done():
-            if self.login_task.exception():
-                return self.async_show_progress_done(next_step_id="could_not_register")
-            return self.async_show_progress_done(next_step_id="done")
-
-        if TYPE_CHECKING:
-            # mypy is not aware that we can't get here without having this set already
-            assert self._login_device is not None
-
-        return self.async_show_progress(
-            step_id="device",
-            progress_action="wait_for_device",
-            description_placeholders={
-                "url": OAUTH_USER_LOGIN,
-                "code": self._login_device.user_code,
-            },
-            progress_task=self.login_task,
+        return await self.async_step_pick_implementation(
+            {"implementation": self._get_reauth_entry().data["auth_implementation"]}
         )
 
-    async def async_step_done(
-        self,
-        user_input: dict[str, Any] | None = None,
-    ) -> ConfigFlowResult:
-        """Create the config entry after successful device authentication."""
+    @override
+    async def async_oauth_create_entry(self, data: dict) -> ConfigFlowResult:
+        """Create the entry, or update it during reauthentication."""
+        if self.source == SOURCE_REAUTH:
+            entry = self._get_reauth_entry()
+            # A loaded entry has an update listener that reloads it
+            if entry.update_listeners:
+                return self.async_update_and_abort(entry, data_updates=data)
+            return self.async_update_reload_and_abort(entry, data_updates=data)
 
-        if TYPE_CHECKING:
-            assert self._login is not None
-
-        return self.async_create_entry(
-            title="",
-            data={CONF_ACCESS_TOKEN: self._login.access_token},
-        )
-
-    async def async_step_could_not_register(
-        self,
-        user_input: dict[str, Any] | None = None,
-    ) -> ConfigFlowResult:
-        """Handle issues that need transition await from progress step."""
-        return self.async_abort(reason="could_not_register")
+        return self.async_create_entry(title="", data=data)
 
 
 class RepositoryFlowHandler(ConfigSubentryFlow):
@@ -222,7 +171,7 @@ class RepositoryFlowHandler(ConfigSubentryFlow):
         """Handle repository subentry flow."""
         if not user_input:
             repositories = await get_repositories(
-                self.hass, self._get_entry().data[CONF_ACCESS_TOKEN]
+                self.hass, self._get_entry().data["token"]["access_token"]
             )
 
             return self.async_show_form(

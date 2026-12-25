@@ -14,19 +14,8 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.openevse.const import DOMAIN
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SwitchService,
-)
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    STATE_ON,
-    STATE_UNAVAILABLE,
-    Platform,
-    TargetKey,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
@@ -57,28 +46,28 @@ async def test_entities(
     [
         pytest.param(
             "switch.openevse_mock_config_solar_pv_divert",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             "set_divert_mode",
             ("eco",),
             id="solar_pv_divert_on",
         ),
         pytest.param(
             "switch.openevse_mock_config_solar_pv_divert",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             "set_divert_mode",
             ("fast",),
             id="solar_pv_divert_off",
         ),
         pytest.param(
             "switch.openevse_mock_config_current_shaper",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             "set_shaper",
             (True,),
             id="current_shaper_on",
         ),
         pytest.param(
             "switch.openevse_mock_config_current_shaper",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             "set_shaper",
             (False,),
             id="current_shaper_off",
@@ -102,7 +91,7 @@ async def test_switch_turn_on_off(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     getattr(mock_charger, method_name).assert_called_once_with(*args)
@@ -139,10 +128,10 @@ async def test_manual_override_switch_uses_current_state(
 @pytest.mark.parametrize(
     ("manual_override", "service", "toggled"),
     [
-        pytest.param(False, SERVICE_TURN_ON, True, id="turn_on_when_off"),
-        pytest.param(True, SERVICE_TURN_ON, False, id="turn_on_when_on"),
-        pytest.param(True, SERVICE_TURN_OFF, True, id="turn_off_when_on"),
-        pytest.param(False, SERVICE_TURN_OFF, False, id="turn_off_when_off"),
+        pytest.param(False, SwitchService.TURN_ON, True, id="turn_on_when_off"),
+        pytest.param(True, SwitchService.TURN_ON, False, id="turn_on_when_on"),
+        pytest.param(True, SwitchService.TURN_OFF, True, id="turn_off_when_on"),
+        pytest.param(False, SwitchService.TURN_OFF, False, id="turn_off_when_off"),
     ],
 )
 async def test_manual_override_switch(
@@ -163,14 +152,14 @@ async def test_manual_override_switch(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "switch.openevse_mock_config_manual_override"},
+        {TargetKey.ENTITY_ID: "switch.openevse_mock_config_manual_override"},
         blocking=True,
     )
 
     assert mock_charger.toggle_override.called is toggled
 
 
-@pytest.mark.parametrize("service", [SERVICE_TURN_ON, SERVICE_TURN_OFF])
+@pytest.mark.parametrize("service", [SwitchService.TURN_ON, SwitchService.TURN_OFF])
 async def test_manual_override_switch_old_firmware(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -187,7 +176,7 @@ async def test_manual_override_switch_old_firmware(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "switch.openevse_mock_config_manual_override"},
+        {TargetKey.ENTITY_ID: "switch.openevse_mock_config_manual_override"},
         blocking=True,
     )
 

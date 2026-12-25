@@ -9,6 +9,7 @@ from pyimouapi.openapi import ImouOpenApiClient
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import (
     API_URLS,
@@ -41,11 +42,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ImouConfigEntry) -> None
         entry.data[CONF_APP_ID],
         entry.data[CONF_APP_SECRET],
         API_URLS[entry.data[CONF_API_URL]],
+        session=async_get_clientsession(hass),
     )
     device_manager = ImouDeviceManager(imou_client)
     imou_device_manager = ImouHaDeviceManager(device_manager)
     imou_coordinator = ImouDataUpdateCoordinator(hass, imou_device_manager, entry)
     await imou_coordinator.async_config_entry_first_refresh()
+    imou_coordinator.async_register_devices()
     entry.runtime_data = imou_coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
@@ -77,4 +80,4 @@ async def async_remove_config_entry_device(
         for identifier in device_entry.identifiers
         if identifier[0] == DOMAIN
     }
-    return not imou_device_keys.intersection(coordinator.devices_by_key)
+    return not imou_device_keys.intersection(coordinator.active_device_keys)

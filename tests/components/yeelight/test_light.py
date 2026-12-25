@@ -26,19 +26,14 @@ from yeelight.main import _MODEL_SPECS
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_EFFECT,
-    ATTR_TRANSITION,
     FLASH_LONG,
     FLASH_SHORT,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     ColorMode,
     LightEntityFeature,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -85,7 +80,6 @@ from homeassistant.components.yeelight.services import (
     YeelightServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_HOST,
     CONF_NAME,
     STATE_OFF,
@@ -358,8 +352,8 @@ async def test_services(hass: HomeAssistant, caplog: pytest.LogCaptureFixture) -
 
     # turn_on nightlight
     await _async_test_service(
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: ENTITY_NIGHTLIGHT},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_NIGHTLIGHT},
         "async_turn_on",
         payload={
             "duration": DEFAULT_TRANSITION,
@@ -373,8 +367,11 @@ async def test_services(hass: HomeAssistant, caplog: pytest.LogCaptureFixture) -
     assert hass.states.get(ENTITY_LIGHT).state != STATE_UNAVAILABLE
     # turn_off
     await _async_test_service(
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: ENTITY_LIGHT, ATTR_TRANSITION: transition},
+        LightService.TURN_OFF,
+        {
+            TargetKey.ENTITY_ID: ENTITY_LIGHT,
+            LightServiceArgument.TRANSITION: transition,
+        },
         "async_turn_off",
         domain="light",
         payload={"duration": transition * 1000, "light_type": LightType.Main},
@@ -506,8 +503,8 @@ async def test_services(hass: HomeAssistant, caplog: pytest.LogCaptureFixture) -
     mocked_bulb.available = True
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ENTITY_LIGHT},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ENTITY_LIGHT},
         blocking=True,
     )
     assert hass.states.get(ENTITY_LIGHT).state == STATE_OFF
@@ -1284,7 +1281,7 @@ async def test_ambilight_with_nightlight_disabled(hass: HomeAssistant) -> None:
     state = hass.states.get(main_light_entity_id)
     assert state.state == "on"
     # bg_power off should not set the brightness to 0
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
 
 
 async def test_ambilight_effect(hass: HomeAssistant) -> None:
@@ -1334,9 +1331,14 @@ async def test_ambilight_effect(hass: HomeAssistant) -> None:
     )
     mocked_bulb.async_get_properties.assert_awaited_once_with(UPDATE_REQUEST_PROPERTIES)
 
-    assert hass.states.get(main_light_entity_id).attributes.get(ATTR_EFFECT) is None
+    assert (
+        hass.states.get(main_light_entity_id).attributes.get(
+            LightEntityStateAttribute.EFFECT
+        )
+        is None
+    )
     ambilight_state = hass.states.get(ambilight_entity_id)
-    assert ambilight_state.attributes[ATTR_EFFECT] == EFFECT_DISCO
+    assert ambilight_state.attributes[LightEntityStateAttribute.EFFECT] == EFFECT_DISCO
     assert ambilight_state.attributes["flowing"] is True
 
     await hass.services.async_call(
@@ -1351,7 +1353,10 @@ async def test_ambilight_effect(hass: HomeAssistant) -> None:
 
     assert mocked_bulb.async_get_properties.await_count == 2
     assert (
-        hass.states.get(ambilight_entity_id).attributes[ATTR_EFFECT] == EFFECT_WHATSAPP
+        hass.states.get(ambilight_entity_id).attributes[
+            LightEntityStateAttribute.EFFECT
+        ]
+        == EFFECT_WHATSAPP
     )
 
     async def _async_get_stopped_properties(properties: list[str]) -> None:
@@ -1373,7 +1378,7 @@ async def test_ambilight_effect(hass: HomeAssistant) -> None:
     mocked_bulb.async_stop_flow.assert_awaited_once_with(light_type=LightType.Ambient)
     assert mocked_bulb.async_get_properties.await_count == 3
     ambilight_state = hass.states.get(ambilight_entity_id)
-    assert ambilight_state.attributes.get(ATTR_EFFECT) is None
+    assert ambilight_state.attributes.get(LightEntityStateAttribute.EFFECT) is None
     assert ambilight_state.attributes["flowing"] is False
 
 
@@ -1405,7 +1410,7 @@ async def test_ambilight_without_color_mode(
     ambilight_entity_id = "light.yeelight_ceiling10_0x15243f_ambilight"
     state = hass.states.get(ambilight_entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.UNKNOWN
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.UNKNOWN
 
     # flash needs the mode, so it is refused instead of raising
     await hass.services.async_call(
@@ -1424,12 +1429,14 @@ async def test_ambilight_without_color_mode(
     mocked_bulb.last_properties["bg_lmode"] = "2"
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ambilight_entity_id},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ambilight_entity_id},
         blocking=True,
     )
     state = hass.states.get(ambilight_entity_id)
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
+    )
 
 
 async def test_state_fails_to_update_triggers_update(hass: HomeAssistant) -> None:

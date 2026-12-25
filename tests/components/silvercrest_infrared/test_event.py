@@ -90,6 +90,8 @@ async def test_event(
         state.attributes[EventEntityStateAttribute.EVENT_TYPE]
         == command_code.name.lower()
     )
+    assert (state := hass.states.get(mock_infrared_receiver_entity.entity_id))
+    assert state.state == "2026-01-01T13:12:00.000+00:00"
 
 
 @pytest.mark.parametrize(
@@ -120,6 +122,8 @@ async def test_event_unknown_commands(
     assert (state := hass.states.get(EVENT_ENTITY_ID))
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] is None
     assert state.state == STATE_UNKNOWN
+    assert (state := hass.states.get(mock_infrared_receiver_entity.entity_id))
+    assert state.state == STATE_UNKNOWN
 
 
 @pytest.mark.freeze_time("2026-01-01T13:12:00.000+00:00")
@@ -141,4 +145,6 @@ async def test_event_non_symphony_commands(
 
     assert (state := hass.states.get(EVENT_ENTITY_ID))
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] is None
+    assert state.state == STATE_UNKNOWN
+    assert (state := hass.states.get(mock_infrared_receiver_entity.entity_id))
     assert state.state == STATE_UNKNOWN

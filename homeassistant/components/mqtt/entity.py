@@ -113,6 +113,7 @@ from .discovery import (
 from .models import (
     DATA_MQTT,
     DiscoveredDisabledEntity,
+    KeptDevices,
     MessageCallbackType,
     MqttSubentryData,
     MqttValueTemplate,
@@ -129,6 +130,7 @@ from .subscription import (
 )
 from .util import (
     async_cleanup_device_registry,
+    async_cleanup_removed_component_device,
     learn_more_url,
     mqtt_config_entry_enabled,
 )
@@ -251,7 +253,7 @@ def _verify_mqtt_config_entry_enabled_for_discovery(
     return True
 
 
-class _SetupNonEntityHelperCallbackProtocol(Protocol):  # pragma: no cover
+class _SetupNonEntityHelperCallbackProtocol(Protocol):
     """Callback protocol for async_setup in async_setup_non_entity_entry_helper."""
 
     async def __call__(
@@ -631,6 +633,7 @@ class MqttAttributesMixin(Entity):
                         self._attributes_message_received,
                         {
                             "_attr_extra_state_attributes",
+                            "_attr_in_zones",
                             "_attr_location_accuracy",
                             "_attr_latitude",
                             "_attr_location_name",
@@ -938,6 +941,21 @@ async def async_clear_discovery_topic_if_entity_removed(
 ) -> None:
     """Clear the discovery topic if the entity is removed."""
     if event.data["action"] == "remove":
+        mqtt_data = hass.data[DATA_MQTT]
+        # Another entity can take over the entity ID of the removed entity
+        if (
+            remove_registry_hook := mqtt_data.discovery_registry_hooks.pop(
+                discovery_data[ATTR_DISCOVERY_HASH], None
+            )
+        ) is not None:
+            remove_registry_hook()
+        disabled_entities = mqtt_data.discovery_discovered_and_disabled
+        if (
+            discovery_hash := disabled_entities.get_discovery_hash(
+                (registry_entry.domain, DOMAIN, registry_entry.unique_id)
+            )
+        ) is not None:
+            del disabled_entities[discovery_hash]
         # publish empty payload to config topic to avoid re-adding
         await async_remove_entity_discovery_payload(
             hass,
@@ -1131,7 +1149,7 @@ class MqttDiscoveryDeviceUpdateMixin(ABC):
             stop_discovery_updates(
                 self.hass, self._discovery_data, self._remove_discovery_updated
             )
-            await self._async_tear_down()
+            await self._async_tear_down(discovery_payload.kept_devices)
             send_discovery_done(self.hass, self._discovery_data)
             _LOGGER.debug(
                 "%s %s has been removed",
@@ -1165,7 +1183,7 @@ class MqttDiscoveryDeviceUpdateMixin(ABC):
         await self._async_tear_down()
         await async_remove_discovery_payload(self.hass, self._discovery_data)
 
-    async def _async_tear_down(self) -> None:
+    async def _async_tear_down(self, kept_devices: KeptDevices | None = None) -> None:
         """Handle the cleanup of the discovery service."""
         # Cleanup platform resources
         await self.async_tear_down()
@@ -1173,8 +1191,8 @@ class MqttDiscoveryDeviceUpdateMixin(ABC):
         if not self._skip_device_removal:
             # Prevent a second cleanup round after the device is removed
             self._skip_device_removal = True
-            await async_cleanup_device_registry(
-                self.hass, self._device_id, self._config_entry_id
+            await async_cleanup_removed_component_device(
+                self.hass, self._device_id, self._config_entry_id, kept_devices
             )
 
     @abstractmethod
@@ -1235,7 +1253,7 @@ class MqttDiscoveryUpdateMixin(Entity):
             self.hass, self._discovery_data, self.entity_id
         )
         # Set in case the entity has been removed and is re-added
-        set_discovery_hash(self.hass, discovery_hash)
+        set_discovery_hash(self.hass, self._discovery_data)
         # The entity is loaded, so it is no longer tracked as disabled
         self.hass.data[DATA_MQTT].discovery_discovered_and_disabled.pop(
             discovery_hash, None
@@ -1247,7 +1265,7 @@ class MqttDiscoveryUpdateMixin(Entity):
         )
 
     async def _async_remove_state_and_registry_entry(
-        self: MqttDiscoveryUpdateMixin,
+        self: MqttDiscoveryUpdateMixin, kept_devices: KeptDevices | None
     ) -> None:
         """Remove entity's state and entity registry entry.
 
@@ -1258,8 +1276,11 @@ class MqttDiscoveryUpdateMixin(Entity):
         entity_registry = er.async_get(self.hass)
         if entity_entry := entity_registry.async_get(self.entity_id):
             entity_registry.async_remove(self.entity_id)
-            await async_cleanup_device_registry(
-                self.hass, entity_entry.device_id, entity_entry.config_entry_id
+            await async_cleanup_removed_component_device(
+                self.hass,
+                entity_entry.device_id,
+                entity_entry.config_entry_id,
+                kept_devices,
             )
         else:
             await self.async_remove(force_remove=True)
@@ -1276,14 +1297,16 @@ class MqttDiscoveryUpdateMixin(Entity):
         finally:
             send_discovery_done(self.hass, discovery_data)
 
-    async def _async_process_discovery_update_and_remove(self) -> None:
+    async def _async_process_discovery_update_and_remove(
+        self, payload: MQTTDiscoveryPayload
+    ) -> None:
         """Process discovery update and remove entity."""
         if TYPE_CHECKING:
             assert self._discovery_data
         self._cleanup_discovery_on_remove()
         if self._migrate_discovery is None:
             # Unload and cleanup registry
-            await self._async_remove_state_and_registry_entry()
+            await self._async_remove_state_and_registry_entry(payload.kept_devices)
         else:
             # Only unload the entity
             await self.async_remove(force_remove=True)
@@ -1390,7 +1413,6 @@ class MqttDiscoveryUpdateMixin(Entity):
             send_discovery_done(self.hass, self._discovery_data)
             return
 
-        debug_info.update_entity_discovery_data(self.hass, payload, self.entity_id)
         if not payload:
             # Empty payload: Remove component
             if self._migrate_discovery is None:
@@ -1398,7 +1420,7 @@ class MqttDiscoveryUpdateMixin(Entity):
             else:
                 _LOGGER.info("Unloading component: %s", self.entity_id)
             self.hass.async_create_task(
-                self._async_process_discovery_update_and_remove()
+                self._async_process_discovery_update_and_remove(payload)
             )
         elif self._discovery_update:
             if old_payload != payload:
@@ -1710,7 +1732,6 @@ class MqttEntityDeviceInfo(Entity):
                     self.hass,
                     device.id,
                     config_entry_id,
-                    include_disabled_entities=True,
                 ),
                 "mqtt cleanup parent device",
             )
@@ -1745,7 +1766,6 @@ class MqttEntityDeviceInfo(Entity):
                 hass,
                 unused_device_id,
                 self._config_entry.entry_id,
-                include_disabled_entities=True,
             ),
             "mqtt cleanup device of aborted entity",
         )
@@ -1796,7 +1816,6 @@ class MqttEntityDeviceInfo(Entity):
             self.hass,
             old_device_id,
             self._config_entry.entry_id,
-            include_disabled_entities=True,
         )
 
     @property
@@ -1984,12 +2003,11 @@ class MqttEntity(
         await self._async_finish_update_config()
         self._subscriptions = {}
         self._prepare_subscribe_topics()
-        if self._subscriptions:
-            self._sub_state = subscription.async_prepare_subscribe_topics(
-                self.hass,
-                self._sub_state,
-                self._subscriptions,
-            )
+        self._sub_state = subscription.async_prepare_subscribe_topics(
+            self.hass,
+            self._sub_state,
+            self._subscriptions,
+        )
         await self._subscribe_topics()
         await self.mqtt_async_added_to_hass()
         self._added_to_hass = True
@@ -2011,7 +2029,6 @@ class MqttEntity(
             self.hass,
             previous_device_id,
             self._config_entry.entry_id,
-            include_disabled_entities=True,
         )
 
     async def mqtt_async_added_to_hass(self) -> None:
@@ -2041,6 +2058,9 @@ class MqttEntity(
             # Cancel the update, the entity keeps its current config and device
             _log_device_info_error(err)
             return
+        if TYPE_CHECKING:
+            assert self._discovery_data is not None
+        self._discovery_data[ATTR_DISCOVERY_PAYLOAD] = discovery_payload
         self._config = config
         self._setup_from_config(self._config)
         self._setup_common_attributes_from_config(self._config)
@@ -2051,12 +2071,12 @@ class MqttEntity(
         self.availability_prepare_discovery_update(config)
         self._subscriptions = {}
         self._prepare_subscribe_topics()
-        if self._subscriptions:
-            self._sub_state = subscription.async_prepare_subscribe_topics(
-                self.hass,
-                self._sub_state,
-                self._subscriptions,
-            )
+        # Also when empty, to unsubscribe topics removed by the update
+        self._sub_state = subscription.async_prepare_subscribe_topics(
+            self.hass,
+            self._sub_state,
+            self._subscriptions,
+        )
 
         # Finalize MQTT subscriptions
         await self.attributes_discovery_update(config)

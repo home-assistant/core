@@ -6,17 +6,23 @@ from unittest.mock import MagicMock, patch
 from infrared_protocols.codes.nad.amplifier import NADAmplifierCode
 from infrared_protocols.codes.nad.cd import NADCDCode
 from infrared_protocols.codes.nad.tape import NADTapeCode
+from infrared_protocols.codes.nad.tuner import NADTunerCode
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.components.infrared import (
     EMITTER_ENTITY_ID as MOCK_INFRARED_EMITTER_ENTITY_ID,
+    RECEIVER_ENTITY_ID as MOCK_INFRARED_RECEIVER_ENTITY_ID,
 )
-from pytest_homeassistant.components.infrared.common import MockInfraredEmitterEntity
+from pytest_homeassistant.components.infrared.common import (
+    MockInfraredEmitterEntity,
+    MockInfraredReceiverEntity,
+)
 
 from homeassistant.components.nad_infrared import PLATFORMS
 from homeassistant.components.nad_infrared.const import (
     CONF_DEVICE_TYPE,
     CONF_INFRARED_ENTITY_ID,
+    CONF_INFRARED_RECEIVER_ENTITY_ID,
     DEVICE_NAMES,
     DOMAIN,
     NADDeviceType,
@@ -35,16 +41,28 @@ def device_type(request: pytest.FixtureRequest) -> NADDeviceType:
 
 
 @pytest.fixture
-def mock_config_entry(device_type: NADDeviceType) -> MockConfigEntry:
+def has_receiver_entity() -> bool:
+    """Return whether the mock config entry has an infrared receiver entity."""
+    return False
+
+
+@pytest.fixture
+def mock_config_entry(
+    device_type: NADDeviceType, has_receiver_entity: bool
+) -> MockConfigEntry:
     """Return a mock config entry."""
+    data = {
+        CONF_DEVICE_TYPE: device_type,
+        CONF_INFRARED_ENTITY_ID: MOCK_INFRARED_EMITTER_ENTITY_ID,
+    }
+    if has_receiver_entity:
+        data[CONF_INFRARED_RECEIVER_ENTITY_ID] = MOCK_INFRARED_RECEIVER_ENTITY_ID
+
     return MockConfigEntry(
         domain=DOMAIN,
         entry_id="01JTEST0000000000000000000",
         title=DEVICE_NAMES[device_type],
-        data={
-            CONF_DEVICE_TYPE: device_type,
-            CONF_INFRARED_ENTITY_ID: MOCK_INFRARED_EMITTER_ENTITY_ID,
-        },
+        data=data,
     )
 
 
@@ -70,6 +88,9 @@ def mock_nad_to_command() -> Generator[MagicMock]:
         patch.object(
             NADTapeCode, "to_command", autospec=True, side_effect=lambda self: self
         ),
+        patch.object(
+            NADTunerCode, "to_command", autospec=True, side_effect=lambda self: self
+        ),
     ):
         yield mock
 
@@ -79,6 +100,7 @@ async def init_integration(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_infrared_emitter_entity: MockInfraredEmitterEntity,
+    mock_infrared_receiver_entity: MockInfraredReceiverEntity,
     mock_nad_to_command: MagicMock,
     platforms: list[Platform],
 ) -> MockConfigEntry:

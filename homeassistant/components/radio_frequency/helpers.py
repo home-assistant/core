@@ -93,9 +93,12 @@ async def async_send_command(
 def async_subscribe_receiver(
     hass: HomeAssistant,
     entity_id_or_uuid: str,
-    signal_callback: Callable[[RadioFrequencyReceivedSignal], None],
+    signal_callback: Callable[[RadioFrequencyReceivedSignal], bool],
 ) -> CALLBACK_TYPE:
     """Subscribe to RF signals from a specific receiver entity.
+
+    The callback must return True if it recognized the signal, False otherwise.
+    The receiver state is only updated when a subscriber recognizes a signal.
 
     Raises:
         HomeAssistantError: If the receiver entity is not found.
@@ -253,8 +256,12 @@ class RadioFrequencyReceiverConsumerEntity(RadioFrequencyConsumerEntity):
 
     @callback
     @abstractmethod
-    def _handle_signal(self, signal: RadioFrequencyReceivedSignal) -> None:
-        """Handle a received RF signal."""
+    def _handle_signal(self, signal: RadioFrequencyReceivedSignal) -> bool:
+        """Handle a received RF signal.
+
+        Return True if the signal is a frame meant for this device, even if it
+        doesn't change the entity state, False otherwise.
+        """
 
     @callback
     def _async_unsubscribe_receiver(self) -> None:

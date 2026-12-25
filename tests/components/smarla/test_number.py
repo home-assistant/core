@@ -7,11 +7,11 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.number import (
-    ATTR_VALUE,
     DOMAIN as NUMBER_DOMAIN,
-    SERVICE_SET_VALUE,
+    NumberService,
+    NumberServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -46,7 +46,7 @@ async def test_entities(
 
 @pytest.mark.parametrize(
     ("service", "parameter"),
-    [(SERVICE_SET_VALUE, 100)],
+    [(NumberService.SET_VALUE, 100)],
 )
 @pytest.mark.parametrize("entity_info", NUMBER_ENTITIES)
 async def test_number_action(
@@ -69,7 +69,7 @@ async def test_number_action(
     await hass.services.async_call(
         NUMBER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id, ATTR_VALUE: parameter},
+        {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: parameter},
         blocking=True,
     )
     mock_number_property.set.assert_called_once_with(parameter)

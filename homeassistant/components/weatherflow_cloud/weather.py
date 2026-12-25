@@ -75,7 +75,9 @@ class WeatherFlowWeatherREST(
     @override
     def condition(self) -> str | None:
         """Return current condition - required property."""
-        return STATE_MAP[self.local_data.weather.current_conditions.icon.value]
+        if (icon := self.local_data.weather.current_conditions.icon) is None:
+            return None
+        return STATE_MAP.get(icon.value)
 
     @property
     @override

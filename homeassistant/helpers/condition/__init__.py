@@ -2,6 +2,7 @@
 
 from collections import deque
 from collections.abc import Callable, Coroutine
+import copy
 import functools as ft
 import inspect
 import logging
@@ -32,6 +33,7 @@ from homeassistant.const import (
     CONF_ZONE,
     ENTITY_MATCH_ALL,
     ENTITY_MATCH_ANY,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, callback, valid_entity_id
 from homeassistant.exceptions import (
@@ -45,7 +47,6 @@ from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.automation import (
     get_absolute_description_key,
     get_relative_description_key,
-    move_options_fields_to_top_level,
 )
 from homeassistant.helpers.integration_platform import (
     async_process_integration_platforms,
@@ -95,7 +96,6 @@ from .entity_condition import (
     make_entity_state_condition,
 )
 from .models import (
-    CONDITION_BASE_SCHEMA,
     CONDITIONS,
     Condition,
     ConditionChecker,
@@ -606,6 +606,7 @@ async def async_validate_condition_config(
     condition_key: str = config[CONF_CONDITION]
 
     if condition_key in ("and", "not", "or"):
+        config = copy.copy(config)
         try:
             config["conditions"] = await async_validate_conditions_config(
                 hass, config["conditions"]
@@ -625,8 +626,6 @@ async def async_validate_condition_config(
         if not (condition_class := condition_descriptors.get(relative_condition_key)):
             raise probatio.Invalid(f"Invalid condition '{condition_key}' specified")
         return await condition_class.async_validate_complete_config(hass, config)
-
-    config = move_options_fields_to_top_level(config, CONDITION_BASE_SCHEMA)
 
     if condition_key in ("numeric_state", "state"):
         validator = cast(
@@ -708,6 +707,12 @@ def async_extract_entities(config: ConfigType | Template) -> set[str]:
             if zone_entity_id := config.get(CONF_OPTIONS, {}).get(CONF_ZONE):
                 referenced.add(zone_entity_id)
 
+        if options := config.get(CONF_OPTIONS):
+            if entity_ids := options.get(CONF_ENTITY_ID):
+                referenced.update(
+                    [entity_ids] if isinstance(entity_ids, str) else entity_ids
+                )
+
         entity_ids = config.get(CONF_ENTITY_ID)
 
         if isinstance(entity_ids, str):
@@ -717,7 +722,7 @@ def async_extract_entities(config: ConfigType | Template) -> set[str]:
             referenced.update(entity_ids)
 
         if target_entities := _get_targets_from_condition_config(
-            config, CONF_ENTITY_ID
+            config, TargetKey.ENTITY_ID
         ):
             referenced.update(target_entities)
 
@@ -746,7 +751,15 @@ def async_extract_devices(config: ConfigType | Template) -> set[str]:
                 referenced.add(device_id)
             continue
 
-        if target_devices := _get_targets_from_condition_config(config, CONF_DEVICE_ID):
+        if options := config.get(CONF_OPTIONS):
+            if device_ids := options.get(CONF_DEVICE_ID):
+                referenced.update(
+                    [device_ids] if isinstance(device_ids, str) else device_ids
+                )
+
+        if target_devices := _get_targets_from_condition_config(
+            config, TargetKey.DEVICE_ID
+        ):
             referenced.update(target_devices)
 
     return referenced
@@ -755,7 +768,7 @@ def async_extract_devices(config: ConfigType | Template) -> set[str]:
 @callback
 def async_extract_targets(
     config: ConfigType | Template,
-    target_type: Literal["area_id", "floor_id", "label_id"],
+    target_type: Literal[TargetKey.AREA_ID, TargetKey.FLOOR_ID, TargetKey.LABEL_ID],
 ) -> set[str]:
     """Extract targets from a condition."""
     referenced: set[str] = set()
@@ -780,7 +793,7 @@ def async_extract_targets(
 @callback
 def _get_targets_from_condition_config(
     config: ConfigType,
-    target: Literal["entity_id", "device_id", "area_id", "floor_id", "label_id"],
+    target: TargetKey,
 ) -> list[str]:
     """Extract targets from a condition target config, including the exclude block."""
     if not (target_conf := config.get(CONF_TARGET)):

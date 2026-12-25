@@ -11,13 +11,15 @@ from homeassistant.components.device_tracker import (
     AsyncSeeCallback,
 )
 from homeassistant.components.mqtt import CONF_QOS
-from homeassistant.const import ATTR_BATTERY_LEVEL, ATTR_GPS_ACCURACY, CONF_DEVICES
+from homeassistant.const import CONF_DEVICES
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
 _LOGGER = logging.getLogger(__name__)
 
+ATTR_BATTERY_LEVEL = "battery_level"
+ATTR_GPS_ACCURACY = "gps_accuracy"
 ATTR_LATITUDE = "latitude"
 ATTR_LONGITUDE = "longitude"
 GPS_JSON_PAYLOAD_SCHEMA = probatio.Schema(
@@ -85,7 +87,7 @@ def _parse_see_args(dev_id, data):
     kwargs = {"gps": (data[ATTR_LATITUDE], data[ATTR_LONGITUDE]), "dev_id": dev_id}
 
     if ATTR_GPS_ACCURACY in data:
-        kwargs[ATTR_GPS_ACCURACY] = data[ATTR_GPS_ACCURACY]
+        kwargs["gps_accuracy"] = data[ATTR_GPS_ACCURACY]
     if ATTR_BATTERY_LEVEL in data:
         kwargs["battery"] = data[ATTR_BATTERY_LEVEL]
     return kwargs

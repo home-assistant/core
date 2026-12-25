@@ -266,7 +266,7 @@ turn_on:
           filter: *brightness_support
           selector:
             number:
-              min: -225
+              min: -255
               max: 255
         white: &white
           filter:

@@ -20,11 +20,7 @@ from homeassistant.components.switch import (
     SwitchService,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     ATTR_ENTITY_ID,
-    ATTR_ENTITY_PICTURE,
-    ATTR_FRIENDLY_NAME,
-    ATTR_ICON,
     CONF_DEVICE_CLASS,
     CONF_HEADERS,
     CONF_ICON,
@@ -39,6 +35,7 @@ from homeassistant.const import (
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -257,7 +254,7 @@ async def test_name(hass: HomeAssistant) -> None:
     await _async_setup_test_switch(hass)
 
     state = hass.states.get("switch.foo")
-    assert state.attributes[ATTR_FRIENDLY_NAME] == NAME
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == NAME
 
 
 @respx.mock
@@ -266,7 +263,7 @@ async def test_device_class(hass: HomeAssistant) -> None:
     await _async_setup_test_switch(hass)
 
     state = hass.states.get("switch.foo")
-    assert state.attributes[ATTR_DEVICE_CLASS] == DEVICE_CLASS
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == DEVICE_CLASS
 
 
 @respx.mock
@@ -484,9 +481,9 @@ async def test_entity_config(
     state = hass.states.get("switch.rest_switch")
     assert state.state == "unknown"
     assert state.attributes == {
-        ATTR_ENTITY_PICTURE: "blabla.png",
-        ATTR_FRIENDLY_NAME: "REST Switch",
-        ATTR_ICON: "mdi:one_two_three",
+        EntityStateAttribute.ENTITY_PICTURE: "blabla.png",
+        EntityStateAttribute.FRIENDLY_NAME: "REST Switch",
+        EntityStateAttribute.ICON: "mdi:one_two_three",
     }
 
 

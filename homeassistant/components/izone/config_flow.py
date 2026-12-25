@@ -1,19 +1,24 @@
 """Config flow for izone."""
 
 import asyncio
-from collections.abc import Iterable
 from dataclasses import dataclass
+from enum import StrEnum
 import logging
 from typing import Any, Self, override
 
 import pizone
-from pizone.discovery import SCAN_TIMEOUT
 import probatio
 
 from homeassistant import config_entries
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, FlowType
+from homeassistant.config_entries import (
+    ConfigEntryState,
+    ConfigFlow,
+    ConfigFlowResult,
+    FlowType,
+)
 from homeassistant.const import CONF_HOST
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, callback
+from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.helpers.selector import (
     SelectOptionDict,
     SelectSelector,
@@ -22,16 +27,15 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 from homeassistant.helpers.typing import DiscoveryInfoType
+from homeassistant.util.network import is_host_valid, is_ipv6_address
 
 from . import discovery as izone_discovery
-from .const import DOMAIN
+from .const import DOMAIN, VERIFY_FAILURE_KEYS
+from .coordinator import IZoneConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
 SELECTED_CONTROLLER_UID = "selected_controller_uid"
-
-# Wait after IASD for ASPort replies (matches pizone discover_all wait).
-USER_SCAN_WAIT_SECONDS = SCAN_TIMEOUT
 
 STEP_MANUAL_HOST_SCHEMA = probatio.Schema({probatio.Required(CONF_HOST): str})
 
@@ -43,6 +47,14 @@ class _ShelfCandidate:
     uid: str
     host: str
     flow_id: str
+
+
+class _FoundController(StrEnum):
+    """What the controller found at a typed host is to Home Assistant."""
+
+    CONFIGURED = "configured"
+    IGNORED = "ignored"
+    NEW = "new"
 
 
 def _flow_uid_for_matching(flow: ConfigFlow) -> str | None:
@@ -63,6 +75,8 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
     _discovered_controller_uid: str | None = None
     _user_discovery_task: asyncio.Task[None] | None = None
     _user_discovery_failed: bool = False
+    _update_host_entry: IZoneConfigEntry | None = None
+    _update_host: str | None = None
 
     @override
     def is_matching(self, other_flow: Self) -> bool:
@@ -73,7 +87,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
             return False
         return self_uid == other_uid
 
-    # -- User-visible and internal steps (roughly: import → user → discovery UI → HK → fan-out → confirm)
+    # -- User-visible and internal steps (roughly: import → user → discovery UI → HK → confirm)
 
     async def async_step_import(
         self, _import_data: dict[str, Any] | None = None
@@ -115,17 +129,13 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     async def _async_run_user_discovery(self) -> None:
-        """Scan and wait for the progress step (no unique_id work here)."""
+        """Search for the progress step (no unique_id work here)."""
         self._user_discovery_failed = False
         try:
-            await izone_discovery.async_scan(self.hass)
+            await izone_discovery.async_search(self.hass)
         except OSError:
             _LOGGER.debug("Unable to start iZone discovery service", exc_info=True)
             self._user_discovery_failed = True
-            return
-        # Sleep is the ASPort reply window; the event loop processes datagrams
-        # and eager discovery-flow inits during it (no post-sleep drain).
-        await asyncio.sleep(USER_SCAN_WAIT_SECONDS)
 
     async def async_step_discover(
         self, _user_input: dict[str, Any] | None = None
@@ -166,10 +176,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors={"base": "no_devices_found"}
             )
         if len(candidates) == 1:
-            return self.async_abort(
-                reason="continue_setup",
-                next_flow=(FlowType.CONFIG_FLOW, candidates[0].flow_id),
-            )
+            return self._async_handoff_to_shelf(candidates[0])
 
         selection_schema = probatio.Schema(
             {
@@ -211,10 +218,7 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
             candidate.uid: candidate for candidate in self._async_user_candidates()
         }
         if (selected := by_uid.get(selected_uid)) is not None:
-            return self.async_abort(
-                reason="continue_setup",
-                next_flow=(FlowType.CONFIG_FLOW, selected.flow_id),
-            )
+            return self._async_handoff_to_shelf(selected)
         if selected_uid in self._async_current_ids(include_ignore=True):
             return self.async_abort(reason="already_configured")
         return self.async_abort(reason="no_devices_found")
@@ -227,18 +231,100 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
             return self._async_show_manual_host_form()
 
         host = user_input[CONF_HOST].strip()
-        if not host:
+        # Placeholder host is good enough to skip a probe; after probe, match UID.
+        if (candidate := self._async_shelf_candidate_for_host(host)) is not None:
+            return self._async_handoff_to_shelf(candidate)
+
+        endpoint, errors = await self._async_probe_host(host)
+        if endpoint is None:
             return self._async_show_manual_host_form(
-                errors={CONF_HOST: "required"},
-                suggested_values=user_input,
+                errors=errors, suggested_values={CONF_HOST: host}
             )
-        return await self._async_manual_host_submit(host)
+
+        found = await self._async_route_found(endpoint, host)
+        if found is _FoundController.CONFIGURED:
+            entry = self.hass.config_entries.async_entry_for_domain_unique_id(
+                DOMAIN, endpoint.uid
+            )
+            assert entry is not None
+            if (old_host := entry.data.get(CONF_HOST)) == host:
+                return self.async_abort(reason="already_configured")
+            if old_host is None:
+                # Entries upgraded from before 2026.11 may not have a host yet.
+                return await self._async_update_entry_host(entry, host)
+            self._update_host_entry = entry
+            self._update_host = host
+            return await self.async_step_confirm_update_host()
+        if found is _FoundController.IGNORED:
+            self._discovered_controller_uid = endpoint.uid
+            self._discovered_controller_host = host
+            return await self.async_step_confirm()
+        if (candidate := self._async_shelf_candidate_for_uid(endpoint.uid)) is not None:
+            return self._async_handoff_to_shelf(candidate)
+        return self._async_show_manual_host_form(
+            errors={"base": "no_devices_found"},
+            suggested_values={CONF_HOST: host},
+        )
+
+    async def async_step_confirm_update_host(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Offer to save a typed host for a controller that is already set up."""
+        entry = self._update_host_entry
+        host = self._update_host
+        assert entry is not None
+        assert host is not None
+        if user_input is None:
+            return self.async_show_form(
+                step_id="confirm_update_host",
+                description_placeholders={
+                    "controller_uid": str(entry.unique_id),
+                    "title": entry.title,
+                    "old_host": entry.data[CONF_HOST],
+                    "new_host": host,
+                },
+            )
+        return await self._async_update_entry_host(entry, host)
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Change the host of a configured controller."""
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+        placeholders = {"controller_uid": str(entry.unique_id)}
+        if user_input is not None:
+            host = user_input[CONF_HOST].strip()
+            endpoint, errors = await self._async_probe_host(host)
+            if endpoint is not None and endpoint.uid == entry.unique_id:
+                return await self._async_update_entry_host(
+                    entry, host, reason="reconfigure_successful"
+                )
+            if endpoint is not None:
+                found = await self._async_route_found(endpoint, host)
+                if found is _FoundController.CONFIGURED:
+                    other = self.hass.config_entries.async_entry_for_domain_unique_id(
+                        DOMAIN, endpoint.uid
+                    )
+                    assert other is not None
+                    if other.data.get(CONF_HOST) != host:
+                        return await self._async_update_entry_host(other, host)
+                errors = {"base": f"wrong_controller_{found}"}
+                placeholders |= {"host": host, "found_uid": endpoint.uid}
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                STEP_MANUAL_HOST_SCHEMA, user_input or entry.data
+            ),
+            errors=errors,
+            description_placeholders=placeholders,
+        )
 
     @override
     async def async_step_homekit(
         self, discovery_info: ZeroconfServiceInfo
     ) -> ConfigFlowResult:
-        """Map HomeKit ``md`` to an iZone UID, discover LAN controllers, then confirm."""
+        """Map HomeKit ``md`` to an iZone UID, look it up on the LAN, then confirm."""
         model = discovery_info.properties.get("md", "")
         if not model.startswith("iZone "):
             return self.async_abort(reason="no_devices_found")
@@ -254,17 +340,12 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
 
         # A HomeKit advertisement implies a specific UID is on the LAN.  Wait for it.
         try:
-            endpoints = await izone_discovery.async_discover_all_endpoints(self.hass)
-            endpoint = endpoints.get(device_uid)
-            if endpoint is None:
-                endpoint = await izone_discovery.async_discover_endpoint(
-                    self.hass, device_uid
-                )
-                if endpoint is not None:
-                    endpoints = {**endpoints, endpoint.uid: endpoint}
+            endpoint = await izone_discovery.async_discover_endpoint(
+                self.hass, device_uid
+            )
         except pizone.EndpointVerifyError as err:
             _LOGGER.debug("iZone controller did not verify: %s", err)
-            return self.async_abort(reason="cannot_connect")
+            return self.async_abort(reason=VERIFY_FAILURE_KEYS[err.failure])
         except OSError:
             _LOGGER.debug("Unable to start iZone discovery service", exc_info=True)
             return self.async_abort(reason="discovery_failed")
@@ -277,18 +358,13 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
         # Re-check after awaiting discovery to catch mid-flight configuration.
         self._abort_if_unique_id_configured()
 
-        self._async_fan_out_discovered_endpoints(
-            endpoints.values(),
-            selected_uid=device_uid,
-        )
-
         return await self.async_step_confirm()
 
     @override
     async def async_step_integration_discovery(
         self, discovery_info: DiscoveryInfoType
     ) -> ConfigFlowResult:
-        """Handle fan-out, YAML import secondaries, and runtime discovery."""
+        """Handle a controller offered by discovery or shelved from a typed host."""
         uid = self.context["unique_id"]
         host = discovery_info[CONF_HOST]
         await self.async_set_unique_id(uid)
@@ -391,60 +467,72 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    async def _async_manual_host_submit(self, host: str) -> ConfigFlowResult:
-        """Handoff a shelf hit, else probe and shelve or Ignore-replace."""
-        # Placeholder host is good enough to skip a probe; after probe, match UID.
-        if (candidate := self._async_shelf_candidate_for_host(host)) is not None:
-            return self._async_handoff_to_shelf(candidate)
-
+    async def _async_probe_host(
+        self, host: str
+    ) -> tuple[pizone.ControllerEndpoint | None, dict[str, str]]:
+        """Probe a typed host; return its endpoint, or form errors."""
+        if not host:
+            return None, {CONF_HOST: "required"}
+        if is_ipv6_address(host.removeprefix("[").removesuffix("]")):
+            return None, {CONF_HOST: "ipv6_not_supported"}
+        if not is_host_valid(host):
+            return None, {CONF_HOST: "invalid_host"}
         try:
             endpoint = await izone_discovery.async_discover_by_host(self.hass, host)
         except pizone.EndpointVerifyError as err:
             _LOGGER.debug("iZone controller did not verify: %s", err)
-            return self._async_show_manual_host_form(
-                errors={"base": "cannot_connect"},
-                suggested_values={CONF_HOST: host},
-            )
-        except OSError:
-            _LOGGER.debug("Unable to start iZone discovery service", exc_info=True)
-            return self.async_abort(reason="discovery_failed")
+            return None, {"base": VERIFY_FAILURE_KEYS[err.failure]}
         except pizone.UnpairedBridgeError:
-            return self._async_show_manual_host_form(
-                errors={"base": "unpaired_bridge"},
-                suggested_values={CONF_HOST: host},
-            )
-        except pizone.ControllerAlreadyClaimedError:
-            return self._async_show_manual_host_form(
-                errors={"base": "already_configured"},
-                suggested_values={CONF_HOST: host},
-            )
+            return None, {"base": "unpaired_bridge"}
+        except OSError as err:
+            _LOGGER.debug("Unable to start iZone discovery service", exc_info=True)
+            raise AbortFlow("discovery_failed") from err
+        return endpoint, {}
 
+    async def _async_route_found(
+        self, endpoint: pizone.ControllerEndpoint, host: str
+    ) -> _FoundController:
+        """Classify the controller found at a typed host; shelve it if new.
+
+        The typed host is shelved, not ``endpoint.host``: pizone resolves names, and
+        a name is how the user follows a bridge that discovery can't reach.
+        """
         existing = self.hass.config_entries.async_entry_for_domain_unique_id(
             DOMAIN, endpoint.uid
         )
+        if existing is not None and existing.source == config_entries.SOURCE_IGNORE:
+            return _FoundController.IGNORED
         if existing is not None:
-            if existing.source == config_entries.SOURCE_IGNORE:
-                self._discovered_controller_uid = endpoint.uid
-                self._discovered_controller_host = endpoint.host
-                return await self.async_step_confirm()
-            return self._async_show_manual_host_form(
-                errors={"base": "already_configured"},
-                suggested_values={CONF_HOST: host},
-            )
+            return _FoundController.CONFIGURED
 
         if (candidate := self._async_shelf_candidate_for_uid(endpoint.uid)) is not None:
-            if candidate.host != endpoint.host:
-                # Shelf still shows an older discovery address; replace that card.
-                self.hass.config_entries.flow.async_abort(candidate.flow_id)
-            else:
-                return self._async_handoff_to_shelf(candidate)
+            if candidate.host == host:
+                return _FoundController.NEW
+            # Replace the card the probe (or an earlier discovery) put on the shelf.
+            self.hass.config_entries.flow.async_abort(candidate.flow_id)
+        await self._async_shelve_integration_discovery_flow(endpoint.uid, host)
+        return _FoundController.NEW
 
-        await self._async_shelve_integration_discovery_flow(endpoint.uid, endpoint.host)
-        if (candidate := self._async_shelf_candidate_for_uid(endpoint.uid)) is not None:
-            return self._async_handoff_to_shelf(candidate)
-        return self._async_show_manual_host_form(
-            errors={"base": "no_devices_found"},
-            suggested_values={CONF_HOST: host},
+    async def _async_update_entry_host(
+        self, entry: IZoneConfigEntry, host: str, *, reason: str = "host_updated"
+    ) -> ConfigFlowResult:
+        """Save *host* for a configured controller without reloading it.
+
+        The probe already repointed a running controller; pizone only needs the new
+        name to re-resolve after failures. An entry that isn't loaded is reloaded so
+        the new host fixes a failing setup at once.
+        """
+        self.hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_HOST: host}
+        )
+        if entry.state is ConfigEntryState.LOADED:
+            assert entry.unique_id is not None
+            service = await izone_discovery.async_ensure_discovery(self.hass)
+            service.set_host_name(entry.unique_id, host)
+        else:
+            self.hass.config_entries.async_schedule_reload(entry.entry_id)
+        return self.async_abort(
+            reason=reason, description_placeholders={"title": entry.title}
         )
 
     async def _async_shelve_integration_discovery_flow(
@@ -478,23 +566,3 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
             title=self._entry_title(endpoint.uid),
             data={CONF_HOST: endpoint.host},
         )
-
-    @callback
-    def _async_fan_out_discovered_endpoints(
-        self,
-        endpoints: Iterable[pizone.ControllerEndpoint],
-        *,
-        selected_uid: str,
-    ) -> None:
-        """Start confirm flows for every other discovered UID (import uses its own path)."""
-        current_ids = self._async_current_ids(include_ignore=True)
-        in_progress_ids = {
-            flow["context"].get("unique_id")
-            for flow in self._async_in_progress(include_uninitialized=True)
-        }
-        for candidate in endpoints:
-            if candidate.uid == selected_uid:
-                continue
-            if candidate.uid in current_ids or candidate.uid in in_progress_ids:
-                continue
-            izone_discovery.async_note_integration_discovery(self.hass, candidate)

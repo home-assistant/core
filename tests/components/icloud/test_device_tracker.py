@@ -16,7 +16,7 @@ from homeassistant.components.icloud.const import (
     ATTR_DEVICE_STATUS,
     DOMAIN,
 )
-from homeassistant.const import ATTR_LATITUDE, ATTR_LONGITUDE, STATE_UNKNOWN, Platform
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -87,8 +87,8 @@ async def test_location_reported(
     await setup_entry(Platform.DEVICE_TRACKER)
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_LATITUDE] == 1.0
-    assert state.attributes[ATTR_LONGITUDE] == 2.0
+    assert state.attributes[EntityStateAttribute.LATITUDE] == 1.0
+    assert state.attributes[EntityStateAttribute.LONGITUDE] == 2.0
 
 
 async def test_devices_appearing_in_one_poll_all_get_their_trackers(
@@ -117,8 +117,11 @@ async def test_devices_appearing_in_one_poll_all_get_their_trackers(
     )
     await next_fetch(hass, freezer)
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_LATITUDE] == 1.0
-    assert hass.states.get("device_tracker.ipad").attributes[ATTR_LATITUDE] == 1.0
+    assert hass.states.get(ENTITY_ID).attributes[EntityStateAttribute.LATITUDE] == 1.0
+    assert (
+        hass.states.get("device_tracker.ipad").attributes[EntityStateAttribute.LATITUDE]
+        == 1.0
+    )
 
 
 @pytest.mark.parametrize(
@@ -150,8 +153,8 @@ async def test_a_coordinate_of_zero_is_a_valid_location(
     await next_fetch(hass, freezer)
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_LATITUDE] == latitude
-    assert state.attributes[ATTR_LONGITUDE] == longitude
+    assert state.attributes[EntityStateAttribute.LATITUDE] == latitude
+    assert state.attributes[EntityStateAttribute.LONGITUDE] == longitude
 
 
 async def test_stale_location_cleared(
@@ -162,7 +165,7 @@ async def test_stale_location_cleared(
 ) -> None:
     """Test that a cached fix older than a polling cycle is discarded."""
     await setup_entry(Platform.DEVICE_TRACKER)
-    assert ATTR_LATITUDE in hass.states.get(ENTITY_ID).attributes
+    assert EntityStateAttribute.LATITUDE in hass.states.get(ENTITY_ID).attributes
 
     # iCloud keeps serving the same fix, now a cached one and older than a
     # full polling cycle: the device has moved on without telling us.
@@ -170,7 +173,7 @@ async def test_stale_location_cleared(
     await next_fetch(hass, freezer)
 
     state = hass.states.get(ENTITY_ID)
-    assert ATTR_LATITUDE not in state.attributes
+    assert EntityStateAttribute.LATITUDE not in state.attributes
     # No coordinates and no zone, so the tracker reports that it does not
     # know where the device is rather than claiming it is away.
     assert state.state == STATE_UNKNOWN
@@ -192,7 +195,7 @@ async def test_recent_cached_location_kept(
     status["location"] = location(is_old=True, age=timedelta(seconds=30))
     await next_fetch(hass, freezer)
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_LATITUDE] == 1.0
+    assert hass.states.get(ENTITY_ID).attributes[EntityStateAttribute.LATITUDE] == 1.0
 
 
 async def test_old_uncached_location_kept(
@@ -211,7 +214,7 @@ async def test_old_uncached_location_kept(
     status["location"] = location(is_old=False, age=timedelta(minutes=MAX_INTERVAL * 3))
     await next_fetch(hass, freezer)
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_LATITUDE] == 1.0
+    assert hass.states.get(ENTITY_ID).attributes[EntityStateAttribute.LATITUDE] == 1.0
 
 
 async def test_cached_location_without_a_timestamp_is_kept(
@@ -239,8 +242,8 @@ async def test_cached_location_without_a_timestamp_is_kept(
     await next_fetch(hass, freezer)
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_LATITUDE] == 3.0
-    assert state.attributes[ATTR_LONGITUDE] == 4.0
+    assert state.attributes[EntityStateAttribute.LATITUDE] == 3.0
+    assert state.attributes[EntityStateAttribute.LONGITUDE] == 4.0
 
 
 async def test_tracker_is_created_once_a_stale_first_fix_is_replaced(
@@ -262,8 +265,8 @@ async def test_tracker_is_created_once_a_stale_first_fix_is_replaced(
     await next_fetch(hass, freezer)
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_LATITUDE] == 1.0
-    assert state.attributes[ATTR_LONGITUDE] == 2.0
+    assert state.attributes[EntityStateAttribute.LATITUDE] == 1.0
+    assert state.attributes[EntityStateAttribute.LONGITUDE] == 2.0
 
 
 @pytest.mark.parametrize(
@@ -301,5 +304,5 @@ async def test_cached_location_with_an_unusable_timestamp_is_kept(
     await next_fetch(hass, freezer)
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_LATITUDE] == 3.0
-    assert state.attributes[ATTR_LONGITUDE] == 4.0
+    assert state.attributes[EntityStateAttribute.LATITUDE] == 3.0
+    assert state.attributes[EntityStateAttribute.LONGITUDE] == 4.0

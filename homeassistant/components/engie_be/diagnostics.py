@@ -4,19 +4,27 @@ from datetime import timedelta
 import hashlib
 from typing import TYPE_CHECKING, Any
 
-from aioengiebelgium import EpexGranularity, MonthlyPeaks, Peak, bare_ean
+from aioengiebelgium import (
+    EpexGranularity,
+    MonthlyPeaks,
+    Peak,
+    TouDirectionSchedule,
+    TouGridMeterSchedule,
+    TouSchedule,
+    bare_ean,
+)
 
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.const import CONF_ACCESS_TOKEN, CONF_EMAIL
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_REFRESH_TOKEN
+from .const import BRUSSELS_TIME_ZONE, CONF_REFRESH_TOKEN
 from .coordinator import (
-    BRUSSELS_TIME_ZONE,
     EngieBeEpexCoordinator,
     EngieBePeaksCoordinator,
     EngieBePricesData,
+    EngieBeTouCoordinator,
     epex_day_available,
     epex_slots_for_day,
 )
@@ -38,7 +46,7 @@ def _hashed_identifier(identifier: str) -> str:
     return f"**REDACTED_{hashlib.sha256(identifier.encode()).hexdigest()[:16]}"
 
 
-def _peak_diagnostics(peak: Peak) -> dict[str, float | str]:
+def _peak_diagnostics(peak: Peak) -> dict[str, float | str | None]:
     """Return the diagnostics of one capacity tariff peak."""
     return {
         "power_kw": peak.peak_kw,
@@ -87,13 +95,62 @@ def _peaks_diagnostics(peaks: EngieBePeaksCoordinator) -> dict[str, Any]:
     }
 
 
+def _tou_slot_codes(direction: TouDirectionSchedule | None) -> list[str] | None:
+    """Return the distinct slot codes of one direction, or None without a schedule."""
+    if direction is None:
+        return None
+    return sorted(
+        {
+            slot.slot_code
+            for weekday in range(7)
+            for slot in direction.slots_for_weekday(weekday)
+        }
+    )
+
+
+def _tou_schedule_diagnostics(schedule: TouSchedule | None) -> dict[str, Any] | None:
+    """Return the diagnostics of one time-of-use schedule, or None without one."""
+    if schedule is None:
+        return None
+    return {
+        "active_configuration_id": schedule.active_configuration_id,
+        "offtake_slot_codes": _tou_slot_codes(schedule.offtake),
+        "injection_slot_codes": _tou_slot_codes(schedule.injection),
+    }
+
+
+def _tou_meter_diagnostics(meter: TouGridMeterSchedule) -> dict[str, Any]:
+    """Return the diagnostics of one grid meter's supplier and network schedules."""
+    return {
+        "supplier": _tou_schedule_diagnostics(meter.supplier),
+        "dgo_tgo": _tou_schedule_diagnostics(meter.dgo_tgo),
+    }
+
+
+def _tou_diagnostics(tou: EngieBeTouCoordinator) -> dict[str, Any]:
+    """Return the diagnostics of the time-of-use schedules coordinator."""
+    data = tou.data
+    return {
+        "last_update_success": tou.last_update_success,
+        "update_interval": str(tou.update_interval),
+        "meters": (
+            {
+                _hashed_identifier(bare_ean(ean)): _tou_meter_diagnostics(meter)
+                for ean, meter in data.meters.items()
+            }
+            if data is not None
+            else None
+        ),
+    }
+
+
 def _household_diagnostics(
     household: EngieBeHouseholdCoordinators,
 ) -> dict[str, Any]:
     """Return the diagnostics of one business agreement."""
     prices = household.prices
     prices_data: EngieBePricesData | None = prices.data
-    slots: dict[str, dict[str, dict[str, dict[str, float]]]] = {}
+    slots: dict[str, dict[str, dict[str, dict[str, float | None]]]] = {}
     for (ean, direction, slot_code), price_slot in (
         prices_data.slots.items() if prices_data is not None else ()
     ):
@@ -114,6 +171,7 @@ def _household_diagnostics(
         },
         "slots": slots,
         "peaks": _peaks_diagnostics(household.peaks),
+        "tou": (_tou_diagnostics(household.tou) if household.tou is not None else None),
     }
 
 
@@ -169,6 +227,7 @@ async def async_get_config_entry_diagnostics(
             "relations": {
                 "last_update_success": relations.last_update_success,
                 "agreement_count": len(relations.data),
+                "any_agreements": relations.any_agreements,
             },
             "households": {
                 _hashed_identifier(ban): _household_diagnostics(household)
