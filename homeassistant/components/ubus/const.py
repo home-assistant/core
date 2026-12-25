@@ -56,9 +56,9 @@ ROUTER_UNREACHABLE_THRESHOLD = timedelta(minutes=10)
 DATA_KEY = DOMAIN
 
 # --- Signals -----------------------------------------------------------------
-# The engine publishes the merged verdict on this scoped signal, carrying the
-# MACs whose state changed; trackers rewrite their own state only when their
-# client is among them (§4).
+# The engine fires this component-scoped event carrying the MACs whose state
+# changed; trackers receive their own verdicts through engine.subscribe (§4),
+# not through this event.
 SIGNAL_CLIENTS_UPDATED = f"{DOMAIN}_clients_updated"
 
 # --- Repair issue ids / translation keys -------------------------------------

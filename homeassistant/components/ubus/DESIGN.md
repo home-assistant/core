@@ -153,8 +153,9 @@ applied — the next round polls under the new settings.
 - A router that dropped its session (a reboot, typically) is logged into once
   more and the call retried within the same poll — `aioubus`'s client owns
   the session and re-authenticates transparently.
-- Credentials the router persistently rejects raise a repair issue bound to
-  that router's subentry.
+- Credentials the router rejects raise a repair issue bound to that router's
+  subentry on the first rejection — no grace window: unlike a network blip,
+  a rejected credential is definitive; a successful poll deletes it.
 - A router that has not answered a poll successfully for more than 10 minutes
   raises a repair issue bound to that router's subentry; a successful poll
   deletes it. A router that never answered is measured from when the entry
@@ -475,7 +476,7 @@ tracker for the same MAC:
    presence engine
         (global; merges the zones; directs creation and movement)
         │
-        │  scoped signal (changed clients)
+        │  scoped verdicts (changed clients)
         ▼
    UbusScannerEntity
         (device_tracker.py — one per device, installation-wide)
@@ -608,7 +609,7 @@ block only `if self._listeners`), and the zone model has no `CoordinatorEntity`
 to register one — so, left alone, only the first refresh would ever run. Each
 zone coordinator therefore keeps a no-op listener registered for as long as its
 entry is loaded, purely to keep the 30-second interval alive; entity state
-updates still flow only through the engine's scoped signal, never through it.
+updates still flow only through the engine's per-client subscription, never through it.
 
 ### `_RouterState` and `_UbusHost` — per-router bookkeeping
 
@@ -779,7 +780,8 @@ named explicitly — a protocol, not an ad-hoc back-and-forth.
 
 **Downlink — engine to entries.** Two messages: a *creation direction*
 ("create and own MAC X"; "release MAC X") and the *presence publication* (the
-scoped “clients updated” signal). The engine reaches an entry through the
+per-client verdict delivery; the changed MACs also go out on the scoped
+"clients updated" signal). The engine reaches an entry through the
 coordinator reference it holds from the `ClientPresence` subscription —
 `coordinator.config_entry` is the entry — but Core has no cross-entry “create
 an entity” call: an entity is added only by `async_add_entities`
@@ -804,7 +806,7 @@ not Core APIs; the entity unsubscribes when its device is gone for good.
 already exists, so the order is fixed: the engine directs creation, the entry
 creates the entity, the entity registers and bootstraps, and only then does a
 publication reach it. Publishing before the entity exists would give the
-scoped signal no recipient and lose the first sighting; the bootstrap pull is
+verdict delivery no recipient and lose the first sighting; the bootstrap pull is
 what closes that gap.
 
 ### `UbusScannerEntity` — the device tracker
@@ -882,8 +884,8 @@ last entry's
 trackers are removed with it, the normal fate of any entity of a deleted
 entry.
 
-It subscribes to the scoped “clients updated” signal and rewrites its own
-state only when its client is among them. It registers and unregisters with
+Delivery is per client: the engine hands the tracker its own verdicts, and it
+rewrites its state only for them. It registers and unregisters with
 the engine through `hass.data[DOMAIN]` — `engine.subscribe(mac)` on
 `async_added_to_hass`, `engine.unsubscribe(mac)` on
 `async_will_remove_from_hass` (ubus code; Core's `ScannerEntity` has no such
@@ -913,9 +915,11 @@ into the entry) and the repair issues that belong to it.
   entry's zone (`SOURCE_RECONFIGURE`), so users can move an entry to a
   different zone. The flow requires the user to pick the entry's zone
   (defaulting to `home` when creating, to the entry's current zone when
-  reconfiguring) and aborts if the zone is already bound to another entry.
+  reconfiguring) and rejects a zone already bound to another entry — creation
+  aborts with `zone_already_bound`, reconfigure re-shows its form with the
+  same error.
 - `RouterSubentryFlow` — adds or reconfigures a router as a subentry of the
-  zone entry; validates the connection while typing; one router per address
+  zone entry; validates the connection on submit; one router per address
   within the entry is enforced by core's subentry uniqueness, and the flow
   rejects an address another entry already configures — an address lives in
   exactly one entry installation-wide, so the queue's one-poll-per-address
@@ -949,10 +953,10 @@ while the client is not currently connected.
 | Skip record: address, submitter, and time of an address-already-in-flight skip | `PollQueue` | the settle notifies the recorded submitter to re-submit, then drops the record — the chase behind live reconfiguration and polling-off recovery (§4, PollQueue) |
 | Cross-zone merge, §8 verdict computation, creation routing, `in_zones` | presence engine | one per installation; outlives every zone entry; holds `Seen(D)`, the last attestation and its zone; directs which entry stands each entity up |
 | Entity/device creation and registry ownership | the owning config entry | created, re-parented, and released as the engine directs; the engine never owns them; re-parenting never changes enablement (R10) — a release against a disabled tracker (no live entity behind it) is a no-op |
-| Zone binding: which zone an entry is — picker, reconfigure, defaults | the config flows | creation defaults to `home`, reconfigure to the entry's current zone; both abort if another entry holds the zone |
+| Zone binding: which zone an entry is — picker, reconfigure, defaults | the config flows | creation defaults to `home`, reconfigure to the entry's current zone; both reject a zone another entry holds — creation aborts, reconfigure re-shows the form with an error |
 | Zone-uniqueness enforcement | load-time validation + migration repairs | no-zone, dead-zone, or contested zone fails to load (`SETUP_ERROR`); migration refuses to complete without a zone decision (`MIGRATION_ERROR`) |
 | Subentry and option data | the config flows | effects (re-poll, stamp invalidation) are the coordinator's to handle |
-| Entity state writes | each `UbusScannerEntity` | only on the scoped signal, only for its own client |
+| Entity state writes | each `UbusScannerEntity` | only on the verdicts their subscription delivers, only for their own client |
 | Repair issues | the module that produced the state | credentials, router-unreachable → coordinator; zone assignment → migration; missing zone → migration + load-time validation; YAML import → platform; the reconfigure flow alone deletes across modules — the collision repair, on resolving it |
 | Slots freed by any poll's settle | `PollQueue` | its own drain spends each on the FIFO head — the longest-waiting submit, installation-wide |
 
@@ -1340,9 +1344,12 @@ still stand behind.
   discoverable. A router that has not answered a poll successfully for more
   than 10 minutes raises the router-unreachable repair bound to its
   subentry; a successful poll deletes it; a router that never answered is
-  measured from when the entry came to know it; persistently rejected
-  credentials raise their own repair the same way (R6). The zone coordinator
-  owns both issues (R8).
+  measured from when the entry came to know it. Rejected credentials raise
+  their own repair on the first rejection, also deleted by a successful
+  poll — the two repairs have deliberately different lifecycles: the
+  unreachable clock waits out a network blip, while a rejected credential is
+  definitive from the first failure (R6). The zone coordinator owns both
+  issues (R8).
 - **Non-polling entries are the peculiar case.** With polling disabled there
   is no interval tick (§8), so the 10-minute clock has nothing to run
   against: an entry the user polls on his own schedule can legitimately go
@@ -1418,10 +1425,13 @@ least, the rewrite's suite must establish:
 - **Error handling (§9):** a failed entry contributes nothing while a
   surviving zone's verdict stands; the 10-minute repair raises at the
   threshold and deletes on success; the non-polling immediate-repair rule.
-- **Migration (§11):** first-enabled-entry keeps `home`; subsequent entries
-  refuse to complete and land in `MIGRATION_ERROR`; a CEV 1 entry arriving
-  after a CEV 2 entry already holds `zone.home` refuses instead of contesting
-  the binding; dedupe-first removes identical duplicates; the repair flows'
+- **Migration (§11):** first-enabled-entry keeps `home`; the zone inference
+  counts a tracker with no `associated_zone` option as reporting for
+  `zone.home`, so a named zone mixed with an unnamed tracker refuses;
+  subsequent entries refuse to complete and land in `MIGRATION_ERROR`; a CEV
+  1 entry arriving after a CEV 2 entry already holds `zone.home` refuses
+  instead of contesting the binding; dedupe-first removes identical
+  duplicates; the repair flows'
   consolidate and zone-assignment paths — including `async_retry_migration`
   completing the migration, the first production use of that API (§13, item
   2); the YAML path still creating config entry version (CEV) 1 entries that
@@ -1471,9 +1481,15 @@ of the config:
   During migration, this entry gains a `CONF_ZONE` equal to `zone.home` —
   unless its existing trackers' `associated_zone` options already name a single
   existing zone, in which case the entry takes that zone instead, so a router
-  the user had tied to, say, `vacation_home` does not silently become `home`;
-  mixed or conflicting assignments leave the zone decision to the repair, as
-  they do for subsequent entries. The pass also respects zones already bound: `zone.home` is offered to the
+  the user had tied to, say, `vacation_home` does not silently become `home`.
+  A tracker whose options name no zone reports for `zone.home` by default, and
+  those inherited defaults count alongside the named ones — reporting for a
+  zone is absolute, whether explicitly bound or inherited, just as no two
+  config entries may report for a zone whether explicitly configured or
+  inheriting `zone.home` by default. Two different named zones, or a named
+  zone mixed with the inherited `zone.home`, are mixed assignments and leave
+  the zone decision to the repair, as they do for subsequent entries. The
+  pass also respects zones already bound: `zone.home` is offered to the
   entry only while no other entry — CEV 2 or CEV 1 — holds it; when a CEV 2
   entry already bound `zone.home`, the entry does not take `home` and follows
   the subsequent-entry rule instead — refuse, `MIGRATION_ERROR`, repair —
@@ -1584,7 +1600,11 @@ no longer appears in any entry's `data` or `options`, so matching only those
 would miss it and re-import the unchanged YAML on every startup, each
 re-import landing in the subsequent-entry refusal and conflict repair. The
 abort must resolve the host against both legacy entry data and CEV 2 subentry
-addresses before creating an imported entry.  Those
+addresses before creating an imported entry.  The check precedes the flow's
+login await, so an address claimed in between is not a silent duplicate: the
+imported entry lands in the CEV 1 → CEV 2 pass on the same startup, whose
+address-conflict rule refuses it with a conflict repair — the same
+enforcement that guards every other CEV 1 arrival.  Those
 entries are not special, but their arrival is: the CEV 1 → CEV 2 pass is not
 a one-shot startup ritual — the import hands each entry it creates straight
 to the CEV 1 → CEV 2 machinery at once, so a late import is migrated on the
@@ -1667,9 +1687,11 @@ record, nothing to reconcile across zones.
 interface shows describes state the very module that created it produced —
 issues can never outlive or contradict the state behind them.
 
-**Why does the clients-updated signal carry the changed MACs?** Trackers
-rewrite their state only when their own client's state actually changed; one
-signal for the whole fleet would make every tracker wake on every answer.
+**Why does the clients-updated signal carry the changed MACs?** So a consumer
+can scope its reaction to what actually changed; the trackers themselves are
+fed through the engine's per-client subscription and rewrite their state only
+for their own client — one signal for the whole fleet would make every
+consumer wake on every answer.
 
 **Why does a reconfigured router keep its retained table until the next poll
 answers?** The old settings' sightings are still the best available evidence
