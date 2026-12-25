@@ -464,7 +464,7 @@ async def test_corrupt_scene_response_body_not_logged(
     mock_advanced_lighting: MagicMock,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test the body of an unparseable scene response stays out of the log.
+    """Test the body of an unparsable scene response stays out of the log.
 
     Only the opt-in debug traceback still carries the original exception.
     """
