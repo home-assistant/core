@@ -2732,39 +2732,48 @@ async def test_restored_switch_keeps_cleared_area(
     )
 
 
-@pytest.mark.parametrize(
-    "reason", [None, RemoveNodeReason.REPLACED, RemoveNodeReason.PROXY_REPLACED]
-)
-async def test_pending_area_after_node_removal(
+async def test_pending_area_after_exclusion(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     client: MagicMock,
     excluded_switch: tuple[MockConfigEntry, NodeDataType],
-    reason: RemoveNodeReason | None,
 ) -> None:
     """Keep an unfinished interview eligible when the same device returns."""
     entry, state = excluded_switch
     device = await _start_interview(hass, client, entry, state)
-    if reason is None:
-        await _exclude_switch(hass, client, state)
-        assert device_registry.async_get(device.id) is None
-        restored = await _start_interview(hass, client, entry, state)
-        assert restored.id == device.id
-        await _finish_interview(
-            hass,
-            client,
-            entry,
-            state,
-            device.id,
-            "front_yard",
-            "switch.front_yard_christmas_lights",
-        )
-    else:
-        await _replace_node(hass, client, state, state, reason)
-        updated = device_registry.async_get(device.id)
-        assert updated is not None
-        assert updated.area_id == "front_yard"
-        assert "inclusion_areas" not in entry.data
+    await _exclude_switch(hass, client, state)
+    assert device_registry.async_get(device.id) is None
+    restored = await _start_interview(hass, client, entry, state)
+    assert restored.id == device.id
+    await _finish_interview(
+        hass,
+        client,
+        entry,
+        state,
+        device.id,
+        "front_yard",
+        "switch.front_yard_christmas_lights",
+    )
+
+
+@pytest.mark.parametrize(
+    "reason", [RemoveNodeReason.REPLACED, RemoveNodeReason.PROXY_REPLACED]
+)
+async def test_pending_area_after_replacement(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    excluded_switch: tuple[MockConfigEntry, NodeDataType],
+    reason: RemoveNodeReason,
+) -> None:
+    """Apply the pending area when a replacement reuses the device."""
+    entry, state = excluded_switch
+    device = await _start_interview(hass, client, entry, state)
+    await _replace_node(hass, client, state, state, reason)
+    updated = device_registry.async_get(device.id)
+    assert updated is not None
+    assert updated.area_id == "front_yard"
+    assert "inclusion_areas" not in entry.data
 
 
 async def test_exclusion_during_interview_keeps_cleared_area(
@@ -2851,14 +2860,13 @@ async def test_smart_start_late_area(
     await hass.async_block_till_done()
     assert integration.data.get("inclusion_areas", {}).get(device.id) == area_state
 
-    if area_state == "cleared":
-        device_registry.async_remove_device(device.id)
-        await hass.async_block_till_done()
-        restored = device_registry.async_get_or_create(
-            config_entry_id=integration.entry_id,
-            identifiers={(DOMAIN, "provision_test")},
-        )
-        assert restored.id == device.id
+    device_registry.async_remove_device(device.id)
+    await hass.async_block_till_done()
+    restored = device_registry.async_get_or_create(
+        config_entry_id=integration.entry_id,
+        identifiers={(DOMAIN, "provision_test")},
+    )
+    assert restored.id == device.id
 
     provisioning = ProvisioningEntry.from_dict(
         {
@@ -2886,6 +2894,65 @@ async def test_smart_start_late_area(
         provisioning,
         expected_area,
         entity_id,
+    )
+
+
+async def test_node_removed_during_config_check(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    issue_registry: ir.IssueRegistry,
+    client: MagicMock,
+    excluded_switch: tuple[MockConfigEntry, NodeDataType],
+) -> None:
+    """A late config response must not recreate an excluded node."""
+    entry, state = excluded_switch
+    started = asyncio.Event()
+    resume = asyncio.Event()
+
+    async def check_config() -> bool:
+        started.set()
+        await resume.wait()
+        return True
+
+    with patch.object(
+        Node, "async_has_device_config_changed", side_effect=check_config
+    ):
+        client.driver.receive_event(
+            Event(
+                "node added",
+                {
+                    "source": "controller",
+                    "event": "node added",
+                    "node": state,
+                    "result": {},
+                },
+            )
+        )
+        await started.wait()
+        node = client.driver.controller.nodes[state["nodeId"]]
+        device = device_registry.async_get_device_by_identifier(
+            get_device_id(client.driver, node), entry.entry_id
+        )
+        assert device is not None
+        client.driver.receive_event(
+            Event(
+                "node removed",
+                {
+                    "source": "controller",
+                    "event": "node removed",
+                    "node": state,
+                    "reason": 0,
+                },
+            )
+        )
+        resume.set()
+        await hass.async_block_till_done()
+
+    assert not device_registry.async_get_device_by_identifier(
+        get_device_id(client.driver, node), entry.entry_id
+    )
+    assert not issue_registry.async_get_issue(
+        DOMAIN, f"device_config_file_changed.{device.id}"
     )
 
 

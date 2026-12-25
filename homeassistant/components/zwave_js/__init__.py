@@ -1301,34 +1301,45 @@ class NodeEvents:
                 node,
             )
 
-        # After ensuring the node is set up in HA, we should check if the node's
-        # device config has changed, and if so, issue a repair registry entry for a
-        # possible reinterview
+        # Dispatch node-level entities before a config request can yield to removal.
         if not node.is_controller_node:
-            issue_id = f"device_config_file_changed.{device.id}"
-            if await node.async_has_device_config_changed():
-                device_name = device.name_by_user or device.name or "Unnamed device"
-                if device.area_id and (
-                    area := ar.async_get(self.hass).async_get_area(device.area_id)
-                ):
-                    device_name = f"{device_name} ({area.name})"
-                async_create_issue(
-                    self.hass,
-                    DOMAIN,
-                    issue_id,
-                    config_entry_id=self.config_entry.entry_id,
-                    data={"device_id": device.id, "device_name": device_name},
-                    is_fixable=True,
-                    is_persistent=False,
-                    translation_key="device_config_file_changed",
-                    translation_placeholders={"device_name": device_name},
-                    severity=IssueSeverity.WARNING,
-                )
-            else:
-                # Clear any existing repair issue if the device config is not considered
-                # changed. This can happen when the original issue was created by
-                # an upstream bug, or the change has been reverted.
-                async_delete_issue(self.hass, DOMAIN, issue_id)
+            self.config_entry.async_create_task(
+                self.hass,
+                self._async_check_device_config(node, device),
+                f"Check device config for node {node.node_id}",
+            )
+
+    async def _async_check_device_config(
+        self, node: ZwaveNode, device: dr.DeviceEntry
+    ) -> None:
+        """Offer a reinterview if the device configuration changed."""
+        changed = await node.async_has_device_config_changed()
+        controller = self.controller_events.driver_events.driver.controller
+        if controller.nodes.get(node.node_id) is not node:
+            return
+
+        issue_id = f"device_config_file_changed.{device.id}"
+        if not changed:
+            async_delete_issue(self.hass, DOMAIN, issue_id)
+            return
+
+        device_name = device.name_by_user or device.name or "Unnamed device"
+        if device.area_id and (
+            area := ar.async_get(self.hass).async_get_area(device.area_id)
+        ):
+            device_name = f"{device_name} ({area.name})"
+        async_create_issue(
+            self.hass,
+            DOMAIN,
+            issue_id,
+            config_entry_id=self.config_entry.entry_id,
+            data={"device_id": device.id, "device_name": device_name},
+            is_fixable=True,
+            is_persistent=False,
+            translation_key="device_config_file_changed",
+            translation_placeholders={"device_name": device_name},
+            severity=IssueSeverity.WARNING,
+        )
 
     @callback
     def async_handle_discovery_info(
