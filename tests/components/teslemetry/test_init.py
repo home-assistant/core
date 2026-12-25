@@ -2577,6 +2577,34 @@ async def test_local_gateway_transient_miss_raises_no_repair(
     assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is None
 
 
+async def test_local_gateway_rate_limited_poll_not_counted(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    issue_registry: ir.IssueRegistry,
+    mock_powerwall_connect: AsyncMock,
+    mock_powerwall_live_status: AsyncMock,
+) -> None:
+    """A rate limited poll reached the gateway, so only the other failures count."""
+    entry = _entry_with_powerwall()
+    entry.add_to_hass(hass)
+    mock_powerwall_connect.side_effect = PowerwallConnectionError("unreachable")
+    mock_powerwall_live_status.side_effect = [
+        PowerwallConnectionError("unreachable"),
+        PowerwallRateLimitError("busy"),
+        PowerwallConnectionError("unreachable"),
+        PowerwallConnectionError("unreachable"),
+    ]
+    await _setup_entry_with_powerwall(hass, entry, AsyncMock(return_value=None))
+
+    await _fail_local_polls(hass, freezer, 3)
+    assert mock_powerwall_live_status.await_count == 3
+    assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is None
+
+    await _tick_local_live(hass, freezer, 2**3)
+    assert mock_powerwall_live_status.await_count == 4
+    assert issue_registry.async_get_issue(DOMAIN, GATEWAY_ISSUE_ID) is not None
+
+
 async def test_local_gateway_rediscovery_keeps_saved_home_address_on_unreachable_internal(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,

@@ -46,7 +46,6 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, LOGGER
 from .helpers import (
-    GatewayMismatchError,
     async_call_with_token_refresh,
     async_update_device_sw_version,
     flatten,
@@ -371,7 +370,7 @@ class TeslemetryEnergySiteLiveCoordinator(DataUpdateCoordinator[dict[str, Any]])
                 )
                 self._local_ticks_to_skip = self._local_backoff_ticks - 1
                 if self._on_gateway_not_found is not None and not isinstance(
-                    e, (PowerwallRateLimitError, GatewayMismatchError)
+                    e, PowerwallRateLimitError
                 ):
                     self._local_failures += 1
                     if self._local_failures >= ENERGY_LIVE_LOCAL_FAILURE_THRESHOLD:
