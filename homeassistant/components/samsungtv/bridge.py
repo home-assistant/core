@@ -198,6 +198,7 @@ class SamsungTVBridge(ABC):
         # Mark the end of a shutdown command (need to wait 15 seconds before
         # sending the next command to avoid turning the TV back ON).
         self._end_of_power_off: datetime | None = None
+        self._sending_power_off = False
 
     def register_reauth_callback(self, func: CALLBACK_TYPE) -> None:
         """Register a callback function."""
@@ -249,23 +250,26 @@ class SamsungTVBridge(ABC):
     @property
     def power_off_in_progress(self) -> bool:
         """Return if power off has been recently requested."""
-        return (
+        return self._sending_power_off or (
             self._end_of_power_off is not None
             and self._end_of_power_off > dt_util.utcnow()
         )
 
     def clear_power_off(self) -> None:
-        """Stop treating a recent power off as in progress."""
+        """Clear the power off deadline, a power off being sent stays in progress."""
         self._end_of_power_off = None
 
     async def async_power_off(self) -> None:
         """Send power off command to remote and close."""
         self._end_of_power_off = dt_util.utcnow() + SCAN_INTERVAL_PLUS_OFF_TIME
+        self._sending_power_off = True
         try:
             await self._async_send_power_off()
         except BaseException:
             self.clear_power_off()
             raise
+        finally:
+            self._sending_power_off = False
         # Force closing of remote session to provide instant UI feedback
         await self.async_close_remote()
 

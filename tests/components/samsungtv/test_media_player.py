@@ -914,6 +914,53 @@ async def test_turn_off_websocket_while_powering_off(
     assert hass.states.get(ENTITY_ID).state == STATE_OFF
 
 
+async def _setup_turn_on_automation(hass: HomeAssistant, entity_id: str) -> None:
+    """Set up an automation which makes turn_on available."""
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: {
+                "trigger": {
+                    "platform": "samsungtv.turn_on",
+                    "entity_id": entity_id,
+                },
+                "action": {"event": "test_turn_on"},
+            }
+        },
+    )
+
+
+@pytest.mark.usefixtures("rest_api")
+async def test_turn_off_websocket_after_turn_on_while_sending(
+    hass: HomeAssistant, remote_websocket: Mock
+) -> None:
+    """Test turn_on does not let a turn_off through while a power off is being sent."""
+    await setup_samsungtv_entry(hass, MOCK_CONFIGWS)
+    await _setup_turn_on_automation(hass, ENTITY_ID)
+    remote_websocket.send_commands.reset_mock()
+
+    async def _turn_on_and_off(*args: Any, **kwargs: Any) -> None:
+        remote_websocket.send_commands.side_effect = None
+        for service in (MediaPlayerService.TURN_ON, MediaPlayerService.TURN_OFF):
+            await hass.services.async_call(
+                MP_DOMAIN, service, {TargetKey.ENTITY_ID: ENTITY_ID}, True
+            )
+
+    remote_websocket.send_commands.side_effect = _turn_on_and_off
+
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.TURN_OFF, {TargetKey.ENTITY_ID: ENTITY_ID}, True
+    )
+    assert remote_websocket.send_commands.call_count == 1
+
+    # The first power off has been sent and turn_on cleared the deadline
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.TURN_OFF, {TargetKey.ENTITY_ID: ENTITY_ID}, True
+    )
+    assert remote_websocket.send_commands.call_count == 2
+
+
 @pytest.mark.usefixtures("rest_api")
 @pytest.mark.parametrize("turn_on_domain", [MP_DOMAIN, REMOTE_DOMAIN])
 async def test_turn_off_websocket_after_turn_on(
@@ -925,19 +972,7 @@ async def test_turn_off_websocket_after_turn_on(
     """Test turn_on during the power off window lets the next turn_off through."""
     await setup_samsungtv_entry(hass, MOCK_CONFIGWS)
     turn_on_entity_id = f"{turn_on_domain}.mock_title"
-    assert await async_setup_component(
-        hass,
-        automation.DOMAIN,
-        {
-            automation.DOMAIN: {
-                "trigger": {
-                    "platform": "samsungtv.turn_on",
-                    "entity_id": turn_on_entity_id,
-                },
-                "action": {"event": "test_turn_on"},
-            }
-        },
-    )
+    await _setup_turn_on_automation(hass, turn_on_entity_id)
     remote_websocket.send_commands.reset_mock()
 
     await hass.services.async_call(
