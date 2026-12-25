@@ -31,9 +31,14 @@ async def async_setup_entry(
         async_add_entities([HuaweiLteSmsReceivedEvent(config_entry.runtime_data)])
 
 
-def _identity(message: dict[str, Any]) -> tuple[str, str, str]:
+def _identity(message: dict[str, Any]) -> tuple[str, str, str, str]:
     """Identify a message; routers may reuse the index of a deleted one."""
-    return (message["Index"], message.get("Date") or "", message.get("Phone") or "")
+    return (
+        message["Index"],
+        message.get("Date") or "",
+        message.get("Phone") or "",
+        message.get("Content") or "",
+    )
 
 
 class HuaweiLteSmsReceivedEvent(HuaweiLteBaseEntityWithDevice, EventEntity):

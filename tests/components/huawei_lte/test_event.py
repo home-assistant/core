@@ -140,6 +140,12 @@ async def test_unauthenticated_mode(
             id="reused_index",
         ),
         pytest.param(
+            [OLD],
+            [{**OLD, "Content": "Another message"}],
+            [1],
+            id="reused_index_same_date",
+        ),
+        pytest.param(
             FULL_PAGE,
             [*FULL_PAGE[1:], OLD],
             [],
