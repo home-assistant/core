@@ -176,13 +176,18 @@ def _event_timezone(event: EventObject) -> tzinfo:
 
 def _as_calendar_event(event: EventObject) -> CalendarEvent | None:
     """Convert a pyicloud event into a Home Assistant calendar event."""
-    start = _parse_apple_date(event.local_start_date) or _parse_apple_date(
-        event.start_date
-    )
+    start = _parse_apple_date(event.start_date)
+    end = _parse_apple_date(event.end_date)
+    zone = _event_timezone(event)
+
+    if start is None:
+        start = _parse_apple_date(event.local_start_date)
+        end = _parse_apple_date(event.local_end_date)
+        zone = dt_util.get_default_time_zone()
+
     if start is None:
         return None
 
-    end = _parse_apple_date(event.local_end_date) or _parse_apple_date(event.end_date)
     if end is None:
         end = start + timedelta(hours=1)
 
@@ -198,7 +203,6 @@ def _as_calendar_event(event: EventObject) -> CalendarEvent | None:
         # The wire format is a naive wall-clock time; only a `datetime` from a
         # future pyicloud can already carry a zone, and replacing it would
         # move the event to a different instant.
-        zone = _event_timezone(event)
         start_value = start if start.tzinfo else start.replace(tzinfo=zone)
         end_value = end if end.tzinfo else end.replace(tzinfo=zone)
         if end_value <= start_value:

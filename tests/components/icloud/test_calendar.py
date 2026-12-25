@@ -400,3 +400,44 @@ async def test_unknown_event_timezone_falls_back(
         return_response=True,
     )
     assert events == snapshot
+
+
+async def test_event_uses_start_date_with_event_timezone(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    calendars: MagicMock,
+) -> None:
+    """Test that start_date/end_date are paired with event tz instead of local_start_date."""
+    event = _event(
+        "ev-utc",
+        "UTC Meeting",
+        datetime(2024, 5, 1, 10, 0),
+        datetime(2024, 5, 1, 11, 0),
+        tz="UTC",
+    )
+    # Simulate iCloud returning viewer-local wall-clock time alongside UTC start_date
+    event.local_start_date = datetime(2024, 5, 1, 12, 0)
+    event.local_end_date = datetime(2024, 5, 1, 13, 0)
+
+    calendars.get_events.return_value = [event]
+
+    await _setup(hass, config_entry)
+
+    events = await hass.services.async_call(
+        CALENDAR_DOMAIN,
+        "get_events",
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            "start_date_time": datetime(2024, 4, 30),
+            "end_date_time": datetime(2024, 5, 3),
+        },
+        blocking=True,
+        return_response=True,
+    )
+    assert events[ENTITY_ID]["events"] == [
+        {
+            "start": "2024-05-01T10:00:00+00:00",
+            "end": "2024-05-01T11:00:00+00:00",
+            "summary": "UTC Meeting",
+        }
+    ]
