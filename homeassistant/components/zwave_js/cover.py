@@ -47,15 +47,12 @@ from .const import (
     DOMAIN,
     SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
     SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA,
-    WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA,
-    WINDOW_COVERING_SLAT_CURRENT_VALUE_SCHEMA,
 )
 from .discovery_data_template import CoverTiltDataTemplate
 from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
 from .models import (
     NewZWaveDiscoverySchema,
     ValueType,
-    ZwaveDiscoveryInfo,
     ZwaveJSConfigEntry,
     ZWaveValueDiscoverySchema,
     ZwaveValueID,
@@ -86,16 +83,11 @@ async def async_setup_entry(
     client = config_entry.runtime_data.client
 
     @callback
-    def async_add_cover(info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo) -> None:
+    def async_add_cover(info: NewZwaveDiscoveryInfo) -> None:
         """Add Z-Wave cover."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
-        entities: list[ZWaveBaseEntity] = []
-        if isinstance(info, NewZwaveDiscoveryInfo):
-            entities.append(info.entity_class(config_entry, driver, info))
-        else:
-            entities.append(ZWaveMultilevelSwitchCover(config_entry, driver, info))
-        async_add_entities(entities)
+        async_add_entities([info.entity_class(config_entry, driver, info)])
 
     config_entry.async_on_unload(
         async_dispatcher_connect(
@@ -380,7 +372,7 @@ class ZWaveMultilevelSwitchCover(CoverPositionMixin):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo,
+        info: NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZWaveCover entity."""
         super().__init__(config_entry, driver, info)
@@ -403,11 +395,6 @@ class ZWaveMultilevelSwitchCover(CoverPositionMixin):
             and self.info.primary_value.cc_version < 4
         ):
             self._moving_state_disabled = True
-
-        # Entity class attributes
-        # New discovery schemas set the device class in the entity description.
-        if isinstance(self.info, ZwaveDiscoveryInfo):
-            self._attr_device_class = CoverDeviceClass.WINDOW
 
 
 class ZWaveTiltCover(ZWaveMultilevelSwitchCover, CoverTiltMixin):
@@ -668,6 +655,21 @@ GATE_ENTITY_DESCRIPTION = CoverEntityDescription(
 )
 SHADE_ENTITY_DESCRIPTION = CoverEntityDescription(
     key="shade", device_class=CoverDeviceClass.SHADE
+)
+WINDOW_ENTITY_DESCRIPTION = CoverEntityDescription(
+    key="window", device_class=CoverDeviceClass.WINDOW
+)
+
+WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
+    command_class={CommandClass.WINDOW_COVERING},
+    property={CURRENT_VALUE_PROPERTY},
+    property_key=COVER_POSITION_PROPERTY_KEYS,
+)
+
+WINDOW_COVERING_SLAT_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
+    command_class={CommandClass.WINDOW_COVERING},
+    property={CURRENT_VALUE_PROPERTY},
+    property_key=COVER_TILT_PROPERTY_KEYS,
 )
 
 DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
@@ -1029,6 +1031,24 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_class=ZWaveMultilevelSwitchCover,
     ),
     # ====== START OF GENERIC MAPPING SCHEMAS =======
+    # Multilevel Switch CC
+    NewZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        device_class_generic={"Multilevel Switch"},
+        device_class_specific={
+            "Motor Control Class A",
+            "Motor Control Class B",
+            "Motor Control Class C",
+            "Multiposition Motor",
+        },
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        absent_values=[
+            WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA,
+            WINDOW_COVERING_SLAT_CURRENT_VALUE_SCHEMA,
+        ],
+        entity_description=WINDOW_ENTITY_DESCRIPTION,
+        entity_class=ZWaveMultilevelSwitchCover,
+    ),
     # Window Covering CC
     NewZWaveDiscoverySchema(
         platform=Platform.COVER,

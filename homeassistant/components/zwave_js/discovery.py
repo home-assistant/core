@@ -28,8 +28,6 @@ from .const import (
     SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
     SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
     SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA,
-    WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA,
-    WINDOW_COVERING_SLAT_CURRENT_VALUE_SCHEMA,
 )
 from .cover import DISCOVERY_SCHEMAS as COVER_SCHEMAS
 from .entity import NewZwaveDiscoveryInfo
@@ -56,12 +54,13 @@ from .switch import DISCOVERY_SCHEMAS as SWITCH_SCHEMAS
 # LOCK must come before SELECT: the Door Lock CC lock schema has allow_multi,
 # so the current lock mode select also discovers the value, but the select
 # schema consumes it.
+# COVER must come after FAN and SELECT: their device specific Multilevel Switch CC
+# schemas must win over the generic cover schema.
 # BUTTON must come last: notification schemas without allow_multi and the event
 # schema consume values that must not get a Notification CC idle button.
 NEW_DISCOVERY_SCHEMAS: dict[Platform, list[NewZWaveDiscoverySchema]] = {
     Platform.BINARY_SENSOR: BINARY_SENSOR_SCHEMAS,
     Platform.CLIMATE: CLIMATE_SCHEMAS,
-    Platform.COVER: COVER_SCHEMAS,
     Platform.EVENT: EVENT_SCHEMAS,
     Platform.FAN: FAN_SCHEMAS,
     Platform.HUMIDIFIER: HUMIDIFIER_SCHEMAS,
@@ -69,6 +68,7 @@ NEW_DISCOVERY_SCHEMAS: dict[Platform, list[NewZWaveDiscoverySchema]] = {
     Platform.LOCK: LOCK_SCHEMAS,
     Platform.NUMBER: NUMBER_SCHEMAS,
     Platform.SELECT: SELECT_SCHEMAS,
+    Platform.COVER: COVER_SCHEMAS,
     Platform.SENSOR: SENSOR_SCHEMAS,
     Platform.SIREN: SIREN_SCHEMAS,
     Platform.SWITCH: SWITCH_SCHEMAS,
@@ -130,23 +130,6 @@ class ZWaveDiscoverySchema:
 # https://github.com/zwave-js/node-zwave-js/blob/master/packages/config/config/
 DISCOVERY_SCHEMAS = [
     # ====== START OF GENERIC MAPPING SCHEMAS =======
-    # cover
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="multilevel_switch",
-        device_class_generic={"Multilevel Switch"},
-        device_class_specific={
-            "Motor Control Class A",
-            "Motor Control Class B",
-            "Motor Control Class C",
-            "Multiposition Motor",
-        },
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        absent_values=[
-            WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA,
-            WINDOW_COVERING_SLAT_CURRENT_VALUE_SCHEMA,
-        ],
-    ),
     # fan
     ZWaveDiscoverySchema(
         platform=Platform.FAN,
