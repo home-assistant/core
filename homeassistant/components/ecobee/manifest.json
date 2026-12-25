@@ -12,6 +12,7 @@
   "integration_type": "hub",
   "iot_class": "cloud_polling",
   "loggers": ["pyecobee"],
+  "quality_scale": "bronze",
   "requirements": ["python-ecobee-api==0.5.1"],
   "single_config_entry": true,
   "zeroconf": [
