@@ -139,6 +139,7 @@ async def test_entry_startup_connection_error(
 ) -> None:
     """Test setup is retried when the imap server can not be reached."""
     mock_imap_protocol.wait_hello_from_server.side_effect = exc
+    mock_imap_protocol.protocol.transport = None
     config_entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG)
     config_entry.add_to_hass(hass)
 
@@ -552,6 +553,7 @@ async def test_handle_cleanup_exception(
     assert await hass.config_entries.async_unload(config_entry.entry_id)
     await hass.async_block_till_done()
     assert "Error while cleaning up imap connection" in caplog.text
+    mock_imap_protocol.protocol.transport.close.assert_called_once()
 
     state = hass.states.get("sensor.imap_email_email_com_messages")
 
@@ -1275,3 +1277,34 @@ async def test_service_fetch_missing_date(
     assert response["date"] is None
     assert response["uid"] == "1"
     assert response["parts"] == {}
+
+
+@pytest.mark.parametrize(
+    "mock_config",
+    [
+        {"wait_hello_from_server.side_effect": TimeoutError},
+        {"login.side_effect": TimeoutError},
+        {"login.side_effect": None, "login.return_value": Response("NO", [])},
+        {"select.side_effect": TimeoutError},
+        {"select.side_effect": None, "select.return_value": Response("NO", [])},
+    ],
+    ids=[
+        "hello_timeout",
+        "login_timeout",
+        "invalid_auth",
+        "select_timeout",
+        "invalid_folder",
+    ],
+)
+async def test_failed_connection_is_closed(
+    hass: HomeAssistant,
+    mock_imap_protocol: MagicMock,
+    mock_config: dict[str, Any],
+) -> None:
+    """Test the connection is closed when we fail to log in or select a folder."""
+    mock_imap_protocol.configure_mock(**mock_config)
+    config_entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG)
+    config_entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id) is False
+    mock_imap_protocol.protocol.transport.close.assert_called_once()
