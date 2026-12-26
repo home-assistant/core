@@ -169,7 +169,9 @@ class MailNotifyEntity(NotifyEntity):
         self._attr_name = subentry.title
 
     @override
-    async def async_send_message(self, message: str, title: str | None = None) -> None:
+    async def async_send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send an email message via notify.send_message action."""
 
         msg = EmailMessage()

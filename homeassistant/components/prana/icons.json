@@ -23,6 +23,9 @@
       }
     },
     "sensor": {
+      "extract_temperature": {
+        "default": "mdi:thermometer-chevron-up"
+      },
       "inside_temperature": {
         "default": "mdi:home-thermometer"
       },
@@ -34,6 +37,9 @@
       },
       "outside_temperature_2": {
         "default": "mdi:thermometer"
+      },
+      "supply_temperature": {
+        "default": "mdi:thermometer-chevron-down"
       }
     },
     "switch": {

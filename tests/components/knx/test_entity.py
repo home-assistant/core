@@ -4,6 +4,7 @@ from typing import Any
 
 import pytest
 from pytest_homeassistant.typing import WebSocketGenerator
+from xknx.core import XknxConnectionState, XknxConnectionType
 
 from homeassistant.components.knx.const import DOMAIN, KNX_ADDRESS, KNX_MODULE_KEY
 from homeassistant.const import STATE_UNKNOWN, EntityCategory, Platform
@@ -322,3 +323,33 @@ async def test_disable_entity_at_runtime(
     assert res["success"], res
     assert res["result"] == {"1/2/3": [identifier | {"disabled": True}]}
     assert not hass.data[KNX_MODULE_KEY].group_address_entities
+
+
+async def test_connection_state_updates_actors_and_sensors(
+    hass: HomeAssistant, knx: KNXTestKit
+) -> None:
+    """Availability changes update all entities without simulating device updates."""
+    await knx.setup_integration(
+        {
+            "switch": {"name": "test", "address": "1/1/1"},
+            "binary_sensor": {"name": "test", "state_address": "1/1/2"},
+            "sensor": {"name": "test", "state_address": "1/1/3", "type": "current"},
+        },
+        state_updater=False,
+    )
+    await knx.receive_response("1/1/1", True)
+    await knx.receive_response("1/1/2", True)
+    await knx.receive_response("1/1/3", (0, 40))
+    knx.xknx.connection_manager.connection_state_changed(
+        XknxConnectionState.DISCONNECTED
+    )
+    await hass.async_block_till_done()
+    for entity_id in ("switch.test", "binary_sensor.test", "sensor.test"):
+        assert hass.states.get(entity_id).state == "unavailable"
+    knx.xknx.connection_manager.connection_state_changed(
+        XknxConnectionState.CONNECTED, XknxConnectionType.TUNNEL_TCP
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("switch.test").state == "on"
+    assert hass.states.get("binary_sensor.test").state == "on"
+    assert hass.states.get("sensor.test").state == "40"

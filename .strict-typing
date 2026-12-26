@@ -26,6 +26,7 @@ homeassistant.helpers.script_variables
 homeassistant.helpers.singleton
 homeassistant.helpers.sun
 homeassistant.helpers.translation
+homeassistant.helpers.url_download
 homeassistant.helpers.validation_errors
 homeassistant.loader
 homeassistant.requirements
@@ -404,6 +405,7 @@ homeassistant.components.local_todo.*
 homeassistant.components.lock.*
 homeassistant.components.logbook.*
 homeassistant.components.logger.*
+homeassistant.components.london_air.*
 homeassistant.components.london_underground.*
 homeassistant.components.lookin.*
 homeassistant.components.lorawan.*

@@ -36,6 +36,7 @@ from homeassistant.components.event import (
 from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_call_at
 
@@ -67,10 +68,6 @@ PARALLEL_UPDATES = 0
 
 ATTR_INPUT = "input"
 ATTR_STATUS = "status"
-
-# Per-entity cap on tracked event ids for fire dedup (far above realistic
-# concurrent/recent events per camera per category).
-_MAX_TRACKED_EVENTS = 16
 
 
 # Select best thumbnail
@@ -142,9 +139,10 @@ class ProtectFireOnceMixin(EventEntity):
     deduped per ``(event id, surfaced type, Protect event type)``.
     """
 
+    data: ProtectData
     # A device can run two overlapping events of the same category whose
-    # dispatches interleave, so dedup tracks fired type pairs per recent event
-    # id (bounded), not just the current one.
+    # dispatches interleave, so dedup tracks fired type pairs for every event
+    # the library still caches, not just the current one.
     _fired: dict[str, frozenset[tuple[str, EventType]]] | None = None
 
     @callback
@@ -152,21 +150,20 @@ class ProtectFireOnceMixin(EventEntity):
         self, event: ProtectEvent, event_type: str, event_data: dict[str, Any]
     ) -> None:
         """Fire once per event id, surfaced type, and Protect event type."""
-        fired = self._fired
-        if fired is None:
-            fired = self._fired = {}
-        # Pop-and-reinsert so any dispatch refreshes this event id's recency; a
-        # long-running event that keeps updating is then not evicted below.
-        types = fired.pop(event.id, frozenset())
+        fired = self._fired or {}
+        types = fired.get(event.id, frozenset())
         # Protect can reuse an event id across overlapping smart-detect sources,
         # so omitting event.type would swallow a later line or loiter event.
         fired_type = (event_type, event.type)
         if fired_type in types:
-            fired[event.id] = types
             return
-        fired[event.id] = types | {fired_type}
-        if len(fired) > _MAX_TRACKED_EVENTS:
-            del fired[next(iter(fired))]  # evict the least-recently-seen event id
+        cached = self.data.api.public_bootstrap.events
+        self._fired = {
+            event_id: fired_types
+            for event_id, fired_types in fired.items()
+            if event_id in cached
+        }
+        self._fired[event.id] = types | {fired_type}
         self._trigger_event(event_type, event_data)
         self.async_write_ha_state()
 
@@ -1110,38 +1107,31 @@ async def async_setup_entry(
         hass, Platform.EVENT, data, SENSOR_EVENT_DESCRIPTIONS
     )
 
-    # The public bootstrap is primed only with an API key and supported NVR
-    # firmware; without it there are no fobs or alarm hubs to expose.
     api = data.api
-    if api.has_public_bootstrap:
-        async_add_entities(
-            [
-                *(
-                    ProtectFobButtonEventEntity(data, fob)
-                    for fob in api.public_bootstrap.fobs.values()
-                ),
-                *(
-                    entity
-                    for hub in api.public_bootstrap.alarm_hubs.values()
-                    for entity in _async_alarm_hub_event_entities(data, hub)
-                ),
-            ]
-        )
+    entities: list[Entity] = [
+        ProtectFobButtonEventEntity(data, fob)
+        for fob in api.public_bootstrap.fobs.values()
+    ]
+    entities.extend(
+        entity
+        for hub in api.public_bootstrap.alarm_hubs.values()
+        for entity in _async_alarm_hub_event_entities(data, hub)
+    )
 
     if api.is_public_only:
-        public_entities = [
+        entities.extend(
             entity
             for public, _ in data.get_public_cameras()
             if public is not None
             for entity in _async_public_event_entities(data, public)
-        ]
-        public_entities.extend(
+        )
+        entities.extend(
             entity
             for public, _ in data.get_public_devices(ModelType.SENSOR)
             if public is not None
             for entity in _async_sensor_event_entities(data, public, public)
         )
-        async_add_entities(public_entities)
+        async_add_entities(entities)
         return
 
     # Everything below is driven by the private bootstrap, which public-only
@@ -1160,7 +1150,7 @@ async def async_setup_entry(
             )
 
     data.async_subscribe_adopt(_add_new_device)
-    entities = _async_event_entities(data)
+    entities.extend(_async_event_entities(data))
     entities.extend(
         entity
         for public, private in data.get_public_devices(ModelType.SENSOR)

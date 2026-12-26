@@ -3,12 +3,10 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, time, tzinfo
-import math
 from typing import override
 
 from homeassistant.components.time import TimeEntity, TimeEntityDescription
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
@@ -67,26 +65,17 @@ class StarlinkTimeEntity(StarlinkEntity, TimeEntity):
 
 
 def _utc_minutes_to_time(utc_minutes: int, timezone: tzinfo) -> time:
-    hour = math.floor(utc_minutes / 60)
-    if hour > 23:
-        hour -= 24
+    # The end of a schedule can be past midnight UTC, on the next day
+    hour = utc_minutes // 60 % 24
     minute = utc_minutes % 60
-    try:
-        utc = dt_util.utcnow().replace(
-            hour=hour, minute=minute, second=0, microsecond=0
-        )
-    except ValueError as exc:
-        raise HomeAssistantError from exc
+    utc = dt_util.utcnow().replace(hour=hour, minute=minute, second=0, microsecond=0)
     return utc.astimezone(timezone).time()
 
 
 def _time_to_utc_minutes(t: time, timezone: tzinfo) -> int:
-    try:
-        zoned_time = dt_util.now(timezone).replace(
-            hour=t.hour, minute=t.minute, second=0, microsecond=0
-        )
-    except ValueError as exc:
-        raise HomeAssistantError from exc
+    zoned_time = dt_util.now(timezone).replace(
+        hour=t.hour, minute=t.minute, second=0, microsecond=0
+    )
     utc_time = zoned_time.astimezone(UTC).time()
     return (utc_time.hour * 60) + utc_time.minute
 

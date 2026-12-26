@@ -147,7 +147,7 @@ async def test_flow_link_settings_in_use(hass: HomeAssistant) -> None:
         )
 
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "cannot_connect"}
+    assert result["errors"] == {"base": "device_in_use"}
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_HOST: "1.2.3.4"}
@@ -157,8 +157,8 @@ async def test_flow_link_settings_in_use(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.usefixtures("mock_setup_entry", "mock_qube_client")
-async def test_flow_unrelated_error_is_not_cannot_connect(hass: HomeAssistant) -> None:
-    """Test only the dedicated error is reported as cannot_connect."""
+async def test_flow_unrelated_error_is_not_device_in_use(hass: HomeAssistant) -> None:
+    """Test only the dedicated error is reported as device_in_use."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
@@ -375,6 +375,26 @@ async def test_zeroconf_confirm_errors(
 
     mock_qube_client.is_connected = True
     mock_qube_client.async_verify_device = AsyncMock(return_value=True)
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.usefixtures("mock_setup_entry", "mock_qube_client")
+async def test_zeroconf_confirm_link_settings_in_use(hass: HomeAssistant) -> None:
+    """Test the confirm step reports the device in use over other link settings."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=ZEROCONF_DISCOVERY
+    )
+    with patch(
+        "homeassistant.components.hr_energy_qube.config_flow.async_get_temporary_unit",
+        side_effect=ModbusDeviceInUseError,
+    ):
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "device_in_use"}
 
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
 
@@ -716,6 +736,35 @@ async def test_reconfigure_errors(
 
     mock_qube_client.is_connected = True
     mock_qube_client.async_verify_device = AsyncMock(return_value=True)
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: "192.168.5.208"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_HOST] == "192.168.5.208"
+
+
+@pytest.mark.usefixtures("mock_qube_client")
+async def test_reconfigure_link_settings_in_use(hass: HomeAssistant) -> None:
+    """Test reconfigure reports the device in use over other link settings."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_HOST: "192.168.5.100", CONF_PORT: 502}
+    )
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reconfigure_flow(hass)
+    with patch(
+        "homeassistant.components.hr_energy_qube.config_flow.async_get_temporary_unit",
+        side_effect=ModbusDeviceInUseError,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "192.168.5.208"}
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "device_in_use"}
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_HOST: "192.168.5.208"}

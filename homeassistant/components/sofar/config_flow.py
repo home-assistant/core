@@ -228,7 +228,9 @@ class SofarConfigFlow(ConfigFlow, domain=DOMAIN):
             device = await _async_probe(self.hass, data)
         except InverterSilentError:
             return None, {"base": "inverter_silent"}, {}
-        except (ModbusError, ModbusDeviceInUseError) as err:
+        except ModbusDeviceInUseError:
+            return None, {"base": "device_in_use"}, {}
+        except ModbusError as err:
             return None, {"base": "cannot_connect"}, {"error": str(err)}
 
         if device.unrecognized:

@@ -1,5 +1,6 @@
 """The tests for the evohome config flow."""
 
+from collections.abc import Awaitable, Callable
 from copy import deepcopy
 from typing import Any
 from unittest.mock import AsyncMock, PropertyMock, patch
@@ -9,16 +10,17 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.evohome.const import DOMAIN
-from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
+from homeassistant.config_entries import SOURCE_USER, ConfigEntryState, ConfigFlowResult
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.typing import ConfigType
 
 from .conftest import create_config_entry, mock_evohome_api
-from .const import CACHED_TOKENS, USER_ID, USERNAME
+from .const import CACHED_TOKENS, TOKEN_STORE_KEY, USER_ID, USERNAME
 
 NEW_PASSWORD = "new_password"
+NEW_USERNAME = "new_user@gmail.com"
 
 FLOW_ERROR_TESTS = [
     pytest.param(
@@ -53,7 +55,8 @@ async def test_user_flow(
 ) -> None:
     """Test the user step creates an entry, which sets up without logging in again."""
 
-    hass_storage[DOMAIN] = deepcopy(CACHED_TOKENS)  # the flow must not use these
+    # the flow must not use these
+    hass_storage[TOKEN_STORE_KEY] = deepcopy(CACHED_TOKENS)
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
@@ -77,8 +80,8 @@ async def test_user_flow(
     assert (
         mock_token_request.call_count == 1
     )  # by the flow, as the setup used its tokens
-    assert hass_storage[DOMAIN]["data"]["username"] == USERNAME
-    assert hass_storage[DOMAIN] != CACHED_TOKENS
+    assert hass_storage[TOKEN_STORE_KEY]["data"]["username"] == USERNAME
+    assert hass_storage[TOKEN_STORE_KEY] != CACHED_TOKENS
 
 
 @pytest.mark.parametrize(("exception", "error"), FLOW_ERROR_TESTS)
@@ -161,7 +164,8 @@ async def test_reauth_flow(
 ) -> None:
     """Test a reauth updates the password, and reloads the entry with its tokens."""
 
-    hass_storage[DOMAIN] = deepcopy(CACHED_TOKENS)  # the flow must not use these
+    # the flow must not use these
+    hass_storage[TOKEN_STORE_KEY] = deepcopy(CACHED_TOKENS)
     mock_config_entry.add_to_hass(hass)
 
     result = await mock_config_entry.start_reauth_flow(hass)
@@ -186,7 +190,7 @@ async def test_reauth_flow(
     assert (
         mock_token_request.call_count == 1
     )  # by the flow, as the reload used its tokens
-    assert hass_storage[DOMAIN] != CACHED_TOKENS
+    assert hass_storage[TOKEN_STORE_KEY] != CACHED_TOKENS
 
 
 @pytest.mark.parametrize(("exception", "error"), FLOW_ERROR_TESTS)
@@ -220,23 +224,113 @@ async def test_reauth_flow_errors(
     assert result["reason"] == "reauth_successful"
 
 
-async def test_reauth_flow_wrong_account(
-    hass: HomeAssistant, hass_storage: dict[str, Any], config: ConfigType
+async def test_reconfigure_flow(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    mock_config_entry: MockConfigEntry,
+    mock_token_request: AsyncMock,
 ) -> None:
-    """Test a reauth aborts, without caching the tokens, if it's another account."""
+    """Test a reconfigure updates the credentials and title, and reloads the entry.
 
-    hass_storage[DOMAIN] = deepcopy(CACHED_TOKENS)
-    entry = create_config_entry(config, install="h157546")  # has another user id
-    entry.add_to_hass(hass)
+    The entry is reloaded with the tokens of the flow.
+    """
 
-    result = await entry.start_reauth_flow(hass)
+    # the flow must not use these
+    hass_storage[TOKEN_STORE_KEY] = deepcopy(CACHED_TOKENS)
+    mock_config_entry.add_to_hass(hass)
+
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+
+    new_config = {CONF_USERNAME: NEW_USERNAME, CONF_PASSWORD: NEW_PASSWORD}
 
     with mock_evohome_api("default"):
         result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_PASSWORD: NEW_PASSWORD}
+            result["flow_id"], new_config
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert mock_config_entry.data == new_config
+    assert mock_config_entry.title == NEW_USERNAME
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+
+    assert (
+        mock_token_request.call_count == 1
+    )  # by the flow, as the reload used its tokens
+    assert hass_storage[TOKEN_STORE_KEY] != CACHED_TOKENS
+
+
+@pytest.mark.parametrize(("exception", "error"), FLOW_ERROR_TESTS)
+async def test_reconfigure_flow_errors(
+    hass: HomeAssistant,
+    config: ConfigType,
+    mock_config_entry: MockConfigEntry,
+    exception: Exception,
+    error: str,
+) -> None:
+    """Test a reconfigure shows an error by its reason, and can then recover."""
+
+    mock_config_entry.add_to_hass(hass)
+
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+
+    with patch.object(ec2.EvohomeClient, "setup", side_effect=exception):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], config
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": error}
+
+    with mock_evohome_api("default"):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], config
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+
+
+@pytest.mark.parametrize(
+    ("start_flow", "user_input"),
+    [
+        pytest.param(
+            MockConfigEntry.start_reauth_flow,
+            {CONF_PASSWORD: NEW_PASSWORD},
+            id="reauth",
+        ),
+        pytest.param(
+            MockConfigEntry.start_reconfigure_flow,
+            {CONF_USERNAME: NEW_USERNAME, CONF_PASSWORD: NEW_PASSWORD},
+            id="reconfigure",
+        ),
+    ],
+)
+async def test_flow_wrong_account(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    config: ConfigType,
+    start_flow: Callable[[MockConfigEntry, HomeAssistant], Awaitable[ConfigFlowResult]],
+    user_input: dict[str, str],
+) -> None:
+    """Test a reauth or reconfigure for another account aborts, and keeps the cache."""
+
+    hass_storage[TOKEN_STORE_KEY] = deepcopy(CACHED_TOKENS)
+    entry = create_config_entry(config, install="h157546")  # has another user id
+    entry.add_to_hass(hass)
+
+    result = await start_flow(entry, hass)
+
+    with mock_evohome_api("default"):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input
         )
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "unique_id_mismatch"
     assert entry.data == config
-    assert hass_storage[DOMAIN] == CACHED_TOKENS
+    assert hass_storage[TOKEN_STORE_KEY] == CACHED_TOKENS

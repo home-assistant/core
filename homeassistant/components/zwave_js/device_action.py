@@ -15,8 +15,6 @@ from homeassistant.components.device_automation import async_validate_entity_sch
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.const import (
-    ATTR_DEVICE_ID,
-    ATTR_DOMAIN,
     CONF_DEVICE_ID,
     CONF_DOMAIN,
     CONF_ENTITY_ID,
@@ -160,8 +158,8 @@ async def async_get_actions(
     try:
         node = async_get_node_from_device_id(hass, device_id)
     except ValueError:
-        # A device without a node, like a SmartStart placeholder or a device kept
-        # after a node replace, has no actions.
+        # A device without a node, like a SmartStart placeholder or a device that
+        # only has a hardware identifier, has no actions.
         return actions
 
     if node.client.driver and node.client.driver.controller.own_node == node:
@@ -275,7 +273,7 @@ async def async_call_action_from_config(
     service_data = {
         k: v
         for k, v in config.items()
-        if k not in (ATTR_DOMAIN, CONF_TYPE, CONF_SUBTYPE) and v not in (None, "")
+        if k not in (CONF_DOMAIN, CONF_TYPE, CONF_SUBTYPE) and v not in (None, "")
     }
 
     # Entity services (including refresh value which is a fake entity service) expect
@@ -286,7 +284,7 @@ async def async_call_action_from_config(
         ZWaveJSService.CLEAR_LOCK_USERCODE,
         ZWaveJSService.RESET_METER,
     ):
-        service_data.pop(ATTR_DEVICE_ID)
+        service_data.pop(CONF_DEVICE_ID)
     await hass.services.async_call(
         DOMAIN, service, service_data, blocking=True, context=context
     )

@@ -6,4 +6,5 @@ SUBSCRIPTION_MAP = {
     "NONE": "free",
     "TRIAL": "trial",
     "REGULAR": "premium",
+    "VOUCHER": "premium",
 }

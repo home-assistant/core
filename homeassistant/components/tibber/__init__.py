@@ -24,7 +24,7 @@ from homeassistant.helpers.config_entry_oauth2_flow import (
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util, ssl as ssl_util
 
-from .const import AUTH_IMPLEMENTATION, DATA_HASS_CONFIG, DOMAIN, TibberConfigEntry
+from .const import DATA_HASS_CONFIG, DOMAIN, TibberConfigEntry
 from .coordinator import (
     TibberDataAPICoordinator,
     TibberDataCoordinator,
@@ -184,14 +184,6 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: TibberConfigEntry) -> None:
     """Set up a config entry."""
 
-    # Added in 2026.1 to migrate existing users to OAuth2 (Tibber Data API).
-    # Can be removed after 2026.7
-    if AUTH_IMPLEMENTATION not in entry.data:
-        raise ConfigEntryAuthFailed(
-            translation_domain=DOMAIN,
-            translation_key="data_api_reauth_required",
-        )
-
     implementation = await async_get_config_entry_implementation(hass, entry)
 
     session = OAuth2Session(hass, entry, implementation)
@@ -210,6 +202,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: TibberConfigEntry) -> No
 
     try:
         await tibber_connection.update_info()
+        homes = tibber_connection.get_homes(only_active=False)
+        for home in homes:
+            await home.update_info()
+            if not home.info:
+                raise ConfigEntryNotReady("Tibber returned no home information")
     except (
         TimeoutError,
         aiohttp.ClientError,
@@ -237,7 +234,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TibberConfigEntry) -> No
     coordinator = TibberDataAPICoordinator(hass, entry)
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data.data_api_coordinator = coordinator
-    home_ids = {home.home_id for home in tibber_connection.get_homes(only_active=False)}
+    home_ids = {home.home_id for home in homes}
     _migrate_data_api_registry_entries(hass, entry, coordinator, home_ids)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

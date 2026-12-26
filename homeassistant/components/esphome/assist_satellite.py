@@ -173,6 +173,7 @@ class EsphomeAssistSatellite(
         self._active_audio_channel = 0
         self._audio_channel_fixed = False
         self._has_multi_channel_audio = False
+        self._continues_conversation = False
 
     def _get_entity_id(
         self, suffix: str, platform: Platform = Platform.SELECT
@@ -457,6 +458,7 @@ class EsphomeAssistSatellite(
         elif event_type == VoiceAssistantEventType.VOICE_ASSISTANT_INTENT_END:
             assert event.data is not None
             intent_output = event.data["intent_output"]
+            self._continues_conversation = bool(intent_output["continue_conversation"])
             data_to_send = {
                 "conversation_id": intent_output["conversation_id"],
                 "continue_conversation": str(
@@ -496,6 +498,8 @@ class EsphomeAssistSatellite(
                 }
         elif event_type == VoiceAssistantEventType.VOICE_ASSISTANT_ERROR:
             assert event.data is not None
+            # A reply that failed is not followed up
+            self._continues_conversation = False
             data_to_send = {
                 "code": event.data["code"],
                 "message": event.data["message"],
@@ -654,6 +658,20 @@ class EsphomeAssistSatellite(
             # Try next wake word select
             maybe_pipeline_index += 1
 
+        # A run that answers the satellite's question repeats the wake word
+        # of the conversation. It keeps that wake word's pipeline, but nobody
+        # said it again, so it is no wake-up of its own: one within the
+        # duplicate wake-up cooldown would be refused. Only a satellite that
+        # sends the audio of its wake-ups tells such a run from a wake-up.
+        if (
+            self._continues_conversation
+            and self._wake_word_audio_subscribed
+            and (start_stage == PipelineStage.STT)
+            and (wake_word_audio is None)
+        ):
+            wake_word_phrase = None
+        self._continues_conversation = False
+
         # A run starting at speech-to-text streams before STT_START, so it
         # picks its channel now; after a wake word stage, STT_START picks.
         self._active_audio_channel = 0
@@ -780,6 +798,8 @@ class EsphomeAssistSatellite(
     async def handle_pipeline_stop(self, abort: bool) -> None:
         """Handle request for pipeline to stop."""
         if abort:
+            # A conversation the satellite stopped is not followed up
+            self._continues_conversation = False
             self._abort_pipeline()
         else:
             self._stop_pipeline()
@@ -940,19 +960,24 @@ class EsphomeAssistSatellite(
         """Finish outstanding requests before starting a satellite action."""
         request = self._run_pipeline_task
         # Accepting a pipeline also calls this hook from inside the request task.
-        if request is None or self._active_request_task is asyncio.current_task():
+        accepting = self._active_request_task is asyncio.current_task()
+        if request is None or accepting:
             await super()._cancel_running_pipeline()
-            return
+        else:
+            self._cancel_pipeline_request()
+            # A queued request can finish before the active request releases its playback state.
+            pending = [
+                task
+                for task in (request, self._active_request_task)
+                if task is not None and not task.done()
+            ]
+            if pending:
+                await asyncio.wait(pending)
 
-        self._cancel_pipeline_request()
-        # A queued request can finish before the active request releases its playback state.
-        pending = [
-            task
-            for task in (request, self._active_request_task)
-            if task is not None and not task.done()
-        ]
-        if pending:
-            await asyncio.wait(pending)
+        if not accepting:
+            # The action replaces any conversation the satellite would follow
+            # up, including one the cancelled run asked for
+            self._continues_conversation = False
 
     def _abort_pipeline(self) -> None:
         """Request pipeline to be aborted (no further processing)."""
