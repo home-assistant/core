@@ -43,7 +43,6 @@ from .storage.const import CONF_DATA, CONF_REGISTRY
 from .storage.entity_store_schema import (
     CREATE_ENTITY_BASE_SCHEMA,
     UPDATE_ENTITY_BASE_SCHEMA,
-    EntityRegistryOptions,
 )
 from .storage.entity_store_validation import (
     EntityStoreValidationException,
@@ -598,7 +597,7 @@ def ws_subscribe_telegram(
     connection.send_result(msg["id"])
 
 
-def _validate_new_entity_data(msg: dict) -> tuple[dict, EntityRegistryOptions | None]:
+def _validate_new_entity_data(msg: dict) -> tuple[dict, object]:
     """Return the validated entity data and the registry options of a new entity.
 
     The registry options are applied once to the registry entry and never stored.

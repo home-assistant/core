@@ -37,7 +37,7 @@ from ..repairs import (
 )
 from . import migration
 from .const import CONF_DATA, CONF_ENTITY
-from .entity_store_schema import EntityRegistryOptions, KnxEntityData
+from .entity_store_schema import KnxEntityData
 from .entity_store_validation import (
     EntityStoreValidationException,
     async_validate_registry_options,
@@ -321,7 +321,7 @@ class KNXConfigStore:
         self,
         platform: Platform,
         data: KnxEntityData[Any],
-        registry_options: EntityRegistryOptions | None = None,
+        registry_options: object = None,
     ) -> str | None:
         """Create a new entity.
 

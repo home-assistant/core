@@ -106,7 +106,7 @@ def validate_entity_data(entity_data: dict) -> dict:
 async def async_validate_registry_options(
     hass: HomeAssistant,
     platform: Platform,
-    options: EntityRegistryOptions | None,
+    options: object,
     data: KnxEntityData[Any],
 ) -> ValidatedRegistryOptions:
     """Return the registry options to apply to a new entity.
@@ -114,7 +114,7 @@ async def async_validate_registry_options(
     Raise EntityStoreValidationException if the options can't be applied.
     """
     # wrapped for the error paths - the options are sent in the data of the entity
-    validated: dict[str, Any] = validate_config_store_data(
+    validated: EntityRegistryOptions = validate_config_store_data(
         probatio.Schema(
             {CONF_DATA: {CONF_REGISTRY: REGISTRY_SCHEMA_FOR_PLATFORM[platform]}}
         ),
