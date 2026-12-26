@@ -686,6 +686,7 @@ homeassistant.components.trafikverket_weatherstation.*
 homeassistant.components.transmission.*
 homeassistant.components.trend.*
 homeassistant.components.trmnl.*
+homeassistant.components.truenas.*
 homeassistant.components.tts.*
 homeassistant.components.twentemilieu.*
 homeassistant.components.unifi.*
