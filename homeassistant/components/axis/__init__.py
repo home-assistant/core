@@ -6,7 +6,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
-from homeassistant.helpers.device_registry import AnyDeviceEntry, format_mac
+from homeassistant.helpers.device_registry import AnyDeviceEntry
 
 from .const import CONF_COMPANION, DOMAIN, PLATFORMS
 from .errors import AuthenticationRequired, CannotConnect
@@ -59,13 +59,10 @@ async def async_remove_config_entry_device(
     hass: HomeAssistant, config_entry: AxisConfigEntry, device_entry: AnyDeviceEntry
 ) -> bool:
     """Allow removing devices that are not the device of the config entry."""
-    if config_entry.state is ConfigEntryState.LOADED:
-        unique_id = config_entry.runtime_data.unique_id
-    elif config_entry.unique_id is not None:
-        unique_id = format_mac(config_entry.unique_id)
-    else:
+    if config_entry.state is not ConfigEntryState.LOADED:
+        # Another camera may have taken over the address, so the device in use is unknown
         return False
-    return (DOMAIN, unique_id) not in device_entry.identifiers
+    return (DOMAIN, config_entry.runtime_data.unique_id) not in device_entry.identifiers
 
 
 async def async_migrate_entry(
