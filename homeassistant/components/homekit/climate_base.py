@@ -38,6 +38,7 @@ from .climate_util import (
     fan_mode_to_speed,
     fan_speed_to_mode,
     get_fan_modes_and_speeds,
+    get_native_temperature_unit,
     get_swing_off_mode,
     get_swing_on_mode,
     get_temperature_range_from_state,
@@ -253,7 +254,10 @@ class HomeKitClimateAccessory(HomeAccessory):
     def _temperature_to_states(self, temp: float) -> float:
         """Convert a HomeKit setpoint to one the entity accepts."""
         return homekit_to_state_setpoint(
-            temp, self.hass.states.get(self.entity_id), self._unit
+            temp,
+            self.hass.states.get(self.entity_id),
+            self._unit,
+            get_native_temperature_unit(self.hass, self.entity_id),
         )
 
     def _fan_speed_params(self, speed: int) -> dict[str, Any] | None:

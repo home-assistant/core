@@ -5,6 +5,7 @@ import math
 from typing import Any
 
 from homeassistant.components.climate import (
+    DOMAIN as CLIMATE_DOMAIN,
     FAN_HIGH,
     FAN_LOW,
     FAN_MEDIUM,
@@ -14,10 +15,12 @@ from homeassistant.components.climate import (
     SWING_OFF,
     SWING_ON,
     SWING_VERTICAL,
+    ClimateEntity,
     ClimateEntityCapabilityAttribute,
 )
 from homeassistant.const import UnitOfTemperature
-from homeassistant.core import State
+from homeassistant.core import HomeAssistant, State
+from homeassistant.helpers.entity_component import DATA_INSTANCES
 from homeassistant.util.percentage import (
     ordered_list_item_to_percentage,
     percentage_to_ordered_list_item,
@@ -30,9 +33,8 @@ PRE_DEFINED_FAN_MODES = set(ORDERED_FAN_SPEEDS)
 
 # The Home app rounds to 0.1C, so a setpoint is up to 0.05C (0.09F) off
 HOMEKIT_ROUNDING_FAHRENHEIT = 0.09
-# Celsius setpoints on whole or half degrees are whole tenths in Fahrenheit, so
-# never within 0.09F of such a step without being on it
-SNAP_STEP_MULTIPLE = 0.5
+# With finer steps, almost any setpoint is that close to one
+MIN_SNAP_STEP = 0.5
 
 SWING_MODE_PREFERRED_ORDER = [SWING_ON, SWING_BOTH, SWING_HORIZONTAL, SWING_VERTICAL]
 PRE_DEFINED_SWING_MODES = set(SWING_MODE_PREFERRED_ORDER)
@@ -185,8 +187,16 @@ def get_temperature_range_from_state(
     return min_temp, max_temp
 
 
+def get_native_temperature_unit(hass: HomeAssistant, entity_id: str) -> str | None:
+    """Return the device's own temperature unit, which the state does not expose."""
+    if (component := hass.data.get(DATA_INSTANCES, {}).get(CLIMATE_DOMAIN)) is None:
+        return None
+    entity = component.get_entity(entity_id)
+    return entity.native_temperature_unit if isinstance(entity, ClimateEntity) else None
+
+
 def homekit_to_state_setpoint(
-    temperature: float, state: State | None, unit: str
+    temperature: float, state: State | None, unit: str, native_unit: str | None
 ) -> float:
     """Convert a HomeKit setpoint to one the entity accepts.
 
@@ -197,11 +207,15 @@ def homekit_to_state_setpoint(
     if state is None:
         return setpoint
 
-    # Only undo the Home app's rounding. The step is in the device's own unit,
-    # which the state does not expose, so a setpoint further from a step can be
-    # a valid one on a Celsius device: 23C is 73.4F, and 73F would be 22.8C.
+    # Undo the Home app's rounding. The step is in the device's own unit, so it
+    # only applies to the setpoint when both are in Fahrenheit. Steps can start
+    # at any minimum, so a setpoint further from a multiple is left alone.
     step = state.attributes.get(ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP)
-    if unit == UnitOfTemperature.FAHRENHEIT and step and step % SNAP_STEP_MULTIPLE == 0:
+    if (
+        unit == native_unit == UnitOfTemperature.FAHRENHEIT
+        and step
+        and step >= MIN_SNAP_STEP
+    ):
         snapped = round(round(setpoint / step) * step, 2)
         if round(abs(snapped - setpoint), 2) <= HOMEKIT_ROUNDING_FAHRENHEIT:
             setpoint = snapped

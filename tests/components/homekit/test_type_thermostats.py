@@ -1,12 +1,16 @@
 """Test different accessory types: Thermostats."""
 
+from typing import Any
 from unittest.mock import patch
 
 from pyhap.characteristic import Characteristic
 from pyhap.connection import HAPConnectionHandle
 from pyhap.const import HAP_REPR_AID, HAP_REPR_CHARS, HAP_REPR_IID, HAP_REPR_VALUE
 import pytest
-from pytest_homeassistant.common import async_mock_service
+from pytest_homeassistant.common import (
+    async_mock_service,
+    setup_test_component_platform,
+)
 
 from homeassistant.components.climate import (
     DEFAULT_MAX_TEMP,
@@ -22,6 +26,7 @@ from homeassistant.components.climate import (
     SWING_BOTH,
     SWING_HORIZONTAL,
     SWING_OFF,
+    ClimateEntity,
     ClimateEntityCapabilityAttribute,
     ClimateEntityFeature,
     ClimateEntityStateAttribute,
@@ -74,6 +79,8 @@ from homeassistant.const import (
 )
 from homeassistant.core import CoreState, Event, HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.setup import async_setup_component
+from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 
 async def test_thermostat(hass: HomeAssistant, hk_driver, events: list[Event]) -> None:
@@ -3558,63 +3565,6 @@ async def test_temperature_unit_missing(
             id="min",
         ),
         pytest.param(
-            UnitOfTemperature.FAHRENHEIT,
-            {
-                ClimateEntityCapabilityAttribute.MIN_TEMP: 66,
-                ClimateEntityCapabilityAttribute.MAX_TEMP: 92,
-                ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP: 1,
-            },
-            25.6,
-            78,
-            id="fahrenheit_step",
-        ),
-        pytest.param(
-            UnitOfTemperature.FAHRENHEIT,
-            {
-                ClimateEntityCapabilityAttribute.MIN_TEMP: 66,
-                ClimateEntityCapabilityAttribute.MAX_TEMP: 92,
-                ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP: 0.1,
-            },
-            25.6,
-            78.08,
-            id="step_finer_than_homekit",
-        ),
-        pytest.param(
-            UnitOfTemperature.FAHRENHEIT,
-            {
-                ClimateEntityCapabilityAttribute.MIN_TEMP: 61,
-                ClimateEntityCapabilityAttribute.MAX_TEMP: 86,
-                ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP: 1,
-            },
-            23,
-            # A 1C device: 73F would be 22.8C, which some integrations cut to 22
-            73.4,
-            id="celsius_device_step_1",
-        ),
-        pytest.param(
-            UnitOfTemperature.FAHRENHEIT,
-            {
-                ClimateEntityCapabilityAttribute.MIN_TEMP: 61,
-                ClimateEntityCapabilityAttribute.MAX_TEMP: 86,
-                ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP: 0.5,
-            },
-            20.5,
-            68.9,
-            id="celsius_device_step_half",
-        ),
-        pytest.param(
-            UnitOfTemperature.FAHRENHEIT,
-            {
-                ClimateEntityCapabilityAttribute.MIN_TEMP: 61,
-                ClimateEntityCapabilityAttribute.MAX_TEMP: 86,
-                ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP: 0.6,
-            },
-            21.6,
-            # 70.8F is a multiple of 0.6, but is 21.56C
-            70.88,
-            id="celsius_device_step_uneven",
-        ),
-        pytest.param(
             UnitOfTemperature.CELSIUS,
             {
                 ClimateEntityCapabilityAttribute.MIN_TEMP: 10,
@@ -3675,6 +3625,97 @@ async def test_thermostat_set_temperature_within_limits(
     assert call_set_temperature[0].data[
         ClimateServiceArgument.TEMPERATURE
     ] == pytest.approx(expected)
+
+
+class MockThermostat(ClimateEntity):
+    """Thermostat that records the setpoints it gets in its own unit."""
+
+    _attr_name = "Test"
+    _attr_hvac_mode = HVACMode.COOL
+    _attr_hvac_modes = [HVACMode.COOL, HVACMode.OFF]
+    _attr_supported_features = ClimateEntityFeature.TARGET_TEMPERATURE
+
+    def __init__(self, unit: str, limits: tuple[float, float], step: float) -> None:
+        """Initialize the thermostat."""
+        self._attr_native_temperature_unit = unit
+        self._attr_min_temp, self._attr_max_temp = limits
+        self._attr_target_temperature_step = step
+        self.setpoints: list[float] = []
+
+    async def async_set_temperature(self, **kwargs: Any) -> None:
+        """Record the setpoint."""
+        self.setpoints.append(kwargs[ClimateServiceArgument.TEMPERATURE])
+
+
+@pytest.mark.parametrize(
+    ("native_unit", "limits", "step", "homekit_temp", "expected"),
+    [
+        pytest.param(
+            UnitOfTemperature.FAHRENHEIT, (66, 78), 1, 25.6, 78, id="fahrenheit_max"
+        ),
+        pytest.param(
+            UnitOfTemperature.FAHRENHEIT, (66, 92), 1, 25.6, 78, id="fahrenheit"
+        ),
+        # Steps from an odd minimum are not multiples of the step
+        pytest.param(
+            UnitOfTemperature.FAHRENHEIT, (45, 95), 2, 25, 77, id="fahrenheit_offset"
+        ),
+        pytest.param(
+            UnitOfTemperature.FAHRENHEIT, (66, 92), 0.1, 25.6, 78.08, id="fine_step"
+        ),
+        pytest.param(UnitOfTemperature.CELSIUS, (16, 30), 1, 23, 23, id="celsius"),
+        # 20.3C is 68.54F, close to the 68.5F step
+        pytest.param(
+            UnitOfTemperature.CELSIUS,
+            (19.3, 30.3),
+            0.5,
+            20.3,
+            20.3,
+            id="celsius_offset",
+        ),
+        # 21.6C is 70.88F, close to the 70.8F step
+        pytest.param(
+            UnitOfTemperature.CELSIUS, (15, 30), 0.6, 21.6, 21.6, id="celsius_uneven"
+        ),
+    ],
+)
+async def test_thermostat_set_temperature_native_unit(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    native_unit: UnitOfTemperature,
+    limits: tuple[float, float],
+    step: float,
+    homekit_temp: float,
+    expected: float,
+) -> None:
+    """Test the setpoint a device gets when Home Assistant uses Fahrenheit."""
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    entity = MockThermostat(native_unit, limits, step)
+    setup_test_component_platform(hass, CLIMATE_DOMAIN, [entity])
+    assert await async_setup_component(
+        hass, CLIMATE_DOMAIN, {CLIMATE_DOMAIN: {"platform": "test"}}
+    )
+    await hass.async_block_till_done()
+    acc = Thermostat(hass, hk_driver, "Climate", entity.entity_id, 1, None)
+    hk_driver.add_accessory(acc)
+    acc.run()
+    await hass.async_block_till_done()
+
+    await hk_driver.async_set_characteristics(
+        {
+            HAP_REPR_CHARS: [
+                {
+                    HAP_REPR_AID: acc.aid,
+                    HAP_REPR_IID: acc.char_target_temp.to_HAP()[HAP_REPR_IID],
+                    HAP_REPR_VALUE: homekit_temp,
+                },
+            ]
+        },
+        "mock_addr",
+    )
+    await hass.async_block_till_done()
+
+    assert entity.setpoints == [pytest.approx(expected)]
 
 
 async def test_thermostat_set_temperature_range_within_limits(
