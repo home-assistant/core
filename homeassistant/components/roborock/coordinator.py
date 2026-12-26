@@ -1,5 +1,6 @@
 """Roborock Coordinator."""
 
+import asyncio
 from collections.abc import Callable
 from datetime import datetime, timedelta
 import logging
@@ -7,7 +8,7 @@ from typing import Any, override
 
 from propcache.api import cached_property
 from roborock import B01Props
-from roborock.data import HomeDataScene
+from roborock.data import HomeDataScene, RoborockStateCode
 from roborock.devices.device import RoborockDevice
 from roborock.devices.traits.a01 import DyadApi, ZeoApi
 from roborock.devices.traits.b01 import Q7PropertiesApi, Q10PropertiesApi
@@ -37,6 +38,7 @@ from .const import (
     A01_UPDATE_INTERVAL,
     DOMAIN,
     IMAGE_CACHE_INTERVAL,
+    MAP_SLEEP,
     Q10_UPDATE_INTERVAL,
     V1_CLOUD_IN_CLEANING_INTERVAL,
     V1_CLOUD_NOT_CLEANING_INTERVAL,
@@ -176,6 +178,8 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
         self._has_connected_locally: bool = False
         self._unsubs: list[Callable[[], None]] = []
         self._setup_completed = False
+        self._map_recovery_attempted = False
+        self._map_refresh_pending = False
 
     @cached_property
     def dock_device_info(self) -> DeviceInfo:
@@ -248,6 +252,41 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
             self.properties_api.home.add_update_listener(self._handle_trait_update)
         )
 
+    def _get_recovery_map_flag(self) -> int | None:
+        """Return the map flag to reload when the device reports no map present."""
+        if (current_map := self.properties_api.maps.current_map) is not None:
+            return current_map
+        if (map_infos := self.properties_api.maps.map_info) is not None:
+            return map_infos[0].map_flag if len(map_infos) == 1 else None
+        if (home_map_info := self.properties_api.home.home_map_info) and len(
+            home_map_info
+        ) == 1:
+            return next(iter(home_map_info))
+        return None
+
+    async def _async_recover_missing_map(self) -> bool:
+        """Reload the selected map when the vacuum reports map_present == 0."""
+        if (map_flag := self._get_recovery_map_flag()) is None:
+            return False
+
+        self._map_recovery_attempted = True
+        _LOGGER.debug("Vacuum reports map_present=0; reloading map flag %s", map_flag)
+        try:
+            await self.properties_api.maps.set_current_map(map_flag)
+        except RoborockException as err:
+            _LOGGER.debug("Failed to reload missing map %s: %s", map_flag, err)
+            return False
+
+        await asyncio.sleep(MAP_SLEEP)
+        try:
+            await self.update_map()
+        except HomeAssistantError as err:
+            self._map_refresh_pending = True
+            _LOGGER.debug("Failed to update map: %s", err)
+        if self.properties_api.status.map_present != 0:
+            self._map_recovery_attempted = False
+        return True
+
     async def update_map(self) -> None:
         """Update the currently selected map."""
         try:
@@ -260,6 +299,7 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
             ) from ex
         else:
             self.last_home_update = dt_util.utcnow()
+            self._map_refresh_pending = False
 
     async def _verify_api(self) -> None:
         """Verify that the api is reachable."""
@@ -328,10 +368,34 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
         # since the last map update, you can update the map.
         new_status = self.properties_api.status
         if (
-            new_status.in_cleaning
-            and (dt_util.utcnow() - self._last_home_update_attempt)
-            > IMAGE_CACHE_INTERVAL
-        ) or self.last_update_state != new_status.state_name:
+            new_status.map_present != 0
+            or self.last_update_state != new_status.state_name
+        ):
+            self._map_recovery_attempted = False
+
+        recovered_map = False
+        if (
+            new_status.map_present == 0
+            and not self._map_recovery_attempted
+            and new_status.state
+            in (
+                RoborockStateCode.idle,
+                RoborockStateCode.charging,
+                RoborockStateCode.charging_complete,
+            )
+        ):
+            self._last_home_update_attempt = dt_util.utcnow()
+            recovered_map = await self._async_recover_missing_map()
+
+        if not recovered_map and (
+            self._map_refresh_pending
+            or (
+                new_status.in_cleaning
+                and (dt_util.utcnow() - self._last_home_update_attempt)
+                > IMAGE_CACHE_INTERVAL
+            )
+            or self.last_update_state != new_status.state_name
+        ):
             self._last_home_update_attempt = dt_util.utcnow()
             try:
                 await self.update_map()
