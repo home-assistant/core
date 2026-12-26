@@ -32,6 +32,11 @@
         }
       }
     },
+    "event": {
+      "sms_received": {
+        "default": "mdi:message-text"
+      }
+    },
     "select": {
       "preferred_network_mode": {
         "default": "mdi:antenna"

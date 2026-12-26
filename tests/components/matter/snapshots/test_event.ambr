@@ -3424,7 +3424,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice'), ('matter', 'serial_serial_82')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000055-MatterNodeDevice'), ('matter', 'serial_serial_85')]>,
     'disabled_by': None,
     'domain': 'event',
     'entity_category': None,
@@ -3447,7 +3447,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': None,
-    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-1-Doorbell-59-1',
+    'unique_id': '00000000000004D2-0000000000000055-MatterNodeDevice-1-Doorbell-59-1',
     'unit_of_measurement': None,
   })
 # ---
