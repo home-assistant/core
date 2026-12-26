@@ -1,5 +1,13 @@
 """Tests for the Philips TV integration."""
 
+from datetime import timedelta
+
+from freezegun.api import FrozenDateTimeFactory
+from haphilipsjs import PhilipsTV
+from pytest_homeassistant.common import async_fire_time_changed
+
+from homeassistant.core import HomeAssistant
+
 MOCK_SERIAL_NO = "1234567890"
 MOCK_NAME = "Philips TV"
 
@@ -75,6 +83,7 @@ MOCK_CONFIG_PAIRED = {
 }
 
 MOCK_ENTITY_ID = "media_player.philips_tv"
+MOCK_REMOTE_ENTITY_ID = "remote.philips_tv_remote"
 
 MOCK_RECORDINGS_LIST = {
     "version": "253.91",
@@ -209,3 +218,16 @@ MOCK_RECORDINGS_LIST = {
         },
     ],
 }
+
+
+def set_reachable(mock_tv: PhilipsTV, reachable: bool) -> None:
+    """Set if the TV answers, the library returns False instead of raising."""
+    mock_tv.on = reachable
+    mock_tv.update.return_value = reachable
+
+
+async def async_poll(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
+    """Trigger a scheduled update of the coordinator."""
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()

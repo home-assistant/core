@@ -70,6 +70,11 @@
       }
     }
   },
+  "exceptions": {
+    "device_unreachable": {
+      "message": "TV is off or unreachable"
+    }
+  },
   "options": {
     "step": {
       "init": {
