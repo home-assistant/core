@@ -203,11 +203,15 @@ OVERKIZ_UNIT_TO_HA: dict[str, str] = {
 class OverkizService(StrEnum):
     """Store keys for Overkiz services."""
 
+    CANCEL_ABSENCE = "cancel_absence"
+    SET_ABSENCE = "set_absence"
     SET_COVER_POSITION_AND_TILT = "set_cover_position_and_tilt"
 
 
 class OverkizServiceArgument(StrEnum):
     """Store keys for Overkiz service arguments."""
 
+    END = "end"
     POSITION = "position"
+    START = "start"
     TILT_POSITION = "tilt_position"
