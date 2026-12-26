@@ -464,7 +464,9 @@ class _DefaultPipelineProcessor:
         if not self._sent_stt_vad_end:
             if (run is not None) and (run.speech_ended_ms is not None):
                 self._async_stt_vad_end(run.speech_ended_ms)
-            elif provider_vad:
+            elif provider_vad or (
+                run is not None and not run.listening and self._stt_read_to_end
+            ):
                 self._async_stt_vad_end(self._stt_last_timestamp_ms or 0)
 
         if result.result != stt.SpeechResultState.SUCCESS:
@@ -543,7 +545,7 @@ class _DefaultPipelineProcessor:
                     self._async_stt_vad_end(run.speech_ended_ms)
                     break
 
-                if (not run.listening) and (run.speech_ended_ms is None):
+                if run.interrupted:
                     _LOGGER.debug(
                         "The run stopped listening at %s ms",
                         chunk.timestamp_ms,
