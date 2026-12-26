@@ -31,13 +31,21 @@ def entry_is_accessory(entry: HomeKitConfigEntry) -> bool:
     return mode == HOMEKIT_MODE_ACCESSORY
 
 
-class EntryNotCreated(HomeAssistantError):
-    """The bridge or accessory entry an action needs could not be created."""
+class _ReasonError(HomeAssistantError):
+    """An error the Apple Home page shows by its reason."""
 
     def __init__(self, reason: str) -> None:
         """Keep why, as an error code for the Apple Home page."""
         super().__init__(reason)
         self.reason = reason
+
+
+class EntryNotCreated(_ReasonError):
+    """The bridge or accessory entry an action needs could not be created."""
+
+
+class ChangeNotApplied(_ReasonError):
+    """A change the user confirmed was not applied, as what it does changed."""
 
 
 @dataclass
