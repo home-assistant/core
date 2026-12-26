@@ -9,7 +9,7 @@
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
-      "luci_mod_rpc_missing": "The router does not provide the LuCI RPC API from the `luci-mod-rpc` package. On OpenWrt 25.12 and older, install `luci-mod-rpc` on the router. OpenWrt 26 removed it; use the OpenWrt (ubus) integration instead."
+      "luci_mod_rpc_missing": "The router does not provide the LuCI RPC API from the `luci-mod-rpc` package. On OpenWrt 25.12 and older, install `luci-mod-rpc` on the router. OpenWrt 26 removed it. The OpenWrt (ubus) integration is an alternative, but it only tracks Wi-Fi clients connected to the router's own access points."
     },
     "step": {
       "reauth_confirm": {
@@ -42,7 +42,7 @@
   },
   "exceptions": {
     "luci_mod_rpc_missing": {
-      "message": "The router at `{host}` does not provide the LuCI RPC API from the `luci-mod-rpc` package. On OpenWrt 25.12 and older, install `luci-mod-rpc` on the router. OpenWrt 26 removed it; use the OpenWrt (ubus) integration instead."
+      "message": "The router at `{host}` does not provide the LuCI RPC API from the `luci-mod-rpc` package. On OpenWrt 25.12 and older, install `luci-mod-rpc` on the router. OpenWrt 26 removed it. The OpenWrt (ubus) integration is an alternative, but it only tracks Wi-Fi clients connected to the router's own access points."
     }
   },
   "issues": {
@@ -59,7 +59,7 @@
       "title": "YAML configuration import failed: invalid authentication"
     },
     "yaml_import_luci_mod_rpc_missing": {
-      "description": "The YAML configuration for OpenWrt (luci) at `{host}` could not be imported because the router does not provide the LuCI RPC API from the `luci-mod-rpc` package.\n\nOn OpenWrt 25.12 and older, install `luci-mod-rpc` on the router and restart Home Assistant. OpenWrt 26 removed it; remove the YAML configuration and use the OpenWrt (ubus) integration instead.",
+      "description": "The YAML configuration for OpenWrt (luci) at `{host}` could not be imported because the router does not provide the LuCI RPC API from the `luci-mod-rpc` package.\n\nOn OpenWrt 25.12 and older, install `luci-mod-rpc` on the router and restart Home Assistant. OpenWrt 26 removed it. The OpenWrt (ubus) integration is an alternative, but it only tracks Wi-Fi clients connected to the router's own access points. Check that it tracks the devices you need before removing the YAML configuration.",
       "title": "YAML configuration import failed: LuCI RPC API missing"
     }
   }
