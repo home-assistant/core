@@ -55,7 +55,6 @@ def platforms_fixture() -> Generator[None]:
 @pytest.mark.usefixtures("access_token", "device_list")
 async def test_setup_config_entry(
     hass: HomeAssistant,
-    aioclient_mock: AiohttpClientMocker,
     config_entry: MockConfigEntry,
 ) -> None:
     """Test load and unload of a ConfigEntry."""
@@ -71,7 +70,6 @@ async def test_setup_config_entry(
 @pytest.mark.usefixtures("access_token", "device_list_timeout")
 async def test_device_list_timeout(
     hass: HomeAssistant,
-    aioclient_mock: AiohttpClientMocker,
     config_entry: MockConfigEntry,
 ) -> None:
     """Test error handling for a timeout when listing devices."""
@@ -84,7 +82,6 @@ async def test_device_list_timeout(
 @pytest.mark.usefixtures("access_token", "device_list_unauthorized")
 async def test_reauth_when_unauthorized(
     hass: HomeAssistant,
-    aioclient_mock: AiohttpClientMocker,
     config_entry: MockConfigEntry,
 ) -> None:
     """Test error handling for an authentication error when listing devices."""
@@ -101,7 +98,6 @@ async def test_reauth_when_unauthorized(
 @pytest.mark.usefixtures("access_token", "device_list", "notifications_list")
 async def test_list_notifications_service(
     hass: HomeAssistant,
-    aioclient_mock: AiohttpClientMocker,
     config_entry: MockConfigEntry,
 ) -> None:
     """Test the list notifications service."""
@@ -125,7 +121,6 @@ async def test_list_notifications_service(
 @pytest.mark.usefixtures("access_token", "device_list", "notifications_list")
 async def test_list_notifications_service_config_entry_errors(
     hass: HomeAssistant,
-    aioclient_mock: AiohttpClientMocker,
     config_entry: MockConfigEntry,
 ) -> None:
     """Test error handling for notification service with invalid config entries."""
@@ -541,6 +536,7 @@ async def test_invalid_token_filename(
     assert not await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
     assert config_entry.state is config_entries.ConfigEntryState.SETUP_ERROR
+    assert not hass.config_entries.flow.async_progress()
     assert not aioclient_mock.mock_calls
 
 

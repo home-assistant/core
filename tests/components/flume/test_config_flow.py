@@ -85,6 +85,32 @@ async def test_form(hass: HomeAssistant) -> None:
     assert len(mock_setup_entry.mock_calls) == 1
 
 
+async def test_invalid_username(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Reject an unsafe username before requesting credentials from Flume."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    data = {
+        CONF_USERNAME: "a/b",
+        CONF_PASSWORD: "test-password",
+        CONF_CLIENT_ID: "client_id",
+        CONF_CLIENT_SECRET: "client_secret",
+    }
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], data)
+    assert result["errors"] == {CONF_USERNAME: "invalid_username"}
+    assert not aioclient_mock.mock_calls
+
+    with _patch_device_list(aioclient_mock):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {**data, CONF_USERNAME: "test-username"}
+        )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == "test-username"
+
+
 @pytest.mark.usefixtures("access_token")
 async def test_form_invalid_auth(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker

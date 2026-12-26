@@ -7,6 +7,7 @@
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "invalid_username": "Enter a valid Flume username.",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "step": {

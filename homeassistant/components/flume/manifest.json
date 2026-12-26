@@ -14,5 +14,5 @@
   "integration_type": "hub",
   "iot_class": "cloud_polling",
   "loggers": ["pyflumeng"],
-  "requirements": ["PyFlumeNG==1.0.5"]
+  "requirements": ["PyFlumeNG==1.0.6"]
 }

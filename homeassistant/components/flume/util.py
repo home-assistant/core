@@ -4,13 +4,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from aiohttp import ClientError
-from pyflumeng import (
-    AsyncFlumeClient,
-    AsyncPersonalAuth,
-    Device,
-    FlumeAuthError,
-    FlumeError,
-)
+from pyflumeng import AsyncFlumeClient, AsyncPersonalAuth, Device, FlumeError
 
 from homeassistant.const import (
     CONF_CLIENT_ID,
@@ -19,11 +13,16 @@ from homeassistant.const import (
     CONF_USERNAME,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import BASE_TOKEN_FILENAME
 
 FLUME_ERRORS = (FlumeError, ClientError, OSError)
+
+
+class InvalidUsername(ConfigEntryError):
+    """The username cannot be used in a Flume token filename."""
 
 
 async def async_create_client(
@@ -35,7 +34,7 @@ async def async_create_client(
     """Authenticate and discover devices."""
     username = data[CONF_USERNAME]
     if any(char in username for char in ("/", "\\", "\0")):
-        raise FlumeAuthError("Invalid Flume username")
+        raise InvalidUsername("Invalid Flume username")
     token_path = hass.config.path(f"{BASE_TOKEN_FILENAME}-{username}")
 
     auth = AsyncPersonalAuth(
