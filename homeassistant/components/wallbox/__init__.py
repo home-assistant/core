@@ -10,6 +10,7 @@ from .const import (
     CHARGER_JWT_REFRESH_TTL,
     CHARGER_JWT_TOKEN,
     CHARGER_JWT_TTL,
+    REQUEST_TIMEOUT,
     UPDATE_INTERVAL,
 )
 from .coordinator import WallboxConfigEntry, WallboxCoordinator, check_token_validity
@@ -29,6 +30,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: WallboxConfigEntry) -> N
     wallbox = Wallbox(
         entry.data[CONF_USERNAME],
         entry.data[CONF_PASSWORD],
+        requestGetTimeout=REQUEST_TIMEOUT,
         jwtTokenDrift=UPDATE_INTERVAL,
     )
 
