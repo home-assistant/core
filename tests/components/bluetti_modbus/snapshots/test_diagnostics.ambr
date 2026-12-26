@@ -8,6 +8,8 @@
       ]),
     }),
     'last_update_success': True,
+    'packs': dict({
+    }),
     'raw': dict({
       'holding': dict({
         '50001': 1,
