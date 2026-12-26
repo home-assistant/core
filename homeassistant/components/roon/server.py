@@ -6,10 +6,11 @@ import logging
 from roonapi import RoonApi, RoonDiscovery
 
 from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_PORT
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.util.dt import utcnow
 
-from .const import CONF_ROON_ID, ROON_APPINFO
+from .const import CONF_ROON_ID, DOMAIN, ROON_APPINFO
 
 _LOGGER = logging.getLogger(__name__)
 INITIAL_SYNC_INTERVAL = 5
@@ -43,9 +44,19 @@ class RoonServer:
                 return (host, port)
 
             discover = RoonDiscovery(core_id)
-            server = discover.first()
-            discover.stop()
+            try:
+                server = discover.first()
+            except OSError as err:
+                raise ConfigEntryNotReady(
+                    translation_domain=DOMAIN, translation_key="server_not_found"
+                ) from err
+            finally:
+                discover.stop()
             _LOGGER.debug("dynamic roon core core_id=%s server=%s", core_id, server)
+            if server[0] is None:
+                raise ConfigEntryNotReady(
+                    translation_domain=DOMAIN, translation_key="server_not_found"
+                )
             return (server[0], server[1])
 
         def get_roon_api():
