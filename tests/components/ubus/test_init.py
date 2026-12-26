@@ -6,9 +6,11 @@ migration suite of §11 (zone decisions, dedupe, registry transfers), entry
 removal, and the device-removal guard of §9.
 """
 
+import asyncio
+from collections.abc import Iterable
 from datetime import timedelta
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from aioubus import HostapdClients, UbusConnectionError
 from freezegun.api import FrozenDateTimeFactory
@@ -36,6 +38,7 @@ from homeassistant.components.ubus.const import (
 )
 from homeassistant.config_entries import (
     SOURCE_IMPORT,
+    ConfigEntry,
     ConfigEntryDisabler,
     ConfigEntryState,
 )
@@ -45,6 +48,7 @@ from homeassistant.const import (
     STATE_HOME,
     STATE_NOT_HOME,
     STATE_UNAVAILABLE,
+    Platform,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -270,7 +274,8 @@ async def test_concurrent_setup_contests_the_zone_once(
     Core sets entries up concurrently: a peer that has not finished loading
     yet is not a loaded holder. Its engine registration — built before setup
     yields — contests the second claimant, so only one entry ever publishes
-    the zone.
+    the zone. Which check fires depends on the setup interleaving;
+    test_mid_setup_peer_contests_the_zone pins the engine path itself.
     """
     _cev2_entry(hass, entry_id="aaa", zone_id="zone.work", host=OTHER_HOST)
     _cev2_entry(hass, entry_id="bbb", zone_id="zone.work", host=MOCK_HOST)
@@ -289,6 +294,62 @@ async def test_concurrent_setup_contests_the_zone_once(
         )
         is not None
     )
+
+
+async def test_mid_setup_peer_contests_the_zone(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """A peer registered in the engine mid-setup contests the zone (§3.1).
+
+    The concurrent-setup test cannot pin which check fires: a peer that
+    finishes loading first is caught by the loaded-entry lookup instead.
+    Hold the peer between its engine registration — built before the first
+    await — and its platform setup, the window the loaded lookup misses:
+    the claimant can then only be caught by the engine.
+    """
+    assert await async_setup_component(hass, DOMAIN, {})
+    aaa = _cev2_entry(hass, entry_id="aaa", zone_id="zone.work", host=OTHER_HOST)
+    bbb = _cev2_entry(hass, entry_id="bbb", zone_id="zone.work", host=MOCK_HOST)
+
+    gate_reached = asyncio.Event()
+    release = asyncio.Event()
+    real_forward = hass.config_entries.async_forward_entry_setups
+
+    async def _gated_forward(
+        entry: ConfigEntry, platforms: Iterable[Platform | str]
+    ) -> None:
+        """Hold aaa past its engine registration and before platform setup."""
+        if entry.entry_id == aaa.entry_id:
+            gate_reached.set()
+            await release.wait()
+        await real_forward(entry, platforms)
+
+    with patch.object(
+        hass.config_entries, "async_forward_entry_setups", _gated_forward
+    ):
+        aaa_task = hass.async_create_background_task(
+            hass.config_entries.async_setup(aaa.entry_id), name="test-aaa-setup"
+        )
+        await asyncio.wait_for(gate_reached.wait(), timeout=5)
+        assert aaa.state is ConfigEntryState.SETUP_IN_PROGRESS
+
+        assert not await hass.config_entries.async_setup(bbb.entry_id)
+        assert bbb.state is ConfigEntryState.SETUP_ERROR
+        assert (
+            issue_registry.async_get_issue(
+                DOMAIN, f"{ISSUE_ZONE_CONTESTED}_{bbb.entry_id}"
+            )
+            is not None
+        )
+
+        release.set()
+        assert await aaa_task
+
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert aaa.state is ConfigEntryState.LOADED
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
