@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
 from typing import TYPE_CHECKING, Any, override
 
@@ -44,6 +44,7 @@ from homeassistant.helpers.update_coordinator import (
     UpdateFailed,
     UpdateFailedUnreachable,
 )
+from homeassistant.util import dt as dt_util
 from homeassistant.util.decorator import Registry
 
 from .const import (
@@ -52,6 +53,7 @@ from .const import (
     LOGGER,
     RATE_LIMIT_RETRY_AFTER,
     UPDATE_INTERVAL,
+    UPDATE_INTERVAL_ALL_ASSUMED_STATE,
     UPDATE_INTERVAL_EXECUTION,
 )
 
@@ -62,6 +64,8 @@ if TYPE_CHECKING:
 EVENT_HANDLERS: Registry[
     str, Callable[[OverkizDataUpdateCoordinator, Any], Coroutine[Any, Any, None]]
 ] = Registry()
+
+STATELESS_EXECUTION_STALE_AFTER = timedelta(minutes=5)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -103,6 +107,9 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         self.devices: dict[str, Device] = {d.device_url: d for d in devices}
         self.setup_device_urls = set(self.devices)
         self.executions: dict[str, set[OverkizDeviceCommand]] = {}
+        self._execution_generation = 0
+        self._execution_generations: dict[str, int] = {}
+        self._execution_registered_at: dict[str, datetime] = {}
         # A gateway reports its devices' states from cache while it is
         # unreachable, so nothing in the device payload reveals the outage.
         self.unreachable_gateways: set[str] = {
@@ -122,6 +129,14 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
     @override
     async def _async_update_data(self) -> dict[str, Device]:
         """Fetch Overkiz data via event listener."""
+        # Snapshot execution generations before awaiting so executions started or
+        # merged under an existing id while the poll is in flight are not pruned.
+        pending_executions = (
+            dict(self._execution_generations)
+            if self.is_stateless
+            and self._default_update_interval >= UPDATE_INTERVAL_ALL_ASSUMED_STATE
+            else {}
+        )
         try:
             events = await self.client.fetch_events()
         except (
@@ -160,6 +175,8 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             raise UpdateFailedUnreachable("Failed to connect.") from exception
         except ServerDisconnectedError:
             self.executions = {}
+            self._execution_generations.clear()
+            self._execution_registered_at.clear()
 
             # During the relogin, similar exceptions can be thrown.
             try:
@@ -173,11 +190,37 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             return self.devices
 
         self.reload_requested = False
+        seen_executions: set[str] = set()
         for event in events:
             LOGGER.debug(event)
 
+            if pending_executions and isinstance(
+                event, (ExecutionRegisteredEvent, ExecutionStateChangedEvent)
+            ):
+                seen_executions.add(event.exec_id)
+
             if event_handler := EVENT_HANDLERS.get(event.name):
                 await event_handler(self, event)
+
+        # On stateless hubs (60 min poll), completed executions may expire from
+        # the cloud event buffer before the next poll; prune unseen ones only
+        # after they are old enough so manual refreshes during movement do not
+        # clear active executions.
+        now = dt_util.utcnow()
+        for exec_id in seen_executions:
+            if exec_id in self.executions:
+                self._execution_registered_at[exec_id] = now
+        for exec_id, generation in pending_executions.items():
+            registered_at = self._execution_registered_at.get(exec_id)
+            if (
+                exec_id not in seen_executions
+                and self._execution_generations.get(exec_id) == generation
+                and (
+                    registered_at is None
+                    or now - registered_at >= STATELESS_EXECUTION_STALE_AFTER
+                )
+            ):
+                self.clear_execution(exec_id)
 
         if self.reload_requested:
             self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
@@ -232,6 +275,15 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             for action in actions
             for command in action.commands
         )
+        self._execution_generation += 1
+        self._execution_generations[exec_id] = self._execution_generation
+        self._execution_registered_at[exec_id] = dt_util.utcnow()
+
+    def clear_execution(self, exec_id: str) -> None:
+        """Stop tracking an execution and its registration metadata."""
+        self.executions.pop(exec_id, None)
+        self._execution_generations.pop(exec_id, None)
+        self._execution_registered_at.pop(exec_id, None)
 
 
 @EVENT_HANDLERS.register(EventName.GATEWAY_DOWN)
@@ -346,4 +398,4 @@ async def on_execution_state_changed(
         ExecutionState.COMPLETED,
         ExecutionState.FAILED,
     ]:
-        del coordinator.executions[event.exec_id]
+        coordinator.clear_execution(event.exec_id)
