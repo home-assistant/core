@@ -3596,7 +3596,7 @@ xiaomi-ble==1.28.0
 xiaomi-weather==0.3.0
 
 # homeassistant.components.knx
-xknx==4.1.1
+xknx==4.2.0
 
 # homeassistant.components.knx
 xknxproject==3.12.1
