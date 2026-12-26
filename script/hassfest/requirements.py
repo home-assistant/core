@@ -269,8 +269,6 @@ FORBIDDEN_PACKAGE_FILES_EXCEPTIONS = {
     "efergy": {"codecov": {"coverage"}},
     # https://github.com/ChrisMandich/PyFlume  # Fixed with >=0.7.1
     "flume": {"homeassistant": {"pyflume"}},
-    # https://github.com/fortinet-solutions-cse/fortiosapi
-    "fortios": {"homeassistant": {"fortiosapi"}},
     # https://github.com/manzanotti/geniushub-client
     "geniushub": {"homeassistant": {"geniushub-client"}},
     # https://github.com/costastf/locationsharinglib
