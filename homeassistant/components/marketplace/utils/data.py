@@ -6,7 +6,7 @@ import contextlib
 from datetime import UTC, datetime
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import urlsplit
 
 from homeassistant.const import Platform
@@ -88,38 +88,61 @@ EXPORTED_INSTALLED_REPOSITORY_DATA: tuple[tuple[str, Any], ...] = (
 )
 
 
-def _github_repository(link: object) -> str | None:
-    """Read the GitHub repository named by a manifest link."""
-    if not isinstance(link, str):
-        return None
-    try:
-        url = urlsplit(link)
-        host = url.hostname
-    except ValueError:
-        return None
-    if host not in ("github.com", "www.github.com") or url.scheme != "https":
-        return None
-    parts = url.path.split("/", 3)
-    if len(parts) < 3:
-        return None
-    repository = f"{parts[1]}/{parts[2].removesuffix('.git')}"
-    return repository.lower() if VALID_FULL_NAME.fullmatch(repository) else None
+class _RecoveryCandidate(NamedTuple):
+    """Registration to recheck after reading the package."""
+
+    repository: Repository
+    repository_id: str
+    full_name: str
+
+
+def _matches_repository(manifest: dict[str, Any], expected: str) -> bool:
+    """Require one matching HTTPS link and no conflicting GitHub links."""
+    matched = False
+    for key in ("documentation", "issue_tracker"):
+        link = manifest.get(key)
+        if not isinstance(link, str):
+            continue
+        try:
+            url = urlsplit(link)
+        except ValueError:
+            return False
+        if not url.hostname or url.hostname.rstrip(".") not in (
+            "github.com",
+            "www.github.com",
+        ):
+            continue
+        parts = url.path.split("/")
+        if (
+            url.scheme not in ("http", "https")
+            or url.netloc.lower() != url.hostname
+            or len(parts) < 3
+            or "%" in url.path
+            or "\\" in url.path
+            or any(part in (".", "..") for part in parts)
+        ):
+            return False
+        repository = f"{parts[1]}/{parts[2].removesuffix('.git')}"
+        if not VALID_FULL_NAME.fullmatch(repository) or repository.lower() != expected:
+            return False
+        if url.scheme == "https":
+            matched = True
+    return matched
 
 
 def _recoverable_integrations(
     root: Path,
-    candidates: dict[str, list[Repository]],
+    candidates: dict[str, _RecoveryCandidate],
     integrations: dict[str, Integration],
-) -> list[tuple[Repository, dict[str, Any]]]:
+) -> dict[str, dict[str, Any]]:
     """Match old update entities to their original local packages."""
     if root.is_symlink():
-        return []
+        return {}
 
-    recovered = []
-    for domain, repositories in candidates.items():
+    recovered = {}
+    for domain, candidate in candidates.items():
         if (
-            len(repositories) != 1
-            or (integration := integrations.get(domain)) is None
+            (integration := integrations.get(domain)) is None
             or integration.overwrites_built_in
             or integration.version is None
         ):
@@ -151,14 +174,8 @@ def _recoverable_integrations(
             or not manifest_name.strip()
         ):
             continue
-        repository = repositories[0]
-        links = {
-            name
-            for link in (manifest.get("documentation"), manifest.get("issue_tracker"))
-            if (name := _github_repository(link))
-        }
-        if links == {repository.data.full_name_lower}:
-            recovered.append((repository, manifest))
+        if _matches_repository(manifest, candidate.full_name):
+            recovered[domain] = manifest
     return recovered
 
 
@@ -442,36 +459,54 @@ class MarketplaceData:
             repository.data.installed_commit = None
             await repository.async_remove_entity_device()
 
-    async def async_recover_installed_integrations(self) -> None:
+    @callback
+    def _recovery_candidates(
+        self, saved_critical: set[str]
+    ) -> dict[str, _RecoveryCandidate]:
+        """Find domains with a single eligible update entity and no owner."""
+        marketplace = self.marketplace
+        registry = er.async_get(marketplace.hass)
+        entry_id = marketplace.configuration.config_entry.entry_id
+        owned_domains = {
+            repo.data.domain
+            for repo in marketplace.repositories.list_installed
+            if repo.data.category == RepositoryCategory.INTEGRATION
+        }
+        archived = {name.lower() for name in marketplace.common.archived_repositories}
+        candidates: defaultdict[str, list[_RecoveryCandidate]] = defaultdict(list)
+        for entry in er.async_entries_for_config_entry(registry, entry_id):
+            if entry.domain != Platform.UPDATE or entry.platform != DOMAIN:
+                continue
+            if (
+                (repo := marketplace.repositories.get_by_id(entry.unique_id))
+                is not None
+                and repo.data.category == RepositoryCategory.INTEGRATION
+                and not repo.data.installed
+                and repo.data.last_version
+                and (domain := repo.data.domain)
+                and domain not in owned_domains
+                and not repo.data.archived
+                and repo.data.full_name_lower not in archived
+                and repo.data.full_name_lower not in saved_critical
+                and not marketplace.repositories.is_removed(repo.data.full_name)
+            ):
+                candidates[domain].append(
+                    _RecoveryCandidate(repo, entry.unique_id, repo.data.full_name_lower)
+                )
+        return {
+            domain: matches[0]
+            for domain, matches in candidates.items()
+            if len(matches) == 1
+        }
+
+    async def async_recover_installed_integrations(
+        self, saved_critical: set[str]
+    ) -> None:
         """Reconnect installed integrations whose repository record was lost."""
         marketplace = self.marketplace
         hass = marketplace.hass
-        registry = er.async_get(hass)
-        entry_id = marketplace.configuration.config_entry.entry_id
-
         async with marketplace.filesystem_lock:
-            owned_domains = {
-                repo.data.domain
-                for repo in marketplace.repositories.list_installed
-                if repo.data.category == RepositoryCategory.INTEGRATION
-            }
-            candidates: defaultdict[str, list[Repository]] = defaultdict(list)
-            for entry in er.async_entries_for_config_entry(registry, entry_id):
-                if entry.domain != Platform.UPDATE or entry.platform != DOMAIN:
-                    continue
-                if (
-                    (repo := marketplace.repositories.get_by_id(entry.unique_id))
-                    is not None
-                    and repo.data.category == RepositoryCategory.INTEGRATION
-                    and not repo.data.installed
-                    and repo.data.last_version
-                    and (domain := repo.data.domain)
-                    and domain not in owned_domains
-                    and not repo.data.archived
-                    and not marketplace.repositories.is_removed(repo.data.full_name)
-                ):
-                    candidates[domain].append(repo)
-
+            candidates = self._recovery_candidates(saved_critical)
             if not candidates:
                 return
 
@@ -482,19 +517,29 @@ class MarketplaceData:
                 candidates,
                 integrations,
             )
-            for repo, manifest in recovered:
+            if not recovered:
+                return
+
+            # Catalog refreshes and removals can run while the executor reads files.
+            current = self._recovery_candidates(saved_critical)
+            changed = False
+            for domain, manifest in recovered.items():
+                if current.get(domain) != candidates[domain]:
+                    continue
+                repo = candidates[domain].repository
                 repo.content.path.local = repo.localpath
                 repo.data.installed = True
                 repo.data.releases = True
                 repo.data.installed_version = manifest["version"]
                 repo.data.manifest_name = manifest["name"]
                 repo.data.config_flow = manifest.get("config_flow") is True
+                changed = True
                 async_dispatcher_send(hass, SIGNAL_REPOSITORY_INSTALLED, repo)
                 self.logger.info(
                     "Recovered the install record for %s", repo.data.full_name
                 )
 
-            if recovered:
+            if changed:
                 await self.async_write()
 
     async def register_unknown_repositories(

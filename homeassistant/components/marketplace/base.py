@@ -919,7 +919,8 @@ class MarketplaceManager:
         self.set_stage(MarketplaceStage.STARTUP)
 
         # Removals nobody confirmed yet, also those made before the takeover
-        for critical in await async_load_from_storage(self.hass, "critical") or []:
+        saved_critical = await async_load_from_storage(self.hass, "critical") or []
+        for critical in saved_critical:
             if not critical["acknowledged"]:
                 async_create_critical_repository_issue(self.hass, critical)
 
@@ -971,7 +972,9 @@ class MarketplaceManager:
         self.async_dispatch(MarketplaceSignal.RELOAD, {"force": True})
 
         await self.async_handle_critical_repositories()
-        await self.data.async_recover_installed_integrations()
+        await self.data.async_recover_installed_integrations(
+            {entry["repository"].lower() for entry in saved_critical}
+        )
         await self.async_process_queue()
 
         self.async_dispatch(MarketplaceSignal.STATUS, {})
