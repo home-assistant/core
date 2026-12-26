@@ -33,9 +33,11 @@
         "sections": {
           "more_options": {
             "data": {
+              "read_timeout": "[%key:component::coolmaster::config::step::user::sections::more_options::data::read_timeout%]",
               "send_wakeup_prompt": "[%key:component::coolmaster::config::step::user::sections::more_options::data::send_wakeup_prompt%]"
             },
             "data_description": {
+              "read_timeout": "[%key:component::coolmaster::config::step::user::sections::more_options::data_description::read_timeout%]",
               "send_wakeup_prompt": "[%key:component::coolmaster::config::step::user::sections::more_options::data_description::send_wakeup_prompt%]"
             },
             "name": "[%key:component::coolmaster::config::step::user::sections::more_options::name%]"
@@ -67,9 +69,11 @@
         "sections": {
           "more_options": {
             "data": {
+              "read_timeout": "Response timeout",
               "send_wakeup_prompt": "Send wakeup prompt"
             },
             "data_description": {
+              "read_timeout": "How long to wait for the CoolMasterNet to respond to a command. Increase this if commands work but Home Assistant reports a timeout. Leave empty to use the default of 1 second, or 5 seconds when swing mode control is enabled.",
               "send_wakeup_prompt": "Send the coolmaster unit an empty command before issuing any actual command. This is required for serial models."
             },
             "name": "More options"

@@ -7,7 +7,14 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from .const import CONF_SEND_WAKEUP_PROMPT, CONF_SWING_SUPPORT, DOMAIN
+from .const import (
+    CONF_READ_TIMEOUT,
+    CONF_SEND_WAKEUP_PROMPT,
+    CONF_SWING_SUPPORT,
+    DEFAULT_READ_TIMEOUT,
+    DOMAIN,
+    SWING_SUPPORT_READ_TIMEOUT,
+)
 from .coordinator import CoolmasterConfigEntry, CoolmasterDataUpdateCoordinator
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.BUTTON, Platform.CLIMATE, Platform.SENSOR]
@@ -18,23 +25,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: CoolmasterConfigEntry) -
     host = entry.data[CONF_HOST]
     port = entry.data[CONF_PORT]
     send_wakeup_prompt = entry.data.get(CONF_SEND_WAKEUP_PROMPT, False)
-    if not entry.data.get(CONF_SWING_SUPPORT):
-        coolmaster = CoolMasterNet(
-            host,
-            port,
-            send_initial_line_feed=send_wakeup_prompt,
-        )
-    else:
-        # Swing support adds an additional request per unit. The requests are
-        # done in parallel, which can cause delays on the server. Therefore,
-        # we increase the request timeout to 5 seconds instead of 1.
-        coolmaster = CoolMasterNet(
-            host,
-            port,
-            send_initial_line_feed=send_wakeup_prompt,
-            read_timeout=5,
-            swing_support=True,
-        )
+    swing_support = entry.data.get(CONF_SWING_SUPPORT, False)
+    # Swing support adds a request per unit, done in parallel, which slows
+    # down the bridge's responses, so it needs a longer default timeout.
+    read_timeout = entry.data.get(
+        CONF_READ_TIMEOUT,
+        SWING_SUPPORT_READ_TIMEOUT if swing_support else DEFAULT_READ_TIMEOUT,
+    )
+    coolmaster = CoolMasterNet(
+        host,
+        port,
+        send_initial_line_feed=send_wakeup_prompt,
+        read_timeout=read_timeout,
+        swing_support=swing_support,
+    )
     try:
         info = await coolmaster.info()
         if not info:
