@@ -10,7 +10,7 @@ from pysmlight.const import Settings, SettingsProp
 from pysmlight.exceptions import SmlightAuthError, SmlightConnectionError
 from pysmlight.models import AmbilightPayload, FirmwareList
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
@@ -95,6 +95,11 @@ class SmBaseDataUpdateCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
     def _verify_device(self, info: Info) -> None:
         """Raise if another device answers at the configured host."""
         if (found := format_mac(info.MAC)) != self.config_entry.unique_id:
+            if self.config_entry.state is ConfigEntryState.LOADED:
+                # Unload everything and let setup retry until the device is back.
+                self.hass.config_entries.async_schedule_reload(
+                    self.config_entry.entry_id
+                )
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="unexpected_device",
