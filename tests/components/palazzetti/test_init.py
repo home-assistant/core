@@ -94,8 +94,8 @@ async def test_setup_entry_update_false(
     mock_config_entry: MockConfigEntry,
     mock_palazzetti_client: AsyncMock,
 ) -> None:
-    """Test setup entry failure when update_state returns False."""
-    mock_palazzetti_client.update_state.return_value = False
+    """Test setup entry failure when update_telemetry returns False."""
+    mock_palazzetti_client.update_telemetry.return_value = False
 
     await setup_integration(hass, mock_config_entry)
 
@@ -122,7 +122,7 @@ async def test_update_failure(
     await setup_integration(hass, mock_config_entry)
     assert mock_config_entry.state is ConfigEntryState.LOADED
 
-    mock_palazzetti_client.update_state.side_effect = exception
+    mock_palazzetti_client.update_telemetry.side_effect = exception
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -135,17 +135,17 @@ async def test_update_failure(
     assert coordinator.last_exception.translation_key == "cannot_connect"
 
 
-async def test_update_state_false(
+async def test_update_telemetry_false(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_palazzetti_client: AsyncMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test coordinator update failure when update_state returns False."""
+    """Test coordinator update failure when update_telemetry returns False."""
     await setup_integration(hass, mock_config_entry)
     assert mock_config_entry.state is ConfigEntryState.LOADED
 
-    mock_palazzetti_client.update_state.return_value = False
+    mock_palazzetti_client.update_telemetry.return_value = False
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)

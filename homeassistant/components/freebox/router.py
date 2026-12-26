@@ -313,13 +313,16 @@ class FreeboxRouter:
         # None at first request
         fbx_disks: list[dict[str, Any]] = await self._api.storage.get_disks() or []
 
+        # Rebuilt from scratch so that disks that disappeared are dropped
+        disks: dict[int, dict[str, Any]] = {}
         for fbx_disk in fbx_disks:
             disk: dict[str, Any] = {**fbx_disk}
             disk_part: dict[int, dict[str, Any]] = {}
             for fbx_disk_part in fbx_disk["partitions"]:
                 disk_part[fbx_disk_part["id"]] = fbx_disk_part
             disk["partitions"] = disk_part
-            self.disks[fbx_disk["id"]] = disk
+            disks[fbx_disk["id"]] = disk
+        self.disks = disks
 
     async def _update_raids_sensors(self) -> None:
         """Update Freebox raids."""

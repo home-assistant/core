@@ -29,7 +29,7 @@ PLATFORMS: Final = [
 # The provider timestamps everything in Belgian local time, whatever the country
 TIMEZONE: Final = "Europe/Brussels"
 
-OUT_OF_BENELUX: Final = [
+OUT_OF_BE_LUX: Final = [
     "außerhalb der Benelux (Brussels)",
     "Hors de Belgique (Bxl)",
     "Outside the Benelux (Brussels)",

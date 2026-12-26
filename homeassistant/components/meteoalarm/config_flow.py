@@ -2,13 +2,15 @@
 
 from typing import Any, override
 
-from meteoalarmapi import Meteoalert, ServerError, UnexpectedError, WrongCountry
+from meteoalarmapi import ServerError, UnexpectedError, WrongCountry
+from meteoalarmapi.aio import AsyncMeteoalert
 import probatio
 
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_COUNTRY, CONF_LANGUAGE, CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     CountrySelector,
     CountrySelectorConfig,
@@ -24,11 +26,6 @@ from .const import (
     ISSUE_PARTIAL_PROVINCE,
 )
 from .coordinator import MeteoAlarmConfigEntry
-
-
-def _check_feed(data: dict[str, Any]) -> None:
-    """Fetch the country's feed once, raising the library's errors."""
-    Meteoalert(data[CONF_COUNTRY], data[CONF_PROVINCE], data[CONF_LANGUAGE]).get_alert()
 
 
 def _unique_id(data: dict[str, Any]) -> str:
@@ -90,7 +87,12 @@ class MeteoAlarmConfigFlow(ConfigFlow, domain=DOMAIN):
     async def _async_validate(self, data: dict[str, Any]) -> str | None:
         """Check the country's feed, returning an error key or None."""
         try:
-            await self.hass.async_add_executor_job(_check_feed, data)
+            await AsyncMeteoalert(
+                data[CONF_COUNTRY],
+                data[CONF_PROVINCE],
+                data[CONF_LANGUAGE],
+                session=async_get_clientsession(self.hass),
+            ).async_get_alert()
         except WrongCountry:
             return "invalid_country"
         except ServerError, UnexpectedError:

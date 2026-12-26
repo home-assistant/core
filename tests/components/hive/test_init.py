@@ -3,7 +3,11 @@
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from aiohttp import ClientError
+from aiohttp.web_exceptions import HTTPError
 from apyhiveapi.helper.hive_exceptions import (
+    HiveApiError,
+    HiveAuthError,
     HiveInvalidDeviceAuthentication,
     HiveReauthRequired,
 )
@@ -11,6 +15,11 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
+from homeassistant.components.climate import (
+    DOMAIN as CLIMATE_DOMAIN,
+    ClimateService,
+    ClimateServiceArgument,
+)
 from homeassistant.components.hive.const import DOMAIN
 from homeassistant.components.hive.services import HiveService
 from homeassistant.components.sensor import (
@@ -18,8 +27,14 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, EntityStateAttribute
+from homeassistant.const import (
+    CONF_PASSWORD,
+    CONF_USERNAME,
+    EntityStateAttribute,
+    TargetKey,
+)
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 _ENTRY_DATA = {
@@ -375,3 +390,125 @@ async def test_battery_sensor_has_measurement_state_class(
         state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
         == SensorStateClass.MEASUREMENT
     )
+
+
+def _thermostat(device_id: str, name: str) -> dict[str, Any]:
+    """Return a Hive heating zone."""
+    return {
+        "device_id": device_id,
+        "hiveID": device_id,
+        "hiveName": name,
+        "haName": name,
+        "device_name": name,
+        "hiveType": "Heating",
+        "parentDevice": "hive-hub-id",
+        "temperatureunit": "C",
+        "min_temp": 5,
+        "max_temp": 32,
+        "deviceData": {
+            "model": "Thermostat",
+            "version": "1.2.3",
+            "manufacturer": "Hive",
+            "online": True,
+        },
+        "status": {
+            "mode": "MANUAL",
+            "action": False,
+            "current_temperature": 19.5,
+            "target_temperature": 20,
+            "boost": "OFF",
+        },
+    }
+
+
+async def _setup_thermostats(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry, *zones: dict[str, Any]
+) -> tuple[MagicMock, list[str]]:
+    """Set up Hive with the given heating zones and return their entity ids."""
+    entry = MockConfigEntry(domain=DOMAIN, data=_ENTRY_DATA)
+    entry.add_to_hass(hass)
+    mock_hive = _make_mock_hive({}, {"climate": list(zones)})
+    mock_hive.session.updateData = AsyncMock()
+    mock_hive.heating.getClimate = AsyncMock(side_effect=lambda device: device)
+    mock_hive.heating.setTargetTemperature = AsyncMock()
+    mock_hive.heating.setBoostOn = AsyncMock()
+
+    with patch(
+        "homeassistant.components.hive.Hive",
+        return_value=mock_hive,
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    entity_ids = []
+    for zone in zones:
+        entity_id = entity_registry.async_get_entity_id(
+            CLIMATE_DOMAIN, DOMAIN, f"{zone['hiveID']}-Heating"
+        )
+        assert entity_id
+        entity_ids.append(entity_id)
+    return mock_hive, entity_ids
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        HiveApiError(),
+        HiveAuthError("Token expired or forbidden"),
+        HiveInvalidDeviceAuthentication(),
+        HTTPError(),
+        ClientError(),
+        TimeoutError(),
+    ],
+    ids=[
+        "api_error",
+        "auth_error",
+        "invalid_device_authentication",
+        "http_error",
+        "client_error",
+        "timeout",
+    ],
+)
+async def test_failed_command_raises_home_assistant_error(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    error: Exception,
+) -> None:
+    """A command the Hive API rejects raises a translated HomeAssistantError."""
+    mock_hive, (entity_id,) = await _setup_thermostats(
+        hass, entity_registry, _thermostat("zone-1-id", "Zone 1")
+    )
+    mock_hive.heating.setTargetTemperature.side_effect = error
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_TEMPERATURE,
+            {TargetKey.ENTITY_ID: entity_id, ClimateServiceArgument.TEMPERATURE: 19},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "command_failed"
+    assert exc_info.value.__cause__ is error
+
+
+async def test_failed_boost_raises_home_assistant_error(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """A rejected Hive boost action raises a translated HomeAssistantError."""
+    mock_hive, (entity_id,) = await _setup_thermostats(
+        hass, entity_registry, _thermostat("zone-1-id", "Zone 1")
+    )
+    mock_hive.heating.setBoostOn.side_effect = HiveAuthError("Forbidden")
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN,
+            HiveService.BOOST_HEATING_ON,
+            {TargetKey.ENTITY_ID: entity_id, "time_period": "00:30:00"},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == "command_failed"

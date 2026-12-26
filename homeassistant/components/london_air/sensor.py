@@ -7,12 +7,14 @@ from pylondonair import NO_SPECIES_DATA, Site
 
 from homeassistant.components.sensor import (
     PLATFORM_SCHEMA as SENSOR_PLATFORM_SCHEMA,
+    SensorDeviceClass,
     SensorEntity,
 )
 from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
     AddEntitiesCallback,
@@ -23,7 +25,13 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import AUTHORITIES, CONF_LOCATIONS, DOMAIN, INTEGRATION_TITLE
 from .coordinator import LondonAirConfigEntry, LondonAirCoordinator
 
+PARALLEL_UPDATES = 0
+
 BREAKS_IN_HA_VERSION = "2027.6.0"
+
+MANUFACTURER = "Imperial College London"
+
+AIR_QUALITY_BANDS = ["Low", "Moderate", "High", "Very high"]
 
 PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
     {
@@ -104,19 +112,31 @@ async def async_setup_entry(
 class AirSensor(CoordinatorEntity[LondonAirCoordinator], SensorEntity):
     """Single authority air sensor."""
 
-    _attr_icon = "mdi:cloud-outline"
+    _attr_has_entity_name = True
+    _attr_translation_key = "air_quality"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = AIR_QUALITY_BANDS
 
     def __init__(self, coordinator: LondonAirCoordinator, name: str) -> None:
         """Initialize the sensor."""
         super().__init__(coordinator)
-        self._attr_name = self._key = name
+        self._key = name
+        self._attr_device_info = DeviceInfo(
+            entry_type=DeviceEntryType.SERVICE,
+            identifiers={(DOMAIN, name)},
+            manufacturer=MANUFACTURER,
+            name=name,
+        )
+        self._attr_unique_id = name
 
     @property
     @override
     def native_value(self) -> str | None:
         """Return the current air quality status."""
         authority = self.coordinator.data.authorities.get(self._key)
-        return authority.status if authority is not None else None
+        if authority is None:
+            return None
+        return authority.status or None
 
     @property
     @override

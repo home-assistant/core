@@ -1,7 +1,5 @@
 """Tests for the PAJ GPS base entity."""
 
-from __future__ import annotations
-
 from unittest.mock import AsyncMock
 
 from pajgps_api.models.device import Device

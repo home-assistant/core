@@ -12,7 +12,7 @@
       "cannot_determine_id": "Could not determine device identity. Ensure the device is powered on and reachable.",
       "timeout_connect": "[%key:common::config_flow::error::timeout_connect%]",
       "unknown": "[%key:common::config_flow::error::unknown%]",
-      "unsupported_model": "This Lyngdorf model is not supported"
+      "unsupported_model": "[%key:component::lyngdorf::config::abort::unsupported_model%]"
     },
     "flow_title": "{name}",
     "step": {

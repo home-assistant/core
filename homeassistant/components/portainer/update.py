@@ -34,7 +34,7 @@ from .coordinator import (
     PortainerCoordinatorData,
 )
 from .entity import PortainerContainerEntity, PortainerServerEntity
-from .util import async_add_entities_by_subentry
+from .util import async_add_entities_by_subentry, is_portainer_container
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -162,10 +162,6 @@ async def async_setup_entry(
 class PortainerContainerImageUpdateEntity(PortainerContainerEntity, UpdateEntity):
     """Representation of a Portainer container update."""
 
-    _attr_supported_features = (
-        UpdateEntityFeature.INSTALL | UpdateEntityFeature.PROGRESS
-    )
-
     entity_description: PortainerContainerUpdateEntityDescription
 
     def __init__(
@@ -184,6 +180,15 @@ class PortainerContainerImageUpdateEntity(PortainerContainerEntity, UpdateEntity
     def title(self) -> str | None:
         """Return title."""
         return self.device_name
+
+    @override
+    @property
+    def supported_features(self) -> UpdateEntityFeature:
+        """Return the supported features."""
+        # Also read while writing the unavailable state, when the data can be gone
+        if not self.available or is_portainer_container(self.container_data):
+            return UpdateEntityFeature(0)
+        return UpdateEntityFeature.INSTALL | UpdateEntityFeature.PROGRESS
 
     @override
     @property

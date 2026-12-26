@@ -56,6 +56,24 @@ def patch_blueprint(
         yield
 
 
+def test_blueprint_yaml_keeps_root_keys() -> None:
+    """Test dumping a blueprint keeps the root keys as they are written."""
+    data = {
+        "blueprint": {"name": "Singular keys", "domain": DOMAIN},
+        "trigger": [{"trigger": "event", "event_type": "test_event"}],
+        "condition": [],
+        "action": [{"action": "test.automation"}],
+    }
+    blueprint = models.Blueprint(
+        data, schema=automation.config.AUTOMATION_BLUEPRINT_SCHEMA
+    )
+
+    assert list(blueprint.data) == ["blueprint", "triggers", "actions", "conditions"]
+    dumped = yaml_util.parse_yaml(blueprint.yaml())
+    assert list(dumped) == ["blueprint", "trigger", "condition", "action"]
+    assert dumped == data
+
+
 async def test_notify_leaving_zone(
     hass: HomeAssistant, device_registry: dr.DeviceRegistry
 ) -> None:

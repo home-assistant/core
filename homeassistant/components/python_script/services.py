@@ -1,10 +1,11 @@
 """Services for the Python script integration."""
 
+from enum import StrEnum
 import glob
 import logging
 import os
 
-from homeassistant.const import CONF_DESCRIPTION, CONF_NAME, SERVICE_RELOAD
+from homeassistant.const import CONF_DESCRIPTION, CONF_NAME
 from homeassistant.core import (
     HomeAssistant,
     ServiceCall,
@@ -22,6 +23,12 @@ _LOGGER = logging.getLogger(__package__)
 CONF_FIELDS = "fields"
 
 
+class PythonScriptService(StrEnum):
+    """Store keys for python script services."""
+
+    RELOAD = "reload"
+
+
 def discover_scripts(hass: HomeAssistant) -> None:
     """Discover python scripts in folder."""
     path = hass.config.path(FOLDER)
@@ -36,7 +43,7 @@ def discover_scripts(hass: HomeAssistant) -> None:
 
     existing = hass.services.services.get(DOMAIN, {}).keys()
     for existing_service in existing:
-        if existing_service == SERVICE_RELOAD:
+        if existing_service == PythonScriptService.RELOAD:
             continue
         hass.services.remove(DOMAIN, existing_service)
 
@@ -50,7 +57,7 @@ def discover_scripts(hass: HomeAssistant) -> None:
     for fil in glob.iglob(os.path.join(path, "*.py")):
         name = os.path.splitext(os.path.basename(fil))[0]
         # Action names are lowercase, and the built-in reload action must stay
-        if name.lower() == SERVICE_RELOAD:
+        if name.lower() == PythonScriptService.RELOAD:
             _LOGGER.warning("Skipping python_script '%s': name is reserved", name)
             continue
         # Cannot be moved: action names come from the script files
@@ -77,4 +84,4 @@ def _reload_scripts_handler(call: ServiceCall) -> None:
 
 def setup_services(hass: HomeAssistant) -> None:
     """Register the Python script services."""
-    hass.services.register(DOMAIN, SERVICE_RELOAD, _reload_scripts_handler)
+    hass.services.register(DOMAIN, PythonScriptService.RELOAD, _reload_scripts_handler)

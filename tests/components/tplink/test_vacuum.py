@@ -6,9 +6,9 @@ from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.vacuum import (
-    ATTR_FAN_SPEED,
     DOMAIN as VACUUM_DOMAIN,
     VacuumActivity,
+    VacuumEntityStateAttribute,
     VacuumService,
     VacuumServiceArgument,
 )
@@ -56,7 +56,7 @@ async def test_vacuum(
     state = hass.states.get(ENTITY_ID)
     assert state.state == VacuumActivity.DOCKED
 
-    assert state.attributes[ATTR_FAN_SPEED] == "max"
+    assert state.attributes[VacuumEntityStateAttribute.FAN_SPEED] == "max"
     result = translation.async_translate_state(
         hass, "max", "vacuum", "tplink", "vacuum.state_attributes.fan_speed", None
     )

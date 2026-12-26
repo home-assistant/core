@@ -21,7 +21,7 @@ from homeassistant.components.onedrive_for_business.const import (
 )
 from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.const import CONF_ACCESS_TOKEN, CONF_TOKEN
-from homeassistant.core import HomeAssistant
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_entry_oauth2_flow
 
@@ -325,14 +325,11 @@ async def test_reconfigure_flow(
     assert mock_config_entry.data[CONF_TOKEN]["refresh_token"] == "mock-refresh-token"
 
 
-@pytest.mark.usefixtures("current_request_with_host", "mock_setup_entry")
-async def test_reconfigure_flow_unmigrated_entry(
+async def test_reconfigure_flow_disabled_unmigrated_entry_aborts(
     hass: HomeAssistant,
-    hass_client_no_auth: ClientSessionGenerator,
-    aioclient_mock: AiohttpClientMocker,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test reconfiguring a disabled entry that still has a lowercase drive ID."""
+    """Test reconfiguring a disabled entry that still has a lowercase drive ID aborts."""
     config_entry = MockConfigEntry(
         unique_id="mock_drive_id",
         title=mock_config_entry.title,
@@ -344,11 +341,13 @@ async def test_reconfigure_flow_unmigrated_entry(
     config_entry.add_to_hass(hass)
 
     result = await config_entry.start_reconfigure_flow(hass)
-    await _do_get_token(hass, result, hass_client_no_auth, aioclient_mock)
-    result = await hass.config_entries.flow.async_configure(result["flow_id"])
 
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "reconfigure_folder"
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "entry_disabled"
+    assert result["translation_domain"] == HOMEASSISTANT_DOMAIN
+    assert config_entry.minor_version == 1
+    assert config_entry.unique_id == "mock_drive_id"
+    assert config_entry.data == mock_config_entry.data
 
 
 @pytest.mark.usefixtures("current_request_with_host", "mock_setup_entry")

@@ -134,7 +134,6 @@ async def test_form_homekit_and_dhcp(
     assert result["description_placeholders"] == {
         CONF_HOST: "1.2.3.4",
         CONF_NAME: f"Powerview Generation {api_version}",
-        CONF_API_VERSION: api_version,
     }
 
     result2 = await hass.config_entries.flow.async_configure(result["flow_id"], {})

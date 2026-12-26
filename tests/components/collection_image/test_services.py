@@ -1,4 +1,4 @@
-"""Tests for the Collection Image integration services."""
+"""Tests for the Image Collection integration services."""
 
 import asyncio
 from typing import Any
@@ -39,7 +39,7 @@ async def _setup_integration(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
 ) -> None:
-    """Set up the Collection Image integration."""
+    """Set up the Image Collection integration."""
     config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()

@@ -5,11 +5,10 @@ from typing import Any
 import probatio
 
 from homeassistant.components import notify
-from homeassistant.components.device_automation import InvalidDeviceAutomationConfig
 from homeassistant.components.notify import NotifyServiceArgument
 from homeassistant.const import CONF_DEVICE_ID, CONF_DOMAIN, CONF_TYPE
 from homeassistant.core import Context, HomeAssistant
-from homeassistant.exceptions import TemplateError
+from homeassistant.exceptions import HomeAssistantError, TemplateError
 from homeassistant.helpers import config_validation as cv, template
 from homeassistant.helpers.typing import ConfigType, TemplateVarsType
 
@@ -48,14 +47,10 @@ async def async_call_action_from_config(
     webhook_id = webhook_id_from_device_id(hass, config[CONF_DEVICE_ID])
 
     if webhook_id is None:
-        raise InvalidDeviceAutomationConfig(
-            "Unable to resolve webhook ID from the device ID"
-        )
+        raise HomeAssistantError("Unable to resolve webhook ID from the device ID")
 
     if (service_name := get_notify_service(hass, webhook_id)) is None:
-        raise InvalidDeviceAutomationConfig(
-            "Unable to find notify service for webhook ID"
-        )
+        raise HomeAssistantError("Unable to find notify service for webhook ID")
 
     service_data: dict[str, Any] = {NotifyServiceArgument.TARGET: webhook_id}
 
@@ -73,9 +68,7 @@ async def async_call_action_from_config(
         try:
             service_data[field] = template.render_complex(value_template, variables)
         except TemplateError as err:
-            raise InvalidDeviceAutomationConfig(
-                f"Error rendering {key}: {err}"
-            ) from err
+            raise HomeAssistantError(f"Error rendering {key}: {err}") from err
 
     await hass.services.async_call(
         notify.DOMAIN, service_name, service_data, blocking=True, context=context

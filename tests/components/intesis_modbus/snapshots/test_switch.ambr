@@ -99,6 +99,56 @@
     'state': 'off',
   })
 # ---
+# name: test_all_switches_snapshot[switch.inmbsmhi001r000_bus_master-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('intesis_modbus', '01JTESTINTESISSINGLE000000')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'switch',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'switch.inmbsmhi001r000_bus_master',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Bus master',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Bus master',
+    'platform': 'intesis_modbus',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'master',
+    'unique_id': '01JTESTINTESISSINGLE000000_master',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_switches_snapshot[switch.inmbsmhi001r000_bus_master-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'INMBSMHI001R000 Bus master',
+    }),
+    'context': <ANY>,
+    'entity_id': 'switch.inmbsmhi001r000_bus_master',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
 # name: test_all_switches_snapshot[switch.inmbsmhi001r000_gateway_disabled-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -110,7 +160,7 @@
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('intesis_modbus', '01JTESTINTESISSINGLE000000')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'switch',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
     'entity_id': 'switch.inmbsmhi001r000_gateway_disabled',
@@ -143,56 +193,6 @@
     }),
     'context': <ANY>,
     'entity_id': 'switch.inmbsmhi001r000_gateway_disabled',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'off',
-  })
-# ---
-# name: test_all_switches_snapshot[switch.inmbsmhi001r000_xy_bus_master-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': None,
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('intesis_modbus', '01JTESTINTESISSINGLE000000')]>,
-    'disabled_by': None,
-    'domain': 'switch',
-    'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'switch.inmbsmhi001r000_xy_bus_master',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'XY bus master',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'XY bus master',
-    'platform': 'intesis_modbus',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'master',
-    'unique_id': '01JTESTINTESISSINGLE000000_master',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_all_switches_snapshot[switch.inmbsmhi001r000_xy_bus_master-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'INMBSMHI001R000 XY bus master',
-    }),
-    'context': <ANY>,
-    'entity_id': 'switch.inmbsmhi001r000_xy_bus_master',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

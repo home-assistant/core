@@ -3,6 +3,8 @@
 import logging
 from typing import Any, override
 
+from ttls.client import TWINKLY_MODES
+
 from homeassistant.components.light import (
     EFFECT_OFF,
     ColorMode,
@@ -182,6 +184,9 @@ class TwinklyLight(TwinklyEntity, LightEntity):
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn device off."""
+        current_mode = self.coordinator.data.current_mode
+        if current_mode and current_mode != "off" and current_mode in TWINKLY_MODES:
+            self.client.default_mode = current_mode
         await self.client.turn_off()
         await self.coordinator.async_refresh()
 

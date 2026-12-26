@@ -17,7 +17,7 @@ from homeassistant.components.bang_olufsen.const import (
     BEO_WEBSOCKET_EVENT,
     CONNECTION_STATUS,
     DOMAIN,
-    WebsocketNotification,
+    WebsocketSubNotification,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceRegistry
@@ -140,7 +140,7 @@ async def test_on_remote_control_already_added(
     # Trigger the notification
     await remote_callback(
         WebsocketNotificationTag(
-            value=WebsocketNotification.REMOTE_CONTROL_DEVICES.value
+            value=WebsocketSubNotification.REMOTE_CONTROL_DEVICES.value
         )
     )
 
@@ -213,7 +213,7 @@ async def test_on_remote_control_paired(
     # Trigger the notification
     await remote_callback(
         WebsocketNotificationTag(
-            value=WebsocketNotification.REMOTE_CONTROL_DEVICES.value
+            value=WebsocketSubNotification.REMOTE_CONTROL_DEVICES.value
         )
     )
     await hass.async_block_till_done()
@@ -281,7 +281,7 @@ async def test_on_remote_control_unpaired(
     # Trigger the notification
     await remote_callback(
         WebsocketNotificationTag(
-            value=WebsocketNotification.REMOTE_CONTROL_DEVICES.value
+            value=WebsocketSubNotification.REMOTE_CONTROL_DEVICES.value
         )
     )
     await hass.async_block_till_done()

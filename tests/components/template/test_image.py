@@ -2028,12 +2028,15 @@ async def test_restore_unviewed_image(
     )
     mock_restore_cache_with_extra_data(hass, ((_RESTORED_STATE, _SAVED_EXTRA_DATA),))
 
+    # Restored before the templates render on start, as on a restart
+    hass.set_state(CoreState.not_running)
     await setup_entity(
         hass,
         TEST_IMAGE,
         style,
         1,
         config={"default_entity_id": TEST_IMAGE.entity_id, "url": _URL_TEMPLATE},
+        start_hass=False,
     )
 
     await _assert_state(
@@ -2064,12 +2067,15 @@ async def test_unchanged_cache_not_rewritten(
         stream=imgbytes_jpg, content_type="image/jpeg"
     )
     mock_restore_cache_with_extra_data(hass, ((_RESTORED_STATE, _SAVED_EXTRA_DATA),))
+    # Restored before the templates render on start, as on a restart
+    hass.set_state(CoreState.not_running)
     await setup_entity(
         hass,
         TEST_IMAGE,
         style,
         1,
         config={"default_entity_id": TEST_IMAGE.entity_id, "url": _URL_TEMPLATE},
+        start_hass=False,
     )
 
     with (
@@ -2088,6 +2094,9 @@ async def test_unchanged_cache_not_rewritten(
         hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
         await hass.async_block_till_done()
         assert write_cache_file.call_count == 0
+
+        await hass.async_start()
+        await hass.async_block_till_done()
 
         await async_trigger(hass, TEST_STATE_ENTITY_ID, "http://example.com")
         await _assert_state(

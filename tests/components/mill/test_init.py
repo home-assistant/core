@@ -1,163 +1,87 @@
 """Tests for Mill init."""
 
-import asyncio
-from unittest.mock import patch
+from unittest.mock import MagicMock
 
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components import mill
-from homeassistant.components.mill.coordinator import MillDataUpdateCoordinator
-from homeassistant.components.recorder import Recorder
+from homeassistant.components.mill.const import CLOUD, DOMAIN, LOCAL
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 
+from . import PASSWORD, USERNAME, setup_integration
 
-async def test_setup_with_cloud_config(
-    recorder_mock: Recorder, hass: HomeAssistant
+pytestmark = pytest.mark.usefixtures("recorder_mock")
+
+
+@pytest.fixture
+def mock_client(
+    connection_type: str,
+    mock_mill_client: MagicMock,
+    mock_mill_local_client: MagicMock,
+) -> MagicMock:
+    """Return the client used by the selected connection type."""
+    return mock_mill_client if connection_type == CLOUD else mock_mill_local_client
+
+
+@pytest.mark.parametrize("connection_type", [CLOUD, LOCAL])
+async def test_setup_and_unload(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_client: MagicMock,
 ) -> None:
-    """Test setup of cloud config."""
-    entry = MockConfigEntry(
-        domain=mill.DOMAIN,
-        data={
-            mill.CONF_USERNAME: "user",
-            mill.CONF_PASSWORD: "pswd",
-            mill.CONNECTION_TYPE: mill.CLOUD,
-        },
-    )
-    entry.add_to_hass(hass)
-    with (
-        patch("mill.Mill.fetch_heater_and_sensor_data", return_value={}) as mock_fetch,
-        patch("mill.Mill.connect", return_value=True) as mock_connect,
-    ):
-        assert await hass.config_entries.async_setup(entry.entry_id)
-    assert len(mock_fetch.mock_calls) == 1
-    assert len(mock_connect.mock_calls) == 1
+    """Test setting up and unloading a config entry."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    mock_client.connect.assert_awaited_once()
+    mock_client.fetch_heater_and_sensor_data.assert_awaited_once()
+
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
 
 
-async def test_setup_with_cloud_config_fails(
-    recorder_mock: Recorder, hass: HomeAssistant
+@pytest.mark.parametrize("connection_type", [CLOUD, LOCAL])
+@pytest.mark.parametrize(
+    ("connect_result", "connect_side_effect"),
+    [
+        (False, None),
+        (None, None),
+        (True, TimeoutError),
+    ],
+)
+async def test_setup_connect_fails(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_client: MagicMock,
+    connect_result: bool | None,
+    connect_side_effect: type[Exception] | None,
 ) -> None:
-    """Test setup of cloud config."""
-    entry = MockConfigEntry(
-        domain=mill.DOMAIN,
-        data={
-            mill.CONF_USERNAME: "user",
-            mill.CONF_PASSWORD: "pswd",
-            mill.CONNECTION_TYPE: mill.CLOUD,
-        },
-    )
-    entry.add_to_hass(hass)
-    with patch("mill.Mill.connect", return_value=False):
-        await hass.config_entries.async_setup(entry.entry_id)
-    assert entry.state is ConfigEntryState.SETUP_RETRY
+    """Test the config entry is retried when the client cannot connect."""
+    mock_client.connect.return_value = connect_result
+    mock_client.connect.side_effect = connect_side_effect
 
+    await setup_integration(hass, mock_config_entry)
 
-async def test_setup_with_cloud_config_times_out(
-    recorder_mock: Recorder, hass: HomeAssistant
-) -> None:
-    """Test setup of cloud config will retry if timed out."""
-    entry = MockConfigEntry(
-        domain=mill.DOMAIN,
-        data={
-            mill.CONF_USERNAME: "user",
-            mill.CONF_PASSWORD: "pswd",
-            mill.CONNECTION_TYPE: mill.CLOUD,
-        },
-    )
-    entry.add_to_hass(hass)
-    with patch("mill.Mill.connect", side_effect=asyncio.TimeoutError):
-        await hass.config_entries.async_setup(entry.entry_id)
-    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
 
 
 async def test_setup_with_old_cloud_config(
-    recorder_mock: Recorder, hass: HomeAssistant
+    hass: HomeAssistant,
+    mock_mill_client: MagicMock,
+    mock_mill_local_client: MagicMock,
 ) -> None:
-    """Test setup of old cloud config."""
+    """Test an entry without connection type is set up as a cloud entry."""
     entry = MockConfigEntry(
-        domain=mill.DOMAIN,
-        data={
-            mill.CONF_USERNAME: "user",
-            mill.CONF_PASSWORD: "pswd",
-        },
+        domain=DOMAIN,
+        data={CONF_USERNAME: USERNAME, CONF_PASSWORD: PASSWORD},
     )
-    entry.add_to_hass(hass)
-    with (
-        patch("mill.Mill.fetch_heater_and_sensor_data", return_value={}),
-        patch("mill.Mill.connect", return_value=True) as mock_connect,
-    ):
-        assert await hass.config_entries.async_setup(entry.entry_id)
 
-    assert len(mock_connect.mock_calls) == 1
+    await setup_integration(hass, entry)
 
-
-async def test_setup_with_local_config(
-    recorder_mock: Recorder, hass: HomeAssistant
-) -> None:
-    """Test setup of local config."""
-    entry = MockConfigEntry(
-        domain=mill.DOMAIN,
-        data={
-            mill.CONF_IP_ADDRESS: "192.168.1.59",
-            mill.CONNECTION_TYPE: mill.LOCAL,
-        },
-    )
-    entry.add_to_hass(hass)
-    with (
-        patch(
-            "mill_local.Mill.fetch_heater_and_sensor_data",
-            return_value={
-                "ambient_temperature": 20,
-                "set_temperature": 22,
-                "current_power": 0,
-                "control_signal": 0,
-                "raw_ambient_temperature": 19,
-            },
-        ) as mock_fetch,
-        patch(
-            "mill_local.Mill.connect",
-            return_value={
-                "name": "panel heater gen. 3",
-                "version": "0x210927",
-                "operation_key": "",
-                "status": "ok",
-            },
-        ) as mock_connect,
-    ):
-        assert await hass.config_entries.async_setup(entry.entry_id)
-
-    assert len(mock_fetch.mock_calls) == 1
-    assert len(mock_connect.mock_calls) == 1
-
-
-async def test_unload_entry(recorder_mock: Recorder, hass: HomeAssistant) -> None:
-    """Test removing mill client."""
-    entry = MockConfigEntry(
-        domain=mill.DOMAIN,
-        data={
-            mill.CONF_USERNAME: "user",
-            mill.CONF_PASSWORD: "pswd",
-            mill.CONNECTION_TYPE: mill.CLOUD,
-        },
-    )
-    entry.add_to_hass(hass)
-
-    with (
-        patch.object(
-            hass.config_entries,
-            "async_forward_entry_unload",
-            return_value=True,
-        ) as unload_entry,
-        patch("mill.Mill.fetch_heater_and_sensor_data", return_value={}),
-        patch(
-            "mill.Mill.connect",
-            return_value=True,
-        ),
-    ):
-        assert await hass.config_entries.async_setup(entry.entry_id)
-
-        assert isinstance(entry.runtime_data, MillDataUpdateCoordinator)
-
-        assert await hass.config_entries.async_unload(entry.entry_id)
-
-        assert unload_entry.call_count == 3
+    assert entry.state is ConfigEntryState.LOADED
+    mock_mill_client.connect.assert_awaited_once()
+    mock_mill_local_client.connect.assert_not_called()

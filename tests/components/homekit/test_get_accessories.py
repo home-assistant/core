@@ -9,7 +9,6 @@ from homeassistant.components.climate import (
     ClimateEntityStateAttribute,
 )
 from homeassistant.components.cover import CoverEntityFeature
-from homeassistant.components.homekit import TYPE_AIR_PURIFIER
 from homeassistant.components.homekit.accessories import (
     TYPES,
     climate_supports_heater_cooler,
@@ -19,6 +18,7 @@ from homeassistant.components.homekit.const import (
     ATTR_INTEGRATION,
     CONF_FEATURE_LIST,
     FEATURE_ON_OFF,
+    TYPE_AIR_PURIFIER,
     TYPE_FAN,
     TYPE_FAUCET,
     TYPE_HEATER_COOLER,
@@ -47,7 +47,7 @@ from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.components.switch import SwitchDeviceClass
 from homeassistant.components.vacuum import VacuumEntityFeature
 from homeassistant.const import (
-    ATTR_CODE,
+    CONF_CODE,
     CONF_NAME,
     CONF_TYPE,
     LIGHT_LUX,
@@ -129,13 +129,13 @@ def test_customize_options(config, name) -> None:
     [
         ("Fan", "fan.test", "on", {}, {}),
         ("Light", "light.test", "on", {}, {}),
-        ("Lock", "lock.test", "locked", {}, {ATTR_CODE: "1234"}),
+        ("Lock", "lock.test", "locked", {}, {CONF_CODE: "1234"}),
         (
             "SecuritySystem",
             "alarm_control_panel.test",
             "armed_away",
             {},
-            {ATTR_CODE: "1234"},
+            {CONF_CODE: "1234"},
         ),
         ("Thermostat", "climate.test", "auto", {}, {}),
         (

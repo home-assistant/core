@@ -66,9 +66,6 @@
     "invalid_product": {
       "message": "{product} is not a CNK code of seven digits. Use the 'Search medication' action to find the CNK code of a product."
     },
-    "no_search_results": {
-      "message": "No product at pharmacy {apb} matches {query}."
-    },
     "not_authorized": {
       "message": "Your account has no access to pharmacy {apb}. Link the pharmacy in the Mijn Farmad Apotheek app first."
     },
@@ -80,6 +77,9 @@
     },
     "price_unavailable": {
       "message": "Pharmacy {apb} lists no price for product {product}, so it cannot be ordered."
+    },
+    "product_not_found": {
+      "message": "Pharmacy {apb} does not sell product {product}."
     },
     "search_failed": {
       "message": "Searching at pharmacy {apb} failed."

@@ -61,6 +61,8 @@
         'message': 'Service 5 does not match format <domain>.<name>',
         'path': list([
           'use_blueprint',
+          'input',
+          'service_to_call',
         ]),
         'translation_domain': None,
         'translation_key': None,
@@ -68,7 +70,7 @@
         }),
       }),
     ]),
-    'message': "Message malformed: Service 5 does not match format <domain>.<name> at 'use_blueprint'",
+    'message': "Message malformed: Service 5 does not match format <domain>.<name> at 'use_blueprint.input.service_to_call'",
   })
 # ---
 # name: test_update_script_config_with_error[blueprint_input_below_shorthand-script_config0]
@@ -198,6 +200,8 @@
         'message': 'Service 5 does not match format <domain>.<name>',
         'path': list([
           'use_blueprint',
+          'input',
+          'service_to_call',
         ]),
         'translation_domain': None,
         'translation_key': None,
@@ -222,7 +226,7 @@
         }),
       }),
     ]),
-    'message': "Message malformed: Service 5 does not match format <domain>.<name> at 'use_blueprint'",
+    'message': "Message malformed: Service 5 does not match format <domain>.<name> at 'use_blueprint.input.service_to_call'",
   })
 # ---
 # name: test_update_script_config_with_error[blueprint_instance_key_and_input_errors-script_config0]

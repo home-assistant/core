@@ -36,6 +36,28 @@ async def test_diagnostics(
     assert diag == snapshot
 
 
+async def test_diagnostics_list_active_codes(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_config_entry: MockConfigEntry,
+    mock_modbus_unit: MockModbusUnit,
+) -> None:
+    """Test the active fault and warning codes are listed by name."""
+    # E001 and E026 in 50027-50028, E116 and E130 in 50023-50024, and bit 12 of
+    # 50028, which has no code in BLUETTI's table.
+    mock_modbus_unit.holding.update(
+        {50027: 1, 50028: 512 | 1 << 12, 50023: 8, 50024: 2}
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    diag = await get_diagnostics_for_config_entry(hass, hass_client, mock_config_entry)
+
+    assert diag["active_codes"] == {
+        "d_inverter_fault": ["E001", "E026"],
+        "d_inverter_warning": ["E116", "E130"],
+    }
+
+
 async def test_diagnostics_leave_out_serial_registers(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,

@@ -495,6 +495,7 @@ async def test_options_flow(hass: HomeAssistant) -> None:
     entry = MockConfigEntry(
         domain=DOMAIN,
         data=CONFIG,
+        minor_version=2,
     )
     entry.add_to_hass(hass)
 
@@ -548,6 +549,7 @@ async def test_options_flow_invalid_mqtt_topic(hass: HomeAssistant) -> None:
         domain=DOMAIN,
         data={},
         unique_id="airzone_unique_id",
+        minor_version=2,
     )
     config_entry.add_to_hass(hass)
 

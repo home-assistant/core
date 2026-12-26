@@ -15,25 +15,18 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_POSITION,
-    ATTR_MEDIA_POSITION_UPDATED_AT,
-    ATTR_MEDIA_TITLE,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
-    ATTR_SOUND_MODE,
-    ATTR_SOUND_MODE_LIST,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
     RepeatMode,
 )
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -372,18 +365,28 @@ async def test_main_zone_state_properties(
 
     state = hass.states.get(MAIN_ZONE)
     assert state.state == MediaPlayerState.ON
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == pytest.approx(0.484, abs=0.01)
-    assert state.attributes[ATTR_MEDIA_VOLUME_MUTED] is False
-    assert state.attributes[ATTR_INPUT_SOURCE] == "HDMI"
-    assert state.attributes[ATTR_SOUND_MODE] == "Movie"
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == ["HDMI", "Optical"]
-    assert state.attributes[ATTR_SOUND_MODE_LIST] == ["Movie", "Stereo"]
+    assert state.attributes[
+        MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+    ] == pytest.approx(0.484, abs=0.01)
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is False
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "HDMI"
+    assert state.attributes[MediaPlayerEntityStateAttribute.SOUND_MODE] == "Movie"
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
+        "HDMI",
+        "Optical",
+    ]
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST] == [
+        "Movie",
+        "Stereo",
+    ]
 
     mock_receiver.volume.value = None
     notify_receiver_update(mock_receiver)
     await hass.async_block_till_done()
     state = hass.states.get(MAIN_ZONE)
-    assert state.attributes.get(ATTR_MEDIA_VOLUME_LEVEL) is None
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL) is None
+    )
 
     mock_receiver.power.value = False
     notify_receiver_update(mock_receiver)
@@ -408,16 +411,23 @@ async def test_zone_b_state_properties(
 
     state = hass.states.get(ZONE_B)
     assert state.state == MediaPlayerState.ON
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == pytest.approx(0.564, abs=0.01)
-    assert state.attributes[ATTR_MEDIA_VOLUME_MUTED] is True
-    assert state.attributes[ATTR_INPUT_SOURCE] == "Optical"
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == ["HDMI", "Optical"]
+    assert state.attributes[
+        MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+    ] == pytest.approx(0.564, abs=0.01)
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is True
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "Optical"
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
+        "HDMI",
+        "Optical",
+    ]
 
     mock_receiver.zone_b.volume.value = None
     notify_receiver_update(mock_receiver)
     await hass.async_block_till_done()
     state = hass.states.get(ZONE_B)
-    assert state.attributes.get(ATTR_MEDIA_VOLUME_LEVEL) is None
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL) is None
+    )
 
 
 async def test_now_playing(
@@ -440,7 +450,9 @@ async def test_transport_features_absent_when_idle(
     hass: HomeAssistant,
 ) -> None:
     """Test no transport is offered when nothing is playing."""
-    features = hass.states.get(MAIN_ZONE).attributes[ATTR_SUPPORTED_FEATURES]
+    features = hass.states.get(MAIN_ZONE).attributes[
+        EntityStateAttribute.SUPPORTED_FEATURES
+    ]
     assert not features & MediaPlayerEntityFeature.PAUSE
     assert not features & MediaPlayerEntityFeature.SEEK
 
@@ -616,7 +628,9 @@ async def test_transport_features_follow_the_source(
     notify_receiver_update(playing_receiver)
     await hass.async_block_till_done()
 
-    features = hass.states.get(MAIN_ZONE).attributes[ATTR_SUPPORTED_FEATURES]
+    features = hass.states.get(MAIN_ZONE).attributes[
+        EntityStateAttribute.SUPPORTED_FEATURES
+    ]
     assert features & MediaPlayerEntityFeature.PAUSE
     assert not features & MediaPlayerEntityFeature.SEEK
     assert not features & MediaPlayerEntityFeature.NEXT_TRACK
@@ -635,9 +649,10 @@ async def test_no_streaming_features_on_model_without_streamer(
 
     state = hass.states.get(MAIN_ZONE)
     assert (
-        not state.attributes[ATTR_SUPPORTED_FEATURES] & MediaPlayerEntityFeature.PAUSE
+        not state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & MediaPlayerEntityFeature.PAUSE
     )
-    assert state.attributes.get(ATTR_MEDIA_TITLE) is None
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_TITLE) is None
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -651,9 +666,12 @@ async def test_no_position_before_the_streamer_reports_one(
     await hass.async_block_till_done()
 
     state = hass.states.get(MAIN_ZONE)
-    assert state.attributes.get(ATTR_MEDIA_POSITION) is None
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_POSITION) is None
     # The timestamp advances on every poll, so it must not be published alone.
-    assert state.attributes.get(ATTR_MEDIA_POSITION_UPDATED_AT) is None
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT)
+        is None
+    )
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -667,8 +685,11 @@ async def test_position_jump_updates_state(
     await hass.async_block_till_done()
 
     state = hass.states.get(MAIN_ZONE)
-    assert state.attributes[ATTR_MEDIA_POSITION] == 1
-    assert state.attributes[ATTR_MEDIA_POSITION_UPDATED_AT] == POSITION_UPDATED_AT
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 1
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT]
+        == POSITION_UPDATED_AT
+    )
 
 
 @pytest.mark.usefixtures("receiver_without_optional_features", "init_integration")
@@ -683,11 +704,11 @@ async def test_sound_mode_feature_absent_without_selector(
 
     state = hass.states.get(MAIN_ZONE)
     assert state.state == MediaPlayerState.ON
-    assert not state.attributes[ATTR_SUPPORTED_FEATURES] & (
+    assert not state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] & (
         MediaPlayerEntityFeature.SELECT_SOUND_MODE
     )
-    assert ATTR_SOUND_MODE not in state.attributes
-    assert ATTR_SOUND_MODE_LIST not in state.attributes
+    assert MediaPlayerEntityStateAttribute.SOUND_MODE not in state.attributes
+    assert MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST not in state.attributes
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -697,5 +718,7 @@ async def test_sound_mode_feature_present_with_empty_options(
 ) -> None:
     """Test a sound mode selector with no options still advertises the feature."""
     assert mock_receiver.sound_mode_selector.options == []
-    features = hass.states.get(MAIN_ZONE).attributes[ATTR_SUPPORTED_FEATURES]
+    features = hass.states.get(MAIN_ZONE).attributes[
+        EntityStateAttribute.SUPPORTED_FEATURES
+    ]
     assert features & MediaPlayerEntityFeature.SELECT_SOUND_MODE

@@ -17,16 +17,6 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant import config as hass_config
 from homeassistant.components import light, template
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_BRIGHTNESS_PCT,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_HS_COLOR,
-    ATTR_RGB_COLOR,
-    ATTR_RGBW_COLOR,
-    ATTR_RGBWW_COLOR,
-    ATTR_TRANSITION,
-    ATTR_XY_COLOR,
     ColorMode,
     LightEntityCapabilityAttribute,
     LightEntityFeature,
@@ -597,7 +587,7 @@ async def test_on_action_with_transition(
         calls,
         LightService.TURN_ON,
         {LightServiceArgument.TRANSITION: 5},
-        {ATTR_TRANSITION: 5},
+        {"transition": 5},
     )
 
     assert state.state == STATE_OFF
@@ -637,7 +627,7 @@ async def test_on_action_optimistic(
         calls,
         LightService.TURN_ON,
         {LightServiceArgument.BRIGHTNESS: 100},
-        {ATTR_BRIGHTNESS: 100},
+        {"brightness": 100},
         "set_level",
     )
 
@@ -713,7 +703,7 @@ async def test_off_action_with_transition(
         calls,
         LightService.TURN_OFF,
         {LightServiceArgument.TRANSITION: 2},
-        {ATTR_TRANSITION: 2},
+        {"transition": 2},
     )
 
     assert state.state == STATE_ON
@@ -773,7 +763,7 @@ async def test_level_action_no_template(
         calls,
         LightService.TURN_ON,
         {LightServiceArgument.BRIGHTNESS: brightness},
-        {ATTR_BRIGHTNESS: brightness, ATTR_BRIGHTNESS_PCT: brightness_pct},
+        {"brightness": brightness, "brightness_pct": brightness_pct},
         "set_level",
     )
 
@@ -1242,7 +1232,7 @@ async def test_temperature_action_no_template(
         calls,
         LightService.TURN_ON,
         {LightServiceArgument.COLOR_TEMP_KELVIN: 2898},
-        {ATTR_COLOR_TEMP_KELVIN: 2898},
+        {"color_temp_kelvin": 2898},
         "set_temperature",
     )
 
@@ -1330,6 +1320,7 @@ async def test_entity_picture_template(hass: HomeAssistant) -> None:
 @pytest.mark.parametrize(
     (
         "extra_config",
+        "service_argument",
         "attribute",
         "attribute_value",
         "expected_action",
@@ -1339,7 +1330,8 @@ async def test_entity_picture_template(hass: HomeAssistant) -> None:
     [
         (
             ON_OFF_HS_ACTIONS,
-            ATTR_HS_COLOR,
+            LightServiceArgument.HS_COLOR,
+            LightEntityStateAttribute.HS_COLOR,
             (40, 50),
             "set_hs",
             {"h": 40, "s": 50},
@@ -1347,7 +1339,8 @@ async def test_entity_picture_template(hass: HomeAssistant) -> None:
         ),
         (
             ON_OFF_RGB_ACTIONS,
-            ATTR_RGB_COLOR,
+            LightServiceArgument.RGB_COLOR,
+            LightEntityStateAttribute.RGB_COLOR,
             (160, 78, 192),
             "set_rgb",
             {"r": 160, "g": 78, "b": 192},
@@ -1355,7 +1348,8 @@ async def test_entity_picture_template(hass: HomeAssistant) -> None:
         ),
         (
             ON_OFF_RGBW_ACTIONS,
-            ATTR_RGBW_COLOR,
+            LightServiceArgument.RGBW_COLOR,
+            LightEntityStateAttribute.RGBW_COLOR,
             (160, 78, 192, 25),
             "set_rgbw",
             {"r": 160, "g": 78, "b": 192, "w": 25},
@@ -1363,7 +1357,8 @@ async def test_entity_picture_template(hass: HomeAssistant) -> None:
         ),
         (
             ON_OFF_RGBWW_ACTIONS,
-            ATTR_RGBWW_COLOR,
+            LightServiceArgument.RGBWW_COLOR,
+            LightEntityStateAttribute.RGBWW_COLOR,
             (160, 78, 192, 25, 50),
             "set_rgbww",
             {"r": 160, "g": 78, "b": 192, "cw": 25, "ww": 50},
@@ -1371,7 +1366,8 @@ async def test_entity_picture_template(hass: HomeAssistant) -> None:
         ),
         (
             ON_OFF_XY_ACTIONS,
-            ATTR_XY_COLOR,
+            LightServiceArgument.XY_COLOR,
+            LightEntityStateAttribute.XY_COLOR,
             (0.2, 0.5),
             "set_xy",
             {"x": 0.2, "y": 0.5},
@@ -1383,7 +1379,8 @@ async def test_entity_picture_template(hass: HomeAssistant) -> None:
 async def test_color_actions_no_template(
     hass: HomeAssistant,
     calls: list[ServiceCall],
-    attribute: str,
+    service_argument: LightServiceArgument,
+    attribute: LightEntityStateAttribute,
     attribute_value: tuple[int | float, ...],
     expected_action: str,
     expected_data: dict[str, int | float],
@@ -1397,7 +1394,7 @@ async def test_color_actions_no_template(
         hass,
         calls,
         LightService.TURN_ON,
-        {attribute: attribute_value},
+        {service_argument: attribute_value},
         expected_data,
         expected_action,
     )
@@ -1675,7 +1672,7 @@ async def test_all_colors_mode_no_template(
         calls,
         LightService.TURN_ON,
         {LightServiceArgument.COLOR_TEMP_KELVIN: 8130},
-        {ATTR_COLOR_TEMP_KELVIN: 8130, "color_temp": 123},
+        {"color_temp_kelvin": 8130, "color_temp": 123},
         "set_temperature",
     )
 
@@ -1755,7 +1752,7 @@ async def test_all_colors_mode_no_template(
         calls,
         LightService.TURN_ON,
         {LightServiceArgument.COLOR_TEMP_KELVIN: 4273},
-        {ATTR_COLOR_TEMP_KELVIN: 4273, "color_temp": 234},
+        {"color_temp_kelvin": 4273, "color_temp": 234},
         "set_temperature",
     )
 
@@ -1810,7 +1807,7 @@ async def test_effect_action(
         calls,
         LightService.TURN_ON,
         {LightServiceArgument.EFFECT: effect},
-        {ATTR_EFFECT: effect},
+        {"effect": effect},
         "set_effect",
     )
 
@@ -1953,6 +1950,43 @@ async def test_max_mireds_template(
     state = hass.states.get(TEST_LIGHT.entity_id)
     assert state is not None
     assert state.attributes.get("min_color_temp_kelvin") == expected_min_kelvin
+
+
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+@pytest.mark.parametrize(
+    "extra_config",
+    [
+        pytest.param({}, id="separate_templates"),
+        # Equal templates are rendered together with the first one set up
+        pytest.param({**SET_LEVEL_ACTION, "level": "{{ 120 }}"}, id="shared_template"),
+        pytest.param({"max_mireds": "{{ 120 }}"}, id="shared_with_bound"),
+    ],
+)
+async def test_temperature_validated_against_mireds_templates(
+    hass: HomeAssistant, style: ConfigurationStyle, extra_config: ConfigType
+) -> None:
+    """Test the temperature is validated against the rendered min/max mireds."""
+    await setup_entity(
+        hass,
+        TEST_LIGHT,
+        style,
+        1,
+        {
+            **ON_OFF_COLOR_TEMP_ACTIONS,
+            # 120 mireds is outside the default range, but inside the configured one
+            "temperature": "{{ 120 }}",
+            "min_mireds": "{{ 100 }}",
+            **extra_config,
+        },
+        "{{ true }}",
+    )
+    await async_trigger(hass, TEST_STATE_ENTITY_ID, STATE_ON)
+
+    state = hass.states.get(TEST_LIGHT.entity_id)
+    assert state.attributes["max_color_temp_kelvin"] == 10000
+    assert state.attributes["color_temp_kelvin"] == 8333
 
 
 @pytest.mark.parametrize("count", [1])
@@ -2685,10 +2719,12 @@ async def test_flow_preview(
             "state": "{{ 'on' }}",
             "turn_on": [],
             "turn_off": [],
+            "brightness_options": {"level": "{{ 100 }}", "set_level": []},
         },
     )
 
     assert state["state"] == STATE_ON
+    assert state["attributes"]["brightness"] == 100
 
 
 @pytest.mark.parametrize(
@@ -2732,7 +2768,15 @@ async def test_flow_preview(
                 "rgb_color": None,
                 "rgbw_color": None,
                 "rgbww_color": None,
-                "supported_color_modes": [ColorMode.COLOR_TEMP],
+                # Supported color modes come from the configuration
+                "supported_color_modes": [
+                    ColorMode.COLOR_TEMP,
+                    ColorMode.HS,
+                    ColorMode.RGB,
+                    ColorMode.RGBW,
+                    ColorMode.RGBWW,
+                    ColorMode.XY,
+                ],
                 "xy_color": None,
             },
         ),
@@ -2946,6 +2990,9 @@ async def test_restore_state(
         initial_attributes,
     )
 
+    await hass.async_start()
+    await hass.async_block_till_done()
+
     await async_trigger(
         hass,
         "sensor.test_state",
@@ -2954,6 +3001,160 @@ async def test_restore_state(
     )
 
     assert_state_and_attributes(hass, TEST_LIGHT, STATE_ON)
+
+
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+@pytest.mark.parametrize(
+    (
+        "saved_max_color_temp_kelvin",
+        "config",
+        "expected_color_temp_kelvin",
+        "expected_max_color_temp_kelvin",
+    ),
+    [
+        pytest.param(
+            10000,
+            {"min_mireds": "{{ 100 }}"},
+            8333,
+            10000,
+            id="range_kept",
+        ),
+        pytest.param(10000, {}, None, 6535, id="range_removed"),
+        # The light service does not limit an optimistic temperature to the range
+        pytest.param(6535, {}, 8333, 6535, id="outside_saved_range"),
+    ],
+)
+async def test_restore_temperature_outside_range(
+    hass: HomeAssistant,
+    style: ConfigurationStyle,
+    saved_max_color_temp_kelvin: int,
+    config: ConfigType,
+    expected_color_temp_kelvin: int | None,
+    expected_max_color_temp_kelvin: int,
+) -> None:
+    """Test a restored temperature only the saved range allowed is discarded."""
+    setup_mock_template_entity_restore_state(
+        hass,
+        TEST_LIGHT,
+        STATE_ON,
+        saved_extra_data={
+            "is_on": True,
+            "brightness": None,
+            "color_mode": ColorMode.COLOR_TEMP,
+            "color_temp_kelvin": 8333,
+            "effect_list": None,
+            "effect": None,
+            "hs_color": None,
+            "max_color_temp_kelvin": saved_max_color_temp_kelvin,
+            "min_color_temp_kelvin": 2000,
+            "rgb_color": None,
+            "rgbw_color": None,
+            "rgbww_color": None,
+            "supported_color_modes": [ColorMode.COLOR_TEMP],
+            "xy_color": None,
+        },
+    )
+
+    await setup_restore_template_entity(
+        hass,
+        TEST_LIGHT,
+        style,
+        {
+            "turn_on": [],
+            "turn_off": [],
+            "set_temperature": [],
+            **config,
+        },
+    )
+
+    await hass.async_start()
+    await hass.async_block_till_done()
+
+    assert_state_and_attributes(
+        hass,
+        TEST_LIGHT,
+        STATE_ON,
+        {
+            "color_temp_kelvin": expected_color_temp_kelvin,
+            "max_color_temp_kelvin": expected_max_color_temp_kelvin,
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+@pytest.mark.parametrize(
+    ("old_range", "color_temp_kelvin", "new_range", "expected_color_temp_kelvin"),
+    [
+        pytest.param((2000, 6535), 3000, (4000, 6535), None, id="range_excludes"),
+        # The inverted range falls back to the default range, which allows 5000 K
+        pytest.param((8000, 4000), 5000, (2000, 6535), 5000, id="inverted_to_valid"),
+        pytest.param((2000, 6535), 5000, (5500, 3000), 5000, id="valid_to_inverted"),
+    ],
+)
+async def test_optimistic_temperature_after_rendered_range(
+    hass: HomeAssistant,
+    style: ConfigurationStyle,
+    old_range: tuple[int, int],
+    color_temp_kelvin: int,
+    new_range: tuple[int, int],
+    expected_color_temp_kelvin: int | None,
+) -> None:
+    """Test an optimistic temperature is discarded when a rendered range excludes it."""
+    await setup_entity(
+        hass,
+        TEST_LIGHT,
+        style,
+        1,
+        {
+            "turn_on": [],
+            "turn_off": [],
+            "set_temperature": [],
+            "min_kelvin": (
+                f"{{{{ state_attr('{TEST_SENSOR_STATE_ENTITY_ID}', 'min') }}}}"
+            ),
+            "max_kelvin": (
+                f"{{{{ state_attr('{TEST_SENSOR_STATE_ENTITY_ID}', 'max') }}}}"
+            ),
+        },
+    )
+    await async_trigger(
+        hass,
+        TEST_SENSOR_STATE_ENTITY_ID,
+        "old",
+        {"min": old_range[0], "max": old_range[1]},
+    )
+
+    await hass.services.async_call(
+        light.DOMAIN,
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: TEST_LIGHT.entity_id,
+            LightServiceArgument.COLOR_TEMP_KELVIN: color_temp_kelvin,
+        },
+        blocking=True,
+    )
+    assert_state_and_attributes(
+        hass, TEST_LIGHT, STATE_ON, {"color_temp_kelvin": color_temp_kelvin}
+    )
+
+    # Both bounds render in one update, each applied on its own
+    await async_trigger(
+        hass,
+        TEST_SENSOR_STATE_ENTITY_ID,
+        "new",
+        {"min": new_range[0], "max": new_range[1]},
+    )
+
+    assert_state_and_attributes(
+        hass,
+        TEST_LIGHT,
+        STATE_ON,
+        {"color_temp_kelvin": expected_color_temp_kelvin},
+    )
 
 
 @pytest.mark.parametrize(

@@ -11,9 +11,8 @@ from switchbot import SwitchbotOperationError
 
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_RGB_COLOR,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -726,8 +725,8 @@ async def test_air_purifier_light_restore_state(
         state = hass.states.get(entity_id)
         assert state.state == STATE_ON
 
-        assert state.attributes.get(ATTR_BRIGHTNESS) == 13
-        assert state.attributes.get(ATTR_RGB_COLOR) == (2, 3, 4)
+        assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 13
+        assert state.attributes.get(LightEntityStateAttribute.RGB_COLOR) == (2, 3, 4)
 
 
 @pytest.mark.parametrize(
@@ -829,7 +828,10 @@ async def test_circulator_fan_pro_light_state(
         state = hass.states.get(entity_id)
         assert state is not None
         assert state.state == expected_state
-        assert state.attributes.get(ATTR_BRIGHTNESS) == expected_brightness
+        assert (
+            state.attributes.get(LightEntityStateAttribute.BRIGHTNESS)
+            == expected_brightness
+        )
         assert hass.states.get("sensor.test_name_battery") is not None
         assert (
             entity_registry.async_get("sensor.test_name_bluetooth_signal") is not None

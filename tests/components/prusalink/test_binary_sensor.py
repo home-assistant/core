@@ -4,10 +4,12 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.const import STATE_OFF, STATE_ON, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 
 @pytest.fixture(autouse=True)
@@ -21,14 +23,16 @@ def setup_binary_sensor_platform_only():
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_binary_sensors_no_job(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_api: None
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_api: None,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test sensors while no job active."""
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
 
-    state = hass.states.get("binary_sensor.workshop_mock_title_mmu")
-    assert state is not None
-    assert state.state == STATE_OFF
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
 
 async def test_status_connect_enabled_by_default(

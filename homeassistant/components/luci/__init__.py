@@ -4,6 +4,7 @@ from collections.abc import Collection
 from datetime import timedelta
 
 from openwrt_luci_rpc import OpenWrtRpc
+from openwrt_luci_rpc.exceptions import PageNotFoundError
 from requests.exceptions import ConnectionError as RequestsConnectionError
 
 from homeassistant.components.device_tracker.legacy import (
@@ -19,7 +20,11 @@ from homeassistant.const import (
     CONF_VERIFY_SSL,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryError,
+    ConfigEntryNotReady,
+)
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
 
 from .const import (
@@ -56,6 +61,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: LuciConfigEntry) -> None
     except (ConnectionError, RequestsConnectionError) as err:
         raise ConfigEntryNotReady(
             f"Cannot connect to router at {entry.data[CONF_HOST]}"
+        ) from err
+    except PageNotFoundError as err:
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="luci_mod_rpc_missing",
+            translation_placeholders={"host": entry.data[CONF_HOST]},
         ) from err
 
     coordinator = LuciCoordinator(hass, entry, router)

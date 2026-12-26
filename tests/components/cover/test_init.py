@@ -1,16 +1,21 @@
 """The tests for Cover."""
 
+from enum import StrEnum
+from types import ModuleType
 from typing import Any
 
 import pytest
 from pytest_homeassistant.common import (
     async_capture_events,
+    import_and_test_deprecated_constant,
+    import_and_test_deprecated_constant_enum,
     setup_test_component_platform,
 )
 
 from homeassistant.components import cover
 from homeassistant.components.cover import (
     CoverEntityFeature,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
     CoverState,
@@ -775,3 +780,113 @@ async def test_deprecated_is_closed(
         "The deprecated function is_closed was called. It will be removed in HA Core "
         "2027.10. Use hass.states.is_state(entity_id, 'closed') instead"
     ) in caplog.text
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param(
+            CoverEntityStateAttribute.CURRENT_POSITION, id="ATTR_CURRENT_POSITION"
+        ),
+        pytest.param(
+            CoverEntityStateAttribute.CURRENT_TILT_POSITION,
+            id="ATTR_CURRENT_TILT_POSITION",
+        ),
+        pytest.param(CoverEntityStateAttribute.IS_CLOSED, id="ATTR_IS_CLOSED"),
+        pytest.param(CoverServiceArgument.POSITION, id="ATTR_POSITION"),
+        pytest.param(CoverServiceArgument.SPEED, id="ATTR_SPEED"),
+        pytest.param(CoverServiceArgument.TILT_POSITION, id="ATTR_TILT_POSITION"),
+    ],
+)
+@pytest.mark.parametrize("module", [cover, cover.const])
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    replacement: StrEnum,
+    module: ModuleType,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, "ATTR_", "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    ("constant_name", "replacement_name", "replacement"),
+    [
+        pytest.param(
+            "SERVICE_CLOSE_COVER",
+            "CoverService.CLOSE",
+            CoverService.CLOSE,
+            id="SERVICE_CLOSE_COVER",
+        ),
+        pytest.param(
+            "SERVICE_CLOSE_COVER_TILT",
+            "CoverService.CLOSE_TILT",
+            CoverService.CLOSE_TILT,
+            id="SERVICE_CLOSE_COVER_TILT",
+        ),
+        pytest.param(
+            "SERVICE_OPEN_COVER",
+            "CoverService.OPEN",
+            CoverService.OPEN,
+            id="SERVICE_OPEN_COVER",
+        ),
+        pytest.param(
+            "SERVICE_OPEN_COVER_TILT",
+            "CoverService.OPEN_TILT",
+            CoverService.OPEN_TILT,
+            id="SERVICE_OPEN_COVER_TILT",
+        ),
+        pytest.param(
+            "SERVICE_SET_COVER_POSITION",
+            "CoverService.SET_POSITION",
+            CoverService.SET_POSITION,
+            id="SERVICE_SET_COVER_POSITION",
+        ),
+        pytest.param(
+            "SERVICE_SET_COVER_TILT_POSITION",
+            "CoverService.SET_TILT_POSITION",
+            CoverService.SET_TILT_POSITION,
+            id="SERVICE_SET_COVER_TILT_POSITION",
+        ),
+        pytest.param(
+            "SERVICE_STOP_COVER",
+            "CoverService.STOP",
+            CoverService.STOP,
+            id="SERVICE_STOP_COVER",
+        ),
+        pytest.param(
+            "SERVICE_STOP_COVER_TILT",
+            "CoverService.STOP_TILT",
+            CoverService.STOP_TILT,
+            id="SERVICE_STOP_COVER_TILT",
+        ),
+        pytest.param(
+            "SERVICE_TOGGLE",
+            "CoverService.TOGGLE",
+            CoverService.TOGGLE,
+            id="SERVICE_TOGGLE",
+        ),
+        pytest.param(
+            "SERVICE_TOGGLE_COVER_TILT",
+            "CoverService.TOGGLE_TILT",
+            CoverService.TOGGLE_TILT,
+            id="SERVICE_TOGGLE_COVER_TILT",
+        ),
+    ],
+)
+def test_deprecated_core_constant_reexports(
+    caplog: pytest.LogCaptureFixture,
+    constant_name: str,
+    replacement_name: str,
+    replacement: CoverService,
+) -> None:
+    """Test the deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant(
+        caplog,
+        cover,
+        constant_name,
+        replacement_name,
+        replacement,
+        "2028.2.0",
+    )

@@ -121,7 +121,7 @@ async def async_block_client_control_fn(
     hub: UnifiHub, obj_id: str, target: bool
 ) -> None:
     """Control network access of client."""
-    await hub.api.request(ClientBlockRequest.create(obj_id, not target))
+    await hub.api.request(ClientBlockRequest.create(obj_id, target))
 
 
 async def async_dpi_group_control_fn(hub: UnifiHub, obj_id: str, target: bool) -> None:
@@ -303,9 +303,9 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSwitchEntityDescription, ...] = (
         api_handler_fn=lambda api: api.clients,
         control_fn=async_block_client_control_fn,
         device_info_fn=async_client_device_info_fn,
-        event_is_on=set(CLIENT_UNBLOCKED),
+        event_is_on=set(CLIENT_BLOCKED),
         event_to_subscribe=CLIENT_BLOCKED + CLIENT_UNBLOCKED,
-        is_on_fn=lambda hub, client: not client.blocked,
+        is_on_fn=lambda hub, client: bool(client.blocked),
         object_fn=lambda api, obj_id: api.clients[obj_id],
         only_event_for_state_change=True,
         unique_id_fn=lambda hub, obj_id: f"block-{obj_id}",

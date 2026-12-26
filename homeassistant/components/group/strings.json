@@ -188,7 +188,7 @@
     },
     "uoms_not_matching_no_device_class": {
       "description": "Units of measurement `{uoms}` of input sensors `{source_entities}` are not compatible when not using a device class on sensor group `{entity_id}`.\n\nPlease correct the unit of measurement on the source entities or set a proper device class on the sensor group and reload the group sensor to fix this issue.",
-      "title": "Units of measurement are not correct"
+      "title": "[%key:component::group::issues::uoms_not_matching_device_class::title%]"
     }
   },
   "options": {
