@@ -4,6 +4,10 @@ from enum import IntEnum, StrEnum
 
 DOMAIN = "tessie"
 
+STREAM_DISCONNECT_GRACE_PERIOD = 60
+STREAM_FIELD_LOCKED = "Locked"
+STREAM_FIELD_CHARGE_PORT_LATCH = "ChargePortLatch"
+
 MODELS = {
     "model3": "Model 3",
     "modelx": "Model X",
