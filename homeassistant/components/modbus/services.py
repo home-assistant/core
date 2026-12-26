@@ -135,7 +135,11 @@ async def _async_stop_hub(service: ServiceCall) -> None:
 
 def _endpoint(hub: Mapping[str, Any]) -> tuple[bool, str | None, str | int]:
     """Return the endpoint of a hub."""
-    return (hub[CONF_TYPE] == SERIAL, hub.get(CONF_HOST), hub[CONF_PORT])
+    return (
+        hub[CONF_TYPE] == SERIAL,
+        hub[CONF_HOST].lower() if hub[CONF_TYPE] != SERIAL else None,
+        hub[CONF_PORT],
+    )
 
 
 async def async_import_yaml_hubs(

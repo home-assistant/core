@@ -427,7 +427,7 @@ class ModbusDeviceSubentryFlow(ConfigSubentryFlow):
             except probatio.Invalid:
                 errors["base"] = "invalid_device"
             else:
-                data[CONF_UNIQUE_ID] = ulid_now()
+                data[CONF_UNIQUE_ID] = data.get(CONF_UNIQUE_ID) or ulid_now()
                 self._entities.append({CONF_ENTITY_PLATFORM: platform.value, **data})
                 return self._show_next_menu()
         return self.async_show_form(

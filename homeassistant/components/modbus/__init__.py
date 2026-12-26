@@ -161,6 +161,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ModbusConfigEntry) -> No
     )
     entry.runtime_data = hub
     hass.data.setdefault(DATA_MODBUS_HUBS, {})[hub.name] = hub
+
+    async def _async_cleanup_hub() -> None:
+        """Close the hub and remove its registration."""
+        await hub.async_close()
+        hubs = hass.data.get(DATA_MODBUS_HUBS)
+        if hubs is not None and hubs.get(hub.name) is hub:
+            hubs.pop(hub.name)
+
+    entry.async_on_unload(_async_cleanup_hub)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     await hass.config_entries.async_forward_entry_setups(
         entry, tuple(platform for platform, _ in PLATFORMS)
