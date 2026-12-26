@@ -8,6 +8,7 @@ from aioopenexchangerates import (
     Client,
     OpenExchangeRatesAuthError,
     OpenExchangeRatesClientError,
+    OpenExchangeRatesNotAllowedError,
 )
 import probatio
 
@@ -78,6 +79,8 @@ class OpenExchangeRatesConfigFlow(ConfigFlow, domain=DOMAIN):
             info = await validate_input(self.hass, user_input)
         except OpenExchangeRatesAuthError:
             errors["base"] = "invalid_auth"
+        except OpenExchangeRatesNotAllowedError:
+            errors["base"] = "base_not_allowed"
         except OpenExchangeRatesClientError:
             errors["base"] = "cannot_connect"
         except TimeoutError:
