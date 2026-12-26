@@ -9,7 +9,7 @@
       "user": {
         "data": {
           "ignored_zones": "Zones to ignore",
-          "tolerance": "Tolerance distance",
+          "min_speed": "Minimum speed",
           "tracked_entities": "Devices or persons to track",
           "zone": "Zone to track distance to"
         }
@@ -38,7 +38,9 @@
           "towards": "[%key:component::proximity::entity::sensor::dir_of_travel::state::towards%]"
         }
       },
-      "nearest_dist_to_zone": { "name": "Nearest distance" }
+      "nearest_dist_to_zone": { "name": "Nearest distance" },
+      "nearest_speed": { "name": "Nearest speed" },
+      "speed": { "name": "{tracked_entity} speed" }
     }
   },
   "issues": {
@@ -59,7 +61,7 @@
       "init": {
         "data": {
           "ignored_zones": "[%key:component::proximity::config::step::user::data::ignored_zones%]",
-          "tolerance": "[%key:component::proximity::config::step::user::data::tolerance%]",
+          "min_speed": "[%key:component::proximity::config::step::user::data::min_speed%]",
           "tracked_entities": "[%key:component::proximity::config::step::user::data::tracked_entities%]",
           "zone": "[%key:component::proximity::config::step::user::data::zone%]"
         }
