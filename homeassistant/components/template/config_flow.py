@@ -93,16 +93,7 @@ from .const import (
     CONF_TURN_ON,
     DOMAIN,
 )
-from .cover import (
-    CLOSE_ACTION,
-    CONF_OPEN_AND_CLOSE,
-    CONF_POSITION,
-    CONF_SUPPORTED_SPEEDS,
-    OPEN_ACTION,
-    POSITION_ACTION,
-    STOP_ACTION,
-    async_create_preview_cover,
-)
+from .cover import COVER_OPTIONS, async_create_preview_cover
 from .device_tracker import (
     CONF_IN_ZONES,
     CONF_LOCATION_ACCURACY,
@@ -145,6 +136,7 @@ from .media_player import (
     async_create_preview_media_player,
 )
 from .number import CONF_SET_VALUE, async_create_preview_number
+from .options import TemplatePlatformOptions, collapsible_section
 from .select import CONF_SELECT_OPTION, async_create_preview_select
 from .sensor import async_create_preview_sensor
 from .switch import async_create_preview_switch
@@ -251,7 +243,6 @@ _ALARM_CONTROL_PANEL_CODE_SECTION = "code_options"
 _BINARY_SENSOR_DELAY_SECTION = "delay_options"
 _CLIMATE_HVAC_MODE_SECTION = "hvac_mode_options"
 _CLIMATE_TEMPERATURE_SECTION = "temperature_options"
-_COVER_POSITION_SECTION = "position_options"
 _FAN_SPEED_SECTION = "speed_options"
 _LIGHT_BRIGHTNESS_SECTION = "brightness_options"
 _LIGHT_HS_SECTION = "hs_options"
@@ -269,14 +260,28 @@ _WATER_HEATER_ON_OFF_SECTION = "on_off_actions"
 _WATER_HEATER_TEMPERATURE_SECTION = "temperature_options"
 _WEATHER_FORECAST_SECTION = "forecast_options"
 
+_PLATFORM_OPTIONS: dict[str, TemplatePlatformOptions] = {
+    Platform.COVER: COVER_OPTIONS,
+}
+
 # Device class can only be chosen when the entity is created.
 _CONFIG_DEVICE_CLASS_DOMAINS = (
     Platform.BUTTON,
-    Platform.COVER,
     Platform.EVENT,
     Platform.MEDIA_PLAYER,
     Platform.UPDATE,
 )
+
+
+def _platform_flow_schema(
+    platform_options: TemplatePlatformOptions,
+    flow_type: str,
+    options: Mapping[str, Any] | None,
+) -> tuple[dict[probatio.Marker, Any], dict[probatio.Marker, Any]]:
+    """Return the platform's form fields and its fields in the additional options."""
+    schema = platform_options.flow_schema(flow_type, options or {})
+    additional = schema.pop(probatio.Optional(CONF_ADDITIONAL_OPTIONS), None)
+    return schema, {} if additional is None else dict(additional.schema.schema)
 
 
 def generate_schema(
@@ -293,7 +298,7 @@ def generate_schema(
         schema |= {
             probatio.Optional(CONF_VALUE_TEMPLATE): selector.TemplateSelector(),
             probatio.Optional(CONF_DISARM_ACTION): selector.ActionSelector(),
-            probatio.Optional(_ALARM_CONTROL_PANEL_ARM_SECTION): _section(
+            probatio.Optional(_ALARM_CONTROL_PANEL_ARM_SECTION): collapsible_section(
                 {
                     probatio.Optional(CONF_ARM_AWAY_ACTION): selector.ActionSelector(),
                     probatio.Optional(
@@ -307,7 +312,7 @@ def generate_schema(
                     probatio.Optional(CONF_TRIGGER_ACTION): selector.ActionSelector(),
                 }
             ),
-            probatio.Optional(_ALARM_CONTROL_PANEL_CODE_SECTION): _section(
+            probatio.Optional(_ALARM_CONTROL_PANEL_CODE_SECTION): collapsible_section(
                 {
                     probatio.Optional(
                         CONF_CODE_ARM_REQUIRED, default=True
@@ -330,7 +335,7 @@ def generate_schema(
             probatio.Optional(CONF_DEVICE_CLASS): selector.DeviceClassSelector(
                 selector.DeviceClassSelectorConfig(domain=Platform.BINARY_SENSOR),
             ),
-            probatio.Optional(_BINARY_SENSOR_DELAY_SECTION): _section(
+            probatio.Optional(_BINARY_SENSOR_DELAY_SECTION): collapsible_section(
                 {
                     probatio.Optional(CONF_DELAY_ON): selector.DurationSelector(
                         selector.DurationSelectorConfig(allow_negative=False)
@@ -349,7 +354,7 @@ def generate_schema(
 
     if domain == Platform.CLIMATE:
         schema |= {
-            probatio.Required(_CLIMATE_HVAC_MODE_SECTION): _section(
+            probatio.Required(_CLIMATE_HVAC_MODE_SECTION): collapsible_section(
                 {
                     probatio.Required(CONF_HVAC_MODES): selector.TemplateSelector(),
                     probatio.Optional(CONF_HVAC_MODE): selector.TemplateSelector(),
@@ -357,7 +362,7 @@ def generate_schema(
                     probatio.Optional(CONF_HVAC_ACTION): selector.TemplateSelector(),
                 }
             ),
-            probatio.Optional(_CLIMATE_TEMPERATURE_SECTION): _section(
+            probatio.Optional(_CLIMATE_TEMPERATURE_SECTION): collapsible_section(
                 {
                     probatio.Optional(
                         CONF_CURRENT_TEMPERATURE
@@ -393,31 +398,12 @@ def generate_schema(
             ),
         }
 
-    if domain == Platform.COVER:
-        schema |= {
-            probatio.Optional(CONF_STATE): selector.TemplateSelector(),
-            probatio.Inclusive(
-                OPEN_ACTION, CONF_OPEN_AND_CLOSE
-            ): selector.ActionSelector(),
-            probatio.Inclusive(
-                CLOSE_ACTION, CONF_OPEN_AND_CLOSE
-            ): selector.ActionSelector(),
-            probatio.Optional(STOP_ACTION): selector.ActionSelector(),
-            probatio.Optional(_COVER_POSITION_SECTION): _section(
-                {
-                    probatio.Optional(CONF_POSITION): selector.TemplateSelector(),
-                    probatio.Optional(POSITION_ACTION): selector.ActionSelector(),
-                    probatio.Optional(CONF_SUPPORTED_SPEEDS): selector.SelectSelector(
-                        selector.SelectSelectorConfig(
-                            options=[],
-                            multiple=True,
-                            custom_value=True,
-                            mode=selector.SelectSelectorMode.DROPDOWN,
-                        )
-                    ),
-                }
-            ),
-        }
+    if (platform_options := _PLATFORM_OPTIONS.get(domain)) is not None:
+        platform_schema, platform_additional = _platform_flow_schema(
+            platform_options, flow_type, options
+        )
+        schema |= platform_schema
+        additional_options |= platform_additional
 
     if domain == Platform.DEVICE_TRACKER:
         schema |= {
@@ -440,7 +426,7 @@ def generate_schema(
             probatio.Optional(CONF_STATE): selector.TemplateSelector(),
             probatio.Required(CONF_ON_ACTION): selector.ActionSelector(),
             probatio.Required(CONF_OFF_ACTION): selector.ActionSelector(),
-            probatio.Optional(_FAN_SPEED_SECTION): _section(
+            probatio.Optional(_FAN_SPEED_SECTION): collapsible_section(
                 {
                     probatio.Optional(CONF_PERCENTAGE): selector.TemplateSelector(),
                     probatio.Optional(
@@ -486,19 +472,19 @@ def generate_schema(
             probatio.Optional(CONF_TEMPERATURE_ACTION): selector.ActionSelector(),
         }
         schema |= {
-            probatio.Optional(_LIGHT_BRIGHTNESS_SECTION): _section(
+            probatio.Optional(_LIGHT_BRIGHTNESS_SECTION): collapsible_section(
                 {
                     probatio.Optional(CONF_LEVEL): selector.TemplateSelector(),
                     probatio.Optional(CONF_LEVEL_ACTION): selector.ActionSelector(),
                 }
             ),
-            probatio.Optional(_LIGHT_HS_SECTION): _section(
+            probatio.Optional(_LIGHT_HS_SECTION): collapsible_section(
                 {
                     probatio.Optional(CONF_HS): selector.TemplateSelector(),
                     probatio.Optional(CONF_HS_ACTION): selector.ActionSelector(),
                 }
             ),
-            probatio.Optional(_LIGHT_COLOR_TEMPERATURE_SECTION): _section(
+            probatio.Optional(_LIGHT_COLOR_TEMPERATURE_SECTION): collapsible_section(
                 color_temperature
             ),
         }
@@ -517,7 +503,7 @@ def generate_schema(
             probatio.Optional(CONF_STATE): selector.TemplateSelector(),
             probatio.Optional(CONF_TURN_ON): selector.ActionSelector(),
             probatio.Optional(CONF_TURN_OFF): selector.ActionSelector(),
-            probatio.Optional(_MEDIA_PLAYER_VOLUME_SECTION): _section(
+            probatio.Optional(_MEDIA_PLAYER_VOLUME_SECTION): collapsible_section(
                 {
                     probatio.Optional(CONF_VOLUME_LEVEL): selector.TemplateSelector(),
                     probatio.Optional(
@@ -529,7 +515,7 @@ def generate_schema(
                     ): selector.ActionSelector(),
                 }
             ),
-            probatio.Optional(_MEDIA_PLAYER_MUTE_SECTION): _section(
+            probatio.Optional(_MEDIA_PLAYER_MUTE_SECTION): collapsible_section(
                 {
                     probatio.Optional(
                         CONF_IS_VOLUME_MUTED
@@ -539,7 +525,7 @@ def generate_schema(
                     ): selector.ActionSelector(),
                 }
             ),
-            probatio.Optional(_MEDIA_PLAYER_SOURCE_SECTION): _section(
+            probatio.Optional(_MEDIA_PLAYER_SOURCE_SECTION): collapsible_section(
                 {
                     probatio.Optional(CONF_SOURCE): selector.TemplateSelector(),
                     probatio.Optional(CONF_SOURCE_LIST): selector.TemplateSelector(),
@@ -548,7 +534,7 @@ def generate_schema(
                     ): selector.ActionSelector(),
                 }
             ),
-            probatio.Optional(_MEDIA_PLAYER_PLAYBACK_SECTION): _section(
+            probatio.Optional(_MEDIA_PLAYER_PLAYBACK_SECTION): collapsible_section(
                 {
                     probatio.Optional(
                         CONF_MEDIA_PLAY_ACTION
@@ -640,7 +626,7 @@ def generate_schema(
         schema |= {
             probatio.Optional(CONF_INSTALLED_VERSION): selector.TemplateSelector(),
             probatio.Optional(CONF_LATEST_VERSION): selector.TemplateSelector(),
-            probatio.Optional(_UPDATE_INSTALL_SECTION): _section(
+            probatio.Optional(_UPDATE_INSTALL_SECTION): collapsible_section(
                 {
                     probatio.Optional(CONF_INSTALL): selector.ActionSelector(),
                     probatio.Optional(CONF_IN_PROGRESS): selector.TemplateSelector(),
@@ -653,7 +639,7 @@ def generate_schema(
                     ): selector.BooleanSelector(),
                 }
             ),
-            probatio.Optional(_UPDATE_RELEASE_SECTION): _section(
+            probatio.Optional(_UPDATE_RELEASE_SECTION): collapsible_section(
                 {
                     probatio.Optional(CONF_TITLE): selector.TemplateSelector(),
                     probatio.Optional(
@@ -668,7 +654,7 @@ def generate_schema(
         schema |= {
             probatio.Optional(CONF_STATE): selector.TemplateSelector(),
             probatio.Required(CONF_START_ACTION): selector.ActionSelector(),
-            probatio.Optional(_VACUUM_FAN_SPEED_SECTION): _section(
+            probatio.Optional(_VACUUM_FAN_SPEED_SECTION): collapsible_section(
                 {
                     probatio.Optional(CONF_FAN_SPEED): selector.TemplateSelector(),
                     probatio.Optional(CONF_FAN_SPEED_LIST): selector.SelectSelector(
@@ -684,7 +670,7 @@ def generate_schema(
                     ): selector.ActionSelector(),
                 }
             ),
-            probatio.Optional(_VACUUM_COMMAND_ACTIONS_SECTION): _section(
+            probatio.Optional(_VACUUM_COMMAND_ACTIONS_SECTION): collapsible_section(
                 {
                     probatio.Optional(CONF_STOP_ACTION): selector.ActionSelector(),
                     probatio.Optional(CONF_PAUSE_ACTION): selector.ActionSelector(),
@@ -704,7 +690,7 @@ def generate_schema(
             probatio.Required(CONF_OPERATION_LIST): selector.TemplateSelector(),
             probatio.Optional(CONF_OPERATION_MODE): selector.TemplateSelector(),
             probatio.Required(SET_OPERATION_MODE_ACTION): selector.ActionSelector(),
-            probatio.Optional(_WATER_HEATER_ON_OFF_SECTION): _section(
+            probatio.Optional(_WATER_HEATER_ON_OFF_SECTION): collapsible_section(
                 {
                     probatio.Inclusive(
                         CONF_TURN_ON, "on_off_actions"
@@ -714,7 +700,7 @@ def generate_schema(
                     ): selector.ActionSelector(),
                 }
             ),
-            probatio.Optional(_WATER_HEATER_TEMPERATURE_SECTION): _section(
+            probatio.Optional(_WATER_HEATER_TEMPERATURE_SECTION): collapsible_section(
                 {
                     probatio.Optional(
                         CONF_WATER_HEATER_CURRENT_TEMPERATURE
@@ -752,7 +738,7 @@ def generate_schema(
                     ),
                 }
             ),
-            probatio.Optional(_WATER_HEATER_AWAY_MODE_SECTION): _section(
+            probatio.Optional(_WATER_HEATER_AWAY_MODE_SECTION): collapsible_section(
                 {
                     probatio.Optional(CONF_AWAY_MODE): selector.TemplateSelector(),
                     probatio.Optional(
@@ -777,7 +763,7 @@ def generate_schema(
                     sort=True,
                 ),
             ),
-            probatio.Optional(_WEATHER_FORECAST_SECTION): _section(
+            probatio.Optional(_WEATHER_FORECAST_SECTION): collapsible_section(
                 {
                     probatio.Optional(CONF_FORECAST_DAILY): selector.TemplateSelector(),
                     probatio.Optional(
@@ -805,7 +791,7 @@ def generate_schema(
 
     schema |= {
         probatio.Optional(CONF_DEVICE_ID): selector.DeviceSelector(),
-        probatio.Optional(CONF_ADDITIONAL_OPTIONS): _section(
+        probatio.Optional(CONF_ADDITIONAL_OPTIONS): collapsible_section(
             {
                 probatio.Optional(CONF_AVAILABILITY): selector.TemplateSelector(),
                 **appearance_options,
@@ -815,12 +801,6 @@ def generate_schema(
     }
 
     return probatio.Schema(schema)
-
-
-def _section(fields: dict[probatio.Marker, Any]) -> section:
-    """Return a section that is collapsed unless it has a required field."""
-    collapsed = not any(isinstance(key, probatio.Required) for key in fields)
-    return section(probatio.Schema(fields), {"collapsed": collapsed})
 
 
 def _section_fields(schema: probatio.Schema) -> dict[str, list[probatio.Marker]]:
@@ -862,6 +842,17 @@ def _nest_sections(
 options_schema = partial(generate_schema, flow_type="options")
 
 config_schema = partial(generate_schema, flow_type="config")
+
+
+def _stored_options_schema(
+    domain: str,
+) -> Callable[[SchemaCommonFlowHandler], Coroutine[Any, Any, probatio.Schema]]:
+    """Return the options schema for the options of the config entry."""
+
+    async def _schema(handler: SchemaCommonFlowHandler) -> probatio.Schema:
+        return options_schema(domain, options=handler.options)
+
+    return _schema
 
 
 async def _light_options_schema(handler: SchemaCommonFlowHandler) -> probatio.Schema:
@@ -971,6 +962,36 @@ async def _action_errors(
     return errors
 
 
+def _removed_options(template_type: str, user_input: Mapping[str, Any]) -> list[str]:
+    """Return the stored options the input removes without omitting them."""
+    removed_options: list[str] = []
+    if template_type == Platform.LIGHT and (
+        CONF_TEMPERATURE_KELVIN in user_input
+        or CONF_TEMPERATURE_ACTION not in user_input
+    ):
+        # The deprecated temperature is read only, it is removed by replacing it
+        # with temperature_kelvin or by removing the color temperature action
+        removed_options.append(CONF_TEMPERATURE)
+    if template_type == Platform.VACUUM and not user_input.get(CONF_FAN_SPEED_LIST):
+        # The frontend sends an empty list when all fan speeds are removed
+        removed_options.append(CONF_FAN_SPEED_LIST)
+    return removed_options
+
+
+def _kept_options(
+    template_type: str,
+    user_input: Mapping[str, Any],
+    stored_options: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Return the stored options the flattened input does not remove."""
+    removed_options = _removed_options(template_type, user_input)
+    return {
+        key: value
+        for key, value in stored_options.items()
+        if key not in removed_options
+    }
+
+
 def validate_user_input(
     template_type: str,
 ) -> Callable[
@@ -980,7 +1001,7 @@ def validate_user_input(
     """Do post validation of user input.
 
     For sensors: Validate unit of measurement.
-    For covers: Validate an open or set position action is set.
+    For platforms with option definitions: Validate the rules between options.
     For all domains: Validate actions like the entity does when it is set up.
     For climates, lights, media players, vacuums and water heaters: Validate
     options that require another option.
@@ -998,28 +1019,16 @@ def validate_user_input(
         if template_type == Platform.SENSOR:
             _validate_unit(user_input)
             _validate_state_class(user_input)
-        removed_options: list[str] = []
-        if template_type == Platform.LIGHT and (
-            CONF_TEMPERATURE_KELVIN in user_input
-            or CONF_TEMPERATURE_ACTION not in user_input
-        ):
-            # The deprecated temperature is read only, it is removed by replacing it
-            # with temperature_kelvin or by removing the color temperature action
-            removed_options.append(CONF_TEMPERATURE)
-        if template_type == Platform.VACUUM and not user_input.get(CONF_FAN_SPEED_LIST):
-            # The frontend sends an empty list when all fan speeds are removed
-            removed_options.append(CONF_FAN_SPEED_LIST)
+        removed_options = _removed_options(template_type, user_input)
         for option in removed_options:
             user_input.pop(option, None)
         for option, required_option, error in _REQUIRED_OPTIONS.get(template_type, ()):
             if option in user_input and required_option not in user_input:
                 raise SchemaFlowError(error)
-        if (
-            template_type == Platform.COVER
-            and OPEN_ACTION not in user_input
-            and POSITION_ACTION not in user_input
-        ):
-            raise SchemaFlowError("open_or_position_action_required")
+        if (platform_options := _PLATFORM_OPTIONS.get(template_type)) is not None:
+            platform_options.validate_flow_input(
+                user_input, _kept_options(template_type, user_input, handler.options)
+            )
         if await _action_errors(handler.parent_handler.hass, schema, user_input):
             raise SchemaFlowError("invalid_action")
         # Removed only now, so a rejected input keeps the options for the retry
@@ -1198,7 +1207,7 @@ OPTIONS_FLOW = {
         suggested_values=_options_suggested_values,
     ),
     Platform.COVER: SchemaFlowFormStep(
-        options_schema(Platform.COVER),
+        _stored_options_schema(Platform.COVER),
         preview="template",
         validate_user_input=validate_user_input(Platform.COVER),
         suggested_values=_options_suggested_values,
@@ -1359,7 +1368,10 @@ async def ws_start_preview(
     """Generate a preview."""
 
     async def _validate(
-        schema: probatio.Schema, domain: str, user_input: dict[str, Any]
+        schema: probatio.Schema,
+        domain: str,
+        user_input: dict[str, Any],
+        stored_options: Mapping[str, Any],
     ) -> Any:
         errors = {}
         key: probatio.Marker
@@ -1403,15 +1415,15 @@ async def ws_start_preview(
                 tcv.requires_option(option, required_option)(required_input)
             except probatio.Invalid as ex:
                 errors[option] = str(ex.msg)
-        if domain == Platform.COVER:
-            try:
-                probatio.AtLeastOne(OPEN_ACTION, POSITION_ACTION)(user_input)
-            except probatio.Invalid as ex:
-                errors[OPEN_ACTION] = str(ex.msg)
+        if (platform_options := _PLATFORM_OPTIONS.get(domain)) is not None:
+            errors |= platform_options.preview_errors(
+                user_input, _kept_options(domain, user_input, stored_options)
+            )
 
         return await _action_errors(hass, schema, user_input) | errors
 
     entity_registry_entry: er.RegistryEntry | None = None
+    stored_options: Mapping[str, Any] = {}
     if msg["flow_type"] == "config_flow":
         flow_status = hass.config_entries.flow.async_get(msg["flow_id"])
         template_type = flow_status["step_id"]
@@ -1425,6 +1437,7 @@ async def ws_start_preview(
             raise HomeAssistantError
         template_type = config_entry.options["template_type"]
         name = config_entry.options["name"]
+        stored_options = config_entry.options
         schema = options_schema(template_type, options=config_entry.options)
         entity_registry = er.async_get(hass)
         entries = er.async_entries_for_config_entry(
@@ -1436,7 +1449,7 @@ async def ws_start_preview(
     # A placeholder subscription that closing the connection or unsubscribing
     # removes during the await
     connection.subscriptions[msg["id"]] = lambda: None
-    errors = await _validate(schema, template_type, msg["user_input"])
+    errors = await _validate(schema, template_type, msg["user_input"], stored_options)
     if connection.subscriptions.pop(msg["id"], None) is None:
         connection.send_result(msg["id"])
         return
@@ -1480,9 +1493,13 @@ async def ws_start_preview(
         )
         return
 
-    preview_entity = CREATE_PREVIEW_ENTITY[template_type](
-        hass, name, _flatten_sections(schema, msg["user_input"])
-    )
+    preview_config = _flatten_sections(schema, msg["user_input"])
+    if (platform_options := _PLATFORM_OPTIONS.get(template_type)) is not None:
+        preview_config = platform_options.with_hidden_options(
+            preview_config,
+            _kept_options(template_type, preview_config, stored_options),
+        )
+    preview_entity = CREATE_PREVIEW_ENTITY[template_type](hass, name, preview_config)
     preview_entity.hass = hass
     preview_entity.registry_entry = entity_registry_entry
 
