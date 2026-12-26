@@ -3,6 +3,7 @@
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
+from propcache.api import cached_property
 from tplink_omada_client import OmadaClient, OmadaSiteClient
 from tplink_omada_client.devices import OmadaListDevice, OmadaSwitch
 
@@ -20,11 +21,16 @@ from .coordinator import (
 )
 
 if TYPE_CHECKING:
+    from asyncio import Task
+
     from . import OmadaConfigEntry
 
 
 class OmadaSiteController:
     """Controller for the Omada SDN site."""
+
+    device_tracker_setup_task: Task[None] | None = None
+    device_trackers_loaded = False
 
     _gateway_coordinator: OmadaGatewayCoordinator | None = None
     _vpn_policies_coordinator: OmadaVpnPoliciesCoordinator | None = None
@@ -52,18 +58,11 @@ class OmadaSiteController:
         self._devices_coordinator = OmadaDevicesCoordinator(
             hass, config_entry, omada_client
         )
-        self._clients_coordinator = OmadaClientsCoordinator(
-            hass, config_entry, omada_client
-        )
-        self._known_clients_coordinator = OmadaKnownClientsCoordinator(
-            hass, config_entry, omada_client
-        )
 
     async def initialize_first_refresh(self) -> None:
-        """Initialize the all coordinators, and perform first refresh."""
+        """Initialize equipment coordinators and perform the first refresh."""
         await self._controller_status_coordinator.async_config_entry_first_refresh()
         await self._controller_update_coordinator.async_request_refresh()
-        await self._known_clients_coordinator.async_config_entry_first_refresh()
         await self._devices_coordinator.async_config_entry_first_refresh()
 
         devices = self._devices_coordinator.data.values()
@@ -78,7 +77,21 @@ class OmadaSiteController:
             )
             await self._vpn_policies_coordinator.async_config_entry_first_refresh()
 
-        await self.clients_coordinator.async_config_entry_first_refresh()
+    async def async_refresh_clients(self) -> bool:
+        """Fetch the client data the trackers need and return if it is available."""
+        known_clients_coordinator = self.known_clients_coordinator
+        if known_clients_coordinator.data_or_none is None:
+            await known_clients_coordinator.async_refresh()
+            if not known_clients_coordinator.last_update_success:
+                return False
+            # Keep the client history on its normal refresh interval, so that
+            # retries only query the connected clients.
+            self._config_entry.async_on_unload(
+                known_clients_coordinator.async_add_listener(lambda: None)
+            )
+
+        await self.clients_coordinator.async_refresh()
+        return self.clients_coordinator.last_update_success
 
     async def async_register_device_entities(
         self,
@@ -164,15 +177,19 @@ class OmadaSiteController:
         """Gets the coordinator for site's devices."""
         return self._devices_coordinator
 
-    @property
+    @cached_property
     def clients_coordinator(self) -> OmadaClientsCoordinator:
         """Gets the coordinator for site's clients."""
-        return self._clients_coordinator
+        return OmadaClientsCoordinator(
+            self._hass, self._config_entry, self._omada_client
+        )
 
-    @property
+    @cached_property
     def known_clients_coordinator(self) -> OmadaKnownClientsCoordinator:
         """Gets the coordinator for all clients known to the controller."""
-        return self._known_clients_coordinator
+        return OmadaKnownClientsCoordinator(
+            self._hass, self._config_entry, self._omada_client
+        )
 
     @property
     def vpn_policies_coordinator(self) -> OmadaVpnPoliciesCoordinator | None:

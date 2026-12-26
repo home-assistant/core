@@ -33,6 +33,7 @@ async def async_setup_entry(
 
     site_id = config_entry.data[CONF_SITE]
     known_clients_coordinator = controller.known_clients_coordinator
+    clients_coordinator = controller.clients_coordinator
 
     added_unique_ids: set[str] = set()
 
@@ -67,7 +68,7 @@ async def async_setup_entry(
                 continue
             entities.append(
                 OmadaClientScannerEntity(
-                    site_id, client.mac, client.name, controller.clients_coordinator
+                    site_id, client.mac, client.name, clients_coordinator
                 )
             )
         return entities
