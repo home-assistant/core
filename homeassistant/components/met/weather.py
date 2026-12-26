@@ -24,11 +24,10 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er, sun
-from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.unit_system import METRIC_SYSTEM
 
-from .const import CONDITIONS_MAP, CONF_TRACK_HOME, DEFAULT_NAME, DOMAIN, FORECAST_MAP
+from .const import CONDITIONS_MAP, CONF_TRACK_HOME, DOMAIN, FORECAST_MAP
 from .coordinator import MetDataUpdateCoordinator, MetWeatherConfigEntry
 
 PARALLEL_UPDATES = 0
@@ -44,12 +43,8 @@ async def async_setup_entry(
     entity_registry = er.async_get(hass)
 
     is_metric = hass.config.units is METRIC_SYSTEM
-    if config_entry.data.get(CONF_TRACK_HOME, False):
-        device_name = hass.config.location_name
-    else:
-        device_name = config_entry.title
 
-    entities = [MetWeather(coordinator, config_entry, device_name, is_metric)]
+    entities = [MetWeather(coordinator, config_entry, is_metric)]
 
     # Remove hourly entity from legacy config entries
     if hourly_entity_id := entity_registry.async_get_entity_id(
@@ -102,7 +97,6 @@ class MetWeather(SingleCoordinatorWeatherEntity[MetDataUpdateCoordinator]):
         self,
         coordinator: MetDataUpdateCoordinator,
         config_entry: MetWeatherConfigEntry,
-        device_name: str,
         is_metric: bool,
     ) -> None:
         """Initialise the platform with a data instance and site."""
@@ -110,14 +104,7 @@ class MetWeather(SingleCoordinatorWeatherEntity[MetDataUpdateCoordinator]):
         self._attr_unique_id = _calculate_unique_id(config_entry.data, False)
         self._config = config_entry.data
         self._is_metric = is_metric
-        self._attr_device_info = DeviceInfo(
-            name=device_name,
-            entry_type=DeviceEntryType.SERVICE,
-            identifiers={(DOMAIN, config_entry.entry_id)},
-            manufacturer=DEFAULT_NAME,
-            model="Forecast",
-            configuration_url="https://www.met.no/en",
-        )
+        self._attr_device_info = coordinator.device_info
         self._attr_track_home = self._config.get(CONF_TRACK_HOME, False)
 
     @property

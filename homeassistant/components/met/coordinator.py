@@ -1,7 +1,7 @@
 """DataUpdateCoordinator for Met.no integration."""
 
 from collections.abc import Callable, Mapping
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
 from random import randrange
 from typing import Any, Self, override
@@ -19,10 +19,11 @@ from homeassistant.const import (
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_TRACK_HOME, DOMAIN
+from .const import CONF_TRACK_HOME, DEFAULT_NAME, DOMAIN
 
 # Dedicated Home Assistant endpoint - do not change!
 URL = "https://aa015h6buqvih86i1.api.met.no/weatherapi/locationforecast/2.0/complete"
@@ -47,6 +48,9 @@ class MetWeatherData:
         self.current_weather_data: dict = {}
         self.daily_forecast: list[dict] = []
         self.hourly_forecast: list[dict] = []
+        self.latitude: float | None = None
+        self.longitude: float | None = None
+        self.last_retrieval: datetime | None = None
         self._coordinates: dict[str, str] | None = None
 
     def set_coordinates(self) -> bool:
@@ -76,9 +80,22 @@ class MetWeatherData:
 
     async def fetch_data(self) -> Self:
         """Fetch data from API - (current weather and forecast)."""
-        resp = await self._weather_data.fetching_data()
+        weather_data = self._weather_data
+        previous_next_fetch = weather_data.next_fetch_at
+        resp = await weather_data.fetching_data()
         if not resp:
             raise CannotConnect
+        # The library also reports success when it serves its cache, and the
+        # location can have changed while waiting for the response.
+        if (
+            weather_data is self._weather_data
+            and weather_data.next_fetch_at != previous_next_fetch
+        ):
+            self.last_retrieval = dt_util.utcnow()
+        geometry = (self._weather_data.data or {}).get("geometry")
+        self.longitude, self.latitude = (
+            geometry["coordinates"][:2] if geometry else (None, None)
+        )
         self.current_weather_data = self._weather_data.get_current_weather()
         time_zone = dt_util.get_default_time_zone()
         self.daily_forecast = self._weather_data.get_forecast(time_zone, False, 0)
@@ -109,6 +126,19 @@ class MetDataUpdateCoordinator(DataUpdateCoordinator[MetWeatherData]):
             config_entry=config_entry,
             name=DOMAIN,
             update_interval=update_interval,
+        )
+
+        self.device_info = DeviceInfo(
+            name=(
+                hass.config.location_name
+                if config_entry.data.get(CONF_TRACK_HOME, False)
+                else config_entry.title
+            ),
+            entry_type=DeviceEntryType.SERVICE,
+            identifiers={(DOMAIN, config_entry.entry_id)},
+            manufacturer=DEFAULT_NAME,
+            model="Forecast",
+            configuration_url="https://www.met.no/en",
         )
 
     @override
