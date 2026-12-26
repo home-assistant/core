@@ -1263,7 +1263,7 @@ gpiozero==1.6.2
 gps3==0.33.3
 
 # homeassistant.components.grandstream_home
-grandstream-home-api==0.1.10
+grandstream-home-api==0.1.13
 
 # homeassistant.components.gree
 greeclimate==4.3.6
