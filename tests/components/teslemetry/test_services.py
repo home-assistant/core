@@ -3,13 +3,14 @@
 from copy import deepcopy
 from datetime import time
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from tesla_fleet_api.const import NavigationOrder
 from tesla_fleet_api.exceptions import InvalidResource
 from tesla_fleet_api.tesla.powerwall import (
     PowerwallCommandError,
@@ -35,6 +36,7 @@ from homeassistant.const import (
     CONF_LONGITUDE,
     CONF_PASSWORD,
     CommonServiceArgument,
+    Platform,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -43,9 +45,10 @@ from homeassistant.helpers import (
     entity_registry as er,
     issue_registry as ir,
 )
+from homeassistant.util.yaml import parse_yaml
 
 from . import mock_config_entry, setup_platform
-from .const import COMMAND_ERROR, COMMAND_OK, METADATA, SITE_INFO
+from .const import COMMAND_ERROR, COMMAND_OK, METADATA, SITE_INFO, VIN
 
 lat = -27.9699373
 lon = 153.3726526
@@ -556,6 +559,78 @@ async def test_service_validation_errors(
             blocking=True,
         )
     assert exc_info.value.translation_key == "service_device_wrong_domain"
+
+
+@pytest.mark.parametrize(
+    ("data", "expected_order"),
+    [
+        pytest.param({}, NavigationOrder.REPLACE, id="omitted"),
+        pytest.param({"order": 0}, NavigationOrder.REPLACE, id="unknown"),
+        pytest.param({"order": 1}, NavigationOrder.REPLACE, id="replace"),
+        pytest.param({"order": 2}, NavigationOrder.PREPEND, id="prepend"),
+        pytest.param({"order": 3}, NavigationOrder.APPEND, id="append"),
+    ],
+)
+async def test_navigation_order(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    data: dict[str, int],
+    expected_order: NavigationOrder,
+) -> None:
+    """Test the Fleet API's trip order numbers reach the library as its enum."""
+    await setup_platform(hass)
+    vehicle_device = entity_registry.async_get("sensor.test_charging").device_id
+
+    with patch(
+        "tesla_fleet_api.teslemetry.Vehicle.navigation_gps_request",
+        return_value=COMMAND_OK,
+    ) as navigation_gps_request:
+        await hass.services.async_call(
+            DOMAIN,
+            TeslemetryService.NAVIGATION_GPS_REQUEST,
+            {
+                CommonServiceArgument.DEVICE_ID: vehicle_device,
+                TeslemetryServiceArgument.GPS: {
+                    CONF_LATITUDE: lat,
+                    CONF_LONGITUDE: lon,
+                },
+                **data,
+            },
+            blocking=True,
+        )
+    navigation_gps_request.assert_awaited_once_with(
+        lat=lat, lon=lon, order=expected_order
+    )
+
+
+async def test_navigation_order_out_of_range(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test a trip order number the Fleet API does not define is refused."""
+    await setup_platform(hass)
+    vehicle_device = entity_registry.async_get("sensor.test_charging").device_id
+
+    with (
+        patch(
+            "tesla_fleet_api.teslemetry.Vehicle.navigation_gps_request",
+            return_value=COMMAND_OK,
+        ) as navigation_gps_request,
+        pytest.raises(probatio.Invalid, match="order"),
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            TeslemetryService.NAVIGATION_GPS_REQUEST,
+            {
+                CommonServiceArgument.DEVICE_ID: vehicle_device,
+                TeslemetryServiceArgument.GPS: {
+                    CONF_LATITUDE: lat,
+                    CONF_LONGITUDE: lon,
+                },
+                TeslemetryServiceArgument.ORDER: 4,
+            },
+            blocking=True,
+        )
+    navigation_gps_request.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -1199,3 +1274,125 @@ async def test_battery_services_other_invalid_resource(
         )
         is None
     )
+
+
+@pytest.mark.parametrize(
+    ("service", "enable", "command", "pin_field"),
+    [
+        pytest.param(
+            TeslemetryService.VALET_MODE,
+            True,
+            "set_valet_mode",
+            "password",
+            id="valet_mode_on",
+        ),
+        pytest.param(
+            TeslemetryService.VALET_MODE,
+            False,
+            "set_valet_mode",
+            "password",
+            id="valet_mode_off",
+        ),
+        pytest.param(
+            TeslemetryService.SPEED_LIMIT,
+            True,
+            "speed_limit_activate",
+            "pin",
+            id="speed_limit_on",
+        ),
+        pytest.param(
+            TeslemetryService.SPEED_LIMIT,
+            False,
+            "speed_limit_deactivate",
+            "pin",
+            id="speed_limit_off",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("pin", "sent"),
+    [
+        pytest.param("0123", "0123", id="leading_zero"),
+        pytest.param(1000, "1000", id="lowest_number"),
+        pytest.param(9999, "9999", id="highest_number"),
+        pytest.param(1234.0, "1234", id="number_selector_float"),
+    ],
+)
+async def test_pin_reaches_command(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_request: AsyncMock,
+    service: TeslemetryService,
+    enable: bool,
+    command: str,
+    pin_field: str,
+    pin: str | float,
+    sent: str,
+) -> None:
+    """Test a PIN keeps its leading zero, and numbers in automations still work."""
+    entry = await setup_platform(hass, [Platform.LOCK])
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, VIN), entry.entry_id
+    )
+    assert device
+
+    await hass.services.async_call(
+        DOMAIN,
+        service,
+        {
+            CommonServiceArgument.DEVICE_ID: device.id,
+            TeslemetryServiceArgument.ENABLE: enable,
+            TeslemetryServiceArgument.PIN: pin,
+        },
+        blocking=True,
+    )
+
+    assert [
+        call.kwargs["json"][pin_field]
+        for call in mock_request.call_args_list
+        if call.args[1] == f"api/1/vehicles/{VIN}/command/{command}"
+    ] == [sent]
+
+
+@pytest.mark.parametrize(
+    "service", [TeslemetryService.VALET_MODE, TeslemetryService.SPEED_LIMIT]
+)
+@pytest.mark.parametrize(
+    "pin_yaml",
+    [
+        # YAML reads this as octal 83, so the typed PIN is already lost
+        pytest.param("0123", id="unquoted_leading_zero"),
+        pytest.param("10000", id="long_number"),
+        pytest.param("'123'", id="short_text"),
+        pytest.param("'01234'", id="long_text"),
+        pytest.param("'12a4'", id="letter"),
+    ],
+)
+async def test_invalid_pin_refused(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_request: AsyncMock,
+    service: TeslemetryService,
+    pin_yaml: str,
+) -> None:
+    """Test a PIN that is not four digits is refused with a hint about quotes."""
+    entry = await setup_platform(hass, [Platform.LOCK])
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, VIN), entry.entry_id
+    )
+    assert device
+    mock_request.reset_mock()
+
+    with pytest.raises(probatio.Invalid, match='in quotes, such as "0123"'):
+        await hass.services.async_call(
+            DOMAIN,
+            service,
+            {
+                CommonServiceArgument.DEVICE_ID: device.id,
+                TeslemetryServiceArgument.ENABLE: True,
+                TeslemetryServiceArgument.PIN: parse_yaml(pin_yaml),
+            },
+            blocking=True,
+        )
+
+    mock_request.assert_not_called()

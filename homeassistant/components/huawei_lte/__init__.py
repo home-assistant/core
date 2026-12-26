@@ -17,7 +17,7 @@ from huawei_lte_api.exceptions import (
     ResponseErrorLoginRequiredException,
     ResponseErrorNotSupportedException,
 )
-from requests.exceptions import Timeout
+from requests.exceptions import RequestException, Timeout
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
@@ -72,9 +72,11 @@ from .const import (
     KEY_NET_CURRENT_PLMN,
     KEY_NET_NET_MODE,
     KEY_SMS_SMS_COUNT,
+    KEY_SMS_SMS_LIST,
     KEY_WLAN_HOST_LIST,
     KEY_WLAN_WIFI_FEATURE_SWITCH,
     KEY_WLAN_WIFI_GUEST_NETWORK_SWITCH,
+    SMS_LIST_PAGE_SIZE,
     UPDATE_SIGNAL,
 )
 from .services import async_setup_services
@@ -91,6 +93,7 @@ PLATFORMS = [
     Platform.BINARY_SENSOR,
     Platform.BUTTON,
     Platform.DEVICE_TRACKER,
+    Platform.EVENT,
     Platform.SELECT,
     Platform.SENSOR,
     Platform.SWITCH,
@@ -193,7 +196,9 @@ class Router:
             self.subscriptions.pop(key)
         finally:
             self.inflight_gets.discard(key)
-            _LOGGER.debug("%s=%s", key, self.data.get(key))
+            # Keep SMS contents and phone numbers out of the integration's logs
+            if key != KEY_SMS_SMS_LIST:
+                _LOGGER.debug("%s=%s", key, self.data.get(key))
 
     def update(self) -> None:
         """Update router data."""
@@ -227,6 +232,21 @@ class Router:
         self._get_data(KEY_NET_CURRENT_PLMN, self.client.net.current_plmn)
         self._get_data(KEY_NET_NET_MODE, self.client.net.net_mode)
         self._get_data(KEY_SMS_SMS_COUNT, self.client.sms.sms_count)
+
+        def get_sms_list() -> Any:
+            try:
+                return self.client.sms.get_sms_list(read_count=SMS_LIST_PAGE_SIZE)
+            except Exception:
+                # The event entity must not look available when it cannot
+                # receive messages
+                self.data.pop(KEY_SMS_SMS_LIST, None)
+                raise
+
+        # The inbox is opt-in, its failures must not stall the other updates
+        try:
+            self._get_data(KEY_SMS_SMS_LIST, get_sms_list)
+        except RequestException, ResponseErrorException:
+            _LOGGER.debug("Failed to get the SMS list", exc_info=True)
         self._get_data(KEY_LAN_HOST_INFO, self.client.lan.host_info)
         if self.data.get(KEY_LAN_HOST_INFO):
             # LAN host info includes everything in WLAN host list

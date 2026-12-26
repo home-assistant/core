@@ -4,8 +4,8 @@ rules:
     status: exempt
     comment: The integration does not provide actions.
   appropriate-polling: done
-  brands: todo
-  common-modules: todo
+  brands: done
+  common-modules: done
   config-flow: done
   config-flow-test-coverage: done
   dependency-transparency: done
@@ -47,7 +47,7 @@ rules:
   reauthentication-flow:
     status: exempt
     comment: The integration does not require authentication.
-  test-coverage: todo
+  test-coverage: done
 
   # Gold
   devices: todo
@@ -66,7 +66,7 @@ rules:
   entity-device-class: todo
   entity-disabled-by-default: todo
   entity-translations: todo
-  exception-translations: todo
+  exception-translations: done
   icon-translations: todo
   reconfiguration-flow: done
   repair-issues: todo
