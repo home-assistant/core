@@ -81,7 +81,7 @@ async def async_setup_entry(
         room_name = getattr(pv_entry.room_data.get(shade.room_id), ATTR_NAME, "")
         entities.extend(
             PowerviewShadeButton(
-                pv_entry.coordinator,
+                pv_entry.shade_coordinator,
                 pv_entry.device_info,
                 room_name,
                 shade,
