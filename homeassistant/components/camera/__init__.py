@@ -89,6 +89,7 @@ from .webrtc import (
     WebRTCMessage,
     WebRTCSendMessage,
     async_call_webrtc_provider,
+    async_refresh_webrtc_providers,
     async_register_webrtc_provider,
     async_register_ws,
 )
@@ -160,6 +161,7 @@ __all__ = [
     "async_get_mjpeg_stream",
     "async_get_still_stream",
     "async_get_stream_source",
+    "async_refresh_webrtc_providers",
     "async_register_webrtc_provider",
     "async_request_stream",
     "get_camera_from_entity_id",
