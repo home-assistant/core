@@ -17,6 +17,7 @@
     'last_update_success': True,
     'options': dict({
       'avoid_ferries': False,
+      'avoid_highways': False,
       'avoid_subscription_roads': False,
       'avoid_toll_roads': False,
       'base_coordinates': '**REDACTED**',
