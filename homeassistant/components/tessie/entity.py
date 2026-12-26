@@ -145,7 +145,7 @@ class TessieStreamEntity(Entity):
     _poll_received: bool = False
     _live_updates = 0
     _last_live_update_at: float = 0.0
-    _last_live_update_has_ts: bool = False
+    _undated_live_update: bool = False
     _last_stream_valid: bool = True
     _command_sequence = 0
     _last_successful_command = 0
@@ -169,10 +169,9 @@ class TessieStreamEntity(Entity):
         self.vin = vehicle.vin
         self._session = vehicle.data_coordinator.session
         self._api_key = vehicle.data_coordinator.api_key
-        self._initial_data = vehicle.data_coordinator.data
         self.key = key
         self.data_key = data_key or key
-        self._record_snapshot_timestamp(self._initial_data)
+        self._record_snapshot_timestamp(vehicle.data_coordinator.data)
         self._attr_translation_key = key
         self._attr_unique_id = f"{vehicle.vin}-{key}"
         self._attr_device_info = vehicle.device
@@ -268,6 +267,8 @@ class TessieStreamEntity(Entity):
             is_resend = bool(metadata and metadata.get("isResend"))
             frame_ts = self._frame_timestamp_ms()
             last_vehicle_ts = max(self._last_stream_ts_ms, self._last_snapshot_ts_ms)
+            if is_resend and self._undated_live_update:
+                return
             if (
                 is_resend
                 and frame_ts is None
@@ -292,7 +293,7 @@ class TessieStreamEntity(Entity):
                 if not is_resend:
                     self._live_updates += 1
                     self._last_live_update_at = time.monotonic()
-                    self._last_live_update_has_ts = frame_ts is not None
+                    self._undated_live_update = frame_ts is None
                 self._last_stream_valid = True
                 self._command_pending = False
                 if frame_ts is not None:
@@ -343,7 +344,7 @@ class TessieStreamEntity(Entity):
             and self._last_stream_valid
             and (
                 snapshot_ts is None
-                or not self._last_live_update_has_ts
+                or self._undated_live_update
                 or (
                     self._last_stream_ts_ms > 0
                     and snapshot_ts <= self._last_stream_ts_ms
@@ -371,12 +372,12 @@ class TessieStreamEntity(Entity):
         elif 0 < self._last_stream_ts_ms == snapshot_ts and self._last_stream_valid:
             self._restore_available()
             return True
-        self._initial_data = data
         self._apply_snapshot(data)
         self._last_stream_valid = True
         self._command_pending = False
         self._attr_available = True
         if snapshot_ts is not None:
+            self._undated_live_update = False
             self._last_snapshot_ts_ms = max(self._last_snapshot_ts_ms, snapshot_ts)
         self.async_write_ha_state()
         return True
@@ -442,16 +443,11 @@ class TessieStreamEntity(Entity):
                 # The poll succeeded but did not report this field.
                 self._apply_snapshot(coordinator.data)
                 self._attr_available = True
-                self._last_stream_valid = False
                 self.async_write_ha_state()
                 return
         if self._attr_available:
             self._attr_available = False
             self.async_write_ha_state()
-
-    def get_initial(self, key: str | None = None, default: Any = None) -> Any:
-        """Return an initial value from the startup /state snapshot."""
-        return self._initial_data.get(key or self.data_key, default)
 
     @callback
     def _handle_command_refresh(self) -> None:

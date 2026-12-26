@@ -74,23 +74,24 @@ class TessieStateUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.vin = vin
         self.session = async_get_clientsession(hass)
         self.data = flatten(data)
+        self._queued_snapshots: set[CALLBACK_TYPE] = set()
         self._refresh_callbacks: set[CALLBACK_TYPE] = set()
 
     async def async_request_snapshot(self, listener: CALLBACK_TYPE) -> None:
         """Deliver a manual update even if the coordinator debounces the request."""
-        self._refresh_callbacks.add(listener)
+        self._queued_snapshots.add(listener)
+        # Removing the last coordinator listener cancels debounced reads.
+        if self._snapshot_unsub is None:
+            self._snapshot_unsub = self.async_add_listener(lambda: None)
         if not self._refreshing:
-            # Removing the last coordinator listener cancels debounced reads.
-            # Keep the manual request subscribed until the next refresh finishes.
-            if self._snapshot_unsub is None:
-                self._snapshot_unsub = self.async_add_listener(lambda: None)
             await self.async_request_refresh()
 
     @callback
     def async_cancel_snapshot(self, listener: CALLBACK_TYPE) -> None:
         """Drop a removed entity's request without cancelling other requests."""
+        self._queued_snapshots.discard(listener)
         self._refresh_callbacks.discard(listener)
-        if not self._refresh_callbacks:
+        if not self._queued_snapshots:
             self._release_snapshot()
 
     @callback
@@ -112,7 +113,13 @@ class TessieStateUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @override
     def _async_refresh_finished(self) -> None:
         """Finish pending command and telemetry updates before notifying listeners."""
-        self._release_snapshot()
+        if self._queued_snapshots:
+            # Requests received during this read need one subsequent snapshot.
+            self.config_entry.async_create_task(
+                self.hass, self.async_request_refresh(), "Tessie manual refresh"
+            )
+        else:
+            self._release_snapshot()
         callbacks, self._refresh_callbacks = self._refresh_callbacks, set()
         for listener in callbacks:
             listener()
@@ -121,6 +128,8 @@ class TessieStateUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_data(self) -> dict[str, Any]:
         """Update vehicle data using Tessie API."""
         self.last_refresh_started_at = time.monotonic()
+        self._refresh_callbacks.update(self._queued_snapshots)
+        self._queued_snapshots.clear()
         self._refreshing = True
         try:
             vehicle = await self.api.state(use_cache=True)
@@ -128,6 +137,7 @@ class TessieStateUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Only task cancellation skips the coordinator's refresh-finished hook.
             if (task := asyncio.current_task()) and task.cancelling():
                 self._release_snapshot()
+                self._queued_snapshots.clear()
                 self._refresh_callbacks.clear()
             raise
         except (InvalidToken, MissingToken) as e:

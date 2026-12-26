@@ -294,8 +294,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TessieConfigEntry) -> No
             ),
         )
 
-    active_stream = stream if stream.vehicles else None
-    entry.runtime_data = TessieData(vehicles, energysites, stream=active_stream)
+    entry.runtime_data = TessieData(vehicles, energysites)
 
     # Register energy site devices before forwarding to platforms so wall
     # connector entities can resolve their via_device parent at construction.
@@ -307,10 +306,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: TessieConfigEntry) -> No
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    if active_stream is not None:
+    if stream.vehicles:
 
         async def _async_close_stream(_event: Event) -> None:
-            await active_stream.async_close()
+            await stream.async_close()
 
         for vehicle in vehicles:
             _register_vehicle_rehydration(hass, entry, vehicle)
@@ -318,8 +317,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: TessieConfigEntry) -> No
         entry.async_on_unload(
             hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_close_stream)
         )
-        entry.async_on_unload(active_stream.async_close)
-        active_stream.start()
+        entry.async_on_unload(stream.async_close)
+        stream.start()
 
 
 class _VehicleStreamRehydrator:

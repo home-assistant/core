@@ -4,12 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from tesla_fleet_api.tessie import (
-    EnergySite,
-    TessieStream,
-    TessieStreamVehicle,
-    Vehicle,
-)
+from tesla_fleet_api.tessie import EnergySite, TessieStreamVehicle, Vehicle
 
 from homeassistant.core import CALLBACK_TYPE, callback
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -28,7 +23,6 @@ class TessieData:
 
     vehicles: list[TessieVehicleData]
     energysites: list[TessieEnergyData]
-    stream: TessieStream | None = None
 
 
 @dataclass

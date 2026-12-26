@@ -104,7 +104,7 @@ class TessieStreamingLockEntity(TessieStreamEntity, LockEntity):
     def __init__(self, vehicle: TessieVehicleData) -> None:
         """Initialize the streaming lock."""
         super().__init__(vehicle, "vehicle_state_locked")
-        self._apply_snapshot(self._initial_data)
+        self._apply_snapshot(vehicle.data_coordinator.data)
 
     @override
     def _parse_value(self, value: Any) -> bool | None:
@@ -181,7 +181,7 @@ class TessieStreamingCableLockEntity(TessieStreamEntity, LockEntity):
     def __init__(self, vehicle: TessieVehicleData) -> None:
         """Initialize the streaming cable lock."""
         super().__init__(vehicle, "charge_state_charge_port_latch")
-        self._apply_snapshot(self._initial_data)
+        self._apply_snapshot(vehicle.data_coordinator.data)
 
     @override
     def _parse_value(self, value: Any) -> bool | None:

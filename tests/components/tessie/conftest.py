@@ -45,7 +45,9 @@ def mock_fleet_telemetry_config():
 def mock_tessie_stream_start():
     """Prevent real WebSocket connections during unit tests."""
     with (
-        patch("homeassistant.components.tessie.TessieStream.start") as mock_start,
+        patch(
+            "homeassistant.components.tessie.TessieStream.start", autospec=True
+        ) as mock_start,
         patch(
             "homeassistant.components.tessie.TessieStream.async_close",
             new_callable=AsyncMock,
