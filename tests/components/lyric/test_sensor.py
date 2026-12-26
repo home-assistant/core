@@ -95,6 +95,39 @@ async def test_sensor(
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
 
+@pytest.mark.usefixtures("setup_credentials")
+async def test_sensors_created_for_zero_readings(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_lyric_thermostats: MagicMock,
+) -> None:
+    """Test a reading of 0 gets a sensor and a missing reading doesn't."""
+    lcc, tcc = mock_lyric_thermostats.locations[0].devices
+    readings = {
+        "indoorTemperature": "indoor_temperature",
+        "indoorHumidity": "indoor_humidity",
+        "outdoorTemperature": "outdoor_temperature",
+        "displayedOutdoorHumidity": "outdoor_humidity",
+    }
+    for attribute in readings:
+        lcc.attributes[attribute] = 0
+        tcc.attributes.pop(attribute, None)
+
+    with patch("homeassistant.components.lyric.PLATFORMS", [Platform.SENSOR]):
+        await setup_integration(hass, mock_config_entry)
+
+    for key in readings.values():
+        entity_id = entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, f"{lcc.mac_id}_{key}"
+        )
+        assert entity_id, key
+        assert float(hass.states.get(entity_id).state) == 0
+        assert not entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, f"{tcc.mac_id}_{key}"
+        )
+
+
 def _mock_lyric() -> MagicMock:
     """Build a fake aiolyric Lyric client with one thermostat and one room accessory."""
     client = MagicMock()

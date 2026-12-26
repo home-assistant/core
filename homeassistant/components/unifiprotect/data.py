@@ -183,6 +183,17 @@ class ProtectData:
         return self._hass
 
     @property
+    def nvr(self) -> NVR | None:
+        """Return the NVR that the NVR entities represent.
+
+        API-key-only mode has no private NVR and uses the public one, which is
+        None after a public fetch that returned no NVR. Setup aborts then.
+        """
+        if self.api.is_public_only:
+            return cast(NVR | None, self.api.public_bootstrap.nvr)
+        return self.api.bootstrap.nvr
+
+    @property
     def disable_stream(self) -> bool:
         """Check if RTSP is disabled."""
         return self._entry.options.get(CONF_DISABLE_RTSP, False)  # type: ignore[no-any-return]
@@ -576,16 +587,9 @@ class ProtectData:
 
     @callback
     def _async_signal_nvr_update(self) -> None:
-        """Signal the NVR entities (the alarm panel reads the public arm mode).
-
-        Public-only has no private NVR, so signal the public one; it carries
-        the resolved mac the alarm panel is keyed on.
-        """
-        if self.api.is_public_only:
-            if (nvr := self.api.public_bootstrap.nvr) is not None:
-                self._async_signal_device_update(cast("ProtectDeviceType", nvr))
-        else:
-            self._async_signal_device_update(self.api.bootstrap.nvr)
+        """Signal the NVR entities (the alarm panel reads the public arm mode)."""
+        if (nvr := self.nvr) is not None:
+            self._async_signal_device_update(nvr)
 
     @callback
     def _async_events_ws_state_changed(self, state: WebsocketState) -> None:
@@ -970,17 +974,11 @@ class ProtectData:
 
 @callback
 def async_get_ufp_entries(hass: HomeAssistant) -> list[UFPConfigEntry]:
-    """Get all the UFP entries."""
-    return cast(
-        list[UFPConfigEntry],
-        [
-            entry
-            for entry in hass.config_entries.async_entries(
-                DOMAIN, include_ignore=True, include_disabled=True
-            )
-            if hasattr(entry, "runtime_data")
-        ],
-    )
+    """Get the loaded UFP entries.
+
+    An entry that is still retrying has runtime data, but no bootstrap yet.
+    """
+    return hass.config_entries.async_loaded_entries(DOMAIN)
 
 
 @callback
@@ -1006,10 +1004,12 @@ def async_get_data_for_nvr_id(hass: HomeAssistant, nvr_id: str) -> ProtectData |
 def async_get_data_for_entry_id(
     hass: HomeAssistant, entry_id: str
 ) -> ProtectData | None:
-    """Find the ProtectData instance for a config entry id."""
-    if (entry := hass.config_entries.async_get_entry(entry_id)) and hasattr(
-        entry, "runtime_data"
-    ):
-        entry = cast(UFPConfigEntry, entry)
-        return entry.runtime_data
-    return None
+    """Find the ProtectData instance for the id of a loaded config entry."""
+    return next(
+        (
+            entry.runtime_data
+            for entry in async_get_ufp_entries(hass)
+            if entry.entry_id == entry_id
+        ),
+        None,
+    )
