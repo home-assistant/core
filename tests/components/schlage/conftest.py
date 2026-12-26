@@ -88,15 +88,25 @@ def mock_pyschlage_auth() -> Generator[Mock]:
 
 
 @pytest.fixture
-def mock_lock(mock_lock_attrs: dict[str, Any]) -> Mock:
+def mock_lock_factory(mock_lock_attrs: dict[str, Any]) -> Callable[[], Mock]:
+    """Return a callable that creates a configured mock Lock."""
+
+    def factory() -> Mock:
+        mock_lock = create_autospec(Lock)
+        mock_lock.configure_mock(**mock_lock_attrs)
+        mock_lock.logs.return_value = []
+        mock_lock.last_changed_by.return_value = "thumbturn"
+        mock_lock.keypad_disabled.return_value = False
+        mock_lock.auto_lock_times.return_value = (0, 15, 30, 60, 120, 240, 360, 600)
+        return mock_lock
+
+    return factory
+
+
+@pytest.fixture
+def mock_lock(mock_lock_factory: Callable[[], Mock]) -> Mock:
     """Mock Lock fixture."""
-    mock_lock = create_autospec(Lock)
-    mock_lock.configure_mock(**mock_lock_attrs)
-    mock_lock.logs.return_value = []
-    mock_lock.last_changed_by.return_value = "thumbturn"
-    mock_lock.keypad_disabled.return_value = False
-    mock_lock.auto_lock_times.return_value = (0, 15, 30, 60, 120, 240, 360, 600)
-    return mock_lock
+    return mock_lock_factory()
 
 
 @pytest.fixture
