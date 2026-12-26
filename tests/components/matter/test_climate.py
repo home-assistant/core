@@ -818,11 +818,7 @@ async def test_add_thermostat_suggestion(
     matter_node: MatterNode,
 ) -> None:
     """Test the add_thermostat_suggestion entity service."""
-    matter_client.send_device_command = AsyncMock(
-        return_value=clusters.Thermostat.Commands.AddThermostatSuggestionResponse(
-            uniqueID=7
-        )
-    )
+    matter_client.send_device_command = AsyncMock(return_value={"uniqueID": 7})
 
     result = await hass.services.async_call(
         DOMAIN,

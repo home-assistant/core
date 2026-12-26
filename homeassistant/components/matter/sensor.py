@@ -2027,6 +2027,7 @@ DISCOVERY_SCHEMAS = [
         ),
         device_type=(device_types.Thermostat,),
         featuremap_contains=clusters.Thermostat.Bitmaps.Feature.kThermostatSuggestions,
+        allow_none_value=True,
         allow_multi=True,  # also used by ThermostatSuggestionExpirationTime
     ),
     MatterDiscoverySchema(
@@ -2046,6 +2047,7 @@ DISCOVERY_SCHEMAS = [
         ),
         device_type=(device_types.Thermostat,),
         featuremap_contains=clusters.Thermostat.Bitmaps.Feature.kThermostatSuggestions,
+        allow_none_value=True,
     ),
     MatterDiscoverySchema(
         platform=Platform.SENSOR,
@@ -2072,6 +2074,7 @@ DISCOVERY_SCHEMAS = [
         ),
         device_type=(device_types.Thermostat,),
         featuremap_contains=clusters.Thermostat.Bitmaps.Feature.kThermostatSuggestions,
+        allow_none_value=True,
     ),
     MatterDiscoverySchema(
         platform=Platform.SENSOR,

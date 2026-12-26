@@ -375,7 +375,7 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
             expirationInMinutes=expiration_in_minutes,
         )
         result = await self.send_device_command(command)
-        return {"unique_id": result.uniqueID}
+        return {"unique_id": result["uniqueID"]}
 
     async def async_remove_thermostat_suggestion(self, unique_id: int) -> None:
         """Remove a previously added thermostat suggestion."""
