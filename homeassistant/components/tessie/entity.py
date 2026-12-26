@@ -167,10 +167,7 @@ class TessieStreamEntity(Entity):
         self._initial_data = vehicle.data_coordinator.data
         self.key = key
         self.data_key = data_key or key
-        if self._parse_value(self._initial_data.get(self.data_key)) is not None:
-            self._last_snapshot_ts_ms = (
-                self._snapshot_timestamp_ms(self._initial_data) or 0.0
-            )
+        self._record_snapshot_timestamp(self._initial_data)
         self._attr_translation_key = key
         self._attr_unique_id = f"{vehicle.vin}-{key}"
         self._attr_device_info = vehicle.device
@@ -215,6 +212,13 @@ class TessieStreamEntity(Entity):
             if isinstance(ts := data.get(f"{section}_timestamp"), (int, float))
         ]
         return max(timestamps) if timestamps else None
+
+    def _record_snapshot_timestamp(self, data: dict[str, Any]) -> None:
+        """Remember the timestamp only for snapshots with a usable field value."""
+        if self._parse_value(data.get(self.data_key)) is not None:
+            self._last_snapshot_ts_ms = max(
+                self._last_snapshot_ts_ms, self._snapshot_timestamp_ms(data) or 0.0
+            )
 
     def _parse_value(self, value: Any) -> Any:
         """Parse and validate a raw telemetry or snapshot value."""
@@ -382,6 +386,12 @@ class TessieStreamEntity(Entity):
         """Return an initial value from the startup /state snapshot."""
         return self._initial_data.get(key or self.data_key, default)
 
+    @callback
+    def _handle_command_refresh(self) -> None:
+        """Ignore cached repeats of a poll that overlapped the command."""
+        if self._command_pending and self.vehicle.data_coordinator.last_update_success:
+            self._record_snapshot_timestamp(self.vehicle.data_coordinator.data)
+
     async def run(
         self,
         command: Callable[..., Awaitable[dict[str, Any]]] | Awaitable[dict[str, Any]],
@@ -389,13 +399,8 @@ class TessieStreamEntity(Entity):
     ) -> bool:
         """Run a command and return True if no live telemetry arrived during execution."""
         live_before = self._last_live_update_at
-        coordinator_ts = (
-            self._snapshot_timestamp_ms(self.vehicle.data_coordinator.data)
-            if self.vehicle.data_coordinator.data
-            and self._parse_value(self.vehicle.data_coordinator.data.get(self.data_key))
-            is not None
-            else None
-        )
+        coordinator = self.vehicle.data_coordinator
+        data_before = coordinator.data
         if isawaitable(command):
             await handle_command(command)
         else:
@@ -410,11 +415,13 @@ class TessieStreamEntity(Entity):
             )
         if self._last_live_update_at != live_before:
             return False
-        if coordinator_ts is not None:
-            self._last_snapshot_ts_ms = max(self._last_snapshot_ts_ms, coordinator_ts)
+        self._record_snapshot_timestamp(data_before)
+        if coordinator.data is not data_before:
+            self._record_snapshot_timestamp(coordinator.data)
         self._last_command_at = time.monotonic()
         self._command_pending = True
         self._last_stream_valid = True
+        coordinator.async_on_refresh_finished(self._handle_command_refresh)
         return True
 
 

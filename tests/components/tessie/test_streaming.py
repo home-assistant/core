@@ -1509,6 +1509,90 @@ async def test_streaming_retry_snapshot_supersedes_command_and_live_frame_clears
     mock_get_state.assert_not_awaited()
 
 
+@pytest.mark.parametrize(
+    "finish_order",
+    [
+        pytest.param(("poll", "unlock"), id="poll-finishes-during-unlock"),
+        pytest.param(("unlock", "poll"), id="poll-finishes-after-unlock"),
+    ],
+)
+async def test_streaming_reconnect_ignores_poll_overlapping_unlock(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_fleet_telemetry_config: AsyncMock,
+    mock_get_state: AsyncMock,
+    finish_order: tuple[str, str],
+) -> None:
+    """Test a cached repeat of a routine poll started before unlock is ignored."""
+    mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
+    entry = await setup_platform(hass, [Platform.LOCK, Platform.BINARY_SENSOR])
+    stream = entry.runtime_data.vehicles[0].stream_vehicle
+    assert stream is not None
+    stream._set_connected(True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    cached = deepcopy(TEST_VEHICLE_STATE_ONLINE)
+    cached["vehicle_state"]["timestamp"] += 5_000
+    release = {operation: asyncio.Event() for operation in finish_order}
+    poll_started = asyncio.Event()
+    poll_finished = asyncio.Event()
+    unlock_started = asyncio.Event()
+
+    async def _poll(**kwargs: Any) -> dict[str, Any]:
+        poll_started.set()
+        await release["poll"].wait()
+        poll_finished.set()
+        return cached
+
+    async def _unlock(**kwargs: Any) -> dict[str, Any]:
+        unlock_started.set()
+        await release["unlock"].wait()
+        stream._set_connected(False)
+        return {"result": True}
+
+    mock_get_state.side_effect = _poll
+    freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
+    async_fire_time_changed(hass)
+    await asyncio.wait_for(poll_started.wait(), timeout=2)
+
+    freezer.tick(timedelta(seconds=1))
+    with patch("homeassistant.components.tessie.lock.unlock", side_effect=_unlock):
+        task = hass.async_create_task(
+            hass.services.async_call(
+                LOCK_DOMAIN,
+                LockService.UNLOCK,
+                {TargetKey.ENTITY_ID: ["lock.test_lock"]},
+                blocking=True,
+            )
+        )
+        await asyncio.wait_for(unlock_started.wait(), timeout=2)
+        finished = {"poll": poll_finished.wait(), "unlock": task}
+        for operation in finish_order:
+            freezer.tick(timedelta(seconds=1))
+            release[operation].set()
+            await finished[operation]
+
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+
+    mock_get_state.side_effect = None
+    mock_get_state.return_value = cached
+    mock_get_state.reset_mock()
+    freezer.tick(timedelta(seconds=1))
+    stream._set_connected(True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_get_state.assert_awaited_once_with(use_cache=True)
+    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+
+    newer = deepcopy(cached)
+    newer["vehicle_state"]["timestamp"] += 5_000
+    mock_get_state.return_value = newer
+    freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+
+
 async def test_streaming_delayed_pre_command_reconnect_does_not_revert_unlock(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
@@ -1645,6 +1729,80 @@ async def test_streaming_live_telemetry_clears_retry_during_persistent_rest_outa
     assert hass.states.get("lock.test_charge_cable_lock").state == LockState.UNLOCKED
 
     # Retry listener was cleared immediately -> no further REST polls
+    mock_get_state.reset_mock()
+    freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_get_state.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("offset", "error", "expected"),
+    [
+        pytest.param(1, None, LockState.LOCKED, id="newer-snapshot"),
+        pytest.param(-1, None, LockState.UNLOCKED, id="older-snapshot"),
+        pytest.param(0, TeslaFleetError(), LockState.UNLOCKED, id="failed-retry"),
+        pytest.param(
+            0, asyncio.CancelledError(), LockState.UNLOCKED, id="cancelled-read"
+        ),
+    ],
+)
+async def test_streaming_live_update_during_retry(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_fleet_telemetry_config: AsyncMock,
+    mock_get_state: AsyncMock,
+    offset: int,
+    error: TeslaFleetError | asyncio.CancelledError | None,
+    expected: LockState,
+) -> None:
+    """Test a retry already in flight can finish without keeping polling active."""
+    mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
+    entry = await setup_platform(hass, [Platform.LOCK])
+    stream = entry.runtime_data.vehicles[0].stream_vehicle
+    assert stream is not None
+
+    mock_get_state.side_effect = TeslaFleetError()
+    stream._set_connected(True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    live_time = datetime(2026, 12, 23, 1, 0, 10, tzinfo=UTC)
+    snapshot = deepcopy(TEST_VEHICLE_STATE_ONLINE)
+    snapshot["vehicle_state"]["timestamp"] = int(
+        (live_time + timedelta(seconds=offset)).timestamp() * 1000
+    )
+    response = AsyncMock(return_value=snapshot, side_effect=error)
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _retry(**kwargs: Any) -> dict[str, Any]:
+        started.set()
+        await release.wait()
+        return await response()
+
+    mock_get_state.side_effect = _retry
+    freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
+    async_fire_time_changed(hass)
+    await asyncio.wait_for(started.wait(), timeout=2)
+    stream.handle_message(
+        {
+            "createdAt": live_time.isoformat(),
+            "data": [
+                {"key": "Locked", "value": {"booleanValue": False}},
+                {
+                    "key": "ChargePortLatch",
+                    "value": {"chargePortLatchValue": "ChargePortLatchDisengaged"},
+                },
+            ],
+        }
+    )
+    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+
+    release.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("lock.test_lock").state == expected
+    assert hass.states.get("lock.test_charge_cable_lock").state == LockState.UNLOCKED
+
     mock_get_state.reset_mock()
     freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
     async_fire_time_changed(hass)

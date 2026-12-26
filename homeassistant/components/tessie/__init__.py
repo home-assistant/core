@@ -406,22 +406,31 @@ class _VehicleStreamRehydrator:
         pending: set[Callable[[dict[str, Any], float], bool]],
         connected_at: float,
     ) -> None:
+        coordinator = self._vehicle.data_coordinator
+
         @callback
         def _on_coordinator_update() -> None:
-            if self._vehicle.data_coordinator.last_update_success and self._notify(
-                pending, connected_at
-            ):
+            if coordinator.last_update_success and self._notify(pending, connected_at):
                 self._clear_retry()
 
         @callback
+        def _on_retry_finished() -> None:
+            # Consecutive failures don't notify coordinator listeners.
+            if (
+                not coordinator.last_update_success
+                and self._vehicle.on_live_update is _on_live_update
+            ):
+                _on_live_update()
+
+        @callback
         def _on_live_update() -> None:
+            if coordinator.async_on_refresh_finished(_on_retry_finished):
+                return
             if self._notify(pending, connected_at, {}):
                 self._clear_retry()
 
         self._vehicle.on_live_update = _on_live_update
-        self._retry_unsub = self._vehicle.data_coordinator.async_add_listener(
-            _on_coordinator_update
-        )
+        self._retry_unsub = coordinator.async_add_listener(_on_coordinator_update)
 
     async def _async_rehydrate_loop(self) -> None:
         while self._pending_connected_at is not None and not self._unloaded:

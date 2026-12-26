@@ -1,5 +1,6 @@
 """Tessie Data Coordinator."""
 
+import asyncio
 from datetime import timedelta
 from http import HTTPStatus
 import logging
@@ -11,7 +12,7 @@ from tesla_fleet_api.const import TeslaEnergyPeriod
 from tesla_fleet_api.exceptions import InvalidToken, MissingToken, TeslaFleetError
 from tesla_fleet_api.tessie import EnergySite, Vehicle
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -48,6 +49,7 @@ class TessieStateUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     config_entry: TessieConfigEntry
     last_refresh_started_at: float = 0.0
+    _refreshing = False
 
     def __init__(
         self,
@@ -71,13 +73,36 @@ class TessieStateUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.vin = vin
         self.session = async_get_clientsession(hass)
         self.data = flatten(data)
+        self._refresh_callbacks: set[CALLBACK_TYPE] = set()
+
+    @callback
+    def async_on_refresh_finished(self, listener: CALLBACK_TYPE) -> bool:
+        """Register a one-shot listener only if a /state request is in progress."""
+        if not self._refreshing:
+            return False
+        self._refresh_callbacks.add(listener)
+        return True
+
+    @callback
+    @override
+    def _async_refresh_finished(self) -> None:
+        """Finish pending command and telemetry updates before notifying listeners."""
+        callbacks, self._refresh_callbacks = self._refresh_callbacks, set()
+        for listener in callbacks:
+            listener()
 
     @override
     async def _async_update_data(self) -> dict[str, Any]:
         """Update vehicle data using Tessie API."""
         self.last_refresh_started_at = time.monotonic()
+        self._refreshing = True
         try:
             vehicle = await self.api.state(use_cache=True)
+        except asyncio.CancelledError:
+            # Only task cancellation skips the coordinator's refresh-finished hook.
+            if (task := asyncio.current_task()) and task.cancelling():
+                self._refresh_callbacks.clear()
+            raise
         except (InvalidToken, MissingToken) as e:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN,
@@ -103,6 +128,8 @@ class TessieStateUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_domain=DOMAIN,
                 translation_key="cannot_connect",
             ) from e
+        finally:
+            self._refreshing = False
         return flatten(vehicle)
 
 
