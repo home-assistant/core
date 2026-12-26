@@ -63,7 +63,7 @@ from .forwarded import async_setup_forwarded
 from .headers import setup_headers
 from .request_context import setup_request_context
 from .security_filter import setup_security_filter
-from .static import CACHE_HEADERS, CachingStaticResource
+from .static import CachedFileResponse, CachingStaticResource
 from .web_runner import HomeAssistantUnixSite
 
 _LOGGER: Final = logging.getLogger(__name__)
@@ -275,7 +275,7 @@ class HomeAssistantApplication(web.Application):
 async def _serve_file_with_cache_headers(
     path: str, request: web.Request
 ) -> web.FileResponse:
-    return web.FileResponse(path, headers=CACHE_HEADERS)
+    return CachedFileResponse(path)
 
 
 async def _serve_file(path: str, request: web.Request) -> web.FileResponse:
