@@ -52,6 +52,14 @@ class InvalidProvider(Exception):
     """Authentication provider not found."""
 
 
+class CredentialsLinkError(Exception):
+    """Raised when credentials can't be linked to a user."""
+
+
+class CredentialsExistError(CredentialsLinkError):
+    """Raised when a user already has credentials of an auth provider."""
+
+
 class DuplicateCredentialsError(Exception):
     """Raised when new credentials match credentials stored in the meantime."""
 
@@ -354,6 +362,24 @@ class AuthManager:
             return
         if linked_user is not None:
             raise ValueError("Credential is already linked to a user")
+        # Enforced here to cover every way of linking credentials.
+        if user.system_generated:
+            raise CredentialsLinkError(
+                "Unable to link credentials to a system generated user"
+            )
+        # A user removed meanwhile would keep the credentials only in memory.
+        if await self.async_get_user(user.id) is not user:
+            raise CredentialsLinkError("Unable to link credentials to a removed user")
+        # Credentials of a provider that isn't set up are held to the limit.
+        provider = self._async_get_auth_provider(credentials)
+        if (provider is None or not provider.support_multiple_credentials) and any(
+            credential.auth_provider_type == credentials.auth_provider_type
+            and credential.auth_provider_id == credentials.auth_provider_id
+            for credential in user.credentials
+        ):
+            raise CredentialsExistError(
+                "User already has credentials for this provider"
+            )
 
         await self._store.async_link_user(user, credentials)
 

@@ -249,6 +249,12 @@ class HassAuthProvider(AuthProvider):
         self.data: Data | None = None
         self._init_lock = asyncio.Lock()
 
+    @property
+    @override
+    def support_multiple_credentials(self) -> bool:
+        """Return False, as a user has one password."""
+        return False
+
     @override
     async def async_initialize(self) -> None:
         """Initialize the auth provider."""
