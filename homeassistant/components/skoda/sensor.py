@@ -411,7 +411,7 @@ async def async_setup_entry(
     coordinator = entry.runtime_data.coordinator
     vehicle_response = coordinator.data.vehicle_response
     capabilities = vehicle_response.supported_capabilities()
-    _LOGGER.debug("[%s] CAPABILITIES: %s", vehicle_response.vehicle.vin, capabilities)
+    _LOGGER.debug("[%s] CAPABILITIES: %s", coordinator.name, capabilities)
 
     async_add_entities(
         SkodaSensor(coordinator, description)
