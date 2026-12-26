@@ -2755,7 +2755,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000056-MatterNodeDevice')]>,
     'disabled_by': None,
     'domain': 'event',
     'entity_category': None,
@@ -2778,7 +2778,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'button',
-    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-5-GenericSwitch-59-1',
+    'unique_id': '00000000000004D2-0000000000000056-MatterNodeDevice-5-GenericSwitch-59-1',
     'unit_of_measurement': None,
   })
 # ---
@@ -2826,7 +2826,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000056-MatterNodeDevice')]>,
     'disabled_by': None,
     'domain': 'event',
     'entity_category': None,
@@ -2849,7 +2849,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'button',
-    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-4-GenericSwitch-59-1',
+    'unique_id': '00000000000004D2-0000000000000056-MatterNodeDevice-4-GenericSwitch-59-1',
     'unit_of_measurement': None,
   })
 # ---
@@ -2897,7 +2897,7 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000056-MatterNodeDevice')]>,
     'disabled_by': None,
     'domain': 'event',
     'entity_category': None,
@@ -2920,7 +2920,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'button',
-    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-3-GenericSwitch-59-1',
+    'unique_id': '00000000000004D2-0000000000000056-MatterNodeDevice-3-GenericSwitch-59-1',
     'unit_of_measurement': None,
   })
 # ---
