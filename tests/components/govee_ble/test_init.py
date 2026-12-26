@@ -27,10 +27,16 @@ from homeassistant.core import HomeAssistant
             id="h5075_scan_response",
         ),
         pytest.param(
-            "H5179",
+"H5179",
             BluetoothScanningMode.ACTIVE,
             ACTIVE_SCAN_DURATION,
             id="h5179_scan_response",
+        ),
+        pytest.param(
+            "H5130",
+            BluetoothScanningMode.ACTIVE,
+            ACTIVE_SCAN_DURATION,
+            id="h5130_scan_response",
         ),
         pytest.param(
             "H5177",
