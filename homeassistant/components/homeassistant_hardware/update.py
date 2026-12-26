@@ -36,6 +36,7 @@ from .util import (
     humanize_rpi_firmware_version,
     rpi_firmware_release_url,
 )
+from .z2m import async_track_z2m_firmware_info
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -151,6 +152,12 @@ class BaseFirmwareUpdateEntity(
 
         self.async_on_remove(
             self._config_entry.async_on_state_change(self._on_config_entry_change)
+        )
+
+        # Zigbee2MQTT holds the port, so its own report is the only way to
+        # learn the installed version while it runs
+        self.async_on_remove(
+            async_track_z2m_firmware_info(self.hass, self._current_device)
         )
 
         if extra_data := await self.async_get_last_extra_data():
