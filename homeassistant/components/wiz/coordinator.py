@@ -1,5 +1,6 @@
 """DataUpdateCoordinator for the WiZ Platform integration."""
 
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import timedelta
 import logging
@@ -7,12 +8,15 @@ from typing import override
 
 from pywizlight import wizlight
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util.network import is_ip_address
 
 from .const import DOMAIN, WIZ_EXCEPTIONS
+from .utils import async_resolve_host
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -67,6 +71,13 @@ class WizCoordinator(DataUpdateCoordinator[float | None]):
                 power: float | None = await self._bulb.get_power()
                 return power
         except WIZ_EXCEPTIONS as ex:
+            entry = self.config_entry
+            host = entry.data[CONF_HOST]
+            if entry.state is ConfigEntryState.LOADED and not is_ip_address(host):
+                with suppress(OSError):
+                    if await async_resolve_host(self.hass, host) != ip_address:
+                        # Recheck the MAC before using the new address.
+                        self.hass.config_entries.async_schedule_reload(entry.entry_id)
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="update_failed",
