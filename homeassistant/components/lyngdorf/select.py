@@ -30,12 +30,12 @@ SELECT_ENTITIES: tuple[LyngdorfSelectEntityDescription, ...] = (
     LyngdorfSelectEntityDescription(
         key="room_perfect_position",
         translation_key="room_perfect_position",
-        selector_fn=lambda r: r.room_perfect_position_selector,
+        selector_fn=lambda r: r.room_perfect_position,
     ),
     LyngdorfSelectEntityDescription(
         key="voicing",
         translation_key="voicing",
-        selector_fn=lambda r: r.voicing_selector,
+        selector_fn=lambda r: r.voicing,
     ),
 )
 
