@@ -7,13 +7,19 @@ from typing import Any
 from unittest.mock import MagicMock, Mock, patch
 
 from aiohttp import ClientPayloadError
+from asyncssh.misc import ConnectionLost
 from asyncssh.sftp import SFTPError
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, get_fixture_path
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 
-from homeassistant.components.backup import DOMAIN as BACKUP_DOMAIN, async_get_manager
+from homeassistant.components.backup import (
+    DOMAIN as BACKUP_DOMAIN,
+    BackupAgentError,
+    BackupNotFound,
+    async_get_manager,
+)
 from homeassistant.components.sftp_storage import client as sftp_client
 from homeassistant.components.sftp_storage.backup import (
     async_register_backup_agents_listener,
@@ -45,6 +51,13 @@ PROTECTED_BACKUP_DATA = (
     get_fixture_path("test_backups/c0cb53bd.tar", BACKUP_DOMAIN).read_bytes()
     + b"\0" * 12 * 2**20
 )
+
+
+TRANSFER_ERRORS = [
+    pytest.param(SFTPError(2, "Error message"), id="sftp_error"),
+    pytest.param(ConnectionLost("Connection lost"), id="connection_lost"),
+    pytest.param(OSError("Network unreachable"), id="os_error"),
+]
 
 
 @pytest.fixture(autouse=True)
@@ -263,6 +276,50 @@ async def test_agents_download_fail(
     assert b"Internal Server Error" in content
 
 
+@pytest.mark.parametrize("side_effect", TRANSFER_ERRORS)
+async def test_agents_download_error(
+    hass: HomeAssistant,
+    mock_ssh_connection: SSHClientConnectionMock,
+    side_effect: Exception,
+) -> None:
+    """Test a server error while looking for the backup to download."""
+    mock_ssh_connection._sftp._mock_exists.side_effect = side_effect
+    agent = async_get_manager(hass).backup_agents[f"{DOMAIN}.{TEST_AGENT_ID}"]
+
+    with pytest.raises(
+        BackupAgentError,
+        match=f"Failed to download backup {TEST_AGENT_BACKUP.backup_id}",
+    ) as exc_info:
+        await agent.async_download_backup(TEST_AGENT_BACKUP.backup_id)
+
+    assert not isinstance(exc_info.value, BackupNotFound)
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "download_failed"
+
+
+@pytest.mark.parametrize("side_effect", TRANSFER_ERRORS)
+async def test_agents_download_read_error(
+    hass: HomeAssistant,
+    downloaded_files: list[SFTPOpenMock],
+    side_effect: Exception,
+) -> None:
+    """Test a server error part-way through the download."""
+    agent = async_get_manager(hass).backup_agents[f"{DOMAIN}.{TEST_AGENT_ID}"]
+    stream = await agent.async_download_backup(TEST_AGENT_BACKUP.backup_id)
+    assert await anext(stream) == b"backup data"
+
+    downloaded_files[0]._mock_read.side_effect = side_effect
+    with pytest.raises(
+        BackupAgentError,
+        match=f"Failed to download backup {TEST_AGENT_BACKUP.backup_id}",
+    ) as exc_info:
+        await anext(stream)
+    await stream.aclose()
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "download_failed"
+
+
 async def test_agents_download_metadata_not_found(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
@@ -347,17 +404,17 @@ async def test_agents_upload_progress(
     assert [e.uploaded_bytes for e in events] == [0, 3, 8, TEST_AGENT_BACKUP.size]
 
 
+@pytest.mark.parametrize("side_effect", TRANSFER_ERRORS)
 async def test_agents_upload_fail(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     caplog: pytest.LogCaptureFixture,
     mock_ssh_connection: SSHClientConnectionMock,
+    side_effect: Exception,
 ) -> None:
     """Test agent upload backup fails."""
     client = await hass_client()
-    mock_ssh_connection._sftp._mock_open._mock_write.side_effect = SFTPError(
-        2, "Error message"
-    )
+    mock_ssh_connection._sftp._mock_open._mock_write.side_effect = side_effect
 
     with (
         patch(
@@ -372,8 +429,8 @@ async def test_agents_upload_fail(
 
     assert resp.status == 201
     assert (
-        f"Unexpected error for {DOMAIN}.{TEST_AGENT_ID}: Error message"
-        in caplog.messages
+        f"Upload failed for {DOMAIN}.{TEST_AGENT_ID}: "
+        f"Failed to upload backup {TEST_AGENT_BACKUP.backup_id}" in caplog.messages
     )
 
 
@@ -704,7 +761,7 @@ async def test_agents_download_closed_while_connecting(
     await connecting.wait()
     stream.close()
     connected.set()
-    with pytest.raises(SFTPError, match="no file"):
+    with pytest.raises(BackupAgentError, match="Failed to download backup"):
         await read
 
     assert not downloaded_files
