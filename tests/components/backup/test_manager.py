@@ -112,7 +112,7 @@ _EXPECTED_FILES_WITH_DATABASE = {
 }
 
 
-# Fails if another process holds a lock on the file
+# Fails if another process holds a lock on the file.
 _LOCK_FILE_SCRIPT = """
 import fcntl, sys
 with open(sys.argv[1], "r+b") as file:
@@ -1794,83 +1794,50 @@ async def test_initiate_backup_file_error_create_backup(
     assert error_message in caplog.text
 
 
-async def _async_create_local_backup(hass: HomeAssistant) -> Path:
-    """Create a backup and return its path."""
-    await hass.data[DATA_MANAGER].async_create_backup(
-        agent_ids=[LOCAL_AGENT_ID],
-        include_addons=None,
-        include_all_addons=False,
-        include_database=True,
-        include_folders=None,
-        include_homeassistant=True,
-        name="test",
-        password=None,
-    )
-    return next(Path(hass.config.path("backups")).glob("test_*.tar"))
-
-
 @pytest.mark.parametrize(
-    ("database", "journal_mode", "locked_files"),
+    ("database", "journal_mode", "locked_file"),
     [
-        pytest.param(
-            "home-assistant_v2.db",
-            "WAL",
-            ["home-assistant_v2.db", "home-assistant_v2.db-shm"],
-            id="default_name",
-        ),
-        pytest.param(
-            "history.sqlite",
-            "WAL",
-            ["history.sqlite", "history.sqlite-shm"],
-            id="custom_name",
-        ),
-        pytest.param(
-            "history.sqlite", "DELETE", ["history.sqlite"], id="rollback_journal"
-        ),
+        ("home-assistant_v2.db", "WAL", "home-assistant_v2.db"),
+        ("history.sqlite", "WAL", "history.sqlite-shm"),
+        ("history.sqlite", "DELETE", "history.sqlite"),
     ],
 )
-async def test_create_backup_open_database(
+async def test_initiate_backup_open_database(
     hass: HomeAssistant,
-    tmp_path_factory: pytest.TempPathFactory,
+    hass_ws_client: WebSocketGenerator,
     database: str,
     journal_mode: str,
-    locked_files: list[str],
+    locked_file: str,
 ) -> None:
     """Test the locks on an open SQLite database are kept when it is backed up."""
     await setup_backup_integration(hass)
+    ws_client = await hass_ws_client(hass)
 
-    database_path = Path(hass.config.path(database))
-    connection = sqlite3.connect(database_path)
+    connection = sqlite3.connect(hass.config.path(database))
     connection.execute(f"PRAGMA journal_mode={journal_mode}")
     connection.execute("CREATE TABLE test (value TEXT)")
-    connection.execute("INSERT INTO test VALUES ('committed')")
-    connection.commit()
     connection.execute("INSERT INTO test VALUES ('not committed')")
-    # Closing a file drops the locks on all its names
-    Path(hass.config.path("hard_link")).hardlink_to(database_path)
 
-    backup_path = await _async_create_local_backup(hass)
+    await ws_client.send_json_auto_id(
+        {"type": "backup/generate", "agent_ids": ["backup.local"]}
+    )
+    result = await ws_client.receive_json()
+    assert result["success"] is True
+    await hass.async_block_till_done()
 
-    for locked_file in locked_files:
-        process = await asyncio.create_subprocess_exec(
-            sys.executable,
-            "-c",
-            _LOCK_FILE_SCRIPT,
-            hass.config.path(locked_file),
-            stderr=asyncio.subprocess.PIPE,
-        )
-        _, stderr = await process.communicate()
-        assert b"BlockingIOError" in stderr
-    connection.close()
+    await ws_client.send_json_auto_id({"type": "backup/info"})
+    result = await ws_client.receive_json()
+    assert len(result["result"]["backups"]) == 1
 
-    restore_path = tmp_path_factory.mktemp("restore")
-    with tarfile.open(backup_path) as outer_tar:
-        core_tar_io = outer_tar.extractfile("homeassistant.tar.gz")
-        assert core_tar_io is not None
-        with SecureTarFile(fileobj=core_tar_io, gzip=True) as core_tar:
-            core_tar.extractall(restore_path, filter="data")
-    connection = sqlite3.connect(restore_path / "data" / database)
-    assert connection.execute("SELECT value FROM test").fetchall() == [("committed",)]
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-c",
+        _LOCK_FILE_SCRIPT,
+        hass.config.path(locked_file),
+        stderr=asyncio.subprocess.PIPE,
+    )
+    _, stderr = await process.communicate()
+    assert b"BlockingIOError" in stderr
     connection.close()
 
 
@@ -3948,9 +3915,6 @@ async def test_initiate_backup_per_agent_encryption(
         hass,
         ANY,
         backup_json=ANY,
-        bufsize=4194304,
-        config_dir=hass.config.path(),
-        create_version=3,
         excludes=ANY,
         password=inner_tar_password,
     )

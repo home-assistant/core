@@ -4,11 +4,11 @@ This file is run in a separate process, see async_write_archive in util.py. It i
 nothing from Home Assistant, so the process starts fast and needs little memory.
 """
 
-from contextlib import suppress
 import io
 import json
 import os
 from pathlib import Path, PurePath
+import signal
 import sys
 import tarfile
 import threading
@@ -35,8 +35,6 @@ def write_archive(
         # in the tar file, so we need to prefix that path to the filters.
         return any(path.full_match(f"data/{exclude}") for exclude in excludes)
 
-    # A process which didn't stop could still write to an archive which was left behind
-    Path(tar_file_path).unlink(missing_ok=True)
     with SecureTarArchive(
         Path(tar_file_path),
         "w",
@@ -44,10 +42,6 @@ def write_archive(
         create_version=create_version,
         password=password,
     ) as outer_secure_tarfile:
-        # Started when the archive exists, otherwise it could be created after its removal
-        threading.Thread(
-            target=exit_with_home_assistant, args=(tar_file_path,), daemon=True
-        ).start()
         raw_bytes = backup_json.encode()
         fileobj = io.BytesIO(raw_bytes)
         tar_info = tarfile.TarInfo(name="./backup.json")
@@ -66,21 +60,19 @@ def write_archive(
             )
 
 
-def exit_with_home_assistant(tar_file_path: str) -> None:
-    """Remove the archive and exit when Home Assistant is gone.
-
-    If Home Assistant is killed and started again, it writes to the databases while
-    they are added to the archive.
-    """
-    # Home Assistant sends nothing more, so this waits until its end of stdin is closed
+def exit_with_home_assistant() -> None:
+    """Exit when Home Assistant is gone, nothing would use the archive."""
+    # Home Assistant sends nothing more, so this waits until its end of stdin is closed.
     os.read(sys.stdin.fileno(), 1)
-    with suppress(OSError):
-        Path(tar_file_path).unlink()
     os._exit(1)
 
 
 if __name__ == "__main__":
+    # Home Assistant gets these signals as well, and waits for the backup when it stops.
+    for signal_number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+        signal.signal(signal_number, signal.SIG_IGN)
     arguments = json.loads(sys.stdin.buffer.readline())
+    threading.Thread(target=exit_with_home_assistant, daemon=True).start()
     try:
         write_archive(**arguments)
     except (OSError, SecureTarError, tarfile.TarError) as err:

@@ -40,13 +40,11 @@ from .config import (
     delete_backups_exceeding_configured_count,
 )
 from .const import (
-    BUF_SIZE,
     DATA_MANAGER,
     DOMAIN,
     EXCLUDE_DATABASE_FROM_BACKUP,
     EXCLUDE_FROM_BACKUP,
     LOGGER,
-    SECURETAR_CREATE_VERSION,
 )
 from .models import (
     AddonInfo,
@@ -1976,9 +1974,6 @@ class CoreBackupReaderWriter(BackupReaderWriter):
             self._hass,
             tar_file_path,
             backup_json=json_bytes(backup_data).decode(),
-            bufsize=BUF_SIZE,
-            config_dir=self._hass.config.path(),
-            create_version=SECURETAR_CREATE_VERSION,
             excludes=excludes,
             password=password,
         )
