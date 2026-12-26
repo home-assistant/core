@@ -38,17 +38,13 @@ async def async_setup_entry(
         device_address: dict[str, EheimDigitalDevice],
     ) -> None:
         """Set up the climate entities for one or multiple devices."""
-        entities: list[EheimDigitalHeaterClimate] = []
-        for device in device_address.values():
-            if isinstance(device, EheimDigitalHeater):
-                entities.append(EheimDigitalHeaterClimate(coordinator, device))
-                coordinator.known_devices.add(device.mac_address)
-
-        async_add_entities(entities)
+        async_add_entities(
+            EheimDigitalHeaterClimate(coordinator, device)
+            for device in device_address.values()
+            if isinstance(device, EheimDigitalHeater)
+        )
 
     coordinator.add_platform_callback(async_setup_device_entities)
-
-    async_setup_device_entities(coordinator.hub.devices)
 
 
 class EheimDigitalHeaterClimate(EheimDigitalEntity[EheimDigitalHeater], ClimateEntity):

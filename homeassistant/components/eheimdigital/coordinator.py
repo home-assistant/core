@@ -54,16 +54,27 @@ class EheimDigitalUpdateCoordinator(
             device_found_callback=self._async_device_found,
             main_device_added_event=self.main_device_added_event,
         )
-        self.known_devices: set[str] = set()
-        self.incomplete_devices: set[str] = set()
-        self.platform_callbacks: set[AsyncSetupDeviceEntitiesCallback] = set()
+        self.platform_callbacks: dict[AsyncSetupDeviceEntitiesCallback, set[str]] = {}
 
     def add_platform_callback(
         self,
         async_setup_device_entities: AsyncSetupDeviceEntitiesCallback,
     ) -> None:
-        """Add the setup callbacks from a specific platform."""
-        self.platform_callbacks.add(async_setup_device_entities)
+        """Add the setup callback of a platform and set up the devices found so far."""
+        self.platform_callbacks[async_setup_device_entities] = set()
+        self._async_setup_devices()
+
+    def _async_setup_devices(self) -> None:
+        """Set up each device once per platform, when its data is complete."""
+        for platform_callback, devices_set_up in self.platform_callbacks.items():
+            new_devices = {
+                device_address: device
+                for device_address, device in self.hub.devices.items()
+                if device_address not in devices_set_up and not device.is_missing_data
+            }
+            if new_devices:
+                devices_set_up.update(new_devices)
+                platform_callback(new_devices)
 
     async def _async_device_found(
         self, device_address: str, device_type: EheimDeviceType
@@ -73,18 +84,7 @@ class EheimDigitalUpdateCoordinator(
         This function is called from the library whenever a new device is added.
         """
 
-        if self.hub.devices[device_address].is_missing_data:
-            self.incomplete_devices.add(device_address)
-            return
-
-        if (
-            device_address not in self.known_devices
-            or device_address in self.incomplete_devices
-        ):
-            for platform_callback in self.platform_callbacks:
-                platform_callback({device_address: self.hub.devices[device_address]})
-            if device_address in self.incomplete_devices:
-                self.incomplete_devices.remove(device_address)
+        self._async_setup_devices()
 
     def _async_check_main_device_complete(self) -> None:
         """Flag the main device as ready once the rest of its data arrived."""
@@ -93,12 +93,7 @@ class EheimDigitalUpdateCoordinator(
 
     async def _async_receive_callback(self) -> None:
         self._async_check_main_device_complete()
-        if any(self.incomplete_devices):
-            for device_address in self.incomplete_devices.copy():
-                if not self.hub.devices[device_address].is_missing_data:
-                    await self._async_device_found(
-                        device_address, EheimDeviceType.VERSION_UNDEFINED
-                    )
+        self._async_setup_devices()
         self.async_set_updated_data(self.hub.devices)
 
     @override
