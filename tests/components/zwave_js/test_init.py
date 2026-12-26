@@ -1,7 +1,7 @@
 """Test the Z-Wave JS init module."""
 
 import asyncio
-from collections.abc import Generator
+from collections.abc import Awaitable, Callable, Generator
 from copy import deepcopy
 import logging
 from typing import Any
@@ -2132,6 +2132,360 @@ async def test_node_removed(
     assert not device_registry.async_get(old_device.id)
     # Assert value_updates_disc_info has been cleaned up
     assert node.node_id not in node_events.value_updates_disc_info
+
+
+async def _exclude_node(
+    hass: HomeAssistant,
+    client: MagicMock,
+    removed_state: NodeDataType,
+    reason: RemoveNodeReason,
+) -> None:
+    """Remove a node from the network."""
+    client.driver.receive_event(
+        Event(
+            type="node removed",
+            data={
+                "source": "controller",
+                "event": "node removed",
+                "reason": reason,
+                "node": removed_state,
+            },
+        )
+    )
+    await hass.async_block_till_done()
+
+
+async def _include_ready_node(
+    hass: HomeAssistant, client: MagicMock, state: NodeDataType
+) -> None:
+    """Add a node that is ready in the node added event."""
+    client.driver.receive_event(
+        Event(
+            type="node added",
+            data={
+                "source": "controller",
+                "event": "node added",
+                "node": state,
+                "result": {},
+            },
+        )
+    )
+    await hass.async_block_till_done()
+
+
+async def _include_node_with_interview(
+    hass: HomeAssistant, client: MagicMock, state: NodeDataType
+) -> None:
+    """Add a node that isn't ready and becomes ready after its interview."""
+    client.driver.receive_event(_not_ready_node_added_event(state["nodeId"]))
+    await hass.async_block_till_done()
+    client.driver.receive_event(
+        Event(
+            type="ready",
+            data={
+                "source": "node",
+                "event": "ready",
+                "nodeId": state["nodeId"],
+                "nodeState": state,
+            },
+        )
+    )
+    await hass.async_block_till_done()
+
+
+IncludeNode = Callable[[HomeAssistant, MagicMock, NodeDataType], Awaitable[None]]
+
+
+def _device_id_ext(home_id: int, state: NodeDataType) -> tuple[str, str]:
+    """Return the hardware based device identifier of a node state."""
+    return (
+        DOMAIN,
+        f"{home_id}-{state['nodeId']}-{state['manufacturerId']}:"
+        f"{state['productType']}:{state['productId']}",
+    )
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [RemoveNodeReason.EXCLUDED, RemoveNodeReason.RESET],
+    ids=["excluded", "reset"],
+)
+@pytest.mark.parametrize(
+    "include_node",
+    [_include_ready_node, _include_node_with_interview],
+    ids=["ready", "interview"],
+)
+@pytest.mark.parametrize(
+    "manufacturer_id_offset",
+    [1, 0],
+    ids=["different_hardware", "same_hardware"],
+)
+async def test_excluded_node_gets_new_device(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+    multisensor_6: Node,
+    multisensor_6_state: NodeDataType,
+    client: MagicMock,
+    integration: MockConfigEntry,
+    reason: RemoveNodeReason,
+    include_node: IncludeNode,
+    manufacturer_id_offset: int,
+) -> None:
+    """Test a node that joins with the node ID of an excluded node gets a new device.
+
+    A different product must not get the old device with its customizations. The
+    same hardware gets a new device too: the node's status, ping and statistics
+    entities create a device with only the node identifier when the node is added,
+    before the node is registered with its hardware identifier.
+    """
+    home_id = client.driver.controller.home_id
+    node_device_id = get_device_id(client.driver, multisensor_6)
+    old_device = device_registry.async_get_device_by_identifier(
+        node_device_id, integration.entry_id
+    )
+    assert old_device
+    area = area_registry.async_create("Kitchen")
+    device_registry.async_update_device(
+        old_device.id, name_by_user="Custom name", area_id=area.id
+    )
+    # The event models require string name/location (the fixture leaves them null).
+    removed_state = deepcopy(multisensor_6_state)
+    removed_state["name"] = ""
+    removed_state["location"] = ""
+    state = deepcopy(removed_state)
+    state["manufacturerId"] = removed_state["manufacturerId"] + manufacturer_id_offset
+
+    await _exclude_node(hass, client, removed_state=removed_state, reason=reason)
+
+    assert device_registry.async_get(old_device.id) is None
+
+    await include_node(hass, client, state)
+
+    device = device_registry.async_get_device_by_identifier(
+        node_device_id, integration.entry_id
+    )
+    assert device
+    assert device.id != old_device.id
+    assert device.name_by_user is None
+    assert device.area_id is None
+    assert device.identifiers == {node_device_id, _device_id_ext(home_id, state)}
+
+
+@pytest.mark.parametrize(
+    ("manufacturer_id_offset", "restored", "expected_name_by_user"),
+    [(1, False, None), (0, True, "Custom name")],
+    ids=["different_hardware", "same_hardware"],
+)
+async def test_excluded_node_child_devices(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    climate_heatit_z_trm3: Node,
+    climate_heatit_z_trm3_state: NodeDataType,
+    integration: MockConfigEntry,
+    manufacturer_id_offset: int,
+    restored: bool,
+    expected_name_by_user: str | None,
+) -> None:
+    """Test endpoint child devices of an excluded node.
+
+    A child device is created when the node is ready, with its hardware identifier,
+    so it is only restored for the same hardware.
+    """
+    node = climate_heatit_z_trm3
+    driver = client.driver
+    node_device = device_registry.async_get_device_by_identifier(
+        get_device_id(driver, node), integration.entry_id
+    )
+    assert node_device
+    endpoint_device_id = get_endpoint_device_id(driver, node, node.endpoints[2])
+    old_room_sensor_device = device_registry.async_get_child_device_by_identifier(
+        endpoint_device_id, integration.entry_id
+    )
+    assert old_room_sensor_device
+    area = area_registry.async_create("Kitchen")
+    device_registry.async_update_child_device(
+        old_room_sensor_device.id, name_by_user="Custom name", area_id=area.id
+    )
+    # The event models require string name/location (the fixture leaves them null).
+    removed_state = deepcopy(climate_heatit_z_trm3_state)
+    removed_state["name"] = ""
+    removed_state["location"] = ""
+    state = deepcopy(removed_state)
+    state["manufacturerId"] = removed_state["manufacturerId"] + manufacturer_id_offset
+
+    await _exclude_node(
+        hass, client, removed_state=removed_state, reason=RemoveNodeReason.EXCLUDED
+    )
+
+    assert device_registry.async_get(node_device.id) is None
+    assert device_registry.async_get(old_room_sensor_device.id) is None
+
+    await _include_ready_node(hass, client, state)
+
+    new_node_device = device_registry.async_get_device_by_identifier(
+        get_device_id(driver, node), integration.entry_id
+    )
+    assert new_node_device
+    room_sensor_device = device_registry.async_get_child_device_by_identifier(
+        endpoint_device_id, integration.entry_id
+    )
+    assert room_sensor_device
+    assert (room_sensor_device.id == old_room_sensor_device.id) is restored
+    assert room_sensor_device.name_by_user == expected_name_by_user
+    assert (room_sensor_device.area_id == area.id) is restored
+    assert room_sensor_device.parent_device_id == new_node_device.id
+    # The node device is new, see test_excluded_node_gets_new_device.
+    assert new_node_device.id != node_device.id
+
+
+async def test_replacement_node_excluded_before_ready(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+    multisensor_6: Node,
+    multisensor_6_state: NodeDataType,
+    hank_binary_switch_state: NodeDataType,
+    client: MagicMock,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a replacement node excluded before it is ready.
+
+    The replacement node reuses the old device until it is ready and doesn't know its
+    hardware yet, so the hardware identifier is taken from the device.
+    """
+    home_id = client.driver.controller.home_id
+    node_device_id = get_device_id(client.driver, multisensor_6)
+    old_device = device_registry.async_get_device_by_identifier(
+        node_device_id, integration.entry_id
+    )
+    assert old_device
+    area = area_registry.async_create("Kitchen")
+    device_registry.async_update_device(
+        old_device.id, name_by_user="Custom name", area_id=area.id
+    )
+    # The event models require string name/location (the fixture leaves them null).
+    removed_state = deepcopy(multisensor_6_state)
+    removed_state["name"] = ""
+    removed_state["location"] = ""
+    node_added_event = _not_ready_node_added_event(multisensor_6.node_id)
+    replacement_state = deepcopy(node_added_event.data["node"])
+    replacement_state["name"] = ""
+    replacement_state["location"] = ""
+    state = deepcopy(hank_binary_switch_state)
+    state["nodeId"] = multisensor_6.node_id
+    state["name"] = ""
+    state["location"] = ""
+
+    await _exclude_node(
+        hass, client, removed_state=removed_state, reason=RemoveNodeReason.REPLACED
+    )
+    client.driver.receive_event(node_added_event)
+    await hass.async_block_till_done()
+    # The replacement node reuses the old device until it is ready.
+    device = device_registry.async_get_device_by_identifier(
+        node_device_id, integration.entry_id
+    )
+    assert device
+    assert device.id == old_device.id
+
+    await _exclude_node(
+        hass,
+        client,
+        removed_state=replacement_state,
+        reason=RemoveNodeReason.EXCLUDED,
+    )
+
+    assert device_registry.async_get(old_device.id) is None
+
+    await _include_ready_node(hass, client, state)
+
+    device = device_registry.async_get_device_by_identifier(
+        node_device_id, integration.entry_id
+    )
+    assert device
+    assert device.id != old_device.id
+    assert device.name_by_user is None
+    assert device.area_id is None
+    assert device.identifiers == {node_device_id, _device_id_ext(home_id, state)}
+
+
+async def test_excluded_node_repair_issue_deleted(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    issue_registry: ir.IssueRegistry,
+    multisensor_6: Node,
+    multisensor_6_state: NodeDataType,
+    client: MagicMock,
+    integration: MockConfigEntry,
+) -> None:
+    """Test the device config file repair issue is deleted with an excluded node."""
+    device = device_registry.async_get_device_by_identifier(
+        get_device_id(client.driver, multisensor_6), integration.entry_id
+    )
+    assert device
+    issue_id = f"device_config_file_changed.{device.id}"
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        is_fixable=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="device_config_file_changed",
+        translation_placeholders={"device_name": "Multisensor 6"},
+    )
+    # The event models require string name/location (the fixture leaves them null).
+    removed_state = deepcopy(multisensor_6_state)
+    removed_state["name"] = ""
+    removed_state["location"] = ""
+
+    await _exclude_node(
+        hass, client, removed_state=removed_state, reason=RemoveNodeReason.EXCLUDED
+    )
+
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_excluded_node_without_hardware_identifier(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    integration: MockConfigEntry,
+) -> None:
+    """Test excluding a node whose device has no hardware based identifier."""
+    node_id = 99
+    node_device_id = (DOMAIN, f"{client.driver.controller.home_id}-{node_id}")
+    event = _not_ready_node_added_event(node_id)
+    removed_state = deepcopy(event.data["node"])
+    removed_state["name"] = ""
+    removed_state["location"] = ""
+    client.driver.receive_event(event)
+    await hass.async_block_till_done()
+    device = device_registry.async_get_device_by_identifier(
+        node_device_id, integration.entry_id
+    )
+    assert device
+    assert device.identifiers == {node_device_id}
+    device_registry.async_update_device(device.id, name_by_user="Custom name")
+
+    await _exclude_node(
+        hass, client, removed_state=removed_state, reason=RemoveNodeReason.EXCLUDED
+    )
+
+    assert device_registry.async_get(device.id) is None
+
+    # The deleted device keeps the node identifier, because a device needs an
+    # identifier, so the next node with the node ID gets it back.
+    client.driver.receive_event(_not_ready_node_added_event(node_id))
+    await hass.async_block_till_done()
+    restored_device = device_registry.async_get_device_by_identifier(
+        node_device_id, integration.entry_id
+    )
+    assert restored_device
+    assert restored_device.id == device.id
+    assert restored_device.name_by_user == "Custom name"
 
 
 async def test_endpoint_child_device(

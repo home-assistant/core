@@ -14,7 +14,7 @@
     'identifiers': set({
       tuple(
         'earn_e_p1',
-        'E0012345678901234',
+        'A0F262123456',
       ),
     }),
     'labels': set({
@@ -24,7 +24,7 @@
     'model_id': None,
     'name': 'EARN-E P1 Meter',
     'name_by_user': None,
-    'serial_number': 'E0012345678901234',
+    'serial_number': 'A0F262123456',
     'sw_version': '1.0.0',
     'via_device_id': None,
   })
