@@ -65,6 +65,8 @@ def get_mock_state(
     quality: Quality | None = Quality.High,
     speed: Speed | None = Speed.Low,
     wifi_firmware: str | None = TEST_FIRMWARE,
+    filter_life: int | None = None,
+    filter_timer: int | None = None,
 ) -> Mock:
     """Return a mock device state instance."""
     mock_state = Mock()
@@ -75,6 +77,8 @@ def get_mock_state(
     mock_state.quality = quality
     mock_state.speed = speed
     mock_state.wifi_firmware = wifi_firmware
+    mock_state.filter_life = filter_life
+    mock_state.filter_timer = filter_timer
     return mock_state
 
 
