@@ -27,13 +27,13 @@
     'options': dict({
     }),
     'original_device_class': None,
-    'original_icon': 'mdi:gas-station',
+    'original_icon': None,
     'original_name': 'Blyfri95',
     'platform': 'fuelprices_dk',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'fuel_price',
     'unique_id': '1234_price_blyfri95',
     'unit_of_measurement': 'DKK/L',
   })
@@ -42,7 +42,6 @@
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Aarhus C Blyfri95',
-      <EntityStateAttribute.ICON: 'icon'>: 'mdi:gas-station',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'DKK/L',
     }),
@@ -82,13 +81,13 @@
     'options': dict({
     }),
     'original_device_class': None,
-    'original_icon': 'mdi:gas-station',
+    'original_icon': None,
     'original_name': 'Blyfri98',
     'platform': 'fuelprices_dk',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'fuel_price',
     'unique_id': '1234_price_blyfri98',
     'unit_of_measurement': 'DKK/L',
   })
@@ -97,7 +96,6 @@
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Aarhus C Blyfri98',
-      <EntityStateAttribute.ICON: 'icon'>: 'mdi:gas-station',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'DKK/L',
     }),
@@ -137,13 +135,13 @@
     'options': dict({
     }),
     'original_device_class': None,
-    'original_icon': 'mdi:gas-station',
+    'original_icon': None,
     'original_name': 'Diesel',
     'platform': 'fuelprices_dk',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'fuel_price',
     'unique_id': '1234_price_diesel',
     'unit_of_measurement': 'DKK/L',
   })
@@ -152,7 +150,6 @@
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Aarhus C Diesel',
-      <EntityStateAttribute.ICON: 'icon'>: 'mdi:gas-station',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'DKK/L',
     }),
