@@ -1,13 +1,19 @@
 """Insteon base entity."""
 
-from collections.abc import Callable
+import asyncio
+from collections import defaultdict
+from collections.abc import AsyncGenerator, Callable
+from contextlib import asynccontextmanager
 import functools
 import logging
 from typing import Any, override
 
 from pyinsteon import devices
+from pyinsteon.constants import ResponseStatus
 
+from homeassistant.const import EntityCategory
 from homeassistant.core import callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import (
@@ -15,6 +21,7 @@ from homeassistant.helpers.dispatcher import (
     async_dispatcher_send,
 )
 from homeassistant.helpers.entity import Entity
+from homeassistant.util.hass_dict import HassKey
 
 from .const import (
     DOMAIN,
@@ -25,9 +32,13 @@ from .const import (
     SIGNAL_SAVE_DEVICES,
     STATE_NAME_LABEL_MAP,
 )
-from .utils import print_aldb_to_log
+from .utils import find_property, print_aldb_to_log
 
 _LOGGER = logging.getLogger(__name__)
+
+DATA_PROPERTY_LOCKS: HassKey[defaultdict[str, asyncio.Lock]] = HassKey(
+    f"{DOMAIN}_property_locks"
+)
 
 
 class InsteonEntity(Entity):
@@ -217,3 +228,137 @@ class InsteonEntity(Entity):
     async def _async_add_default_links(self):
         """Add default links between the device and the modem."""
         await self._insteon_device.async_add_default_links()
+
+
+class InsteonPropertyEntity(Entity):
+    """Base entity for a configuration property of an Insteon device.
+
+    The Insteon panel reads and writes the operating flags and extended
+    properties of a device. Entities derived from this class expose one of them,
+    and write it with the same pyinsteon calls the panel uses.
+    """
+
+    _attr_should_poll = False
+    _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_entity_registry_enabled_default = False
+
+    property_name: str
+    property_group: int
+
+    def __init__(self, device) -> None:
+        """Initialize the entity for the property of the device."""
+        self._insteon_device = device
+        self._prop = find_property(device, self.property_name)
+        self._attr_unique_id = f"{device.id}_{self.property_name}"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, str(device.address))},
+            name=f"{device.description} {device.address}",
+        )
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Provide attributes for display on device card."""
+        return {
+            "insteon_address": str(self._insteon_device.address),
+            "insteon_property": self.property_name,
+        }
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Register for updates of the property and removal of the device."""
+        self._prop.subscribe(self._async_property_updated)
+        self.async_on_remove(
+            functools.partial(self._prop.unsubscribe, self._async_property_updated)
+        )
+        remove_signal = f"{self._insteon_device.address.id}_{SIGNAL_REMOVE_ENTITY}"
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                remove_signal,
+                functools.partial(self.async_remove, force_remove=True),
+            )
+        )
+
+    @callback
+    def _async_property_updated(self, name, value) -> None:
+        """Receive the value of the property after a read or a write."""
+        self.async_write_ha_state()
+
+    @asynccontextmanager
+    async def _async_only_this_property(self) -> AsyncGenerator[None]:
+        """Reserve the device for a read or a write of the property.
+
+        Reads and writes of a device run one after the other. pyinsteon writes
+        every changed property of a device at once, and a read drops the
+        changes. Changes of other properties, made in the Insteon panel and not
+        written yet, are set aside so that they are neither written nor lost.
+        """
+        device = self._insteon_device
+        locks = self.hass.data.setdefault(
+            DATA_PROPERTY_LOCKS, defaultdict(asyncio.Lock)
+        )
+        async with locks[device.address.id]:
+            pending = [
+                (prop, prop.new_value)
+                for prop in (
+                    *device.operating_flags.values(),
+                    *device.properties.values(),
+                )
+                if prop.is_dirty
+            ]
+            for prop, _ in pending:
+                prop.new_value = None
+            try:
+                yield
+            finally:
+                for prop, new_value in pending:
+                    if not prop.is_dirty:
+                        prop.new_value = new_value
+
+    def _raise_for_result(self, result: ResponseStatus, translation_key: str) -> None:
+        """Raise an error if the device did not carry out a read or a write."""
+        if result in (ResponseStatus.SUCCESS, ResponseStatus.RUN_ON_WAKE):
+            return
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key=translation_key,
+            translation_placeholders={
+                "property": self.property_name,
+                "address": str(self._insteon_device.address),
+                "result": str(result),
+            },
+        )
+
+    async def _async_read(self) -> None:
+        """Read the operating flags that hold the property from the device."""
+        device = self._insteon_device
+        if device.is_battery:
+            # A battery device reads all of its operating flags when it wakes up.
+            result = await device.async_read_op_flags()
+        else:
+            result = await device.async_read_op_flags(group=self.property_group)
+        self._raise_for_result(result, "read_failed")
+
+    async def async_update(self) -> None:
+        """Read the property from the device."""
+        async with self._async_only_this_property():
+            await self._async_read()
+        async_dispatcher_send(self.hass, SIGNAL_SAVE_DEVICES)
+
+    async def _async_write(self, value: bool | float) -> None:
+        """Write the value of the property to the device."""
+        async with self._async_only_this_property():
+            self._prop.new_value = value
+            if not self._prop.is_dirty:
+                # The device may not have the value that Home Assistant knows,
+                # for example when its reply to an earlier write was lost.
+                await self._async_read()
+                self._prop.new_value = value
+            if self._prop.is_dirty:
+                result = await self._insteon_device.async_write_config()
+                if result not in (ResponseStatus.SUCCESS, ResponseStatus.RUN_ON_WAKE):
+                    self._prop.new_value = None
+                self._raise_for_result(result, "write_failed")
+        async_dispatcher_send(self.hass, SIGNAL_SAVE_DEVICES)
