@@ -2,6 +2,7 @@
 
 import asyncio
 from dataclasses import replace
+import logging
 from unittest.mock import AsyncMock, MagicMock
 
 from aiolibresync import LssdpInfo, NotConnectedError
@@ -10,6 +11,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.libresync.const import CONNECT_TIMEOUT
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
@@ -161,3 +163,106 @@ async def test_cancelled_setup_disconnects(
     with pytest.raises(asyncio.CancelledError):
         await setup
     mock_client.async_disconnect.assert_awaited_once()
+
+
+async def test_outage_logged_once(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_client: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an outage is logged once when it starts and once when it ends."""
+    await setup_integration(hass, mock_config_entry)
+    caplog.set_level(logging.INFO, logger="homeassistant.components.libresync")
+    caplog.clear()
+
+    down = STATE.evolve(available=False)
+    for state in (down, down.evolve(volume=10), down, STATE, STATE.evolve(volume=10)):
+        push(mock_client, state)
+    await hass.async_block_till_done()
+
+    records = [
+        record
+        for record in caplog.records
+        if record.name == "homeassistant.components.libresync"
+    ]
+    assert [record.getMessage() for record in records] == [
+        f"The hub at {HOST} is unavailable",
+        f"The hub at {HOST} is back online",
+    ]
+    assert {record.levelno for record in records} == {logging.INFO}
+
+
+async def test_outage_during_setup_logged(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_client: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a hub that connects and drops before setup ends is logged."""
+    caplog.set_level(logging.INFO, logger="homeassistant.components.libresync")
+    mock_client.state = STATE.evolve(available=False)
+    await setup_integration(hass, mock_config_entry)
+    assert caplog.text.count(f"The hub at {HOST} is unavailable") == 1
+
+    push(mock_client, STATE)
+    assert caplog.text.count(f"The hub at {HOST} is back online") == 1
+
+
+async def test_outage_not_logged_on_unload(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_client: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the disconnection on unload is not logged as an outage."""
+
+    async def disconnect() -> None:
+        push(mock_client, STATE.evolve(available=False))
+
+    mock_client.async_disconnect.side_effect = disconnect
+    await setup_integration(hass, mock_config_entry)
+    caplog.set_level(logging.INFO, logger="homeassistant.components.libresync")
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    mock_client.async_disconnect.assert_awaited_once()
+    assert "is unavailable" not in caplog.text
+
+
+async def test_reload_keeps_one_stop_listener(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_client: MagicMock
+) -> None:
+    """Test a reload does not leave the previous stop listener behind."""
+    await setup_integration(hass, mock_config_entry)
+    listeners = hass.bus.async_listeners()[EVENT_HOMEASSISTANT_STOP]
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.bus.async_listeners()[EVENT_HOMEASSISTANT_STOP] == listeners
+
+
+async def test_outage_not_logged_when_stopping(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_client: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the connections closing as Home Assistant stops are not logged."""
+    await setup_integration(hass, mock_config_entry)
+    caplog.set_level(logging.INFO, logger="homeassistant.components.libresync")
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+    caplog.clear()
+
+    push(mock_client, STATE.evolve(available=False))
+    await hass.async_block_till_done()
+    assert not [
+        record
+        for record in caplog.records
+        if record.name == "homeassistant.components.libresync"
+    ]
+
+    # An unload that ends after the stop removes each listener once.
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert mock_client.subscribers == []
+    assert "Unable to remove" not in caplog.text
