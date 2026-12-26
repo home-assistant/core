@@ -53,7 +53,6 @@ class HTML5Entity(Entity):
         self.config_entry = config_entry
         self.target = target
         self.registrations = registrations
-        self.registration = registrations[target]
         self.session = session
         self.json_path = json_path
 
@@ -64,6 +63,11 @@ class HTML5Entity(Entity):
             model=self.registration["browser"].capitalize(),
             identifiers={(DOMAIN, f"{config_entry.entry_id}_{target}")},
         )
+
+    @property
+    def registration(self) -> Registration:
+        """Return the current registration for this target."""
+        return self.registrations[self.target]
 
     @property
     @override

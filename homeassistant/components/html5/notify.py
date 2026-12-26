@@ -37,6 +37,8 @@ from .const import (
     ATTR_TIMESTAMP,
     ATTR_VAPID_EMAIL,
     ATTR_VAPID_PRV_KEY,
+    DATA_REGISTRATIONS,
+    DATA_REGISTRATIONS_LOCK,
     DOMAIN,
     REGISTRATIONS_FILE,
 )
@@ -91,7 +93,7 @@ async def async_setup_entry(
     """Set up the notification entity platform."""
 
     json_path = hass.config.path(REGISTRATIONS_FILE)
-    registrations = await hass.async_add_executor_job(_load_config, json_path)
+    registrations = hass.data[DATA_REGISTRATIONS]
 
     session = async_get_clientsession(hass)
     async_add_entities(
@@ -128,6 +130,22 @@ class HTML5NotifyEntity(HTML5Entity, NotifyEntity):
         await self._webpush(dismiss=True, tag=tag)
         self._async_record_notification()
 
+    async def _async_expire(self, registration: Registration) -> None:
+        """Remove an expired registration, unless it has since been replaced."""
+        async with self.hass.data[DATA_REGISTRATIONS_LOCK]:
+            if self.registrations.get(self.target) is not registration:
+                return
+            del self.registrations[self.target]
+            try:
+                await self.hass.async_add_executor_job(
+                    save_json, self.json_path, self.registrations
+                )
+            except HomeAssistantError as err:
+                self.registrations[self.target] = registration
+                _LOGGER.error("Error saving registration: %s", err)
+
+        self.async_write_ha_state()
+
     async def _webpush(
         self,
         message: str | None = None,
@@ -138,6 +156,8 @@ class HTML5NotifyEntity(HTML5Entity, NotifyEntity):
     ) -> None:
         """Shared internal helper to push messages."""
         payload: dict[str, Any] = kwargs
+        # The registration can be replaced or removed while the push is in flight
+        registration = self.registration
 
         if message is not None:
             payload["body"] = message
@@ -154,10 +174,10 @@ class HTML5NotifyEntity(HTML5Entity, NotifyEntity):
             ts,
             self.target,
             payload[ATTR_TAG],
-            self.registration["subscription"]["keys"]["auth"],
+            registration["subscription"]["keys"]["auth"],
         )
 
-        endpoint = urlparse(self.registration["subscription"]["endpoint"])
+        endpoint = urlparse(registration["subscription"]["endpoint"])
         vapid_claims = {
             "sub": f"mailto:{self.config_entry.data[ATTR_VAPID_EMAIL]}",
             "aud": f"{endpoint.scheme}://{endpoint.netloc}",
@@ -166,7 +186,7 @@ class HTML5NotifyEntity(HTML5Entity, NotifyEntity):
 
         try:
             response = await webpush_async(
-                cast(dict[str, Any], self.registration["subscription"]),
+                cast(dict[str, Any], registration["subscription"]),
                 json.dumps(payload),
                 self.config_entry.data[ATTR_VAPID_PRV_KEY],
                 vapid_claims,
@@ -177,16 +197,7 @@ class HTML5NotifyEntity(HTML5Entity, NotifyEntity):
             cast(ClientResponse, response).raise_for_status()
         except WebPushException as e:
             if cast(ClientResponse, e.response).status == HTTPStatus.GONE:
-                reg = self.registrations.pop(self.target)
-                try:
-                    await self.hass.async_add_executor_job(
-                        save_json, self.json_path, self.registrations
-                    )
-                except HomeAssistantError as err:
-                    self.registrations[self.target] = reg
-                    _LOGGER.error("Error saving registration: %s", err)
-
-                self.async_write_ha_state()
+                await self._async_expire(registration)
                 raise HomeAssistantError(
                     translation_domain=DOMAIN,
                     translation_key="channel_expired",
