@@ -1,0 +1,355 @@
+# serializer version: 1
+# name: test_counter_correction
+  defaultdict({
+    'discovergy:abc123_energy': list([
+      dict({
+        'end': 1796306400.0,
+        'start': 1796302800.0,
+        'state': 16838.0,
+        'sum': 8760.0,
+      }),
+      dict({
+        'end': 1796310000.0,
+        'start': 1796306400.0,
+        'state': 16839.0,
+        'sum': 8761.0,
+      }),
+      dict({
+        'end': 1796313600.0,
+        'start': 1796310000.0,
+        'state': 16840.0,
+        'sum': 8762.0,
+      }),
+    ]),
+    'discovergy:abc123_energy_out': list([
+      dict({
+        'end': 1796306400.0,
+        'start': 1796302800.0,
+        'state': 8419.0,
+        'sum': 4380.0,
+      }),
+      dict({
+        'end': 1796310000.0,
+        'start': 1796306400.0,
+        'state': 8419.5,
+        'sum': 4380.5,
+      }),
+      dict({
+        'end': 1796313600.0,
+        'start': 1796310000.0,
+        'state': 8420.0,
+        'sum': 4381.0,
+      }),
+    ]),
+    'discovergy:def456_volume': list([
+      dict({
+        'end': 1796306400.0,
+        'start': 1796302800.0,
+        'state': 1683.8,
+        'sum': 876.0,
+      }),
+      dict({
+        'end': 1796310000.0,
+        'start': 1796306400.0,
+        'state': 1678.9,
+        'sum': 876.0,
+      }),
+      dict({
+        'end': 1796313600.0,
+        'start': 1796310000.0,
+        'state': 1679.0,
+        'sum': 876.0999999999999,
+      }),
+    ]),
+  })
+# ---
+# name: test_hourly_import
+  defaultdict({
+    'discovergy:abc123_energy': list([
+      dict({
+        'end': 1796306400.0,
+        'start': 1796302800.0,
+        'state': 16838.0,
+        'sum': 8760.0,
+      }),
+      dict({
+        'end': 1796310000.0,
+        'start': 1796306400.0,
+        'state': 16839.0,
+        'sum': 8761.0,
+      }),
+    ]),
+    'discovergy:abc123_energy_out': list([
+      dict({
+        'end': 1796306400.0,
+        'start': 1796302800.0,
+        'state': 8419.0,
+        'sum': 4380.0,
+      }),
+      dict({
+        'end': 1796310000.0,
+        'start': 1796306400.0,
+        'state': 8419.5,
+        'sum': 4380.5,
+      }),
+    ]),
+    'discovergy:def456_volume': list([
+      dict({
+        'end': 1796306400.0,
+        'start': 1796302800.0,
+        'state': 1683.8,
+        'sum': 876.0,
+      }),
+      dict({
+        'end': 1796310000.0,
+        'start': 1796306400.0,
+        'state': 1683.9,
+        'sum': 876.1000000000001,
+      }),
+    ]),
+  })
+# ---
+# name: test_initial_backfill[metadata]
+  dict({
+    'discovergy:abc123_energy': dict({
+      'has_mean': False,
+      'has_sum': True,
+      'mean_type': <StatisticMeanType.NONE: 0>,
+      'name': 'Electricity Teststraße 1 consumption',
+      'source': 'discovergy',
+      'statistic_id': 'discovergy:abc123_energy',
+      'unit_class': 'energy',
+      'unit_of_measurement': 'kWh',
+    }),
+    'discovergy:abc123_energy_out': dict({
+      'has_mean': False,
+      'has_sum': True,
+      'mean_type': <StatisticMeanType.NONE: 0>,
+      'name': 'Electricity Teststraße 1 production',
+      'source': 'discovergy',
+      'statistic_id': 'discovergy:abc123_energy_out',
+      'unit_class': 'energy',
+      'unit_of_measurement': 'kWh',
+    }),
+    'discovergy:def456_volume': dict({
+      'has_mean': False,
+      'has_sum': True,
+      'mean_type': <StatisticMeanType.NONE: 0>,
+      'name': 'Gas Teststraße 1 consumption',
+      'source': 'discovergy',
+      'statistic_id': 'discovergy:def456_volume',
+      'unit_class': 'volume',
+      'unit_of_measurement': 'm³',
+    }),
+  })
+# ---
+# name: test_initial_backfill[statistics]
+  defaultdict({
+    'discovergy:abc123_energy': list([
+      dict({
+        'end': 1796302800.0,
+        'start': 1796299200.0,
+        'state': 16837.0,
+        'sum': 8759.0,
+      }),
+      dict({
+        'end': 1796306400.0,
+        'start': 1796302800.0,
+        'state': 16838.0,
+        'sum': 8760.0,
+      }),
+    ]),
+    'discovergy:abc123_energy_out': list([
+      dict({
+        'end': 1796302800.0,
+        'start': 1796299200.0,
+        'state': 8418.5,
+        'sum': 4379.5,
+      }),
+      dict({
+        'end': 1796306400.0,
+        'start': 1796302800.0,
+        'state': 8419.0,
+        'sum': 4380.0,
+      }),
+    ]),
+    'discovergy:def456_volume': list([
+      dict({
+        'end': 1796302800.0,
+        'start': 1796299200.0,
+        'state': 1683.7,
+        'sum': 875.9000000000001,
+      }),
+      dict({
+        'end': 1796306400.0,
+        'start': 1796302800.0,
+        'state': 1683.8,
+        'sum': 876.0,
+      }),
+    ]),
+  })
+# ---
+# name: test_missing_hours
+  defaultdict({
+    'discovergy:abc123_energy': list([
+      dict({
+        'end': 1796306400.0,
+        'start': 1796302800.0,
+        'state': 16838.0,
+        'sum': 8760.0,
+      }),
+      dict({
+        'end': 1796317200.0,
+        'start': 1796313600.0,
+        'state': 16841.0,
+        'sum': 8763.0,
+      }),
+    ]),
+    'discovergy:abc123_energy_out': list([
+      dict({
+        'end': 1796306400.0,
+        'start': 1796302800.0,
+        'state': 8419.0,
+        'sum': 4380.0,
+      }),
+      dict({
+        'end': 1796317200.0,
+        'start': 1796313600.0,
+        'state': 8420.5,
+        'sum': 4381.5,
+      }),
+    ]),
+    'discovergy:def456_volume': list([
+      dict({
+        'end': 1796306400.0,
+        'start': 1796302800.0,
+        'state': 1683.8,
+        'sum': 876.0,
+      }),
+      dict({
+        'end': 1796317200.0,
+        'start': 1796313600.0,
+        'state': 1684.1,
+        'sum': 876.3,
+      }),
+    ]),
+  })
+# ---
+# name: test_resume_after_restart
+  defaultdict({
+    'discovergy:abc123_energy': list([
+      dict({
+        'end': 1796306400.0,
+        'start': 1796302800.0,
+        'state': 16838.0,
+        'sum': 8760.0,
+      }),
+      dict({
+        'end': 1796310000.0,
+        'start': 1796306400.0,
+        'state': 16839.0,
+        'sum': 8761.0,
+      }),
+      dict({
+        'end': 1796313600.0,
+        'start': 1796310000.0,
+        'state': 16840.0,
+        'sum': 8762.0,
+      }),
+      dict({
+        'end': 1796317200.0,
+        'start': 1796313600.0,
+        'state': 16841.0,
+        'sum': 8763.0,
+      }),
+      dict({
+        'end': 1796320800.0,
+        'start': 1796317200.0,
+        'state': 16842.0,
+        'sum': 8764.0,
+      }),
+      dict({
+        'end': 1796324400.0,
+        'start': 1796320800.0,
+        'state': 16843.0,
+        'sum': 8765.0,
+      }),
+    ]),
+    'discovergy:abc123_energy_out': list([
+      dict({
+        'end': 1796306400.0,
+        'start': 1796302800.0,
+        'state': 8419.0,
+        'sum': 4380.0,
+      }),
+      dict({
+        'end': 1796310000.0,
+        'start': 1796306400.0,
+        'state': 8419.5,
+        'sum': 4380.5,
+      }),
+      dict({
+        'end': 1796313600.0,
+        'start': 1796310000.0,
+        'state': 8420.0,
+        'sum': 4381.0,
+      }),
+      dict({
+        'end': 1796317200.0,
+        'start': 1796313600.0,
+        'state': 8420.5,
+        'sum': 4381.5,
+      }),
+      dict({
+        'end': 1796320800.0,
+        'start': 1796317200.0,
+        'state': 8421.0,
+        'sum': 4382.0,
+      }),
+      dict({
+        'end': 1796324400.0,
+        'start': 1796320800.0,
+        'state': 8421.5,
+        'sum': 4382.5,
+      }),
+    ]),
+    'discovergy:def456_volume': list([
+      dict({
+        'end': 1796306400.0,
+        'start': 1796302800.0,
+        'state': 1683.8,
+        'sum': 876.0,
+      }),
+      dict({
+        'end': 1796310000.0,
+        'start': 1796306400.0,
+        'state': 1683.9,
+        'sum': 876.1000000000001,
+      }),
+      dict({
+        'end': 1796313600.0,
+        'start': 1796310000.0,
+        'state': 1684.0,
+        'sum': 876.2,
+      }),
+      dict({
+        'end': 1796317200.0,
+        'start': 1796313600.0,
+        'state': 1684.1,
+        'sum': 876.3,
+      }),
+      dict({
+        'end': 1796320800.0,
+        'start': 1796317200.0,
+        'state': 1684.2,
+        'sum': 876.4000000000001,
+      }),
+      dict({
+        'end': 1796324400.0,
+        'start': 1796320800.0,
+        'state': 1684.3,
+        'sum': 876.5,
+      }),
+    ]),
+  })
+# ---

@@ -52,6 +52,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: DiscovergyConfigEntry) -
             discovergy_client=client,
         )
         await coordinator.async_config_entry_first_refresh()
+        if coordinator.has_statistics:
+            # Keep importing statistics while all sensors of the meter are disabled
+            entry.async_on_unload(coordinator.async_add_listener(lambda: None))
         coordinators.append(coordinator)
 
     entry.runtime_data = coordinators
