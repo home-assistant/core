@@ -302,7 +302,31 @@ def magic_client() -> MagicMock:
         traffic_statistics=traffic_statistics,
     )
     net = MagicMock(current_plmn=current_plmn, net_mode=net_mode)
-    get_sms_list = MagicMock(return_value={"Count": "0", "Messages": {"Message": []}})
+    get_sms_list = MagicMock(
+        return_value={
+            "Count": "2",
+            "Messages": {
+                "Message": [
+                    {
+                        "Index": "40001",
+                        "Smstat": "0",
+                        "Phone": "+1234567890",
+                        "Content": "Unread message",
+                        "Date": "2026-01-02 10:00:00",
+                        "SmsType": "1",
+                    },
+                    {
+                        "Index": "40000",
+                        "Smstat": "1",
+                        "Phone": "+0987654321",
+                        "Content": "Read message",
+                        "Date": "2026-01-01 10:00:00",
+                        "SmsType": "1",
+                    },
+                ]
+            },
+        }
+    )
 
     sms = MagicMock(sms_count=sms_count, get_sms_list=get_sms_list)
     dial_up = MagicMock(mobile_dataswitch=mobile_dataswitch)
