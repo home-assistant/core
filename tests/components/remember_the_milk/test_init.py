@@ -20,7 +20,6 @@ from homeassistant.config_entries import (
     ConfigSubentry,
     ConfigSubentryDataWithId,
 )
-from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
@@ -608,13 +607,17 @@ async def test_update_listener_registered_before_forward(
 
 
 def _set_task_count(client: MagicMock, task_count: int) -> None:
-    """Make the task fetch return the given number of tasks."""
-    taskseries = MagicMock()
-    taskseries.task = [MagicMock()] * task_count
-    task_list = MagicMock()
-    task_list.id = 999
-    task_list.taskseries = [taskseries]
-    client.rtm.tasks.get_list.return_value.tasks.task_list = [task_list]
+    """Make the task fetch return the given number of tasks.
+
+    One open task is in the Shopping list and the others are in another list.
+    """
+    task = MagicMock(completed=None, deleted=None, due=None)
+    shopping_taskseries = MagicMock(notes=[], task=[task])
+    shopping_taskseries.name = "Milk"
+    shopping = MagicMock(id=LIST_ID, taskseries=[shopping_taskseries])
+    other_taskseries = MagicMock(task=[MagicMock()] * (task_count - 1))
+    other = MagicMock(id=999, taskseries=[other_taskseries])
+    client.rtm.tasks.get_list.return_value.tasks.task_list = [shopping, other]
 
 
 def _issue_id(translation_key: str, entry: MockConfigEntry) -> str:
@@ -720,7 +723,7 @@ async def test_task_limit_issue_updates(
     assert set(issue_registry.issues) == {
         (DOMAIN, _issue_id("task_limit_warning", entry))
     }
-    assert hass.states.get(ENTITY_ID).state != STATE_UNAVAILABLE
+    assert hass.states.get(ENTITY_ID).state == "1"
 
     _set_task_count(client, 15001)
     await _async_poll(hass, freezer)
@@ -728,7 +731,7 @@ async def test_task_limit_issue_updates(
     assert set(issue_registry.issues) == {
         (DOMAIN, _issue_id("task_limit_exceeded", entry))
     }
-    assert hass.states.get(ENTITY_ID).state != STATE_UNAVAILABLE
+    assert hass.states.get(ENTITY_ID).state == "1"
 
     _set_task_count(client, 15000)
     await _async_poll(hass, freezer)
@@ -741,7 +744,7 @@ async def test_task_limit_issue_updates(
     await _async_poll(hass, freezer)
 
     assert not issue_registry.issues
-    assert hass.states.get(ENTITY_ID).state != STATE_UNAVAILABLE
+    assert hass.states.get(ENTITY_ID).state == "1"
 
 
 @pytest.mark.usefixtures("storage")
