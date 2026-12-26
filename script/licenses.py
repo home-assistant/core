@@ -203,6 +203,7 @@ EXCEPTIONS = {
 
 # fmt: off
 TODO: dict[str, AwesomeVersion] = {
+    "pysnmp": AwesomeVersion("7.1.38"),  # BSD-2-Clause, license metadata missing since 7.1.29
 }
 # fmt: on
 
