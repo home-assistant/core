@@ -1112,7 +1112,7 @@ def _suggestion(
         platform_options=platforms,
         suggestions={
             platform: PlatformSuggestion(
-                knx={"ga_switch": {"write": address}},
+                knx={"ga_switch": {"write": address}, "invert": False},
                 registry=SuggestedRegistryOptions(device_class=device_classes[platform])
                 if device_classes and platform in device_classes
                 else SuggestedRegistryOptions(),
@@ -1414,13 +1414,13 @@ async def test_create_entity_from_suggestion(
             {"knx": {"ga_switch": {"write": "1/2/9"}}},
             "switch.suggested_a",
             None,
-            id="suggested_option_replaced",
+            id="suggested_address_replaced",
         ),
         pytest.param(
             {"knx": {"invert": True}},
             "switch.suggested_a",
             "outlet",
-            id="option_added",
+            id="other_suggested_option_replaced",
         ),
         # the device class is suggested for the switch, a light has none
         pytest.param(

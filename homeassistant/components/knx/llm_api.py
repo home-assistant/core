@@ -32,7 +32,15 @@ from homeassistant.util.json import JsonObjectType
 from .const import DOMAIN, SUPPORTED_PLATFORMS_UI
 from .device import async_create_ui_device, async_remove_ui_entities_of_device
 from .storage.config_store import ConfigStoreException
-from .storage.const import CONF_AREA, CONF_AREA_FROM_SPACE, CONF_DATA, CONF_REGISTRY
+from .storage.const import (
+    CONF_AREA,
+    CONF_AREA_FROM_SPACE,
+    CONF_DATA,
+    CONF_GA_PASSIVE,
+    CONF_GA_STATE,
+    CONF_GA_WRITE,
+    CONF_REGISTRY,
+)
 from .storage.entity_store_validation import (
     EntityRegistryOptions,
     EntityStoreValidationException,
@@ -524,6 +532,14 @@ async def _entity_schema(knx: KNXModule, args: Mapping[str, Any]) -> Any:
     }
 
 
+def _has_group_address(option: Any) -> bool:
+    """Whether a `knx` option is a group address option, or a section with one."""
+    return isinstance(option, dict) and (
+        any(key in option for key in (CONF_GA_WRITE, CONF_GA_STATE, CONF_GA_PASSIVE))
+        or any(_has_group_address(value) for value in option.values())
+    )
+
+
 async def _entity_store_data(
     knx: KNXModule, args: Mapping[str, Any]
 ) -> tuple[dict[str, Any], EntityRegistryOptions]:
@@ -532,7 +548,7 @@ async def _entity_store_data(
     A suggestion provides the platform and the `knx` options; arguments given
     next to it take precedence, so a suggestion can be adjusted on the way. A
     suggested device class is applied unless another one is given or a
-    suggested `knx` option is replaced - it may no longer fit then. An
+    suggested group address is replaced - it may no longer fit then. An
     entity without a device is put in the suggested area, which is created if
     missing - its name leaves out what the area tells apart.
     The registry options are validated when they are applied.
@@ -557,7 +573,9 @@ async def _entity_store_data(
                 f"use one of {', '.join(suggestion['platform_options'])}"
             )
         knx_options = dict(suggestion["suggestions"][platform]["knx"])
-        if knx_options.keys().isdisjoint(args.get("knx", {})):
+        if not any(
+            _has_group_address(knx_options.get(key)) for key in args.get("knx", {})
+        ):
             registry.update(suggestion["suggestions"][platform]["registry"])
         if entity.get("device_info") is None:
             if not entity.get("name"):
@@ -891,7 +909,7 @@ _ENTITY_MARKERS: dict[Any, Any] = {
             "ETS room, which is created if missing, and `device_class` where the "
             "platform has one. An area or device class given here replaces the "
             "suggested one; the suggested device class is not applied when a "
-            "`knx` option of the suggestion is replaced. "
+            "group address option of the suggestion is replaced. "
             "The main entity of a device takes the area of its device."
         ),
     ): dict,
