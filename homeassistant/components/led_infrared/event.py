@@ -10,11 +10,11 @@ from homeassistant.components.infrared import (
     InfraredReceivedSignal,
     InfraredReceiverConsumerEntity,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from . import LEDIrConfigEntry
 from .const import CONF_DEVICE_TYPE, CONF_INFRARED_RECEIVER_ENTITY_ID, LEDIrDeviceType
 from .entity import LEDIrBaseEntity
 
@@ -25,7 +25,7 @@ PARALLEL_UPDATES = 0
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: LEDIrConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up LED IR event entity from config entry."""
@@ -42,7 +42,10 @@ class LEDIrEventEntity(LEDIrBaseEntity, InfraredReceiverConsumerEntity, EventEnt
     _attr_translation_key = "received_command"
 
     def __init__(
-        self, entry: ConfigEntry, device_type: LEDIrDeviceType, receiver_entity_id: str
+        self,
+        entry: LEDIrConfigEntry,
+        device_type: LEDIrDeviceType,
+        receiver_entity_id: str,
     ) -> None:
         """Initialize the event entity."""
         super().__init__(entry, device_type)

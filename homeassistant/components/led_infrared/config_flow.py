@@ -38,6 +38,7 @@ DEVICE_NAMES = {
     LEDIrDeviceType.GENERIC_10_KEY_B708: "10-key remote",
     LEDIrDeviceType.GENERIC_13_KEY: "13-key remote",
     LEDIrDeviceType.GENERIC_21_KEY: "21-key remote",
+    LEDIrDeviceType.GENERIC_21_KEY_2: "21-key remote",
     LEDIrDeviceType.GENERIC_24_KEY: "24-key remote",
     LEDIrDeviceType.GENERIC_40_KEY: "40-key remote",
     LEDIrDeviceType.GENERIC_44_KEY: "44-key remote",
@@ -49,6 +50,10 @@ DEVICE_VARIANTS = {
     LEDIrDeviceType.GENERIC_10_KEY: [
         LEDIrDeviceType.GENERIC_10_KEY,
         LEDIrDeviceType.GENERIC_10_KEY_B708,
+    ],
+    LEDIrDeviceType.GENERIC_21_KEY: [
+        LEDIrDeviceType.GENERIC_21_KEY,
+        LEDIrDeviceType.GENERIC_21_KEY_2,
     ],
 }
 
@@ -86,11 +91,15 @@ class LEDIrConfigFlow(ConfigFlow, domain=DOMAIN):
             receiver_id = user_input.get(CONF_INFRARED_RECEIVER_ENTITY_ID)
             if emitter_id or receiver_id:
                 device_type = LEDIrDeviceType(user_input[CONF_DEVICE_TYPE])
-                if emitter_id and device_type in DEVICE_VARIANTS:
+                if device_type in DEVICE_VARIANTS:
                     self._user_input = user_input
                     self._variants = DEVICE_VARIANTS[device_type]
                     self._variant_index = 0
-                    return await self.async_step_test_device()
+                    if emitter_id:
+                        return await self.async_step_test_device()
+                    # Without an emitter the light can't be tested, so the user
+                    # picks the code set.
+                    return await self.async_step_select_variant()
                 return self._async_create_led_entry(user_input)
 
             errors["base"] = "missing_infrared_entity"
@@ -127,6 +136,30 @@ class LEDIrConfigFlow(ConfigFlow, domain=DOMAIN):
             description_placeholders={
                 "docs_url": "https://www.home-assistant.io/integrations/led_infrared"
             },
+        )
+
+    async def async_step_select_variant(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Let the user pick the code set of a receiver-only device."""
+        if user_input is not None:
+            return self._async_create_led_entry({**self._user_input, **user_input})
+
+        return self.async_show_form(
+            step_id="select_variant",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(
+                        CONF_DEVICE_TYPE, default=self._variants[0].value
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[variant.value for variant in self._variants],
+                            translation_key="device_variant",
+                            mode=SelectSelectorMode.LIST,
+                        )
+                    ),
+                }
+            ),
         )
 
     async def async_step_test_device(
