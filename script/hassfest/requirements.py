@@ -306,8 +306,6 @@ FORBIDDEN_PACKAGE_FILES_EXCEPTIONS = {
         "homeassistant": {"sensorpush-api"},
         "sensorpush-ha": {"sensorpush-api"},
     },
-    # https://github.com/smappee/pysmappee
-    "smappee": {"homeassistant": {"pysmappee"}},
     # https://github.com/watergate-ai/watergate-local-api-python
     "watergate": {"homeassistant": {"watergate-local-api"}},
     # https://github.com/markusressel/xs1-api-client
