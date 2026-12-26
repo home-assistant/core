@@ -795,6 +795,12 @@
       "out_tds": {
         "name": "Out TDS"
       },
+      "outdoor_ambient_temperature": {
+        "name": "Outdoor ambient temperature"
+      },
+      "outdoor_coil_temperature": {
+        "name": "Outdoor coil temperature"
+      },
       "outdoor_temperature": {
         "name": "Outdoor temperature"
       },
