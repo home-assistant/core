@@ -1,7 +1,7 @@
 """Config flow for slide_local integration."""
 
 import logging
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 from goslideapi.goslideapi import (
     AuthenticationFailed,
@@ -19,6 +19,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import CONF_API_VERSION, CONF_HOST, CONF_MAC, CONF_PASSWORD
 from homeassistant.core import callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
@@ -34,9 +35,19 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
     _mac: str = ""
     _host: str = ""
     _api_version: int | None = None
+    _slide_id: str
 
     VERSION = 1
     MINOR_VERSION = 1
+
+    @callback
+    def _async_update_device_url(self, entry: SlideConfigEntry, host: str) -> None:
+        """Update the configuration URL for an existing Slide device."""
+        registry = dr.async_get(self.hass)
+        if device := registry.async_get_device_by_connection(
+            (dr.CONNECTION_NETWORK_MAC, self._mac), entry.entry_id
+        ):
+            registry.async_update_device(device.id, configuration_url=f"http://{host}")
 
     @staticmethod
     @callback
@@ -73,6 +84,7 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
         if result is not None:
             self._api_version = 2
             self._mac = format_mac(result["mac"])
+            self._slide_id = result["slide_id"]
             return {}
 
         # API version 2 is not working, try API version 1 instead
@@ -98,6 +110,7 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
 
         self._api_version = 1
         self._mac = format_mac(result["mac"])
+        self._slide_id = result["slide_id"]
 
         return {}
 
@@ -117,7 +130,7 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
                 }
 
                 return self.async_create_entry(
-                    title=user_input[CONF_HOST],
+                    title=self._slide_id,
                     data=user_input,
                     options={CONF_INVERT_POSITION: False},
                 )
@@ -144,23 +157,30 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Handle reconfiguration of the integration."""
         errors: dict[str, str] = {}
+        entry: SlideConfigEntry = self._get_reconfigure_entry()
 
         if user_input is not None:
-            if not (errors := await self.async_test_connection(user_input)):
+            connection_data = user_input | {
+                CONF_PASSWORD: entry.data.get(CONF_PASSWORD, "")
+            }
+            if not (errors := await self.async_test_connection(connection_data)):
                 await self.async_set_unique_id(self._mac)
                 self._abort_if_unique_id_mismatch(
-                    description_placeholders={"mac": self._mac}
+                    description_placeholders={
+                        "host": user_input[CONF_HOST],
+                        "expected_mac": entry.unique_id or entry.data[CONF_MAC],
+                        "mac": self._mac,
+                    }
                 )
+                self._async_update_device_url(entry, user_input[CONF_HOST])
                 user_input |= {
                     CONF_API_VERSION: self._api_version,
                 }
 
                 return self.async_update_reload_and_abort(
-                    self._get_reconfigure_entry(),
+                    entry,
                     data_updates=user_input,
                 )
-
-        entry: SlideConfigEntry = self._get_reconfigure_entry()
 
         return self.async_show_form(
             step_id="reconfigure",
@@ -202,53 +222,77 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def _async_handle_discovery(self, mac: str, ip: str) -> ConfigFlowResult:
         """Handle a discovered Slide device."""
-        self._mac = format_mac(mac)
-
-        await self.async_set_unique_id(self._mac)
+        discovered_mac = format_mac(mac)
+        entry = await self.async_set_unique_id(discovered_mac)
 
         _LOGGER.debug("Slide device discovered, ip %s", ip)
 
-        self._abort_if_unique_id_configured({CONF_HOST: ip}, reload_on_update=True)
+        if entry:
+            if errors := await self.async_test_connection(
+                {CONF_HOST: ip, CONF_PASSWORD: entry.data.get(CONF_PASSWORD, "")}
+            ):
+                return self.async_abort(
+                    reason="discovery_connection_failed",
+                    description_placeholders={
+                        "error": errors["base"],
+                    },
+                )
 
-        errors = {}
-        if errors := await self.async_test_connection(
-            {
-                CONF_HOST: ip,
-            }
-        ):
-            return self.async_abort(
-                reason="discovery_connection_failed",
-                description_placeholders={
-                    "error": errors["base"],
-                },
-            )
+            if self._mac != discovered_mac:
+                return self.async_abort(
+                    reason="discovered_mac_mismatch",
+                    description_placeholders={
+                        "ip": ip,
+                        "discovered_mac": discovered_mac,
+                        "mac": self._mac,
+                    },
+                )
+
+            self._async_update_device_url(entry, ip)
+            self._abort_if_unique_id_configured({CONF_HOST: ip}, reload_on_update=True)
 
         self._host = ip
-
         return await self.async_step_zeroconf_confirm()
 
     async def async_step_zeroconf_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Confirm discovery."""
-
+        errors: dict[str, str] = {}
         if user_input is not None:
-            user_input |= {
-                CONF_HOST: self._host,
-                CONF_API_VERSION: 2,
-                CONF_MAC: format_mac(self._mac),
-            }
-            return self.async_create_entry(
-                title=user_input[CONF_HOST],
-                data=user_input,
-                options={CONF_INVERT_POSITION: False},
-            )
+            connection_data = user_input | {CONF_HOST: self._host}
+            if not (errors := await self.async_test_connection(connection_data)):
+                discovered_mac = self.unique_id
+                if TYPE_CHECKING:
+                    assert discovered_mac is not None
+                if self._mac != discovered_mac:
+                    return self.async_abort(
+                        reason="discovered_mac_mismatch",
+                        description_placeholders={
+                            "ip": self._host,
+                            "discovered_mac": discovered_mac,
+                            "mac": self._mac,
+                        },
+                    )
+
+                self._abort_if_unique_id_configured()
+                return self.async_create_entry(
+                    title=self._slide_id,
+                    data=connection_data
+                    | {
+                        CONF_API_VERSION: self._api_version,
+                        CONF_MAC: self._mac,
+                    },
+                    options={CONF_INVERT_POSITION: False},
+                )
 
         return self.async_show_form(
             step_id="zeroconf_confirm",
-            description_placeholders={
-                "host": self._host,
-            },
+            data_schema=probatio.Schema(
+                {probatio.Optional(probatio.Secret(CONF_PASSWORD)): str}
+            ),
+            description_placeholders={"host": self._host},
+            errors=errors,
         )
 
 
