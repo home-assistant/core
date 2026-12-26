@@ -1,16 +1,20 @@
 """Repairs platform for the Marketplace."""
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import probatio
 
 from homeassistant.components.repairs import RepairsFlow, RepairsFlowResult
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 
-from .const import CONF_PROFILE, DOMAIN
+from .const import CONF_PROFILE, DOMAIN, RECOVERY_ISSUE_PREFIX
 from .critical import CRITICAL_ISSUE_PREFIX, async_acknowledge_critical_repository
 from .profiles import PROFILE_ISSUE_PREFIX, async_create_profile_suggestion, get_profile
+
+if TYPE_CHECKING:
+    from .base import MarketplaceConfigEntry
 
 
 class RestartRequiredFixFlow(RepairsFlow):
@@ -76,6 +80,51 @@ class CriticalRepositoryFixFlow(RepairsFlow):
         )
 
 
+class RecoverInstallFixFlow(RepairsFlow):
+    """Confirm that Marketplace should manage a local integration."""
+
+    async def async_step_init(
+        self, user_input: dict[str, str] | None = None
+    ) -> RepairsFlowResult:
+        """Identify the files and the repository that would manage them."""
+        return await self.async_step_confirm()
+
+    async def async_step_confirm(
+        self, user_input: dict[str, str] | None = None
+    ) -> RepairsFlowResult:
+        """Check the package again before allowing updates and uninstalls."""
+        assert self.data
+        if user_input is None:
+            return self.async_show_form(
+                step_id="confirm",
+                data_schema=probatio.Schema({}),
+                description_placeholders={
+                    key: str(self.data[key])
+                    for key in ("repository", "domain", "version")
+                },
+            )
+
+        entry: MarketplaceConfigEntry | None = self.hass.config_entries.async_get_entry(
+            str(self.data["entry_id"])
+        )
+        if (
+            entry is not None
+            and entry.state is ConfigEntryState.LOADED
+            and await entry.runtime_data.data.async_confirm_install_recovery(
+                self.issue_id.removeprefix(RECOVERY_ISSUE_PREFIX),
+                str(self.data["repository"]),
+                str(self.data["domain"]),
+                str(self.data["version"]),
+            )
+        ):
+            return self.async_create_entry(title="", data={})
+
+        issue = ir.async_get(self.hass).async_get_issue(DOMAIN, self.issue_id)
+        if issue and issue.data == self.data:
+            ir.async_delete_issue(self.hass, DOMAIN, self.issue_id)
+        return self.async_abort(reason="no_longer_available")
+
+
 class DownloadProfileFixFlow(RepairsFlow):
     """Switch to the download profile the issue suggests."""
 
@@ -137,6 +186,8 @@ async def async_create_fix_flow(
         return RestartRequiredFixFlow()
     if issue_id.startswith(CRITICAL_ISSUE_PREFIX) and data:
         return CriticalRepositoryFixFlow(str(data["repository"]), str(data["reason"]))
+    if issue_id.startswith(RECOVERY_ISSUE_PREFIX) and data:
+        return RecoverInstallFixFlow()
     if issue_id.startswith(PROFILE_ISSUE_PREFIX) and data:
         return DownloadProfileFixFlow(str(data["entry_id"]), str(data["profile"]))
     return None

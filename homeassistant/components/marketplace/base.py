@@ -725,8 +725,13 @@ class MarketplaceManager:
             self.common.custom_repositories.add(repo_id)
 
         self._async_move_restart_issues(previous_id, repo_id)
-        self._async_move_entities(previous_id, repo_id)
-        self._async_move_device(previous_id, repo_id)
+        # An orphaned update entity is evidence only for the original repository.
+        if (
+            repository.data.installed
+            or repository.data.category != RepositoryCategory.INTEGRATION
+        ):
+            self._async_move_entities(previous_id, repo_id)
+            self._async_move_device(previous_id, repo_id)
 
         LOGGER.info(
             "%s moved from id %s to %s, it was created again on GitHub",
@@ -919,8 +924,7 @@ class MarketplaceManager:
         self.set_stage(MarketplaceStage.STARTUP)
 
         # Removals nobody confirmed yet, also those made before the takeover
-        saved_critical = await async_load_from_storage(self.hass, "critical") or []
-        for critical in saved_critical:
+        for critical in await async_load_from_storage(self.hass, "critical") or []:
             if not critical["acknowledged"]:
                 async_create_critical_repository_issue(self.hass, critical)
 
@@ -972,9 +976,7 @@ class MarketplaceManager:
         self.async_dispatch(MarketplaceSignal.RELOAD, {"force": True})
 
         await self.async_handle_critical_repositories()
-        await self.data.async_recover_installed_integrations(
-            {entry["repository"].lower() for entry in saved_critical}
-        )
+        await self.data.async_offer_install_recovery()
         await self.async_process_queue()
 
         self.async_dispatch(MarketplaceSignal.STATUS, {})
