@@ -33,6 +33,7 @@ from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 from .conftest import (
     BRIDGE_DEVICE,
     DEVICE_LIST_URL,
+    NOTIFICATION,
     NOTIFICATIONS_LIST,
     NOTIFICATIONS_URL,
     TOKEN_URL,
@@ -42,6 +43,9 @@ from .conftest import (
     mock_login,
     sequence,
 )
+
+FIRST_PAGE = [{**NOTIFICATION, "id": i} for i in range(1, 51)]
+NEXT_PAGE_URL = NOTIFICATIONS_URL.replace("offset=0", "offset=50")
 
 
 @pytest.fixture(autouse=True)
@@ -97,10 +101,10 @@ async def test_reauth_when_unauthorized(
 
 @pytest.mark.usefixtures("access_token", "device_list")
 @pytest.mark.parametrize(
-    "page",
+    ("page", "next_url", "expected"),
     [
-        [{**NOTIFICATIONS_LIST[0], "id": i} for i in range(50, 0, -1)],
-        NOTIFICATIONS_LIST[0],
+        pytest.param(FIRST_PAGE, NEXT_PAGE_URL, FIRST_PAGE, id="full-page"),
+        pytest.param(NOTIFICATION, None, NOTIFICATIONS_LIST, id="single-notification"),
     ],
 )
 async def test_list_notifications_service(
@@ -108,17 +112,15 @@ async def test_list_notifications_service(
     config_entry: MockConfigEntry,
     aioclient_mock: AiohttpClientMocker,
     page: list[dict] | dict,
+    next_url: str | None,
+    expected: list[dict],
 ) -> None:
-    """Return the newest 50 notifications or a single notification."""
-    next_url = NOTIFICATIONS_URL.replace("offset=0", "offset=50")
+    """Preserve the original notification order and 50-result limit."""
     aioclient_mock.get(
         NOTIFICATIONS_URL,
-        json={
-            "data": page,
-            "pagination": {"next": next_url if isinstance(page, list) else None},
-        },
+        json={"data": page, "pagination": {"next": next_url}},
     )
-    aioclient_mock.get(next_url, json={"data": [{"id": 222222}]})
+    aioclient_mock.get(NEXT_PAGE_URL, json={"data": [{"id": 51}]})
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
     assert config_entry.state is config_entries.ConfigEntryState.LOADED
@@ -134,7 +136,7 @@ async def test_list_notifications_service(
         return_response=True,
     )
     assert len(calls_to(aioclient_mock, NOTIFICATIONS_URL)) == 1
-    assert response == {"notifications": page if isinstance(page, list) else [page]}
+    assert response == {"notifications": expected}
 
 
 @pytest.mark.usefixtures("access_token", "device_list", "notifications_list")
