@@ -145,6 +145,23 @@
       "description": "App {addon} uses secrets/passwords in its configuration which are detected as not secure. See [pwned passwords and secrets]({more_info_pwned}) for more information on this issue.",
       "title": "Insecure secrets detected in app configuration"
     },
+    "issue_addon_watchdog_restart_failed": {
+      "fix_flow": {
+        "abort": {
+          "apply_suggestion_fail": "[%key:component::hassio::issues::issue_addon_app_port_conflict::fix_flow::abort::apply_suggestion_fail%]"
+        },
+        "step": {
+          "addon_execute_start": {
+            "description": "The watchdog stopped trying to restart app {addon} after repeated failures. Check the configuration and logs for {addon} and Supervisor.\n\nSelect **Submit** to try starting the app again."
+          }
+        }
+      },
+      "title": "App could not be restarted"
+    },
+    "issue_addon_watchdog_restart_failed_no_fix": {
+      "description": "The watchdog could not recover app {addon} and stopped trying. Its configuration may be invalid or the app may be unhealthy. Check the [app configuration and logs]({addon_url}) and Supervisor logs to resolve the problem.",
+      "title": "[%key:component::hassio::issues::issue_addon_watchdog_restart_failed::title%]"
+    },
     "issue_core_deprecated_tcp_api_request": {
       "description": "Something in Home Assistant is calling the Supervisor API with the `{supervisor_token}` token, for example a request to `{reference}`.\n\nThis usually comes from a [Command line]({command_line_url}) or [Shell command]({shell_command_url}) configuration, or from a custom integration. Select Learn more to find out how to find and update it.",
       "title": "Deprecated use of the Supervisor API token"

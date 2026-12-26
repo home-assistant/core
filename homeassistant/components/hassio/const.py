@@ -197,6 +197,10 @@ ISSUE_KEY_SYSTEM_DOCKER_CONFIG = "issue_system_docker_config"
 ISSUE_KEY_ADDON_DETACHED_ADDON_MISSING = "issue_addon_detached_addon_missing"
 ISSUE_KEY_ADDON_DETACHED_ADDON_REMOVED = "issue_addon_detached_addon_removed"
 ISSUE_KEY_ADDON_PWNED = "issue_addon_pwned"
+ISSUE_KEY_ADDON_WATCHDOG_RESTART_FAILED = "issue_addon_watchdog_restart_failed"
+ISSUE_KEY_ADDON_WATCHDOG_RESTART_FAILED_NO_FIX = (
+    "issue_addon_watchdog_restart_failed_no_fix"
+)
 ISSUE_KEY_CORE_DEPRECATED_TCP_API_REQUEST = "issue_core_deprecated_tcp_api_request"
 ISSUE_KEY_SYSTEM_FREE_SPACE = "issue_system_free_space"
 ISSUE_KEY_SYSTEM_REBOOT_REQUIRED = "issue_system_reboot_required"

@@ -109,6 +109,8 @@ from .const import (
     ISSUE_KEY_ADDON_DETACHED_ADDON_MISSING,
     ISSUE_KEY_ADDON_DETACHED_ADDON_REMOVED,
     ISSUE_KEY_ADDON_PWNED,
+    ISSUE_KEY_ADDON_WATCHDOG_RESTART_FAILED,
+    ISSUE_KEY_ADDON_WATCHDOG_RESTART_FAILED_NO_FIX,
     ISSUE_KEY_CORE_DEPRECATED_TCP_API_REQUEST,
     ISSUE_KEY_SYSTEM_DOCKER_CONFIG,
     ISSUE_KEY_SYSTEM_FREE_SPACE,
@@ -149,6 +151,7 @@ UNSUPPORTED_SKIP_REPAIR = {"privileged"}
 ISSUE_KEYS_FOR_REPAIRS = {
     ISSUE_KEY_ADDON_APP_PORT_CONFLICT,
     ISSUE_KEY_ADDON_BOOT_FAIL,
+    ISSUE_KEY_ADDON_WATCHDOG_RESTART_FAILED,
     ISSUE_MOUNT_MOUNT_FAILED,
     "issue_system_multiple_data_disks",
     ISSUE_KEY_SYSTEM_DOCKER_CONFIG,
@@ -401,6 +404,7 @@ class SupervisorIssuesCoordinator(DataUpdateCoordinator[SupervisorIssuesData]):
                 ISSUE_KEY_ADDON_APP_PORT_CONFLICT,
                 ISSUE_KEY_ADDON_DETACHED_ADDON_MISSING,
                 ISSUE_KEY_ADDON_PWNED,
+                ISSUE_KEY_ADDON_WATCHDOG_RESTART_FAILED,
             }:
                 placeholders[PLACEHOLDER_KEY_ADDON_URL] = (
                     f"/config/app/{issue.reference}"
@@ -427,6 +431,12 @@ class SupervisorIssuesCoordinator(DataUpdateCoordinator[SupervisorIssuesData]):
             else:
                 placeholders[PLACEHOLDER_KEY_FREE_SPACE] = "<2"
 
+        translation_key = (
+            ISSUE_KEY_ADDON_WATCHDOG_RESTART_FAILED_NO_FIX
+            if issue.key == ISSUE_KEY_ADDON_WATCHDOG_RESTART_FAILED and not presentable
+            else issue.key
+        )
+
         async_create_issue(
             self.hass,
             DOMAIN,
@@ -435,7 +445,7 @@ class SupervisorIssuesCoordinator(DataUpdateCoordinator[SupervisorIssuesData]):
             is_fixable=bool(presentable),
             learn_more_url=ISSUE_LEARN_MORE_URLS.get(issue.key),
             severity=IssueSeverity.WARNING,
-            translation_key=issue.key,
+            translation_key=translation_key,
             translation_placeholders=placeholders or None,
         )
 

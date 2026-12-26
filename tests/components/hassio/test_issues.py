@@ -125,6 +125,7 @@ def assert_issue_repair_in_list(
     placeholders: dict[str, str] | None = None,
     learn_more_url: str | None = None,
     breaks_in_ha_version: str | None = None,
+    translation_key: str | None = None,
 ) -> None:
     """Assert repair for unhealthy/unsupported in list."""
     if reference:
@@ -140,7 +141,7 @@ def assert_issue_repair_in_list(
         "issue_domain": None,
         "learn_more_url": learn_more_url,
         "severity": "warning",
-        "translation_key": f"issue_{context}_{type_}",
+        "translation_key": translation_key or f"issue_{context}_{type_}",
         "translation_placeholders": placeholders,
     } in issues
 
@@ -1253,6 +1254,205 @@ async def test_supervisor_issues_deprecated_tcp_api_request(
         },
         learn_more_url="https://www.home-assistant.io/more-info/supervisor-token",
         breaks_in_ha_version="2027.6.0",
+    )
+
+
+@pytest.mark.parametrize(
+    ("all_setup_requests", "suggestions", "fixable", "translation_key"),
+    [
+        pytest.param(
+            {"include_addons": True},
+            [
+                Suggestion(
+                    type=SuggestionType.EXECUTE_START,
+                    context=ContextType.ADDON,
+                    reference="test",
+                    uuid=uuid4(),
+                    auto=False,
+                    reference_extra=None,
+                )
+            ],
+            True,
+            "issue_addon_watchdog_restart_failed",
+            id="fixable",
+        ),
+        pytest.param(
+            {"include_addons": True},
+            [],
+            False,
+            "issue_addon_watchdog_restart_failed_no_fix",
+            id="non_fixable",
+        ),
+    ],
+    indirect=["all_setup_requests"],
+)
+@pytest.mark.usefixtures("all_setup_requests")
+async def test_supervisor_issues_watchdog_restart_failed(
+    hass: HomeAssistant,
+    supervisor_client: AsyncMock,
+    hass_supervisor_ws_client: WebSocketGenerator,
+    suggestions: list[Suggestion],
+    fixable: bool,
+    translation_key: str,
+) -> None:
+    """Test supervisor issue when app watchdog restarts fail."""
+    mock_resolution_info(
+        supervisor_client,
+        issues=[
+            Issue(
+                type="watchdog_restart_failed",
+                context=ContextType.ADDON,
+                reference="test",
+                uuid=(issue_uuid := uuid4()),
+                reference_extra=None,
+            ),
+        ],
+        suggestions_by_issue={issue_uuid: suggestions},
+    )
+
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+
+    client = await hass_supervisor_ws_client()
+    await client.send_json({"id": 1, "type": "repairs/list_issues"})
+    msg = await client.receive_json()
+    assert msg["success"]
+    assert len(msg["result"]["issues"]) == 1
+    assert_issue_repair_in_list(
+        msg["result"]["issues"],
+        uuid=issue_uuid.hex,
+        context="addon",
+        type_="watchdog_restart_failed",
+        fixable=fixable,
+        reference="test",
+        placeholders={"addon": "test", "addon_url": "/config/app/test"},
+        translation_key=translation_key,
+    )
+
+
+@pytest.mark.parametrize(
+    "all_setup_requests", [{"include_addons": True}], indirect=True
+)
+@pytest.mark.usefixtures("all_setup_requests")
+async def test_supervisor_issues_watchdog_restart_failed_suggestion_updates(
+    hass: HomeAssistant,
+    supervisor_client: AsyncMock,
+    hass_supervisor_ws_client: WebSocketGenerator,
+) -> None:
+    """Test watchdog repair updates between fixable and non-fixable on events."""
+    issue_uuid = uuid4()
+    start_suggestion = {
+        "uuid": uuid4().hex,
+        "type": "execute_start",
+        "context": "addon",
+        "reference": "test",
+        "reference_extra": None,
+    }
+    mock_resolution_info(supervisor_client)
+
+    assert await async_setup_component(hass, DOMAIN, {})
+    client = await hass_supervisor_ws_client()
+
+    # Start fixable with execute_start
+    await client.send_json(
+        {
+            "id": 1,
+            "type": "supervisor/event",
+            "data": {
+                "event": "issue_changed",
+                "data": {
+                    "uuid": issue_uuid.hex,
+                    "type": "watchdog_restart_failed",
+                    "context": "addon",
+                    "reference": "test",
+                    "reference_extra": None,
+                    "suggestions": [start_suggestion],
+                },
+            },
+        }
+    )
+    assert (await client.receive_json())["success"]
+    await hass.async_block_till_done()
+
+    await client.send_json({"id": 2, "type": "repairs/list_issues"})
+    msg = await client.receive_json()
+    assert_issue_repair_in_list(
+        msg["result"]["issues"],
+        uuid=issue_uuid.hex,
+        context="addon",
+        type_="watchdog_restart_failed",
+        fixable=True,
+        reference="test",
+        placeholders={"addon": "test", "addon_url": "/config/app/test"},
+        translation_key="issue_addon_watchdog_restart_failed",
+    )
+
+    # Drop suggestion -> becomes non-fixable with _no_fix translation key
+    await client.send_json(
+        {
+            "id": 3,
+            "type": "supervisor/event",
+            "data": {
+                "event": "issue_changed",
+                "data": {
+                    "uuid": issue_uuid.hex,
+                    "type": "watchdog_restart_failed",
+                    "context": "addon",
+                    "reference": "test",
+                    "reference_extra": None,
+                    "suggestions": [],
+                },
+            },
+        }
+    )
+    assert (await client.receive_json())["success"]
+    await hass.async_block_till_done()
+
+    await client.send_json({"id": 4, "type": "repairs/list_issues"})
+    msg = await client.receive_json()
+    assert_issue_repair_in_list(
+        msg["result"]["issues"],
+        uuid=issue_uuid.hex,
+        context="addon",
+        type_="watchdog_restart_failed",
+        fixable=False,
+        reference="test",
+        placeholders={"addon": "test", "addon_url": "/config/app/test"},
+        translation_key="issue_addon_watchdog_restart_failed_no_fix",
+    )
+
+    # Restore suggestion -> becomes fixable again
+    await client.send_json(
+        {
+            "id": 5,
+            "type": "supervisor/event",
+            "data": {
+                "event": "issue_changed",
+                "data": {
+                    "uuid": issue_uuid.hex,
+                    "type": "watchdog_restart_failed",
+                    "context": "addon",
+                    "reference": "test",
+                    "reference_extra": None,
+                    "suggestions": [start_suggestion],
+                },
+            },
+        }
+    )
+    assert (await client.receive_json())["success"]
+    await hass.async_block_till_done()
+
+    await client.send_json({"id": 6, "type": "repairs/list_issues"})
+    msg = await client.receive_json()
+    assert_issue_repair_in_list(
+        msg["result"]["issues"],
+        uuid=issue_uuid.hex,
+        context="addon",
+        type_="watchdog_restart_failed",
+        fixable=True,
+        reference="test",
+        placeholders={"addon": "test", "addon_url": "/config/app/test"},
+        translation_key="issue_addon_watchdog_restart_failed",
     )
 
 
