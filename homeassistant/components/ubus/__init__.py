@@ -207,7 +207,7 @@ def async_entry_for_router_address(
     return min(
         candidates,
         key=lambda entry: (
-            entry.version != CEV_1,
+            entry.version == CEV_1,
             entry.disabled_by is not None,
             entry.entry_id,
         ),

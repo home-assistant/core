@@ -22,7 +22,10 @@ from homeassistant.components.device_tracker.const import (
     CONF_ASSOCIATED_ZONE,
     DOMAIN as DEVICE_TRACKER_DOMAIN,
 )
-from homeassistant.components.ubus import _router_config_of
+from homeassistant.components.ubus import (
+    _router_config_of,
+    async_entry_for_router_address,
+)
 from homeassistant.components.ubus.const import (
     CEV_1,
     CEV_2,
@@ -93,7 +96,12 @@ def _cev1_entry(
 
 
 def _cev2_entry(
-    hass: HomeAssistant, *, entry_id: str, zone_id: str, host: str
+    hass: HomeAssistant,
+    *,
+    entry_id: str,
+    zone_id: str,
+    host: str,
+    **kwargs: Any,
 ) -> MockConfigEntry:
     """Add a CEV 2 zone entry with one router subentry to hass."""
     entry = MockConfigEntry(
@@ -103,6 +111,7 @@ def _cev2_entry(
         data={CONF_ZONE: zone_id},
         title=zone_id,
         subentries_data=[router_subentry(host=host)],
+        **kwargs,
     )
     entry.add_to_hass(hass)
     return entry
@@ -875,6 +884,45 @@ async def test_migration_disabled_duplicate_does_not_block_the_enabled_entry(
         )
         is None
     )
+
+
+@pytest.mark.parametrize(
+    ("owner_id", "pending_id"),
+    [
+        pytest.param("a_owner", "z_pending", id="owner_lowest_id"),
+        pytest.param("z_owner", "a_pending", id="owner_highest_id"),
+    ],
+)
+async def test_router_address_owner_is_the_migrated_entry(
+    hass: HomeAssistant,
+    owner_id: str,
+    pending_id: str,
+) -> None:
+    """The migrated entry wins the address ranking regardless of ID (§11).
+
+    The migration's duplicate rule consumes the ranking's winner as the
+    authoritative owner: with the legacy entry ranked first, a pending
+    duplicate could complete migration into an address the migrated owner
+    already holds.
+    """
+    owner = _cev2_entry(hass, entry_id=owner_id, zone_id="zone.work", host=MOCK_HOST)
+    _cev1_entry(hass, entry_id=pending_id)
+    assert async_entry_for_router_address(hass, MOCK_HOST) is owner
+
+
+async def test_router_address_owner_outranks_a_pending_even_when_disabled(
+    hass: HomeAssistant,
+) -> None:
+    """The migrated owner is honored regardless of ID *or enabled state* (§11)."""
+    owner = _cev2_entry(
+        hass,
+        entry_id="z_owner",
+        zone_id="zone.work",
+        host=MOCK_HOST,
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    _cev1_entry(hass, entry_id="a_pending")
+    assert async_entry_for_router_address(hass, MOCK_HOST) is owner
 
 
 async def test_migration_recorded_zone_still_answers_to_the_address_rule(
