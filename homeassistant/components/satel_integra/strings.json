@@ -5,14 +5,19 @@
   },
   "config": {
     "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "already_discovered": "All discovered resources are already configured. No changes were made.",
+      "discovery_complete": "Discovery completed. Newly discovered resources have been added. Existing resources have not been changed.",
+      "discovery_failed": "Could not complete resource discovery. Your configuration has not been changed.",
+      "discovery_unavailable": "Discovery requires the integration to be loaded and connected to the alarm panel. Check the connection settings and try again.",
+      "nothing_found": "No partitions, zones, or outputs were found. Your configuration has not been changed."
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "connection_initialization_failed": "Successfully connected, but failed to read data from the panel. Please check the integration encryption key is correct if your panel requires encryption.",
+      "discovery_failed": "Could not complete resource discovery.",
       "nothing_found": "No partitions, zones, or outputs were found.",
       "panel_busy": "Successfully connected, but alarm panel reports it's busy. Please check no other connections are active.",
-      "scan_failed": "Could not complete the discovery scan.",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "progress": {
@@ -22,11 +27,7 @@
       "scanning_zones": "Scanning zones"
     },
     "step": {
-      "finish_scan": {
-        "description": "Continue to set up the panel without adding discovered resources. You can add them manually later.",
-        "title": "Continue without discovery results"
-      },
-      "reconfigure": {
+      "connection": {
         "data": {
           "encryption_key": "[%key:component::satel_integra::common::encryption_key%]",
           "host": "[%key:common::config_flow::data::host%]",
@@ -36,7 +37,21 @@
           "encryption_key": "[%key:component::satel_integra::common::encryption_key_description%]",
           "host": "[%key:component::satel_integra::config::step::user::data_description::host%]",
           "port": "[%key:component::satel_integra::config::step::user::data_description::port%]"
+        },
+        "title": "Change connection settings"
+      },
+      "finish_initial_discovery": {
+        "description": "Continue to set up the panel without adding discovered resources. You can add them manually later.",
+        "title": "Continue without discovery results"
+      },
+      "reconfigure": {
+        "menu_options": {
+          "connection": "Change connection settings",
+          "rediscover_resources": "Rediscover resources"
         }
+      },
+      "resource_discovery": {
+        "title": "Discover resources"
       },
       "user": {
         "data": {

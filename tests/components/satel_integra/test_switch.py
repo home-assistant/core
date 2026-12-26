@@ -297,6 +297,7 @@ async def test_switch_actions_require_code(
     hass: HomeAssistant,
     mock_satel: AsyncMock,
     mock_config_entry_with_subentries: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test switch actions fail when access code is missing."""
 
@@ -305,6 +306,10 @@ async def test_switch_actions_require_code(
     hass.config_entries.async_update_entry(
         mock_config_entry_with_subentries, options={CONF_CODE: None}
     )
+    await hass.async_block_till_done()
+    # Let the coalesced reload apply the changed code to the entity.
+    freezer.tick(1)
+    async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
     # Turning the device on or off should raise ServiceValidationError.
