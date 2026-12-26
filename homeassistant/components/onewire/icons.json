@@ -1,0 +1,7 @@
+{
+  "services": {
+    "poll_simultaneous": {
+      "service": "mdi:thermometer-lines"
+    }
+  }
+}
