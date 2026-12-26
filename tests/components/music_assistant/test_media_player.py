@@ -1,5 +1,6 @@
 """Test Music Assistant media player entities."""
 
+import asyncio
 from typing import Any
 from unittest.mock import MagicMock, call, patch
 
@@ -24,10 +25,14 @@ from pytest_homeassistant.common import (
     mock_config_flow,
     mock_platform,
 )
-from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.test_util.aiohttp import (
+    AiohttpClientMocker,
+    AiohttpClientMockResponse,
+)
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 from syrupy.filters import paths
+from yarl import URL
 
 from homeassistant.components.media_player import (
     DOMAIN as MEDIA_PLAYER_DOMAIN,
@@ -2296,17 +2301,22 @@ async def test_search_media_acts_as_calling_user(
     assert search.call_args.kwargs["user"] == expected_user
 
 
-async def test_browse_thumbnail(
+async def test_concurrent_browse_thumbnails(
     hass: HomeAssistant,
     music_assistant_client: MagicMock,
     hass_ws_client: WebSocketGenerator,
     hass_client: ClientSessionGenerator,
     aioclient_mock: AiohttpClientMocker,
 ) -> None:
-    """Test local artwork is served by Home Assistant without exposing its URL."""
+    """Test a slow cover still loads while other thumbnails fill the media grid."""
     await setup_integration_from_fixtures(hass, music_assistant_client)
-    artwork = f"{music_assistant_client.server_info.base_url}/imageproxy/abc123?size=0"
-    music_assistant_client.get_media_item_image_url.return_value = artwork
+    # Request more covers than the shared 16-entry now-playing cache can hold.
+    base_url = music_assistant_client.server_info.base_url
+    artwork = [f"{base_url}/imageproxy/cover{i}?size=0" for i in range(17)]
+    track = create_library_tracks_from_fixture()[0]
+    tracks = [track] * len(artwork)
+    music_assistant_client.music.get_library_tracks.return_value = tracks
+    music_assistant_client.get_media_item_image_url.side_effect = artwork
     ws = await hass_ws_client(hass)
     await ws.send_json_auto_id(
         {
@@ -2318,22 +2328,43 @@ async def test_browse_thumbnail(
     )
     msg = await ws.receive_json()
     assert msg["success"]
-    thumbnail = msg["result"]["children"][0]["thumbnail"]
-    assert thumbnail.startswith(
+    thumbnails = [item["thumbnail"] for item in msg["result"]["children"]]
+    assert len(set(thumbnails)) == len(artwork)
+    assert thumbnails[0].startswith(
         "/api/media_player_proxy/media_player.test_player_1/browse_media/"
     )
-    assert "abc123" not in thumbnail
+    assert "cover0" not in thumbnails[0]
 
-    aioclient_mock.get(artwork, content=b"cover", headers={"Content-Type": "image/png"})
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    headers = {"Content-Type": "image/png"}
+
+    async def slow_cover(method: str, url: URL, data: Any) -> AiohttpClientMockResponse:
+        started.set()
+        await release.wait()
+        return AiohttpClientMockResponse(
+            method, url, response=b"first", headers=headers
+        )
+
+    aioclient_mock.get(artwork[0], side_effect=slow_cover)
+    for url in artwork[1:]:
+        aioclient_mock.get(url, content=b"cover", headers=headers)
+
     client = await hass_client()
-    response = await client.get(thumbnail)
+    async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+        pending = group.create_task(client.get(thumbnails[0]))
+        await started.wait()
+        for thumbnail in thumbnails[1:]:
+            response = await client.get(thumbnail)
+            assert response.status == 200
+            assert await response.read() == b"cover"
+        release.set()
+
+    response = pending.result()
     assert response.status == 200
     assert response.content_type == "image/png"
-    assert await response.read() == b"cover"
-
-    response = await client.get(thumbnail)
-    assert response.status == 200
-    assert aioclient_mock.call_count == 1
+    assert await response.read() == b"first"
 
     response = await client.get(
         "/api/media_player_proxy/media_player.test_player_1/browse_media/music/unknown"

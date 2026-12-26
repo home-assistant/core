@@ -948,7 +948,7 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
         """Fetch artwork for a previously returned browse or search result."""
         if (url := self._browse_images.get(media_content_id)) is None:
             return None, None
-        return await self._async_fetch_image_from_cache(url)
+        return await self._async_fetch_image(url)
 
     def _update_media_image_url(self, player: Player) -> None:
         """Update image URL."""
