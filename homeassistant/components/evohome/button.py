@@ -14,6 +14,8 @@ from .coordinator import EvoConfigEntry, EvoLocationCoordinator
 from .entity import evo_device_info, is_valid_zone
 from .helpers import unique_zone_id
 
+PARALLEL_UPDATES = 0
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
