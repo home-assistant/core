@@ -1,7 +1,9 @@
 """Test Discord notify."""
 
+from contextlib import AbstractContextManager, nullcontext
 import logging
 from pathlib import Path
+import threading
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
@@ -101,6 +103,70 @@ async def test_send_message_images_to_multiple_targets(
         )
 
     assert sent == [{"local.jpg": b"LocalContent", "image.jpg": CONTENT}] * 2
+
+
+@pytest.mark.parametrize(
+    ("send_error", "expectation"),
+    [
+        pytest.param(None, nullcontext(), id="sent"),
+        pytest.param(
+            nextcord.HTTPException(
+                MagicMock(status=500, reason="Server Error"), "error"
+            ),
+            pytest.raises(HomeAssistantError),
+            id="failed",
+        ),
+    ],
+)
+async def test_send_message_local_images_opened_in_executor_and_closed(
+    hass: HomeAssistant,
+    discord_notification_service: DiscordNotificationService,
+    tmp_path: Path,
+    send_error: Exception | None,
+    expectation: AbstractContextManager[Any],
+) -> None:
+    """Test local images are read from disk while sending and closed afterwards."""
+    image = tmp_path / "local.jpg"
+    image.write_bytes(CONTENT)
+    hass.config.allowlist_external_dirs.add(str(tmp_path))
+
+    opened: list[tuple[nextcord.File, int]] = []
+    file_class = nextcord.File
+
+    def open_file(*args: Any) -> nextcord.File:
+        file = file_class(*args)
+        opened.append((file, threading.get_ident()))
+        return file
+
+    client = MagicMock()
+    client.login = AsyncMock()
+    client.close = AsyncMock()
+    client.fetch_channel = AsyncMock(
+        return_value=MagicMock(send=AsyncMock(side_effect=send_error))
+    )
+    with (
+        patch(
+            "homeassistant.components.discord.notify.nextcord.Client",
+            return_value=client,
+        ),
+        patch(
+            "homeassistant.components.discord.notify.nextcord.File",
+            side_effect=open_file,
+        ),
+        expectation,
+    ):
+        await discord_notification_service.async_send_message(
+            MESSAGE,
+            **{
+                NotifyServiceArgument.TARGET: [TARGET],
+                NotifyServiceArgument.DATA: {"images": [str(image)]},
+            },
+        )
+
+    [(file, thread_id)] = opened
+    assert file.fp.name == str(image)
+    assert file.fp.closed
+    assert thread_id != threading.get_ident()
 
 
 async def test_get_file_from_url(

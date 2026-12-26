@@ -3,7 +3,6 @@
 from io import BytesIO
 import logging
 import os.path
-from pathlib import Path
 from typing import Any, cast, override
 
 import aiohttp
@@ -94,12 +93,21 @@ class DiscordNotificationService(BaseNotificationService):
             return False
         return True
 
-    def _read_existing_images(self, images: list[str]) -> list[tuple[bytes, str]]:
-        """Return the content and filename of each image that exists on disk."""
+    def _get_existing_images(self, images: list[str]) -> list[tuple[str, str]]:
+        """Return the path and filename of each image that exists on disk."""
         return [
-            (Path(image).read_bytes(), os.path.basename(image))
+            (image, os.path.basename(image))
             for image in images
             if self.file_exists(image)
+        ]
+
+    def _open_files(
+        self, images: list[tuple[str | bytearray, str]]
+    ) -> list[nextcord.File]:
+        """Open a file for each image, from its path or its downloaded content."""
+        return [
+            nextcord.File(image if isinstance(image, str) else BytesIO(image), filename)
+            for image, filename in images
         ]
 
     async def async_get_file_from_url(
@@ -153,7 +161,7 @@ class DiscordNotificationService(BaseNotificationService):
         """Login to Discord, send message to channel(s) and log out."""
         nextcord.VoiceClient.warn_nacl = False
         discord_bot = nextcord.Client()
-        images: list[tuple[bytes | bytearray, str]] = []
+        images: list[tuple[str | bytearray, str]] = []
         embedding = None
 
         if NotifyServiceArgument.TARGET not in kwargs:
@@ -190,7 +198,7 @@ class DiscordNotificationService(BaseNotificationService):
         if ATTR_IMAGES in data:
             images.extend(
                 await self.hass.async_add_executor_job(
-                    self._read_existing_images, data.get(ATTR_IMAGES, [])
+                    self._get_existing_images, data.get(ATTR_IMAGES, [])
                 )
             )
 
@@ -212,11 +220,6 @@ class DiscordNotificationService(BaseNotificationService):
         try:
             for channelid in kwargs[NotifyServiceArgument.TARGET]:
                 channelid = int(channelid)
-                # Sending consumes the stream, so each channel needs its own.
-                files = [
-                    nextcord.File(BytesIO(content), filename)
-                    for content, filename in images
-                ]
                 try:
                     channel = cast(
                         Messageable, await discord_bot.fetch_channel(channelid)
@@ -227,7 +230,13 @@ class DiscordNotificationService(BaseNotificationService):
                     except nextcord.NotFound:
                         _LOGGER.warning("Channel not found for ID: %s", channelid)
                         continue
-                await channel.send(message, files=files, embeds=embeds)
+                # Sending consumes the files, so each channel needs its own.
+                files = await self.hass.async_add_executor_job(self._open_files, images)
+                try:
+                    await channel.send(message, files=files, embeds=embeds)
+                finally:
+                    for opened_file in files:
+                        opened_file.close()
         except (nextcord.HTTPException, nextcord.NotFound) as error:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
