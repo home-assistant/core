@@ -49,6 +49,9 @@
   },
   "entity": {
     "binary_sensor": {
+      "ambient_light": {
+        "name": "Ambient light"
+      },
       "drying": {
         "name": "Drying"
       },
