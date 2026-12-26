@@ -1,7 +1,7 @@
 """The Mikrotik router class."""
 
 from contextlib import suppress
-from datetime import timedelta
+from datetime import datetime, timedelta
 import ssl
 from typing import Any, override
 
@@ -12,6 +12,7 @@ from librouteros.login import plain as login_plain, token as login_token
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME, CONF_VERIFY_SSL
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
@@ -41,6 +42,8 @@ from .const import (
     RESOURCE,
     ROUTERBOARD,
     UPDATE,
+    UPDATE_CHECK,
+    UPDATE_CHECK_INTERVAL,
     WIFI,
     WIFIWAVE2,
     WIRELESS,
@@ -81,6 +84,7 @@ class MikrotikData:
         self.sensors: dict[str, Any] = {}
         self.system: dict[str, Any] = {}
         self.interfaces: list[dict[str, Any]] = []
+        self._next_update_check: datetime | None = None
 
     def _get_system_details(self, during_setup: bool = False) -> None:
         """Retrieve system and routerboard details from Mikrotik API."""
@@ -230,6 +234,24 @@ class MikrotikData:
         """Restore a missing device after restart."""
         self.devices[mac] = Device(mac, self.all_devices[mac])
 
+    def _check_for_updates(self) -> None:
+        """Periodically ask RouterOS to check for package updates."""
+        if self.config_entry.pref_disable_polling:
+            return
+
+        now = dt_util.utcnow()
+        if self._next_update_check is not None and now < self._next_update_check:
+            return
+
+        # Rate-limit attempts as well as successful checks.
+        self._next_update_check = now + UPDATE_CHECK_INTERVAL
+        try:
+            self.command(MIKROTIK_SERVICES[UPDATE_CHECK], {"once": ""})
+        except HomeAssistantError as err:
+            if err.translation_key != "mikrotik_api_error":
+                raise
+            LOGGER.debug("RouterOS update check failed: %r", err.__cause__)
+
     def update_devices(self) -> None:
         """Get list of devices with latest status."""
         arp_devices = {}
@@ -266,6 +288,7 @@ class MikrotikData:
             # get hub details and system info
             self._get_system_details()
 
+            self._check_for_updates()
             self.system[UPDATE] = (
                 self.command(MIKROTIK_SERVICES[UPDATE], suppress_errors=True) or [{}]
             )[0]
