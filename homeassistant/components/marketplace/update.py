@@ -92,6 +92,14 @@ class RepositoryUpdateEntity(RepositoryEntity, UpdateEntity):
 
     @property
     @override
+    def has_update(self) -> bool:
+        """Use the repository's commit comparison for branch installations."""
+        if self.repository.data.installed_version is None:
+            return self.repository.pending_update
+        return super().has_update
+
+    @property
+    @override
     def entity_picture(self) -> str | None:
         """Return the entity picture to use in the frontend."""
         if (
