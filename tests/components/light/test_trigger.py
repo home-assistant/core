@@ -5,19 +5,12 @@ from typing import Any
 import pytest
 from pytest_homeassistant.components.common import (
     TargetSupport,
-    TriggerStateDescription,
-    assert_trigger_behavior_all,
-    assert_trigger_behavior_each,
-    assert_trigger_behavior_first,
     assert_trigger_ignores_limit_entities_with_wrong_unit,
-    assert_trigger_options_supported,
-    assert_triggers_target_support,
     parametrize_numerical_attribute_changed_trigger_states,
     parametrize_numerical_attribute_crossed_threshold_trigger_states,
-    parametrize_target_entities,
     parametrize_trigger_states,
-    target_entities,
 )
+from pytest_homeassistant.components.trigger import EntityTriggerTests
 
 from homeassistant.components.light import LightEntityStateAttribute
 from homeassistant.components.light.trigger import TRIGGERS
@@ -32,29 +25,23 @@ from homeassistant.core import HomeAssistant
 _BRIGHTNESS_VALUE_SCALE = 255 / 100
 
 
-@pytest.fixture
-async def target_lights(hass: HomeAssistant) -> dict[str, list[str]]:
-    """Create multiple light entities associated with different targets."""
-    return await target_entities(hass, "light")
-
-
 _CHANGED_THRESHOLD = {"threshold": {"type": "any"}}
 _BRIGHTNESS_CROSSED_THRESHOLD = {
     "threshold": {"type": "above", "value": {"number": 50}}
 }
 
 
-_TRIGGER_TARGET_SUPPORT: dict[str, TargetSupport] = {
-    "brightness_changed": TargetSupport.STANDARD,
-    "brightness_crossed_threshold": TargetSupport.STANDARD,
-    "turned_off": TargetSupport.STANDARD,
-    "turned_on": TargetSupport.STANDARD,
-}
+class TestLightTriggers(EntityTriggerTests):
+    """Test the light triggers."""
 
-
-@pytest.mark.parametrize(
-    ("trigger_key", "base_options", "supports_behavior", "supports_duration"),
-    [
+    TRIGGERS = TRIGGERS
+    TARGET_SUPPORT = {
+        "brightness_changed": TargetSupport.STANDARD,
+        "brightness_crossed_threshold": TargetSupport.STANDARD,
+        "turned_off": TargetSupport.STANDARD,
+        "turned_on": TargetSupport.STANDARD,
+    }
+    TRIGGER_OPTIONS = [
         ("light.turned_on", {}, True, True),
         ("light.turned_off", {}, True, True),
         ("light.brightness_changed", _CHANGED_THRESHOLD, False, False),
@@ -64,274 +51,33 @@ _TRIGGER_TARGET_SUPPORT: dict[str, TargetSupport] = {
             True,
             True,
         ),
-    ],
-)
-async def test_light_trigger_options_validation(
-    hass: HomeAssistant,
-    trigger_key: str,
-    base_options: dict[str, Any] | None,
-    supports_behavior: bool,
-    supports_duration: bool,
-) -> None:
-    """Test that light triggers support the expected options."""
-    await assert_trigger_options_supported(
-        hass,
-        trigger_key,
-        base_options,
-        supports_behavior=supports_behavior,
-        supports_duration=supports_duration,
-    )
-
-
-def test_trigger_target_support() -> None:
-    """Certify the trigger registry matches its declared target support."""
-    assert_triggers_target_support(TRIGGERS, _TRIGGER_TARGET_SUPPORT)
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("light"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_trigger_states(
-            trigger="light.turned_on",
-            target_states=[STATE_ON],
-            other_states=[STATE_OFF],
-        ),
-        *parametrize_trigger_states(
-            trigger="light.turned_off",
-            target_states=[STATE_OFF],
-            other_states=[STATE_ON],
-        ),
-    ],
-)
-async def test_light_state_trigger_behavior_each(
-    hass: HomeAssistant,
-    target_lights: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test light trigger fires when any light changes state."""
-    await assert_trigger_behavior_each(
-        hass,
-        target_entities=target_lights,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("light"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_numerical_attribute_changed_trigger_states(
-            "light.brightness_changed",
-            STATE_ON,
-            LightEntityStateAttribute.BRIGHTNESS,
-            attribute_value_scale=_BRIGHTNESS_VALUE_SCALE,
-        ),
-        *parametrize_numerical_attribute_crossed_threshold_trigger_states(
-            "light.brightness_crossed_threshold",
-            STATE_ON,
-            LightEntityStateAttribute.BRIGHTNESS,
-            attribute_value_scale=_BRIGHTNESS_VALUE_SCALE,
-        ),
-    ],
-)
-async def test_light_state_attribute_trigger_behavior_each(
-    hass: HomeAssistant,
-    target_lights: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test light trigger fires when any light changes state."""
-    await assert_trigger_behavior_each(
-        hass,
-        target_entities=target_lights,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("light"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_trigger_states(
-            trigger="light.turned_on",
-            target_states=[STATE_ON],
-            other_states=[STATE_OFF],
-        ),
-        *parametrize_trigger_states(
-            trigger="light.turned_off",
-            target_states=[STATE_OFF],
-            other_states=[STATE_ON],
-        ),
-    ],
-)
-async def test_light_state_trigger_behavior_first(
-    hass: HomeAssistant,
-    target_lights: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test light trigger fires when first light changes state."""
-    await assert_trigger_behavior_first(
-        hass,
-        target_entities=target_lights,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("light"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_numerical_attribute_crossed_threshold_trigger_states(
-            "light.brightness_crossed_threshold",
-            STATE_ON,
-            LightEntityStateAttribute.BRIGHTNESS,
-            attribute_value_scale=_BRIGHTNESS_VALUE_SCALE,
-        ),
-    ],
-)
-async def test_light_state_attribute_trigger_behavior_first(
-    hass: HomeAssistant,
-    target_lights: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[tuple[tuple[str, dict], int]],
-) -> None:
-    """Test light trigger fires on first light state change."""
-    await assert_trigger_behavior_first(
-        hass,
-        target_entities=target_lights,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("light"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_trigger_states(
-            trigger="light.turned_on",
-            target_states=[STATE_ON],
-            other_states=[STATE_OFF],
-        ),
-        *parametrize_trigger_states(
-            trigger="light.turned_off",
-            target_states=[STATE_OFF],
-            other_states=[STATE_ON],
-        ),
-    ],
-)
-async def test_light_state_trigger_behavior_all(
-    hass: HomeAssistant,
-    target_lights: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[TriggerStateDescription],
-) -> None:
-    """Test light trigger fires when last light changes state."""
-    await assert_trigger_behavior_all(
-        hass,
-        target_entities=target_lights,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
-
-
-@pytest.mark.parametrize(
-    ("trigger_target_config", "entity_id", "entities_in_target"),
-    parametrize_target_entities("light"),
-)
-@pytest.mark.parametrize(
-    ("trigger", "trigger_options", "states"),
-    [
-        *parametrize_numerical_attribute_crossed_threshold_trigger_states(
-            "light.brightness_crossed_threshold",
-            STATE_ON,
-            LightEntityStateAttribute.BRIGHTNESS,
-            attribute_value_scale=_BRIGHTNESS_VALUE_SCALE,
-        ),
-    ],
-)
-async def test_light_state_attribute_trigger_behavior_all(
-    hass: HomeAssistant,
-    target_lights: dict[str, list[str]],
-    trigger_target_config: dict,
-    entity_id: str,
-    entities_in_target: int,
-    trigger: str,
-    trigger_options: dict[str, Any],
-    states: list[tuple[tuple[str, dict], int]],
-) -> None:
-    """Test light trigger fires when all lights have changed state."""
-    await assert_trigger_behavior_all(
-        hass,
-        target_entities=target_lights,
-        trigger_target_config=trigger_target_config,
-        entity_id=entity_id,
-        entities_in_target=entities_in_target,
-        trigger=trigger,
-        trigger_options=trigger_options,
-        states=states,
-    )
+    ]
+    TRIGGER_STATES = {
+        "light": [
+            *parametrize_trigger_states(
+                trigger="light.turned_on",
+                target_states=[STATE_ON],
+                other_states=[STATE_OFF],
+            ),
+            *parametrize_trigger_states(
+                trigger="light.turned_off",
+                target_states=[STATE_OFF],
+                other_states=[STATE_ON],
+            ),
+            *parametrize_numerical_attribute_changed_trigger_states(
+                "light.brightness_changed",
+                STATE_ON,
+                LightEntityStateAttribute.BRIGHTNESS,
+                attribute_value_scale=_BRIGHTNESS_VALUE_SCALE,
+            ),
+            *parametrize_numerical_attribute_crossed_threshold_trigger_states(
+                "light.brightness_crossed_threshold",
+                STATE_ON,
+                LightEntityStateAttribute.BRIGHTNESS,
+                attribute_value_scale=_BRIGHTNESS_VALUE_SCALE,
+            ),
+        ]
+    }
 
 
 @pytest.mark.parametrize(
