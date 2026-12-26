@@ -3048,7 +3048,7 @@
     'state': '0.0',
   })
 # ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_led_off_intensity_load_control-entry]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_led_off_intensity_ceiling_light-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -3067,7 +3067,7 @@
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.white_series_onoff_switch_led_off_intensity_load_control',
+    'entity_id': 'number.white_series_onoff_switch_led_off_intensity_ceiling_light',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -3075,12 +3075,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'LED off intensity (Load Control)',
+    'object_id_base': 'LED off intensity (Ceiling light)',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'LED off intensity (Load Control)',
+    'original_name': 'LED off intensity (Ceiling light)',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -3090,24 +3090,24 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_led_off_intensity_load_control-state]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_led_off_intensity_ceiling_light-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch LED off intensity (Load Control)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch LED off intensity (Ceiling light)',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 75,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
     }),
     'context': <ANY>,
-    'entity_id': 'number.white_series_onoff_switch_led_off_intensity_load_control',
+    'entity_id': 'number.white_series_onoff_switch_led_off_intensity_ceiling_light',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '1',
   })
 # ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_led_on_intensity_load_control-entry]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_led_on_intensity_ceiling_light-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -3126,7 +3126,7 @@
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.white_series_onoff_switch_led_on_intensity_load_control',
+    'entity_id': 'number.white_series_onoff_switch_led_on_intensity_ceiling_light',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -3134,12 +3134,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'LED on intensity (Load Control)',
+    'object_id_base': 'LED on intensity (Ceiling light)',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'LED on intensity (Load Control)',
+    'original_name': 'LED on intensity (Ceiling light)',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -3149,24 +3149,24 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_led_on_intensity_load_control-state]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_led_on_intensity_ceiling_light-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch LED on intensity (Load Control)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch LED on intensity (Ceiling light)',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 75,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
     }),
     'context': <ANY>,
-    'entity_id': 'number.white_series_onoff_switch_led_on_intensity_load_control',
+    'entity_id': 'number.white_series_onoff_switch_led_on_intensity_ceiling_light',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '33',
   })
 # ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_off_transition_time_load_control-entry]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_off_transition_time_ceiling_light-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -3185,7 +3185,7 @@
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.white_series_onoff_switch_off_transition_time_load_control',
+    'entity_id': 'number.white_series_onoff_switch_off_transition_time_ceiling_light',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -3193,12 +3193,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Off transition time (Load Control)',
+    'object_id_base': 'Off transition time (Ceiling light)',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Off transition time (Load Control)',
+    'original_name': 'Off transition time (Ceiling light)',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -3208,10 +3208,10 @@
     'unit_of_measurement': <UnitOfTime.SECONDS: 's'>,
   })
 # ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_off_transition_time_load_control-state]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_off_transition_time_ceiling_light-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Off transition time (Load Control)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Off transition time (Ceiling light)',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 65534,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
@@ -3219,14 +3219,14 @@
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTime.SECONDS: 's'>,
     }),
     'context': <ANY>,
-    'entity_id': 'number.white_series_onoff_switch_off_transition_time_load_control',
+    'entity_id': 'number.white_series_onoff_switch_off_transition_time_ceiling_light',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_on_level_load_control-entry]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_on_level_ceiling_light-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -3245,7 +3245,7 @@
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.white_series_onoff_switch_on_level_load_control',
+    'entity_id': 'number.white_series_onoff_switch_on_level_ceiling_light',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -3253,12 +3253,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'On level (Load Control)',
+    'object_id_base': 'On level (Ceiling light)',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'On level (Load Control)',
+    'original_name': 'On level (Ceiling light)',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -3268,17 +3268,17 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_on_level_load_control-state]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_on_level_ceiling_light-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch On level (Load Control)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch On level (Ceiling light)',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 255,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
     }),
     'context': <ANY>,
-    'entity_id': 'number.white_series_onoff_switch_on_level_load_control',
+    'entity_id': 'number.white_series_onoff_switch_on_level_ceiling_light',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -3344,7 +3344,7 @@
     'state': '255',
   })
 # ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_on_off_transition_time_load_control-entry]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_on_off_transition_time_ceiling_light-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -3363,7 +3363,7 @@
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.white_series_onoff_switch_on_off_transition_time_load_control',
+    'entity_id': 'number.white_series_onoff_switch_on_off_transition_time_ceiling_light',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -3371,12 +3371,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'On/Off transition time (Load Control)',
+    'object_id_base': 'On/Off transition time (Ceiling light)',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'On/Off transition time (Load Control)',
+    'original_name': 'On/Off transition time (Ceiling light)',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -3386,10 +3386,10 @@
     'unit_of_measurement': <UnitOfTime.SECONDS: 's'>,
   })
 # ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_on_off_transition_time_load_control-state]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_on_off_transition_time_ceiling_light-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch On/Off transition time (Load Control)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch On/Off transition time (Ceiling light)',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 65534,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
@@ -3397,7 +3397,7 @@
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTime.SECONDS: 's'>,
     }),
     'context': <ANY>,
-    'entity_id': 'number.white_series_onoff_switch_on_off_transition_time_load_control',
+    'entity_id': 'number.white_series_onoff_switch_on_off_transition_time_ceiling_light',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -3464,7 +3464,7 @@
     'state': '0.0',
   })
 # ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_on_transition_time_load_control-entry]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_on_transition_time_ceiling_light-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -3483,7 +3483,7 @@
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.white_series_onoff_switch_on_transition_time_load_control',
+    'entity_id': 'number.white_series_onoff_switch_on_transition_time_ceiling_light',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -3491,12 +3491,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'On transition time (Load Control)',
+    'object_id_base': 'On transition time (Ceiling light)',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'On transition time (Load Control)',
+    'original_name': 'On transition time (Ceiling light)',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -3506,10 +3506,10 @@
     'unit_of_measurement': <UnitOfTime.SECONDS: 's'>,
   })
 # ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_on_transition_time_load_control-state]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_on_transition_time_ceiling_light-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch On transition time (Load Control)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch On transition time (Ceiling light)',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 65534,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
@@ -3517,7 +3517,7 @@
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTime.SECONDS: 's'>,
     }),
     'context': <ANY>,
-    'entity_id': 'number.white_series_onoff_switch_on_transition_time_load_control',
+    'entity_id': 'number.white_series_onoff_switch_on_transition_time_ceiling_light',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -3584,7 +3584,7 @@
     'state': '0',
   })
 # ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_power_on_level_load_control-entry]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_power_on_level_ceiling_light-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -3603,7 +3603,7 @@
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.white_series_onoff_switch_power_on_level_load_control',
+    'entity_id': 'number.white_series_onoff_switch_power_on_level_ceiling_light',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -3611,12 +3611,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Power-on level (Load Control)',
+    'object_id_base': 'Power-on level (Ceiling light)',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Power-on level (Load Control)',
+    'original_name': 'Power-on level (Ceiling light)',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -3626,17 +3626,17 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_power_on_level_load_control-state]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_power_on_level_ceiling_light-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Power-on level (Load Control)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Power-on level (Ceiling light)',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 255,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
     }),
     'context': <ANY>,
-    'entity_id': 'number.white_series_onoff_switch_power_on_level_load_control',
+    'entity_id': 'number.white_series_onoff_switch_power_on_level_ceiling_light',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

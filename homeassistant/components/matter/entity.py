@@ -45,6 +45,9 @@ if TYPE_CHECKING:
 
 LOGGER = logging.getLogger(__name__)
 
+# UserLabel entry that names the endpoint on any device, not only allowlisted ones.
+USER_LABEL_NAME = "label"
+
 
 def catch_matter_error[_R, **P](
     func: Callable[Concatenate[MatterEntity, P], Coroutine[Any, Any, _R]],
@@ -200,13 +203,18 @@ class MatterEntity(Entity):
             or []
         )
 
-        found_labels: list[str] = [
+        labeling_list = get_labeling_list(self._endpoint)
+        # A UserLabel is set by the user, so it wins over a vendor FixedLabel.
+        return [
             value
-            for label in get_labeling_list(self._endpoint)
-            for lbl in (*user_label_list, *fixed_label_list)
+            for label_names, label_list in (
+                ((*labeling_list, USER_LABEL_NAME), user_label_list),
+                (labeling_list, fixed_label_list),
+            )
+            for label in label_names
+            for lbl in label_list
             if lbl.label.lower() == label and (value := get_clean_name(lbl.value))
         ]
-        return found_labels
 
     def _get_name_modifier(self) -> str | None:
         """Get the name modifier for the entity."""
