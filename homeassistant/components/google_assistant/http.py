@@ -11,7 +11,11 @@ from aiohttp.web import Request, Response
 import jwt
 
 from homeassistant.components import webhook
-from homeassistant.components.http import KEY_HASS, HomeAssistantView
+from homeassistant.components.http import (
+    KEY_HASS,
+    KEY_HASS_REFRESH_TOKEN_ID,
+    HomeAssistantView,
+)
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant, callback, split_entity_id
@@ -449,9 +453,20 @@ class GoogleAssistantView(HomeAssistantView):
 
     async def post(self, request: Request) -> Response:
         """Handle Google Assistant requests."""
+        hass = request.app[KEY_HASS]
+        if (refresh_token_id := request.get(KEY_HASS_REFRESH_TOKEN_ID)) and (
+            (refresh_token := hass.auth.async_get_refresh_token(refresh_token_id))
+            is None
+            or refresh_token.impersonator_user_id
+        ):
+            return self.json_message(
+                "Unable to use Google Assistant with this session",
+                HTTPStatus.FORBIDDEN,
+            )
+
         message: dict = await request.json()
         result = await async_handle_message(
-            request.app[KEY_HASS],
+            hass,
             self.config,
             request["hass_user"].id,
             request["hass_user"].id,

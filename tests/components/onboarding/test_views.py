@@ -373,6 +373,34 @@ async def test_onboarding_user_race(
     assert sorted([res1.status, res2.status]) == [HTTPStatus.OK, HTTPStatus.FORBIDDEN]
 
 
+async def test_onboarding_integration_impersonated(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    hass_client: ClientSessionGenerator,
+    hass_admin_user: MockUser,
+    hass_access_token: str,
+) -> None:
+    """Test an impersonation session cannot get an authorization code."""
+    mock_storage(hass_storage, {"done": [const.STEP_USER]})
+
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+
+    admin_token = hass.auth.async_validate_access_token(hass_access_token)
+    user = MockUser().add_to_hass(hass)
+    refresh_token = await hass.auth.async_create_refresh_token(
+        user, CLIENT_ID, credential=admin_token.credential, impersonator=hass_admin_user
+    )
+    client = await hass_client(hass.auth.async_create_access_token(refresh_token))
+
+    resp = await client.post(
+        "/api/onboarding/integration",
+        json={"client_id": CLIENT_ID, "redirect_uri": CLIENT_REDIRECT_URI},
+    )
+
+    assert resp.status == HTTPStatus.FORBIDDEN
+
+
 async def test_onboarding_integration(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],

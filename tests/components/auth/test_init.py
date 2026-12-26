@@ -23,10 +23,11 @@ from homeassistant.auth.models import (
 )
 from homeassistant.components import auth
 from homeassistant.components.auth import DOMAIN
+from homeassistant.components.auth.impersonation import async_is_restricted_session
 from homeassistant.components.http.const import MAX_UNAUTHENTICATED_BODY_SIZE
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
-from homeassistant.util.dt import utcnow
+from homeassistant.util.dt import utc_from_timestamp, utcnow
 
 from . import async_setup_auth
 
@@ -329,6 +330,107 @@ async def test_ws_current_user(
     assert hass_cred["auth_provider_type"] == "homeassistant"
     assert hass_cred["auth_provider_id"] is None
     assert "data" not in hass_cred
+    assert user_dict["impersonator_user_id"] is None
+    assert user_dict["impersonation_expire_at"] is None
+
+    await client.send_json({"id": 6, "type": "auth/renew_impersonation"})
+
+    result = await client.receive_json()
+    assert not result["success"], result
+    assert result["error"]["code"] == "not_allowed"
+
+
+async def test_ws_current_user_impersonated(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_admin_user: MockUser,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an impersonated session reports the impersonator and is restricted."""
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    user = MockUser().add_to_hass(hass)
+    refresh_token = await hass.auth.async_create_refresh_token(
+        user, CLIENT_ID, impersonator=hass_admin_user
+    )
+    client = await hass_ws_client(
+        hass, hass.auth.async_create_access_token(refresh_token)
+    )
+
+    await client.send_json({"id": 5, "type": "auth/current_user"})
+
+    result = await client.receive_json()
+    assert result["success"], result
+    assert result["result"]["id"] == user.id
+    assert result["result"]["impersonator_user_id"] == hass_admin_user.id
+    assert (
+        result["result"]["impersonation_expire_at"]
+        == utc_from_timestamp(refresh_token.expire_at).isoformat()
+    )
+
+    await client.send_json(
+        {
+            "id": 6,
+            "type": "auth/long_lived_access_token",
+            "client_name": "GPS Logger",
+            "lifespan": 365,
+        }
+    )
+
+    result = await client.receive_json()
+    assert not result["success"], result
+    assert result["error"]["code"] == "unauthorized"
+    assert len(user.refresh_tokens) == 1
+
+    await client.send_json({"id": 7, "type": "auth/refresh_tokens"})
+
+    result = await client.receive_json()
+    assert result["success"], result
+    assert result["result"][0]["impersonator_name"] == hass_admin_user.name
+
+    expire_at = refresh_token.expire_at
+    freezer.tick(timedelta(minutes=30))
+    await client.send_json({"id": 8, "type": "auth/renew_impersonation"})
+
+    result = await client.receive_json()
+    assert result["success"], result
+    assert refresh_token.expire_at == pytest.approx(expire_at + 1800)
+
+    for msg_id, command, code in (
+        (9, {"type": "auth/setup_mfa", "mfa_module_id": "totp"}, "unauthorized"),
+        (10, {"type": "auth/depose_mfa", "mfa_module_id": "totp"}, "unauthorized"),
+        (
+            11,
+            {
+                "type": "auth/refresh_token_set_expiry",
+                "refresh_token_id": refresh_token.id,
+                "enable_expiry": False,
+            },
+            "not_allowed",
+        ),
+    ):
+        await client.send_json({"id": msg_id, **command})
+
+        result = await client.receive_json()
+        assert not result["success"], result
+        assert result["error"]["code"] == code
+
+
+async def test_restricted_session(
+    hass: HomeAssistant, hass_admin_user: MockUser
+) -> None:
+    """Test impersonation and revoked sessions are restricted."""
+    user = MockUser().add_to_hass(hass)
+    own_token = await hass.auth.async_create_refresh_token(user, CLIENT_ID)
+    token = await hass.auth.async_create_refresh_token(
+        user, CLIENT_ID, impersonator=hass_admin_user
+    )
+
+    assert not async_is_restricted_session(hass, None)
+    assert not async_is_restricted_session(hass, own_token.id)
+    assert async_is_restricted_session(hass, token.id)
+    hass.auth.async_remove_refresh_token(own_token)
+    assert async_is_restricted_session(hass, own_token.id)
 
 
 async def test_cors_on_token(
@@ -583,6 +685,7 @@ async def test_ws_refresh_tokens(
     assert token["last_used_at"] == refresh_token.last_used_at.isoformat()
     assert token["last_used_ip"] == refresh_token.last_used_ip
     assert token["auth_provider_type"] == "homeassistant"
+    assert token["impersonator_name"] is None
 
 
 async def test_ws_delete_refresh_token(
