@@ -691,6 +691,52 @@ async def test_this_variable(hass: HomeAssistant, before: str, after: str) -> No
     assert hass.states.get(TEST_SENSOR.entity_id).state == after
 
 
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+async def test_restore_state_whole_attributes_icon_picture_and_unit(
+    hass: HomeAssistant, style: ConfigurationStyle
+) -> None:
+    """Test whole-map built-in restore without top-level templates or unit."""
+    await async_trigger(hass, TEST_STATE_SENSOR, None)
+
+    setup_mock_template_entity_restore_state(
+        hass,
+        TEST_SENSOR,
+        "not 44",
+        saved_extra_data={
+            "native_value": 44,
+            "native_unit_of_measurement": None,
+        },
+        saved_attributes={"plus_one": 55, "unit_of_measurement": "%"},
+    )
+    await setup_entity(
+        hass,
+        TEST_SENSOR,
+        style,
+        1,
+        {
+            "default_entity_id": TEST_SENSOR.entity_id,
+            "state": "{{ states('sensor.test_state') }}",
+            "attributes": (
+                "{{ {'plus_one': states('sensor.test_attribute') | int(0) + 1} }}"
+            ),
+        },
+    )
+
+    assert_state_and_attributes(
+        hass,
+        TEST_SENSOR,
+        "44",
+        {
+            "plus_one": 55,
+            "icon": "mdi:restored",
+            "entity_picture": "local/restored.png",
+            "unit_of_measurement": "%",
+        },
+    )
+
+
 @pytest.mark.parametrize(("count", "domain"), [(1, "template")])
 @pytest.mark.parametrize(
     "config",
@@ -1598,21 +1644,50 @@ async def test_entity_restore_bad_states(
     "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
 )
 @pytest.mark.parametrize(
-    "config",
+    ("config", "expected_restored_attributes", "absent_attributes"),
     [
-        {
-            "state": "{{ states('sensor.test_state') }}",
-            "device_class": "humidity",
-            "unit_of_measurement": "%",
-            "attributes": {
-                "plus_one": "{{ states('sensor.test_attribute') | int(0) + 1 }}",
-                "plus_two": "{{ states('sensor.test_attribute') | int(0) + 2 }}",
+        pytest.param(
+            {
+                "state": "{{ states('sensor.test_state') }}",
+                "device_class": "humidity",
+                "unit_of_measurement": "%",
+                "attributes": {
+                    "plus_one": "{{ states('sensor.test_attribute') | int(0) + 1 }}",
+                    "plus_two": "{{ states('sensor.test_attribute') | int(0) + 2 }}",
+                },
             },
-        },
+            {},
+            ("plus_two", "state_class", "attribution", "latitude", "longitude"),
+            id="per-attribute",
+        ),
+        pytest.param(
+            {
+                "state": "{{ states('sensor.test_state') }}",
+                "device_class": "humidity",
+                "unit_of_measurement": "%",
+                "attributes": (
+                    "{{ {'plus_one': states('sensor.test_attribute') | int(0) + 1,"
+                    " 'plus_two': states('sensor.test_attribute') | int(0) + 2} }}"
+                ),
+            },
+            # A whole-map attributes template restores the saved attributes
+            # map, except blocked capability attributes such as state_class.
+            {
+                "attribution": "Restored attribution",
+                "latitude": 1.5,
+                "longitude": 2.5,
+            },
+            ("plus_two", "state_class"),
+            id="whole-map",
+        ),
     ],
 )
 async def test_restore_state(
-    hass: HomeAssistant, style: ConfigurationStyle, config: ConfigType
+    hass: HomeAssistant,
+    style: ConfigurationStyle,
+    config: ConfigType,
+    expected_restored_attributes: dict[str, object],
+    absent_attributes: tuple[str, ...],
 ) -> None:
     """Test restoring template sensors."""
     # Ensure the initial state is None so that restore data is honored
@@ -1620,6 +1695,11 @@ async def test_restore_state(
 
     restored_attributes = {
         "plus_one": 55,
+        "state_class": "measurement",
+        "attribution": "Restored attribution",
+        "latitude": 1.5,
+        "longitude": 2.5,
+        "unit_of_measurement": "stale",
     }
     setup_mock_template_entity_restore_state(
         hass,
@@ -1639,13 +1719,22 @@ async def test_restore_state(
         "is_state('sensor.test_attribute', '2')",
     )
 
+    expected_attributes = {
+        "plus_one": 55,
+        **RESTORE_STATE_SAVED_ATTRIBUTES,
+        **expected_restored_attributes,
+    }
     state = assert_state_and_attributes(
         hass,
         TEST_SENSOR,
         "44",
-        {**restored_attributes, **RESTORE_STATE_SAVED_ATTRIBUTES},
+        expected_attributes,
     )
-    assert "plus_two" not in state.attributes
+    for attribute in absent_attributes:
+        assert attribute not in state.attributes
+    # The configured unit wins over a stale whole-map unit, as it is
+    # applied over the restored attributes when the state is written.
+    assert state.attributes["unit_of_measurement"] == "%"
 
     await hass.async_start()
     await hass.async_block_till_done()
