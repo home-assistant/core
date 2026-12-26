@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 import logging
 from typing import Any, override
+import uuid
 
 from bring_api import (
     Bring,
@@ -21,7 +22,7 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 
-from .const import DOMAIN
+from .const import CONF_INSTALLATION_ID, DOMAIN
 from .coordinator import BringConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
@@ -48,6 +49,7 @@ class BringConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Bring!."""
 
     VERSION = 1
+    MINOR_VERSION = 2
     reauth_entry: BringConfigEntry
     info: BringAuthResponse
 
@@ -63,7 +65,7 @@ class BringConfigFlow(ConfigFlow, domain=DOMAIN):
             self._abort_if_unique_id_configured()
             return self.async_create_entry(
                 title=self.info.name or user_input[CONF_EMAIL],
-                data=user_input,
+                data={**user_input, CONF_INSTALLATION_ID: str(uuid.uuid4())},
             )
 
         return self.async_show_form(
@@ -93,7 +95,7 @@ class BringConfigFlow(ConfigFlow, domain=DOMAIN):
             if not (errors := await self.validate_input(user_input)):
                 self._abort_if_unique_id_mismatch()
                 return self.async_update_reload_and_abort(
-                    self.reauth_entry, data=user_input
+                    self.reauth_entry, data_updates=user_input
                 )
 
         return self.async_show_form(

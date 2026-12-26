@@ -64,6 +64,19 @@
             }
           }
         }
+      },
+      "notifications": {
+        "name": "Notifications",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "changed_list": "[%key:component::bring::selector::notification_type_selector::options::changed_list%]",
+              "going_shopping": "[%key:component::bring::selector::notification_type_selector::options::going_shopping%]",
+              "shopping_done": "[%key:component::bring::selector::notification_type_selector::options::shopping_done%]",
+              "urgent_message": "[%key:component::bring::selector::notification_type_selector::options::urgent_message%]"
+            }
+          }
+        }
       }
     },
     "sensor": {

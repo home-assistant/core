@@ -3,6 +3,9 @@
     "event": {
       "activity": {
         "default": "mdi:bell"
+      },
+      "notifications": {
+        "default": "mdi:message-badge"
       }
     },
     "sensor": {
