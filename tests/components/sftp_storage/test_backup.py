@@ -434,6 +434,27 @@ async def test_agents_upload_fail(
     )
 
 
+async def test_agents_upload_source_fail(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    caplog: pytest.LogCaptureFixture,
+    mock_ssh_connection: SSHClientConnectionMock,
+) -> None:
+    """Test that an error reading the backup is not reported as an SFTP error."""
+    agent_id = f"{DOMAIN}.{TEST_AGENT_ID}"
+
+    resp = await upload_backup_via_http(
+        await hass_client(),
+        agent_id,
+        TEST_AGENT_BACKUP,
+        chunks=[b"test", OSError("Disk error")],
+    )
+
+    assert resp.status == 201
+    assert f"Unexpected error for {agent_id}: Disk error" in caplog.messages
+    assert "Failed to upload backup" not in caplog.text
+
+
 async def test_agents_delete(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,

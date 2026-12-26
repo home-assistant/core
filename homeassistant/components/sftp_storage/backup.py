@@ -104,6 +104,18 @@ class SFTPBackupAgent(BackupAgent):
         LOGGER.debug("Received request to upload backup: %s", backup)
         iterator = await open_stream()
 
+        source_error: OSError | None = None
+
+        async def read_source() -> AsyncIterator[bytes]:
+            """Read the backup, and remember an error so it's not taken for SFTP's."""
+            nonlocal source_error
+            try:
+                async for chunk in iterator:
+                    yield chunk
+            except OSError as err:
+                source_error = err
+                raise
+
         LOGGER.debug(
             "Establishing SFTP connection to remote host in order to upload backup"
         )
@@ -112,8 +124,10 @@ class SFTPBackupAgent(BackupAgent):
             # Will raise BackupAgentError if failure to authenticate or SFTP Permissions
             async with BackupAgentClient(self._entry, self._hass) as client:
                 LOGGER.debug("Uploading backup: %s", backup.backup_id)
-                await client.async_upload_backup(iterator, backup, on_progress)
+                await client.async_upload_backup(read_source(), backup, on_progress)
         except (OSError, SSHError) as err:
+            if err is source_error:
+                raise
             raise BackupAgentError(
                 translation_domain=DOMAIN,
                 translation_key="upload_failed",
