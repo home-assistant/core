@@ -18,6 +18,7 @@ from .const import (
     DOMAIN,
     PREANNOUNCE_FILENAME,
     PREANNOUNCE_URL,
+    SPEECH_GAIN_DB,
     AssistSatelliteEntityFeature,
     AssistSatelliteService,
     AssistSatelliteServiceArgument,
@@ -36,6 +37,7 @@ from .websocket_api import async_register_websocket_api
 
 __all__ = [
     "DOMAIN",
+    "SPEECH_GAIN_DB",
     "AssistSatelliteAnnouncement",
     "AssistSatelliteAnswer",
     "AssistSatelliteConfiguration",

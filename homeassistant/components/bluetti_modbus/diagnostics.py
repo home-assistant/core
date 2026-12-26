@@ -1,5 +1,6 @@
 """Diagnostics support for the BLUETTI Modbus integration."""
 
+from enum import IntFlag
 from typing import Any
 
 from bluetti_modbus_lib import Balco260
@@ -53,6 +54,11 @@ async def async_get_config_entry_diagnostics(
     settings = entry.runtime_data.settings
     return {
         "last_update_success": coordinator.last_update_success,
+        "active_codes": {
+            field: [code.name for code in value]
+            for field, value in coordinator.data.items()
+            if isinstance(value, IntFlag)
+        },
         "values": async_redact_data(coordinator.data, TO_REDACT),
         **await _async_raw_registers(coordinator.device),
         "settings": {

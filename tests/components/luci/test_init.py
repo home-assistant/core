@@ -5,6 +5,7 @@ from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
+from openwrt_luci_rpc.exceptions import PageNotFoundError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.typing import WebSocketGenerator
@@ -70,6 +71,23 @@ async def test_setup_entry_cannot_connect(
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
 
 
+async def test_setup_entry_luci_mod_rpc_missing(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_luci_client: MagicMock,
+) -> None:
+    """Test setup fails without retry when the router has no luci-mod-rpc."""
+    mock_luci_client.is_logged_in.side_effect = PageNotFoundError("404")
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert mock_config_entry.error_reason_translation_key == "luci_mod_rpc_missing"
+    assert not hass.config_entries.flow.async_progress()
+
+
 async def test_setup_entry_invalid_auth(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -108,19 +126,34 @@ async def test_yaml_import_invalid_auth(
     assert issue.translation_placeholders == {"host": "192.168.1.1"}
 
 
+@pytest.mark.parametrize(
+    ("side_effect", "issue_id"),
+    [
+        pytest.param(
+            RequestsConnectionError, "yaml_import_cannot_connect", id="cannot_connect"
+        ),
+        pytest.param(
+            PageNotFoundError("404"),
+            "yaml_import_luci_mod_rpc_missing",
+            id="luci_mod_rpc_missing",
+        ),
+    ],
+)
 @pytest.mark.usefixtures("mock_device_tracker_conf")
-async def test_yaml_import_cannot_connect(
+async def test_yaml_import_connect_error(
     hass: HomeAssistant,
     mock_luci_client: MagicMock,
     issue_registry: ir.IssueRegistry,
+    side_effect: Exception | type[Exception],
+    issue_id: str,
 ) -> None:
-    """Test importing YAML config creates an issue on connection failure."""
-    mock_luci_client.is_logged_in.side_effect = RequestsConnectionError
+    """Test importing YAML config creates an issue when the router fails."""
+    mock_luci_client.is_logged_in.side_effect = side_effect
 
     assert await async_setup_component(hass, DEVICE_TRACKER_DOMAIN, YAML_CONFIG)
     await hass.async_block_till_done()
 
-    issue = issue_registry.async_get_issue(DOMAIN, "yaml_import_cannot_connect")
+    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
     assert issue is not None
     assert issue.severity == ir.IssueSeverity.ERROR
     assert issue.translation_placeholders == {"host": "192.168.1.1"}

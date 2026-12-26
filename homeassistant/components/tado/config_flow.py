@@ -110,7 +110,7 @@ class TadoConfigFlow(ConfigFlow, domain=DOMAIN):
             _LOGGER.debug("Login task is done, checking results")
             ex = self.login_task.exception()
             if isinstance(ex, TadoRateLimitExceeded):
-                return self.async_abort(reason="api_rate_limit_reached")
+                return self.async_show_progress_done(next_step_id="rate_limit")
             if ex:
                 return self.async_show_progress_done(next_step_id="timeout")
             self.refresh_token = await self.hass.async_add_executor_job(
@@ -160,6 +160,12 @@ class TadoConfigFlow(ConfigFlow, domain=DOMAIN):
             self._get_reauth_entry(),
             data={CONF_REFRESH_TOKEN: self.refresh_token},
         )
+
+    async def async_step_rate_limit(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Abort when the API rate limit was reached during device activation."""
+        return self.async_abort(reason="api_rate_limit_reached")
 
     async def async_step_timeout(
         self,

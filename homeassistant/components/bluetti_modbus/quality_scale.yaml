@@ -66,11 +66,7 @@ rules:
     comment: A config entry is one power station, which is one device.
   entity-category: done
   entity-device-class: done
-  entity-disabled-by-default:
-    status: todo
-    comment: >-
-      Several diagnostic entities (cell/cycle/NTC counts) are
-      plausible candidates to disable by default; not yet triaged.
+  entity-disabled-by-default: done
   entity-translations: done
   exception-translations: done
   icon-translations: done

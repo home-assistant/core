@@ -45,6 +45,9 @@
   "device": {
     "intrusion_system": {
       "name": "Alarm system"
+    },
+    "water_alarm_system": {
+      "name": "Water alarm system"
     }
   },
   "entity": {
@@ -110,6 +113,9 @@
       },
       "smoke_test": {
         "name": "Start self-test"
+      },
+      "water_alarm_mute": {
+        "name": "Mute alarm"
       }
     },
     "event": {
@@ -245,6 +251,17 @@
           "volt_free_heating": "Central heating"
         }
       },
+      "installation_profile": {
+        "name": "Purpose of use",
+        "state": {
+          "boiler": "Central heating",
+          "generic": "Standard",
+          "heating_rcc": "Heater",
+          "light": "Lamp",
+          "mini_pv": "Mini PV system",
+          "outdoor": "Outdoors"
+        }
+      },
       "motion_sensitivity": {
         "name": "Motion sensitivity",
         "state": {
@@ -374,6 +391,19 @@
       "humidity_rating": {
         "name": "Humidity rating"
       },
+      "next_operation_mode": {
+        "name": "Next operation mode",
+        "state": {
+          "automatic": "[%key:common::state::auto%]",
+          "manual": "[%key:common::state::manual%]"
+        }
+      },
+      "next_setpoint_change": {
+        "name": "Next setpoint change"
+      },
+      "next_setpoint_temperature": {
+        "name": "Next setpoint temperature"
+      },
       "open_windows_doors": {
         "name": "Open doors and windows"
       },
@@ -382,6 +412,12 @@
       },
       "purity_rating": {
         "name": "Purity rating"
+      },
+      "reference_moving_time_bottom_to_top": {
+        "name": "Reference moving time bottom to top"
+      },
+      "reference_moving_time_top_to_bottom": {
+        "name": "Reference moving time top to bottom"
       },
       "siren_battery": {
         "name": "Siren battery"

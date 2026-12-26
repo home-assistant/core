@@ -9,6 +9,7 @@ from functools import lru_cache, partial
 from itertools import chain, groupby
 import logging
 from operator import attrgetter
+from pathlib import Path
 import queue
 import socket
 import ssl
@@ -63,8 +64,10 @@ from .const import (
     CONF_CLIENT_KEY,
     CONF_CLIENT_KEY_FILE,
     CONF_KEEPALIVE,
+    CONF_SOCKET,
     CONF_TLS_INSECURE,
     CONF_TRANSPORT,
+    CONF_USE_UNIX_SOCKET,
     CONF_WILL_MESSAGE,
     CONF_WS_HEADERS,
     CONF_WS_PATH,
@@ -77,8 +80,10 @@ from .const import (
     DEFAULT_WILL,
     DEFAULT_WS_PATH,
     DOMAIN,
+    ISSUE_UNIX_SOCKET_UNAVAILABLE,
     MQTT_CONNECTION_STATE,
     MQTT_PROCESSED_SUBSCRIPTIONS,
+    TRANSPORT_UNIX,
     TRANSPORT_WEBSOCKETS,
 )
 from .models import (
@@ -90,8 +95,10 @@ from .models import (
     PublishPayloadType,
     ReceiveMessage,
 )
+from .repairs import async_create_unix_socket_unavailable_issue, async_get_app_discovery
 from .util import (
     EnsureJobAfterCooldown,
+    get_broker_address,
     get_file_path,
     load_certificate_file,
     mqtt_config_entry_enabled,
@@ -368,7 +375,11 @@ class MqttClientSetup:
         if (client_id := config.get(CONF_CLIENT_ID)) is None:
             # Paho sends an empty client ID, which some brokers reject
             client_id = mqtt._base62(uuid4().int, padding=22)  # noqa: SLF001
-        transport: str = config.get(CONF_TRANSPORT, DEFAULT_TRANSPORT)
+        transport: str = (
+            TRANSPORT_UNIX
+            if config.get(CONF_USE_UNIX_SOCKET)
+            else config.get(CONF_TRANSPORT, DEFAULT_TRANSPORT)
+        )
         self._client = AsyncMQTTClient(
             callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
             client_id=client_id,
@@ -403,7 +414,7 @@ class MqttClientSetup:
             ws_path: str = config.get(CONF_WS_PATH, DEFAULT_WS_PATH)
             ws_headers: dict[str, str] = config.get(CONF_WS_HEADERS, {})
             self._client.ws_set_options(ws_path, ws_headers)
-        if certificate is not None:
+        if certificate is not None and transport != TRANSPORT_UNIX:
             # Read the client certificate right before paho loads it, so the
             # expiry check tracks the certificate that is used, also during a renewal
             if client_cert:
@@ -446,7 +457,7 @@ def try_connection(
 
     client.on_connect = on_connect
 
-    client.connect_async(user_input[CONF_BROKER], user_input[CONF_PORT])
+    client.connect_async(get_broker_address(user_input), user_input[CONF_PORT])
     client.loop_start()
 
     try:
@@ -577,7 +588,7 @@ class MQTT:
             raise ConfigEntryNotReady(
                 translation_domain=DOMAIN,
                 translation_key="cannot_load_certificates",
-                translation_placeholders={"broker": self.conf[CONF_BROKER]},
+                translation_placeholders={"broker": get_broker_address(self.conf)},
             ) from err
         mqttc = mqttc_setup.client
         # on_socket_unregister_write and _async_on_socket_close
@@ -785,9 +796,13 @@ class MQTT:
         result: int | None = None
         self._available_future = client_available
         self._should_reconnect = True
+        if self._mqtt_data.socket_fallback:
+            self.config_entry.async_create_background_task(
+                self.hass, self._async_restore_unix_socket(), "mqtt unix socket restore"
+            )
         connect_partial = partial(
             self._mqttc.connect,
-            host=self.conf[CONF_BROKER],
+            host=get_broker_address(self.conf),
             port=self.conf.get(CONF_PORT, DEFAULT_PORT),
             keepalive=self.conf.get(CONF_KEEPALIVE, DEFAULT_KEEPALIVE),
             clean_start=True,
@@ -839,8 +854,56 @@ class MQTT:
                     _LOGGER.debug(
                         "Error re-connecting to MQTT server due to exception: %s", err
                     )
+                    if self.conf.get(CONF_USE_UNIX_SOCKET) and CONF_BROKER in self.conf:
+                        await self._async_fall_back_to_network()
 
             await asyncio.sleep(RECONNECT_INTERVAL_SECONDS)
+
+    async def _async_fall_back_to_network(self) -> None:
+        """Reload on the network if the unix socket is unavailable."""
+        if (
+            discovery := await async_get_app_discovery(self.hass, self.config_entry)
+        ) is None:
+            return
+        network_conf = self.conf | {CONF_USE_UNIX_SOCKET: False}
+        try:
+            can_connect = await self.hass.async_add_executor_job(
+                try_connection, network_conf
+            )
+        except OSError as err:
+            _LOGGER.debug("Unable to test the network connection: %s", err)
+            return
+        if not can_connect:
+            return
+        _LOGGER.info(
+            "The MQTT unix socket is not available, falling back to the network "
+            "connection to %s",
+            self.conf[CONF_BROKER],
+        )
+        self._mqtt_data.socket_fallback = dict(self.config_entry.data)
+        async_create_unix_socket_unavailable_issue(
+            self.hass, self.config_entry, discovery
+        )
+        self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
+
+    async def _async_restore_unix_socket(self) -> None:
+        """Reload on the unix socket as soon as it is usable again."""
+        socket_conf = dict(self.config_entry.data | self.config_entry.options)
+        socket_path = Path(socket_conf[CONF_SOCKET])
+        probe_conf = {k: v for k, v in socket_conf.items() if k != CONF_CLIENT_ID}
+        while True:
+            await asyncio.sleep(RECONNECT_INTERVAL_SECONDS)
+            if await self.hass.async_add_executor_job(
+                socket_path.is_socket
+            ) and await self.hass.async_add_executor_job(try_connection, probe_conf):
+                _LOGGER.info(
+                    "The MQTT unix socket is available again, switching back to it"
+                )
+                self._mqtt_data.socket_fallback = None
+                self.hass.config_entries.async_schedule_reload(
+                    self.config_entry.entry_id
+                )
+                return
 
     async def async_disconnect(self, disconnect_paho_client: bool = False) -> None:
         """Stop the MQTT client.
@@ -1246,7 +1309,7 @@ class MQTT:
                     learn_more_url="https://www.home-assistant.io/integrations/mqtt/"
                     "#mqtt-protocol",
                     translation_key=UNSUPPORTED_PROTOCOL_VERSION_ISSUE_ID,
-                    translation_placeholders={"broker": self.conf[CONF_BROKER]},
+                    translation_placeholders={"broker": get_broker_address(self.conf)},
                 )
             _LOGGER.error(
                 "Unable to connect to the MQTT broker: %s",
@@ -1256,11 +1319,13 @@ class MQTT:
             return
 
         ir.async_delete_issue(self.hass, DOMAIN, UNSUPPORTED_PROTOCOL_VERSION_ISSUE_ID)
+        if not self._mqtt_data.socket_fallback:
+            ir.async_delete_issue(self.hass, DOMAIN, ISSUE_UNIX_SOCKET_UNAVAILABLE)
         self.connected = True
         async_dispatcher_send(self.hass, MQTT_CONNECTION_STATE, True)
         _LOGGER.debug(
             "Connected to MQTT server %s:%s (%s)",
-            self.conf[CONF_BROKER],
+            get_broker_address(self.conf),
             self.conf.get(CONF_PORT, DEFAULT_PORT),
             reason_code,
         )
@@ -1495,7 +1560,7 @@ class MQTT:
         _LOGGER.log(
             logging.INFO if reason_code == 0 else logging.DEBUG,
             "Disconnected from MQTT server %s:%s (%s)",
-            self.conf[CONF_BROKER],
+            get_broker_address(self.conf),
             self.conf.get(CONF_PORT, DEFAULT_PORT),
             reason_code,
         )

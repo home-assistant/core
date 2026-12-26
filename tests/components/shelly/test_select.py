@@ -418,6 +418,7 @@ async def test_rpc_ledstrip_palette_select_availability(
 @pytest.mark.parametrize(
     ("component", "set_method"),
     [
+        ("plugpm_ui", "plugpm_ui_setconfig"),
         ("plugs_ui", "plugs_ui_setconfig"),
         ("powerstrip_ui", "powerstrip_ui_setconfig"),
     ],

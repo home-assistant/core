@@ -46,6 +46,7 @@ from .const import (
     COVER_TILT_PROPERTY_KEYS,
     DOMAIN,
     SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+    SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA,
     WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA,
     WINDOW_COVERING_SLAT_CURRENT_VALUE_SCHEMA,
 )
@@ -92,8 +93,6 @@ async def async_setup_entry(
         entities: list[ZWaveBaseEntity] = []
         if isinstance(info, NewZwaveDiscoveryInfo):
             entities.append(info.entity_class(config_entry, driver, info))
-        elif info.platform_hint and info.platform_hint.endswith("tilt"):
-            entities.append(ZWaveTiltCover(config_entry, driver, info))
         else:
             entities.append(ZWaveMultilevelSwitchCover(config_entry, driver, info))
         async_add_entities(entities)
@@ -409,13 +408,6 @@ class ZWaveMultilevelSwitchCover(CoverPositionMixin):
         # New discovery schemas set the device class in the entity description.
         if isinstance(self.info, ZwaveDiscoveryInfo):
             self._attr_device_class = CoverDeviceClass.WINDOW
-            hint = self.info.platform_hint or ""
-            if hint.startswith("shutter"):
-                self._attr_device_class = CoverDeviceClass.SHUTTER
-            elif hint.startswith("blind"):
-                self._attr_device_class = CoverDeviceClass.BLIND
-            elif hint.startswith("gate"):
-                self._attr_device_class = CoverDeviceClass.GATE
 
 
 class ZWaveTiltCover(ZWaveMultilevelSwitchCover, CoverTiltMixin):
@@ -425,7 +417,7 @@ class ZWaveTiltCover(ZWaveMultilevelSwitchCover, CoverTiltMixin):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo,
+        info: NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZWaveCover entity."""
         super().__init__(config_entry, driver, info)
@@ -502,6 +494,21 @@ class ZWaveWindowCovering(CoverPositionMixin, CoverTiltMixin):
                     assert self._attr_supported_features
                     self._attr_supported_features ^= set_position_feature
 
+        # Slats without position support have a read-only target value and can
+        # only be moved with level changes. Both ends of their range are closed,
+        # so open tilt moves past the open angle and keeps going until stopped
+        self._tilt_up_value: ZwaveValue | None = None
+        self._tilt_down_value: ZwaveValue | None = None
+        if tilt_value and tilt_value.property_key in NO_POSITION_PROPERTY_KEYS:
+            self._tilt_up_value = self.get_zwave_value(
+                WINDOW_COVERING_LEVEL_CHANGE_UP_PROPERTY,
+                value_property_key=tilt_value.property_key,
+            )
+            self._tilt_down_value = self.get_zwave_value(
+                WINDOW_COVERING_LEVEL_CHANGE_DOWN_PROPERTY,
+                value_property_key=tilt_value.property_key,
+            )
+
         additional_info: list[str] = [
             value.property_key_name.removesuffix(f" {NO_POSITION_SUFFIX}")
             for value in (self._current_position_value, self._current_tilt_value)
@@ -536,6 +543,22 @@ class ZWaveWindowCovering(CoverPositionMixin, CoverTiltMixin):
     def _tilt_range(self) -> int:
         """Return range of valid tilt positions."""
         return abs(SlatStates.CLOSED_2 - SlatStates.CLOSED_1)
+
+    @override
+    async def async_open_cover_tilt(self, **kwargs: Any) -> None:
+        """Open the cover tilt."""
+        if self._tilt_up_value is None:
+            await super().async_open_cover_tilt(**kwargs)
+            return
+        await self._async_set_value(self._tilt_up_value, True)
+
+    @override
+    async def async_close_cover_tilt(self, **kwargs: Any) -> None:
+        """Close the cover tilt."""
+        if self._tilt_down_value is None:
+            await super().async_close_cover_tilt(**kwargs)
+            return
+        await self._async_set_value(self._tilt_down_value, True)
 
     @override
     async def async_open_cover(self, **kwargs: Any) -> None:
@@ -680,6 +703,177 @@ SHADE_ENTITY_DESCRIPTION = CoverEntityDescription(
 
 DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     # ====== START OF DEVICE SPECIFIC MAPPING SCHEMAS =======
+    # Fibaro Shutter Fibaro FGR223
+    # Combine both switch_multilevel endpoints into blind_tilt
+    # if operating mode (151) is set to venetian blind (2)
+    NewZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        manufacturer_id={0x010F},
+        product_type={0x0303},
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SWITCH_MULTILEVEL},
+            property={CURRENT_VALUE_PROPERTY},
+            endpoint={1},
+            type={ValueType.NUMBER},
+        ),
+        data_template=CoverTiltDataTemplate(
+            current_tilt_value_id=ZwaveValueID(
+                property_=CURRENT_VALUE_PROPERTY,
+                command_class=CommandClass.SWITCH_MULTILEVEL,
+                endpoint=2,
+            ),
+            target_tilt_value_id=ZwaveValueID(
+                property_=TARGET_VALUE_PROPERTY,
+                command_class=CommandClass.SWITCH_MULTILEVEL,
+                endpoint=2,
+            ),
+        ),
+        required_values=[
+            ZWaveValueDiscoverySchema(
+                command_class={CommandClass.CONFIGURATION},
+                property={151},
+                endpoint={0},
+                value={2},
+            )
+        ],
+        entity_description=BLIND_ENTITY_DESCRIPTION,
+        entity_class=ZWaveTiltCover,
+    ),
+    # Fibaro Shutter Fibaro FGR223
+    # Suppress endpoint 2 (slat): it is either combined with endpoint 1 as blind_tilt
+    # or has no practical function. The value is consumed to block fallthrough to a
+    # generic cover schema, but no entity is created, so the entity description
+    # and class are not used.
+    # CC: Switch_Multilevel
+    NewZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        manufacturer_id={0x010F},
+        product_type={0x0303},
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SWITCH_MULTILEVEL},
+            property={CURRENT_VALUE_PROPERTY},
+            endpoint={2},
+            type={ValueType.NUMBER},
+        ),
+        entity_description=SHUTTER_ENTITY_DESCRIPTION,
+        entity_class=ZWaveMultilevelSwitchCover,
+        discovery_suppressed=True,
+    ),
+    # Fibaro Shutter Fibaro FGR223
+    # Operating mode (151) set to roller blind (1, 5, 6)
+    NewZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        manufacturer_id={0x010F},
+        product_type={0x0303},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        required_values=[
+            ZWaveValueDiscoverySchema(
+                command_class={CommandClass.CONFIGURATION},
+                property={151},
+                endpoint={0},
+                value={1, 5, 6},
+            )
+        ],
+        entity_description=SHUTTER_ENTITY_DESCRIPTION,
+        entity_class=ZWaveMultilevelSwitchCover,
+    ),
+    # Fibaro Shutter Fibaro FGR223
+    # Operating mode (151) set to gate (3, 4)
+    NewZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        manufacturer_id={0x010F},
+        product_type={0x0303},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        required_values=[
+            ZWaveValueDiscoverySchema(
+                command_class={CommandClass.CONFIGURATION},
+                property={151},
+                endpoint={0},
+                value={3, 4},
+            )
+        ],
+        entity_description=GATE_ENTITY_DESCRIPTION,
+        entity_class=ZWaveMultilevelSwitchCover,
+    ),
+    # Fibaro Nice BiDi-ZWave (IBT4ZWAVE)
+    NewZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        manufacturer_id={0x0441},
+        product_id={0x1000},
+        product_type={0x2400},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        required_values=[SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA],
+        entity_description=GATE_ENTITY_DESCRIPTION,
+        entity_class=ZWaveMultilevelSwitchCover,
+    ),
+    # Shelly Qubino Wave Shutter QNSH-001P10
+    # Combine both switch_multilevel endpoints into blind_tilt
+    # if operating mode (71) is set to venetian blind (1)
+    NewZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        manufacturer_id={0x0460},
+        product_id={0x0082, 0x0083, 0x0085},
+        product_type={0x0003},
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SWITCH_MULTILEVEL},
+            property={CURRENT_VALUE_PROPERTY},
+            endpoint={1},
+            type={ValueType.NUMBER},
+        ),
+        data_template=CoverTiltDataTemplate(
+            current_tilt_value_id=ZwaveValueID(
+                property_=CURRENT_VALUE_PROPERTY,
+                command_class=CommandClass.SWITCH_MULTILEVEL,
+                endpoint=2,
+            ),
+            target_tilt_value_id=ZwaveValueID(
+                property_=TARGET_VALUE_PROPERTY,
+                command_class=CommandClass.SWITCH_MULTILEVEL,
+                endpoint=2,
+            ),
+        ),
+        required_values=[
+            ZWaveValueDiscoverySchema(
+                command_class={CommandClass.CONFIGURATION},
+                property={71},
+                endpoint={0},
+                value={1},
+            )
+        ],
+        entity_description=BLIND_ENTITY_DESCRIPTION,
+        entity_class=ZWaveTiltCover,
+    ),
+    # Shelly Qubino Wave Shutter QNSH-001P10
+    # Suppress endpoint 2 (slat): it is either combined with endpoint 1 as blind_tilt
+    # or has no practical function. The value is consumed to block fallthrough to a
+    # generic cover schema, but no entity is created, so the entity description
+    # and class are not used.
+    # CC: Switch_Multilevel
+    NewZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        manufacturer_id={0x0460},
+        product_id={0x0082, 0x0083, 0x0085},
+        product_type={0x0003},
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SWITCH_MULTILEVEL},
+            property={CURRENT_VALUE_PROPERTY},
+            endpoint={2},
+            type={ValueType.NUMBER},
+        ),
+        entity_description=SHUTTER_ENTITY_DESCRIPTION,
+        entity_class=ZWaveMultilevelSwitchCover,
+        discovery_suppressed=True,
+    ),
+    # Shelly Qubino Wave Shutter QNSH-001P10
+    NewZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        manufacturer_id={0x0460},
+        product_id={0x0082, 0x0083, 0x0085},
+        product_type={0x0003},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        entity_description=SHUTTER_ENTITY_DESCRIPTION,
+        entity_class=ZWaveMultilevelSwitchCover,
+    ),
     # Fibaro Shutter Fibaro FGR222
     # Operating mode (10) set to roller blind (0, 1)
     NewZWaveDiscoverySchema(
