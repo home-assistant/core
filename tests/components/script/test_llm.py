@@ -330,7 +330,7 @@ async def test_edit_script(
     created = await call(
         "create_script", {"script_id": "moon", "config": json.dumps(config)}
     )
-    assert created == {"script_id": "moon"}
+    assert created == {"script_id": "moon", "entity_id": "script.moon"}
     with pytest.raises(HomeAssistantError, match="already exists"):
         await call("create_script", {"script_id": "moon", "config": json.dumps(config)})
     stored = config
@@ -369,3 +369,10 @@ async def test_edit_script(
     assert deleted["deleted_config"] == updated
     assert yaml_util.parse_yaml(path.read_text()) == {}
     assert entity_registry.async_get("script.moon") is None
+
+    # Without the include, the saved script never loads.
+    (tmp_path / "configuration.yaml").write_text("")
+    created = await call(
+        "create_script", {"script_id": "sun", "config": json.dumps(config)}
+    )
+    assert list(created) == ["script_id"]

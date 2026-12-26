@@ -173,7 +173,7 @@ async def test_expected_hash(
         editor.async_save("sun", {"name": "Sunset"}, expected_hash=old_hash),
         return_exceptions=True,
     )
-    assert results[0] is None
+    assert isinstance(results[0], asyncio.Task)
     assert isinstance(results[1], HomeAssistantError)
     with pytest.raises(HomeAssistantError, match="changed or was deleted"):
         await editor.async_delete("sun", expected_hash=old_hash)
@@ -188,3 +188,8 @@ async def test_expected_hash(
     with pytest.raises(HomeAssistantError, match="changed or was deleted"):
         await editor.async_save("sun", {"name": "Sun"}, expected_hash=new_hash)
     assert await editor.async_get("sun") is None
+
+
+def test_config_hash_key_type() -> None:
+    """Tell apart keys that are equal in JSON."""
+    assert config_hash({1: "a"}) != config_hash({"1": "a"})

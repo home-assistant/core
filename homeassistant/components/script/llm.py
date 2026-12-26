@@ -1,5 +1,6 @@
 """LLM tools for the script integration."""
 
+import asyncio
 from datetime import datetime
 from operator import attrgetter
 from typing import TYPE_CHECKING, override
@@ -39,6 +40,7 @@ if TYPE_CHECKING:
     from .entity import BaseScriptEntity
 
 _LIMIT = 50
+_RELOAD_TIMEOUT = 5
 
 
 class ScriptTool(ActionTool):
@@ -246,8 +248,8 @@ class CreateScriptTool(Tool):
     name = "script__create_script"
     title = "Create script"
     description = (
-        "Create a script. It loads in the background. Use script__list_scripts to "
-        "find its entity_id."
+        "Create a script. The result has no entity_id if loading takes long. "
+        "Use script__list_scripts to find it later."
     )
     annotations = ToolAnnotations(
         read_only=False, destructive=False, idempotent=False, open_world=False
@@ -276,8 +278,15 @@ class CreateScriptTool(Tool):
         # Saving replaces an existing script, which requires its config_version.
         if await editor.async_get(script_id) is not None:
             raise HomeAssistantError(f"Script '{script_id}' already exists.")
-        await editor.async_save(script_id, args["config"])
-        return ToolResult(data={"script_id": script_id})
+        reload = await editor.async_save(script_id, args["config"])
+        # The entity is registered by the reload.
+        await asyncio.wait([reload], timeout=_RELOAD_TIMEOUT)
+        data: JsonObjectType = {"script_id": script_id}
+        if entity_id := er.async_get(hass).async_get_entity_id(
+            DOMAIN, DOMAIN, script_id
+        ):
+            data["entity_id"] = entity_id
+        return ToolResult(data=data)
 
 
 class UpdateScriptTool(Tool):
