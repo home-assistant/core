@@ -21,7 +21,10 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import ai_task, media_source
-from homeassistant.components.open_router.const import CONF_OUTPUT_MODALITIES
+from homeassistant.components.open_router.const import (
+    CONF_INCLUDE_STRUCTURED_MODELS,
+    CONF_OUTPUT_MODALITIES,
+)
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import CONF_MODEL, Platform
 from homeassistant.core import HomeAssistant
@@ -115,6 +118,10 @@ async def evaluation_entity(
     )
     assert result["type"] is FlowResultType.FORM
     result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_INCLUDE_STRUCTURED_MODELS: True}
+    )
+    assert result["type"] is FlowResultType.FORM
+    result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {CONF_MODEL: "openai/gpt-4"}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -135,6 +142,10 @@ async def decision_evaluation_entity(
     result = await hass.config_entries.subentries.async_init(
         (mock_config_entry.entry_id, "ai_task_evaluate"),
         context={"source": SOURCE_USER},
+    )
+    assert result["type"] is FlowResultType.FORM
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_INCLUDE_STRUCTURED_MODELS: False}
     )
     assert result["type"] is FlowResultType.FORM
     result = await hass.config_entries.subentries.async_configure(
@@ -1175,7 +1186,13 @@ async def test_create_evaluation_entity_and_service(
     )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "init"
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_INCLUDE_STRUCTURED_MODELS: True}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "model"
     assert result["data_schema"].schema["model"].config["options"] == [
+        {"value": "typesafe/jev-1.14", "label": "TypeSafe: Jev 1.14"},
         {"value": "openai/gpt-4", "label": "OpenAI: GPT-4"},
         {
             "value": "google/gemini-2.5-flash-image",
@@ -1187,7 +1204,6 @@ async def test_create_evaluation_entity_and_service(
         },
         {"value": "openrouter/auto", "label": "Auto Router"},
         {"value": "openai/gpt-oss-20b", "label": "OpenAI: gpt-oss-20b"},
-        {"value": "typesafe/jev-1.14", "label": "TypeSafe: Jev 1.14"},
     ]
 
     result = await hass.config_entries.subentries.async_configure(

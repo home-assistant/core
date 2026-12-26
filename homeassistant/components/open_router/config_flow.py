@@ -35,6 +35,7 @@ from homeassistant.helpers.selector import (
 
 from . import OpenRouterConfigEntry
 from .const import (
+    CONF_INCLUDE_STRUCTURED_MODELS,
     CONF_OUTPUT_MODALITIES,
     CONF_REASONING,
     CONF_WEB_SEARCH,
@@ -402,6 +403,7 @@ class AITaskEvaluateFlowHandler(OpenRouterSubentryFlowHandler):
         """Initialize the subentry flow."""
         super().__init__()
         self.options: dict[str, Any] = {}
+        self._include_structured_models = False
 
     @property
     def _is_new(self) -> bool:
@@ -425,59 +427,111 @@ class AITaskEvaluateFlowHandler(OpenRouterSubentryFlowHandler):
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Manage AI task evaluation configuration."""
+        """Choose which evaluation model types to show."""
         if self._get_entry().state is not ConfigEntryState.LOADED:
             return self.async_abort(reason="entry_not_loaded")
 
         if user_input is not None:
-            model_id = user_input[CONF_MODEL]
-            if model_id in self.decision_models:
-                name, modalities = self.decision_models[model_id]
-            else:
-                model = self.models[model_id]
-                name = model.name
-                modalities = [
-                    str(modality) for modality in model.architecture.output_modalities
-                ]
-            user_input[CONF_OUTPUT_MODALITIES] = modalities
-            if self._is_new:
-                return self.async_create_entry(title=name, data=user_input)
-            return self.async_update_and_abort(
-                self._get_entry(),
-                self._get_reconfigure_subentry(),
-                data=user_input,
-            )
+            self._include_structured_models = user_input[CONF_INCLUDE_STRUCTURED_MODELS]
+            return await self.async_step_model()
 
-        try:
-            await self._get_models()
-            await self._get_decision_models()
-        except OpenAIError, OpenRouterError:
-            return self.async_abort(reason="cannot_connect")
-        except Exception:
-            _LOGGER.exception("Unexpected exception")
-            return self.async_abort(reason="unknown")
-
-        options = [
-            SelectOptionDict(value=model.id, label=model.name)
-            for model in self.models.values()
-            if SupportedParameter.STRUCTURED_OUTPUTS in model.supported_parameters
-        ]
-        options.extend(
-            SelectOptionDict(value=model_id, label=name)
-            for model_id, (name, _modalities) in self.decision_models.items()
+        default_include = bool(
+            CONF_MODEL in self.options
+            and "decisions" not in self.options.get(CONF_OUTPUT_MODALITIES, [])
         )
-
         return self.async_show_form(
             step_id="init",
             data_schema=probatio.Schema(
                 {
                     probatio.Required(
-                        CONF_MODEL, default=self.options.get(CONF_MODEL)
+                        CONF_INCLUDE_STRUCTURED_MODELS, default=default_include
+                    ): bool,
+                }
+            ),
+        )
+
+    def _async_save_evaluation_model(
+        self, user_input: dict[str, Any], name: str, modalities: list[str]
+    ) -> SubentryFlowResult:
+        """Create or update an evaluation subentry."""
+        user_input[CONF_OUTPUT_MODALITIES] = modalities
+        if self._is_new:
+            return self.async_create_entry(title=name, data=user_input)
+        return self.async_update_and_abort(
+            self._get_entry(),
+            self._get_reconfigure_subentry(),
+            data=user_input,
+        )
+
+    async def async_step_model(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Manage AI task evaluation model configuration."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            model_id = user_input[CONF_MODEL]
+            if (decision_model := self.decision_models.get(model_id)) is not None:
+                name, modalities = decision_model
+                return self._async_save_evaluation_model(user_input, name, modalities)
+            model = self.models.get(model_id)
+            if (
+                self._include_structured_models
+                and model is not None
+                and SupportedParameter.STRUCTURED_OUTPUTS in model.supported_parameters
+            ):
+                return self._async_save_evaluation_model(
+                    user_input,
+                    model.name,
+                    [
+                        str(modality)
+                        for modality in model.architecture.output_modalities
+                    ],
+                )
+            errors[CONF_MODEL] = "model_not_supported"
+
+        if not self.decision_models or (
+            self._include_structured_models and not self.models
+        ):
+            try:
+                await self._get_decision_models()
+                if self._include_structured_models:
+                    await self._get_models()
+            except OpenAIError, OpenRouterError:
+                return self.async_abort(reason="cannot_connect")
+            except Exception:
+                _LOGGER.exception("Unexpected exception")
+                return self.async_abort(reason="unknown")
+
+        options = [
+            SelectOptionDict(value=model_id, label=name)
+            for model_id, (name, _modalities) in self.decision_models.items()
+        ]
+        if self._include_structured_models:
+            options.extend(
+                SelectOptionDict(value=model.id, label=model.name)
+                for model in self.models.values()
+                if SupportedParameter.STRUCTURED_OUTPUTS in model.supported_parameters
+            )
+        option_values = {option["value"] for option in options}
+        default_model = self.options.get(CONF_MODEL)
+        if default_model not in option_values:
+            default_model = None
+
+        return self.async_show_form(
+            step_id="model",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(
+                        CONF_MODEL, default=default_model
                     ): SelectSelector(
                         SelectSelectorConfig(
-                            options=options, mode=SelectSelectorMode.DROPDOWN, sort=True
+                            options=options,
+                            mode=SelectSelectorMode.DROPDOWN,
+                            custom_value=True,
+                            sort=True,
                         ),
                     ),
                 }
             ),
+            errors=errors,
         )

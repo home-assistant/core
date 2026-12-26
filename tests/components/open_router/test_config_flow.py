@@ -7,6 +7,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from python_open_router import OpenRouterError
 
 from homeassistant.components.open_router.const import (
+    CONF_INCLUDE_STRUCTURED_MODELS,
     CONF_OUTPUT_MODALITIES,
     CONF_PROMPT,
     CONF_REASONING,
@@ -390,7 +391,7 @@ async def test_create_ai_task_evaluate(
     mock_openai_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test creating an AI task evaluation subentry."""
+    """Test creating an AI task evaluation subentry with structured outputs."""
     await setup_integration(hass, mock_config_entry)
 
     result = await hass.config_entries.subentries.async_init(
@@ -400,10 +401,25 @@ async def test_create_ai_task_evaluate(
     assert result["type"] is FlowResultType.FORM
     assert not result["errors"]
     assert result["step_id"] == "init"
+    include_key = next(
+        key
+        for key in result["data_schema"].schema
+        if key == CONF_INCLUDE_STRUCTURED_MODELS
+    )
+    assert include_key.default() is False
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_INCLUDE_STRUCTURED_MODELS: True},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "model"
     schema = result["data_schema"].schema
     model_key = next(key for key in schema if key == CONF_MODEL)
     assert model_key.default() is None
+    assert schema[model_key].config["custom_value"] is True
     assert schema[model_key].config["options"] == [
+        {"value": "typesafe/jev-1.14", "label": "TypeSafe: Jev 1.14"},
         {"value": "openai/gpt-4", "label": "OpenAI: GPT-4"},
         {
             "value": "google/gemini-2.5-flash-image",
@@ -415,7 +431,6 @@ async def test_create_ai_task_evaluate(
         },
         {"value": "openrouter/auto", "label": "Auto Router"},
         {"value": "openai/gpt-oss-20b", "label": "OpenAI: gpt-oss-20b"},
-        {"value": "typesafe/jev-1.14", "label": "TypeSafe: Jev 1.14"},
     ]
 
     result = await hass.config_entries.subentries.async_configure(
@@ -437,13 +452,25 @@ async def test_create_ai_task_evaluate_decision_model(
     mock_openai_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test creating an AI task evaluation subentry with a decision model."""
+    """Test decisions models are the default for AI task evaluation."""
     await setup_integration(hass, mock_config_entry)
 
     result = await hass.config_entries.subentries.async_init(
         (mock_config_entry.entry_id, "ai_task_evaluate"),
         context={"source": SOURCE_USER},
     )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_INCLUDE_STRUCTURED_MODELS: False},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "model"
+    assert result["data_schema"].schema[
+        next(key for key in result["data_schema"].schema if key == CONF_MODEL)
+    ].config["options"] == [
+        {"value": "typesafe/jev-1.14", "label": "TypeSafe: Jev 1.14"},
+    ]
+
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
         {CONF_MODEL: "typesafe/jev-1.14"},
@@ -455,6 +482,39 @@ async def test_create_ai_task_evaluate_decision_model(
         CONF_MODEL: "typesafe/jev-1.14",
         CONF_OUTPUT_MODALITIES: ["decisions"],
     }
+
+
+async def test_create_ai_task_evaluate_unsupported_custom_model(
+    hass: HomeAssistant,
+    mock_open_router_client: AsyncMock,
+    mock_openai_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test custom model values must support AI task evaluation."""
+    await setup_integration(hass, mock_config_entry)
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "ai_task_evaluate"),
+        context={"source": SOURCE_USER},
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_INCLUDE_STRUCTURED_MODELS: False},
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_MODEL: "openai/gpt-4"},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "model"
+    assert result["errors"] == {CONF_MODEL: "model_not_supported"}
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_MODEL: "typesafe/jev-1.14"},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
 async def test_reconfigure_ai_task_evaluate(
@@ -472,6 +532,10 @@ async def test_reconfigure_ai_task_evaluate(
     )
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
+        {CONF_INCLUDE_STRUCTURED_MODELS: True},
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
         {CONF_MODEL: "openai/gpt-4"},
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -480,8 +544,20 @@ async def test_reconfigure_ai_task_evaluate(
     result = await mock_config_entry.start_subentry_reconfigure_flow(hass, subentry_id)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "init"
-    schema = result["data_schema"].schema
-    model_key = next(key for key in schema if key == CONF_MODEL)
+    include_key = next(
+        key
+        for key in result["data_schema"].schema
+        if key == CONF_INCLUDE_STRUCTURED_MODELS
+    )
+    assert include_key.default() is True
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_INCLUDE_STRUCTURED_MODELS: True},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "model"
+    model_key = next(key for key in result["data_schema"].schema if key == CONF_MODEL)
     assert model_key.default() == "openai/gpt-4"
 
     result = await hass.config_entries.subentries.async_configure(
@@ -496,9 +572,43 @@ async def test_reconfigure_ai_task_evaluate(
     assert subentry.data[CONF_OUTPUT_MODALITIES] == ["text"]
 
 
+async def test_reconfigure_ai_task_evaluate_decision_model(
+    hass: HomeAssistant,
+    mock_open_router_client: AsyncMock,
+    mock_openai_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test reconfigure defaults to decision models for a decision subentry."""
+    await setup_integration(hass, mock_config_entry)
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "ai_task_evaluate"),
+        context={"source": SOURCE_USER},
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_INCLUDE_STRUCTURED_MODELS: False},
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_MODEL: "typesafe/jev-1.14"},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    subentry_id = get_subentry_id(mock_config_entry, "ai_task_evaluate")
+
+    result = await mock_config_entry.start_subentry_reconfigure_flow(hass, subentry_id)
+    assert result["step_id"] == "init"
+    include_key = next(
+        key
+        for key in result["data_schema"].schema
+        if key == CONF_INCLUDE_STRUCTURED_MODELS
+    )
+    assert include_key.default() is False
+
+
 @pytest.mark.parametrize(
     "subentry_type",
-    ["conversation", "ai_task_data", "ai_task_evaluate"],
+    ["conversation", "ai_task_data"],
 )
 @pytest.mark.parametrize(
     ("exception", "reason"),
@@ -521,6 +631,35 @@ async def test_subentry_exceptions(
     result = await hass.config_entries.subentries.async_init(
         (mock_config_entry.entry_id, subentry_type),
         context={"source": SOURCE_USER},
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == reason
+
+
+@pytest.mark.parametrize(
+    ("exception", "reason"),
+    [(OpenRouterError("exception"), "cannot_connect"), (Exception, "unknown")],
+)
+async def test_ai_task_evaluate_subentry_exceptions(
+    hass: HomeAssistant,
+    mock_open_router_client: AsyncMock,
+    mock_openai_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    exception: Exception,
+    reason: str,
+) -> None:
+    """Test AI task evaluation subentry flow exceptions."""
+    await setup_integration(hass, mock_config_entry)
+
+    mock_openai_client.models.list.side_effect = exception
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "ai_task_evaluate"),
+        context={"source": SOURCE_USER},
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_INCLUDE_STRUCTURED_MODELS: False},
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == reason
