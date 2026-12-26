@@ -97,7 +97,7 @@ class EcobeeBinarySensor(BinarySensorEntity):
     def available(self) -> bool:
         """Return true if device is available."""
         thermostat = self.data.ecobee.get_thermostat(self.index)
-        return thermostat["runtime"]["connected"]
+        return self.data.last_update_success and thermostat["runtime"]["connected"]
 
     async def async_update(self) -> None:
         """Get the latest state of the sensor."""
