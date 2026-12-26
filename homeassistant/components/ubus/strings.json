@@ -1,40 +1,167 @@
 {
   "config": {
     "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
+      "already_configured": "A router with this address is already configured.",
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "reconfigure_successful": "[%key:common::config_flow::abort::reconfigure_successful%]",
+      "zone_already_bound": "Another OpenWrt (ubus) entry already tracks this zone."
     },
     "error": {
-      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]"
+      "zone_already_bound": "[%key:component::ubus::config::abort::zone_already_bound%]"
     },
     "step": {
-      "user": {
+      "reconfigure": {
         "data": {
-          "host": "[%key:common::config_flow::data::host%]",
-          "password": "[%key:common::config_flow::data::password%]",
-          "ssl": "[%key:common::config_flow::data::ssl%]",
-          "username": "[%key:common::config_flow::data::username%]",
-          "verify_ssl": "[%key:common::config_flow::data::verify_ssl%]"
+          "zone": "[%key:component::ubus::config::step::user::data::zone%]"
         },
         "data_description": {
-          "ssl": "Whether to connect to the router using SSL.",
-          "verify_ssl": "Whether to verify the router's SSL certificate."
+          "zone": "[%key:component::ubus::config::step::user::data_description::zone%]"
+        },
+        "description": "Move this entry to another zone.",
+        "title": "Choose a zone"
+      },
+      "user": {
+        "data": {
+          "zone": "Zone"
+        },
+        "data_description": {
+          "zone": "The zone entity whose clients this entry tracks."
+        },
+        "description": "Pick the zone this entry tracks. Routers are added as subentries once the entry exists.",
+        "title": "Choose a zone"
+      }
+    }
+  },
+  "config_subentries": {
+    "router": {
+      "entry_type": "Router",
+      "error": {
+        "already_configured": "This router address is already configured.",
+        "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+        "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]"
+      },
+      "initiate_flow": {
+        "user": "Add a router"
+      },
+      "step": {
+        "reconfigure": {
+          "data": {
+            "host": "[%key:common::config_flow::data::host%]",
+            "password": "[%key:common::config_flow::data::password%]",
+            "ssl": "[%key:common::config_flow::data::ssl%]",
+            "username": "[%key:common::config_flow::data::username%]",
+            "verify_ssl": "[%key:common::config_flow::data::verify_ssl%]"
+          },
+          "data_description": {
+            "ssl": "Whether to connect to the router using SSL.",
+            "verify_ssl": "Whether to verify the router's SSL certificate."
+          },
+          "title": "Reconfigure router"
+        },
+        "user": {
+          "data": {
+            "host": "[%key:common::config_flow::data::host%]",
+            "password": "[%key:common::config_flow::data::password%]",
+            "ssl": "[%key:common::config_flow::data::ssl%]",
+            "username": "[%key:common::config_flow::data::username%]",
+            "verify_ssl": "[%key:common::config_flow::data::verify_ssl%]"
+          },
+          "data_description": {
+            "ssl": "Whether to connect to the router using SSL.",
+            "verify_ssl": "Whether to verify the router's SSL certificate."
+          },
+          "title": "Configure router"
         }
       }
     }
   },
   "exceptions": {
-    "no_access_points": {
-      "message": "The router at {host} has no enabled Wi-Fi access point."
+    "migration_refused": {
+      "message": "The migration was refused; see the repair issue for this entry."
     },
-    "wifi_acl_denied": {
-      "message": "The account used for the router at {host} is not allowed to read its Wi-Fi clients."
+    "setup_zone_contested": {
+      "message": "The zone {zone} is already tracked by another entry ({other_entry})."
     },
-    "wifi_error": {
-      "message": "The router at {host} returned an error while reading its Wi-Fi clients."
+    "setup_zone_missing": {
+      "message": "The zone {zone} for this OpenWrt (ubus) entry does not exist."
+    },
+    "setup_zone_unset": {
+      "message": "This OpenWrt (ubus) entry has no zone assigned."
     }
   },
   "issues": {
+    "invalid_auth": {
+      "description": "The OpenWrt (ubus) router at {router} rejected the configured username or password, or does not allow that account to read its Wi-Fi clients. Reconfigure the router subentry with credentials the router accepts.",
+      "title": "Router rejected the credentials"
+    },
+    "migration_conflict": {
+      "fix_flow": {
+        "error": {
+          "invalid_state": "The duplicate entries could not be resolved automatically. Their configuration may have changed — try again, or remove this entry."
+        },
+        "step": {
+          "init": {
+            "data": {
+              "resolution": "Resolution"
+            },
+            "description": "The entries {entry} and {other_entry} both configure the router at {router}, and their configurations differ ({differences}). The lowest-ID entry for an address is the survivor: merging makes this entry identical to the other entry's configuration and removes this one, or you can remove this duplicate entry outright.\n\nChoose how to resolve the duplicate configuration of {entry}.",
+            "title": "OpenWrt (ubus) duplicate entries"
+          }
+        }
+      },
+      "title": "Two entries configure the same router"
+    },
+    "migration_conflict_identical": {
+      "fix_flow": {
+        "error": {
+          "invalid_state": "The duplicate entries could not be resolved automatically. Their configuration may have changed — try again, or remove this entry."
+        },
+        "step": {
+          "init": {
+            "data": {
+              "resolution": "Resolution"
+            },
+            "description": "The entries {entry} and {other_entry} both configure the router at {router}, and their configurations are identical — the automatic removal of the duplicate did not complete. The lowest-ID entry for an address is the survivor: merging makes this entry identical to the other entry's configuration and removes this one, or you can remove this duplicate entry outright.\n\nChoose how to resolve the duplicate configuration of {entry}.",
+            "title": "OpenWrt (ubus) duplicate entries"
+          }
+        }
+      },
+      "title": "Two entries configure the same router"
+    },
+    "migration_zone": {
+      "fix_flow": {
+        "error": {
+          "invalid_state": "The migration could not be completed. The entry's zone or router configuration may have changed — try again or choose the other option.",
+          "zone_already_bound": "Another OpenWrt (ubus) entry already tracks this zone."
+        },
+        "step": {
+          "assign_zone": {
+            "data": {
+              "zone": "Zone"
+            },
+            "description": "Pick the zone entity this entry tracks.",
+            "title": "Choose the zone for {entry}"
+          },
+          "init": {
+            "data": {
+              "resolution": "Resolution"
+            },
+            "description": "The entry {entry} (router {router}) cannot migrate automatically: zone.home is already taken or the decision belongs to the entry created first. Consolidate moves this entry's router into the entry that owns zone.home and removes this entry. Assigning a zone keeps this entry and tracks the zone you pick.\n\nChoose how to resolve the migration of {entry}.",
+            "title": "OpenWrt (ubus) migration"
+          }
+        }
+      },
+      "title": "Zone decision needed for {entry}"
+    },
+    "router_no_interfaces": {
+      "description": "The OpenWrt (ubus) router at {router} answers ubus but reports no enabled Wi-Fi access point. Check that Wi-Fi is enabled on the router. If interval polling is disabled, refresh an enabled tracker after correcting the problem, or reload this entry from its integration page if no tracker is enabled. This issue clears after the next successful poll.",
+      "title": "Router has no enabled Wi-Fi access point"
+    },
+    "router_unreachable": {
+      "description": "The OpenWrt (ubus) router at {router} is not answering polls successfully. Check that the router is powered on, reachable from Home Assistant, and serving ubus. Reconfigure the router subentry if its address has changed. If interval polling is disabled, refresh an enabled tracker after correcting the problem, or reload this entry from its integration page if no tracker is enabled. This issue clears after the next successful poll.",
+      "title": "Router unreachable"
+    },
     "yaml_import_cannot_connect": {
       "description": "The YAML configuration for OpenWrt (ubus) at `{host}` could not be imported because the connection failed.\n\nPlease check that `{host}` is reachable, update your `configuration.yaml` if needed, and restart Home Assistant.",
       "title": "YAML import failed: cannot connect"
@@ -42,6 +169,45 @@
     "yaml_import_invalid_auth": {
       "description": "The YAML configuration for OpenWrt (ubus) at `{host}` could not be imported because the credentials were rejected.\n\nPlease check the username and password in your `configuration.yaml`, then restart Home Assistant.",
       "title": "YAML import failed: invalid authentication"
+    },
+    "zone_contested": {
+      "description": "The OpenWrt (ubus) entry is bound to {zone}, which another loaded entry already tracks. Reconfigure this entry to a different zone.",
+      "title": "Zone already tracked"
+    },
+    "zone_missing": {
+      "description": "The OpenWrt (ubus) entry is bound to {zone}, which does not exist. Either reconfigure the entry to an existing zone, or recreate the zone and then reload this OpenWrt (ubus) entry from its integration page.",
+      "title": "Zone missing"
+    },
+    "zone_unset": {
+      "description": "This OpenWrt (ubus) entry has no zone bound to it. Reconfigure the entry to an existing zone, then reload this OpenWrt (ubus) entry from its integration page.",
+      "title": "Zone not set"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "consider_home": "Keep-home window"
+        },
+        "data_description": {
+          "consider_home": "How long a client stays home after its last sighting, in seconds."
+        },
+        "title": "OpenWrt (ubus) options"
+      }
+    }
+  },
+  "selector": {
+    "migration_conflict_choice": {
+      "options": {
+        "merge": "Merge into the other entry and remove this one",
+        "remove": "Remove this duplicate entry"
+      }
+    },
+    "migration_zone_choice": {
+      "options": {
+        "assign_zone": "Assign a zone to this entry",
+        "consolidate": "Consolidate into the zone.home entry"
+      }
     }
   }
 }
