@@ -197,7 +197,9 @@ def _async_get_or_init_domain_data(hass: HomeAssistant) -> SQLData:
     def _shutdown_db_engines(event: Event) -> None:
         """Shutdown all database engines."""
         for sessmaker in session_makers_by_db_url.values():
-            sessmaker.connection().engine.dispose()
+            # Get the engine without checking out a connection
+            if isinstance(engine := sessmaker.get_bind(), sqlalchemy.Engine):
+                engine.dispose()
 
     cancel_shutdown = hass.bus.async_listen_once(
         EVENT_HOMEASSISTANT_STOP, _shutdown_db_engines
