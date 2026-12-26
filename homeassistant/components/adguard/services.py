@@ -30,6 +30,7 @@ class AdGuardHomeService(StrEnum):
     DISABLE_URL = "disable_url"
     REFRESH = "refresh"
     PAUSE_PROTECTION = "pause_protection"
+    CLEAR_CACHE = "clear_cache"
 
 
 class AdGuardHomeServiceArgument(StrEnum):
@@ -149,6 +150,14 @@ async def _pause_protection(call: ServiceCall) -> None:
         await entry.runtime_data.state.async_request_refresh()
 
 
+@adguard_exception_handler
+async def _clear_cache(call: ServiceCall) -> None:
+    """Service call to clear the DNS cache in AdGuard Home."""
+    for entry in _get_adguard_entries(call.hass):
+        async with _reauthenticate_on_rejection(call.hass, entry):
+            await entry.runtime_data.client.dns.clear_cache()
+
+
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
     """Set up the services for the AdGuard Home integration."""
@@ -175,3 +184,4 @@ def async_setup_services(hass: HomeAssistant) -> None:
         _pause_protection,
         schema=SERVICE_PAUSE_PROTECTION_SCHEMA,
     )
+    hass.services.async_register(DOMAIN, AdGuardHomeService.CLEAR_CACHE, _clear_cache)
