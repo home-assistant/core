@@ -91,6 +91,9 @@
           },
           "sms_id": {
             "name": "Message ID"
+          },
+          "sms_ids": {
+            "name": "Message IDs"
           }
         }
       }
@@ -450,7 +453,7 @@
           "name": "Router"
         },
         "sms_id": {
-          "description": "ID of the message, or a list of IDs, as returned by the 'Get SMS list' action. Get it shortly before deleting, as routers may reuse the IDs of deleted messages.",
+          "description": "ID of the message, or a list of IDs, as returned by the 'Get SMS list' action. For a long message, pass all of its 'sms_ids'. Get it shortly before deleting, as routers may reuse the IDs of deleted messages.",
           "name": "Message ID"
         }
       },
@@ -464,11 +467,11 @@
           "name": "Router"
         },
         "count": {
-          "description": "Number of messages per page.",
+          "description": "Number of messages per page. Each part of a long message counts, so fewer may be returned.",
           "name": "Count"
         },
         "page": {
-          "description": "Page of the inbox to get.",
+          "description": "Page of the inbox to get. A long message split across two pages is returned in part on each.",
           "name": "Page"
         }
       },
@@ -482,7 +485,7 @@
           "name": "Router"
         },
         "sms_id": {
-          "description": "ID of the message, or a list of IDs, as returned by the 'Get SMS list' action.",
+          "description": "ID of the message, or a list of IDs, as returned by the 'Get SMS list' action. For a long message, pass all of its 'sms_ids'.",
           "name": "Message ID"
         }
       },

@@ -30,6 +30,7 @@ from homeassistant.helpers.service import (
 )
 
 from .const import CONF_UNAUTHENTICATED_MODE, DOMAIN
+from .utils import merge_sms_parts
 
 if TYPE_CHECKING:
     from . import HuaweiLteConfigEntry, Router
@@ -199,12 +200,13 @@ async def _async_get_sms_list(call: ServiceCall) -> ServiceResponse:
         "messages": [
             {
                 "sms_id": int(message["Index"]),
+                "sms_ids": message["PartIndexes"],
                 "phone": message.get("Phone"),
                 "content": message.get("Content"),
                 "date": message.get("Date"),
                 "read": message.get("Smstat") != str(StatusEnum.NEW.value),
             }
-            for message in response["Messages"]["Message"]
+            for message in merge_sms_parts(response["Messages"]["Message"])
         ]
     }
 

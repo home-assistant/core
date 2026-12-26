@@ -2,9 +2,12 @@
 
 from contextlib import suppress
 import re
+from typing import Any
 from urllib.parse import urlparse
 import warnings
 
+from huawei_lte_api.api.Sms import Message, merge_multipart_messages
+from huawei_lte_api.enums.sms import TypeEnum
 from huawei_lte_api.Session import GetResponseType
 import requests
 from urllib3.exceptions import InsecureRequestWarning
@@ -44,3 +47,31 @@ def non_verifying_requests_session(url: str) -> requests.Session:
         module=r"^urllib3\.connectionpool$",
     )
     return requests_session
+
+
+def is_multipart_sms(message: dict[str, Any]) -> bool:
+    """Tell whether a router message is a part of a long SMS."""
+    # The library would make up the current time for a missing date
+    return message.get("SmsType") == str(TypeEnum.MULTIPART.value) and bool(
+        message.get("Date")
+    )
+
+
+def merge_sms_parts(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Merge the parts of long messages, adding the indexes of each in PartIndexes."""
+    # Only parts are converted, the library raises on message types it does not know
+    merged = merge_multipart_messages(
+        Message.from_dict(message) for message in messages if is_multipart_sms(message)
+    )
+    pending = {index: message for message in merged for index in message.part_indexes}
+
+    result = []
+    for raw in messages:
+        index = int(raw["Index"])
+        if not is_multipart_sms(raw):
+            result.append({**raw, "PartIndexes": [index]})
+        elif message := pending.get(index):
+            result.append({**message.to_dict(), "PartIndexes": message.part_indexes})
+            for part_index in message.part_indexes:
+                del pending[part_index]
+    return result

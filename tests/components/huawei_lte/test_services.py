@@ -132,6 +132,85 @@ async def test_get_sms_list_empty(
     assert response == {"messages": []}
 
 
+def _message(
+    index: int, content: str, sms_type: str = "2", **fields: str
+) -> dict[str, str]:
+    return {
+        "Index": str(index),
+        "Smstat": "1",
+        "Phone": "+1234567890",
+        "Content": content,
+        "Date": "2026-01-01 10:00:00",
+        "SmsType": sms_type,
+        **fields,
+    }
+
+
+@pytest.mark.parametrize(
+    ("messages", "expected"),
+    [
+        pytest.param(
+            [_message(2, "world"), _message(1, "Hello ")],
+            [([1, 2], "Hello world", True)],
+            id="index_order",
+        ),
+        pytest.param(
+            [_message(1, "Hello "), _message(2, "world", Smstat="0")],
+            [([1, 2], "Hello world", False)],
+            id="unread_part",
+        ),
+        pytest.param(
+            [
+                _message(4, "Newest", "1"),
+                _message(3, "world"),
+                _message(9, "Unknown type", "99"),
+                _message(2, "Hello "),
+                _message(1, "Oldest", "1"),
+            ],
+            [
+                ([4], "Newest", True),
+                ([2, 3], "Hello world", True),
+                ([9], "Unknown type", True),
+                ([1], "Oldest", True),
+            ],
+            id="order_kept",
+        ),
+        pytest.param(
+            [_message(1, "One", Date=""), _message(2, "Two", Date="")],
+            [([1], "One", True), ([2], "Two", True)],
+            id="undated",
+        ),
+        pytest.param(
+            [_message(1, "One"), _message(2, "Two", Phone="+0987654321")],
+            [([1], "One", True), ([2], "Two", True)],
+            id="other_sender",
+        ),
+    ],
+)
+async def test_get_sms_list_multipart(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entry: MockConfigEntry,
+    messages: list[dict[str, str]],
+    expected: list[tuple[list[int], str, bool]],
+) -> None:
+    """Test the parts of long messages are merged."""
+    client.sms.get_sms_list.return_value = {
+        "Count": str(len(messages)),
+        "Messages": {"Message": messages},
+    }
+
+    response = await _call(hass, HuaweiLteService.GET_SMS_LIST, entry.entry_id)
+
+    assert [
+        (message["sms_ids"], message["content"], message["read"])
+        for message in response["messages"]
+    ] == expected
+    assert all(
+        message["sms_id"] == message["sms_ids"][0] for message in response["messages"]
+    )
+
+
 @pytest.mark.parametrize(
     ("action", "method"),
     [

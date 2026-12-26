@@ -205,6 +205,89 @@ async def test_new_messages(
     assert _received_ids(events) == expected_ids
 
 
+PART_1 = _message(2, "2026-01-02 10:00:00", "2")
+PART_2 = _message(3, "2026-01-02 10:00:00", "2")
+SINGLE = _message(4, "2026-01-03 10:00:00")
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    ("inboxes", "expected"),
+    [
+        pytest.param([[PART_2, PART_1]], [], id="held"),
+        pytest.param(
+            [[PART_2, PART_1], [PART_2, PART_1]],
+            [([2, 3], "Message 2Message 3")],
+            id="all_parts_at_once",
+        ),
+        pytest.param(
+            [[PART_1], [PART_2, PART_1], [PART_2, PART_1], [PART_2, PART_1]],
+            [([2, 3], "Message 2Message 3")],
+            id="parts_over_two_polls",
+        ),
+        pytest.param(
+            [[SINGLE, PART_1]],
+            [([4], "Message 4")],
+            id="single_not_delayed",
+        ),
+        pytest.param(
+            [[PART_2, PART_1], []],
+            [([2, 3], "Message 2Message 3")],
+            id="deleted_while_held",
+        ),
+    ],
+)
+async def test_multipart_messages(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    inboxes: list[list[dict[str, str]]],
+    expected: list[tuple[list[int], str]],
+) -> None:
+    """Test a long message triggers one event once no more parts arrive."""
+    client = magic_client()
+    client.sms.get_sms_list.return_value = _inbox()
+    await _setup(hass, client)
+    await _poll(hass, freezer)
+    events = async_capture_events(hass, EVENT_STATE_CHANGED)
+
+    for inbox in inboxes:
+        client.sms.get_sms_list.return_value = _inbox(*inbox)
+        await _poll(hass, freezer)
+
+    assert [
+        (
+            event.data["new_state"].attributes["sms_ids"],
+            event.data["new_state"].attributes["content"],
+        )
+        for event in events
+        if event.data["entity_id"] == ENTITY_ID
+        and "sms_ids" in event.data["new_state"].attributes
+        and event.data["old_state"].state != event.data["new_state"].state
+    ] == expected
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_multipart_failed_poll(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test held parts survive a failed poll."""
+    client = magic_client()
+    client.sms.get_sms_list.return_value = _inbox()
+    await _setup(hass, client)
+    await _poll(hass, freezer)
+    client.sms.get_sms_list.return_value = _inbox(PART_2, PART_1)
+    await _poll(hass, freezer)
+
+    client.sms.get_sms_list.side_effect = ReadTimeout()
+    await _poll(hass, freezer)
+
+    client.sms.get_sms_list.side_effect = None
+    client.sms.get_sms_list.return_value = _inbox(PART_2, PART_1)
+    await _poll(hass, freezer)
+
+    assert hass.states.get(ENTITY_ID).attributes["sms_ids"] == [2, 3]
+
+
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_event_attributes(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
@@ -375,3 +458,27 @@ async def test_messages_redacted_in_diagnostics(
     message = result["router"]["sms_sms_list"]["Messages"]["Message"][0]
     assert message["Phone"] == "**REDACTED**"
     assert message["Content"] == "**REDACTED**"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_multipart_overlapping_refresh(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a refresh during a slow inbox poll does not release held parts."""
+    client = magic_client()
+    client.sms.get_sms_list.return_value = _inbox()
+    entry = await _setup(hass, client)
+    await _poll(hass, freezer)
+    client.sms.get_sms_list.return_value = _inbox(PART_1)
+    await _poll(hass, freezer)
+
+    def _slow_get_sms_list(**kwargs: int) -> dict[str, Any]:
+        entry.runtime_data.update()
+        # Let the signal of that refresh be handled while this poll is pending
+        asyncio.run_coroutine_threadsafe(asyncio.sleep(0), hass.loop).result()
+        return _inbox(PART_2, PART_1)
+
+    client.sms.get_sms_list.side_effect = _slow_get_sms_list
+    await _poll(hass, freezer)
+
+    assert hass.states.get(ENTITY_ID).state == STATE_UNKNOWN

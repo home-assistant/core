@@ -11,6 +11,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import HuaweiLteConfigEntry, Router
 from .const import CONF_UNAUTHENTICATED_MODE, KEY_SMS_SMS_LIST, SMS_LIST_PAGE_SIZE
 from .entity import HuaweiLteBaseEntityWithDevice
+from .utils import is_multipart_sms, merge_sms_parts
 
 EVENT_TYPE_RECEIVED = "received"
 
@@ -53,6 +54,7 @@ class HuaweiLteSmsReceivedEvent(HuaweiLteBaseEntityWithDevice, EventEntity):
         """Initialize."""
         super().__init__(router)
         self._previous_messages: list[dict[str, Any]] | None = None
+        self._pending_parts: list[dict[str, Any]] = []
 
     @property
     @override
@@ -93,6 +95,9 @@ class HuaweiLteSmsReceivedEvent(HuaweiLteBaseEntityWithDevice, EventEntity):
 
     def _process_messages(self, messages: list[dict[str, Any]]) -> None:
         """Compare the inbox to the previous poll and trigger events."""
+        # A refresh overlapping a slow inbox poll signals again with the same data
+        if messages is self._previous_messages:
+            return
         previous, self._previous_messages = self._previous_messages, messages
         if previous is None:
             return
@@ -104,15 +109,33 @@ class HuaweiLteSmsReceivedEvent(HuaweiLteBaseEntityWithDevice, EventEntity):
             oldest = min(message.get("Date") or "" for message in previous)
             new = [message for message in new if (message.get("Date") or "") > oldest]
 
+        new = [
+            message
+            for message in new
+            if message.get("SmsType") not in DELIVERY_REPORT_TYPES
+        ]
+        parts = [message for message in new if is_multipart_sms(message)]
+        # Hold a long message until a poll brings no more parts of it
+        arriving = {(part.get("Phone"), part["Date"]) for part in parts}
+        complete = [
+            part
+            for part in self._pending_parts
+            if (part.get("Phone"), part["Date"]) not in arriving
+        ]
+        self._pending_parts = [
+            part for part in self._pending_parts if part not in complete
+        ] + parts
+        singles = [message for message in new if not is_multipart_sms(message)]
+
         for message in sorted(
-            new, key=lambda x: (x.get("Date") or "", int(x["Index"]))
+            merge_sms_parts(singles + complete),
+            key=lambda x: (x.get("Date") or "", int(x["Index"])),
         ):
-            if message.get("SmsType") in DELIVERY_REPORT_TYPES:
-                continue
             self._trigger_event(
                 EVENT_TYPE_RECEIVED,
                 {
                     "sms_id": int(message["Index"]),
+                    "sms_ids": message["PartIndexes"],
                     "phone": message.get("Phone"),
                     "content": message.get("Content"),
                     "date": message.get("Date"),
