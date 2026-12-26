@@ -10,7 +10,10 @@ from homeassistant.components.media_player import (
     BrowseMedia,
     MediaClass,
     MediaType,
+    SearchMedia,
+    SearchMediaQuery,
 )
+from homeassistant.helpers.network import is_internal_request
 
 PLAYABLE_MEDIA_TYPES = [
     MediaType.ALBUM,
@@ -406,3 +409,98 @@ async def get_media_info(media_library, search_id, search_type):
                 thumbnail = media_library.thumbnail_url(channel.get("thumbnail"))
 
     return thumbnail, title, media
+
+
+async def search_items(
+    hass, media_library, query: SearchMediaQuery, get_browse_image_url
+) -> SearchMedia:
+    """Search the items for the query."""
+    media_filter_classes = query.media_filter_classes or []
+
+    media_filter_classes_supported_for_search = [
+        MediaClass.MOVIE,
+        MediaClass.TV_SHOW,
+    ]
+    is_internal = is_internal_request(hass)
+
+    media_filter_classes = [
+        t
+        for t in media_filter_classes
+        if t in media_filter_classes_supported_for_search
+    ]
+    if not media_filter_classes:
+        media_filter_classes = media_filter_classes_supported_for_search
+
+    if query.media_content_id and media_source.is_media_source_id(
+        query.media_content_id
+    ):
+        result = await media_source.async_browse_media(
+            hass, query.media_content_id, content_filter=media_source_content_filter
+        )
+        return SearchMedia(result=[result])
+
+    async def _get_thumbnail_url(
+        media_content_type,
+        media_content_id,
+        media_image_id=None,
+        thumbnail_url=None,
+    ):
+        if is_internal:
+            return media_library.thumbnail_url(thumbnail_url)
+
+        return get_browse_image_url(
+            media_content_type,
+            media_content_id,
+            media_image_id,
+        )
+
+    search_results: list[BrowseMedia] = []
+
+    if MediaClass.MOVIE in media_filter_classes:
+        results = (await media_library.get_movies()).get("movies", [])
+
+        bm = await asyncio.gather(
+            *(item_payload(item, _get_thumbnail_url) for item in results)
+        )
+        sm = SearchMedia.filter_from_BrowseMedia_array(bm, query).result
+        search_results += sm
+
+    if MediaClass.TV_SHOW in media_filter_classes:
+        results = (await media_library.get_tv_shows()).get("tvshows", [])
+
+        bm = await asyncio.gather(*(item_payload(item) for item in results))
+
+        filtered_shows = SearchMedia.filter_from_BrowseMedia_array(bm, query).result
+        sm = []
+
+        # Kodi cannot play a TV show. It can play episodes of the show.
+        # Search for the unwatched episodes of the show.
+        for show in filtered_shows:
+            tvshowid = int(show.media_content_id)
+            episodes = (
+                await media_library.get_episodes(
+                    tvshowid,
+                    None,
+                    properties=["playcount", "firstaired", "season", "episode"],
+                )
+            )["episodes"]
+            episodes = [ep for ep in episodes if not ep["playcount"]]
+
+            # The specials are marked as season 0.
+            # So, season+episode is not the right way for sorting the unwatched episodes.
+            # firstaired is the right order for episodes.
+            # Addign season+episode as fallback in case firstaired is unavailable
+            episodes.sort(
+                key=lambda ep: (ep["firstaired"], ep["season"], ep["episode"])
+            )
+
+            if episodes:
+                sm += await asyncio.gather(*(item_payload(item) for item in episodes))
+
+        search_results += sm
+
+    if search_results:
+        return SearchMedia(result=search_results)
+
+    _LOGGER.error("No search results found for %s", query.search_query)
+    return SearchMedia(result=[])
