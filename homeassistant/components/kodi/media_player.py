@@ -17,6 +17,8 @@ from homeassistant.components.media_player import (
     MediaPlayerEntityFeature,
     MediaPlayerState,
     MediaType,
+    SearchMedia,
+    SearchMediaQuery,
     async_process_play_media_url,
 )
 from homeassistant.const import ATTR_ENTITY_ID, CONF_DEVICE_ID, CONF_NAME, CONF_TYPE
@@ -33,6 +35,7 @@ from .browse_media import (
     get_media_info,
     library_payload,
     media_source_content_filter,
+    search_items,
 )
 from .connection import KodiConfigEntry, _error_text
 from .const import DOMAIN, EVENT_TURN_OFF, EVENT_TURN_ON
@@ -143,6 +146,7 @@ class KodiEntity(MediaPlayerEntity):
     _attr_translation_key = "media_player"
     _attr_supported_features = (
         MediaPlayerEntityFeature.BROWSE_MEDIA
+        | MediaPlayerEntityFeature.SEARCH_MEDIA
         | MediaPlayerEntityFeature.NEXT_TRACK
         | MediaPlayerEntityFeature.PAUSE
         | MediaPlayerEntityFeature.PLAY
@@ -905,6 +909,16 @@ class KodiEntity(MediaPlayerEntity):
                 f"Media not found: {media_content_type} / {media_content_id}"
             )
         return response
+
+    @override
+    async def async_search_media(
+        self,
+        query: SearchMediaQuery,
+    ) -> SearchMedia:
+        """Search the media player."""
+        return await search_items(
+            self.hass, self._kodi, query, self.get_browse_image_url
+        )
 
     @override
     async def async_get_browse_image(
