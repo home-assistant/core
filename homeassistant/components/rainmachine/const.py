@@ -17,6 +17,7 @@ DATA_PROGRAMS = "programs"
 DATA_PROVISION_SETTINGS = "provision.settings"
 DATA_RESTRICTIONS_CURRENT = "restrictions.current"
 DATA_RESTRICTIONS_UNIVERSAL = "restrictions.universal"
+DATA_WATERING_QUEUE = "watering.queue"
 DATA_ZONES = "zones"
 
 DEFAULT_PORT = 8080

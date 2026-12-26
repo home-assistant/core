@@ -1,15 +1,25 @@
 """Test RainMachine sensors."""
 
+from datetime import timedelta
 import logging
 from unittest.mock import AsyncMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
+from regenmaschine.errors import RainMachineError, UnknownAPICallError
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.const import Platform
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.util import dt as dt_util
+
+COMPLETION = "sensor.12345_watering_queue_completion_time"
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -52,3 +62,108 @@ async def test_device_info_hw_version_is_string(
     assert device_entry
     assert device_entry.hw_version == "3"
     assert "non-string value" not in caplog.text
+
+
+async def _setup_queue(hass: HomeAssistant, config_entry: MockConfigEntry) -> None:
+    """Set up the watering queue sensor."""
+    with patch(
+        "homeassistant.components.rainmachine.PLATFORMS",
+        [Platform.SENSOR],
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("patch_rainmachine", "entity_registry_enabled_by_default")
+async def test_watering_queue(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    controller: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test completion time for running and queued zones."""
+    freezer.move_to("2026-01-01T00:00:00+00:00")
+    controller.watering.queue.return_value = [
+        {"zid": 1, "running": True, "remaining": 30, "machineDuration": 90},
+        {"zid": 2, "running": False, "remaining": -1},
+        {"zid": 2, "running": False},
+        {"zid": 2, "running": False, "remaining": 0, "machineDuration": 120},
+    ]
+    await _setup_queue(hass, config_entry)
+
+    completion = hass.states.get(COMPLETION)
+    assert completion.state == "2026-01-01T00:02:30+00:00"
+    assert [entry["zone_id"] for entry in completion.attributes["queue"]] == [1, 2]
+
+
+@pytest.mark.usefixtures("patch_rainmachine", "entity_registry_enabled_by_default")
+async def test_unsupported_queue(
+    hass: HomeAssistant, config_entry: MockConfigEntry, controller: AsyncMock
+) -> None:
+    """An unsupported queue is skipped on subsequent polls."""
+    controller.watering.queue.side_effect = UnknownAPICallError
+    await _setup_queue(hass, config_entry)
+    assert hass.states.get(COMPLETION) is None
+
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=16))
+    await hass.async_block_till_done()
+    assert controller.zones.all.await_count == 2
+    controller.watering.queue.assert_awaited_once_with()
+
+
+@pytest.mark.usefixtures("patch_rainmachine", "entity_registry_enabled_by_default")
+@pytest.mark.parametrize("error", [KeyError, RainMachineError, TimeoutError])
+async def test_queue_recovery(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    controller: AsyncMock,
+    error: type[Exception],
+) -> None:
+    """Restore the completion sensor after a transient queue failure."""
+    controller.watering.queue.side_effect = [
+        error(),
+        [{"zid": 1, "running": True, "remaining": 30, "pid": 3}],
+    ]
+    await _setup_queue(hass, config_entry)
+    assert hass.states.get(COMPLETION).state == STATE_UNAVAILABLE
+
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=16))
+    await hass.async_block_till_done()
+    assert hass.states.get(COMPLETION).attributes["queue"] == [
+        {"zone_id": 1, "program_id": 3, "running": True, "remaining": 30}
+    ]
+
+
+@pytest.mark.usefixtures("patch_rainmachine", "entity_registry_enabled_by_default")
+async def test_stopped_queue_entries(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    controller: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Exclude cancelled runs even when the controller retains their user duration."""
+    freezer.move_to("2026-01-01T00:00:00+00:00")
+    stopped = {
+        "zid": 1,
+        "running": False,
+        "remaining": 0,
+        "machineDuration": 0,
+        "userDuration": 90,
+    }
+    controller.watering.queue.return_value = [
+        stopped,
+        {"zid": 2, "pid": 1, "running": True, "remaining": 30},
+    ]
+    await _setup_queue(hass, config_entry)
+    completion = hass.states.get(COMPLETION)
+    assert completion.state == "2026-01-01T00:00:30+00:00"
+    assert completion.attributes["queue"] == [
+        {"zone_id": 2, "program_id": 1, "running": True, "remaining": 30}
+    ]
+
+    controller.watering.queue.return_value = [stopped]
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=16))
+    await hass.async_block_till_done()
+    completion = hass.states.get(COMPLETION)
+    assert completion.state == STATE_UNKNOWN
+    assert completion.attributes["queue"] == []

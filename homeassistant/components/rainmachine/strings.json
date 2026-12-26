@@ -71,6 +71,9 @@
       },
       "rain_sensor_rain_start": {
         "name": "Rain sensor rain start"
+      },
+      "watering_queue_completion_time": {
+        "name": "Watering queue completion time"
       }
     },
     "switch": {

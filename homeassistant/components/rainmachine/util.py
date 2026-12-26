@@ -24,6 +24,21 @@ RUN_STATE_MAP = {
 }
 
 
+def queue_entry_timing(entry: dict[str, Any]) -> tuple[int | None, bool]:
+    """Return remaining seconds and whether the controller stopped this run."""
+    running = entry.get("running")
+    remaining = entry.get("remaining")
+    duration = entry.get("machineDuration")
+    if not running and duration == remaining == 0:
+        # Stopped entries may linger with a positive userDuration.
+        return None, True
+
+    seconds = remaining if running or remaining else duration
+    if seconds is None or seconds < 0:
+        return None, False
+    return seconds, False
+
+
 def key_exists(data: dict[str, Any], search_key: str) -> bool:
     """Return whether a key exists in a nested dict."""
     for key, value in data.items():

@@ -23,12 +23,14 @@ from .const import (
     DATA_PROGRAMS,
     DATA_PROVISION_SETTINGS,
     DATA_RESTRICTIONS_UNIVERSAL,
+    DATA_WATERING_QUEUE,
     DATA_ZONES,
 )
 from .entity import RainMachineEntity, RainMachineEntityDescription
 from .services import async_update_programs_and_zones
-from .util import RUN_STATE_MAP, key_exists
+from .util import RUN_STATE_MAP, RunStates, key_exists, queue_entry_timing
 
+ATTR_ACTIVE = "active"
 ATTR_ACTIVITY_TYPE = "activity_type"
 ATTR_AREA = "area"
 ATTR_CS_ON = "cs_on"
@@ -37,9 +39,14 @@ ATTR_CYCLES = "cycles"
 ATTR_DELAY = "delay"
 ATTR_DELAY_ON = "delay_on"
 ATTR_FIELD_CAPACITY = "field_capacity"
+ATTR_MACHINE_DURATION = "machine_duration"
+ATTR_MANUAL = "manual"
 ATTR_NEXT_RUN = "next_run"
 ATTR_NO_CYCLES = "number_of_cycles"
 ATTR_PRECIP_RATE = "sprinkler_head_precipitation_rate"
+ATTR_PROGRAM_ID = "program_id"
+ATTR_QUEUE_POSITION = "queue_position"
+ATTR_REMAINING = "remaining"
 ATTR_RESTRICTIONS = "restrictions"
 ATTR_SLOPE = "slope"
 ATTR_SOAK = "soak"
@@ -465,6 +472,18 @@ class RainMachineRestrictionSwitch(RainMachineBaseSwitch):
 class RainMachineZone(RainMachineActivitySwitch):
     """Define a RainMachine zone."""
 
+    _unrecorded_attributes = frozenset({ATTR_REMAINING})
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Update the run switch whenever the watering queue changes."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self._data.coordinators[DATA_WATERING_QUEUE].async_add_listener(
+                self._handle_coordinator_update, self.coordinator_context
+            )
+        )
+
     @override
     async def async_start_zone(self, *, zone_run_time: int) -> None:
         """Start a particular zone for a certain amount of time."""
@@ -510,9 +529,47 @@ class RainMachineZone(RainMachineActivitySwitch):
         """Update the entity when new data is received."""
         data = self.coordinator.data[self.entity_description.uid]
 
-        self._attr_is_on = bool(data["state"])
+        status = RUN_STATE_MAP[data["state"]]
+        machine_duration = data.get("machineDuration")
+        remaining = data.get("remaining")
+        queue_coordinator = self._data.coordinators[DATA_WATERING_QUEUE]
+        queue = (
+            queue_coordinator.data.get("queue")
+            if queue_coordinator.last_update_success
+            else None
+        )
+        queue_position = None
+        entry: dict[str, Any] = {}
+        has_stopped_entry = False
+        for position, candidate in enumerate(queue or (), start=1):
+            if candidate["zid"] != self.entity_description.uid:
+                continue
+
+            seconds, stopped = queue_entry_timing(candidate)
+            if stopped:
+                has_stopped_entry = True
+            if seconds is None:
+                continue
+
+            running = candidate.get("running")
+            if not entry or running:
+                entry = candidate
+                queue_position = position
+                machine_duration = candidate.get("machineDuration")
+                remaining = seconds
+            if running:
+                break
+
+        if entry:
+            if (running := entry.get("running")) is not None:
+                status = RunStates.RUNNING if running else RunStates.QUEUED
+        elif has_stopped_entry:
+            status = RunStates.NOT_RUNNING
+
+        self._attr_is_on = status != RunStates.NOT_RUNNING
 
         attrs = {
+            ATTR_ACTIVE: data["active"],
             ATTR_CURRENT_CYCLE: data["cycle"],
             ATTR_ID: data["uid"],
             ATTR_NO_CYCLES: data["noOfCycles"],
@@ -520,9 +577,14 @@ class RainMachineZone(RainMachineActivitySwitch):
             ATTR_SLOPE: SLOPE_TYPE_MAP.get(data["slope"], 99),
             ATTR_SOIL_TYPE: SOIL_TYPE_MAP.get(data["soil"], 99),
             ATTR_SPRINKLER_TYPE: SPRINKLER_TYPE_MAP.get(data["group_id"], 99),
-            ATTR_STATUS: RUN_STATE_MAP[data["state"]],
+            ATTR_STATUS: status,
             ATTR_SUN_EXPOSURE: SUN_EXPOSURE_MAP.get(data.get("sun")),
             ATTR_VEGETATION_TYPE: VEGETATION_MAP.get(data["type"], 99),
+            ATTR_MACHINE_DURATION: machine_duration if self._attr_is_on else None,
+            ATTR_REMAINING: remaining if self._attr_is_on else None,
+            ATTR_PROGRAM_ID: entry.get("pid"),
+            ATTR_MANUAL: entry.get("manual"),
+            ATTR_QUEUE_POSITION: queue_position,
         }
 
         if "waterSense" in data:
