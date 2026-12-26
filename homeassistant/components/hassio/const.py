@@ -196,8 +196,10 @@ ISSUE_KEY_ADDON_BOOT_FAIL = "issue_addon_boot_fail"
 ISSUE_KEY_SYSTEM_DOCKER_CONFIG = "issue_system_docker_config"
 ISSUE_KEY_ADDON_DETACHED_ADDON_MISSING = "issue_addon_detached_addon_missing"
 ISSUE_KEY_ADDON_DETACHED_ADDON_REMOVED = "issue_addon_detached_addon_removed"
+ISSUE_KEY_ADDON_EXCESSIVE_LOGGING = "issue_addon_excessive_logging"
 ISSUE_KEY_ADDON_PWNED = "issue_addon_pwned"
 ISSUE_KEY_CORE_DEPRECATED_TCP_API_REQUEST = "issue_core_deprecated_tcp_api_request"
+ISSUE_KEY_CORE_EXCESSIVE_LOGGING = "issue_core_excessive_logging"
 ISSUE_KEY_SYSTEM_FREE_SPACE = "issue_system_free_space"
 ISSUE_KEY_SYSTEM_REBOOT_REQUIRED = "issue_system_reboot_required"
 ISSUE_KEY_ADDON_DEPRECATED = "issue_addon_deprecated_addon"
@@ -226,6 +228,9 @@ EXTRA_PLACEHOLDERS = {
     ISSUE_KEY_SYSTEM_FREE_SPACE: {
         "more_info_free_space": "https://www.home-assistant.io/more-info/free-space",
         "storage_url": "/config/storage",
+    },
+    ISSUE_KEY_CORE_EXCESSIVE_LOGGING: {
+        "logs_url": "/config/logs",
     },
     ISSUE_KEY_ADDON_PWNED: {
         "more_info_pwned": "https://www.home-assistant.io/more-info/pwned-passwords",

@@ -1364,6 +1364,78 @@ async def test_supervisor_issues_addon_pwned(
     )
 
 
+@pytest.mark.parametrize(
+    "all_setup_requests", [{"include_addons": True}], indirect=True
+)
+@pytest.mark.parametrize(
+    ("context", "reference", "placeholders"),
+    [
+        pytest.param(
+            "addon",
+            "test",
+            {"addon": "test", "addon_url": "/config/app/test"},
+            id="app",
+        ),
+        pytest.param(
+            "core",
+            "zha",
+            {"logs_url": "/config/logs"},
+            id="integration",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("all_setup_requests")
+async def test_supervisor_issues_excessive_logging(
+    hass: HomeAssistant,
+    supervisor_client: AsyncMock,
+    hass_supervisor_ws_client: WebSocketGenerator,
+    context: str,
+    reference: str,
+    placeholders: dict[str, str],
+) -> None:
+    """Test supervisor issue for an app or integration logging excessively."""
+    mock_resolution_info(supervisor_client)
+
+    result = await async_setup_component(hass, DOMAIN, {})
+    assert result
+
+    client = await hass_supervisor_ws_client()
+
+    await client.send_json(
+        {
+            "id": 1,
+            "type": "supervisor/event",
+            "data": {
+                "event": "issue_changed",
+                "data": {
+                    "uuid": (issue_uuid := uuid4().hex),
+                    "type": "excessive_logging",
+                    "context": context,
+                    "reference": reference,
+                    "reference_extra": None,
+                },
+            },
+        }
+    )
+    msg = await client.receive_json()
+    assert msg["success"]
+    await hass.async_block_till_done()
+
+    await client.send_json({"id": 2, "type": "repairs/list_issues"})
+    msg = await client.receive_json()
+    assert msg["success"]
+    assert len(msg["result"]["issues"]) == 1
+    assert_issue_repair_in_list(
+        msg["result"]["issues"],
+        uuid=issue_uuid,
+        context=context,
+        type_="excessive_logging",
+        fixable=False,
+        reference=reference,
+        placeholders=placeholders,
+    )
+
+
 @pytest.mark.usefixtures("all_setup_requests")
 async def test_supervisor_issues_subscription_events(
     hass: HomeAssistant,
