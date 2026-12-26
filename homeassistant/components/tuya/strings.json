@@ -1046,6 +1046,9 @@
       "outside_temperature": {
         "name": "Outside temperature"
       },
+      "outtemp": {
+        "name": "External temperature"
+      },
       "oxydo_reduction_potential": {
         "name": "Oxydo reduction potential"
       },
