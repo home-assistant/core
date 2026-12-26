@@ -3255,6 +3255,68 @@
     'state': 'unknown',
   })
 # ---
+# name: test_all_entities[sensor.model16_noise_reduction_level-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'not_reduced',
+        'slightly_reduced',
+        'max_reduced',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('vicare', 'gateway16_################')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.model16_noise_reduction_level',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Noise reduction level',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
+    'original_icon': None,
+    'original_name': 'Noise reduction level',
+    'platform': 'vicare',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'noise_reduction_level',
+    'unique_id': 'gateway16_################-noise_reduction_level',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities[sensor.model16_noise_reduction_level-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'model16 Noise reduction level',
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'not_reduced',
+        'slightly_reduced',
+        'max_reduced',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.model16_noise_reduction_level',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'slightly_reduced',
+  })
+# ---
 # name: test_all_entities[sensor.model16_power_consumption-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
