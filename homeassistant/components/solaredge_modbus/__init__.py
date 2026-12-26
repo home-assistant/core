@@ -231,12 +231,12 @@ def _attachment_identities(solaredge: SolarEdge) -> frozenset[str]:
     return frozenset(
         [
             *(
-                f"meter_{attachment_identity(meter, index)}"
-                for index, meter in enumerate(solaredge.meters, 1)
+                f"meter_{attachment_identity(solaredge.meters, index)}"
+                for index in range(1, len(solaredge.meters) + 1)
             ),
             *(
-                f"battery_{attachment_identity(battery, index)}"
-                for index, battery in enumerate(solaredge.batteries, 1)
+                f"battery_{attachment_identity(solaredge.batteries, index)}"
+                for index in range(1, len(solaredge.batteries) + 1)
             ),
         ]
     )
@@ -346,12 +346,18 @@ def _async_remove_stale_devices(
     """
     current = {(DOMAIN, serial_number)}
     current.update(
-        (DOMAIN, f"{serial_number}_meter_{attachment_identity(meter, index)}")
-        for index, meter in enumerate(solaredge.meters, 1)
+        (
+            DOMAIN,
+            f"{serial_number}_meter_{attachment_identity(solaredge.meters, index)}",
+        )
+        for index in range(1, len(solaredge.meters) + 1)
     )
     current.update(
-        (DOMAIN, f"{serial_number}_battery_{attachment_identity(battery, index)}")
-        for index, battery in enumerate(solaredge.batteries, 1)
+        (
+            DOMAIN,
+            f"{serial_number}_battery_{attachment_identity(solaredge.batteries, index)}",
+        )
+        for index in range(1, len(solaredge.batteries) + 1)
     )
 
     unproven = tuple(
