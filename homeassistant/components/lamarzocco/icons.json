@@ -29,6 +29,12 @@
       }
     },
     "button": {
+      "connect_bluetooth": {
+        "default": "mdi:bluetooth-connect"
+      },
+      "disconnect_bluetooth": {
+        "default": "mdi:bluetooth-off"
+      },
       "start_backflush": {
         "default": "mdi:water-sync"
       }

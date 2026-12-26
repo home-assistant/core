@@ -93,6 +93,12 @@
       }
     },
     "button": {
+      "connect_bluetooth": {
+        "name": "Connect Bluetooth"
+      },
+      "disconnect_bluetooth": {
+        "name": "Disconnect Bluetooth"
+      },
       "start_backflush": {
         "name": "Start backflush"
       }
