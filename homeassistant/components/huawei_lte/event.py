@@ -83,8 +83,10 @@ class HuaweiLteSmsReceivedEvent(HuaweiLteBaseEntityWithDevice, EventEntity):
         """Trigger an event for each new message of our router."""
         if config_entry_unique_id != self.router.config_entry.unique_id:
             return
-        self._available = KEY_SMS_SMS_LIST in self.router.subscriptions
-        if data := self.router.data.get(KEY_SMS_SMS_LIST):
+        data = self.router.data.get(KEY_SMS_SMS_LIST)
+        # No data after a failed or unsupported inbox poll
+        self._available = data is not None
+        if data:
             self._process_messages(data["Messages"]["Message"])
         self.async_write_ha_state()
 

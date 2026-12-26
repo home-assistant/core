@@ -235,7 +235,7 @@ async def test_event_attributes(
 async def test_inbox_failure(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory, error: Exception
 ) -> None:
-    """Test a failing inbox does not stall the other entities."""
+    """Test a failing inbox only makes the SMS entity unavailable."""
     client = magic_client()
     client.sms.get_sms_list.side_effect = error
     await _setup(hass, client)
@@ -246,6 +246,36 @@ async def test_inbox_failure(
 
     client.sms.get_sms_list.assert_called()
     assert hass.states.get("switch.test_router_mobile_data").state == STATE_OFF
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_inbox_recovery(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test the entity recovers without repeating old messages."""
+    client = magic_client()
+    await _setup(hass, client)
+    await _poll(hass, freezer)
+    client.sms.get_sms_list.return_value = _inbox(OLD)
+    await _poll(hass, freezer)
+
+    client.sms.get_sms_list.side_effect = ReadTimeout()
+    await _poll(hass, freezer)
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+
+    client.sms.get_sms_list.side_effect = None
+    events = async_capture_events(hass, EVENT_STATE_CHANGED)
+    await _poll(hass, freezer)
+    assert hass.states.get(ENTITY_ID).attributes["sms_id"] == 1
+
+    client.sms.get_sms_list.return_value = _inbox(
+        _message(2, "2026-01-02 10:00:00"), OLD
+    )
+    await _poll(hass, freezer)
+
+    # The first change only restores the last event
+    assert _received_ids(events) == [1, 2]
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

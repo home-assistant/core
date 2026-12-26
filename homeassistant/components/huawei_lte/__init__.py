@@ -240,6 +240,7 @@ class Router:
             )
         except RequestException, ResponseErrorException:
             _LOGGER.debug("Failed to get the SMS list", exc_info=True)
+            self.data.pop(KEY_SMS_SMS_LIST, None)
         self._get_data(KEY_LAN_HOST_INFO, self.client.lan.host_info)
         if self.data.get(KEY_LAN_HOST_INFO):
             # LAN host info includes everything in WLAN host list
