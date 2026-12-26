@@ -2,6 +2,8 @@
 
 from datetime import timedelta
 
+from e3dc_ess_modbus import WallboxControl
+from e3dc_ess_modbus.wallbox import WALLBOX_0_CTRL
 from freezegun.api import FrozenDateTimeFactory
 from modbus_connection.mock import MockModbusUnit
 import pytest
@@ -79,8 +81,10 @@ async def test_ems_status_bit(
 @pytest.mark.parametrize(
     ("bit", "entity_id"),
     [
-        pytest.param(3, WALLBOX_CHARGING, id="charging"),
-        pytest.param(5, WALLBOX_TYPE2_PLUG, id="type2_plugged"),
+        pytest.param(WallboxControl.CHARGING, WALLBOX_CHARGING, id="charging"),
+        pytest.param(
+            WallboxControl.TYPE2_PLUGGED, WALLBOX_TYPE2_PLUG, id="type2_plugged"
+        ),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -88,13 +92,13 @@ async def test_wallbox_bit(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     mock_unit: MockModbusUnit,
-    bit: int,
+    bit: WallboxControl,
     entity_id: str,
 ) -> None:
     """Test a wallbox binary sensor follows its bit of the wallbox control word."""
     assert hass.states.get(entity_id).state == STATE_OFF
 
-    seed(mock_unit, {40088: 0b1 | 1 << bit})  # Wallbox 0 control word
+    seed(mock_unit, {WALLBOX_0_CTRL: WallboxControl.AVAILABLE | bit})
     freezer.tick(timedelta(seconds=SCAN_INTERVAL))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
@@ -110,19 +114,19 @@ async def test_wallbox_added_and_gone(
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test a wallbox gets its binary sensors once reported, and they go unavailable with it."""
-    seed(mock_unit, {40088: 0})  # No wallbox available
+    seed(mock_unit, {WALLBOX_0_CTRL: 0})  # No wallbox available
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     assert hass.states.get(WALLBOX_CHARGING) is None
 
-    seed(mock_unit, {40088: 0b1})  # Wallbox 0 available
+    seed(mock_unit, {WALLBOX_0_CTRL: WallboxControl.AVAILABLE})
     freezer.tick(timedelta(seconds=SCAN_INTERVAL))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get(WALLBOX_CHARGING).state == STATE_OFF
 
-    seed(mock_unit, {40088: 0})  # No wallbox available
+    seed(mock_unit, {WALLBOX_0_CTRL: 0})  # No wallbox available
     freezer.tick(timedelta(seconds=SCAN_INTERVAL))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
