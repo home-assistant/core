@@ -44,10 +44,12 @@
         "data": {
           "camera_audio": "Cameras that support audio",
           "camera_copy": "Cameras that support native H.264 streams",
-          "camera_mode": "Camera mode"
+          "camera_mode": "Camera mode",
+          "linked_motion_sensor": "Linked motion sensor"
         },
         "data_description": {
-          "camera_mode": "HomeKit Secure Video records when the camera's linked motion sensor detects motion. Requires a home hub and an iCloud+ plan."
+          "camera_mode": "HomeKit Secure Video records when the camera's linked motion sensor detects motion. Requires a home hub and an iCloud+ plan.",
+          "linked_motion_sensor": "Select the sensor that triggers motion detection for this camera. Leave empty to use automatic selection."
         },
         "description": "Check all cameras that support native H.264 streams. If the camera does not output a H.264 stream, the system will transcode the video to H.264 for HomeKit. Transcoding requires a performant CPU and is unlikely to work on single-board computers.",
         "title": "Camera configuration"
