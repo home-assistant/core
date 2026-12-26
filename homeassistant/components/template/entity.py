@@ -20,7 +20,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import Context, HomeAssistant, State, callback
 from homeassistant.exceptions import TemplateError
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity import Entity, async_generate_entity_id
 from homeassistant.helpers.script import Script, _VarsType
 from homeassistant.helpers.template import Template, TemplateStateFromEntityId
@@ -84,6 +84,9 @@ class AbstractTemplateEntity(Entity):
     # If a tuple is supplied, all properties must be None for the state to restore.
     _restore_state_properties: tuple[str, ...] | None = None
 
+    # Original name in the entity registry before the entity was added, if registered
+    _registered_name: str | _SENTINEL | None = _SENTINEL
+
     def __init__(
         self,
         hass: HomeAssistant,
@@ -136,6 +139,27 @@ class AbstractTemplateEntity(Entity):
             )
         ) is not None:
             self.device_entry = device_entry
+
+    @override
+    async def async_prepare_to_add_to_hass(self) -> None:
+        """Restore the templated name from the entity registry."""
+        await super().async_prepare_to_add_to_hass()
+
+        registry = er.async_get(self.hass)
+        if (
+            self.unique_id is None
+            or (
+                entity_id := registry.async_get_entity_id(
+                    self.platform.domain, self.platform.platform_name, self.unique_id
+                )
+            )
+            is None
+        ):
+            return
+
+        self._registered_name = registry.entities[entity_id].original_name
+        if self.name is None:
+            self.restore_attribute(CONF_NAME, "_attr_name", self._registered_name)
 
     @property
     @abstractmethod
@@ -464,6 +488,9 @@ class AbstractTemplateEntity(Entity):
             ):
                 continue
             value = last_state.attributes[attr]
+            # The friendly name can be a custom name or include the device name
+            if conf_key == CONF_NAME and self._registered_name is not _SENTINEL:
+                value = self._registered_name
             self.restore_attribute(conf_key, _attr, value)
 
         self._attr_extra_state_attributes = {}
