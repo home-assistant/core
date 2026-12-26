@@ -179,28 +179,21 @@ async def _async_reload_config(call: ServiceCall) -> None:
         LOGGER.error("Modbus failed to set up, restart Home Assistant to retry")
         return
     reload_config = await async_integration_yaml_config(hass, DOMAIN)
-    # Config entry hubs keep running, only the YAML ones are reloaded
-    entry_hubs = [
-        (entry, entry.runtime_data)
-        for entry in hass.config_entries.async_loaded_entries(DOMAIN)
-        if hasattr(entry, "runtime_data")
-    ]
-    # Without YAML hubs there is nothing to close, but YAML may have been added
+    # Only the YAML hubs are reloaded, config entry hubs stay registered
     hubs = hass.data.get(DATA_MODBUS_HUBS, {})
-    for _, hub in entry_hubs:
-        hubs.pop(hub.name, None)
-    for hub in hubs.values():
-        await hub.async_close()
-    reset_platforms = async_get_platforms(hass, DOMAIN)
-    for reset_platform in reset_platforms:
-        if reset_platform.config_entry is not None:
-            continue
-        LOGGER.debug("Reload modbus resetting platform: %s", reset_platform.domain)
-        await reset_platform.async_reset()
+    for hub in list(hubs.values()):
+        if not hub.entry_id:
+            await hub.async_close()
+    for reset_platform in async_get_platforms(hass, DOMAIN):
+        if reset_platform.config_entry is None:
+            LOGGER.debug("Reload modbus resetting platform: %s", reset_platform.domain)
+            await reset_platform.async_reset()
     # The loaded YAML holds every integration's config, not just this one's
     if not reload_config or DOMAIN not in reload_config:
         LOGGER.debug("Modbus not present anymore")
-        hubs.clear()
+        for name, hub in list(hubs.items()):
+            if not hub.entry_id:
+                del hubs[name]
     else:
         LOGGER.debug("Modbus reloading")
         # Setup replaces the hubs only once it has new ones to replace them with
@@ -210,19 +203,19 @@ async def _async_reload_config(call: ServiceCall) -> None:
                 hub[CONF_NAME] for hub in reload_config[DOMAIN]
             )
             await async_import_yaml_hubs(hass, reload_config[DOMAIN])
-        else:
-            hubs.clear()
-    if not entry_hubs:
-        return
-    hubs = hass.data.setdefault(DATA_MODBUS_HUBS, {})
-    yaml_endpoints = {hub.endpoint for hub in hubs.values()}
-    conflicts = []
-    for entry, hub in entry_hubs:
-        if hub.name in hubs or hub.endpoint in yaml_endpoints:
-            conflicts.append(entry)
-        hubs.setdefault(hub.name, hub)
-    for entry in conflicts:
-        await hass.config_entries.async_reload(entry.entry_id)
+    # Reload the entries which now conflict with a YAML hub
+    yaml_hubs = [
+        hub for hub in hass.data.get(DATA_MODBUS_HUBS, {}).values() if not hub.entry_id
+    ]
+    for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+        if not hasattr(entry, "runtime_data"):
+            continue
+        current = entry.runtime_data
+        if any(
+            current.name == hub.name or current.endpoint == hub.endpoint
+            for hub in yaml_hubs
+        ):
+            await hass.config_entries.async_reload(entry.entry_id)
 
 
 @callback

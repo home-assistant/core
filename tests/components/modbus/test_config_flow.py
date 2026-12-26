@@ -355,3 +355,40 @@ async def test_edit_entity(hass: HomeAssistant) -> None:
     [saved] = entry.subentries[subentry_id].data[CONF_ENTITIES]
     assert saved[CONF_ADDRESS] == 7
     assert saved["unique_id"] == "abc"
+
+
+async def test_reload_does_not_restore_removed_hub(
+    hass: HomeAssistant, mock_pymodbus: AsyncMock
+) -> None:
+    """A hub removed during the reload is not registered again."""
+    entry = MockConfigEntry(domain=DOMAIN, data=_yaml_config(0)[DOMAIN][0])
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    async def _remove_entry(*args: object) -> None:
+        await hass.config_entries.async_remove(entry.entry_id)
+
+    other = CONFIG_SCHEMA(
+        {
+            DOMAIN: {
+                **_raw_config(0)[DOMAIN],
+                CONF_NAME: "other",
+                CONF_HOST: "192.0.2.12",
+            }
+        }
+    )
+    with (
+        patch(
+            "homeassistant.components.modbus.services.async_integration_yaml_config",
+            return_value=other,
+        ),
+        patch(
+            "homeassistant.components.modbus.services.async_import_yaml_hubs",
+            side_effect=_remove_entry,
+        ),
+    ):
+        await hass.services.async_call(DOMAIN, ModbusService.RELOAD, blocking=True)
+        await hass.async_block_till_done()
+
+    assert set(hass.data[DATA_MODBUS_HUBS]) == {"other"}

@@ -147,6 +147,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ModbusConfigEntry) -> No
             for _, config in async_get_platform_configs(entry, platform, conf_key)
         ]
     hub = ModbusHub(hass, hub_config)
+    hub.entry_id = entry.entry_id
     if any(
         hub.name == other.name or hub.endpoint == other.endpoint
         for other in hass.data.get(DATA_MODBUS_HUBS, {}).values()
