@@ -1,0 +1,66 @@
+# serializer version: 1
+# name: test_forecast_service
+  dict({
+    'weather.mock_title': dict({
+      'forecast': list([
+        dict({
+          'cloud_coverage': 55.0,
+          'condition': 'partlycloudy',
+          'datetime': '2026-12-15T13:00:00+00:00',
+          'humidity': 78,
+          'precipitation': 0.4,
+          'pressure': 1025.1,
+          'temperature': 3.6,
+          'wind_bearing': 36.86989764584402,
+          'wind_gust_speed': 21.96,
+          'wind_speed': 18.0,
+        }),
+        dict({
+          'cloud_coverage': 90.0,
+          'condition': 'rainy',
+          'datetime': '2026-12-15T14:00:00+00:00',
+          'humidity': 84,
+          'precipitation': 1.8,
+          'pressure': 1024.7,
+          'temperature': 3.4,
+          'wind_bearing': 90.0,
+          'wind_gust_speed': 27.0,
+          'wind_speed': 7.2,
+        }),
+        dict({
+          'cloud_coverage': 100.0,
+          'condition': 'snowy',
+          'datetime': '2026-12-15T15:00:00+00:00',
+          'humidity': 91,
+          'precipitation': 0.2,
+          'pressure': 1024.4,
+          'temperature': 2.2,
+          'wind_bearing': None,
+          'wind_gust_speed': 10.8,
+          'wind_speed': 0.0,
+        }),
+        dict({
+          'cloud_coverage': None,
+          'condition': None,
+          'datetime': '2026-12-15T16:00:00+00:00',
+          'precipitation': 0.0,
+          'temperature': None,
+          'wind_bearing': None,
+          'wind_gust_speed': 7.2,
+        }),
+        dict({
+          'cloud_coverage': 5.0,
+          'condition': 'clear-night',
+          'datetime': '2026-12-15T17:00:00+00:00',
+          'humidity': 88,
+          'precipitation': 0.0,
+          'pressure': 1024.6,
+          'temperature': 0.4,
+          'wind_bearing': 270.0,
+          'wind_gust_speed': 7.2,
+          'wind_speed': 3.6,
+        }),
+      ]),
+    }),
+  })
+# ---
