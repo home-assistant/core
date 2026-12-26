@@ -5,10 +5,11 @@ from unittest.mock import Mock
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.rainforest_eagle.const import DOMAIN
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
@@ -78,6 +79,41 @@ async def test_gateway_unavailable(
     await _refresh(hass, freezer)
 
     assert hass.states.get(ENTITY_ID).state == STATE_ON
+
+
+@pytest.mark.parametrize(
+    ("is_connected", "meter_state"),
+    [
+        pytest.param(True, STATE_UNAVAILABLE, id="connected"),
+        pytest.param(False, STATE_OFF, id="connecting"),
+    ],
+)
+async def test_no_readings(
+    hass: HomeAssistant,
+    setup_rainforest_200: Mock,
+    freezer: FrozenDateTimeFactory,
+    is_connected: bool,
+    meter_state: str,
+) -> None:
+    """Test a response without readings is only valid for a disconnected meter."""
+    setup_rainforest_200.get_device_query.return_value = {}
+    setup_rainforest_200.is_connected = is_connected
+    await _refresh(hass, freezer)
+
+    assert hass.states.get(ENTITY_ID).state == meter_state
+    assert hass.states.get("sensor.eagle_200_power_demand").state == STATE_UNAVAILABLE
+
+
+async def test_empty_first_response(
+    hass: HomeAssistant, setup_rainforest_200: Mock, config_entry_200: MockConfigEntry
+) -> None:
+    """Test setup is retried when the gateway does not report on the meter."""
+    setup_rainforest_200.get_device_query.return_value = {}
+    setup_rainforest_200.is_connected = False
+    setup_rainforest_200.connection_status = None
+    await hass.config_entries.async_reload(config_entry_200.entry_id)
+
+    assert config_entry_200.state is ConfigEntryState.SETUP_RETRY
 
 
 @pytest.mark.usefixtures("setup_rainforest_100")
