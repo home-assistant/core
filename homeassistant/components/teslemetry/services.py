@@ -3,6 +3,7 @@
 from collections.abc import Awaitable
 from enum import StrEnum
 import logging
+import re
 from typing import Any
 
 import probatio
@@ -96,6 +97,19 @@ NAVIGATION_ORDERS = {
     2: NavigationOrder.PREPEND,
     3: NavigationOrder.APPEND,
 }
+
+
+def _pin(value: Any) -> str:
+    """Validate a four-digit PIN and return it as text."""
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{4}", value):
+        return value
+    # YAML reads an unquoted 0123 as 83, so numbers below 1000 can't be padded.
+    if isinstance(value, (int, float)) and value in range(1000, 10000):
+        return str(int(value))
+    raise probatio.Invalid(
+        "The PIN must be four digits; write a PIN that starts with 0 in quotes, "
+        'such as "0123"'
+    )
 
 
 def async_get_device_and_config_for_service_call(
@@ -443,9 +457,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
             {
                 probatio.Required(CommonServiceArgument.DEVICE_ID): cv.string,
                 probatio.Required(TeslemetryServiceArgument.ENABLE): cv.boolean,
-                probatio.Required(TeslemetryServiceArgument.PIN): probatio.All(
-                    cv.positive_int, probatio.Range(min=1000, max=9999)
-                ),
+                probatio.Required(TeslemetryServiceArgument.PIN): _pin,
             }
         ),
     )
@@ -481,9 +493,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
             {
                 probatio.Required(CommonServiceArgument.DEVICE_ID): cv.string,
                 probatio.Required(TeslemetryServiceArgument.ENABLE): cv.boolean,
-                probatio.Required(TeslemetryServiceArgument.PIN): probatio.All(
-                    cv.positive_int, probatio.Range(min=1000, max=9999)
-                ),
+                probatio.Required(TeslemetryServiceArgument.PIN): _pin,
             }
         ),
     )
