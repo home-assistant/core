@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 
 from pyheos import (
     ConnectionState,
+    Credentials,
     Heos,
     HeosGroup,
     HeosOptions,
@@ -51,8 +52,22 @@ class MockHeos(Heos):
         self.player_set_volume: AsyncMock = AsyncMock()
         self.set_group: AsyncMock = AsyncMock()
         self.set_group_volume: AsyncMock = AsyncMock()
-        self.sign_in: AsyncMock = AsyncMock()
-        self.sign_out: AsyncMock = AsyncMock()
+
+        async def _sign_in(
+            username: str, password: str, *, update_credential: bool = True
+        ) -> str:
+            if update_credential:
+                self.current_credentials = Credentials(username, password)
+            self._signed_in_username = username
+            return username
+
+        async def _sign_out(*, update_credential: bool = True) -> None:
+            self._signed_in_username = None
+            if update_credential:
+                self.current_credentials = None
+
+        self.sign_in: AsyncMock = AsyncMock(wraps=_sign_in)
+        self.sign_out: AsyncMock = AsyncMock(wraps=_sign_out)
 
     def mock_set_players(self, players: dict[int, HeosPlayer]) -> None:
         """Set the players on the mock instance."""
