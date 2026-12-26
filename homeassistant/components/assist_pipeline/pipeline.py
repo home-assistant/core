@@ -199,6 +199,32 @@ def _async_conversation_entity_handles_audio(
 
 
 @callback
+def async_pipeline_agent_handles_audio(hass: HomeAssistant, pipeline: Pipeline) -> bool:
+    """Return whether the conversation agent hears and speaks for the pipeline.
+
+    A pipeline with a speech-to-text or text-to-speech engine uses its engines.
+    """
+    return (
+        pipeline.stt_engine is None
+        and pipeline.tts_engine is None
+        and _async_conversation_entity_handles_audio(hass, pipeline.conversation_engine)
+    )
+
+
+@callback
+def _async_pipeline_to_json(hass: HomeAssistant, pipeline: Pipeline) -> dict[str, Any]:
+    """Return a pipeline with whether it takes voice and speaks its response."""
+    agent_handles_audio = async_pipeline_agent_handles_audio(hass, pipeline)
+    return {
+        **pipeline.to_json(),
+        "supports_audio_input": agent_handles_audio or pipeline.stt_engine is not None,
+        "supports_audio_output": (
+            agent_handles_audio or pipeline.tts_engine is not None
+        ),
+    }
+
+
+@callback
 def _async_get_pipeline_from_conversation_entity(
     hass: HomeAssistant, entity_id: str
 ) -> Pipeline:
@@ -452,7 +478,10 @@ class PipelineStorageCollectionWebsocket(
 
         if item_id.startswith("conversation.") and hass.states.get(item_id):
             connection.send_result(
-                msg["id"], _async_get_pipeline_from_conversation_entity(hass, item_id)
+                msg["id"],
+                _async_pipeline_to_json(
+                    hass, _async_get_pipeline_from_conversation_entity(hass, item_id)
+                ),
             )
             return
 
@@ -464,7 +493,10 @@ class PipelineStorageCollectionWebsocket(
             )
             return
 
-        connection.send_result(msg["id"], self.storage_collection.data[item_id])
+        connection.send_result(
+            msg["id"],
+            _async_pipeline_to_json(hass, self.storage_collection.data[item_id]),
+        )
 
     @callback
     @override
@@ -476,8 +508,11 @@ class PipelineStorageCollectionWebsocket(
             msg["id"],
             {
                 "pipelines": [
-                    *async_get_pipelines(hass),
-                    *async_get_conversation_entity_pipelines(hass),
+                    _async_pipeline_to_json(hass, pipeline)
+                    for pipeline in (
+                        *async_get_pipelines(hass),
+                        *async_get_conversation_entity_pipelines(hass),
+                    )
                 ],
                 "preferred_pipeline": (
                     self.storage_collection.async_get_preferred_item()
