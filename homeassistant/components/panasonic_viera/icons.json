@@ -1,0 +1,7 @@
+{
+  "triggers": {
+    "turn_on": {
+      "trigger": "mdi:power"
+    }
+  }
+}
