@@ -1945,6 +1945,46 @@ async def test_reauth_issue_kept_on_reload_with_reauth_starting(
     ) == dataclasses.replace(issue, data={"flow_id": flows[0]["flow_id"]})
 
 
+async def test_reauth_issue_kept_on_cancelled_reload(
+    hass: HomeAssistant,
+    manager: config_entries.ConfigEntries,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test a reload cancelled before it finishes keeps the reauth issue.
+
+    Home Assistant cancels a reload still running at the close stage of a
+    shutdown, after the final write, so a delete then would never be saved.
+    """
+    mock_setup_entry = AsyncMock(return_value=None, side_effect=ConfigEntryAuthFailed())
+    issue = await _async_ignored_reauth_issue(
+        hass,
+        manager,
+        issue_registry,
+        MockModule("test", async_setup_entry=mock_setup_entry),
+    )
+    entry = manager.async_get_known_entry(issue.config_entry_id)
+
+    setup_started = asyncio.Event()
+
+    async def mock_setup_entry_never_finishes(
+        hass: HomeAssistant, entry: ConfigEntry
+    ) -> None:
+        setup_started.set()
+        await asyncio.Event().wait()
+
+    mock_setup_entry.side_effect = mock_setup_entry_never_finishes
+    reload_task = hass.async_create_task(manager.async_reload(entry.entry_id))
+    await setup_started.wait()
+
+    reload_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await reload_task
+
+    kept = issue_registry.async_get_issue(HOMEASSISTANT_DOMAIN, issue.issue_id)
+    assert kept is not None
+    assert kept.dismissed_version == issue.dismissed_version
+
+
 async def test_reauth_issue_ignore_kept_on_disable_and_enable(
     hass: HomeAssistant,
     manager: config_entries.ConfigEntries,
