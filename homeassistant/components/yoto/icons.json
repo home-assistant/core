@@ -52,6 +52,12 @@
       }
     },
     "switch": {
+      "alarm": {
+        "default": "mdi:alarm",
+        "state": {
+          "off": "mdi:alarm-off"
+        }
+      },
       "bluetooth_pairing": {
         "default": "mdi:bluetooth"
       },
@@ -66,6 +72,9 @@
       }
     },
     "time": {
+      "alarm_time": {
+        "default": "mdi:alarm"
+      },
       "day_mode_start": {
         "default": "mdi:weather-sunny"
       },

@@ -7,13 +7,17 @@ from typing import override
 
 from yoto_api import PlayerConfig, YotoPlayer
 
-from homeassistant.components.time import TimeEntity, TimeEntityDescription
+from homeassistant.components.time import (
+    DOMAIN as TIME_DOMAIN,
+    TimeEntity,
+    TimeEntityDescription,
+)
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import YotoConfigEntry, YotoDataUpdateCoordinator
-from .entity import YotoConfigEntity
+from .entity import YotoAlarmEntity, YotoConfigEntity, setup_alarm_entities
 
 PARALLEL_UPDATES = 1
 
@@ -71,6 +75,7 @@ async def async_setup_entry(
 
     entry.async_on_unload(coordinator.async_add_listener(_add_players))
     _add_players()
+    setup_alarm_entities(hass, entry, async_add_entities, TIME_DOMAIN, YotoAlarmTime)
 
 
 class YotoTime(YotoConfigEntity, TimeEntity):
@@ -99,3 +104,21 @@ class YotoTime(YotoConfigEntity, TimeEntity):
     async def async_set_value(self, value: time) -> None:
         """Update the configured time."""
         await self._async_set_config(**{self.entity_description.config_field: value})
+
+
+class YotoAlarmTime(YotoAlarmEntity, TimeEntity):
+    """Representation of a Yoto player alarm time."""
+
+    _attr_translation_key = "alarm_time"
+    unique_id_suffix = "_time"
+
+    @property
+    @override
+    def native_value(self) -> time | None:
+        """Return the configured alarm time."""
+        return alarm.time if (alarm := self.alarm) is not None else None
+
+    @override
+    async def async_set_value(self, value: time) -> None:
+        """Update the configured alarm time."""
+        await self._async_update_alarm(time=value)

@@ -1,5 +1,6 @@
 """Tests for the Yoto integration setup."""
 
+import asyncio
 from unittest.mock import MagicMock, Mock, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -7,6 +8,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from yoto_api import AuthenticationError, Device, YotoAPIError, YotoError, YotoPlayer
 
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.yoto import coordinator
 from homeassistant.components.yoto.const import (
     DOMAIN,
@@ -14,6 +16,7 @@ from homeassistant.components.yoto.const import (
     STATUS_PUSH_INTERVAL,
 )
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
     OAuth2TokenRequestConnectionError,
@@ -79,6 +82,46 @@ async def test_mqtt_event_updates_entity(
     assert state_after is not None
     assert state_after.attributes["volume_level"] == 12 / 16
     assert state_after.last_updated > state_before.last_updated
+
+
+async def test_periodic_poll_serializes_with_config_lock(
+    hass: HomeAssistant,
+    mock_yoto_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Scheduled refreshes wait for any in-flight per-player config write."""
+    await setup_integration(hass, mock_config_entry)
+    mock_yoto_client.refresh.reset_mock()
+
+    write_started = asyncio.Event()
+    release_write = asyncio.Event()
+
+    async def _slow_set_config(*args: object, **kwargs: object) -> None:
+        write_started.set()
+        await release_write.wait()
+
+    mock_yoto_client.set_player_config.side_effect = _slow_set_config
+
+    write_task = hass.async_create_task(
+        hass.services.async_call(
+            SWITCH_DOMAIN,
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: "switch.nursery_yoto_bluetooth_pairing"},
+            blocking=True,
+        )
+    )
+    await write_started.wait()
+
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await asyncio.sleep(0)
+    mock_yoto_client.refresh.assert_not_called()
+
+    release_write.set()
+    await write_task
+    await hass.async_block_till_done()
+    mock_yoto_client.refresh.assert_called_once()
 
 
 async def test_client_gets_token_from_config_entry(

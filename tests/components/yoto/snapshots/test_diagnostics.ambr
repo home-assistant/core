@@ -77,6 +77,30 @@
           'activation_pop_code': None,
           'config': dict({
             'alarms': list([
+              dict({
+                '_raw_parts': list([
+                ]),
+                'days_enabled': '1111100',
+                'enabled': True,
+                'sound_id': 'card-alarm-1',
+                'time': dict({
+                  '__type': "<class 'datetime.time'>",
+                  'isoformat': '07:30:00',
+                }),
+                'volume': 8,
+              }),
+              dict({
+                '_raw_parts': list([
+                ]),
+                'days_enabled': '0000011',
+                'enabled': False,
+                'sound_id': 'card-alarm-2',
+                'time': dict({
+                  '__type': "<class 'datetime.time'>",
+                  'isoformat': '09:00:00',
+                }),
+                'volume': 4,
+              }),
             ]),
             'bluetooth_enabled': True,
             'bt_headphones_enabled': None,
