@@ -2,10 +2,10 @@
 
 from intesis_gw_modbus import MODELS, IntesisSingleUnitGateway, TemperatureFormat
 
-from homeassistant.components.modbus import async_get_unit
+from homeassistant.components.modbus import ModbusDeviceInUseError, async_get_unit
 from homeassistant.const import CONF_TYPE, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
+from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
 
 from .const import (
@@ -43,7 +43,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: IntesisConfigEntry) -> N
         unit = async_get_unit(
             hass, entry, create_modbus_params(entry.data), entry.data[CONF_UNIT_ID]
         )
-    except HomeAssistantError as err:
+    except ModbusDeviceInUseError as err:
         # The only failure is a connection in use with other link settings
         async_create_reconfigure_issue(
             hass, entry, ISSUE_DEVICE_IN_USE, err.translation_placeholders

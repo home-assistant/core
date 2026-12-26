@@ -36,6 +36,8 @@ class ZwaveJSData:
     old_server_log_level: LogLevel | None = None
     # Serializes routing table reads, which require the radio to be off
     network_neighbors_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    # IDs of the nodes whose update entity also offers beta firmware
+    beta_firmware_node_ids: set[int] = field(default_factory=set)
 
 
 type ZwaveJSConfigEntry = ConfigEntry[ZwaveJSData]
@@ -222,6 +224,9 @@ class NewZWaveDiscoverySchema:
     # [optional] bool to specify whether state is assumed
     # and events should be fired on value update
     assumed_state: bool = False
+    # [optional] if True, a value matching this schema is consumed but produces no
+    # entity (used to suppress redundant endpoint values while blocking fallthrough)
+    discovery_suppressed: bool = False
 
 
 @dataclass

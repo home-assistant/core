@@ -17,7 +17,6 @@ from zwave_js_server.const.command_class.lock import (
 from zwave_js_server.const.command_class.protection import LOCAL_PROPERTY
 from zwave_js_server.const.command_class.sound_switch import (
     DEFAULT_TONE_ID_PROPERTY,
-    TONE_ID_PROPERTY,
     ToneID,
 )
 from zwave_js_server.event import Event
@@ -143,17 +142,6 @@ async def test_default_tone_select(
     state = hass.states.get(DEFAULT_TONE_SELECT_ENTITY)
     assert state
     assert state.state == "30DOOR~1 (27 sec)"
-
-
-@pytest.fixture(name="aeotec_zw164_siren_no_tone_id_endpoint_2")
-def aeotec_zw164_siren_no_tone_id_endpoint_2_fixture(
-    client: MagicMock, aeotec_zw164_siren_state: dict[str, Any]
-) -> Node:
-    """Mock an Aeotec ZW164 siren without the tone ID value on endpoint 2."""
-    node = Node(client, aeotec_zw164_siren_state)
-    del node.values[f"{node.node_id}-{CommandClass.SOUND_SWITCH}-2-{TONE_ID_PROPERTY}"]
-    client.driver.controller.nodes[node.node_id] = node
-    return node
 
 
 @pytest.mark.parametrize(

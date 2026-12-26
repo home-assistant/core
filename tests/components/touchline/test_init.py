@@ -1,13 +1,17 @@
 """Tests for the Touchline integration setup."""
 
 from dataclasses import replace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, Mock
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.typing import WebSocketGenerator
-from pytouchline_extended import TouchlineConnectionError, TouchlineResponseError
+from pytouchline_extended import (
+    TouchlineConnectionError,
+    TouchlineErrorCode,
+    TouchlineResponseError,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.touchline.const import DOMAIN
@@ -21,8 +25,8 @@ from homeassistant.setup import async_setup_component
 from .conftest import (
     CONTROLLER_STATUS,
     ROOM_STATUS,
-    TEST_HOST,
     TEST_UNIQUE_ID,
+    TEST_URL,
     make_state,
 )
 
@@ -36,7 +40,7 @@ async def test_load_unload_entry(
     """Test loading and unloading the config entry."""
     assert mock_config_entry.state is ConfigEntryState.LOADED
     mock_touchline_controller_class.assert_called_once_with(
-        url=TEST_HOST, client=get_async_client(hass, verify_ssl=False)
+        url=TEST_URL, client=get_async_client(hass, verify_ssl=False)
     )
 
     await hass.config_entries.async_unload(mock_config_entry.entry_id)
@@ -50,13 +54,13 @@ async def test_load_unload_entry(
     [
         pytest.param(
             TouchlineConnectionError,
-            "The Touchline controller at 1.2.3.4 cannot be reached",
+            "The Touchline controller at http://1.2.3.4 cannot be reached",
             id="unreachable",
         ),
         pytest.param(
             TouchlineResponseError,
             "An error occurred while communicating with the Touchline controller"
-            " at 1.2.3.4",
+            " at http://1.2.3.4",
             id="invalid-response",
         ),
     ],
@@ -105,7 +109,7 @@ async def test_setup_retry_on_missing_id(
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
     assert (
         mock_config_entry.reason
-        == "The Touchline controller at 1.2.3.4 returned no ID for thermostat 0"
+        == "The Touchline controller at http://1.2.3.4 returned no ID for thermostat 0"
     )
 
 
@@ -222,3 +226,35 @@ async def test_remove_device_entry_not_loaded(
     assert response["error"]["message"] == (
         "Failed to remove device entry, rejected by integration"
     )
+
+
+async def test_listeners_only_notified_on_change(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    init_integration: MockConfigEntry,
+    mock_touchline_controller: MagicMock,
+) -> None:
+    """Test a change of the controller clock alone does not update the entities."""
+    listener = Mock()
+    init_integration.runtime_data.async_add_listener(listener)
+
+    mock_touchline_controller.fetch_async.return_value = make_state(
+        ROOM_STATUS, controller=replace(CONTROLLER_STATUS, timestamp=60)
+    )
+    freezer.tick(UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    listener.assert_not_called()
+
+    mock_touchline_controller.fetch_async.return_value = make_state(
+        ROOM_STATUS,
+        controller=replace(
+            CONTROLLER_STATUS,
+            timestamp=120,
+            error_code=TouchlineErrorCode.RF_COMMUNICATION_INTERRUPTED,
+        ),
+    )
+    freezer.tick(UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    listener.assert_called_once()

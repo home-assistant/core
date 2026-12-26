@@ -47,11 +47,9 @@ class ZendureDataUpdateCoordinator(DataUpdateCoordinator[DeviceSnapshot]):
             raise UpdateFailedUnreachable(
                 translation_domain=DOMAIN,
                 translation_key="communication_error",
-                translation_placeholders={"error": str(err)},
             ) from err
         except ZendureError as err:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="unknown_error",
-                translation_placeholders={"error": str(err)},
             ) from err

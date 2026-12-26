@@ -63,7 +63,9 @@ async def test_list_blueprints(
                     "trigger_event": {
                         "selector": {"text": {"multiline": False, "multiple": False}}
                     },
-                    "a_number": {"selector": {"number": {"mode": "box", "step": 1.0}}},
+                    "a_number": {
+                        "selector": {"number": {"mode": "box", "step": "any"}}
+                    },
                 },
                 "name": "Call service based on event",
             },
@@ -76,7 +78,9 @@ async def test_list_blueprints(
                     "trigger_event": {
                         "selector": {"text": {"multiline": False, "multiple": False}}
                     },
-                    "a_number": {"selector": {"number": {"mode": "box", "step": 1.0}}},
+                    "a_number": {
+                        "selector": {"number": {"mode": "box", "step": "any"}}
+                    },
                 },
                 "name": "Call service based on event",
             },
@@ -187,7 +191,9 @@ async def test_import_blueprint(
                     "trigger_event": {
                         "selector": {"text": {"multiline": False, "multiple": False}}
                     },
-                    "a_number": {"selector": {"number": {"mode": "box", "step": 1.0}}},
+                    "a_number": {
+                        "selector": {"number": {"mode": "box", "step": "any"}}
+                    },
                 },
                 "name": "Call service based on event",
                 "source_url": "https://github.com/balloob/home-assistant-config/blob/main/blueprints/automation/motion_light.yaml",

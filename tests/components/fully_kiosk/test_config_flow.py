@@ -1,5 +1,6 @@
 """Test the Fully Kiosk Browser config flow."""
 
+import json
 from unittest.mock import AsyncMock, MagicMock, Mock
 
 from aiohttp.client_exceptions import ClientConnectorError
@@ -243,13 +244,24 @@ async def test_dhcp_unknown_device(
     assert result.get("reason") == "unknown"
 
 
+@pytest.mark.parametrize(
+    ("payload_file", "host"),
+    [
+        pytest.param("mqtt-discovery-deviceinfo.json", "192.168.1.234", id="deviceId"),
+        pytest.param(
+            "mqtt-discovery-deviceinfo-compact.json", "192.0.2.10", id="deviceID"
+        ),
+    ],
+)
 async def test_mqtt_discovery_flow(
     hass: HomeAssistant,
     mock_fully_kiosk_config_flow: MagicMock,
     mock_setup_entry: AsyncMock,
+    payload_file: str,
+    host: str,
 ) -> None:
     """Test MQTT discovery configuration flow."""
-    payload = await async_load_fixture(hass, "mqtt-discovery-deviceinfo.json", DOMAIN)
+    payload = await async_load_fixture(hass, payload_file, DOMAIN)
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
@@ -279,7 +291,7 @@ async def test_mqtt_discovery_flow(
     assert confirmResult.get("type") is FlowResultType.CREATE_ENTRY
     assert confirmResult.get("title") == "Test device"
     assert confirmResult.get("data") == {
-        CONF_HOST: "192.168.1.234",
+        CONF_HOST: host,
         CONF_PASSWORD: "test-password",
         CONF_MAC: "aa:bb:cc:dd:ee:ff",
         CONF_SSL: False,
@@ -290,6 +302,32 @@ async def test_mqtt_discovery_flow(
 
     assert len(mock_setup_entry.mock_calls) == 1
     assert len(mock_fully_kiosk_config_flow.getDeviceInfo.mock_calls) == 1
+
+
+async def test_mqtt_discovery_flow_no_device_id(hass: HomeAssistant) -> None:
+    """Test MQTT discovery flow aborts when the payload has no device ID."""
+    payload = json.dumps(
+        {
+            "deviceName": "Test device",
+            "ip4": "192.0.2.10",
+            "hostname4": "192.0.2.10",
+        }
+    )
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_MQTT},
+        data=MqttServiceInfo(
+            topic="fully/deviceInfo/e1c9bb1-df31b345",
+            payload=payload,
+            qos=0,
+            retain=False,
+            subscribed_topic="fully/deviceInfo/+",
+            timestamp=None,
+        ),
+    )
+    assert result.get("type") is FlowResultType.ABORT
+    assert result.get("reason") == "invalid_discovery_info"
 
 
 @pytest.mark.usefixtures("mock_setup_entry")

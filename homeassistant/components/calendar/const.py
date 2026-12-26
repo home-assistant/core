@@ -11,6 +11,7 @@ from homeassistant.helpers.deprecation import (
     dir_with_deprecated_constants,
 )
 from homeassistant.util.hass_dict import HassKey
+from homeassistant.util.signal_type import SignalTypeFormat
 
 if TYPE_CHECKING:
     from homeassistant.helpers.entity_component import EntityComponent
@@ -22,6 +23,11 @@ DOMAIN: Final = "calendar"
 DATA_COMPONENT: HassKey[EntityComponent[CalendarEntity]] = HassKey(DOMAIN)
 
 EVENT_LISTENER_DEBOUNCE_COOLDOWN = 1.0  # seconds
+
+# Sent when the events of the calendar with the formatted entity ID have changed
+SIGNAL_CALENDAR_EVENTS_UPDATED: SignalTypeFormat[()] = SignalTypeFormat(
+    "calendar_events_updated_{}"
+)
 
 
 class CalendarEntityStateAttribute(StrEnum):

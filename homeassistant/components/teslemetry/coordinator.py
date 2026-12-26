@@ -43,7 +43,12 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, LOGGER
-from .helpers import async_update_device_sw_version, flatten, gateway_issue_id
+from .helpers import (
+    async_call_with_token_refresh,
+    async_update_device_sw_version,
+    flatten,
+    gateway_issue_id,
+)
 
 if TYPE_CHECKING:
     from .models import TeslemetryConfigEntry
@@ -133,7 +138,9 @@ class TeslemetryMetadataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch latest metadata for subscription status."""
         try:
-            data = await self.teslemetry.metadata()
+            data = await async_call_with_token_refresh(
+                self.hass, self.config_entry, self.teslemetry.metadata
+            )
         except (InvalidToken, SubscriptionRequired, LoginRequired) as e:
             raise ConfigEntryAuthFailed from e
         except RETRY_EXCEPTIONS as e:
@@ -185,7 +192,13 @@ class TeslemetryVehicleDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_data(self) -> dict[str, Any]:
         """Update vehicle data using Teslemetry API."""
         try:
-            data = (await self.api.vehicle_data(endpoints=ENDPOINTS))["response"]
+            data = (
+                await async_call_with_token_refresh(
+                    self.hass,
+                    self.config_entry,
+                    partial(self.api.vehicle_data, endpoints=ENDPOINTS),
+                )
+            )["response"]
         except (InvalidToken, SubscriptionRequired, LoginRequired) as e:
             raise ConfigEntryAuthFailed from e
         except InsufficientCredits as e:
@@ -288,6 +301,11 @@ class TeslemetryEnergySiteLiveCoordinator(DataUpdateCoordinator[dict[str, Any]])
         self._local_reached = False
         self.data = _index_wall_connectors(data)
 
+    @property
+    def local_live_available(self) -> bool:
+        """Return if the last LAN gateway read succeeded."""
+        return self._local_live is not None
+
     def enable_local_polling(self, local: PowerwallEnergySite) -> None:
         """Poll a paired site's LAN gateway and merge it over the cloud stream."""
         self._local = local
@@ -338,10 +356,7 @@ class TeslemetryEnergySiteLiveCoordinator(DataUpdateCoordinator[dict[str, Any]])
                         "Local live poll for %s recovered", self.api.energy_site_id
                     )
                 self._local_backoff_ticks = 1
-                # The gateway omits unmeasured AC-coupled solar, so its load can go
-                # negative; Tesla's cloud never reports a load below 0.
-                if (local_live.get("load_power") or 0) < 0:
-                    local_live = {**local_live, "load_power": 0}
+                # load_power goes negative when the gateway omits AC-coupled solar.
                 self._local_live = local_live
                 if not self._local_reached:
                     self._local_reached = True
@@ -411,7 +426,11 @@ class TeslemetryEnergySiteLiveCoordinator(DataUpdateCoordinator[dict[str, Any]])
     async def _async_update_data(self) -> dict[str, Any]:
         """Cold-read the cloud live_status (setup and manual recovery only)."""
         try:
-            data: dict[str, Any] = (await self.api.live_status())["response"]
+            data: dict[str, Any] = (
+                await async_call_with_token_refresh(
+                    self.hass, self.config_entry, self.api.live_status
+                )
+            )["response"]
         except (InvalidToken, SubscriptionRequired, LoginRequired) as e:
             raise ConfigEntryAuthFailed from e
         except RETRY_EXCEPTIONS as e:
@@ -581,7 +600,11 @@ class TeslemetryEnergySiteInfoCoordinator(DataUpdateCoordinator[dict[str, Any]])
     async def _async_update_data(self) -> dict[str, Any]:
         """Cold-read the cloud site_info (setup and manual recovery only)."""
         try:
-            data = (await self.api.site_info())["response"]
+            data = (
+                await async_call_with_token_refresh(
+                    self.hass, self.config_entry, self.api.site_info
+                )
+            )["response"]
         except (InvalidToken, SubscriptionRequired, LoginRequired) as e:
             raise ConfigEntryAuthFailed from e
         except RETRY_EXCEPTIONS as e:

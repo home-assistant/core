@@ -56,6 +56,18 @@ MOCK_CUSTOM_LIST = AmazonListInfo(
 )
 
 
+async def async_get_todo_items(hass: HomeAssistant) -> list[dict[str, Any]]:
+    """Return the items of the to-do list entity."""
+    response = await hass.services.async_call(
+        TODO_DOMAIN,
+        TodoService.GET_ITEMS,
+        {TargetKey.ENTITY_ID: MOCK_TODO_LIST_ENTITY_ID},
+        blocking=True,
+        return_response=True,
+    )
+    return response[MOCK_TODO_LIST_ENTITY_ID]["items"]
+
+
 @pytest.fixture
 def mock_todo_lists():
     """Mock todo lists."""
@@ -246,7 +258,9 @@ async def test_pushed_event_survives_a_refresh(
     )
 
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data
+    todo_event_handler = mock_amazon_devices_client.on_todo_event.append.call_args.args[
+        0
+    ]
 
     entity_id = MOCK_TODO_LIST_ENTITY_ID
 
@@ -279,7 +293,7 @@ async def test_pushed_event_survives_a_refresh(
 
     # Alexa reports an item of its own while the read back is in flight
     pushed = asyncio.create_task(
-        coordinator.todo_event_handler(
+        todo_event_handler(
             AmazonListEvent(
                 list_id="todo_list_id",
                 item_id="item_6",
@@ -639,8 +653,10 @@ async def test_dynamic_add_list_and_add_item(
         items=new_item,
     )
 
-    coordinator = mock_config_entry.runtime_data
-    await coordinator.todo_event_handler(created_event)
+    todo_event_handler = mock_amazon_devices_client.on_todo_event.append.call_args.args[
+        0
+    ]
+    await todo_event_handler(created_event)
 
     assert hass.states.get(MOCK_TODO_LIST_ENTITY_ID) is not None
 
@@ -649,68 +665,75 @@ async def test_todo_event_handler(
     hass: HomeAssistant,
     mock_amazon_devices_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
-    mock_todo_lists: list[AmazonListInfo],
 ) -> None:
     """Test todo event handler."""
-    mock_amazon_devices_client.todo_lists = mock_todo_lists
-    mock_amazon_devices_client.get_todo_list_items = AsyncMock(return_value={})
+    list_id = MOCK_TODO_LIST.id
+    item_id = "item_1"
+    mock_amazon_devices_client.todo_lists = [MOCK_TODO_LIST]
+    mock_amazon_devices_client.get_todo_list_items = AsyncMock(
+        return_value={
+            item_id: AmazonListItem(
+                id=item_id,
+                name="Original Task",
+                status=AmazonListItemStatus.ACTIVE,
+                version=1,
+            )
+        }
+    )
 
     await setup_integration(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data
+    todo_event_handler = mock_amazon_devices_client.on_todo_event.append.call_args.args[
+        0
+    ]
 
-    # Seed _todo_list_items
-    list_id = "todo_list_id"
-    item_id = "item_1"
-    item = AmazonListItem(
-        id=item_id,
-        name="Original Task",
-        status=AmazonListItemStatus.ACTIVE,
-        version=1,
-    )
-    coordinator.todo_list_items[list_id] = {item_id: item}
-
-    # Test CREATED
     new_item_id = "item_2"
-    new_item = AmazonListItem(
-        id=new_item_id,
-        name="New Task",
-        status=AmazonListItemStatus.ACTIVE,
-        version=1,
+    await todo_event_handler(
+        AmazonListEvent(
+            list_id=list_id,
+            item_id=new_item_id,
+            type=AmazonListEventType.CREATED,
+            items=AmazonListItem(
+                id=new_item_id,
+                name="New Task",
+                status=AmazonListItemStatus.ACTIVE,
+                version=1,
+            ),
+        )
     )
-    created_event = AmazonListEvent(
-        list_id=list_id,
-        item_id=new_item_id,
-        type=AmazonListEventType.CREATED,
-        items=new_item,
-    )
-    await coordinator.todo_event_handler(created_event)
-    assert coordinator.todo_list_items[list_id][new_item_id] == new_item
+    assert await async_get_todo_items(hass) == [
+        {"uid": new_item_id, "summary": "New Task", "status": "needs_action"},
+        {"uid": item_id, "summary": "Original Task", "status": "needs_action"},
+    ]
 
-    # Test UPDATED
-    updated_item = AmazonListItem(
-        id=item_id,
-        name="Updated Task",
-        status=AmazonListItemStatus.COMPLETE,
-        version=2,
+    await todo_event_handler(
+        AmazonListEvent(
+            list_id=list_id,
+            item_id=item_id,
+            type=AmazonListEventType.UPDATED,
+            items=AmazonListItem(
+                id=item_id,
+                name="Updated Task",
+                status=AmazonListItemStatus.COMPLETE,
+                version=2,
+            ),
+        )
     )
-    updated_event = AmazonListEvent(
-        list_id=list_id,
-        item_id=item_id,
-        type=AmazonListEventType.UPDATED,
-        items=updated_item,
-    )
-    await coordinator.todo_event_handler(updated_event)
-    assert coordinator.todo_list_items[list_id][item_id] == updated_item
+    assert await async_get_todo_items(hass) == [
+        {"uid": new_item_id, "summary": "New Task", "status": "needs_action"},
+        {"uid": item_id, "summary": "Updated Task", "status": "completed"},
+    ]
 
-    # Test DELETED
-    deleted_event = AmazonListEvent(
-        list_id=list_id,
-        item_id=item_id,
-        type=AmazonListEventType.DELETED,
-        items=None,
+    await todo_event_handler(
+        AmazonListEvent(
+            list_id=list_id,
+            item_id=item_id,
+            type=AmazonListEventType.DELETED,
+            items=None,
+        )
     )
-    await coordinator.todo_event_handler(deleted_event)
-    assert item_id not in coordinator.todo_list_items[list_id]
+    assert await async_get_todo_items(hass) == [
+        {"uid": new_item_id, "summary": "New Task", "status": "needs_action"},
+    ]
 
 
 @pytest.mark.parametrize(
@@ -789,18 +812,14 @@ async def test_todo_event_keeps_amazon_order(
     )
 
     await setup_integration(hass, mock_config_entry)
+    todo_event_handler = mock_amazon_devices_client.on_todo_event.append.call_args.args[
+        0
+    ]
 
-    await mock_config_entry.runtime_data.todo_event_handler(list_event)
+    await todo_event_handler(list_event)
 
-    response = await hass.services.async_call(
-        TODO_DOMAIN,
-        TodoService.GET_ITEMS,
-        {TargetKey.ENTITY_ID: MOCK_TODO_LIST_ENTITY_ID},
-        blocking=True,
-        return_response=True,
-    )
     assert [
-        item["summary"] for item in response[MOCK_TODO_LIST_ENTITY_ID]["items"]
+        item["summary"] for item in await async_get_todo_items(hass)
     ] == expected_summaries
 
 

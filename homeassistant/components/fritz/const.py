@@ -3,6 +3,7 @@
 from enum import StrEnum
 import logging
 from typing import Literal
+from xml.etree.ElementTree import ParseError
 
 from fritzconnection.core.exceptions import (
     FritzActionError,
@@ -14,7 +15,7 @@ from fritzconnection.core.exceptions import (
     FritzSecurityError,
     FritzServiceError,
 )
-from requests.exceptions import ConnectionError
+from requests.exceptions import ConnectionError, Timeout
 
 from homeassistant.const import Platform
 
@@ -83,6 +84,10 @@ FRITZ_EXCEPTIONS = (
 )
 
 FRITZ_AUTH_EXCEPTIONS = (FritzAuthorizationError, FritzSecurityError)
+
+# Errors a FRITZ!Box can cause while it is still booting: it may answer too
+# slowly or with incomplete descriptions. Setup is retried on these.
+FRITZ_SETUP_EXCEPTIONS = (*FRITZ_EXCEPTIONS, ParseError, Timeout)
 
 
 CONNECTION_TYPE_LAN = "LAN"

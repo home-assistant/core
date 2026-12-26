@@ -14,6 +14,7 @@ import probatio
 from probatio import VirtualPathComponent
 import pytest
 
+from homeassistant.components.device_automation import InvalidDeviceAutomationConfig
 from homeassistant.config import find_annotation
 from homeassistant.exceptions import (
     ConfigValidationError,
@@ -1210,4 +1211,31 @@ def test_humanize_validation_errors_locate_with_find_annotation(
 
     assert humanize_validation_errors(data, _invalid("bad", path), locate=locate) == (
         expected
+    )
+
+
+@pytest.mark.usefixtures("hass")
+def test_translated_invalid_as_dict() -> None:
+    """Test an error which is both keeps its translation and its path."""
+    err = InvalidDeviceAutomationConfig(
+        path=["device_id"],
+        translation_domain="homeassistant",
+        translation_key="service_not_found",
+        translation_placeholders={"domain": "test", "service": "missing"},
+    )
+
+    assert validation_errors_as_dicts(
+        ValidationErrors(iter_validation_errors(err, [1]))
+    ) == [
+        {
+            "message": "Action test.missing not found",
+            "path": [1, "device_id"],
+            "code": None,
+            "translation_key": "service_not_found",
+            "translation_domain": "homeassistant",
+            "translation_placeholders": {"domain": "test", "service": "missing"},
+        }
+    ]
+    assert humanize_validation_errors({"device_id": "abc"}, err) == (
+        "Action test.missing not found at 'device_id'. Got 'abc'"
     )

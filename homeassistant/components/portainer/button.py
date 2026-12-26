@@ -25,7 +25,7 @@ from homeassistant.components.button import (
 )
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import PortainerConfigEntry
@@ -79,6 +79,24 @@ async def _async_pull_image(
             translation_key="image_pull_failed",
             translation_placeholders={"image": image},
         ) from err
+
+
+async def _async_recreate_container(
+    portainer: Portainer, endpoint_id: int, container: PortainerContainerData
+) -> DockerContainer:
+    """Recreate the container with a freshly pulled image."""
+    # The button stays when Portainer replaces the container under the same name
+    if is_portainer_container(container):
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="recreate_portainer_container",
+        )
+    return await portainer.container_recreate(
+        endpoint_id=endpoint_id,
+        container_id=container.container.id,
+        timeout=timedelta(minutes=10),
+        pull_image=True,
+    )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -192,14 +210,7 @@ CONTAINER_BUTTONS: tuple[PortainerContainerButtonDescription, ...] = (
         key="recreate",
         translation_key="recreate_container",
         entity_category=EntityCategory.CONFIG,
-        press_action=(
-            lambda portainer, endpoint_id, container: portainer.container_recreate(
-                endpoint_id=endpoint_id,
-                container_id=container.container.id,
-                timeout=timedelta(minutes=10),
-                pull_image=True,
-            )
-        ),
+        press_action=_async_recreate_container,
         available_fn=lambda container: (
             container.container.state
             not in (DockerContainerState.REMOVING, DockerContainerState.DEAD)

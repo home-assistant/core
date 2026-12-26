@@ -93,6 +93,28 @@ async def test_thermostat_set_preset_mode(
     assert state.attributes.get(ClimateEntityStateAttribute.PRESET_MODE) == PRESET_ECO
 
 
+@pytest.mark.parametrize(
+    "heat_mode",
+    [
+        pytest.param(smarttub.Spa.HeatMode.REST, id="rest"),
+        pytest.param(smarttub.Spa.HeatMode.from_api("UNKNOWN"), id="unknown"),
+    ],
+)
+async def test_thermostat_unmapped_heat_mode(
+    spa,
+    spa_state,
+    setup_entry,
+    hass: HomeAssistant,
+    heat_mode: smarttub.Spa.HeatMode,
+) -> None:
+    """Test a heat mode without a preset reports no preset mode."""
+    entity_id = f"climate.{spa.brand}_{spa.model}_thermostat"
+    spa_state.heat_mode = heat_mode
+    await trigger_update(hass)
+    state = hass.states.get(entity_id)
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] is None
+
+
 async def test_thermostat_api_error(spa, setup_entry, hass: HomeAssistant) -> None:
     """Test that an API error during update does not raise."""
     spa.get_status_full.side_effect = smarttub.APIError

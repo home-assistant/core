@@ -32,6 +32,8 @@ CONF_AVAILABILITY_TEMPLATE = "availability_template"
 CONF_AVAILABILITY_TOPIC = "availability_topic"
 CONF_AVAILABLE_TONES = "available_tones"
 CONF_BROKER = "broker"
+CONF_SOCKET = "socket"
+CONF_USE_UNIX_SOCKET = "use_unix_socket"
 CONF_BIRTH_MESSAGE = "birth_message"
 CONF_CODE_ARM_REQUIRED = "code_arm_required"
 CONF_CODE_DISARM_REQUIRED = "code_disarm_required"
@@ -353,6 +355,9 @@ REMOTE_CODE_TEXT = "REMOTE_CODE_TEXT"
 
 TRANSPORT_TCP = "tcp"
 TRANSPORT_WEBSOCKETS = "websockets"
+TRANSPORT_UNIX = "unix"
+
+ISSUE_UNIX_SOCKET_UNAVAILABLE = "unix_socket_unavailable"
 
 DEFAULT_PORT = 1883
 DEFAULT_KEEPALIVE = 60

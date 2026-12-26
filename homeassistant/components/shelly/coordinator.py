@@ -123,11 +123,12 @@ type ShellyConfigEntry = ConfigEntry[ShellyEntryData]
 # key reloads the entry, None means all keys only affect entity state.
 RPC_CONFIG_STATE_KEYS: dict[str, frozenset[str] | None] = {
     "plugs_ui": None,
+    "plugpm_ui": None,
     "powerstrip_ui": None,
     "ui": None,
     "switch": frozenset({"in_locked"}),
     "cover": frozenset({"in_locked"}),
-    "thermostat": frozenset({"enable", "target_C"}),
+    "thermostat": frozenset({"enable", "target_C", "target_F"}),
 }
 
 
@@ -326,6 +327,8 @@ class ShellyBlockCoordinator(ShellyCoordinatorBase[BlockDevice]):
         self._last_input_events_count: dict = {}
         self._last_target_temp: float | None = None
         self._push_update_failures: int = 0
+        # Repairs survive a reload, but the failure counter does not
+        self._push_update_received: bool = False
         self._input_event_listeners: list[Callable[[dict[str, Any]], None]] = []
 
         entry.async_on_unload(
@@ -472,7 +475,10 @@ class ShellyBlockCoordinator(ShellyCoordinatorBase[BlockDevice]):
                 eager_start=True,
             )
         elif update_type is BlockUpdateType.COAP_PERIODIC:
-            if self._push_update_failures >= MAX_PUSH_UPDATE_FAILURES:
+            if (
+                not self._push_update_received
+                or self._push_update_failures >= MAX_PUSH_UPDATE_FAILURES
+            ):
                 ir.async_delete_issue(
                     self.hass,
                     DOMAIN,
@@ -483,6 +489,7 @@ class ShellyBlockCoordinator(ShellyCoordinatorBase[BlockDevice]):
                     DOMAIN,
                     COIOT_UNCONFIGURED_ISSUE_ID.format(unique=self.mac),
                 )
+            self._push_update_received = True
             self._push_update_failures = 0
         elif update_type is BlockUpdateType.COAP_REPLY:
             self._push_update_failures += 1

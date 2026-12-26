@@ -41,21 +41,21 @@ PARALLEL_UPDATES = 0
 @dataclass(frozen=True, kw_only=True)
 class ReolinkSensorEntityDescription(
     SensorEntityDescription,
-    ReolinkEntityDescription,
+    ReolinkChannelEntityDescription,
 ):
     """A class that describes sensor entities for a camera channel."""
 
-    supported: Callable[[Host, int, int | None], bool] = lambda api, ch, sub: True
     value: Callable[[Host, int, int | None], StateType]
 
 
 @dataclass(frozen=True, kw_only=True)
 class ReolinkHddSensorEntityDescription(
     SensorEntityDescription,
-    ReolinkChannelEntityDescription,
+    ReolinkEntityDescription,
 ):
     """A class that describes sensor entities for a storage device."""
 
+    supported: Callable[[Host, int], bool] = lambda api, idx: True
     value: Callable[[Host, int], StateType]
 
 
@@ -75,6 +75,7 @@ SENSORS = (
         cmd_id=433,
         cmd_key="GetPtzCurPos",
         translation_key="ptz_pan_position",
+        lens_entity=True,
         state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,
         value=lambda api, ch, sub: api.ptz_pan_position(ch, sub),
@@ -85,6 +86,7 @@ SENSORS = (
         cmd_id=433,
         cmd_key="GetPtzCurPos",
         translation_key="ptz_tilt_position",
+        lens_entity=True,
         state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,
         value=lambda api, ch, sub: api.ptz_tilt_position(ch, sub),
@@ -155,10 +157,10 @@ SENSORS = (
         translation_key="person_type",
         device_class=SensorDeviceClass.ENUM,
         options=YOLO_DETECT_TYPES["people"],
-        value=lambda api, ch, sub: api.baichuan.ai_detect_type(ch, "person"),
+        value=lambda api, ch, sub: api.baichuan.ai_detect_type(ch, "people"),
         supported=lambda api, ch, sub: (
             api.supported(ch, "ai_yolo_type", sub)
-            and api.supported(ch, "ai_people", sub)
+            and api.supported(ch, "ai_people", any_sub=True)
         ),
     ),
     ReolinkSensorEntityDescription(
@@ -170,7 +172,7 @@ SENSORS = (
         value=lambda api, ch, sub: api.baichuan.ai_detect_type(ch, "vehicle"),
         supported=lambda api, ch, sub: (
             api.supported(ch, "ai_yolo_type", sub)
-            and api.supported(ch, "ai_vehicle", sub)
+            and api.supported(ch, "ai_vehicle", any_sub=True)
         ),
     ),
     ReolinkSensorEntityDescription(
@@ -182,7 +184,7 @@ SENSORS = (
         value=lambda api, ch, sub: api.baichuan.ai_detect_type(ch, "dog_cat"),
         supported=lambda api, ch, sub: (
             api.supported(ch, "ai_yolo_type", sub)
-            and api.supported(ch, "ai_dog_cat", sub)
+            and api.supported(ch, "ai_dog_cat", any_sub=True)
         ),
     ),
 )

@@ -141,6 +141,7 @@ async def test_reauth(hass: HomeAssistant, mock_account: Account) -> None:
     """Test reauth flow (with fail and recover)."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=2,
         data=CONFIG[DOMAIN],
         unique_id=ACCOUNT_USER_ID,
     )
@@ -224,6 +225,7 @@ async def test_reconfigure(hass: HomeAssistant, mock_account: Account) -> None:
     """Test reconfiguration flow (with fail and recover)."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=2,
         data=CONFIG[DOMAIN],
         unique_id=ACCOUNT_USER_ID,
     )

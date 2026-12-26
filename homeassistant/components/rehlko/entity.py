@@ -21,13 +21,11 @@ from .const import (
 from .coordinator import RehlkoUpdateCoordinator
 
 
-def _get_device_connections(mac_address: str) -> set[tuple[str, str]]:
+def _get_device_connections(mac_address: str | None) -> set[tuple[str, str]]:
     """Get device connections."""
-    try:
-        mac_address_hex = mac_address.replace(":", "")
-    except ValueError:  # MacAddress may be invalid if the gateway is offline
+    if not mac_address:  # MAC address is missing if the gateway is offline
         return set()
-    return {(dr.CONNECTION_NETWORK_MAC, mac_address_hex)}
+    return {(dr.CONNECTION_NETWORK_MAC, mac_address.replace(":", ""))}
 
 
 class RehlkoEntity(CoordinatorEntity[RehlkoUpdateCoordinator]):

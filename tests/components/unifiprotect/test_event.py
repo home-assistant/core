@@ -38,7 +38,6 @@ from homeassistant.components.unifiprotect.const import (
     VEHICLE_EVENT_DELAY_SECONDS,
 )
 from homeassistant.components.unifiprotect.event import (
-    _MAX_TRACKED_EVENTS,
     EVENT_DESCRIPTIONS,
     SENSOR_EVENT_DESCRIPTIONS,
 )
@@ -2534,60 +2533,14 @@ async def test_smart_detection_event_interleaved_dedup(
     ] * 2
 
 
-async def test_detection_event_dedup_is_bounded(
+async def test_detection_event_dedup_follows_library_cache(
     hass: HomeAssistant,
     ufp: MockUFPFixture,
     doorbell: Camera,
     unadopted_camera: Camera,
     fixed_now: datetime,
 ) -> None:
-    """The fire-dedup tracker is bounded; distinct events keep firing."""
-    setup_public_camera(ufp)
-    await init_entry(hass, ufp, [doorbell, unadopted_camera])
-
-    description = next(d for d in EVENT_DESCRIPTIONS if d.key == "motion_detection")
-    _, entity_id = await ids_from_device_description(
-        hass, Platform.EVENT, doorbell, description
-    )
-
-    events: list[HAEvent] = []
-
-    @callback
-    def _capture(event: HAEvent) -> None:
-        events.append(event)
-
-    unsub = async_track_state_change_event(hass, entity_id, _capture)
-    for index in range(20):
-        ufp.events_msg(
-            ProtectEvent(
-                id=f"motion-{index}",
-                type=EventType.MOTION,
-                channel=ProtectEventChannel.DETECTION,
-                device_id=doorbell.id,
-                device_mac=doorbell.mac,
-                start=fixed_now - timedelta(seconds=1),
-                end=fixed_now,
-            ),
-            EventChange.STARTED,
-        )
-    await hass.async_block_till_done()
-    unsub()
-
-    assert len(events) == 20
-
-
-async def test_detection_event_dedup_evicts_oldest(
-    hass: HomeAssistant,
-    ufp: MockUFPFixture,
-    doorbell: Camera,
-    unadopted_camera: Camera,
-    fixed_now: datetime,
-) -> None:
-    """Exceeding the dedup cap evicts the oldest event id, letting it refire.
-
-    An unbounded tracker would also pass ``test_detection_event_dedup_is_bounded``
-    (it only sends distinct ids), so this replays an id that should have aged out.
-    """
+    """An event id is remembered as long as the library caches the event."""
     setup_public_camera(ufp)
     await init_entry(hass, ufp, [doorbell, unadopted_camera])
 
@@ -2604,7 +2557,7 @@ async def test_detection_event_dedup_evicts_oldest(
 
     unsub = async_track_state_change_event(hass, entity_id, _capture)
 
-    def _send(index: int) -> None:
+    def _send(index: int, end: datetime | None = None) -> None:
         ufp.events_msg(
             ProtectEvent(
                 id=f"motion-{index}",
@@ -2612,24 +2565,75 @@ async def test_detection_event_dedup_evicts_oldest(
                 channel=ProtectEventChannel.DETECTION,
                 device_id=doorbell.id,
                 device_mac=doorbell.mac,
-                start=fixed_now - timedelta(seconds=1),
-                end=fixed_now,
+                start=fixed_now,
+                end=end,
             ),
-            EventChange.STARTED,
+            EventChange.STARTED if end is None else EventChange.ENDED,
         )
 
-    # A (cap + 1)th distinct id evicts the oldest tracked id ("motion-0").
-    for index in range(_MAX_TRACKED_EVENTS + 1):
-        _send(index)
+    _send(0)
+    _send(1)
+    _send(0, end=fixed_now)
+    _send(2)
+    _send(0)
     await hass.async_block_till_done()
-    assert len(events) == _MAX_TRACKED_EVENTS + 1
+    assert len(events) == 3
 
-    # Replaying the evicted id fires again; a bug that never evicts would dedup it.
+    # Dropping the oldest event does not affect the others.
+    del ufp.api.public_bootstrap.events["motion-0"]
+    _send(3)
+    _send(1, end=fixed_now)
+    await hass.async_block_till_done()
+    assert len(events) == 4
+
+    # The dropped id was forgotten, so the memory stays bounded.
     _send(0)
     await hass.async_block_till_done()
     unsub()
 
-    assert len(events) == _MAX_TRACKED_EVENTS + 2
+    assert len(events) == 5
+
+
+async def test_ring_not_fired_again_when_stale_events_end(
+    hass: HomeAssistant,
+    ufp: MockUFPFixture,
+    doorbell: Camera,
+    unadopted_camera: Camera,
+    fixed_now: datetime,
+) -> None:
+    """Rings the library ends later as stale do not fire a second time."""
+    setup_public_camera(ufp)
+    await init_entry(hass, ufp, [doorbell, unadopted_camera])
+    _, entity_id = await ids_from_device_description(
+        hass, Platform.EVENT, doorbell, EVENT_DESCRIPTIONS[0]
+    )
+    events: list[HAEvent] = []
+    unsub = async_track_state_change_event(hass, entity_id, events.append)
+
+    def _send_all(end: datetime | None, change: EventChange) -> None:
+        for index in range(20):
+            ufp.events_msg(
+                ProtectEvent(
+                    id=f"ring-{index}",
+                    type=EventType.RING,
+                    channel=ProtectEventChannel.DETECTION,
+                    device_id=doorbell.id,
+                    device_mac=doorbell.mac,
+                    start=fixed_now,
+                    end=end,
+                ),
+                change,
+            )
+
+    _send_all(None, EventChange.STARTED)
+    await hass.async_block_till_done()
+    assert len(events) == 20
+
+    _send_all(fixed_now + timedelta(minutes=30), EventChange.ENDED)
+    await hass.async_block_till_done()
+    unsub()
+
+    assert len(events) == 20
 
 
 async def test_event_entities_unavailable_on_events_ws_disconnect(

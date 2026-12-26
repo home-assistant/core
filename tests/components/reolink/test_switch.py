@@ -172,7 +172,7 @@ async def test_sub_channel_switch(
     await hass.async_block_till_done()
     assert config_entry.state is ConfigEntryState.LOADED
 
-    entity_id = f"{Platform.SWITCH}.{TEST_CAM_NAME}_ptz_patrol"
+    entity_id = f"{Platform.SWITCH}.{TEST_CAM_NAME}_lens_1_ptz_patrol"
     patrol_ids = [
         eid
         for eid in hass.states.async_entity_ids(SWITCH_DOMAIN)

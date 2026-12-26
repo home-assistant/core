@@ -1,10 +1,13 @@
 """Tests for JVC Projector config entry."""
 
 from datetime import timedelta
-from unittest.mock import AsyncMock
+import logging
+from unittest.mock import AsyncMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 from jvcprojector import (
     JvcProjectorCommandError,
+    JvcProjectorConnectionError,
     JvcProjectorTimeoutError,
     command as cmd,
 )
@@ -21,9 +24,12 @@ from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import format_mac
+from homeassistant.helpers.update_coordinator import UpdateFailedUnreachable
 from homeassistant.util.dt import utcnow
 
 from . import MOCK_MAC
+
+STATUS_ENTITY_ID = "sensor.jvc_projector_status"
 
 
 @pytest.mark.parametrize(
@@ -57,16 +63,70 @@ async def test_coordinator_device_on(
 
 @pytest.mark.parametrize(
     "mock_device",
-    [{"fixture_override": {cmd.Power: JvcProjectorTimeoutError}}],
+    [
+        pytest.param(
+            {"fixture_override": {cmd.Power: JvcProjectorTimeoutError}}, id="timeout"
+        ),
+        pytest.param(
+            {"fixture_override": {cmd.Power: JvcProjectorConnectionError}},
+            id="connection",
+        ),
+    ],
     indirect=True,
 )
 async def test_coordinator_setup_connect_error(
     hass: HomeAssistant,
     mock_device: AsyncMock,
     mock_integration: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test coordinator connect error."""
     assert mock_integration.state is ConfigEntryState.SETUP_RETRY
+    # The integration is set up in a fixture, so its logs are in the setup phase.
+    assert not [r for r in caplog.get_records("setup") if r.levelno >= logging.ERROR]
+
+
+async def test_coordinator_connection_error_during_update(
+    hass: HomeAssistant,
+    mock_device: AsyncMock,
+    mock_integration: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a connection error marks entities unavailable without retries or errors."""
+    assert mock_integration.state is ConfigEntryState.LOADED
+    state = hass.states.get(STATUS_ENTITY_ID)
+    assert state is not None
+    assert state.state == "on"
+
+    initial_get = mock_device.get.side_effect
+    mock_device.get.reset_mock()
+    mock_device.get.side_effect = JvcProjectorConnectionError("network unreachable")
+
+    # Sleep 0 so a regression that retries finishes under the frozen clock.
+    with patch("homeassistant.components.jvc_projector.coordinator.TIMEOUT_SLEEP", 0):
+        freezer.tick(INTERVAL_FAST + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_device.get.call_count == 1
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert "is unavailable: network unreachable" in caplog.text
+    assert isinstance(
+        mock_integration.runtime_data.last_exception, UpdateFailedUnreachable
+    )
+    state = hass.states.get(STATUS_ENTITY_ID)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+
+    mock_device.get.side_effect = initial_get
+    freezer.tick(INTERVAL_FAST + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(STATUS_ENTITY_ID)
+    assert state is not None
+    assert state.state == "on"
 
 
 @pytest.mark.parametrize(
@@ -99,7 +159,7 @@ async def test_coordinator_command_error_keeps_other_entities_available(
     coordinator = mock_integration.runtime_data
     assert coordinator.last_update_success is True
 
-    power = hass.states.get("sensor.jvc_projector_status")
+    power = hass.states.get(STATUS_ENTITY_ID)
     assert power is not None
     assert power.state == "on"
 

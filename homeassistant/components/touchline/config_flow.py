@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from typing import Any, override
+from typing import Any, NamedTuple, override
 
 import probatio
 from pytouchline_extended import (
@@ -43,8 +43,24 @@ STEP_MANUAL_DATA_SCHEMA = probatio.Schema(
 )
 
 
-async def _async_validate_input(hass: HomeAssistant, data: dict[str, Any]) -> str:
-    """Validate the user input allows us to connect, and return the controller ID."""
+def _add_scheme(host: str) -> str:
+    """Return the controller URL, adding http:// when the user left it out."""
+    if "://" not in host:
+        return f"http://{host}"
+    return host
+
+
+class ControllerInfo(NamedTuple):
+    """The controller's unique ID and the title for its config entry."""
+
+    unique_id: str
+    title: str
+
+
+async def _async_validate_input(
+    hass: HomeAssistant, data: dict[str, Any]
+) -> ControllerInfo:
+    """Validate the user input allows us to connect, and return the controller."""
     host = data[CONF_HOST]
 
     try:
@@ -60,7 +76,7 @@ async def _async_validate_input(hass: HomeAssistant, data: dict[str, Any]) -> st
     # The ID that the thermostats report as their owner identifies the controller.
     if not state.rooms or (controller_id := state.rooms[0].controller_id) is None:
         raise CannotConnect
-    return str(controller_id)
+    return ControllerInfo(str(controller_id), state.controller.hostname or host)
 
 
 async def _async_search_network(broadcast_address: str) -> list[DiscoveredController]:
@@ -101,6 +117,7 @@ class TouchlineConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
     _discovered_host: str
+    _discovered_title: str
     _discovered_controllers: dict[str, DiscoveredController]
 
     @override
@@ -114,13 +131,13 @@ class TouchlineConfigFlow(ConfigFlow, domain=DOMAIN):
 
             host = self._discovered_controllers[user_input[CONF_DEVICE]].url
             try:
-                unique_id = await _async_validate_input(self.hass, {CONF_HOST: host})
+                info = await _async_validate_input(self.hass, {CONF_HOST: host})
             except CannotConnect:
                 return self.async_abort(reason="cannot_connect")
 
-            await self.async_set_unique_id(unique_id, raise_on_progress=False)
+            await self.async_set_unique_id(info.unique_id, raise_on_progress=False)
             self._abort_if_unique_id_configured()
-            return self.async_create_entry(title=host, data={CONF_HOST: host})
+            return self.async_create_entry(title=info.title, data={CONF_HOST: host})
 
         controllers = await _async_discover_controllers(self.hass)
         current_ids = self._async_current_ids(include_ignore=False)
@@ -167,10 +184,11 @@ class TouchlineConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            self._async_abort_entries_match({CONF_HOST: user_input[CONF_HOST]})
+            host = _add_scheme(user_input[CONF_HOST])
+            self._async_abort_entries_match({CONF_HOST: host})
 
             try:
-                unique_id = await _async_validate_input(self.hass, user_input)
+                info = await _async_validate_input(self.hass, {CONF_HOST: host})
 
             except CannotConnect:
                 errors["base"] = "cannot_connect"
@@ -179,15 +197,44 @@ class TouchlineConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "unknown"
 
             if not errors:
-                await self.async_set_unique_id(unique_id, raise_on_progress=False)
+                await self.async_set_unique_id(info.unique_id, raise_on_progress=False)
                 self._abort_if_unique_id_configured()
-                return self.async_create_entry(
-                    title=user_input[CONF_HOST], data=user_input
-                )
+                return self.async_create_entry(title=info.title, data={CONF_HOST: host})
 
         return self.async_show_form(
             step_id="manual",
             data_schema=STEP_MANUAL_DATA_SCHEMA,
+            errors=errors,
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle a new URL for a controller that is already set up."""
+        errors: dict[str, str] = {}
+        reconfigure_entry = self._get_reconfigure_entry()
+
+        if user_input is not None:
+            host = _add_scheme(user_input[CONF_HOST])
+            try:
+                info = await _async_validate_input(self.hass, {CONF_HOST: host})
+            except CannotConnect:
+                errors["base"] = "cannot_connect"
+            except Exception:
+                _LOGGER.exception("Unexpected exception")
+                errors["base"] = "unknown"
+            else:
+                await self.async_set_unique_id(info.unique_id)
+                self._abort_if_unique_id_mismatch(reason="wrong_controller")
+                return self.async_update_reload_and_abort(
+                    reconfigure_entry, data_updates={CONF_HOST: host}
+                )
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                STEP_MANUAL_DATA_SCHEMA, user_input or reconfigure_entry.data
+            ),
             errors=errors,
         )
 
@@ -200,11 +247,11 @@ class TouchlineConfigFlow(ConfigFlow, domain=DOMAIN):
         self._async_abort_entries_match({CONF_HOST: host})
 
         try:
-            unique_id = await _async_validate_input(self.hass, {CONF_HOST: host})
+            info = await _async_validate_input(self.hass, {CONF_HOST: host})
         except CannotConnect:
             return self.async_abort(reason="cannot_connect")
 
-        existing_entry = await self.async_set_unique_id(unique_id)
+        existing_entry = await self.async_set_unique_id(info.unique_id)
         updates = None
         # A hostname the user entered is kept; only an IP address is replaced.
         if (
@@ -217,6 +264,7 @@ class TouchlineConfigFlow(ConfigFlow, domain=DOMAIN):
         self._abort_if_unique_id_configured(updates=updates)
 
         self._discovered_host = host
+        self._discovered_title = info.title
         self.context["title_placeholders"] = {"host": host}
         return await self.async_step_discovery_confirm()
 
@@ -226,7 +274,7 @@ class TouchlineConfigFlow(ConfigFlow, domain=DOMAIN):
         """Confirm setting up a discovered controller."""
         if user_input is not None:
             return self.async_create_entry(
-                title=self._discovered_host, data={CONF_HOST: self._discovered_host}
+                title=self._discovered_title, data={CONF_HOST: self._discovered_host}
             )
 
         return self.async_show_form(

@@ -3,15 +3,26 @@
 import asyncio
 from collections.abc import Generator
 from datetime import timedelta
+import logging
 from unittest.mock import AsyncMock, Mock, patch
 
-from pizone import ControllerEndpoint, DiscoveryService
+from pizone import (
+    ControllerEndpoint,
+    DiscoveredEndpoints,
+    DiscoveryService,
+    UnverifiedEndpoint,
+    VerifyFailure,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant import config_entries
 from homeassistant.components.izone import discovery as izone_discovery
-from homeassistant.components.izone.const import DISCOVERY_SCAN_INTERVAL, DOMAIN
+from homeassistant.components.izone.const import (
+    DISCOVERY_IDLE_SECONDS,
+    DISCOVERY_SCAN_INTERVAL,
+    DOMAIN,
+)
 from homeassistant.components.izone.discovery import DATA_DISCOVERY_SERVICE
 from homeassistant.const import CONF_HOST, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
@@ -25,7 +36,7 @@ def _mock_pizone_service() -> Mock:
     service = Mock(spec=DiscoveryService)
     service.scan = AsyncMock()
     service.close = AsyncMock()
-    service.discover_all = AsyncMock(return_value=[])
+    service.discover_all = AsyncMock(return_value=DiscoveredEndpoints())
     service.discover_by_uid = AsyncMock(return_value=None)
     return service
 
@@ -90,14 +101,11 @@ async def test_ensure_discovery_recreates_after_stop(
         assert await izone_discovery.async_ensure_discovery(hass) is first_service
         await izone_discovery.async_stop_discovery(hass)
         first_service.close.assert_awaited_once()
-        assert DATA_DISCOVERY_SERVICE not in hass.data
+        assert hass.data[DATA_DISCOVERY_SERVICE].runtime is None
 
         assert await izone_discovery.async_ensure_discovery(hass) is second_service
 
     assert mock_create.await_count == 2
-    assert isinstance(
-        hass.data[DATA_DISCOVERY_SERVICE], izone_discovery.DiscoveryServiceState
-    )
     assert hass.data[DATA_DISCOVERY_SERVICE].runtime is not None
     assert hass.data[DATA_DISCOVERY_SERVICE].runtime.service is second_service
 
@@ -143,10 +151,7 @@ async def test_ensure_discovery_serializes_concurrent_reopen(
         )
         await asyncio.sleep(0)
         assert create_calls == 2
-        state = hass.data[DATA_DISCOVERY_SERVICE]
-        assert isinstance(state, izone_discovery.DiscoveryServiceState)
-        assert state.starting is not None
-        assert not state.starting.done()
+        assert hass.data[DATA_DISCOVERY_SERVICE].lock.locked()
 
         release.set()
         service_one, service_two = await asyncio.gather(task_one, task_two)
@@ -191,10 +196,7 @@ async def test_ensure_discovery_serializes_concurrent_create(
         )
         await asyncio.sleep(0)
         assert create_calls == 1
-        state = hass.data[DATA_DISCOVERY_SERVICE]
-        assert isinstance(state, izone_discovery.DiscoveryServiceState)
-        assert state.starting is not None
-        assert not state.starting.done()
+        assert hass.data[DATA_DISCOVERY_SERVICE].lock.locked()
 
         release.set()
         service_one, service_two = await asyncio.gather(task_one, task_two)
@@ -202,16 +204,13 @@ async def test_ensure_discovery_serializes_concurrent_create(
     assert service_one is mock_service
     assert service_two is mock_service
     mock_create.assert_awaited_once()
-    assert isinstance(
-        hass.data[DATA_DISCOVERY_SERVICE], izone_discovery.DiscoveryServiceState
-    )
     assert hass.data[DATA_DISCOVERY_SERVICE].runtime is not None
 
 
 async def test_ensure_discovery_failure_fails_concurrent_waiters(
     hass: HomeAssistant,
 ) -> None:
-    """Create failure clears the slot and fails every concurrent waiter."""
+    """A waiter behind a failed start tries again, and fails the same way."""
     started = asyncio.Event()
     release = asyncio.Event()
 
@@ -228,7 +227,7 @@ async def test_ensure_discovery_failure_fails_concurrent_waiters(
         patch(
             "homeassistant.components.izone.discovery.pizone.create_discovery",
             new=AsyncMock(side_effect=_failing_create),
-        ),
+        ) as mock_create,
     ):
         task_one = hass.async_create_task(
             izone_discovery.async_ensure_discovery(hass), eager_start=True
@@ -242,20 +241,22 @@ async def test_ensure_discovery_failure_fails_concurrent_waiters(
         results = await asyncio.gather(task_one, task_two, return_exceptions=True)
 
     assert all(isinstance(result, OSError) for result in results)
-    assert DATA_DISCOVERY_SERVICE not in hass.data
+    assert mock_create.await_count == 2
+    assert hass.data[DATA_DISCOVERY_SERVICE].runtime is None
 
 
-async def test_stop_discovery_aborts_in_flight_create(
+async def test_stop_during_start_waits_then_closes(
     hass: HomeAssistant,
 ) -> None:
-    """Stopping while create is pending fails the Future and clears the slot."""
+    """A stop that arrives mid-start lets the start finish, then closes it."""
+    mock_service = _mock_pizone_service()
     started = asyncio.Event()
     release = asyncio.Event()
 
     async def _slow_create(**_kwargs: object) -> Mock:
         started.set()
         await release.wait()
-        return _mock_pizone_service()
+        return mock_service
 
     with (
         patch(
@@ -271,12 +272,62 @@ async def test_stop_discovery_aborts_in_flight_create(
             izone_discovery.async_ensure_discovery(hass), eager_start=True
         )
         await started.wait()
-        await izone_discovery.async_stop_discovery(hass)
-        release.set()
-        with pytest.raises(RuntimeError, match="stopped before start completed"):
-            await ensure_task
+        stop_task = hass.async_create_task(
+            izone_discovery.async_stop_discovery(hass), eager_start=True
+        )
+        await asyncio.sleep(0)
+        mock_service.close.assert_not_awaited()
 
-    assert DATA_DISCOVERY_SERVICE not in hass.data
+        release.set()
+        assert await ensure_task is mock_service
+        await stop_task
+
+    mock_service.close.assert_awaited_once()
+    assert hass.data[DATA_DISCOVERY_SERVICE].runtime is None
+
+
+async def test_start_during_stop_waits_for_close(
+    hass: HomeAssistant,
+) -> None:
+    """A start that arrives mid-stop waits for the close, then starts afresh."""
+    first_service = _mock_pizone_service()
+    second_service = _mock_pizone_service()
+    closing = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _slow_close() -> None:
+        closing.set()
+        await release.wait()
+
+    first_service.close = AsyncMock(side_effect=_slow_close)
+
+    with (
+        patch(
+            "homeassistant.components.izone.discovery.aiohttp_client.async_get_clientsession",
+            return_value=Mock(),
+        ),
+        patch(
+            "homeassistant.components.izone.discovery.pizone.create_discovery",
+            new=AsyncMock(side_effect=[first_service, second_service]),
+        ) as mock_create,
+    ):
+        await izone_discovery.async_ensure_discovery(hass)
+        stop_task = hass.async_create_task(
+            izone_discovery.async_stop_discovery(hass), eager_start=True
+        )
+        await closing.wait()
+        ensure_task = hass.async_create_task(
+            izone_discovery.async_ensure_discovery(hass), eager_start=True
+        )
+        await asyncio.sleep(0)
+        assert mock_create.await_count == 1
+
+        release.set()
+        await stop_task
+        assert await ensure_task is second_service
+
+    assert mock_create.await_count == 2
+    assert hass.data[DATA_DISCOVERY_SERVICE].runtime.service is second_service
 
 
 async def test_slow_scan_fires_while_entry_loaded(
@@ -364,9 +415,14 @@ async def test_maybe_stop_keeps_discovery_for_loaded_entry(
 
     await izone_discovery.async_ensure_discovery(hass)
     mock_service.close.reset_mock()
-    await izone_discovery.async_maybe_stop_discovery(hass)
+    async_fire_time_changed(
+        hass, utcnow() + timedelta(seconds=DISCOVERY_IDLE_SECONDS + 1)
+    )
+    await hass.async_block_till_done()
 
     mock_service.close.assert_not_awaited()
+    # Unloading the entry checks again, so no idle timer runs meanwhile.
+    assert hass.data[DATA_DISCOVERY_SERVICE].runtime.cancel_idle_stop is None
 
 
 async def test_maybe_stop_keeps_discovery_for_actionable_flow(
@@ -436,6 +492,7 @@ async def test_maybe_stop_respects_entry_setup_state(
     await izone_discovery.async_maybe_stop_discovery(hass)
 
     assert mock_service.close.await_count == int(expect_close)
+    assert (hass.data[DATA_DISCOVERY_SERVICE].runtime is not None) is not expect_close
 
 
 async def test_maybe_stop_closes_when_idle(
@@ -455,6 +512,9 @@ async def test_maybe_stop_closes_when_idle(
 async def test_stop_discovery_is_noop_when_not_started(hass: HomeAssistant) -> None:
     """Stop is a no-op if discovery was never started."""
     await izone_discovery.async_stop_discovery(hass)
+    await izone_discovery.async_maybe_stop_discovery(hass)
+
+    assert DATA_DISCOVERY_SERVICE not in hass.data
 
 
 async def test_ensure_discovery_propagates_oserror(hass: HomeAssistant) -> None:
@@ -472,7 +532,7 @@ async def test_ensure_discovery_propagates_oserror(hass: HomeAssistant) -> None:
     ):
         await izone_discovery.async_ensure_discovery(hass)
 
-    assert DATA_DISCOVERY_SERVICE not in hass.data
+    assert hass.data[DATA_DISCOVERY_SERVICE].runtime is None
 
 
 async def test_setup_runtime_error_from_discovery_retries(
@@ -500,38 +560,59 @@ async def test_setup_runtime_error_from_discovery_retries(
         assert not await hass.config_entries.async_setup(entry.entry_id)
 
     assert entry.state is config_entries.ConfigEntryState.SETUP_RETRY
-    assert DATA_DISCOVERY_SERVICE not in hass.data
+    assert hass.data[DATA_DISCOVERY_SERVICE].runtime is None
 
 
-async def test_discover_all_endpoints(
+@pytest.mark.parametrize(
+    ("unverified", "expected"),
+    [
+        pytest.param((), [], id="all_verified"),
+        pytest.param(
+            (
+                UnverifiedEndpoint(
+                    ControllerEndpoint("000000002", "192.0.2.2"),
+                    VerifyFailure.NO_REPLY,
+                    None,
+                    utcnow(),
+                ),
+                UnverifiedEndpoint(
+                    ControllerEndpoint("000000003", "192.0.2.3"),
+                    VerifyFailure.UNREADABLE,
+                    None,
+                    utcnow(),
+                ),
+            ),
+            [
+                "Search found a controller that can't be added: "
+                "iZone controller 000000002 at 192.0.2.2: no HTTP reply",
+                "Search found a controller that can't be added: "
+                "iZone controller 000000003 at 192.0.2.3: unreadable HTTP reply",
+            ],
+            id="two_unverified",
+        ),
+    ],
+)
+async def test_search_logs_unverified(
     hass: HomeAssistant,
     mock_pizone_create_discovery: tuple[AsyncMock, Mock],
+    caplog: pytest.LogCaptureFixture,
+    unverified: tuple[UnverifiedEndpoint, ...],
+    expected: list[str],
 ) -> None:
-    """User/HomeKit scan returns endpoints from discover_all."""
+    """Search logs one warning for each controller that failed its check."""
     _, mock_service = mock_pizone_create_discovery
-    endpoint = create_mock_endpoint("000000001", "192.0.2.1")
-    mock_service.discover_all = AsyncMock(return_value=[endpoint])
+    mock_service.discover_all.return_value = DiscoveredEndpoints(
+        [create_mock_endpoint("000000001", "192.0.2.1")], unverified=unverified
+    )
 
-    result = await izone_discovery.async_discover_all_endpoints(hass)
+    await izone_discovery.async_search(hass)
 
-    assert result == {endpoint.uid: endpoint}
     mock_service.discover_all.assert_awaited_once()
-
-
-async def test_scan(
-    hass: HomeAssistant,
-    mock_pizone_create_discovery: tuple[AsyncMock, Mock],
-) -> None:
-    """User Search broadcasts on an already-running service, not discover_all."""
-    _, mock_service = mock_pizone_create_discovery
-
-    await izone_discovery.async_ensure_discovery(hass)
-    mock_service.scan.reset_mock()
-
-    await izone_discovery.async_scan(hass)
-
-    mock_service.scan.assert_awaited_once()
-    mock_service.discover_all.assert_not_called()
+    assert [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == izone_discovery.__name__ and record.levelno >= logging.WARNING
+    ] == expected
 
 
 async def test_discover_endpoint_by_uid(
@@ -562,3 +643,33 @@ async def test_discover_by_host(
 
     assert result == endpoint
     mock_service.discover_by_host.assert_awaited_once_with("192.0.2.1")
+
+
+async def test_initial_scan_skipped_when_transport_not_ready(
+    hass: HomeAssistant,
+    mock_pizone_create_discovery: tuple[AsyncMock, Mock],
+) -> None:
+    """A scan that finds the transport down is skipped, and start still succeeds."""
+    _, mock_service = mock_pizone_create_discovery
+    mock_service.scan.side_effect = ConnectionError
+
+    assert await izone_discovery.async_ensure_discovery(hass) is mock_service
+    assert hass.data[DATA_DISCOVERY_SERVICE].runtime is not None
+
+
+async def test_endpoint_discovered_after_stop(
+    hass: HomeAssistant,
+    mock_pizone_create_discovery: tuple[AsyncMock, Mock],
+) -> None:
+    """A late reply after stop still offers the controller, with no idle timer."""
+    mock_create, _mock_service = mock_pizone_create_discovery
+    await izone_discovery.async_ensure_discovery(hass)
+    await izone_discovery.async_stop_discovery(hass)
+
+    with patch("homeassistant.helpers.discovery_flow.async_create_flow") as mock_flow:
+        mock_create.await_args.kwargs["on_endpoint_discovered"](
+            ControllerEndpoint(uid="000000001", host="192.0.2.1")
+        )
+
+    mock_flow.assert_called_once()
+    assert hass.data[DATA_DISCOVERY_SERVICE].runtime is None

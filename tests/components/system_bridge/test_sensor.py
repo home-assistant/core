@@ -43,10 +43,14 @@ from systembridgeconnector.models.modules.networks import (
     NetworkWifi,
 )
 
+from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
+from homeassistant.components.system_bridge.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+
+from . import FIXTURE_UUID
 
 SECOND_DISPLAY = replace(
     FIXTURE_DISPLAYS[0], id="def456", resolution_horizontal=2560, is_primary=False
@@ -508,8 +512,9 @@ async def test_sensor_battery_added(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_websocket_client: MagicMock,
+    entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test sensors are added for batteries that appear after setup."""
+    """Test sensors are added for batteries that appear, and removed when they go."""
     mock_websocket_client.listen.side_effect = None
 
     mock_config_entry.add_to_hass(hass)
@@ -547,8 +552,184 @@ async def test_sensor_battery_added(
     )
     await hass.async_block_till_done()
 
-    assert (state := hass.states.get("sensor.hostname_headset_battery"))
-    assert state.state == STATE_UNKNOWN
+    for entity_id in (
+        "sensor.hostname_headset_battery",
+        "sensor.hostname_headset_battery_state",
+    ):
+        assert hass.states.get(entity_id) is None, entity_id
+        assert entity_registry.async_get(entity_id) is None, entity_id
+    assert hass.states.get("sensor.hostname_mouse_battery")
+
+
+@pytest.mark.usefixtures("mock_version")
+async def test_sensor_battery_renamed(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+) -> None:
+    """Test a battery with a serial keeps its sensors when it reconnects renamed."""
+    mock_websocket_client.listen.side_effect = None
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+
+    system_battery, mouse_battery = FIXTURE_BATTERY.batteries
+    await mock_config_entry.runtime_data.async_handle_module(
+        Module.BATTERY,
+        replace(
+            FIXTURE_BATTERY,
+            batteries=[
+                system_battery,
+                replace(mouse_battery, name="hidpp_battery_2", percentage=50),
+            ],
+        ),
+    )
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get("sensor.hostname_mouse_battery"))
+    assert state.state == "50"
+    assert hass.states.get("sensor.hostname_mouse_battery_2") is None
+
+
+@pytest.mark.usefixtures("mock_version")
+async def test_sensor_battery_serial_reported_later(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a battery's sensors move to its serial when it's first reported."""
+    mock_websocket_client.listen.side_effect = None
+    system_battery, mouse_battery = FIXTURE_BATTERY.batteries
+    modules_data = mock_websocket_client.get_data.return_value
+    mock_websocket_client.get_data.return_value = replace(
+        modules_data,
+        battery=replace(
+            FIXTURE_BATTERY,
+            batteries=[system_battery, replace(mouse_battery, serial=None)],
+        ),
+    )
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert (entry := entity_registry.async_get("sensor.hostname_mouse_battery"))
+    assert entry.unique_id == f"{FIXTURE_UUID}_battery_hidpp_battery_1"
+    entity_registry.async_update_entity(
+        "sensor.hostname_mouse_battery", new_entity_id="sensor.my_mouse"
+    )
+    entity_registry.async_update_entity(
+        "sensor.hostname_mouse_battery_state",
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    await hass.async_block_till_done()
+
+    battery = replace(
+        FIXTURE_BATTERY,
+        batteries=[system_battery, replace(mouse_battery, percentage=50)],
+    )
+    mock_websocket_client.get_data.return_value = replace(modules_data, battery=battery)
+    await mock_config_entry.runtime_data.async_handle_module(Module.BATTERY, battery)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get("sensor.my_mouse"))
+    assert state.state == "50"
+    assert (entry := entity_registry.async_get("sensor.my_mouse"))
+    assert entry.unique_id == f"{FIXTURE_UUID}_battery_9b-9a-d4-1b"
+    assert (entry := entity_registry.async_get("sensor.hostname_mouse_battery_state"))
+    assert entry.unique_id == f"{FIXTURE_UUID}_battery_9b-9a-d4-1b_state"
+    assert entry.disabled_by is er.RegistryEntryDisabler.USER
+    assert hass.states.get("sensor.hostname_mouse_battery") is None
+
+
+@pytest.mark.usefixtures("mock_version")
+async def test_sensor_battery_removed_while_moving_to_serial(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a battery gone before its sensors finish moving isn't added back."""
+    mock_websocket_client.listen.side_effect = None
+    system_battery, mouse_battery = FIXTURE_BATTERY.batteries
+    modules_data = mock_websocket_client.get_data.return_value
+    mock_websocket_client.get_data.return_value = replace(
+        modules_data,
+        battery=replace(
+            FIXTURE_BATTERY,
+            batteries=[system_battery, replace(mouse_battery, serial=None)],
+        ),
+    )
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.hostname_mouse_battery")
+
+    coordinator = mock_config_entry.runtime_data
+    await coordinator.async_handle_module(Module.BATTERY, FIXTURE_BATTERY)
+    await coordinator.async_handle_module(
+        Module.BATTERY, replace(FIXTURE_BATTERY, batteries=[system_battery])
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.hostname_mouse_battery") is None
+    assert not entity_registry.async_get_entity_id(
+        SENSOR_DOMAIN, DOMAIN, f"{FIXTURE_UUID}_battery_9b-9a-d4-1b"
+    )
+
+
+@pytest.mark.usefixtures("mock_version", "mock_websocket_client")
+async def test_sensor_battery_migrated_to_serial(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test sensors keyed on a battery's name move to its serial, and stale ones go."""
+    mock_config_entry.add_to_hass(hass)
+    for name, object_id in (
+        ("hidpp_battery_1", "hostname_mouse_battery"),
+        ("hidpp_battery_0", "hostname_mouse_battery_2"),
+    ):
+        for suffix, translation_key in (
+            ("", "battery_info"),
+            ("_state", "battery_info_state"),
+        ):
+            entity_registry.async_get_or_create(
+                SENSOR_DOMAIN,
+                DOMAIN,
+                f"{FIXTURE_UUID}_battery_{name}{suffix}",
+                config_entry=mock_config_entry,
+                suggested_object_id=f"{object_id}{suffix}",
+                translation_key=translation_key,
+            )
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+
+    for entity_id, unique_id in (
+        ("sensor.hostname_mouse_battery", f"{FIXTURE_UUID}_battery_9b-9a-d4-1b"),
+        (
+            "sensor.hostname_mouse_battery_state",
+            f"{FIXTURE_UUID}_battery_9b-9a-d4-1b_state",
+        ),
+    ):
+        assert (entry := entity_registry.async_get(entity_id)), entity_id
+        assert entry.unique_id == unique_id
+        assert hass.states.get(entity_id), entity_id
+    for entity_id in (
+        "sensor.hostname_mouse_battery_2",
+        "sensor.hostname_mouse_battery_2_state",
+    ):
+        assert entity_registry.async_get(entity_id) is None, entity_id
 
 
 @pytest.mark.usefixtures("mock_version", "entity_registry_enabled_by_default")

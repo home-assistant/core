@@ -1374,6 +1374,49 @@ async def test_repository_releases(
     ]
 
 
+@pytest.mark.usefixtures("marketplace")
+async def test_repository_releases_sorted_newest_first(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    response_mocker: MarketplaceResponses,
+) -> None:
+    """Test listing releases orders same-day out-of-order releases newest first."""
+    url = f"https://api.github.com/repos/{REPOSITORY_INTEGRATION}/releases"
+    releases = [
+        {
+            "name": tag,
+            "tag_name": tag,
+            "published_at": published_at,
+            "prerelease": True,
+            "draft": False,
+        }
+        for tag, published_at in (
+            ("v0.1.0-alpha.9", "2026-12-10T13:55:05Z"),
+            ("v0.1.0-alpha.8", "2026-12-10T13:39:13Z"),
+            ("v0.1.0-alpha.12", "2026-12-10T14:41:39Z"),
+            ("v0.1.0-alpha.11", "2026-12-10T14:29:29Z"),
+        )
+    ]
+    response_mocker.add(url, mocked_response(url, json_content=releases))
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id(
+        {
+            "type": "marketplace/repository/releases",
+            "repository_id": REPOSITORY_INTEGRATION_ID,
+        }
+    )
+    response = await client.receive_json()
+
+    assert response["success"]
+    assert [entry["tag"] for entry in response["result"]] == [
+        "v0.1.0-alpha.12",
+        "v0.1.0-alpha.11",
+        "v0.1.0-alpha.9",
+        "v0.1.0-alpha.8",
+    ]
+
+
 async def test_repository_releases_failure(
     hass: HomeAssistant,
     marketplace: MarketplaceManager,
