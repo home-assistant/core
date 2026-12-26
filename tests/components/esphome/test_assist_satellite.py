@@ -2172,6 +2172,57 @@ async def test_wake_word_select(
     assert not satellite.async_get_configuration().active_wake_words
 
 
+async def test_wake_word_select_slot_order(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+) -> None:
+    """Test active wake words are sent in slot order, not the order they were set."""
+    device_config = AssistSatelliteConfiguration(
+        available_wake_words=[
+            AssistSatelliteWakeWord("okay_nabu", "Okay Nabu", ["en"]),
+            AssistSatelliteWakeWord("hey_jarvis", "Hey Jarvis", ["en"]),
+            AssistSatelliteWakeWord("hey_mycroft", "Hey Mycroft", ["en"]),
+        ],
+        active_wake_words=["hey_jarvis"],
+        max_active_wake_words=2,
+    )
+    mock_client.get_voice_assistant_configuration.return_value = device_config
+
+    async def wrapper(*args, **kwargs):
+        device_config.active_wake_words = kwargs["active_wake_words"]
+
+    mock_client.set_voice_assistant_configuration = AsyncMock(side_effect=wrapper)
+
+    await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={
+            "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+            | VoiceAssistantFeature.ANNOUNCE
+        },
+    )
+    await hass.async_block_till_done()
+
+    async def select(entity_id: str, option: str) -> None:
+        await hass.services.async_call(
+            SELECT_DOMAIN,
+            SelectService.SELECT_OPTION,
+            {TargetKey.ENTITY_ID: entity_id, "option": option},
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+
+    # Fill the secondary slot, then clear and set the primary slot again,
+    # so the secondary slot was set before the primary one.
+    await select("select.test_wake_word_2", "Okay Nabu")
+    await select("select.test_wake_word", NO_WAKE_WORD)
+    await select("select.test_wake_word", "Hey Mycroft")
+
+    mock_client.set_voice_assistant_configuration.assert_called_with(
+        active_wake_words=["hey_mycroft", "okay_nabu"]
+    )
+
+
 async def test_secondary_pipeline(
     hass: HomeAssistant,
     mock_client: APIClient,
