@@ -27,5 +27,5 @@
   "documentation": "https://www.home-assistant.io/integrations/xiaomi_ble",
   "integration_type": "device",
   "iot_class": "local_push",
-  "requirements": ["xiaomi-ble==1.21.2"]
+  "requirements": ["xiaomi-ble==1.25.1"]
 }

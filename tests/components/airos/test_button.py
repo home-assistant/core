@@ -6,6 +6,7 @@ from airos.exceptions import AirOSDataMissingError, AirOSDeviceConnectionError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -116,3 +117,25 @@ async def test_reboot_button_press_exceptions(
         blocking=True,
     )
     mock_airos_client.reboot.assert_awaited()
+
+
+@pytest.mark.parametrize(
+    "ap_status_fixture", ["airos_wave_nano_ap-ptp.json"], indirect=True
+)
+@pytest.mark.usefixtures(
+    "entity_registry_enabled_by_default",
+    "mock_airos_client",
+    "mock_async_get_firmware_data",
+)
+async def test_no_reboot_button_on_wave(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test Wave devices get no reboot button."""
+    await setup_integration(hass, mock_config_entry, [Platform.BUTTON])
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert not er.async_entries_for_config_entry(
+        entity_registry, mock_config_entry.entry_id
+    )

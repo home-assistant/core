@@ -61,6 +61,15 @@ def generate_random_pan_id() -> int:
     return random.randint(0, 0xFFFE)
 
 
+def new_network_dataset_tlvs(channel: int) -> bytes:
+    """Return the TLVs of an active dataset for a new Thread network."""
+    pan_id = generate_random_pan_id()
+    dataset = tlv_parser.new_network_dataset(
+        compose_default_network_name(pan_id), channel, pan_id
+    )
+    return bytes.fromhex(tlv_parser.encode_tlv(dataset))
+
+
 def parse_dataset(dataset_tlvs: bytes) -> Dataset:
     """Parse dataset TLVs."""
     try:
@@ -164,13 +173,6 @@ class OTBRData:
     async def get_pending_dataset_tlvs(self) -> bytes | None:
         """Get current pending operational dataset in TLVS format, or None."""
         return await self.api.get_pending_dataset_tlvs()
-
-    @_handle_otbr_error
-    async def create_active_dataset(
-        self, dataset: python_otbr_api.ActiveDataSet
-    ) -> None:
-        """Create an active operational dataset."""
-        return await self.api.create_active_dataset(dataset)
 
     @_handle_otbr_error
     async def delete_active_dataset(self) -> None:
