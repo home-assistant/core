@@ -1411,7 +1411,21 @@
       "title": "Newer version of Matter Server needed"
     }
   },
+  "selector": {
+    "message_priority": {
+      "options": {
+        "critical": "Critical",
+        "high": "[%key:common::state::high%]",
+        "low": "[%key:common::state::low%]",
+        "medium": "[%key:common::state::medium%]"
+      }
+    }
+  },
   "services": {
+    "cancel_messages": {
+      "description": "Cancels all messages from Home Assistant that are queued or showing on a Matter device.",
+      "name": "Cancel messages"
+    },
     "clear_holiday_schedule": {
       "description": "Deletes a holiday schedule from a lock. Use holiday index 254 to clear all holiday schedules on the lock.",
       "fields": {
@@ -1543,6 +1557,24 @@
         }
       },
       "name": "Open commissioning window"
+    },
+    "present_message": {
+      "description": "Shows a message on a Matter device with a specific priority and duration.",
+      "fields": {
+        "duration": {
+          "description": "How long the message is available to be shown, in seconds.",
+          "name": "Duration"
+        },
+        "message": {
+          "description": "The text to show.",
+          "name": "Message"
+        },
+        "priority": {
+          "description": "The importance of the message. The device decides how each priority is shown.",
+          "name": "Priority"
+        }
+      },
+      "name": "Present message"
     },
     "set_holiday_schedule": {
       "description": "Adds or replaces a lock-wide holiday schedule.",
