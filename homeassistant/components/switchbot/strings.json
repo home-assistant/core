@@ -421,6 +421,13 @@
           "medium": "[%key:common::state::medium%]"
         }
       },
+      "battery_status": {
+        "name": "Battery status",
+        "state": {
+          "backup": "Backup",
+          "primary": "Primary"
+        }
+      },
       "bluetooth_signal": {
         "name": "Bluetooth signal"
       },
