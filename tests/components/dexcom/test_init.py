@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 from pydexcom.errors import AccountError, SessionError
+import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.dexcom.const import DOMAIN
@@ -77,27 +78,38 @@ async def test_unload_entry(hass: HomeAssistant) -> None:
     assert not hass.data.get(DOMAIN)
 
 
+async def _poll(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    side_effect: type[Exception] | None,
+    minutes: int,
+) -> None:
+    """Advance to the next poll and check it reaches Dexcom."""
+    with patch(
+        "homeassistant.components.dexcom.Dexcom.get_current_glucose_reading",
+        side_effect=side_effect,
+        return_value=None,
+    ) as mock_reading:
+        freezer.tick(timedelta(minutes=minutes))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        mock_reading.assert_called_once()
+
+
 async def test_update_account_error_starts_reauth(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
-    """Test a persistent account error during data updates starts reauth."""
+    """Test account errors lasting an hour start reauth."""
     entry = await init_integration(hass)
 
-    with patch(
-        "homeassistant.components.dexcom.Dexcom.get_current_glucose_reading",
-        side_effect=AccountError,
-    ):
-        for _ in range(2):
-            freezer.tick(timedelta(seconds=180))
-            async_fire_time_changed(hass)
-            await hass.async_block_till_done()
-            # A single rejection can be transient, keep polling
-            assert not hass.config_entries.flow.async_progress()
-            assert not entry.runtime_data.last_update_success
+    # Rejections at 0, 15, 30 and 45 minutes keep polling, every 15 minutes
+    await _poll(hass, freezer, AccountError, 3)
+    for _ in range(3):
+        await _poll(hass, freezer, AccountError, 15)
+        assert not hass.config_entries.flow.async_progress()
+        assert not entry.runtime_data.last_update_success
 
-        freezer.tick(timedelta(seconds=180))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done()
+    await _poll(hass, freezer, AccountError, 15)
 
     flows = hass.config_entries.flow.async_progress()
     assert len(flows) == 1
@@ -108,47 +120,36 @@ async def test_update_account_error_starts_reauth(
 async def test_update_transient_account_error_recovers(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
-    """Test a successful update resets the account error count."""
+    """Test a successful update restarts the rejection hour."""
     entry = await init_integration(hass)
 
-    for side_effect in (AccountError, AccountError, None, AccountError, AccountError):
-        with patch(
-            "homeassistant.components.dexcom.Dexcom.get_current_glucose_reading",
-            side_effect=side_effect,
-            return_value=None,
-        ):
-            freezer.tick(timedelta(seconds=180))
-            async_fire_time_changed(hass)
-            await hass.async_block_till_done()
+    await _poll(hass, freezer, AccountError, 3)
+    for side_effect in (AccountError, AccountError, AccountError, None):
+        await _poll(hass, freezer, side_effect, 15)
+    await _poll(hass, freezer, AccountError, 3)
+    for _ in range(3):
+        await _poll(hass, freezer, AccountError, 15)
 
     assert not hass.config_entries.flow.async_progress()
     assert entry.state is ConfigEntryState.LOADED
 
 
-async def test_update_account_errors_must_be_consecutive(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+@pytest.mark.parametrize("other_error", [SessionError, TimeoutError])
+async def test_update_other_error_restarts_rejection_hour(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    other_error: type[Exception],
 ) -> None:
-    """Test a different error resets the account error count."""
+    """Test a different poll failure restarts the rejection hour."""
     entry = await init_integration(hass)
 
-    for side_effect in (
-        AccountError,
-        AccountError,
-        SessionError,
-        AccountError,
-        AccountError,
-        TimeoutError,
-        AccountError,
-        AccountError,
-    ):
-        with patch(
-            "homeassistant.components.dexcom.Dexcom.get_current_glucose_reading",
-            side_effect=side_effect,
-        ) as mock_reading:
-            freezer.tick(timedelta(seconds=180))
-            async_fire_time_changed(hass)
-            await hass.async_block_till_done()
-            mock_reading.assert_called_once()
+    await _poll(hass, freezer, AccountError, 3)
+    for _ in range(3):
+        await _poll(hass, freezer, AccountError, 15)
+    await _poll(hass, freezer, other_error, 15)
+    await _poll(hass, freezer, AccountError, 3)
+    for _ in range(3):
+        await _poll(hass, freezer, AccountError, 15)
 
     assert not hass.config_entries.flow.async_progress()
     assert entry.state is ConfigEntryState.LOADED

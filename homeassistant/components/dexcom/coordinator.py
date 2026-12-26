@@ -1,6 +1,6 @@
 """Coordinator for the Dexcom integration."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
 from typing import override
 
@@ -24,9 +24,11 @@ _UPLOAD_MARGIN = timedelta(seconds=20)
 _MIN_INTERVAL = timedelta(seconds=30)
 # The coordinator timer can fire up to a second early, see update_coordinator
 _CLOCK_TOLERANCE = timedelta(seconds=1)
-# Dexcom Share sometimes rejects a valid password for a while, so only ask
-# for reauthentication when the rejection persists
-_MAX_ACCOUNT_ERRORS = 3
+# Dexcom Share sometimes rejects a valid password for an hour or more, so
+# only ask for reauthentication when the rejection persists, and poll less
+# often meanwhile to avoid an account lockout from repeated failed logins
+_MAX_REJECTED_TIME = timedelta(hours=1)
+_REJECTED_INTERVAL = timedelta(minutes=15)
 
 type DexcomConfigEntry = ConfigEntry[DexcomCoordinator]
 
@@ -52,7 +54,7 @@ class DexcomCoordinator(DataUpdateCoordinator[GlucoseReading | None]):
         )
         self.dexcom = dexcom
         self._unchanged_polls = 0
-        self._account_errors = 0
+        self._rejected_since: datetime | None = None
 
     @override
     async def _async_update_data(self) -> GlucoseReading | None:
@@ -64,33 +66,36 @@ class DexcomCoordinator(DataUpdateCoordinator[GlucoseReading | None]):
                 self.dexcom.get_current_glucose_reading
             )
         except AccountError as error:
-            self._account_errors += 1
+            now = dt_util.utcnow()
+            if self._rejected_since is None:
+                self._rejected_since = now
             # During setup a retry would build a new coordinator and lose the
-            # count, so reauthenticate right away as before
+            # start time, so reauthenticate right away as before
             if (
-                self._account_errors >= _MAX_ACCOUNT_ERRORS
+                now - self._rejected_since >= _MAX_REJECTED_TIME
                 or self.config_entry.state is ConfigEntryState.SETUP_IN_PROGRESS
             ):
                 raise ConfigEntryAuthFailed(
                     translation_domain=DOMAIN,
                     translation_key="account_error",
                 ) from error
+            self.update_interval = _REJECTED_INTERVAL
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="account_rejected",
             ) from error
         except SessionError as error:
-            # Only consecutive rejections count
-            self._account_errors = 0
+            # Only an unbroken run of rejections counts
+            self._rejected_since = None
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="session_error",
             ) from error
         except Exception:
-            # Timeouts and other failures also break the streak
-            self._account_errors = 0
+            # Timeouts and other failures also end the run
+            self._rejected_since = None
             raise
-        self._account_errors = 0
+        self._rejected_since = None
         self.update_interval = self._next_interval(reading)
         return reading
 
