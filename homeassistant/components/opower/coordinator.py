@@ -1,6 +1,8 @@
 """Coordinator to handle Opower connections."""
 
 from collections import defaultdict
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, tzinfo
 from itertools import pairwise
@@ -230,6 +232,23 @@ class OpowerData:
     last_updated: datetime
 
 
+@contextmanager
+def _handle_opower_errors(
+    cannot_connect_key: str = "api_error",
+) -> Iterator[None]:
+    """Translate Opower auth and connection errors into coordinator exceptions."""
+    try:
+        yield
+    except (InvalidAuth, MfaChallenge) as err:
+        raise ConfigEntryAuthFailed from err
+    except CannotConnect as err:
+        raise UpdateFailed(
+            translation_domain=DOMAIN,
+            translation_key=cannot_connect_key,
+            translation_placeholders={"error": str(err)},
+        ) from err
+
+
 class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
     """Handle fetching Opower data, updating sensors and inserting statistics."""
 
@@ -288,92 +307,88 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
         self,
     ) -> dict[str, OpowerData]:
         """Fetch data from API endpoint."""
-        try:
+        with _handle_opower_errors("login_error"):
             # Login expires after a few minutes.
             # Given the infrequent updating (every 1h for realtime utilities,
             # every 12h otherwise) assume previous session has expired and
             # re-login.
             await self.api.async_login()
-        except (InvalidAuth, MfaChallenge) as err:
-            raise ConfigEntryAuthFailed from err
-        except CannotConnect as err:
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="login_error",
-                translation_placeholders={"error": str(err)},
-            ) from err
 
-        try:
-            accounts = await self.api.async_get_accounts()
-        except ApiException as err:
-            _LOGGER.error("Error getting accounts: %s", err)
-            raise
+        with _handle_opower_errors():
+            try:
+                accounts = await self.api.async_get_accounts()
+            except ApiException as err:
+                _LOGGER.error("Error getting accounts: %s", err)
+                raise
 
-        supports_realtime = self.api.utility.supports_realtime_usage()
-        has_realtime_accounts = supports_realtime and any(
-            account.read_resolution not in (ReadResolution.BILLING, ReadResolution.DAY)
-            for account in accounts
-        )
-        if supports_realtime:
-            self.update_interval = (
-                REALTIME_UPDATE_INTERVAL
-                if has_realtime_accounts
-                else FULL_UPDATE_INTERVAL
+            supports_realtime = self.api.utility.supports_realtime_usage()
+            has_realtime_accounts = supports_realtime and any(
+                account.read_resolution
+                not in (ReadResolution.BILLING, ReadResolution.DAY)
+                for account in accounts
             )
-
-        now = dt_util.utcnow()
-        if (
-            has_realtime_accounts
-            and self._last_full_update is not None
-            and self.data is not None
-            and now - self._last_full_update < FULL_UPDATE_INTERVAL
-        ):
-            (
-                last_changed_per_account,
-                updated_accounts,
-            ) = await self._insert_realtime_statistics(accounts)
-            updated_at = dt_util.utcnow()
-            result: dict[str, OpowerData] = {}
-            for account in accounts:
-                account_id = account.utility_account_id
-                prev = self.data.get(account_id)
-                result[account_id] = OpowerData(
-                    account=account,
-                    forecast=prev.forecast if prev else None,
-                    last_changed=last_changed_per_account.get(account_id),
-                    last_updated=(
-                        updated_at
-                        if account_id in updated_accounts or prev is None
-                        else prev.last_updated
-                    ),
+            if supports_realtime:
+                self.update_interval = (
+                    REALTIME_UPDATE_INTERVAL
+                    if has_realtime_accounts
+                    else FULL_UPDATE_INTERVAL
                 )
-            return result
 
-        try:
-            forecasts_list = await self.api.async_get_forecast()
-        except ApiException as err:
-            _LOGGER.error("Error getting forecasts: %s", err)
-            raise
+            now = dt_util.utcnow()
+            if (
+                has_realtime_accounts
+                and self._last_full_update is not None
+                and self.data is not None
+                and now - self._last_full_update < FULL_UPDATE_INTERVAL
+            ):
+                (
+                    last_changed_per_account,
+                    updated_accounts,
+                ) = await self._insert_realtime_statistics(accounts)
+                updated_at = dt_util.utcnow()
+                result: dict[str, OpowerData] = {}
+                for account in accounts:
+                    account_id = account.utility_account_id
+                    prev = self.data.get(account_id)
+                    result[account_id] = OpowerData(
+                        account=account,
+                        forecast=prev.forecast if prev else None,
+                        last_changed=last_changed_per_account.get(account_id),
+                        last_updated=(
+                            updated_at
+                            if account_id in updated_accounts or prev is None
+                            else prev.last_updated
+                        ),
+                    )
+                return result
 
-        forecasts = {f.account.utility_account_id: f for f in forecasts_list}
-        _LOGGER.debug("Updating sensor data with: %s", forecasts)
+            try:
+                forecasts_list = await self.api.async_get_forecast()
+            except ApiException as err:
+                _LOGGER.error("Error getting forecasts: %s", err)
+                raise
 
-        # Because Opower provides historical usage/cost with a delay of a couple of days
-        # we need to insert data into statistics.
-        last_changed_per_account, full_complete = await self._insert_statistics(
-            accounts
-        )
-        if full_complete:
-            self._last_full_update = now
-        return {
-            account.utility_account_id: OpowerData(
-                account=account,
-                forecast=forecasts.get(account.utility_account_id),
-                last_changed=last_changed_per_account.get(account.utility_account_id),
-                last_updated=dt_util.utcnow(),
+            forecasts = {f.account.utility_account_id: f for f in forecasts_list}
+            _LOGGER.debug("Updating sensor data with: %s", forecasts)
+
+            # Because Opower provides historical usage/cost with a delay of a couple of days
+            # we need to insert data into statistics.
+            last_changed_per_account, full_complete = await self._insert_statistics(
+                accounts
             )
-            for account in accounts
-        }
+            if full_complete:
+                self._last_full_update = now
+            return {
+                account.utility_account_id: OpowerData(
+                    account=account,
+                    forecast=forecasts.get(account.utility_account_id),
+                    last_changed=last_changed_per_account.get(
+                        account.utility_account_id
+                    ),
+                    last_updated=dt_util.utcnow(),
+                )
+                for account in accounts
+            }
 
     def _statistic_prefixes(self, account: Account) -> tuple[str, str]:
         """Return (id_prefix, name_prefix) for an account's statistics."""
