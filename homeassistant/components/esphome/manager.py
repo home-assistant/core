@@ -886,6 +886,9 @@ class ESPHomeManager:
                 cli.subscribe_serial_proxy_identity(self._async_serial_proxy_identity)
             )
 
+        # The device keeps wizard inputs in RAM only, and expects them before
+        # the subscription to Home Assistant states.
+        entry_data.async_send_wizard_inputs()
         cli.subscribe_home_assistant_states_and_services(
             on_state=entry_data.async_update_state,
             on_service_call=self.async_on_service_call,
