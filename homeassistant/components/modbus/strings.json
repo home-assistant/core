@@ -107,13 +107,11 @@
             "address": "[%key:component::modbus::config_subentries::device::step::sensor::data::address%]",
             "device_address": "[%key:component::modbus::config_subentries::device::step::sensor::data::device_address%]",
             "input_type": "Input type",
-            "title": "[%key:component::modbus::config_subentries::device::step::sensor::data::title%]",
-            "unique_id": "[%key:component::modbus::config_subentries::device::step::sensor::data::unique_id%]"
+            "title": "[%key:component::modbus::config_subentries::device::step::sensor::data::title%]"
           },
           "data_description": {
             "address": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::address%]",
-            "device_address": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::device_address%]",
-            "unique_id": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::unique_id%]"
+            "device_address": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::device_address%]"
           },
           "title": "Configure Modbus binary sensor"
         },
@@ -123,13 +121,11 @@
             "device_address": "[%key:component::modbus::config_subentries::device::step::sensor::data::device_address%]",
             "input_type": "Register type",
             "target_temp_register": "Target temperature register",
-            "title": "[%key:component::modbus::config_subentries::device::step::sensor::data::title%]",
-            "unique_id": "[%key:component::modbus::config_subentries::device::step::sensor::data::unique_id%]"
+            "title": "[%key:component::modbus::config_subentries::device::step::sensor::data::title%]"
           },
           "data_description": {
             "address": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::address%]",
-            "device_address": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::device_address%]",
-            "unique_id": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::unique_id%]"
+            "device_address": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::device_address%]"
           },
           "title": "Configure Modbus climate"
         },
@@ -138,13 +134,11 @@
             "address": "[%key:component::modbus::config_subentries::device::step::sensor::data::address%]",
             "device_address": "[%key:component::modbus::config_subentries::device::step::sensor::data::device_address%]",
             "input_type": "Input type",
-            "title": "[%key:component::modbus::config_subentries::device::step::sensor::data::title%]",
-            "unique_id": "[%key:component::modbus::config_subentries::device::step::sensor::data::unique_id%]"
+            "title": "[%key:component::modbus::config_subentries::device::step::sensor::data::title%]"
           },
           "data_description": {
             "address": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::address%]",
-            "device_address": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::device_address%]",
-            "unique_id": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::unique_id%]"
+            "device_address": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::device_address%]"
           },
           "title": "Configure Modbus cover"
         },
@@ -155,13 +149,11 @@
             "command_on": "[%key:component::modbus::config_subentries::device::step::switch::data::command_on%]",
             "device_address": "[%key:component::modbus::config_subentries::device::step::sensor::data::device_address%]",
             "title": "[%key:component::modbus::config_subentries::device::step::sensor::data::title%]",
-            "unique_id": "[%key:component::modbus::config_subentries::device::step::sensor::data::unique_id%]",
             "write_type": "[%key:component::modbus::config_subentries::device::step::switch::data::write_type%]"
           },
           "data_description": {
             "address": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::address%]",
-            "device_address": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::device_address%]",
-            "unique_id": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::unique_id%]"
+            "device_address": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::device_address%]"
           },
           "title": "Configure Modbus fan"
         },
@@ -172,13 +164,11 @@
             "command_on": "[%key:component::modbus::config_subentries::device::step::switch::data::command_on%]",
             "device_address": "[%key:component::modbus::config_subentries::device::step::sensor::data::device_address%]",
             "title": "[%key:component::modbus::config_subentries::device::step::sensor::data::title%]",
-            "unique_id": "[%key:component::modbus::config_subentries::device::step::sensor::data::unique_id%]",
             "write_type": "[%key:component::modbus::config_subentries::device::step::switch::data::write_type%]"
           },
           "data_description": {
             "address": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::address%]",
-            "device_address": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::device_address%]",
-            "unique_id": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::unique_id%]"
+            "device_address": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::device_address%]"
           },
           "title": "Configure Modbus light"
         },
@@ -209,13 +199,11 @@
             "device_address": "Unit ID",
             "input_type": "Register type",
             "title": "Name",
-            "unique_id": "Unique ID",
             "unit_of_measurement": "Unit of measurement"
           },
           "data_description": {
             "address": "The register address from the device documentation.",
-            "device_address": "The Modbus unit ID, usually 1.",
-            "unique_id": "Optional stable identifier for this entity."
+            "device_address": "The Modbus unit ID, usually 1."
           },
           "title": "Configure Modbus sensor"
         },
@@ -226,13 +214,11 @@
             "command_on": "On value",
             "device_address": "[%key:component::modbus::config_subentries::device::step::sensor::data::device_address%]",
             "title": "[%key:component::modbus::config_subentries::device::step::sensor::data::title%]",
-            "unique_id": "[%key:component::modbus::config_subentries::device::step::sensor::data::unique_id%]",
             "write_type": "Write type"
           },
           "data_description": {
             "address": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::address%]",
-            "device_address": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::device_address%]",
-            "unique_id": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::unique_id%]"
+            "device_address": "[%key:component::modbus::config_subentries::device::step::sensor::data_description::device_address%]"
           },
           "title": "Configure Modbus switch"
         },

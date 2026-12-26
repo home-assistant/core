@@ -54,6 +54,7 @@ from .const import (
     CONF_TARGET_TEMP,
     CONF_TITLE,
     CONF_WRITE_TYPE,
+    DATA_MODBUS_HUBS,
     DOMAIN,
     RTUOVERTCP,
     SERIAL,
@@ -263,6 +264,15 @@ class ModbusConfigFlow(ConfigFlow, domain=DOMAIN):
         else:
             match[CONF_HOST] = normalized[CONF_HOST]
         self._async_abort_entries_match(match)
+        names = {
+            *self.hass.data.get(DATA_MODBUS_HUBS, {}),
+            *(entry.data[CONF_NAME] for entry in self._async_current_entries()),
+        }
+        base_name = normalized[CONF_NAME]
+        index = 1
+        while normalized[CONF_NAME] in names:
+            index += 1
+            normalized[CONF_NAME] = f"{base_name} {index}"
         return self.async_create_entry(title=normalized[CONF_NAME], data=normalized)
 
     async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:
@@ -417,7 +427,7 @@ class ModbusDeviceSubentryFlow(ConfigSubentryFlow):
             except probatio.Invalid:
                 errors["base"] = "invalid_device"
             else:
-                data.setdefault(CONF_UNIQUE_ID, ulid_now())
+                data[CONF_UNIQUE_ID] = ulid_now()
                 self._entities.append({CONF_ENTITY_PLATFORM: platform.value, **data})
                 return self._show_next_menu()
         return self.async_show_form(
