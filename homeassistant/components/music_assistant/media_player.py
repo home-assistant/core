@@ -27,6 +27,7 @@ from music_assistant_models.errors import MediaNotFoundError, MusicAssistantErro
 from music_assistant_models.event import MassEvent
 from music_assistant_models.media_items import ItemMapping, MediaItemType
 from music_assistant_models.player_queue import PlayerQueue
+from yarl import URL
 
 from homeassistant.components import media_source, tts
 from homeassistant.components.media_player import (
@@ -48,7 +49,7 @@ from homeassistant.components.media_player import (
 from homeassistant.const import ATTR_NAME, STATE_OFF, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant, ServiceResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers import entity_registry as er, network
+from homeassistant.helpers import entity_registry as er, http, network
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.dt import utc_from_timestamp
 
@@ -933,21 +934,18 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
         """Only send private URLs to unambiguously internal clients."""
         if not network.is_internal_request(self.hass):
             return False
-        if not self.hass.config.external_url:
+        if not (external_url := self.hass.config.external_url):
             return True
 
         # With split DNS the same host and port can also serve remote clients.
+        if (request := http.current_request.get()) is None:
+            return False
         try:
-            network.get_url(
-                self.hass,
-                require_current_request=True,
-                allow_internal=False,
-                allow_cloud=False,
-                allow_ip=True,
-            )
-        except network.NoURLAvailableError:
-            return True
-        return False
+            current = request.url
+            external = URL(external_url)
+        except ValueError:
+            return False
+        return (current.host, current.port) != (external.host, external.port)
 
     def _proxy_thumbnail(self, item: BrowseMedia) -> None:
         """Route Music Assistant's local artwork through Home Assistant."""

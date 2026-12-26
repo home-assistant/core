@@ -2302,18 +2302,40 @@ async def test_search_media_acts_as_calling_user(
 
 
 @pytest.mark.parametrize(
-    ("external_url", "expected_prefix"),
+    ("internal_url", "external_url", "expected_prefix"),
     [
-        pytest.param(None, "http://localhost:8095/", id="internal-only"),
         pytest.param(
-            "https://remote.example.org", "http://localhost:8095/", id="distinct"
+            "https://ha.example.org", None, "http://localhost:8095/", id="internal-only"
         ),
         pytest.param(
-            "https://ha.example.org:8443", "http://localhost:8095/", id="other-port"
+            "https://ha.example.org",
+            "https://remote.example.org",
+            "http://localhost:8095/",
+            id="distinct",
         ),
-        pytest.param("https://ha.example.org", "/api/media_player_proxy/", id="shared"),
         pytest.param(
-            "https://ha.example.org:443/", "/api/media_player_proxy/", id="default-port"
+            "https://ha.example.org",
+            "https://ha.example.org:8443",
+            "http://localhost:8095/",
+            id="other-port",
+        ),
+        pytest.param(
+            "https://ha.example.org",
+            "https://ha.example.org",
+            "/api/media_player_proxy/",
+            id="shared",
+        ),
+        pytest.param(
+            "https://ha.example.org",
+            "https://ha.example.org:443/",
+            "/api/media_player_proxy/",
+            id="default-port",
+        ),
+        pytest.param(
+            "http://localhost:8123",
+            "https://remote.example.org",
+            "http://localhost:8095/",
+            id="localhost",
         ),
     ],
 )
@@ -2321,6 +2343,7 @@ async def test_internal_thumbnails(
     hass: HomeAssistant,
     music_assistant_client: MagicMock,
     hass_ws_client: WebSocketGenerator,
+    internal_url: str,
     external_url: str | None,
     expected_prefix: str,
 ) -> None:
@@ -2330,21 +2353,21 @@ async def test_internal_thumbnails(
     tracks = create_library_tracks_from_fixture()[:1]
     music_assistant_client.music.get_library_tracks.return_value = tracks
     music_assistant_client.get_media_item_image_url.return_value = artwork
-    hass.config.internal_url = "https://ha.example.org"
+    hass.config.api = MagicMock(use_ssl=False, port=8123, local_ip="192.168.1.10")
+    hass.config.internal_url = internal_url
     hass.config.external_url = external_url
-    request = MagicMock(
-        headers={"Host": "ha.example.org"}, url=URL(hass.config.internal_url)
-    )
+    url = URL(internal_url)
+    request = MagicMock(headers={"Host": url.raw_authority}, url=url)
     ws = await hass_ws_client(hass)
     with (
-        patch("homeassistant.helpers.network.http") as network_http,
+        patch("homeassistant.helpers.http.current_request") as current_request,
         patch.object(
             music_assistant_client.music,
             "search",
             return_value=SearchResults(tracks=tracks),
         ),
     ):
-        network_http.current_request.get.return_value = request
+        current_request.get.return_value = request
         await ws.send_json_auto_id(
             {
                 "type": "media_player/browse_media",
