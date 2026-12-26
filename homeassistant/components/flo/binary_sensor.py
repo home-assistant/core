@@ -44,7 +44,7 @@ class FloPendingAlertsBinarySensor(FloEntity, BinarySensorEntity):
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
     _attr_translation_key = "pending_system_alerts"
 
-    def __init__(self, device):
+    def __init__(self, device) -> None:
         """Initialize the pending alerts binary sensor."""
         super().__init__("pending_system_alerts", device)
 
@@ -73,7 +73,7 @@ class FloWaterDetectedBinarySensor(FloEntity, BinarySensorEntity):
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
     _attr_translation_key = "water_detected"
 
-    def __init__(self, device):
+    def __init__(self, device) -> None:
         """Initialize the pending alerts binary sensor."""
         super().__init__("water_detected", device)
 

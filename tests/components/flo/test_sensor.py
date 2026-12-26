@@ -11,10 +11,15 @@ from homeassistant.components.homeassistant import (
     HomeAssistantService,
 )
 from homeassistant.components.sensor import (
+    SensorDeviceClass,
     SensorEntityCapabilityAttribute,
     SensorStateClass,
 )
-from homeassistant.const import STATE_UNKNOWN, CommonServiceArgument
+from homeassistant.const import (
+    STATE_UNKNOWN,
+    CommonServiceArgument,
+    EntityStateAttribute,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
@@ -28,7 +33,7 @@ async def test_sensors(hass: HomeAssistant, config_entry: MockConfigEntry) -> No
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    # we should have 5 entities for the valve
+    # we should have 10 entities for the valve
     assert (
         hass.states.get("sensor.smart_water_shutoff_current_system_mode").state
         == "home"
@@ -42,6 +47,51 @@ async def test_sensors(hass: HomeAssistant, config_entry: MockConfigEntry) -> No
             SensorEntityCapabilityAttribute.STATE_CLASS
         ]
         == SensorStateClass.TOTAL_INCREASING
+    )
+
+    last_event = hass.states.get("sensor.smart_water_shutoff_last_water_event")
+    assert last_event is not None
+    assert last_event.state == "2.4"
+    assert (
+        last_event.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
+
+    assert (
+        hass.states.get("sensor.smart_water_shutoff_last_water_event_fixture").state
+        == "Faucet"
+    )
+
+    last_event_duration = hass.states.get(
+        "sensor.smart_water_shutoff_last_water_event_duration"
+    )
+    assert last_event_duration is not None
+    assert last_event_duration.state == "158"
+    assert (
+        last_event_duration.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.DURATION
+    )
+    assert (
+        last_event_duration.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
+
+    last_event_start = hass.states.get(
+        "sensor.smart_water_shutoff_last_water_event_start"
+    )
+    assert last_event_start is not None
+    assert last_event_start.state == "2026-07-12T14:12:03+00:00"
+    assert (
+        last_event_start.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.TIMESTAMP
+    )
+
+    last_event_end = hass.states.get("sensor.smart_water_shutoff_last_water_event_end")
+    assert last_event_end is not None
+    assert last_event_end.state == "2026-07-12T14:14:41+00:00"
+    assert (
+        last_event_end.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.TIMESTAMP
     )
 
     assert hass.states.get("sensor.smart_water_shutoff_water_flow_rate").state == "0"
@@ -94,6 +144,104 @@ async def test_sensors(hass: HomeAssistant, config_entry: MockConfigEntry) -> No
     )
 
 
+def _events_payload(*events: dict[str, object]) -> str:
+    """Build a Flo Detect events response for the shutoff valve."""
+    return json.dumps(
+        {"items": [{"macAddress": "111111111111", "events": list(events)}]}
+    )
+
+
+@pytest.mark.parametrize(
+    ("flodetect_events_response", "expected_gallons"),
+    [
+        pytest.param(
+            _events_payload(
+                {"id": "evt-blank", "totalGal": 99},
+                {
+                    "id": "evt-invalid",
+                    "endAt": "not-a-timestamp",
+                    "totalGal": 50,
+                },
+                {
+                    "id": "evt-start-only",
+                    "startAt": "2026-07-12T12:00:00-04:00",
+                    "totalGal": 1.1,
+                },
+                {
+                    "id": "evt-older",
+                    "endAt": "2026-07-12T10:14:41-04:00",
+                    "totalGal": 2.4,
+                },
+            ),
+            "1.1",
+            id="skips_unusable_timestamps",
+        ),
+        pytest.param(
+            _events_payload({"id": "evt-blank", "totalGal": 99}),
+            STATE_UNKNOWN,
+            id="no_usable_timestamp",
+        ),
+    ],
+    indirect=["flodetect_events_response"],
+)
+@pytest.mark.usefixtures("aioclient_mock_fixture")
+async def test_last_event_ignores_unusable_timestamps(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    expected_gallons: str,
+) -> None:
+    """Missing or unparsable event times do not fail the update."""
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (
+        hass.states.get("sensor.smart_water_shutoff_last_water_event").state
+        == expected_gallons
+    )
+    assert hass.states.get("sensor.smart_water_shutoff_current_system_mode").state == (
+        "home"
+    )
+
+
+@pytest.mark.parametrize(
+    "flodetect_events_response",
+    [
+        _events_payload(
+            {"id": "naive", "endAt": "2026-07-14T00:00:00", "totalGal": 9},
+            {
+                "id": "aware",
+                "endAt": "2026-07-13T00:00:00Z",
+                "startAt": "not-a-timestamp",
+                "totalGal": 2.4,
+            },
+        )
+    ],
+    indirect=True,
+)
+@pytest.mark.usefixtures("aioclient_mock_fixture")
+async def test_last_event_skips_naive_timestamp(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """A timestamp with no timezone is ignored, even when it is later."""
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.smart_water_shutoff_last_water_event").state == "2.4"
+    assert (
+        hass.states.get("sensor.smart_water_shutoff_last_water_event_start").state
+        == STATE_UNKNOWN
+    )
+    assert (
+        hass.states.get("sensor.smart_water_shutoff_last_water_event_end").state
+        == "2026-07-13T00:00:00+00:00"
+    )
+    assert hass.states.get("sensor.smart_water_shutoff_current_system_mode").state == (
+        "home"
+    )
+
+
 @pytest.mark.usefixtures("aioclient_mock_fixture")
 async def test_manual_update_entity(
     hass: HomeAssistant,
@@ -118,7 +266,7 @@ async def test_manual_update_entity(
         },
         blocking=True,
     )
-    assert aioclient_mock.call_count == call_count + 3
+    assert aioclient_mock.call_count == call_count + 4
 
 
 @pytest.mark.parametrize("device_info_response", [225, 212, 220], indirect=True)
