@@ -1,9 +1,10 @@
 {
   "config": {
     "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_service%]",
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "invalid_host": "[%key:common::config_flow::error::invalid_host%]",
+      "unique_id_mismatch": "The Vallox unit at this address is not the one that was originally set up. If you replaced your unit, remove the old one from Home Assistant and add the new one.",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "error": {
