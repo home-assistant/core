@@ -24,6 +24,7 @@ from pytest_homeassistant.common import (
     MockPlatform,
     async_capture_events,
     async_fire_time_changed,
+    async_test_home_assistant,
     flush_store,
     help_test_all,
     import_and_test_deprecated_constant,
@@ -1593,7 +1594,7 @@ async def test_saving_and_loading(
             ],
         },
         "key": "core.config_entries",
-        "minor_version": 5,
+        "minor_version": 6,
         "version": 1,
     }
 
@@ -10595,6 +10596,48 @@ async def test_migration_from_1_2(
             ]
         },
     }
+
+
+async def test_migration_from_1_5_makes_file_private(tmp_path: Path) -> None:
+    """Test a file written before version 1.6 is rewritten with mode 0600."""
+    data = {"entries": [{"data": {"password": "secret"}}]}
+    path = tmp_path / ".storage" / config_entries.STORAGE_KEY
+    path.parent.mkdir()
+    path.write_text(
+        json_dumps(
+            {
+                "version": 1,
+                "minor_version": 5,
+                "key": config_entries.STORAGE_KEY,
+                "data": data,
+            }
+        )
+    )
+    path.chmod(0o644)
+
+    async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
+        store = config_entries.ConfigEntryStore(hass)
+        assert await store.async_load() == data
+        mode = (await hass.async_add_executor_job(path.stat)).st_mode
+        assert mode & 0o777 == 0o600
+        stored = await hass.async_add_executor_job(path.read_text)
+        assert json_loads(stored)["data"] == data
+        await hass.async_stop(force=True)
+
+
+async def test_saving_makes_file_private(tmp_path: Path) -> None:
+    """Test the config entries file is written with mode 0600."""
+    data = {"entries": [{"data": {"password": "secret"}}]}
+    path = tmp_path / ".storage" / config_entries.STORAGE_KEY
+
+    async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
+        store = config_entries.ConfigEntryStore(hass)
+        await store.async_save(data)
+        mode = (await hass.async_add_executor_job(path.stat)).st_mode
+        assert mode & 0o777 == 0o600
+        stored = await hass.async_add_executor_job(path.read_text)
+        assert json_loads(stored)["data"] == data
+        await hass.async_stop(force=True)
 
 
 @pytest.mark.parametrize("load_registries", [False])

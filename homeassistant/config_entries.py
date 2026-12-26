@@ -145,7 +145,7 @@ HANDLERS: Registry[str, type[ConfigFlow]] = Registry()
 
 STORAGE_KEY = "core.config_entries"
 STORAGE_VERSION = 1
-STORAGE_VERSION_MINOR = 5
+STORAGE_VERSION_MINOR = 6
 
 SAVE_DELAY = 1
 
@@ -2294,6 +2294,8 @@ class ConfigEntryStore(storage.Store[dict[str, list[dict[str, Any]]]]):
             STORAGE_VERSION,
             STORAGE_KEY,
             minor_version=STORAGE_VERSION_MINOR,
+            # Config entries can contain credentials in plaintext.
+            private=True,
         )
 
     @override
@@ -2343,6 +2345,9 @@ class ConfigEntryStore(storage.Store[dict[str, list[dict[str, Any]]]]):
                 # Version 1.4 adds config subentries
                 for entry in data["entries"]:
                     entry.setdefault("subentries", entry.get("subentries", {}))
+
+            # Version 1.6 does not change the data. The minor version was bumped
+            # so that existing files are rewritten once with mode 0600.
 
         if old_major_version > 1:
             raise NotImplementedError
