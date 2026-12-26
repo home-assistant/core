@@ -77,6 +77,7 @@ _LOGGER = logging.getLogger(__name__)
 
 _FFMPEG = "ffmpeg"
 _AUTH = "auth"
+_MIN_REOFFER_VERSION = AwesomeVersion("1.10.0")
 # Mirrors go2rtc 1.9.15+, which masks the userinfo of URLs in its API responses
 _USERINFO = re.compile(r"://[A-Za-z0-9\-._~!$&'()*+,;=%:]+@")
 
@@ -272,7 +273,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: Go2RtcConfigEntry) -> No
 
     ir.async_delete_issue(hass, DOMAIN, "unsupported_version")
 
-    provider = entry.runtime_data = WebRTCProvider(hass, url, session, client)
+    provider = entry.runtime_data = WebRTCProvider(hass, url, session, client, version)
     await provider.initialize()
     entry.async_on_unload(async_register_webrtc_provider(hass, provider))
 
@@ -287,12 +288,14 @@ async def _get_binary(hass: HomeAssistant) -> str | None:
     return await hass.async_add_executor_job(shutil.which, "go2rtc")
 
 
-@dataclass(frozen=True)
+@dataclass(slots=True)
 class _SessionInfo:
     """Session info."""
 
     ws_client: Go2RtcWsClient
     camera: Camera
+    offer_sent: bool = False
+    """Whether the first offer was sent, so a closed connection is a lost one."""
 
 
 class WebRTCProvider(CameraWebRTCProvider):
@@ -304,12 +307,14 @@ class WebRTCProvider(CameraWebRTCProvider):
         url: str,
         session: ClientSession,
         rest_client: Go2RtcRestClient,
+        version: AwesomeVersion,
     ) -> None:
         """Initialize the WebRTC provider."""
         self._hass = hass
         self._url = url
         self._session = session
         self._rest_client = rest_client
+        self._version = version
         self._sessions: dict[str, _SessionInfo] = {}
         self._supported_schemes: set[str] = set()
         self._added_stream_sources: dict[str, str] = {}
@@ -344,7 +349,7 @@ class WebRTCProvider(CameraWebRTCProvider):
         ws_client = Go2RtcWsClient(
             self._session, self._url, source=get_camera_identifier(camera)
         )
-        self._sessions[session_id] = _SessionInfo(
+        self._sessions[session_id] = session_info = _SessionInfo(
             ws_client=ws_client,
             camera=camera,
         )
@@ -392,6 +397,7 @@ class WebRTCProvider(CameraWebRTCProvider):
         ws_client.subscribe(on_messages)
         config = camera.async_get_webrtc_client_configuration()
         await ws_client.send(WebRTCOffer(offer_sdp, config.configuration.ice_servers))
+        session_info.offer_sent = True
 
     @override
     async def async_on_webrtc_candidate(
@@ -399,10 +405,49 @@ class WebRTCProvider(CameraWebRTCProvider):
     ) -> None:
         """Handle the WebRTC candidate."""
 
-        if session_info := self._sessions.get(session_id):
-            await session_info.ws_client.send(WebRTCCandidate(candidate.candidate))
-        else:
+        if not (session_info := self._sessions.get(session_id)):
             _LOGGER.debug("Unknown session %s. Ignoring candidate", session_id)
+            return
+        # send() would reconnect, but go2rtc ties the session to the lost connection
+        if session_info.offer_sent and not session_info.ws_client.connected:
+            _LOGGER.debug(
+                "Session %s lost its go2rtc connection. Ignoring candidate", session_id
+            )
+            return
+        await session_info.ws_client.send(WebRTCCandidate(candidate.candidate))
+
+    @property
+    @override
+    def supports_webrtc_reoffer(self) -> bool:
+        """Return if the go2rtc server can renegotiate an existing session."""
+        return self._version >= _MIN_REOFFER_VERSION
+
+    @override
+    async def async_handle_webrtc_reoffer(
+        self, session_id: str, offer_sdp: str
+    ) -> None:
+        """Handle a WebRTC re-offer for an existing session."""
+        if not (session_info := self._sessions.get(session_id)):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="reoffer_unknown_session",
+            )
+        # send() would reconnect and go2rtc would answer from a new PeerConnection
+        if not session_info.ws_client.connected:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="reoffer_not_connected",
+            )
+        config = session_info.camera.async_get_webrtc_client_configuration()
+        try:
+            await session_info.ws_client.send(
+                WebRTCOffer(offer_sdp, config.configuration.ice_servers)
+            )
+        except Go2RtcClientError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="reoffer_not_connected",
+            ) from err
 
     @callback
     @override

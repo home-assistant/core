@@ -54,6 +54,8 @@ class CameraEntityCapabilities:
     """Capabilities declared by a camera entity."""
 
     two_way_audio: bool = False
+    webrtc_reoffer: bool = False
+    """Only used for native WebRTC; otherwise the WebRTC provider decides."""
 
 
 @dataclass(frozen=True)
@@ -62,6 +64,7 @@ class CameraCapabilities:
 
     frontend_stream_types: set[StreamType]
     two_way_audio: bool = False
+    webrtc_reoffer: bool = False
 
 
 async def async_get_still_stream(
@@ -502,6 +505,25 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         else:
             raise HomeAssistantError("Cannot handle WebRTC candidate")
 
+    async def async_handle_webrtc_reoffer(
+        self, session_id: str, offer_sdp: str
+    ) -> None:
+        """Handle a WebRTC re-offer for an existing session.
+
+        Return the answer via the send_message callback of the session's offer.
+        Raise HomeAssistantError or send WebRTCError if the re-offer is
+        refused; the session continues unchanged. It is only called after the
+        earlier offers were answered or refused.
+        Integrations with a native WebRTC implementation override this and
+        declare webrtc_reoffer in their camera entity capabilities.
+        """
+        if self._webrtc_provider:
+            await self._webrtc_provider.async_handle_webrtc_reoffer(
+                session_id, offer_sdp
+            )
+            return
+        raise HomeAssistantError("Camera does not support WebRTC re-offer")
+
     @callback
     def close_webrtc_session(self, session_id: str) -> None:
         """Close a WebRTC session."""
@@ -523,6 +545,14 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
                 if self._webrtc_provider:
                     frontend_stream_types.add(StreamType.WEB_RTC)
 
+        if self._supports_native_async_webrtc:
+            webrtc_reoffer = self.camera_entity_capabilities.webrtc_reoffer
+        else:
+            webrtc_reoffer = (
+                self._webrtc_provider is not None
+                and self._webrtc_provider.supports_webrtc_reoffer
+            )
+
         return CameraCapabilities(
             frontend_stream_types,
             # Two way audio is only available over WebRTC
@@ -532,6 +562,9 @@ class Camera(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
                 and async_is_preview_feature_enabled(
                     self.hass, DOMAIN, PREVIEW_FEATURE_TWO_WAY_AUDIO
                 )
+            ),
+            webrtc_reoffer=(
+                webrtc_reoffer and StreamType.WEB_RTC in frontend_stream_types
             ),
         )
 

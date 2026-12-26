@@ -471,6 +471,24 @@ async def test_on_candidate(
 
 
 @pytest.mark.usefixtures("init_integration")
+async def test_on_candidate_after_connection_lost(
+    ws_client: Mock,
+    init_test_integration: MockCamera,
+) -> None:
+    """Test a candidate does not reconnect a session that lost its connection."""
+    camera = init_test_integration
+    await camera.async_handle_async_webrtc_offer(OFFER_SDP, "session_id", Mock())
+    ws_client.send.reset_mock()
+    ws_client.connected = False
+
+    await camera.async_on_webrtc_candidate(
+        "session_id", RTCIceCandidateInit("candidate")
+    )
+
+    ws_client.send.assert_not_called()
+
+
+@pytest.mark.usefixtures("init_integration")
 async def test_on_candidate_during_stream_source_sync(
     rest_client: AsyncMock,
     ws_client: Mock,
@@ -489,6 +507,7 @@ async def test_on_candidate_during_stream_source_sync(
         return streams
 
     rest_client.streams.list.side_effect = list_streams
+    ws_client.connected = False
 
     await camera.async_handle_async_webrtc_offer(OFFER_SDP, session_id, Mock())
 
@@ -541,6 +560,111 @@ async def test_unexpected_error_during_stream_source_sync(
     provider = camera.webrtc_provider
     assert isinstance(provider, WebRTCProvider)
     assert not provider._sessions
+
+
+async def _start_answered_session(
+    camera: MockCamera, ws_client: Mock, send_message: Mock
+) -> Callable[[ReceiveMessages], None]:
+    """Start a session, answer its offer and return the go2rtc message callback."""
+    await camera.async_handle_async_webrtc_offer(OFFER_SDP, "session_id", send_message)
+    on_messages = ws_client.subscribe.call_args[0][0]
+    on_messages(WebRTCAnswer(ANSWER_SDP))
+    send_message.assert_called_once_with(HAWebRTCAnswer(ANSWER_SDP))
+    send_message.reset_mock()
+    ws_client.connected = True
+    return on_messages
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_reoffer(
+    ws_client: Mock,
+    init_test_integration: MockCamera,
+) -> None:
+    """Test a re-offer is sent on the session's connection."""
+    camera = init_test_integration
+    send_message = Mock(spec_set=WebRTCSendMessage)
+    on_messages = await _start_answered_session(camera, ws_client, send_message)
+    ws_client.reset_mock()
+
+    await camera.async_handle_webrtc_reoffer("session_id", "new_offer")
+
+    ws_client.send.assert_called_once_with(
+        WebRTCOffer(
+            "new_offer",
+            camera.async_get_webrtc_client_configuration().configuration.ice_servers,
+        )
+    )
+    ws_client.subscribe.assert_not_called()
+    on_messages(WebRTCAnswer("new_answer"))
+    send_message.assert_called_once_with(HAWebRTCAnswer("new_answer"))
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_reoffer_send_failed(
+    ws_client: Mock,
+    init_test_integration: MockCamera,
+) -> None:
+    """Test a re-offer that cannot be sent raises."""
+    camera = init_test_integration
+    await _start_answered_session(camera, ws_client, Mock(spec_set=WebRTCSendMessage))
+    ws_client.send.side_effect = Go2RtcClientError("closed")
+
+    with pytest.raises(HomeAssistantError, match="connection .* is closed"):
+        await camera.async_handle_webrtc_reoffer("session_id", "new_offer")
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_reoffer_unknown_session(
+    ws_client: Mock,
+    init_test_integration: MockCamera,
+) -> None:
+    """Test a re-offer for an unknown session raises."""
+    with pytest.raises(HomeAssistantError, match="session does not exist"):
+        await init_test_integration.async_handle_webrtc_reoffer("unknown", "new_offer")
+
+    ws_client.send.assert_not_called()
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_reoffer_disconnected(
+    ws_client: Mock,
+    init_test_integration: MockCamera,
+) -> None:
+    """Test a re-offer on a disconnected websocket client raises."""
+    camera = init_test_integration
+    await camera.async_handle_async_webrtc_offer(OFFER_SDP, "session_id", Mock())
+    ws_client.reset_mock()
+    ws_client.connected = False
+
+    with pytest.raises(HomeAssistantError, match="connection .* is closed"):
+        await camera.async_handle_webrtc_reoffer("session_id", "new_offer")
+
+    ws_client.send.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("version", "expected"),
+    [
+        pytest.param("1.9.14", False, id="below_minimum"),
+        pytest.param("1.10.0", True, id="minimum"),
+        pytest.param("1.11.0", True, id="above_minimum"),
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_supports_webrtc_reoffer(
+    hass: HomeAssistant,
+    rest_client: AsyncMock,
+    version: str,
+    expected: bool,
+) -> None:
+    """Test re-offer support depends on the go2rtc server version."""
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    await hass.config_entries.async_unload(entry.entry_id)
+    rest_client.validate_server_version.return_value = AwesomeVersion(version)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.runtime_data.supports_webrtc_reoffer is expected
 
 
 @pytest.mark.usefixtures("init_integration")
