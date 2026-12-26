@@ -23,11 +23,28 @@ requirements_test.txt @home-assistant/core
 /homeassistant/backports/ @home-assistant/core
 /homeassistant/helpers/ @home-assistant/core
 /homeassistant/scripts/ @home-assistant/core
+/homeassistant/strings.json @home-assistant/core
 /homeassistant/util/ @home-assistant/core
 /packages/hassfest/ @home-assistant/core
 /packages/pylint-homeassistant/ @home-assistant/core
 /packages/pytest-homeassistant/ @home-assistant/core
 /script/ @home-assistant/core
+/tests/*.py @home-assistant/core
+/tests/auth/ @home-assistant/core
+/tests/e2e/ @home-assistant/core
+/tests/fixtures/ @home-assistant/core
+/tests/helpers/ @home-assistant/core
+/tests/mypy_plugins/ @home-assistant/core
+/tests/non_packaged_scripts/ @home-assistant/core
+/tests/pylint/ @home-assistant/core
+/tests/resources/ @home-assistant/core
+/tests/ruff.toml @home-assistant/core
+/tests/script/ @home-assistant/core
+/tests/scripts/ @home-assistant/core
+/tests/snapshots/ @home-assistant/core
+/tests/test_util/ @home-assistant/core
+/tests/testing_config/ @home-assistant/core
+/tests/util/ @home-assistant/core
 
 # Home Assistant Supervisor
 .dockerignore @home-assistant/supervisor
