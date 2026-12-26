@@ -68,6 +68,7 @@ from homeassistant.const import (
     TargetKey,
 )
 from homeassistant.core import HomeAssistant, State, callback, split_entity_id
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
@@ -203,7 +204,12 @@ class Switch(HomeAccessory):
     def __init__(self, *args: Any) -> None:
         """Initialize a Switch accessory object."""
         super().__init__(*args, category=CATEGORY_SWITCH)
-        self._domain, self._object_id = split_entity_id(self.entity_id)
+        self._domain, object_id = split_entity_id(self.entity_id)
+        if self._domain == "script":
+            # A script's own action is named after its unique ID, which stays the
+            # same when the entity ID is changed.
+            entry = er.async_get(self.hass).async_get(self.entity_id)
+            self._script_action = entry.unique_id if entry else object_id
         state = self.hass.states.get(self.entity_id)
         assert state
 
@@ -235,7 +241,7 @@ class Switch(HomeAccessory):
 
         params: dict[str, Any] = {TargetKey.ENTITY_ID: self.entity_id}
         if self._domain == "script":
-            service = self._object_id
+            service = self._script_action
             params = {}
         elif value:
             service = SWITCH_TURN_ON_SERVICES[self._domain]
