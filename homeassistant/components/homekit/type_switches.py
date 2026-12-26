@@ -44,7 +44,6 @@ from homeassistant.components.lawn_mower import (
 )
 from homeassistant.components.remote import DOMAIN as REMOTE_DOMAIN, RemoteService
 from homeassistant.components.scene import DOMAIN as SCENE_DOMAIN, SceneService
-from homeassistant.components.script import DOMAIN as SCRIPT_DOMAIN, ScriptService
 from homeassistant.components.select import (
     DOMAIN as SELECT_DOMAIN,
     SelectEntityCapabilityAttribute,
@@ -69,6 +68,7 @@ from homeassistant.const import (
     TargetKey,
 )
 from homeassistant.core import HomeAssistant, State, callback, split_entity_id
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
@@ -138,7 +138,6 @@ SWITCH_TURN_ON_SERVICES: dict[str, str] = {
     INPUT_BUTTON_DOMAIN: InputButtonService.PRESS,
     REMOTE_DOMAIN: RemoteService.TURN_ON,
     SCENE_DOMAIN: SceneService.TURN_ON,
-    SCRIPT_DOMAIN: ScriptService.TURN_ON,
     SWITCH_DOMAIN: SwitchService.TURN_ON,
 }
 
@@ -205,7 +204,12 @@ class Switch(HomeAccessory):
     def __init__(self, *args: Any) -> None:
         """Initialize a Switch accessory object."""
         super().__init__(*args, category=CATEGORY_SWITCH)
-        self._domain = split_entity_id(self.entity_id)[0]
+        self._domain, object_id = split_entity_id(self.entity_id)
+        if self._domain == "script":
+            # A script's own action is named after its unique ID, which stays the
+            # same when the entity ID is changed.
+            entry = er.async_get(self.hass).async_get(self.entity_id)
+            self._script_action = entry.unique_id if entry else object_id
         state = self.hass.states.get(self.entity_id)
         assert state
 
@@ -236,7 +240,10 @@ class Switch(HomeAccessory):
             return
 
         params: dict[str, Any] = {TargetKey.ENTITY_ID: self.entity_id}
-        if value:
+        if self._domain == "script":
+            service = self._script_action
+            params = {}
+        elif value:
             service = SWITCH_TURN_ON_SERVICES[self._domain]
         else:
             service = SWITCH_TURN_OFF_SERVICES[self._domain]

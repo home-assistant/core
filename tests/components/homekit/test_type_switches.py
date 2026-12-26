@@ -38,7 +38,7 @@ from homeassistant.components.lawn_mower import (
     LawnMowerService,
 )
 from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN, NumberService
-from homeassistant.components.script import DOMAIN as SCRIPT_DOMAIN, ScriptService
+from homeassistant.components.script import DOMAIN as SCRIPT_DOMAIN
 from homeassistant.components.select import (
     SelectEntityCapabilityAttribute,
     SelectService,
@@ -52,6 +52,7 @@ from homeassistant.components.vacuum import (
 )
 from homeassistant.components.valve import ValveService
 from homeassistant.const import (
+    ATTR_ENTITY_ID,
     ATTR_SERVICE,
     CONF_TYPE,
     STATE_CLOSED,
@@ -557,9 +558,10 @@ async def test_reset_switch(
 
 
 async def test_script_switch(
-    hass: HomeAssistant, hk_driver: HomeDriver, events: list[Event]
+    hass: HomeAssistant, hk_driver, events: list[Event]
 ) -> None:
     """Test if script switch accessory is reset correctly."""
+    domain = "script"
     entity_id = "script.test"
 
     hass.states.async_set(entity_id, None)
@@ -571,16 +573,15 @@ async def test_script_switch(
     assert acc.activate_only is True
     assert acc.char_on.value is False
 
-    call_turn_on = async_mock_service(hass, SCRIPT_DOMAIN, ScriptService.TURN_ON)
-    call_turn_off = async_mock_service(hass, SCRIPT_DOMAIN, ScriptService.TURN_OFF)
+    call_turn_on = async_mock_service(hass, domain, "test")
+    call_turn_off = async_mock_service(hass, domain, "turn_off")
 
     acc.char_on.client_update_value(True)
     await hass.async_block_till_done()
     assert acc.char_on.value is True
     assert call_turn_on
-    assert call_turn_on[0].data == {TargetKey.ENTITY_ID: entity_id}
+    assert call_turn_on[0].data == {}
     assert len(events) == 1
-    assert events[-1].data[ATTR_SERVICE] == ScriptService.TURN_ON
     assert events[-1].data[ATTR_VALUE] is None
 
     future = dt_util.utcnow() + timedelta(seconds=1)
@@ -606,6 +607,7 @@ async def test_script_switch_renamed_entity(
     hass: HomeAssistant,
     hk_driver: HomeDriver,
     entity_registry: er.EntityRegistry,
+    events: list[Event],
 ) -> None:
     """Test a script still runs after its entity ID was changed."""
     calls = async_mock_service(hass, "test", "script")
@@ -627,6 +629,49 @@ async def test_script_switch_renamed_entity(
     acc.char_on.client_update_value(True)
     await hass.async_block_till_done()
     assert len(calls) == 1
+    assert len(events) == 1
+    assert events[-1].data[ATTR_ENTITY_ID] == entity_id
+    assert events[-1].data[ATTR_SERVICE] == "original"
+
+
+async def test_script_switch_reused_entity_id(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the right script runs when another script takes over an entity ID."""
+    calls = async_mock_service(hass, "test", "script")
+    assert await async_setup_component(
+        hass,
+        SCRIPT_DOMAIN,
+        {
+            SCRIPT_DOMAIN: {
+                key: {"sequence": [{"action": "test.script", "data": {"key": key}}]}
+                for key in ("first", "second")
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    before = Switch(hass, hk_driver, "Before", "script.first", 2, None)
+    before.run()
+
+    entity_registry.async_update_entity("script.first", new_entity_id="script.renamed")
+    await hass.async_block_till_done()
+    entity_registry.async_update_entity("script.second", new_entity_id="script.first")
+    await hass.async_block_till_done()
+
+    # An accessory from before the change still runs its own script.
+    before.char_on.client_update_value(True)
+    await hass.async_block_till_done()
+    assert [call.data["key"] for call in calls] == ["first"]
+
+    # An accessory created after the change runs the script that has the ID now.
+    after = Switch(hass, hk_driver, "After", "script.first", 3, None)
+    after.run()
+    after.char_on.client_update_value(True)
+    await hass.async_block_till_done()
+    assert [call.data["key"] for call in calls] == ["first", "second"]
 
 
 @pytest.mark.parametrize(
