@@ -49,6 +49,7 @@
       },
       "settings": {
         "targetStateOfChargeInPercent": 80,
+        "chargingCareMode": "ACTIVATED",
         "maxChargeCurrentAcAmpere": 13,
         "autoUnlockPlugWhenCharged": "OFF"
       },
@@ -69,6 +70,11 @@
       "targetTemperature": {
         "value": 21.5,
         "unit": "CELSIUS"
+      },
+      "windowHeating": {
+        "enabled": true,
+        "front": "OFF",
+        "rear": "ON"
       },
       "carCapturedTimestamp": "2024-01-10T11:55:00Z"
     },
