@@ -1407,20 +1407,6 @@
     }
   },
   "services": {
-    "add_thermostat_suggestion": {
-      "description": "Suggests a temporary preset for a limited duration (Matter Thermostat Suggestions feature).",
-      "fields": {
-        "expiration_in_minutes": {
-          "description": "Number of minutes after which the suggestion expires if not accepted.",
-          "name": "Expiration"
-        },
-        "preset_handle": {
-          "description": "Hex-encoded handle of an existing preset to suggest (see the preset_handle values reported by the thermostat).",
-          "name": "Preset handle"
-        }
-      },
-      "name": "Add thermostat suggestion"
-    },
     "clear_holiday_schedule": {
       "description": "Deletes a holiday schedule from a lock. Use holiday index 254 to clear all holiday schedules on the lock.",
       "fields": {
@@ -1552,16 +1538,6 @@
         }
       },
       "name": "Open commissioning window"
-    },
-    "remove_thermostat_suggestion": {
-      "description": "Removes a previously added thermostat suggestion.",
-      "fields": {
-        "unique_id": {
-          "description": "Unique ID of the suggestion to remove, as returned by add_thermostat_suggestion.",
-          "name": "Unique ID"
-        }
-      },
-      "name": "Remove thermostat suggestion"
     },
     "set_holiday_schedule": {
       "description": "Adds or replaces a lock-wide holiday schedule.",

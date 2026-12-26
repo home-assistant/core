@@ -55,8 +55,6 @@ class MatterService(StrEnum):
     SET_WEEK_DAY_SCHEDULE = "set_week_day_schedule"
     SET_YEAR_DAY_SCHEDULE = "set_year_day_schedule"
     WATER_HEATER_BOOST = "water_heater_boost"
-    ADD_THERMOSTAT_SUGGESTION = "add_thermostat_suggestion"
-    REMOVE_THERMOSTAT_SUGGESTION = "remove_thermostat_suggestion"
 
 
 class MatterServiceArgument(StrEnum):
@@ -73,9 +71,6 @@ class MatterServiceArgument(StrEnum):
     DURATION = "duration"
     EMERGENCY_BOOST = "emergency_boost"
     TEMPORARY_SETPOINT = "temporary_setpoint"
-    PRESET_HANDLE = "preset_handle"
-    EXPIRATION_IN_MINUTES = "expiration_in_minutes"
-    UNIQUE_ID = "unique_id"
     WEEK_DAY_INDEX = "week_day_index"
     DAYS = "days"
     START_TIME = "start_time"
