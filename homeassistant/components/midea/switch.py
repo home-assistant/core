@@ -93,6 +93,12 @@ SWITCHES: list[MideaSwitchEntityDescription] = [
         entity_category=EntityCategory.CONFIG,
     ),
     MideaSwitchEntityDescription(
+        key="follow_me",
+        translation_key="follow_me",
+        models=[DeviceType.AC],
+        entity_category=EntityCategory.CONFIG,
+    ),
+    MideaSwitchEntityDescription(
         key="smart_eye",
         translation_key="smart_eye",
         models=[DeviceType.AC],
