@@ -104,6 +104,115 @@ async def test_log_filtering(
         )
 
 
+async def test_log_filtering_list_does_not_filter_children(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test a plain list of patterns only filters the exact logger."""
+    assert await async_setup_component(
+        hass,
+        DOMAIN,
+        {DOMAIN: {"filters": {"test.list_filter": ["filterme"]}}},
+    )
+    await hass.async_block_till_done()
+
+    logging.getLogger("test.list_filter").error("filterme on parent")
+    logging.getLogger("test.list_filter.child").error("filterme on child")
+
+    assert "filterme on parent" not in caplog.text
+    assert "filterme on child" in caplog.text
+
+
+async def test_log_filtering_include_children(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test filters can be applied to existing and future child loggers."""
+    existing_child = logging.getLogger("test.child_filter.existing")
+
+    assert await async_setup_component(
+        hass,
+        DOMAIN,
+        {
+            DOMAIN: {
+                "filters": {
+                    "test.child_filter": {
+                        "patterns": ["filterme"],
+                        "include_children": True,
+                    },
+                    "test.mapping_filter": {"patterns": ["filterme"]},
+                },
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    new_child = logging.getLogger("test.child_filter.new.grandchild")
+
+    for filtered_logger in (
+        logging.getLogger("test.child_filter"),
+        existing_child,
+        new_child,
+    ):
+        filtered_logger.error("filterme from %s", filtered_logger.name)
+        filtered_logger.error("keep from %s", filtered_logger.name)
+        assert f"filterme from {filtered_logger.name}" not in caplog.text
+        assert f"keep from {filtered_logger.name}" in caplog.text
+
+    # A logger that only shares a name prefix is not a child
+    logging.getLogger("test.child_filterother").error("filterme sibling")
+    assert "filterme sibling" in caplog.text
+
+    # The mapping form without include_children behaves like a plain list
+    logging.getLogger("test.mapping_filter").error("filterme mapping parent")
+    logging.getLogger("test.mapping_filter.child").error("filterme mapping child")
+    assert "filterme mapping parent" not in caplog.text
+    assert "filterme mapping child" in caplog.text
+
+
+@pytest.mark.parametrize("root_key", ["", "root"])
+async def test_log_filtering_root_include_children(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture, root_key: str
+) -> None:
+    """Test a root filter with include_children filters all loggers."""
+    pattern = f"rootfilterme-{root_key or 'empty'}"
+    assert await async_setup_component(
+        hass,
+        DOMAIN,
+        {
+            DOMAIN: {
+                "filters": {
+                    root_key: {"patterns": [pattern], "include_children": True},
+                },
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    logging.getLogger("test.root_filter.child").error("%s child", pattern)
+    logging.getLogger("test.root_filter.child").error("rootkeep child")
+    logging.getLogger().error("%s root", pattern)
+
+    assert pattern not in caplog.text
+    assert "rootkeep child" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "filters",
+    [
+        pytest.param({"test": {"include_children": True}}, id="missing_patterns"),
+        pytest.param({"test": {"patterns": ["("]}}, id="invalid_regex"),
+        pytest.param(
+            {"test": {"patterns": ["x"], "unknown": True}}, id="unknown_option"
+        ),
+        pytest.param({"test": "not a list"}, id="invalid_type"),
+    ],
+)
+async def test_invalid_filter_config(
+    hass: HomeAssistant, filters: dict[str, Any]
+) -> None:
+    """Test invalid filter configurations are rejected."""
+    assert not await async_setup_component(hass, DOMAIN, {DOMAIN: {"filters": filters}})
+
+
 async def test_setting_level(hass: HomeAssistant) -> None:
     """Test we set log levels."""
     mocks = defaultdict(Mock)

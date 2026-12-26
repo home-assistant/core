@@ -39,6 +39,8 @@ DEFAULT_LOGSEVERITY = "DEBUG"
 LOGGER_DEFAULT = "default"
 LOGGER_LOGS = "logs"
 LOGGER_FILTERS = "filters"
+LOGGER_FILTER_PATTERNS = "patterns"
+LOGGER_FILTER_INCLUDE_CHILDREN = "include_children"
 
 STORAGE_KEY = "core.logger"
 STORAGE_LOG_KEY = "logs"

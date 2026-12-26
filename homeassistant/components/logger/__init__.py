@@ -1,9 +1,10 @@
 """Support for setting the level of logging for components."""
 
+from collections.abc import Callable, Mapping
 from functools import partial
 import logging
 import re
-from typing import override
+from typing import Any, override
 
 import probatio
 
@@ -20,6 +21,8 @@ from .const import (
     _DEPRECATED_SERVICE_SET_LEVEL as _DEPRECATED_SERVICE_SET_LEVEL,
     DOMAIN,
     LOGGER_DEFAULT,
+    LOGGER_FILTER_INCLUDE_CHILDREN,
+    LOGGER_FILTER_PATTERNS,
     LOGGER_FILTERS,
     LOGGER_LOGS,
     LOGSEVERITY,
@@ -35,6 +38,26 @@ from .helpers import (
 )
 from .services import async_setup_services
 
+type LogFilter = Callable[[logging.LogRecord], bool]
+
+FILTER_SCHEMA = probatio.Any(
+    probatio.All(
+        [cv.is_regex],
+        lambda patterns: {
+            LOGGER_FILTER_PATTERNS: patterns,
+            LOGGER_FILTER_INCLUDE_CHILDREN: False,
+        },
+    ),
+    probatio.Schema(
+        {
+            probatio.Required(LOGGER_FILTER_PATTERNS): [cv.is_regex],
+            probatio.Optional(
+                LOGGER_FILTER_INCLUDE_CHILDREN, default=False
+            ): cv.boolean,
+        }
+    ),
+)
+
 # Home Assistant moved from httpx to httpx2, which logs under new logger names.
 RENAMED_LOGGERS = {"httpx": "httpx2", "httpcore": "httpcore2"}
 
@@ -47,7 +70,7 @@ CONFIG_SCHEMA = probatio.Schema(
                     {cv.string: VALID_LOG_LEVEL}
                 ),
                 probatio.Optional(LOGGER_FILTERS): probatio.Schema(
-                    {cv.string: [cv.is_regex]}
+                    {cv.string: FILTER_SCHEMA}
                 ),
             }
         )
@@ -67,25 +90,41 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the logger component."""
 
     settings = LoggerSettings(hass, config)
+    logger_config = config.get(DOMAIN, {})
+    log_filter_config: dict[str, dict[str, Any]] = logger_config.get(LOGGER_FILTERS, {})
+
+    # Create all filters before the logger class is installed, so loggers on
+    # other threads never see child_filters change while they read it
+    log_filters = {
+        key: _create_log_filter(value[LOGGER_FILTER_PATTERNS])
+        for key, value in log_filter_config.items()
+    }
+    child_filters = {
+        key: log_filters[key]
+        for key, value in log_filter_config.items()
+        if value[LOGGER_FILTER_INCLUDE_CHILDREN]
+    }
 
     domain_config = hass.data[DATA_LOGGER] = LoggerDomainConfig({}, settings)
-    logging.setLoggerClass(_get_logger_class(domain_config.overrides))
+    logger_class = _get_logger_class(domain_config.overrides, child_filters)
+    logging.setLoggerClass(logger_class)
+    # Wait for in-flight old-class logger creations so the scan below sees them
+    logging.getLogger(__name__)
+
+    for key, log_filter in log_filters.items():
+        logging.getLogger(key).addFilter(log_filter)
+    for key, log_filter in child_filters.items():
+        _add_filter_to_existing_children(logger_class, key, log_filter)
 
     websocket_api.async_load_websocket_api(hass)
 
     await settings.async_load()
 
-    # Set default log severity and filter
-    logger_config = config.get(DOMAIN, {})
+    # Set default log severity
     _async_check_renamed_loggers(hass, logger_config)
 
     if LOGGER_DEFAULT in logger_config:
         set_default_log_level(hass, logger_config[LOGGER_DEFAULT])
-
-    if LOGGER_FILTERS in logger_config:
-        log_filters: dict[str, list[re.Pattern]] = logger_config[LOGGER_FILTERS]
-        for key, value in log_filters.items():
-            _add_log_filter(logging.getLogger(key), value)
 
     # Combine log levels configured in configuration.yaml
     # with log levels set by frontend
@@ -134,16 +173,40 @@ def _async_check_renamed_loggers(
     )
 
 
-def _add_log_filter(logger: logging.Logger, patterns: list[re.Pattern]) -> None:
-    """Add a Filter to the logger based on a regexp of the filter_str."""
+def _create_log_filter(patterns: list[re.Pattern]) -> LogFilter:
+    """Create a filter that drops records whose message matches a pattern."""
 
     def filter_func(logrecord: logging.LogRecord) -> bool:
         return not any(p.search(logrecord.getMessage()) for p in patterns)
 
-    logger.addFilter(filter_func)
+    return filter_func
 
 
-def _get_logger_class(hass_overrides: dict[str, int]) -> type[logging.Logger]:
+def _is_child_logger(name: str, parent: str) -> bool:
+    """Return True if name is a descendant of the parent logger."""
+    # Every logger is a descendant of the root logger ("" and "root")
+    return parent in ("", logging.root.name) or name.startswith(f"{parent}.")
+
+
+def _add_filter_to_existing_children(
+    logger_class: type[logging.Logger], key: str, log_filter: LogFilter
+) -> None:
+    """Add a filter to child loggers created before the logger class was set.
+
+    Loggers of logger_class look up child filters themselves when filtering.
+    """
+    for name, existing in list(logging.root.manager.loggerDict.items()):
+        if (
+            isinstance(existing, logging.Logger)
+            and not isinstance(existing, logger_class)
+            and _is_child_logger(name, key)
+        ):
+            existing.addFilter(log_filter)
+
+
+def _get_logger_class(
+    hass_overrides: dict[str, int], child_filters: Mapping[str, LogFilter]
+) -> type[logging.Logger]:
     """Create a logger subclass.
 
     logging.setLoggerClass checks if it is a subclass of Logger and
@@ -152,6 +215,14 @@ def _get_logger_class(hass_overrides: dict[str, int]) -> type[logging.Logger]:
 
     class HassLogger(logging.Logger):
         """Home Assistant aware logger class."""
+
+        @override
+        def filter(self, record: logging.LogRecord) -> bool | logging.LogRecord:
+            """Apply child filters of parent loggers, then own filters."""
+            for key, log_filter in child_filters.items():
+                if _is_child_logger(self.name, key) and not log_filter(record):
+                    return False
+            return super().filter(record)
 
         @override
         def setLevel(self, level: int | str) -> None:
