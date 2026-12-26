@@ -1,5 +1,8 @@
 {
   "services": {
+    "show_camera": {
+      "service": "mdi:cctv"
+    },
     "show_lovelace_view": {
       "service": "mdi:view-dashboard"
     }

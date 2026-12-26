@@ -5,13 +5,18 @@ from typing import TYPE_CHECKING
 
 import probatio
 
+from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
+from homeassistant.components.media_player import DOMAIN as MEDIA_PLAYER_DOMAIN
 from homeassistant.const import CommonServiceArgument
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv, instance_id
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.network import NoURLAvailableError, get_url
-from homeassistant.helpers.service import async_register_admin_service
+from homeassistant.helpers.service import (
+    async_register_admin_service,
+    async_register_platform_entity_service,
+)
 
 from .const import DOMAIN, SIGNAL_HASS_CAST_SHOW_VIEW, HomeAssistantControllerData
 
@@ -27,12 +32,14 @@ NO_URL_AVAILABLE_ERROR = (
 class CastService(StrEnum):
     """Store keys for Cast services."""
 
+    SHOW_CAMERA = "show_camera"
     SHOW_LOVELACE_VIEW = "show_lovelace_view"
 
 
 class CastServiceArgument(StrEnum):
     """Store keys for Cast service arguments."""
 
+    CAMERA_ENTITY_ID = "camera_entity_id"
     DASHBOARD_PATH = "dashboard_path"
     VIEW_PATH = "view_path"
 
@@ -87,4 +94,16 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 probatio.Optional(CastServiceArgument.DASHBOARD_PATH): str,
             }
         ),
+    )
+    async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        CastService.SHOW_CAMERA,
+        entity_domain=MEDIA_PLAYER_DOMAIN,
+        schema={
+            probatio.Required(CastServiceArgument.CAMERA_ENTITY_ID): cv.entity_domain(
+                CAMERA_DOMAIN
+            )
+        },
+        func="async_show_camera",
     )
