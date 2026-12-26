@@ -52,6 +52,7 @@ from homeassistant.components.vacuum import (
 )
 from homeassistant.components.valve import ValveService
 from homeassistant.const import (
+    ATTR_SERVICE,
     CONF_TYPE,
     STATE_CLOSED,
     STATE_OFF,
@@ -579,6 +580,7 @@ async def test_script_switch(
     assert call_turn_on
     assert call_turn_on[0].data == {TargetKey.ENTITY_ID: entity_id}
     assert len(events) == 1
+    assert events[-1].data[ATTR_SERVICE] == ScriptService.TURN_ON
     assert events[-1].data[ATTR_VALUE] is None
 
     future = dt_util.utcnow() + timedelta(seconds=1)
