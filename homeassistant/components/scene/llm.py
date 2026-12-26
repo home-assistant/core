@@ -5,7 +5,7 @@ from typing import Any, override
 import probatio
 
 from homeassistant.components.homeassistant.scene import HomeAssistantScene
-from homeassistant.components.llm import LLMTools, config_editor
+from homeassistant.components.llm import LLMTools
 from homeassistant.const import CONF_ID, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
@@ -16,6 +16,7 @@ from homeassistant.helpers import (
     entity_registry as er,
     label_registry as lr,
 )
+from homeassistant.helpers.config_editor import config_hash
 from homeassistant.helpers.json import json_dumps
 from homeassistant.helpers.llm import (
     LLM_API_HOME_ASSISTANT,
@@ -144,10 +145,22 @@ class GetConfigTool(Tool):
     ) -> ToolResult:
         """Return the configuration of the scene."""
         entity_id: str = self.parameters(tool_input.tool_args)["entity_id"]
-        if stored := await config_editor.async_get_stored_config(
-            async_get_config_editor(hass), entity_id, HOMEASSISTANT_DOMAIN
+        if (entry := er.async_get(hass).async_get(entity_id)) and (
+            entry.platform == HOMEASSISTANT_DOMAIN
         ):
-            return stored
+            try:
+                stored = await async_get_config_editor(hass).async_get(entry.unique_id)
+            except HomeAssistantError:
+                # The scene stays loaded when its file can no longer be read.
+                stored = None
+            if stored is not None:
+                return ToolResult(
+                    data={
+                        "entity_id": entity_id,
+                        "config": stored,
+                        "config_version": config_hash(stored),
+                    }
+                )
         if (component := hass.data.get(DATA_COMPONENT)) is None or (
             entity := component.get_entity(entity_id)
         ) is None:
@@ -208,7 +221,9 @@ class CreateSceneTool(Tool):
     integration = DOMAIN
     parameters = probatio.Schema(
         {
-            probatio.Required("config", description=_CONFIG_DESCRIPTION): str,
+            probatio.Required("config", description=_CONFIG_DESCRIPTION): probatio.All(
+                str, probatio.FromJSONString(dict)
+            ),
         }
     )
 
@@ -218,7 +233,7 @@ class CreateSceneTool(Tool):
     ) -> ToolResult:
         """Validate and store the new scene."""
         args = self.parameters(tool_input.tool_args)
-        config = config_editor.parse_config(args["config"])
+        config = args["config"]
         # A copied configuration still has the ID of the original.
         config.pop(CONF_ID, None)
         scene_id = random_uuid_hex()
@@ -243,7 +258,9 @@ class UpdateSceneTool(Tool):
     parameters = probatio.Schema(
         {
             probatio.Required("entity_id"): cv.entity_domain(DOMAIN),
-            probatio.Required("config", description=_CONFIG_DESCRIPTION): str,
+            probatio.Required("config", description=_CONFIG_DESCRIPTION): probatio.All(
+                str, probatio.FromJSONString(dict)
+            ),
             _CONFIG_VERSION: str,
         }
     )
@@ -254,14 +271,14 @@ class UpdateSceneTool(Tool):
     ) -> ToolResult:
         """Replace the revision read by the caller."""
         args = self.parameters(tool_input.tool_args)
-        config = config_editor.parse_config(args["config"])
-        return await config_editor.async_update_config(
-            async_get_config_editor(hass),
-            args["entity_id"],
-            HOMEASSISTANT_DOMAIN,
-            config,
-            args["config_version"],
+        entity_id: str = args["entity_id"]
+        entry = er.async_get(hass).async_get(entity_id)
+        if entry is None or entry.platform != HOMEASSISTANT_DOMAIN:
+            raise HomeAssistantError(f"Scene '{entity_id}' is not editable.")
+        await async_get_config_editor(hass).async_save(
+            entry.unique_id, args["config"], expected_hash=args["config_version"]
         )
+        return ToolResult(data={"entity_id": entity_id})
 
 
 class DeleteSceneTool(Tool):
@@ -284,12 +301,14 @@ class DeleteSceneTool(Tool):
     ) -> ToolResult:
         """Delete the scene and remove its entity."""
         args = self.parameters(tool_input.tool_args)
-        return await config_editor.async_delete_config(
-            async_get_config_editor(hass),
-            args["entity_id"],
-            HOMEASSISTANT_DOMAIN,
-            args["config_version"],
+        entity_id: str = args["entity_id"]
+        entry = er.async_get(hass).async_get(entity_id)
+        if entry is None or entry.platform != HOMEASSISTANT_DOMAIN:
+            raise HomeAssistantError(f"Scene '{entity_id}' is not editable.")
+        deleted = await async_get_config_editor(hass).async_delete(
+            entry.unique_id, expected_hash=args["config_version"]
         )
+        return ToolResult(data={"entity_id": entity_id, "deleted_config": deleted})
 
 
 @callback

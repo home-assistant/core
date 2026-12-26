@@ -313,6 +313,17 @@ async def test_edit_scene(
     assert read["config"] == stored
     revision = {**target, "config_version": read["config_version"]}
 
+    contents = path.read_text()
+    path.write_text("[")
+    assert "config_version" not in await call("get_config", target)
+    path.write_text(contents)
+
+    unknown = {**revision, "entity_id": "scene.unknown"}
+    with pytest.raises(HomeAssistantError, match="not editable"):
+        await call("update_scene", {**unknown, "config": json.dumps(stored)})
+    with pytest.raises(HomeAssistantError, match="not editable"):
+        await call("delete_scene", unknown)
+
     updated = {**stored, "icon": "mdi:moon-full"}
     await call("update_scene", {**revision, "config": json.dumps(updated)})
     with pytest.raises(HomeAssistantError, match="changed"):
