@@ -111,7 +111,7 @@ window of the zone that produced it (§8).
 router, plus YAML-era leftovers) are migrated at startup with entity IDs
 unchanged. The first enabled entry — the lowest ID among them — keeps the
 `home` zone. Every second, third, fourth, and so-forth entry's migration
-**refuses to complete** until the user acts: the entry stays at version 1 in
+**refuses to complete** until the user acts: the entry stays at its legacy version in
 `MIGRATION_ERROR`, and a **repair issue** is raised for the user to either
 consolidate it into the `home` entry or select a unique zone to link to it
 (§11). The migration never edits automations,
@@ -319,11 +319,11 @@ zones enclosing it (§3.5) — so a rename, a geometry edit, or a
 re-addition after deletion re-evaluates instead of leaving verdicts
 describing a zone that no longer has those properties; with polling
 disabled nothing else re-evaluates on its own, so the listener is the
-trigger. Enclosing zones' own geometry edits are not watched — the
-listener follows the bound zone alone — so a topology change there leaves
-`in_zones` membership stale until the next evaluation (poll, sighting,
-or manual refresh): enclosing-zone edits are rare administrative acts,
-and the staleness is bounded by the next evidence. The reconcile's
+trigger. Enclosing zones' own geometry edits reach the verdicts through a
+second, installation-wide listener: it watches every zone entity and
+re-evaluates on any change, so an enclosing zone's rename, geometry edit,
+addition, or removal updates `in_zones` membership at once instead of
+leaving it stale until the next evidence. The reconcile's
 zone-existence check stays as a
 backstop for a removal the entry never saw: it runs on the poll interval for
 a polling entry and on each follow-up for a polling-disabled one, so the
@@ -1501,15 +1501,15 @@ least, the rewrite's suite must establish:
   for a later one; the zone inference
   counts a tracker with no `associated_zone` option as reporting for
   `zone.home`, so a named zone mixed with an unnamed tracker refuses;
-  subsequent entries refuse to complete and land in `MIGRATION_ERROR`; a CEV
-  1 entry arriving after a CEV 2 entry already holds `zone.home` refuses
-  instead of contesting the binding; dedupe-first removes identical
+  subsequent entries refuse to complete and land in `MIGRATION_ERROR`; a
+  legacy entry arriving after a CEV 3 entry already holds `zone.home`
+  refuses instead of contesting the binding; dedupe-first removes identical
   duplicates; transfers adopt the survivor's engine when it has already
   bootstrapped; the repair flows'
   consolidate and zone-assignment paths — including `async_retry_migration`
   completing the migration, the first production use of that API (§13, item
   2); the YAML path still creating config entry version (CEV) 1 entries that
-  the CEV 1 → CEV 2 machinery migrates at once, on the same startup.
+  the legacy-entry machinery migrates at once, on the same startup.
 - **Flows and repairs:** zone-picker defaults and uniqueness abort;
   reconfigure rejection; load-time validation (no-zone, dead-zone, contested
   → `SETUP_ERROR`); the deleted-zone repair's two ways out; the entry's own
@@ -1531,27 +1531,29 @@ There are two migrations we must support:
 
 * The existing path of migrating YAML to config entry version (CEV) 1 —
   kept, but not literally as-is: `ConfigFlow.async_create_entry` stamps the
-  result with the flow's `VERSION`, now CEV 2, so the import flow sets the
+  result with the flow's `VERSION`, now CEV 3, so the import flow sets the
   result's version back to CEV 1 before the entry is created. The import
   flow that `device_tracker.py`'s `async_setup_scanner` triggers therefore
   still creates one CEV 1 entry per YAML router, carrying legacy router data.
-* The new path of migrating from CEV 1 to CEV 2 — machinery we add. It runs
-  at integration load and again whenever the YAML import creates an entry:
-  the import stamps each one CEV 1, and the version mismatch with this
-  handler's CEV 2 triggers the standard `async_migrate_entry` on the same
-  startup — no separate hand-off. The machinery migrates every CEV 1 entry,
-  including the ones the import created. This is the tricky one, and we
-  describe it here at length.
+* The new path of migrating the legacy flat entries — CEV 1 and CEV 2 — to
+  CEV 3: machinery we add. It runs at integration load and again whenever
+  the YAML import creates an entry: the import stamps each one CEV 1, and
+  the version mismatch with this handler's CEV 3 triggers the standard
+  `async_migrate_entry` on the same startup — no separate hand-off. The
+  machinery migrates every legacy entry, including the ones the import
+  created. This is the tricky one, and we describe it here at length.
 
-### Migrating from CEV 1 to CEV 2
+### Migrating the legacy entries to CEV 3
 
-At component startup — before any entry is set up, the migration from CEV 1
-to CEV 2 needs to assign a zone to a config entry, then deal with the rest
-of the config:
+The zone schema is CEV 3, not CEV 2: the released integration already writes
+flat version-2 entries (that release dropped the ``dhcp_software`` key), so
+version 2 is a legacy shape — every legacy entry, CEV 1 or CEV 2, migrates to
+CEV 3. At component startup — before any entry is set up, the migration needs
+to assign a zone to a config entry, then deal with the rest of the config:
 
 - **The first enabled entry keeps `home`.** The migration sorts the entries
   by ID and takes the lowest enabled one: it becomes the `home` zone and keeps
-  its title; its router becomes its only subentry at entry schema version 2.
+  its title; its router becomes its only subentry at entry schema version 3.
   The legacy ``dhcp_software`` key does not carry over into the subentry —
   names come from the router's leases whatever the DHCP software is.
   During migration, this entry gains a `CONF_ZONE` equal to `zone.home` —
@@ -1566,12 +1568,12 @@ of the config:
   zone mixed with the inherited `zone.home`, are mixed assignments and leave
   the zone decision to the repair, as they do for subsequent entries. The
   pass also respects zones already bound: `zone.home` is offered to the
-  entry only while no other entry — CEV 2 or CEV 1 — holds it; when a CEV 2
-  entry already bound `zone.home`, the entry does not take `home` and follows
-  the subsequent-entry rule instead — refuse, `MIGRATION_ERROR`, repair —
-  never a contested binding that §3.1's load-time validation would reject.
-  The first-entry slot is held permanently: an entry that reached CEV 2
-  keeps it, so a later entry never auto-takes a zone by fall-through — not
+  entry only while no other entry — a CEV 3 zone entry — holds it; when a
+  CEV 3 entry already bound `zone.home`, the entry does not take `home` and
+  follows the subsequent-entry rule instead — refuse, `MIGRATION_ERROR`,
+  repair — never a contested binding that §3.1's load-time validation would
+  reject. The first-entry slot is held permanently: an entry that reached
+  CEV 3 keeps it, so a later entry never auto-takes a zone by fall-through — not
   even when the first entry took a non-home zone and `zone.home` is free.
   A later entry takes a zone only through its repair, whose options include
   the free `zone.home`.
@@ -1581,7 +1583,7 @@ of the config:
   MAC resolves to one tracker entity across entries via the registry's
   seizure. The entity ID is Core's slugified form of it (underscores as
   separators). Both forms are already in place when this migration runs: the
-  normalization shipped with `aioubus` before any CEV 2 entry exists, so the
+  normalization shipped with `aioubus` before any CEV 3 entry exists, so the
   migration adds no identity step. The device registry lowercases MAC
   connections too, but that is value normalization, not cross-entry dedup:
   connections are unique *per config entry*, so two legacy entries can each
@@ -1601,7 +1603,8 @@ of the config:
   Each additional entry's migration **refuses to complete**: the migration
   handler raises the repair and then fails the migration by raising
   `ConfigEntryError` without writing anything, so the entry stays at
-  version 1 with its data untouched and lands in Core's `MIGRATION_ERROR` —
+  its legacy version with its data untouched and lands in Core's
+  `MIGRATION_ERROR` —
   the non-recoverable state for entries whose migration cannot finish.  The
   exception is patterned on Cookidoo's migration
   (`cookidoo/__init__.py`): carry `translation_domain`, `translation_key`,
@@ -1616,7 +1619,7 @@ of the config:
   and delete this one — Core deletes the repair with the entry), or (b)
   **select a unique zone** for it: the repair flow writes `CONF_ZONE` into
   the entry's data and calls `async_retry_migration`, which re-runs the
-  migration — it now sees a zone, completes at version 2 (its router converts
+  migration — it now sees a zone, completes at version 3 (its router converts
   into a subentry, `CONF_ZONE` is set), the entry loads, and its own setup
   deletes the repair.  Until the user resolves the repair, the failed entry
   contributes nothing: its routers do not poll and it publishes no verdict.
@@ -1652,9 +1655,15 @@ of the config:
   the survivor has bootstrapped, so they also adopt the records into the
   survivor's engine — re-running §4's registry seeding so the transferred
   offline trackers stand up and attest their absence instead of standing as
-  registry ghosts; the adoption is a no-op while the survivor has no zone,
-  because the dedupe pass runs before any entry loads and that entry's
-  bootstrap seeds the records then.  The address goes to an
+  registry ghosts. Consolidation is the exception to the instant attestation:
+  it moves the refused entry's router into the survivor as a new subentry,
+  and a router that has not answered makes the zone not complete — so the
+  survivor republishes its zone before the transfer, and the adopted
+  trackers stand up unavailable until that router's first table arrives
+  instead of a false absence attested from the previous one. The adoption is
+  a no-op while the survivor has no zone, because the dedupe pass runs
+  before any entry loads and that entry's bootstrap seeds the records then.
+  The address goes to an
   already-migrated owner regardless of ID or enabled state; among pending
   entries the lowest-ID enabled one takes it — a disabled pending entry is
   dormant and cannot block an enabled one.  When they differ, the duplicate
@@ -1676,7 +1685,7 @@ of the config:
 - **Expected failures** (an entry that cannot be unloaded, say): the entry is
   left in place whole, a repair is raised, and the rest of the migration
   continues. **Unexpected failures**: the entry is likewise left in place
-  whole and stays visibly at version 1 — a visible entry state, not a silent
+  whole and stays visibly at its legacy version — a visible entry state, not a silent
   log line (§9: “a log line is not discoverable”) — and the pass continues
   with the remaining entries; one entry's bug must not block the others.
 
@@ -1685,26 +1694,26 @@ check, the reconfigure rejection, and the deleted-zone repair flow are
 runtime policy, documented with the zone binding in §3.1. This section
 covers only the migration-time defect.
 
-### YAML entries join the CEV 1 → CEV 2 migration
+### YAML entries join the legacy-entry migration
 
 The YAML import path is kept as-is: it still creates one CEV 1 entry per
 router in YAML, and the host-level uniqueness abort still applies — but that
-check must be subentry-aware: a router already configured as a CEV 2 subentry
+check must be subentry-aware: a router already configured as a CEV 3 subentry
 no longer appears in any entry's `data` or `options`, so matching only those
 would miss it and re-import the unchanged YAML on every startup, each
 re-import landing in the subsequent-entry refusal and conflict repair. The
-abort must resolve the host against both legacy entry data and CEV 2 subentry
+abort must resolve the host against both legacy entry data and CEV 3 subentry
 addresses before creating an imported entry.  The check precedes the flow's
 login await, so an address claimed in between is not a silent duplicate: the
-imported entry lands in the CEV 1 → CEV 2 pass on the same startup, whose
+imported entry lands in the legacy-entry pass on the same startup, whose
 address-conflict rule refuses it with a conflict repair — the same
-enforcement that guards every other CEV 1 arrival.  Those
-entries are not special, but their arrival is: the CEV 1 → CEV 2 pass is not
+enforcement that guards every other legacy arrival.  Those
+entries are not special, but their arrival is: the legacy-entry pass is not
 a one-shot startup ritual — the import hands each entry it creates straight
-to the CEV 1 → CEV 2 machinery at once, so a late import is migrated on the
+to the migration machinery at once, so a late import is migrated on the
 same startup instead of waiting for the next restart. The machinery migrates
 them by the same rules — the first enabled entry keeps `zone.home` only while
-no entry already holds it (a CEV 2 entry that bound `zone.home` on an earlier
+no entry already holds it (a CEV 3 entry that bound `zone.home` on an earlier
 startup keeps it; the late CEV 1 entry then refuses to complete and raises
 the repair, whose consolidation option subsumes it into the `zone.home`
 entry — a unique zone is the alternative).
@@ -1866,7 +1875,7 @@ written), *adapted* (reworked from the existing integration), or *removed*
 
 | File | What lives there | Status |
 |---|---|---|
-| `__init__.py` | entry lifecycle wiring; the CEV 1 → CEV 2 migration handler and startup pass; the update listener's routing; engine bootstrap | adapted |
+| `__init__.py` | entry lifecycle wiring; the legacy-entry migration handler and startup pass; the update listener's routing; engine bootstrap | adapted |
 | `coordinator.py` | the per-zone data coordinator, router state, the data model, per-zone presence computation and publication, rounds, `consider_home` | adapted |
 | `poll_queue.py` | the shared poll queue — the sole owner of in-flight polls and of the deferred FIFO, and the installation's one drain | adapted |
 | `device_tracker.py` | the tracker platform: tracker creation, the entity (state, availability, attributes, the thin submit-only `async_update`, the dynamic zone override), the legacy YAML import | adapted |

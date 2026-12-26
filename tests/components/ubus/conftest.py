@@ -79,21 +79,6 @@ def router_subentry(**overrides: object) -> dict[str, object]:
 
 
 @pytest.fixture
-def entity_registry_enabled_by_default() -> Generator[None]:
-    """Ensure ubus device_tracker entities are enabled in the registry.
-
-    Core's ``ScannerEntity`` creates scanned trackers disabled by default; the
-    tests that exercise an enabled tracker's state opt into this fixture rather
-    than having the integration override the default.
-    """
-    with patch(
-        "homeassistant.components.ubus.device_tracker.UbusScannerEntity.entity_registry_enabled_default",
-        return_value=True,
-    ):
-        yield
-
-
-@pytest.fixture
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Override async_setup_entry."""
     with patch(
@@ -131,10 +116,10 @@ def zone_entities(hass: HomeAssistant) -> None:
 
 @pytest.fixture
 def mock_config_entry() -> MockConfigEntry:
-    """Return a CEV 2 zone config entry bound to zone.home with one router."""
+    """Return a CEV 3 zone config entry bound to zone.home with one router."""
     return MockConfigEntry(
         domain=DOMAIN,
-        version=2,
+        version=3,
         data={CONF_ZONE: "zone.home"},
         title="Home",
         subentries_data=[router_subentry()],

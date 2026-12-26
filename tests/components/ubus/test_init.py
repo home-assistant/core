@@ -1,7 +1,7 @@
 """Tests for the OpenWrt (ubus) integration setup, wiring, and migration.
 
 Covers the entry lifecycle (setup, unload, load-time zone validation, the
-zone-removal reload chain), the update listener's routing, the CEV 1 → CEV 2
+zone-removal reload chain), the update listener's routing, the legacy-entry
 migration suite of §11 (zone decisions, dedupe, registry transfers), entry
 removal, and the device-removal guard of §9.
 """
@@ -27,6 +27,7 @@ from homeassistant.components.ubus import async_entry_for_router_address
 from homeassistant.components.ubus.const import (
     CEV_1,
     CEV_2,
+    CEV_3,
     CONF_ZONE,
     DEFAULT_CONSIDER_HOME,
     DOMAIN,
@@ -96,7 +97,7 @@ def _cev1_entry(
     return entry
 
 
-def _cev2_entry(
+def _cev3_entry(
     hass: HomeAssistant,
     *,
     entry_id: str,
@@ -104,11 +105,11 @@ def _cev2_entry(
     host: str,
     **kwargs: Any,
 ) -> MockConfigEntry:
-    """Add a CEV 2 zone entry with one router subentry to hass."""
+    """Add a CEV 3 zone entry with one router subentry to hass."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         entry_id=entry_id,
-        version=CEV_2,
+        version=CEV_3,
         data={CONF_ZONE: zone_id},
         title=zone_id,
         subentries_data=[router_subentry(host=host)],
@@ -182,11 +183,35 @@ async def test_migrate_dhcp_software(hass: HomeAssistant) -> None:
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert entry.state is ConfigEntryState.LOADED
-    assert entry.version == CEV_2
+    assert entry.version == CEV_3
     assert entry.data == {CONF_ZONE: "zone.home"}
     subentry = next(iter(entry.subentries.values()))
     assert subentry.subentry_type == SUBENTRY_TYPE_ROUTER
     assert "dhcp_software" not in subentry.data
+
+
+@pytest.mark.usefixtures("zone_entities", "mock_ubus_client")
+async def test_migrate_legacy_version_2_entry(hass: HomeAssistant) -> None:
+    """Test the released flat version-2 entry migrates to the zone schema."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        entry_id="a",
+        version=CEV_2,
+        minor_version=1,
+        data=dict(MOCK_CONFIG),
+        title=MOCK_HOST,
+    )
+    entry.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.version == CEV_3
+    assert entry.minor_version == 0
+    assert entry.data == {CONF_ZONE: "zone.home"}
+    subentry = next(iter(entry.subentries.values()))
+    assert subentry.subentry_type == SUBENTRY_TYPE_ROUTER
+    assert subentry.data[CONF_HOST] == MOCK_HOST
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -278,7 +303,7 @@ async def test_load_validation_zone_missing(
     """
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=CEV_2,
+        version=CEV_3,
         data=data,
         title="Broken",
         subentries_data=[router_subentry()],
@@ -300,12 +325,12 @@ async def test_load_contested_zone(
     issue_registry: ir.IssueRegistry,
 ) -> None:
     """A zone another loaded entry holds fails the load with a repair (§3.1)."""
-    holder = _cev2_entry(hass, entry_id="holder", zone_id="zone.work", host=OTHER_HOST)
+    holder = _cev3_entry(hass, entry_id="holder", zone_id="zone.work", host=OTHER_HOST)
     assert await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done(wait_background_tasks=True)
     assert holder.state is ConfigEntryState.LOADED
 
-    claimant = _cev2_entry(
+    claimant = _cev3_entry(
         hass, entry_id="claimant", zone_id="zone.work", host=MOCK_HOST
     )
     assert not await hass.config_entries.async_setup(claimant.entry_id)
@@ -330,8 +355,8 @@ async def test_concurrent_setup_contests_the_zone_once(
     the zone. Which check fires depends on the setup interleaving;
     test_mid_setup_peer_contests_the_zone pins the engine path itself.
     """
-    _cev2_entry(hass, entry_id="aaa", zone_id="zone.work", host=OTHER_HOST)
-    _cev2_entry(hass, entry_id="bbb", zone_id="zone.work", host=MOCK_HOST)
+    _cev3_entry(hass, entry_id="aaa", zone_id="zone.work", host=OTHER_HOST)
+    _cev3_entry(hass, entry_id="bbb", zone_id="zone.work", host=MOCK_HOST)
     assert await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done(wait_background_tasks=True)
 
@@ -364,8 +389,8 @@ async def test_mid_setup_peer_contests_the_zone(
     the claimant can then only be caught by the engine.
     """
     assert await async_setup_component(hass, DOMAIN, {})
-    aaa = _cev2_entry(hass, entry_id="aaa", zone_id="zone.work", host=OTHER_HOST)
-    bbb = _cev2_entry(hass, entry_id="bbb", zone_id="zone.work", host=MOCK_HOST)
+    aaa = _cev3_entry(hass, entry_id="aaa", zone_id="zone.work", host=OTHER_HOST)
+    bbb = _cev3_entry(hass, entry_id="bbb", zone_id="zone.work", host=MOCK_HOST)
 
     gate_reached = asyncio.Event()
     release = asyncio.Event()
@@ -421,7 +446,7 @@ async def test_zone_rename_refreshes_the_reported_name(
     """
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=CEV_2,
+        version=CEV_3,
         data={CONF_ZONE: "zone.work"},
         title="zone.work",
         subentries_data=[router_subentry(host=MOCK_HOST)],
@@ -468,7 +493,7 @@ async def test_zone_geometry_edit_refreshes_in_zones(
     """
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=CEV_2,
+        version=CEV_3,
         data={CONF_ZONE: "zone.work"},
         title="zone.work",
         subentries_data=[router_subentry(host=MOCK_HOST)],
@@ -511,6 +536,64 @@ async def test_zone_geometry_edit_refreshes_in_zones(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_enclosing_zone_edit_refreshes_in_zones(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """A geometry edit on an enclosing zone refreshes enclosure membership (§3.5).
+
+    The bound-zone listener only watches the entry's own zone; an edit on a
+    zone that merely encloses it reaches the verdicts through the shared zone
+    listener — with polling disabled there is no other re-evaluation.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=CEV_3,
+        data={CONF_ZONE: "zone.work"},
+        title="zone.work",
+        subentries_data=[router_subentry(host=MOCK_HOST)],
+        pref_disable_polling=True,
+    )
+    entry.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    # The polling-disabled first round hangs off a zero-delay follow-up
+    # timer: fire it, then let the round settle.
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    entity_id = entity_registry.async_get_entity_id(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, MAC_PHONE
+    )
+    assert entity_id is not None
+    # zone.work sits far from zone.home: no zone encloses it yet.
+    assert hass.states.get(entity_id).attributes[
+        DeviceTrackerEntityStateAttribute.IN_ZONES
+    ] == ["zone.work"]
+
+    # Grow zone.home — the zone that would enclose zone.work, but is not the
+    # bound one — over zone.work's center: the shared listener must
+    # re-evaluate on an enclosing zone's edit without any poll tick.
+    hass.states.async_set(
+        "zone.home",
+        "home",
+        {
+            "friendly_name": "Home",
+            "latitude": 33.0,
+            "longitude": -117.0,
+            "radius": 500.0,
+            "passive": False,
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get(entity_id).attributes[
+        DeviceTrackerEntityStateAttribute.IN_ZONES
+    ] == ["zone.work", "zone.home"]
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_zone_readd_refreshes_the_reported_name(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,
@@ -525,7 +608,7 @@ async def test_zone_readd_refreshes_the_reported_name(
     and the cached name does not survive the blink — and the re-check
     still finds the zone back and stands down (§3.1).
     """
-    entry = _cev2_entry(
+    entry = _cev3_entry(
         hass,
         entry_id="reblink",
         zone_id="zone.work",
@@ -637,7 +720,7 @@ async def test_zone_entity_removal_fails_the_load_and_heals(
 
     Healing the zone and reloading picks it up again (§3.1).
     """
-    entry = _cev2_entry(hass, entry_id="zoned", zone_id="zone.work", host=OTHER_HOST)
+    entry = _cev3_entry(hass, entry_id="zoned", zone_id="zone.work", host=OTHER_HOST)
     assert await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done(wait_background_tasks=True)
     assert entry.state is ConfigEntryState.LOADED
@@ -684,7 +767,7 @@ async def test_transient_zone_removal_stands_down(
     A YAML zone reload removes and re-adds the zone entity within a blink;
     the re-check finds the zone back and stands down — no reload, no repair.
     """
-    entry = _cev2_entry(hass, entry_id="blink", zone_id="zone.work", host=OTHER_HOST)
+    entry = _cev3_entry(hass, entry_id="blink", zone_id="zone.work", host=OTHER_HOST)
     assert await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done(wait_background_tasks=True)
     assert entry.state is ConfigEntryState.LOADED
@@ -726,7 +809,7 @@ async def test_zone_removal_reconfigure_picks_a_new_zone(
     The user takes the reconfigure flow to a new zone, the healing reload loads
     the entry cleanly, and the entry's own setup removes the repair (§3.1).
     """
-    entry = _cev2_entry(hass, entry_id="reconf", zone_id="zone.work", host=OTHER_HOST)
+    entry = _cev3_entry(hass, entry_id="reconf", zone_id="zone.work", host=OTHER_HOST)
     assert await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done(wait_background_tasks=True)
     assert entry.state is ConfigEntryState.LOADED
@@ -787,7 +870,7 @@ async def test_subentry_change_routes_to_a_follow_up_round(
 
 
 # ---------------------------------------------------------------------------
-# The CEV 1 → CEV 2 migration (§11)
+# The legacy-entry migration (§11)
 # ---------------------------------------------------------------------------
 
 
@@ -798,14 +881,14 @@ async def test_migration_first_entry_keeps_home(
 ) -> None:
     """The first CEV 1 entry keeps zone.home and its title.
 
-    Its router becomes its only subentry and the entry is stamped CEV 2 (§11).
+    Its router becomes its only subentry and the entry is stamped CEV 3 (§11).
     """
     entry = _cev1_entry(hass, entry_id="first")
     assert await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert entry.state is ConfigEntryState.LOADED
-    assert entry.version == CEV_2
+    assert entry.version == CEV_3
     assert entry.data == {CONF_ZONE: "zone.home"}
     assert entry.title == MOCK_HOST
     subentry = next(iter(entry.subentries.values()))
@@ -963,7 +1046,7 @@ async def test_migration_second_entry_refuses_when_first_took_another_zone(
     )
 
 
-async def test_migration_refuses_when_a_cev2_entry_holds_home(
+async def test_migration_refuses_when_a_cev3_entry_holds_home(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,
     zone_entities: None,
@@ -971,9 +1054,9 @@ async def test_migration_refuses_when_a_cev2_entry_holds_home(
 ) -> None:
     """A CEV 1 entry refuses instead of contesting an existing zone.home binding.
 
-    It arrives after a CEV 2 entry already holds zone.home (§11).
+    It arrives after a CEV 3 entry already holds zone.home (§11).
     """
-    holder = _cev2_entry(hass, entry_id="holder", zone_id="zone.home", host=OTHER_HOST)
+    holder = _cev3_entry(hass, entry_id="holder", zone_id="zone.home", host=OTHER_HOST)
     legacy = _cev1_entry(hass, entry_id="legacy")
     assert await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -1099,7 +1182,7 @@ async def test_router_address_owner_is_the_migrated_entry(
     duplicate could complete migration into an address the migrated owner
     already holds.
     """
-    owner = _cev2_entry(hass, entry_id=owner_id, zone_id="zone.work", host=MOCK_HOST)
+    owner = _cev3_entry(hass, entry_id=owner_id, zone_id="zone.work", host=MOCK_HOST)
     _cev1_entry(hass, entry_id=pending_id)
     assert async_entry_for_router_address(hass, MOCK_HOST) is owner
 
@@ -1108,7 +1191,7 @@ async def test_router_address_owner_outranks_a_pending_even_when_disabled(
     hass: HomeAssistant,
 ) -> None:
     """The migrated owner is honored regardless of ID *or enabled state* (§11)."""
-    owner = _cev2_entry(
+    owner = _cev3_entry(
         hass,
         entry_id="z_owner",
         zone_id="zone.work",
@@ -1132,7 +1215,7 @@ async def test_migration_recorded_zone_still_answers_to_the_address_rule(
     too, so an entry cannot take a router an already-migrated entry owns
     and report the same router from a different zone.
     """
-    _cev2_entry(hass, entry_id="alpha", zone_id="zone.home", host=MOCK_HOST)
+    _cev3_entry(hass, entry_id="alpha", zone_id="zone.home", host=MOCK_HOST)
     refused = _cev1_entry(
         hass,
         entry_id="omega",
@@ -1167,7 +1250,7 @@ async def test_yaml_import_migrates_on_the_same_startup(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     entry = hass.config_entries.async_entries(DOMAIN)[0]
-    assert entry.version == CEV_2
+    assert entry.version == CEV_3
     assert entry.data == {CONF_ZONE: "zone.home"}
     assert entry.state is ConfigEntryState.LOADED
 
@@ -1194,7 +1277,40 @@ async def test_dedupe_removes_identical_duplicates(
     entries = hass.config_entries.async_entries(DOMAIN)
     assert [entry.entry_id for entry in entries] == [survivor.entry_id]
     assert survivor.state is ConfigEntryState.LOADED
-    assert survivor.version == CEV_2
+    assert survivor.version == CEV_3
+
+
+async def test_dedupe_removes_identical_legacy_version_2_duplicates(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+) -> None:
+    """Identical released version-2 duplicates dedupe like CEV 1 ones (§11)."""
+    survivor = MockConfigEntry(
+        domain=DOMAIN,
+        entry_id="a_survivor",
+        version=CEV_2,
+        minor_version=1,
+        data=dict(MOCK_CONFIG),
+        title=MOCK_HOST,
+    )
+    survivor.add_to_hass(hass)
+    duplicate = MockConfigEntry(
+        domain=DOMAIN,
+        entry_id="b_duplicate",
+        version=CEV_2,
+        minor_version=1,
+        data=dict(MOCK_CONFIG),
+        title=MOCK_HOST,
+    )
+    duplicate.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert [entry.entry_id for entry in entries] == [survivor.entry_id]
+    assert survivor.state is ConfigEntryState.LOADED
+    assert survivor.version == CEV_3
 
 
 async def test_dedupe_prefers_the_enabled_entry(
@@ -1298,7 +1414,7 @@ def test_router_config_of_matches_equivalent_addresses() -> None:
     """
     survivor = MockConfigEntry(
         domain=DOMAIN,
-        version=CEV_2,
+        version=CEV_3,
         data={CONF_ZONE: "zone.home"},
         subentries_data=[router_subentry(host="[fd00::1]")],
     )
@@ -1348,8 +1464,8 @@ async def test_remove_entry_moves_trackers_to_a_survivor(
         owner_client if args[0] == MOCK_HOST else survivor_client
     )
 
-    owner = _cev2_entry(hass, entry_id="owner", zone_id="zone.work", host=MOCK_HOST)
-    survivor = _cev2_entry(
+    owner = _cev3_entry(hass, entry_id="owner", zone_id="zone.work", host=MOCK_HOST)
+    survivor = _cev3_entry(
         hass, entry_id="survivor", zone_id="zone.home", host=OTHER_HOST
     )
     assert await async_setup_component(hass, DOMAIN, {})

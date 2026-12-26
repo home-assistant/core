@@ -143,7 +143,7 @@ async def test_state_zone_friendly_name(
     """A tracker in a non-home zone reads the zone's friendly name (§3.5)."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=2,
+        version=3,
         data={CONF_ZONE: "zone.work"},
         title="Work",
         subentries_data=[router_subentry(host=OTHER_HOST)],
@@ -264,7 +264,7 @@ async def test_manual_refresh_requests_every_zone(
     mock_config_entry.add_to_hass(hass)
     other = MockConfigEntry(
         domain=DOMAIN,
-        version=2,
+        version=3,
         data={CONF_ZONE: "zone.work"},
         title="Work",
         subentries_data=[router_subentry(host=OTHER_HOST)],
@@ -333,7 +333,7 @@ async def test_pref_disable_new_entities_creates_disabled_tracker(
     """
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=2,
+        version=3,
         data={CONF_ZONE: "zone.home"},
         title="Home",
         subentries_data=[router_subentry()],
@@ -466,7 +466,7 @@ async def test_setting_flip_leaves_existing_trackers(
     """
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=2,
+        version=3,
         data={CONF_ZONE: "zone.home"},
         title="Home",
         subentries_data=[router_subentry()],
@@ -509,7 +509,7 @@ async def test_user_disabled_tracker_survives_reparenting(
 
     owner = MockConfigEntry(
         domain=DOMAIN,
-        version=2,
+        version=3,
         data={CONF_ZONE: "zone.home"},
         title="Home",
         subentries_data=[router_subentry()],
@@ -517,7 +517,7 @@ async def test_user_disabled_tracker_survives_reparenting(
     owner.add_to_hass(hass)
     other = MockConfigEntry(
         domain=DOMAIN,
-        version=2,
+        version=3,
         data={CONF_ZONE: "zone.work"},
         title="Work",
         subentries_data=[router_subentry(host=OTHER_HOST)],
@@ -575,7 +575,7 @@ async def test_deleted_tracker_recreated_in_state_at_deletion(
     """
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=2,
+        version=3,
         data={CONF_ZONE: "zone.home"},
         title="Home",
         subentries_data=[router_subentry()],
@@ -622,7 +622,7 @@ async def test_disabled_tracker_is_not_rebuilt_every_sighting(
     """
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=2,
+        version=3,
         data={CONF_ZONE: "zone.home"},
         title="Home",
         subentries_data=[router_subentry()],
@@ -664,7 +664,7 @@ async def test_enabling_a_disabled_tracker_stands_it_up_at_once(
     """
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=2,
+        version=3,
         data={CONF_ZONE: "zone.home"},
         title="Home",
         subentries_data=[router_subentry()],
@@ -703,7 +703,7 @@ async def test_deleted_disabled_tracker_is_recreated_on_next_sighting(
     """
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=2,
+        version=3,
         data={CONF_ZONE: "zone.home"},
         title="Home",
         subentries_data=[router_subentry()],
@@ -743,7 +743,7 @@ async def test_renamed_disabled_tracker_memo_follows_the_rename(
     """
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=2,
+        version=3,
         data={CONF_ZONE: "zone.home"},
         title="Home",
         subentries_data=[router_subentry()],
@@ -786,7 +786,7 @@ async def test_disabled_tracker_device_name_follows_the_router(
     """
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=2,
+        version=3,
         data={CONF_ZONE: "zone.home"},
         title="Home",
         subentries_data=[router_subentry()],
@@ -821,7 +821,7 @@ async def test_migrated_trackers_keep_enabled_state(
     entity_registry: er.EntityRegistry,
     device_registry: dr.DeviceRegistry,
 ) -> None:
-    """Trackers that survive the CEV 1 → CEV 2 migration keep their enabled state (R10)."""
+    """Trackers that survive the legacy-entry migration keep their enabled state (R10)."""
     legacy = MockConfigEntry(
         domain=DOMAIN,
         entry_id="legacy",
@@ -849,7 +849,7 @@ async def test_migrated_trackers_keep_enabled_state(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert legacy.state is ConfigEntryState.LOADED
-    assert legacy.version == 2
+    assert legacy.version == 3
     moved = entity_registry.async_get(entity.entity_id)
     assert moved.disabled_by is er.RegistryEntryDisabler.USER
 
@@ -1179,7 +1179,7 @@ async def test_setup_scanner_imports_yaml(
     assert entry.source == SOURCE_IMPORT
     # The import creates a CEV 1 entry; the same-startup migration converts
     # it into the zone entry.
-    assert entry.version == 2
+    assert entry.version == 3
     assert entry.data == {CONF_ZONE: "zone.home"}
     subentry = next(iter(entry.subentries.values()))
     # The migration keeps the router's connection options and drops the

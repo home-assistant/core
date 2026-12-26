@@ -115,7 +115,7 @@ def _entry(
     pref_disable_polling: bool = False,
     **options: object,
 ) -> MockConfigEntry:
-    """Return a CEV 2 zone entry with one router subentry, added to hass.
+    """Return a CEV 3 zone entry with one router subentry, added to hass.
 
     The bound zone entity is stood up too: production guarantees it (zone.home
     always exists, a non-home binding is validated at setup), so the
@@ -124,7 +124,7 @@ def _entry(
     """
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=2,
+        version=3,
         data={CONF_ZONE: zone_id},
         title=zone_id.partition(".")[2].title() or zone_id,
         subentries_data=[router_subentry(**{CONF_HOST: host})],
@@ -1686,5 +1686,5 @@ def test_read_window_floor(
 
     The floor is twice the poll interval (§4, R2).
     """
-    entry = MockConfigEntry(domain=DOMAIN, version=2, options=options)
+    entry = MockConfigEntry(domain=DOMAIN, version=3, options=options)
     assert read_window(entry) == timedelta(seconds=expected)

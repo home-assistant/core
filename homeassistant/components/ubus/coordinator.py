@@ -769,6 +769,18 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
         return current != known
 
     @callback
+    def async_publish_reconciled(self) -> None:
+        """Reconcile the subentries and republish, without polling (§11).
+
+        A consolidation adds a router subentry to a loaded zone. The engine
+        must not attest absence from the previous table while the added router
+        has not answered — a never-polled router makes the zone not complete —
+        so the zone republishes before the transferred trackers are adopted.
+        """
+        self._async_reconcile()
+        self._async_publish()
+
+    @callback
     def async_schedule_follow_up(self) -> None:
         """Run a round right away after a subentry change; coalesce into one task."""
         if self._follow_up_pending:

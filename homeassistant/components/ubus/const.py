@@ -6,15 +6,22 @@ DOMAIN = "ubus"
 
 # --- Config entry schema versions -------------------------------------------
 # Version 1 (CEV 1): legacy single-router entry — the data *is* one router's
-#   connection (host, username, password, ...).
-# Version 2 (CEV 2): zone entry — the entry is a zone, its routers are
+#   connection (host, username, password, ...), and may still carry the
+#   removed dhcp_software key.
+# Version 2 (CEV 2): legacy single-router entry as the released integration
+#   writes it (minor version 1): the same flat connection data with
+#   dhcp_software already dropped.
+# Version 3 (CEV 3): zone entry — the entry is a zone, its routers are
 #   subentries, and the entry carries the zone binding plus options.
-# The migration converts every CEV 1 entry to CEV 2 (§11 of DESIGN.md).
+# The migration converts every legacy entry (CEV 1 or CEV 2) to CEV 3
+# (§11 of DESIGN.md).
 CEV_1 = 1
 CEV_2 = 2
-SCHEMA_VERSION = CEV_2
+CEV_3 = 3
+LEGACY_VERSIONS = (CEV_1, CEV_2)
+SCHEMA_VERSION = CEV_3
 
-# --- Zone binding (entry data, CEV 2) ---------------------------------------
+# --- Zone binding (entry data, CEV 3) ---------------------------------------
 CONF_ZONE = "zone"
 DEFAULT_ZONE = "zone.home"
 

@@ -4,9 +4,10 @@ Wiring (DESIGN.md §4): the presence engine and poll queue live in
 ``hass.data[DOMAIN]`` and outlive every config entry; each zone entry gets a
 data coordinator that publishes its zone's presence to the engine, the
 device-tracker platform, a first refresh (or, with polling disabled, a
-follow-up), and an update listener. The CEV 1 → CEV 2 migration (§11) turns
-every legacy single-router entry into a zone entry, refusing — with a repair —
-the entries whose zone or router binding cannot be decided.
+follow-up), and an update listener. The legacy-entry migration (§11) turns
+every flat single-router entry (CEV 1 or CEV 2) into a zone entry (CEV 3),
+refusing — with a repair — the entries whose zone or router binding cannot be
+decided.
 """
 
 from collections.abc import Mapping
@@ -20,7 +21,7 @@ from homeassistant.components.device_tracker.const import (
     DOMAIN as DEVICE_TRACKER_DOMAIN,
 )
 from homeassistant.config_entries import ConfigEntryState, ConfigSubentry
-from homeassistant.const import CONF_HOST, Platform
+from homeassistant.const import CONF_HOST, EVENT_STATE_CHANGED, Platform
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import (
@@ -34,8 +35,7 @@ from homeassistant.helpers.event import async_call_later, async_track_state_chan
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
-    CEV_1,
-    CEV_2,
+    CEV_3,
     CONF_DHCP_SOFTWARE,
     CONF_ZONE,
     DATA_KEY,
@@ -47,6 +47,7 @@ from .const import (
     ISSUE_ZONE_CONTESTED,
     ISSUE_ZONE_MISSING,
     ISSUE_ZONE_UNSET,
+    LEGACY_VERSIONS,
     SUBENTRY_TYPE_ROUTER,
 )
 from .coordinator import (
@@ -65,21 +66,45 @@ PLATFORMS = [Platform.DEVICE_TRACKER]
 CONFIG_SCHEMA = cv.platform_only_config_schema(DOMAIN)
 
 
+@callback
+def _is_zone_entity_event(data: EventStateChangedData) -> bool:
+    """Return whether a state-changed event concerns a zone entity."""
+    return data["entity_id"].split(".", 1)[0] == "zone"
+
+
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the integration: bootstrap the engine, then dedupe (§11).
 
-    The dedupe pass runs before any entry is set up, so identical CEV 1
+    The dedupe pass runs before any entry is set up, so identical legacy
     duplicates are removed globally and the migration's fail-and-repair only
     ever meets entries that differ.
     """
     if DATA_KEY not in hass.data:
         hass.data[DATA_KEY] = PresenceEngine(hass)
+
+        @callback
+        def _async_zone_entity_changed(event: Event[EventStateChangedData]) -> None:
+            """Re-evaluate every verdict when any zone entity changes (§3.5).
+
+            The verdicts cache the zones enclosing each sighting, and with
+            polling disabled only the zone listeners re-evaluate: an
+            enclosing zone's edit reaches the verdicts only through here.
+            The bound zone's removal re-check and reload stay per-entry
+            (§3.1).
+            """
+            hass.data[DATA_KEY].async_reevaluate()
+
+        hass.bus.async_listen(
+            EVENT_STATE_CHANGED,
+            _async_zone_entity_changed,
+            event_filter=_is_zone_entity_event,
+        )
     await _async_dedupe_identical_entries(hass)
     return True
 
 
 async def _async_dedupe_identical_entries(hass: HomeAssistant) -> None:
-    """Remove identical CEV 1 duplicates globally before migration (§11).
+    """Remove identical legacy (CEV 1 or CEV 2) duplicates before migration (§11).
 
     Two entries pointing at the same router with identical configuration: the
     duplicate is removed (logged at INFO, no repair), and the router keeps
@@ -100,7 +125,7 @@ async def _async_dedupe_identical_entries(hass: HomeAssistant) -> None:
     entries = [
         entry
         for entry in hass.config_entries.async_entries(DOMAIN)
-        if entry.version == CEV_1
+        if entry.version in LEGACY_VERSIONS
     ]
     groups: list[list[UbusConfigEntry]] = []
     for entry in entries:
@@ -193,11 +218,11 @@ def async_entry_for_router_address(
 ) -> UbusConfigEntry | None:
     """Return the entry that should hold the router address, if any.
 
-    A CEV 1 entry carries the address in its data, a CEV 2 entry in a router
-    subentry. A migrated owner outranks any pending entry, an enabled entry
-    outranks a disabled one, and the lowest ID breaks ties — the migration's
-    duplicate rule and the repair flows' survivor choice stay deterministic
-    regardless of the entry iteration order.
+    A legacy entry (CEV 1 or CEV 2) carries the address in its data, a zone
+    entry (CEV 3) in a router subentry. A migrated owner outranks any pending
+    entry, an enabled entry outranks a disabled one, and the lowest ID breaks
+    ties — the migration's duplicate rule and the repair flows' survivor
+    choice stay deterministic regardless of the entry iteration order.
     """
     candidates = [
         entry
@@ -211,7 +236,7 @@ def async_entry_for_router_address(
     return min(
         candidates,
         key=lambda entry: (
-            entry.version == CEV_1,
+            entry.version in LEGACY_VERSIONS,
             entry.disabled_by is not None,
             entry.entry_id,
         ),
@@ -242,18 +267,18 @@ _ZONE_RECHECK_SECONDS = 5.0
 
 
 # ---------------------------------------------------------------------------
-# CEV 1 → CEV 2 migration (§11)
+# Legacy-entry migration (§11)
 # ---------------------------------------------------------------------------
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None:
-    """Migrate a CEV 1 single-router entry to CEV 2.
+    """Migrate a legacy (CEV 1 or CEV 2) single-router entry to CEV 3.
 
     Returns None on success. Refusing raises ConfigEntryError — with a repair
     raised alongside it — which lands the entry in MIGRATION_ERROR with its
-    data untouched at version 1, until the user resolves the repair.
+    data untouched at its legacy version, until the user resolves the repair.
     """
-    if entry.version != CEV_1:
+    if entry.version not in LEGACY_VERSIONS:
         return
 
     host: str = entry.data[CONF_HOST]
@@ -277,7 +302,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> No
             hass, host, exclude_entry_id=entry.entry_id
         )
         if other is not None and (
-            other.version != CEV_1
+            other.version not in LEGACY_VERSIONS
             or (other.disabled_by is None and other.entry_id < entry.entry_id)
         ):
             _raise_migration_conflict_issue(hass, entry, other)
@@ -294,7 +319,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> No
     # later duplicate refuses here.
     other = async_entry_for_router_address(hass, host, exclude_entry_id=entry.entry_id)
     if other is not None and (
-        other.version != CEV_1
+        other.version not in LEGACY_VERSIONS
         or (other.disabled_by is None and other.entry_id < entry.entry_id)
     ):
         _raise_migration_conflict_issue(hass, entry, other)
@@ -376,7 +401,7 @@ def _infer_zone_from_trackers(
 def _complete_migration(
     hass: HomeAssistant, entry: UbusConfigEntry, zone_id: str
 ) -> None:
-    """Convert the CEV 1 router into a subentry and stamp the entry CEV 2 (§11).
+    """Convert the legacy router into a subentry and stamp the entry CEV 3 (§11).
 
     The entry keeps its title; its router becomes its only subentry and the
     entry data becomes its zone binding. The legacy ``dhcp_software`` key is
@@ -400,7 +425,7 @@ def _complete_migration(
         ),
     )
     hass.config_entries.async_update_entry(
-        entry, data={CONF_ZONE: zone_id}, version=CEV_2
+        entry, data={CONF_ZONE: zone_id}, version=CEV_3, minor_version=0
     )
 
 
@@ -611,8 +636,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None
         cache the bound zone's properties — a non-home zone's friendly name
         as the state, the zones enclosing it in `in_zones` — so a rename,
         a geometry edit, or a re-addition after deletion re-evaluates them:
-        with polling disabled nothing else re-evaluates on its own. The
-        state machine fires only on a real value or attribute change, and
+        with polling disabled only the zone listeners re-evaluate on their
+        own. The state machine fires only on a real value or attribute
+        change, and
         re-evaluation publishes only changed verdicts, so a change the
         verdicts do not carry is a no-op.
         """

@@ -2,7 +2,8 @@
 
 Two migration repairs are fixable (§11): the zone-decision repair
 (`migration_zone_*`) and the duplicate-conflict repair (`migration_conflict_*`).
-Both act on a CEV 1 entry stuck in `MIGRATION_ERROR`; resolving one either
+Both act on a legacy entry (CEV 1 or CEV 2) stuck in `MIGRATION_ERROR`;
+resolving one either
 completes the migration through `async_retry_migration` or removes the entry —
 Core deletes the repair with the entry, and a clean load deletes it too.
 """
@@ -36,13 +37,18 @@ from .const import (
     ISSUE_MIGRATION_ZONE,
     SUBENTRY_TYPE_ROUTER,
 )
-from .coordinator import UbusConfigEntry, normalize_router_address, router_config_of
+from .coordinator import (
+    UbusConfigEntry,
+    UbusZoneCoordinator,
+    normalize_router_address,
+    router_config_of,
+)
 
 CONF_RESOLUTION = "resolution"
 
 
 class _MigrationRepairFlow(RepairsFlow):
-    """Base for the two CEV 1 → CEV 2 migration repair flows."""
+    """Base for the two legacy → CEV 3 migration repair flows."""
 
     def __init__(self, entry_id: str) -> None:
         """Initialize the flow for the entry the repair belongs to."""
@@ -163,6 +169,12 @@ class MigrationZoneRepairFlow(_MigrationRepairFlow):
                     unique_id=host,
                 ),
             )
+        # The added router has not answered: republish the holder's zone as
+        # not complete before the transfer, or the adoption attests a false
+        # absence from the previous table (§11).
+        coordinator: UbusZoneCoordinator | None = getattr(holder, "runtime_data", None)
+        if coordinator is not None:
+            coordinator.async_publish_reconciled()
         transfer_registry_records(self.hass, self.entry_id, holder.entry_id)
         await self.hass.config_entries.async_remove(self.entry_id)
         return self._async_dismiss()

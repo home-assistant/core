@@ -167,11 +167,11 @@ class UbusConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:
         """Import a configuration from configuration.yaml."""
         # §11: the host-level uniqueness abort must be subentry-aware. A router
-        # already configured as a CEV 2 subentry no longer appears in any entry's
+        # already configured as a CEV 3 subentry no longer appears in any entry's
         # `data` or `options`, so matching only those would miss it and re-import
         # the unchanged YAML on every startup — each re-import landing in the
         # subsequent-entry refusal and conflict repair. Resolve the host against
-        # both legacy entry data and CEV 2 subentry addresses before creating an
+        # both legacy entry data and CEV 3 subentry addresses before creating an
         # imported entry.
         host: str = normalize_router_address(import_data[CONF_HOST])
         if async_entry_for_router_address(self.hass, host) is not None:
@@ -188,7 +188,7 @@ class UbusConfigFlow(ConfigFlow, domain=DOMAIN):
             title=host, data={**import_data, CONF_HOST: host}
         )
         # §11: the YAML import path is kept as-is and still creates one CEV 1
-        # entry per YAML router; the CEV 1 → CEV 2 machinery migrates each one
+        # entry per YAML router; the legacy-entry machinery migrates each one
         # at once (async_add awaits setup, and the version mismatch with this
         # handler triggers async_migrate_entry on the same startup).
         result["version"] = CEV_1

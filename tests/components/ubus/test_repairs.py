@@ -5,9 +5,10 @@ migration, then resolves the raised repair through the HTTP fix-flow API.
 """
 
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 from aiohttp.test_utils import TestClient
+from aioubus import UbusError
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.components.repairs import (
     process_repair_fix_flow,
@@ -20,7 +21,7 @@ from homeassistant.components.device_tracker.const import (
     DOMAIN as DEVICE_TRACKER_DOMAIN,
 )
 from homeassistant.components.ubus.const import (
-    CEV_2,
+    CEV_3,
     CONF_ZONE,
     DOMAIN,
     ISSUE_MIGRATION_CONFLICT,
@@ -28,7 +29,12 @@ from homeassistant.components.ubus.const import (
     SUBENTRY_TYPE_ROUTER,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_HOST, CONF_PASSWORD, STATE_NOT_HOME
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_PASSWORD,
+    STATE_NOT_HOME,
+    STATE_UNAVAILABLE,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     device_registry as dr,
@@ -37,7 +43,7 @@ from homeassistant.helpers import (
 )
 from homeassistant.setup import async_setup_component
 
-from .conftest import MAC_LAPTOP, MAC_PHONE, MOCK_CONFIG, MOCK_HOST
+from .conftest import MAC_LAPTOP, MAC_PHONE, MOCK_CONFIG, MOCK_HOST, wifi_presence
 
 OTHER_HOST = "10.0.0.2"
 
@@ -132,7 +138,7 @@ async def test_zone_repair_assign_zone(
     await hass.async_block_till_done()
 
     assert second.state is ConfigEntryState.LOADED
-    assert second.version == CEV_2
+    assert second.version == CEV_3
     assert second.data == {CONF_ZONE: "zone.work"}
     subentry = next(iter(second.subentries.values()))
     assert subentry.subentry_type == SUBENTRY_TYPE_ROUTER
@@ -203,6 +209,70 @@ async def test_zone_repair_consolidate(
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
 
+async def test_zone_repair_consolidate_defers_absence_until_the_added_router_answers(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Consolidation adopts trackers without attesting absence from the old table (§11).
+
+    The added router has not answered, so the holder republishes its zone as
+    not complete before the transfer: the transferred device stands up
+    unavailable, and a failed first poll cannot preserve an absence the zone
+    cannot vouch for.
+    """
+    first, second = await _setup_refused_second_entry(
+        hass, {**MOCK_CONFIG, CONF_HOST: OTHER_HOST}
+    )
+    mac = "02:11:22:33:44:66"
+    device = device_registry.async_get_or_create(
+        config_entry_id=second.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, mac)},
+    )
+    entity = entity_registry.async_get_or_create(
+        DEVICE_TRACKER_DOMAIN, DOMAIN, mac, config_entry=second, device_id=device.id
+    )
+    entity_id = entity.entity_id
+
+    # The added router's client fails its first poll: the zone must not vouch
+    # for the transferred device's absence until that router answers.
+    def _client_by_host(host: str, *args: Any, **kwargs: Any) -> AsyncMock:
+        client = AsyncMock()
+        if host == OTHER_HOST:
+            client.get_presence.side_effect = UbusError("no route to host")
+        else:
+            client.get_presence.return_value = wifi_presence(
+                {MAC_PHONE: "my-phone", MAC_LAPTOP: "my-laptop"}
+            )
+        return client
+
+    mock_ubus_client.side_effect = _client_by_host
+
+    issue_id = f"{ISSUE_MIGRATION_ZONE}_{second.entry_id}"
+    client, result = await _start_flow(hass, hass_client, issue_id)
+    result = await process_repair_fix_flow(
+        client, result["flow_id"], {"resolution": "consolidate"}
+    )
+
+    assert result["type"] == "create_entry"
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.config_entries.async_get_entry(second.entry_id) is None
+    assert first.state is ConfigEntryState.LOADED
+    moved = entity_registry.async_get(entity_id)
+    assert moved is not None
+    assert moved.config_entry_id == first.entry_id
+    tracker_state = hass.states.get(entity_id)
+    assert tracker_state is not None
+    # The added router never answered: no absence attestation and no not_home
+    # — the tracker stands up unavailable until that router's table arrives.
+    assert tracker_state.state == STATE_UNAVAILABLE
+
+
 async def test_zone_repair_consolidate_home_free_retries(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,
@@ -226,7 +296,7 @@ async def test_zone_repair_consolidate_home_free_retries(
     assert result["type"] == "create_entry"
     await hass.async_block_till_done()
     assert second.state is ConfigEntryState.LOADED
-    assert second.version == CEV_2
+    assert second.version == CEV_3
     assert second.data == {CONF_ZONE: "zone.home"}
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
@@ -269,7 +339,7 @@ async def test_zone_repair_consolidate_home_free_resolves_mixed_tracker_zones(
     assert result["type"] == "create_entry"
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.LOADED
-    assert entry.version == CEV_2
+    assert entry.version == CEV_3
     assert entry.data == {CONF_ZONE: "zone.home"}
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
@@ -315,7 +385,7 @@ async def test_conflict_repair_merge(
 
     assert hass.config_entries.async_get_entry(second.entry_id) is None
     assert first.state is ConfigEntryState.LOADED
-    assert first.version == CEV_2
+    assert first.version == CEV_3
     survivor_router = next(
         sub for sub in first.subentries.values() if sub.data[CONF_HOST] == MOCK_HOST
     )
@@ -424,7 +494,7 @@ async def test_conflict_repair_merge_survivor_gone_retries(
     assert result["type"] == "create_entry"
     await hass.async_block_till_done()
     assert second.state is ConfigEntryState.LOADED
-    assert second.version == CEV_2
+    assert second.version == CEV_3
     assert second.data == {CONF_ZONE: "zone.home"}
     subentry = next(iter(second.subentries.values()))
     assert subentry.data[CONF_PASSWORD] == "omega-secret"

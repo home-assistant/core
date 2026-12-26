@@ -15,6 +15,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.ubus.const import (
     CEV_1,
+    CEV_3,
     CONF_CONSIDER_HOME,
     CONF_ZONE,
     DEFAULT_ZONE,
@@ -50,10 +51,10 @@ OTHER_HOST = "10.0.0.2"
 
 
 def _zone_entry(hass: HomeAssistant, zone_id: str, *, host: str) -> MockConfigEntry:
-    """Return a CEV 2 zone entry bound to `zone_id` with one router subentry."""
+    """Return a CEV 3 zone entry bound to `zone_id` with one router subentry."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=2,
+        version=CEV_3,
         data={CONF_ZONE: zone_id},
         title=zone_id,
         subentries_data=[router_subentry(host=host)],
@@ -395,7 +396,7 @@ async def test_subentry_add_already_configured_other_entry(
     mock_config_entry: MockConfigEntry,
     legacy: bool,
 ) -> None:
-    """Another entry's router — CEV 1 data or CEV 2 subentry — rejects the add."""
+    """Another entry's router — CEV 1 data or CEV 3 subentry — rejects the add."""
     mock_config_entry.add_to_hass(hass)
     if legacy:
         other = MockConfigEntry(
@@ -666,7 +667,7 @@ async def test_options_flow_saves_options(
     """The options flow prefills the entry's current options and stores new ones."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=2,
+        version=CEV_3,
         data={CONF_ZONE: "zone.home"},
         title="Home",
         options={CONF_CONSIDER_HOME: 300},
@@ -750,7 +751,7 @@ async def test_import_creates_cev1_entry(
     assert result["title"] == MOCK_HOST
     assert result["data"] == MOCK_CONFIG
     # The entry is created at version 1: the version mismatch with the
-    # handler triggers the CEV 1 → CEV 2 migration on the same startup.
+    # handler triggers the legacy-entry migration on the same startup.
     assert result["version"] == CEV_1
 
 
@@ -777,9 +778,9 @@ async def test_import_already_configured_subentry(
     mock_ubus_client: MagicMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """A router already configured as a CEV 2 subentry aborts the import (§11).
+    """A router already configured as a CEV 3 subentry aborts the import (§11).
 
-    The host-level uniqueness check is subentry-aware: a CEV 2 entry's router
+    The host-level uniqueness check is subentry-aware: a CEV 3 entry's router
     lives in a subentry, so matching only entry data would re-import the
     unchanged YAML on every startup.
     """
