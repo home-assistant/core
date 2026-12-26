@@ -1,0 +1,228 @@
+# serializer version: 1
+# name: test_migrated_setup[apple_home]
+  dict({
+    'bridges': dict({
+      'Home Assistant Bridge:21063': list([
+        'switch.fountain',
+        'switch.porch_outlet',
+      ]),
+      'Living room:21070': list([
+        'light.kitchen',
+        'sensor.porch_temperature',
+        'media_player.tv',
+        'media_player.speaker',
+      ]),
+      'Main': list([
+        'light.kitchen',
+        'light.porch',
+        'light.desk_test',
+        'switch.fountain',
+        'switch.porch_outlet',
+        'media_player.speaker',
+        'remote.plain',
+        'alarm_control_panel.home',
+        'climate.living_room',
+        'cover.garage',
+        'vacuum.robot',
+        'lawn_mower.lawn',
+      ]),
+      'Sensors': list([
+        'light.desk_test',
+        'sensor.porch_temperature',
+        'binary_sensor.front_door',
+      ]),
+    }),
+    'dismissed_suggestions': list([
+    ]),
+    'entity_config': dict({
+      'camera.porch': dict({
+        'video_codec': 'copy',
+      }),
+      'light.kitchen': dict({
+        'name': 'Kitchen lamp',
+      }),
+      'media_player.speaker': dict({
+        'feature_list': dict({
+          'play_pause': dict({
+          }),
+        }),
+        'low_battery_threshold': 20,
+      }),
+      'media_player.tv': dict({
+        'feature_list': dict({
+        }),
+        'low_battery_threshold': 20,
+        'name': 'Television',
+      }),
+      'switch.not_there_yet': dict({
+        'low_battery_threshold': 20,
+        'type': 'outlet',
+      }),
+    }),
+    'entity_config_overrides': dict({
+      'Home Assistant Bridge:21063': dict({
+        'switch.not_there_yet': dict({
+        }),
+      }),
+      'Living room:21070': dict({
+        'media_player.tv': dict({
+        }),
+      }),
+      'Main': dict({
+        'media_player.speaker': dict({
+        }),
+        'switch.not_there_yet': dict({
+        }),
+      }),
+      'Porch camera:21072': dict({
+        'camera.porch': dict({
+          'audio_codec': 'libopus',
+          'audio_map': '0:a:0',
+          'audio_packet_size': 188,
+          'camera_mode': 'standard',
+          'low_battery_threshold': 20,
+          'max_fps': 30,
+          'max_height': 1080,
+          'max_width': 1920,
+          'stream_count': 3,
+          'support_audio': True,
+          'video_codec': 'copy',
+          'video_map': '0:v:0',
+          'video_packet_size': 1316,
+          'video_profile_names': list([
+            'baseline',
+            'main',
+            'high',
+          ]),
+        }),
+        'switch.not_there_yet': dict({
+        }),
+      }),
+      'Sensors': dict({
+        'switch.not_there_yet': dict({
+        }),
+      }),
+      'Television:21071': dict({
+        'switch.not_there_yet': dict({
+        }),
+      }),
+      'porch:21065': dict({
+        'switch.not_there_yet': dict({
+        }),
+      }),
+    }),
+    'imported_yaml': list([
+      'Home Assistant Bridge:21063',
+      'Living room:21070',
+      'Porch camera:21072',
+      'Television:21071',
+    ]),
+    'known_suggestions': list([
+      'camera.porch',
+      'lock.front_door',
+      'media_player.tv',
+      'remote.living_room',
+    ]),
+    'main_bridge': 'Main',
+    'management': 'manual',
+    'new_accessories': list([
+    ]),
+    'paused': False,
+    'pending_moves': list([
+    ]),
+    'rules': dict({
+      'always': list([
+      ]),
+      'always_globs': list([
+      ]),
+      'domains': None,
+      'never': list([
+      ]),
+      'never_globs': list([
+      ]),
+      'where': None,
+    }),
+  })
+# ---
+# name: test_migrated_setup[rules]
+  dict({
+    'Home Assistant Bridge:21063': dict({
+      'always': list([
+      ]),
+      'always_globs': list([
+      ]),
+      'domains': list([
+        'switch',
+      ]),
+      'never': list([
+      ]),
+      'never_globs': list([
+      ]),
+      'where': None,
+    }),
+    'Living room:21070': dict({
+      'always': list([
+        'media_player.tv',
+      ]),
+      'always_globs': list([
+        'sensor.porch_*',
+      ]),
+      'domains': list([
+        'light',
+        'media_player',
+      ]),
+      'never': list([
+        'light.porch',
+      ]),
+      'never_globs': list([
+        '*_test',
+      ]),
+      'where': None,
+    }),
+    'Main': dict({
+      'always': list([
+      ]),
+      'always_globs': list([
+      ]),
+      'domains': list([
+        'alarm_control_panel',
+        'climate',
+        'cover',
+        'fan',
+        'humidifier',
+        'lawn_mower',
+        'light',
+        'media_player',
+        'remote',
+        'switch',
+        'vacuum',
+        'water_heater',
+      ]),
+      'never': list([
+      ]),
+      'never_globs': list([
+      ]),
+      'where': None,
+    }),
+    'Porch camera:21072': None,
+    'Sensors': dict({
+      'always': list([
+      ]),
+      'always_globs': list([
+        'light.*_test',
+      ]),
+      'domains': list([
+        'binary_sensor',
+        'sensor',
+      ]),
+      'never': list([
+        'sensor.temperature',
+      ]),
+      'never_globs': list([
+      ]),
+      'where': None,
+    }),
+    'Television:21071': None,
+    'porch:21065': None,
+  })
+# ---
