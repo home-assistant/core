@@ -1,5 +1,6 @@
 """VOIP contact storage."""
 
+import asyncio
 from dataclasses import dataclass
 import logging
 
@@ -15,7 +16,9 @@ _LOGGER = logging.getLogger(__name__)
 class DeviceContact:
     """Device contact data."""
 
-    contact: str
+    contact: str | None
+    call_peer_host: str | None = None
+    incoming_only: bool = False
 
 
 class DeviceContacts(dict[str, DeviceContact]):
@@ -28,27 +31,28 @@ class VoipStore(Store):
     def __init__(self, hass: HomeAssistant, storage_key: str) -> None:
         """Initialize the VOIP Storage."""
         super().__init__(hass, STORAGE_VER, f"voip-{storage_key}")
+        self._update_lock = asyncio.Lock()
 
     async def async_load_devices(self) -> DeviceContacts:
         """Load data from store as DeviceContacts."""
-        raw_data: dict[str, dict[str, str]] = await self.async_load() or {}
-        return self._dict_to_devices(raw_data)
+        raw_data = await self.async_load() or {}
+        return DeviceContacts(
+            (key, DeviceContact(**value)) for key, value in raw_data.items()
+        )
 
-    async def async_update_device(self, voip_id: str, contact_header: str) -> None:
+    async def async_update_device(
+        self,
+        voip_id: str,
+        contact_header: str | None,
+        call_peer_host: str | None = None,
+        incoming_only: bool = False,
+    ) -> None:
         """Update the device store with the contact information."""
         _LOGGER.debug("Saving new VOIP device %s contact %s", voip_id, contact_header)
-        devices_data: DeviceContacts = await self.async_load_devices()
-        _LOGGER.debug("devices_data: %s", devices_data)
-        device_data: DeviceContact | None = devices_data.get(voip_id)
-        if device_data is not None:
-            device_data.contact = contact_header
-        else:
-            devices_data[voip_id] = DeviceContact(contact_header)
-        await self.async_save(devices_data)
+        async with self._update_lock:
+            devices_data = await self.async_load_devices()
+            devices_data[voip_id] = DeviceContact(
+                contact_header, call_peer_host, incoming_only
+            )
+            await self.async_save(devices_data)
         _LOGGER.debug("Saved new VOIP device contact")
-
-    def _dict_to_devices(self, raw_data: dict[str, dict[str, str]]) -> DeviceContacts:
-        contacts = DeviceContacts()
-        for k, v in (raw_data or {}).items():
-            contacts[k] = DeviceContact(**v)
-        return contacts
