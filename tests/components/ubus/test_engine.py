@@ -564,13 +564,18 @@ async def test_async_is_connected(
     assert engine.async_is_connected(MAC) is False
 
 
-async def test_move_trackers_prefers_the_survivor_that_sees_it(
+async def test_registration_replays_the_move_to_the_seeing_survivor(
     hass: HomeAssistant,
     engine: PresenceEngine,
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """A removed entry's trackers move to the survivor that last saw them (§4)."""
+    """The survivor that last saw the device gets it when it registers (§4).
+
+    The deferred move is directed at controller registration — the entry of
+    the most up-to-date reporter owns the tracker — and the later removal
+    finds nothing to move.
+    """
     entry_x = MockConfigEntry(
         domain=DOMAIN, entry_id="x", data={CONF_ZONE: "zone.work"}
     )
@@ -600,11 +605,23 @@ async def test_move_trackers_prefers_the_survivor_that_sees_it(
 
     engine.async_set_controller("s", _FakeController("s", log))
     await hass.async_block_till_done()
-    # The stand-up finds no device owned by "s" — ownership is still "x".
-    assert log == [("x", "create", MAC)]
+    # The registration replays the deferred move: "s" holds the most
+    # up-to-date sighting, so "x" releases and "s" stands the tracker up,
+    # the registry entity following the tracker (§4).
+    assert log == [
+        ("x", "create", MAC),
+        ("x", "release", MAC),
+        ("s", "create", MAC),
+    ]
 
     await engine.async_move_trackers_from("x")
-    assert log == [("x", "create", MAC), ("s", "create", MAC)]
+    # The removal finds nothing to move: the hand-off already re-parented
+    # the registry entity to "s".
+    assert log == [
+        ("x", "create", MAC),
+        ("x", "release", MAC),
+        ("s", "create", MAC),
+    ]
 
 
 async def test_move_trackers_any_loaded_survivor_stands_them_up(
@@ -1166,6 +1183,115 @@ async def test_cold_handoff_moves_the_persisted_device(
     assert moved is not None
     assert moved.config_entry_id == "b"
     assert moved.device_id == device.id
+    moved_device = device_registry.async_get(device.id)
+    assert moved_device is not None
+    assert moved_device.config_entry_id == "b"
+
+
+async def test_registration_replays_a_cold_owner_handoff(
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """A sighting before the platform registers replays through the hand-off.
+
+    B's first sighting arrives while B's controller is still absent, so the
+    ownership move is skipped; when the controller registers, the replay
+    resolves the persisted owner from the registry and the device travels
+    with the tracker instead of a replacement being minted (§4).
+    """
+    entry_a = MockConfigEntry(
+        domain=DOMAIN, entry_id="a", data={CONF_ZONE: "zone.work"}
+    )
+    entry_b = MockConfigEntry(
+        domain=DOMAIN, entry_id="b", data={CONF_ZONE: "zone.home"}
+    )
+    entry_a.add_to_hass(hass)
+    entry_b.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id="a", connections={(dr.CONNECTION_NETWORK_MAC, MAC)}
+    )
+    entity = entity_registry.async_get_or_create(
+        "device_tracker", DOMAIN, MAC, config_entry=entry_a, device_id=device.id
+    )
+
+    # Entry "b" registers without its controller: the platform comes up
+    # after the coordinator's first publication.
+    coord_b = _register(engine, "b", "zone.home", W180, "10.0.0.2")
+    await hass.async_block_till_done()
+    engine.async_publish_zone(coord_b, _listing(ClientStamp(dt_util.utcnow(), "phone")))
+    await hass.async_block_till_done()
+
+    log: list[tuple[str, str, str]] = []
+    engine.async_set_controller("b", _FakeController("b", log))
+    await hass.async_block_till_done()
+
+    # The replay resolved "a" from the registry: no release — "a" has no
+    # live object — and the tracker and its device moved together, the same
+    # device re-owned rather than a replacement minted.
+    assert log == [("b", "create", MAC)]
+    moved = entity_registry.async_get(entity.entity_id)
+    assert moved is not None
+    assert moved.config_entry_id == "b"
+    assert moved.device_id == device.id
+    moved_device = device_registry.async_get(device.id)
+    assert moved_device is not None
+    assert moved_device.config_entry_id == "b"
+
+
+async def test_registration_replays_an_unloaded_owner_handoff(
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """A replayed move from an unloaded owner transfers without a release.
+
+    The owner seeded the record and then unloaded, so its zone is gone from
+    the engine while the registry still names it: the replay releases
+    nothing and moves the tracker and its device to the reporting entry (§4).
+    """
+    entry_a = MockConfigEntry(
+        domain=DOMAIN, entry_id="a", data={CONF_ZONE: "zone.work"}
+    )
+    entry_b = MockConfigEntry(
+        domain=DOMAIN, entry_id="b", data={CONF_ZONE: "zone.home"}
+    )
+    entry_a.add_to_hass(hass)
+    entry_b.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id="a", connections={(dr.CONNECTION_NETWORK_MAC, MAC)}
+    )
+    entity = entity_registry.async_get_or_create(
+        "device_tracker", DOMAIN, MAC, config_entry=entry_a, device_id=device.id
+    )
+
+    log_a: list[tuple[str, str, str]] = []
+    _register(engine, "a", "zone.work", W180, "10.0.0.1", _FakeController("a", log_a))
+    await hass.async_block_till_done()
+    # The owner unloads: its zone withdraws and its tracker went
+    # unavailable, but the record still names it as owner.
+    engine.async_unregister_zone("a")
+    await hass.async_block_till_done()
+
+    coord_b = _register(engine, "b", "zone.home", W180, "10.0.0.2")
+    await hass.async_block_till_done()
+    engine.async_publish_zone(coord_b, _listing(ClientStamp(dt_util.utcnow(), "phone")))
+    await hass.async_block_till_done()
+
+    log_b: list[tuple[str, str, str]] = []
+    engine.async_set_controller("b", _FakeController("b", log_b))
+    await hass.async_block_till_done()
+
+    # "a" stood its tracker up at its own registration and the replay
+    # released nothing — its zone is gone — while the tracker and its
+    # device moved together, re-owned rather than replaced.
+    assert log_a == [("a", "create", MAC)]
+    assert log_b == [("b", "create", MAC)]
+    moved = entity_registry.async_get(entity.entity_id)
+    assert moved is not None
+    assert moved.config_entry_id == "b"
     moved_device = device_registry.async_get(device.id)
     assert moved_device is not None
     assert moved_device.config_entry_id == "b"

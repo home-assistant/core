@@ -205,6 +205,9 @@ class PresenceEngine:
         # a removed or rebound one's does not.
         self._entry_zone_ids: dict[str, str] = {}
         self._devices: dict[str, _Device] = {}  # mac -> rule machinery
+        # MACs with a hand-off in flight: platform stand-ups wait for the
+        # device transfer instead of racing it (§4).
+        self._pending_handoffs: set[str] = set()
         self._subscribers: dict[str, set[Callable[[PresenceVerdict], None]]] = {}
 
     # -- zone lifecycle -------------------------------------------------------
@@ -342,16 +345,21 @@ class PresenceEngine:
         for mac, device in list(self._devices.items()):
             active = device.active
             if (
-                device.owner_entry_id is None
-                and active is not None
+                active is not None
                 and active.entry_id == entry_id
+                and device.owner_entry_id != entry_id
             ):
                 # Sighted while this entry's platform was still coming up
-                # (§4, creation precedes reporting): the entry of the
-                # latest sighting owns the tracker, and this bootstrap is
-                # what stands it up.
-                device.owner_entry_id = entry_id
+                # (§4, creation precedes reporting): the ownership move the
+                # sighting's arrival skipped is replayed through the hand-off
+                # now that the controller can direct it — a direct assignment
+                # here would orphan the persisted device under a cold owner.
+                self._direct_ownership(mac, device)
             if device.owner_entry_id != entry_id:
+                continue
+            if mac in self._pending_handoffs:
+                # The hand-off stands the entity up after the device
+                # transfer; a stand-up now would race it (§4).
                 continue
             # Stand up the entry's registered trackers and the devices it
             # currently holds an active, still-listed sighting of. Owned but
@@ -783,6 +791,7 @@ class PresenceEngine:
             return  # the reporting entry is not loaded: nothing to direct (§9)
         old = device.owner_entry_id
         device.owner_entry_id = target_entry
+        self._pending_handoffs.add(mac)
         self._hass.async_create_background_task(
             self._async_handoff(mac, old, target), f"{DOMAIN}_handoff_{mac}"
         )
@@ -820,21 +829,25 @@ class PresenceEngine:
         registry entry, and add-first would mint a second same-MAC device the
         transfer then collides with.
         """
-        if old_entry_id is None:
-            # Cold memory — a restart, or an owner that never loaded to seed
-            # its records: the registry still names the owner, and the device
-            # must travel with the tracker instead of being orphaned under the
-            # cold entry while the platform mints a replacement (§4).
-            old_entry_id = self._persisted_owner(mac, target.entry_id)
-        if (
-            old_entry_id is not None
-            and (old := self._zones.get(old_entry_id)) is not None
-        ):
-            if old.controller is not None:
-                await old.controller.release(mac)
-        transfer_client_device(self._hass, mac, old_entry_id, target.entry_id)
-        if target.controller is not None:
-            await target.controller.create(mac)
+        try:
+            if old_entry_id is None:
+                # Cold memory — a restart, or an owner that never loaded to
+                # seed its records: the registry still names the owner, and
+                # the device must travel with the tracker instead of being
+                # orphaned under the cold entry while the platform mints a
+                # replacement (§4).
+                old_entry_id = self._persisted_owner(mac, target.entry_id)
+            if (
+                old_entry_id is not None
+                and (old := self._zones.get(old_entry_id)) is not None
+            ):
+                if old.controller is not None:
+                    await old.controller.release(mac)
+            transfer_client_device(self._hass, mac, old_entry_id, target.entry_id)
+            if target.controller is not None:
+                await target.controller.create(mac)
+        finally:
+            self._pending_handoffs.discard(mac)
 
     def _ensure_entity(self, entry_id: str, mac: str) -> None:
         """Direct the entry to create the entity for a MAC, when it is not up.

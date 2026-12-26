@@ -870,7 +870,11 @@ owner's live object — and a tracker never keeps a live object on a platform
 that no longer owns it. A move asks only that the *reporting* entry be
 loaded: when the current owner is not loaded there is no live object to
 release — its trackers went unavailable with the unload — so the new owner
-stands the entity up directly (§9). The owner's identity outlives the
+stands the entity up directly (§9). A sighting that arrives before the
+reporting entry's platform registers defers the move; its controller
+registration replays deferred moves through the same hand-off, so the
+device travels with the tracker rather than being assigned directly. The
+owner's identity outlives the
 engine's memory: after a restart — or while the owner entry never loaded to
 seed its records — the engine holds no in-memory owner, yet the registry
 still names one; a hand-off over cold memory resolves the persisted owner
