@@ -64,6 +64,7 @@ from .schema import (
     SwitchSchema,
     TextSchema,
     TimeSchema,
+    ValveSchema,
     WeatherSchema,
 )
 from .services import async_setup_services
@@ -97,6 +98,7 @@ CONFIG_SCHEMA = probatio.Schema(
                     **SwitchSchema.platform_node(),
                     **TextSchema.platform_node(),
                     **TimeSchema.platform_node(),
+                    **ValveSchema.platform_node(),
                     **WeatherSchema.platform_node(),
                 }
             ),

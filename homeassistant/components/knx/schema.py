@@ -31,6 +31,9 @@ from homeassistant.components.switch import (
     DEVICE_CLASSES_SCHEMA as SWITCH_DEVICE_CLASSES_SCHEMA,
 )
 from homeassistant.components.text import TextMode
+from homeassistant.components.valve import (
+    DEVICE_CLASSES_SCHEMA as VALVE_DEVICE_CLASSES_SCHEMA,
+)
 from homeassistant.const import (
     CONF_DEVICE,
     CONF_DEVICE_CLASS,
@@ -72,6 +75,7 @@ from .const import (
     NumberConf,
     SceneConf,
     SelectConf,
+    ValveConf,
 )
 from .dpt import get_supported_dpts
 from .validation import (
@@ -1011,6 +1015,60 @@ class TimeSchema(KNXPlatformSchema):
             probatio.Required(KNX_ADDRESS): ga_list_validator,
             probatio.Optional(CONF_STATE_ADDRESS): ga_list_validator,
         }
+    )
+
+
+class ValveSchema(KNXPlatformSchema):
+    """Probatio schema for KNX valves."""
+
+    PLATFORM = Platform.VALVE
+
+    CONF_MOVE_LONG_ADDRESS = "move_long_address"
+    CONF_MOVE_SHORT_ADDRESS = "move_short_address"
+    CONF_STOP_ADDRESS = "stop_address"
+    CONF_POSITION_ADDRESS = "position_address"
+    CONF_POSITION_STATE_ADDRESS = "position_state_address"
+
+    DEFAULT_TRAVEL_TIME = 25
+
+    ENTITY_SCHEMA = probatio.All(
+        _entity_base_schema(PLATFORM).extend(
+            {
+                probatio.Optional(CONF_MOVE_LONG_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_MOVE_SHORT_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_STOP_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_POSITION_ADDRESS): ga_list_validator,
+                probatio.Optional(CONF_POSITION_STATE_ADDRESS): ga_list_validator,
+                probatio.Optional(
+                    ValveConf.TRAVELLING_TIME_CLOSE, default=DEFAULT_TRAVEL_TIME
+                ): cv.positive_float,
+                probatio.Optional(
+                    ValveConf.TRAVELLING_TIME_OPEN, default=DEFAULT_TRAVEL_TIME
+                ): cv.positive_float,
+                probatio.Optional(
+                    ValveConf.INVERT_OPEN_CLOSE, default=False
+                ): cv.boolean,
+                probatio.Optional(ValveConf.INVERT_POSITION, default=False): cv.boolean,
+                probatio.Optional(CONF_DEVICE_CLASS): VALVE_DEVICE_CLASSES_SCHEMA,
+                probatio.Optional(
+                    CONF_SYNC_STATE, default=True
+                ): sync_state_no_false_validator,
+            }
+        ),
+        probatio.Any(
+            probatio.Schema(
+                {probatio.Required(CONF_MOVE_LONG_ADDRESS): object},
+                extra=probatio.ALLOW_EXTRA,
+            ),
+            probatio.Schema(
+                {probatio.Required(CONF_POSITION_ADDRESS): object},
+                extra=probatio.ALLOW_EXTRA,
+            ),
+            msg=(
+                f"At least one of '{CONF_MOVE_LONG_ADDRESS}' or"
+                f" '{CONF_POSITION_ADDRESS}' is required."
+            ),
+        ),
     )
 
 

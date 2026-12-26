@@ -1,0 +1,49 @@
+{
+  "version": 2,
+  "minor_version": 3,
+  "key": "knx/config_store.json",
+  "data": {
+    "entities": {
+      "valve": {
+        "knx_es_01JQNM9A9G03952ZH0GDF51HB6": {
+          "entity": {
+            "name": "minimal",
+            "entity_category": null,
+            "device_info": null
+          },
+          "knx": {
+            "ga_open_close": {
+              "write": "1/0/1",
+              "passive": []
+            },
+            "travelling_time_down": 25.0,
+            "travelling_time_up": 25.0,
+            "sync_state": true
+          }
+        },
+        "knx_es_01JQNQVEB7WT3MYCX61RK361F8": {
+          "entity": {
+            "name": "position_only",
+            "entity_category": null,
+            "device_info": null
+          },
+          "knx": {
+            "ga_position_set": {
+              "write": "2/0/1",
+              "passive": []
+            },
+            "ga_position_state": {
+              "state": "2/0/0",
+              "passive": []
+            },
+            "invert_position": true,
+            "travelling_time_up": 25.0,
+            "travelling_time_down": 25.0,
+            "sync_state": true
+          }
+        }
+      }
+    },
+    "time_server": {}
+  }
+}
