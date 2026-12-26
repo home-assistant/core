@@ -41,7 +41,13 @@ from homeassistant.helpers.issue_registry import (
 from homeassistant.helpers.typing import ConfigType
 
 from .config_flow import async_get_key_client
-from .const import AUDIO_MIN_VERSION, DATA_WAIT_TIMEOUT, DOMAIN, MODULES
+from .const import (
+    AUDIO_MIN_VERSION,
+    DATA_WAIT_TIMEOUT,
+    DOMAIN,
+    MODULES,
+    SERVICES_MIN_VERSION,
+)
 from .coordinator import SystemBridgeConfigEntry, SystemBridgeDataUpdateCoordinator
 from .services import async_setup_services
 
@@ -160,6 +166,17 @@ async def async_setup_entry(
                     await coordinator.async_get_data([Module.AUDIO])
                 except DataMissingException:
                     _LOGGER.debug("No audio data yet, it will come from the listener")
+            if (
+                (system := coordinator.data.system) is not None
+                and system.version is not None
+                and parse_version(system.version).release >= SERVICES_MIN_VERSION
+            ):
+                try:
+                    await coordinator.async_get_data([Module.SERVICES])
+                except DataMissingException:
+                    _LOGGER.debug(
+                        "No services data yet, it will come from the listener"
+                    )
     except AuthenticationException as exception:
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN,

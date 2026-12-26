@@ -2,18 +2,43 @@
 
 from collections.abc import Generator
 from dataclasses import replace
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
+from systembridgeconnector.exceptions import ConnectionClosedException
+from systembridgeconnector.models.fixtures.modules.services import FIXTURE_SERVICES
 from systembridgeconnector.models.fixtures.modules.system import FIXTURE_SYSTEM
 from systembridgeconnector.models.modules import Module
+from systembridgeconnector.models.modules.services import ServiceProvider, Services
 
+from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
+from homeassistant.components.system_bridge.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, Platform
+from homeassistant.const import (
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    Platform,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+
+from . import setup_integration
+
+SERVICES_BUSY_ENTITY_ID = "binary_sensor.hostname_busy"
+IDLE_SERVICES = Services(
+    providers=[ServiceProvider(id="dot")],
+    items=[replace(FIXTURE_SERVICES.items[0], busy=False)],
+)
 
 
 @pytest.fixture(autouse=True)
@@ -108,3 +133,159 @@ async def test_session_lock(
 
     assert (state := hass.states.get("binary_sensor.hostname_session_lock"))
     assert state.state == expected_state
+
+
+@pytest.mark.parametrize(
+    ("services", "expected_state"),
+    [
+        pytest.param(
+            replace(IDLE_SERVICES, busy=FIXTURE_SERVICES.busy),
+            STATE_ON,
+            id="busy_list",
+        ),
+        pytest.param(
+            replace(IDLE_SERVICES, items=FIXTURE_SERVICES.items[:1]),
+            STATE_ON,
+            id="busy_item",
+        ),
+        pytest.param(IDLE_SERVICES, STATE_OFF, id="idle"),
+        pytest.param(
+            replace(IDLE_SERVICES, errors=FIXTURE_SERVICES.errors),
+            STATE_OFF,
+            id="partial_error",
+        ),
+        pytest.param(FIXTURE_SERVICES, STATE_UNAVAILABLE, id="busy_provider_error"),
+        pytest.param(
+            replace(IDLE_SERVICES, providers=FIXTURE_SERVICES.providers),
+            STATE_UNAVAILABLE,
+            id="idle_provider_error",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_services_busy(
+    hass: HomeAssistant,
+    mock_websocket_client: MagicMock,
+    services: Services,
+    expected_state: str,
+) -> None:
+    """Test Busy is on while a service is busy and every provider can be read."""
+    callback = mock_websocket_client.listen.call_args.kwargs["callback"]
+
+    await callback(Module.SERVICES, services)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(SERVICES_BUSY_ENTITY_ID))
+    assert state.state == expected_state
+
+
+@pytest.mark.usefixtures("mock_version")
+async def test_services_busy_follows_providers(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test Busy is added with the first provider and removed with the last."""
+    mock_websocket_client.listen.side_effect = None
+    await setup_integration(hass, mock_config_entry)
+    callback = mock_websocket_client.listen.call_args.kwargs["callback"]
+    assert not hass.states.get(SERVICES_BUSY_ENTITY_ID)
+
+    await callback(Module.SERVICES, Services())
+    await hass.async_block_till_done()
+    assert not hass.states.get(SERVICES_BUSY_ENTITY_ID)
+
+    for services in (IDLE_SERVICES, Services(), IDLE_SERVICES):
+        await callback(Module.SERVICES, services)
+        await hass.async_block_till_done()
+        assert bool(hass.states.get(SERVICES_BUSY_ENTITY_ID)) is bool(
+            services.providers
+        )
+        assert bool(entity_registry.async_get(SERVICES_BUSY_ENTITY_ID)) is bool(
+            services.providers
+        )
+
+
+@pytest.mark.usefixtures("mock_version")
+async def test_services_busy_after_reconnect(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test Busy waits for new services data after reconnecting."""
+    mock_websocket_client.get_data.return_value = replace(
+        mock_websocket_client.get_data.return_value,
+        system=replace(FIXTURE_SYSTEM, version="5.31.0"),
+        services=IDLE_SERVICES,
+    )
+    mock_websocket_client.listen.side_effect = None
+    await setup_integration(hass, mock_config_entry)
+
+    # Setup's own fetch survives the first connection
+    assert (state := hass.states.get(SERVICES_BUSY_ENTITY_ID))
+    assert state.state == STATE_OFF
+
+    mock_websocket_client.listen.side_effect = ConnectionClosedException
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    mock_websocket_client.listen.side_effect = None
+    freezer.tick(timedelta(minutes=2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get("binary_sensor.hostname_session_lock"))
+    assert state.state != STATE_UNAVAILABLE
+    assert (state := hass.states.get(SERVICES_BUSY_ENTITY_ID))
+    assert state.state == STATE_UNAVAILABLE
+    assert entity_registry.async_get(SERVICES_BUSY_ENTITY_ID)
+
+    callback = mock_websocket_client.listen.call_args.kwargs["callback"]
+    await callback(Module.SERVICES, replace(IDLE_SERVICES, busy=FIXTURE_SERVICES.busy))
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(SERVICES_BUSY_ENTITY_ID))
+    assert state.state == STATE_ON
+
+
+@pytest.mark.parametrize(
+    ("services", "kept"),
+    [
+        pytest.param(None, True, id="no_services_data"),
+        pytest.param(Services(), False, id="no_providers"),
+    ],
+)
+@pytest.mark.usefixtures("mock_version")
+async def test_services_busy_registry_after_restart(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    services: Services | None,
+    kept: bool,
+) -> None:
+    """Test Busy is only removed once services data shows there are no providers."""
+    mock_config_entry.add_to_hass(hass)
+    entry = entity_registry.async_get_or_create(
+        BINARY_SENSOR_DOMAIN,
+        DOMAIN,
+        f"{FIXTURE_SYSTEM.uuid}_services_busy",
+        config_entry=mock_config_entry,
+        translation_key="services_busy",
+        suggested_object_id="hostname_busy",
+    )
+    mock_websocket_client.get_data.return_value = replace(
+        mock_websocket_client.get_data.return_value,
+        system=replace(FIXTURE_SYSTEM, version="5.31.0"),
+        services=services,
+    )
+    mock_websocket_client.listen.side_effect = None
+
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert bool(entity_registry.async_get(entry.entity_id)) is kept

@@ -371,6 +371,113 @@
           }),
         ]),
       }),
+      'services': dict({
+        'busy': list([
+          dict({
+            'item': 'kopia-offsite',
+            'label': 'Off-site backup',
+            'provider': 'dot',
+            'since': 1763599500000,
+          }),
+        ]),
+        'errors': list([
+          dict({
+            'message': '**REDACTED**',
+            'provider': 'dot',
+            'source': '**REDACTED**',
+          }),
+        ]),
+        'items': list([
+          dict({
+            'actions': list([
+              dict({
+                'confirm': None,
+                'disabled': None,
+                'id': 'start',
+                'label': 'Run now',
+              }),
+              dict({
+                'confirm': '**REDACTED**',
+                'disabled': '**REDACTED**',
+                'id': 'verify',
+                'label': 'Verify',
+              }),
+            ]),
+            'busy': True,
+            'health': 'running',
+            'id': 'kopia-offsite',
+            'kind': 'timer',
+            'label': 'Off-site backup',
+            'last_run': 1763599500000,
+            'last_success': 1763513100000,
+            'lists': list([
+              dict({
+                'id': 'sources',
+                'items': list([
+                  dict({
+                    'label': '**REDACTED**',
+                    'value': '**REDACTED**',
+                  }),
+                ]),
+                'label': '**REDACTED**',
+              }),
+            ]),
+            'next_run': 1763685900000,
+            'notes': '**REDACTED**',
+            'progress': 0.4,
+            'provider': 'dot',
+            'stats': list([
+              dict({
+                'id': 'r2_used',
+                'kind': 'size',
+                'label': 'R2 used',
+                'unit': 'GB',
+                'value': 7.1,
+              }),
+              dict({
+                'id': 'state',
+                'kind': None,
+                'label': 'State',
+                'unit': None,
+                'value': '**REDACTED**',
+              }),
+            ]),
+            'summary': '**REDACTED**',
+          }),
+          dict({
+            'actions': list([
+            ]),
+            'busy': False,
+            'health': 'stale',
+            'id': 'snapshots',
+            'kind': 'check',
+            'label': 'Snapshots',
+            'last_run': None,
+            'last_success': None,
+            'lists': list([
+            ]),
+            'next_run': None,
+            'notes': '**REDACTED**',
+            'progress': None,
+            'provider': 'backups',
+            'stats': list([
+            ]),
+            'summary': '**REDACTED**',
+          }),
+        ]),
+        'providers': list([
+          dict({
+            'error': None,
+            'id': 'dot',
+            'updated': 1763600000000,
+          }),
+          dict({
+            'error': '**REDACTED**',
+            'id': 'backups',
+            'updated': 1763590000000,
+          }),
+        ]),
+      }),
       'system': dict({
         'boot_time': 1234,
         'camera_usage': '**REDACTED**',
