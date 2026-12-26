@@ -406,6 +406,8 @@ class Camera(HomeDoorbellAccessory, PyhapCamera):  # type: ignore[misc]
         self._recording_transport_stop: asyncio.Task[None] | None = None
         self._recording_with_audio = False
         self._cancel_motion_reset: CALLBACK_TYPE | None = None
+        self._streaming_stopped = False
+        self._stream_stop_tasks: set[asyncio.Task[None]] = set()
         self.linked_motion_sensor: str | None = self.config.get(
             CONF_LINKED_MOTION_SENSOR
         )
@@ -434,6 +436,7 @@ class Camera(HomeDoorbellAccessory, PyhapCamera):  # type: ignore[misc]
 
         Run inside the Home Assistant event loop.
         """
+        self._streaming_stopped = False
         if self._char_motion_detected:
             assert self.linked_motion_sensor
             self._subscriptions.append(
@@ -543,9 +546,75 @@ class Camera(HomeDoorbellAccessory, PyhapCamera):  # type: ignore[misc]
         if not self.homekit_camera_active:
             _LOGGER.debug("[%s] Camera is off in the Home app", self.entity_id)
             return False
-        if not (input_source := await self._async_get_stream_source()):
+        async with session_info.setdefault("stream_lock", asyncio.Lock()):
+            if not self._async_stream_can_start(session_info):
+                return False
+            started = False
+            try:
+                if "stream" in session_info:
+                    started = await self._async_ffmpeg_watch(session_info["id"])
+                else:
+                    started = await self._async_start_stream(
+                        session_info, stream_config
+                    )
+                return started
+            finally:
+                if not started:
+                    try:
+                        await self._async_stop_stream_impl(session_info)
+                    finally:
+                        await self._async_close_native_restream(session_info)
+
+    @callback
+    def _async_stream_can_start(self, session_info: dict[str, Any]) -> bool:
+        """Check that the controller still owns this stream session."""
+        return (
+            not self._streaming_stopped
+            and self.homekit_camera_active
+            and not session_info.get("stream_stopping")
+            and self.sessions.get(session_info["id"]) is session_info
+        )
+
+    async def _async_start_stream(
+        self, session_info: dict[str, Any], stream_config: dict[str, Any]
+    ) -> bool:
+        """Acquire the stream source and start FFmpeg."""
+        input_source = await self._async_get_stream_source()
+        if not self._async_stream_can_start(session_info):
+            return False
+        if not input_source and "go2rtc" in self.hass.config.components:
+            # go2rtc is optional and has already been loaded by Home Assistant.
+            from homeassistant.components import go2rtc  # noqa: PLC0415
+
+            try:
+                lease = await go2rtc.async_create_ring_restream(
+                    self.hass, self.entity_id
+                )
+            except HomeAssistantError:
+                _LOGGER.warning("Unable to create native camera restream")
+            else:
+                if lease is not None:
+                    session_info["native_restream"] = lease
+                    # The go2rtc RTSP server only supports TCP interleaving.
+                    input_source = f"-rtsp_transport tcp -i {lease.rtsp_url}"
+
+        if not self._async_stream_can_start(session_info):
+            return False
+        if not input_source:
             _LOGGER.error("Camera has no stream source")
             return False
+
+        return await self._async_start_stream_with_input(
+            session_info, stream_config, input_source
+        )
+
+    async def _async_start_stream_with_input(
+        self,
+        session_info: dict[str, Any],
+        stream_config: dict[str, Any],
+        input_source: str,
+    ) -> bool:
+        """Start the existing FFmpeg pipeline with a resolved input."""
         input_source = with_input_flag(input_source)
         video_profile = ""
         if self.config[CONF_VIDEO_CODEC] != VIDEO_CODEC_COPY:
@@ -590,6 +659,9 @@ class Camera(HomeDoorbellAccessory, PyhapCamera):  # type: ignore[misc]
                 )
                 await audio_proxy.async_stop()
                 audio_proxy = None
+            session_info[AUDIO_PROXY] = audio_proxy
+        if not self._async_stream_can_start(session_info):
+            return False
 
         output_vars = stream_config.copy()
         output_vars.update(
@@ -623,8 +695,6 @@ class Camera(HomeDoorbellAccessory, PyhapCamera):  # type: ignore[misc]
         )
         if not opened:
             _LOGGER.error("Failed to open ffmpeg stream")
-            if audio_proxy:
-                await audio_proxy.async_stop()
             return False
 
         _LOGGER.debug(
@@ -651,9 +721,7 @@ class Camera(HomeDoorbellAccessory, PyhapCamera):  # type: ignore[misc]
             FFMPEG_WATCH_INTERVAL,
         )
 
-        if not self.homekit_camera_active:
-            # The camera was turned off while the stream started.
-            await self.stop_stream(session_info)
+        if not self._async_stream_can_start(session_info):
             return False
         return await self._async_ffmpeg_watch(session_info["id"])
 
@@ -671,22 +739,26 @@ class Camera(HomeDoorbellAccessory, PyhapCamera):  # type: ignore[misc]
 
     async def _async_ffmpeg_watch(self, session_id: str) -> bool:
         """Check to make sure ffmpeg is still running and cleanup if not."""
-        ffmpeg_pid = self.sessions[session_id][FFMPEG_PID]
+        if (session_info := self.sessions.get(session_id)) is None:
+            return False
+        ffmpeg_pid = session_info[FFMPEG_PID]
         if pid_is_alive(ffmpeg_pid):
             return True
 
         _LOGGER.warning("Streaming process ended unexpectedly - PID %d", ffmpeg_pid)
-        self._async_stop_ffmpeg_watch(session_id)
-        self.set_streaming_available(self.sessions[session_id]["stream_idx"])
+        self._async_stop_ffmpeg_watch(session_info)
+        self.set_streaming_available(session_info["stream_idx"])
+        await self._async_close_native_restream(session_info)
+
         return False
 
     @callback
-    def _async_stop_ffmpeg_watch(self, session_id: str) -> None:
+    def _async_stop_ffmpeg_watch(self, session_info: dict[str, Any]) -> None:
         """Cleanup a streaming session after stopping."""
-        if FFMPEG_WATCHER not in self.sessions[session_id]:
+        if FFMPEG_WATCHER not in session_info:
             return
-        self.sessions[session_id].pop(FFMPEG_WATCHER)()
-        self.sessions[session_id].pop(FFMPEG_LOGGER).cancel()
+        session_info.pop(FFMPEG_WATCHER)()
+        session_info.pop(FFMPEG_LOGGER).cancel()
 
     @callback
     @override
@@ -695,10 +767,14 @@ class Camera(HomeDoorbellAccessory, PyhapCamera):  # type: ignore[misc]
         if self._cancel_motion_reset:
             self._cancel_motion_reset()
             self._cancel_motion_reset = None
+        self._streaming_stopped = True
         for session_info in self.sessions.values():
-            self.hass.async_create_background_task(
+            session_info["stream_stopping"] = True
+            task = self.hass.async_create_background_task(
                 self.stop_stream(session_info), "homekit.camera-stop-stream"
             )
+            self._stream_stop_tasks.add(task)
+            task.add_done_callback(self._stream_stop_tasks.discard)
         if self.secure_video:
             self._recording_transport_stop = self._async_create_entry_task(
                 self._async_stop_recording_transport(),
@@ -708,8 +784,10 @@ class Camera(HomeDoorbellAccessory, PyhapCamera):  # type: ignore[misc]
 
     @override
     async def stop(self) -> None:
-        """Stop the accessory and wait for the recording transport to close."""
+        """Stop the accessory and wait for its streams and recording transport."""
         await super().stop()
+        if self._stream_stop_tasks:
+            await asyncio.wait(self._stream_stop_tasks)
         if self._recording_transport_stop:
             await self._recording_transport_stop
 
@@ -942,7 +1020,26 @@ class Camera(HomeDoorbellAccessory, PyhapCamera):  # type: ignore[misc]
             _LOGGER.debug("[%s] Recording ffmpeg: %s", self.entity_id, line)
             lines.append(line)
 
+    async def _async_close_native_restream(self, session_info: dict[str, Any]) -> None:
+        """Release native signaling and the ephemeral go2rtc source."""
+        if (lease := session_info.get("native_restream")) is not None:
+            try:
+                await lease.close()
+            except HomeAssistantError, OSError, TimeoutError:
+                _LOGGER.warning("Unable to fully close native camera restream")
+            if session_info.get("native_restream") is lease:
+                del session_info["native_restream"]
+
     async def stop_stream(self, session_info: dict[str, Any]) -> None:
+        """Stop FFmpeg and release a native restream even on failure."""
+        session_info["stream_stopping"] = True
+        async with session_info.setdefault("stream_lock", asyncio.Lock()):
+            try:
+                await self._async_stop_stream_impl(session_info)
+            finally:
+                await self._async_close_native_restream(session_info)
+
+    async def _async_stop_stream_impl(self, session_info: dict[str, Any]) -> None:
         """Stop the stream for the given ``session_id``."""
         session_id = session_info["id"]
         if proxy := session_info.pop(AUDIO_PROXY, None):
@@ -953,7 +1050,7 @@ class Camera(HomeDoorbellAccessory, PyhapCamera):  # type: ignore[misc]
             _LOGGER.debug("No stream for session ID %s", session_id)
             return
 
-        self._async_stop_ffmpeg_watch(session_id)
+        self._async_stop_ffmpeg_watch(session_info)
 
         if not pid_is_alive(stream.process.pid):
             _LOGGER.warning("[%s] Stream already stopped", session_id)

@@ -87,14 +87,19 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
+from .camera_helpers import (
+    MOCK_AUDIO_PROXY_PORT,
+    MOCK_START_STREAM_TLV,
+    async_setup_endpoints,
+    async_start_streaming,
+    get_working_mock_ffmpeg,
+    mock_reader,
+)
+
 from tests.components.camera.common import mock_turbo_jpeg
 
-MOCK_AUDIO_PROXY_PORT = 23456
-MOCK_START_STREAM_TLV = (
-    "ARUCAQEBEDMD1QMXzEaatnKSQ2pxovYCNAEBAAIJAQECAgECAwEAAwsBAg"
-    "AFAgLQAgMBHgQXAQFjAgQ768/RAwIrAQQEAAAAPwUCYgUDLAEBAwIMAQEBAg"
-    "EAAwECBAEUAxYBAW4CBCzq28sDAhgABAQAAKBABgENBAEA"
-)
+pytestmark = pytest.mark.usefixtures("setup_homeassistant", "mock_audio_proxy")
+
 # Same as MOCK_START_STREAM_TLV, but requesting 16 kHz audio in 60 ms packets
 # as a home hub does for remote viewing
 MOCK_START_STREAM_60MS_AUDIO_TLV = (
@@ -102,53 +107,9 @@ MOCK_START_STREAM_60MS_AUDIO_TLV = (
     "AFAgLQAgMBHgQXAQFjAgQ768/RAwIrAQQEAAAAPwUCYgUDLAEBAwIMAQEBAg"
     "EAAwEBBAE8AxYBAW4CBCzq28sDAhgABAQAAKBABgENBAEA"
 )
-MOCK_END_POINTS_TLV = (
-    "ARAzA9UDF8xGmrZykkNqcaL2AgEAAxoBAQACDTE5Mi4xNjguMjA4LjUDAi7"
-    "IBAKkxwQlAQEAAhDN0+Y0tZ4jzoO0ske9UsjpAw6D76oVXnoi7DbawIG4Cw"
-    "UlAQEAAhCyGcROB8P7vFRDzNF2xrK1Aw6NdcLugju9yCfkWVSaVAYEDoAsA"
-    "AcEpxV8AA=="
-)
 MOCK_START_STREAM_SESSION_UUID = UUID("3303d503-17cc-469a-b672-92436a71a2f6")
 
 PID_THAT_WILL_NEVER_BE_ALIVE = 2147483647
-
-
-@pytest.fixture(autouse=True)
-async def setup_homeassistant(hass: HomeAssistant) -> None:
-    """Set up the homeassistant integration."""
-    await async_setup_component(hass, "homeassistant", {})
-
-
-@pytest.fixture(autouse=True)
-def mock_audio_proxy():
-    """Mock AudioProxy to avoid spawning real subprocesses."""
-    mock_proxy = MagicMock()
-    mock_proxy.local_port = MOCK_AUDIO_PROXY_PORT
-    mock_proxy.async_start = AsyncMock()
-    mock_proxy.async_stop = AsyncMock()
-
-    with patch(
-        "homeassistant.components.homekit.type_cameras.AudioProxy",
-        return_value=mock_proxy,
-    ):
-        yield mock_proxy
-
-
-async def _async_start_streaming(
-    hass: HomeAssistant, acc: Camera, stream_tlv: str = MOCK_START_STREAM_TLV
-) -> None:
-    """Start streaming a camera."""
-    acc.set_selected_stream_configuration(stream_tlv)
-    await hass.async_block_till_done()
-    acc.run()
-    await hass.async_block_till_done()
-
-
-async def _async_setup_endpoints(hass: HomeAssistant, acc: Camera) -> None:
-    """Set camera endpoints."""
-    acc.set_endpoints(MOCK_END_POINTS_TLV)
-    acc.run()
-    await hass.async_block_till_done()
 
 
 async def _async_reconfigure_stream(
@@ -179,18 +140,6 @@ async def _async_stop_stream(
     await hass.async_block_till_done()
 
 
-def _mock_reader():
-    """Mock ffmpeg reader."""
-
-    async def _readline(*args, **kwargs):
-        await asyncio.sleep(0.1)
-
-    async def _get_reader(*args, **kwargs):
-        return AsyncMock(readline=_readline)
-
-    return _get_reader
-
-
 def _get_exits_after_startup_mock_ffmpeg():
     """Return a ffmpeg that will have an invalid pid."""
     ffmpeg = MagicMock()
@@ -198,17 +147,7 @@ def _get_exits_after_startup_mock_ffmpeg():
     ffmpeg.open = AsyncMock(return_value=True)
     ffmpeg.close = AsyncMock(return_value=True)
     ffmpeg.kill = AsyncMock(return_value=True)
-    ffmpeg.get_reader = _mock_reader()
-    return ffmpeg
-
-
-def _get_working_mock_ffmpeg():
-    """Return a working ffmpeg."""
-    ffmpeg = MagicMock()
-    ffmpeg.open = AsyncMock(return_value=True)
-    ffmpeg.close = AsyncMock(return_value=True)
-    ffmpeg.kill = AsyncMock(return_value=True)
-    ffmpeg.get_reader = _mock_reader()
+    ffmpeg.get_reader = mock_reader()
     return ffmpeg
 
 
@@ -219,7 +158,7 @@ def _get_failing_mock_ffmpeg():
     ffmpeg.open = AsyncMock(return_value=False)
     ffmpeg.close = AsyncMock(side_effect=OSError)
     ffmpeg.kill = AsyncMock(side_effect=OSError)
-    ffmpeg.get_reader = _mock_reader()
+    ffmpeg.get_reader = mock_reader()
     return ffmpeg
 
 
@@ -260,8 +199,8 @@ async def test_camera_stream_source_configured(hass: HomeAssistant, run_driver) 
     assert acc.aid == 2
     assert acc.category == 17  # Camera
 
-    await _async_setup_endpoints(hass, acc)
-    working_ffmpeg = _get_working_mock_ffmpeg()
+    await async_setup_endpoints(hass, acc)
+    working_ffmpeg = get_working_mock_ffmpeg()
     session_info = acc.sessions[MOCK_START_STREAM_SESSION_UUID]
 
     with (
@@ -274,7 +213,7 @@ async def test_camera_stream_source_configured(hass: HomeAssistant, run_driver) 
             return_value=working_ffmpeg,
         ),
     ):
-        await _async_start_streaming(hass, acc)
+        await async_start_streaming(hass, acc)
         await _async_stop_all_streams(hass, acc)
 
     expected_output = (
@@ -302,8 +241,8 @@ async def test_camera_stream_source_configured(hass: HomeAssistant, run_driver) 
         stderr_pipe=True,
     )
 
-    await _async_setup_endpoints(hass, acc)
-    working_ffmpeg = _get_working_mock_ffmpeg()
+    await async_setup_endpoints(hass, acc)
+    working_ffmpeg = get_working_mock_ffmpeg()
     session_info = acc.sessions[MOCK_START_STREAM_SESSION_UUID]
 
     with (
@@ -316,7 +255,7 @@ async def test_camera_stream_source_configured(hass: HomeAssistant, run_driver) 
             return_value=working_ffmpeg,
         ),
     ):
-        await _async_start_streaming(hass, acc)
+        await async_start_streaming(hass, acc)
         await _async_stop_all_streams(hass, acc)
         # Calling a second time should not throw
         await _async_stop_all_streams(hass, acc)
@@ -385,7 +324,7 @@ async def test_camera_stream_source_configured_with_failing_ffmpeg(
     assert acc.aid == 2
     assert acc.category == 17  # Camera
 
-    await _async_setup_endpoints(hass, acc)
+    await async_setup_endpoints(hass, acc)
 
     with (
         patch(
@@ -397,7 +336,7 @@ async def test_camera_stream_source_configured_with_failing_ffmpeg(
             return_value=_get_failing_mock_ffmpeg(),
         ),
     ):
-        await _async_start_streaming(hass, acc)
+        await async_start_streaming(hass, acc)
         await _async_stop_all_streams(hass, acc)
         # Calling a second time should not throw
         await _async_stop_all_streams(hass, acc)
@@ -427,11 +366,11 @@ async def test_camera_stream_source_audio_proxy_fails(
     )
 
     acc.run()
-    await _async_setup_endpoints(hass, acc)
+    await async_setup_endpoints(hass, acc)
 
     # Simulate audio proxy failing to bind a port
     mock_audio_proxy.local_port = 0
-    working_ffmpeg = _get_working_mock_ffmpeg()
+    working_ffmpeg = get_working_mock_ffmpeg()
 
     with (
         patch(
@@ -443,7 +382,7 @@ async def test_camera_stream_source_audio_proxy_fails(
             return_value=working_ffmpeg,
         ),
     ):
-        await _async_start_streaming(hass, acc)
+        await async_start_streaming(hass, acc)
         await _async_stop_all_streams(hass, acc)
 
     mock_audio_proxy.async_stop.assert_called()
@@ -474,8 +413,8 @@ async def test_camera_stream_source_found(hass: HomeAssistant, run_driver) -> No
     assert acc.aid == 2
     assert acc.category == 17  # Camera
 
-    await _async_setup_endpoints(hass, acc)
-    working_ffmpeg = _get_working_mock_ffmpeg()
+    await async_setup_endpoints(hass, acc)
+    working_ffmpeg = get_working_mock_ffmpeg()
     session_info = acc.sessions[MOCK_START_STREAM_SESSION_UUID]
 
     with (
@@ -488,7 +427,7 @@ async def test_camera_stream_source_found(hass: HomeAssistant, run_driver) -> No
             return_value=working_ffmpeg,
         ),
     ):
-        await _async_start_streaming(hass, acc)
+        await async_start_streaming(hass, acc)
         await _async_stop_all_streams(hass, acc)
 
     expected_output = (
@@ -511,8 +450,8 @@ async def test_camera_stream_source_found(hass: HomeAssistant, run_driver) -> No
         stderr_pipe=True,
     )
 
-    await _async_setup_endpoints(hass, acc)
-    working_ffmpeg = _get_working_mock_ffmpeg()
+    await async_setup_endpoints(hass, acc)
+    working_ffmpeg = get_working_mock_ffmpeg()
     session_info = acc.sessions[MOCK_START_STREAM_SESSION_UUID]
 
     with (
@@ -525,7 +464,7 @@ async def test_camera_stream_source_found(hass: HomeAssistant, run_driver) -> No
             return_value=working_ffmpeg,
         ),
     ):
-        await _async_start_streaming(hass, acc)
+        await async_start_streaming(hass, acc)
         await _async_stop_all_streams(hass, acc)
 
     working_ffmpeg.open.assert_called_with(
@@ -563,7 +502,7 @@ async def test_camera_stream_source_fails(hass: HomeAssistant, run_driver) -> No
     assert acc.aid == 2
     assert acc.category == 17  # Camera
 
-    await _async_setup_endpoints(hass, acc)
+    await async_setup_endpoints(hass, acc)
 
     with (
         patch(
@@ -572,11 +511,274 @@ async def test_camera_stream_source_fails(hass: HomeAssistant, run_driver) -> No
         ),
         patch(
             "homeassistant.components.homekit.type_cameras.HAFFmpeg",
-            return_value=_get_working_mock_ffmpeg(),
+            return_value=get_working_mock_ffmpeg(),
         ),
     ):
-        await _async_start_streaming(hass, acc)
+        await async_start_streaming(hass, acc)
         await _async_stop_all_streams(hass, acc)
+
+
+@pytest.fixture
+async def native_camera(
+    hass: HomeAssistant, run_driver: HomeDriver, request: pytest.FixtureRequest
+) -> AsyncGenerator[Camera]:
+    """Set up a camera with the optional native restream provider."""
+    await async_setup_component(hass, ffmpeg.DOMAIN, {ffmpeg.DOMAIN: {}})
+    await async_setup_component(hass, camera.DOMAIN, {camera.DOMAIN: {}})
+    await hass.async_block_till_done()
+    entity_id = "camera.demo_camera"
+    hass.states.async_set(entity_id, None)
+    await hass.async_block_till_done()
+    acc = Camera(hass, run_driver, "Camera", entity_id, 2, request.param)
+    acc.run()
+    await async_setup_endpoints(hass, acc)
+    hass.config.components.add("go2rtc")
+    try:
+        yield acc
+    finally:
+        await _async_stop_all_streams(hass, acc)
+        hass.config.components.remove("go2rtc")
+
+
+@pytest.fixture
+def native_restream_mocks() -> Generator[tuple[MagicMock, AsyncMock, MagicMock]]:
+    """Mock the restream lease and the FFmpeg subprocess."""
+    lease = MagicMock()
+    lease.rtsp_url = "rtsp://127.0.0.1:18554/test-native-source"
+    lease.close = AsyncMock()
+    ffmpeg_mock = get_working_mock_ffmpeg()
+    with (
+        patch(
+            "homeassistant.components.camera.async_get_stream_source",
+            return_value=None,
+        ),
+        patch(
+            "homeassistant.components.go2rtc.async_create_ring_restream",
+            return_value=lease,
+        ) as acquire,
+        patch(
+            "homeassistant.components.homekit.type_cameras.HAFFmpeg",
+            return_value=ffmpeg_mock,
+        ),
+    ):
+        yield lease, acquire, ffmpeg_mock
+
+
+@pytest.mark.parametrize("native_camera", [{}], indirect=True)
+async def test_camera_native_restream_lifecycle(
+    hass: HomeAssistant,
+    native_camera: Camera,
+    native_restream_mocks: tuple[MagicMock, AsyncMock, MagicMock],
+) -> None:
+    """Use the native source only while a HomeKit stream is active."""
+    lease, acquire, ffmpeg_mock = native_restream_mocks
+    with patch(
+        "homeassistant.components.homekit.type_cameras.pid_is_alive", return_value=True
+    ):
+        await async_start_streaming(hass, native_camera)
+        assert ffmpeg_mock.open.call_args.kwargs["input_source"] == (
+            f"-rtsp_transport tcp -i {lease.rtsp_url}"
+        )
+        acquire.assert_awaited_once_with(hass, native_camera.entity_id)
+        lease.close.assert_not_awaited()
+        await _async_stop_all_streams(hass, native_camera)
+        lease.close.assert_awaited_once()
+
+
+@pytest.mark.parametrize("native_camera", [{}], indirect=True)
+async def test_camera_duplicate_native_start(
+    hass: HomeAssistant,
+    native_camera: Camera,
+    native_restream_mocks: tuple[MagicMock, AsyncMock, MagicMock],
+) -> None:
+    """Duplicate START commands share a single pending lease and FFmpeg process."""
+    lease, acquire, ffmpeg_mock = native_restream_mocks
+    acquiring = asyncio.Event()
+    release = asyncio.Event()
+
+    async def acquire_lease(*args: Any) -> MagicMock:
+        acquiring.set()
+        await release.wait()
+        return lease
+
+    acquire.side_effect = acquire_lease
+    with patch(
+        "homeassistant.components.homekit.type_cameras.pid_is_alive", return_value=True
+    ):
+        native_camera.set_selected_stream_configuration(MOCK_START_STREAM_TLV)
+        await acquiring.wait()
+        native_camera.set_selected_stream_configuration(MOCK_START_STREAM_TLV)
+        release.set()
+        await hass.async_block_till_done()
+        acquire.assert_awaited_once()
+        ffmpeg_mock.open.assert_awaited_once()
+        await _async_stop_all_streams(hass, native_camera)
+        lease.close.assert_awaited_once()
+
+
+@pytest.mark.parametrize("native_camera", [{}], indirect=True)
+async def test_camera_duplicate_native_start_after_ffmpeg_exit(
+    hass: HomeAssistant,
+    native_camera: Camera,
+    native_restream_mocks: tuple[MagicMock, AsyncMock, MagicMock],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Reject a duplicate START after the watcher releases a dead stream."""
+    lease, acquire, ffmpeg_mock = native_restream_mocks
+    with patch(
+        "homeassistant.components.homekit.type_cameras.pid_is_alive", return_value=True
+    ) as pid_alive:
+        await async_start_streaming(hass, native_camera)
+        session_info = native_camera.sessions[MOCK_START_STREAM_SESSION_UUID]
+        pid_alive.return_value = False
+        freezer.tick(timedelta(seconds=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        lease.close.assert_awaited_once()
+
+        assert not await native_camera.start_stream(session_info, {})
+        assert "stream" not in session_info
+        acquire.assert_awaited_once()
+        ffmpeg_mock.open.assert_awaited_once()
+        lease.close.assert_awaited_once()
+
+
+@pytest.mark.parametrize("native_camera", [{}], indirect=True)
+async def test_camera_stop_during_native_registration(
+    hass: HomeAssistant,
+    native_camera: Camera,
+    native_restream_mocks: tuple[MagicMock, AsyncMock, MagicMock],
+) -> None:
+    """Stopping the accessory while a lease is acquired prevents FFmpeg startup."""
+    lease, acquire, ffmpeg_mock = native_restream_mocks
+    acquiring = asyncio.Event()
+    release = asyncio.Event()
+
+    async def acquire_lease(*args: Any) -> MagicMock:
+        acquiring.set()
+        await release.wait()
+        return lease
+
+    acquire.side_effect = acquire_lease
+    native_camera.set_selected_stream_configuration(MOCK_START_STREAM_TLV)
+    await acquiring.wait()
+    native_camera.async_stop()
+    release.set()
+    await hass.async_block_till_done()
+    lease.close.assert_awaited_once()
+    ffmpeg_mock.open.assert_not_awaited()
+
+
+@pytest.mark.parametrize("native_camera", [{}], indirect=True)
+async def test_camera_inactive_during_native_registration(
+    hass: HomeAssistant,
+    native_camera: Camera,
+    native_restream_mocks: tuple[MagicMock, AsyncMock, MagicMock],
+) -> None:
+    """Recheck the active state after acquiring a restream lease."""
+    lease, acquire, ffmpeg_mock = native_restream_mocks
+    acquiring = asyncio.Event()
+    release = asyncio.Event()
+
+    async def acquire_lease(*args: Any) -> MagicMock:
+        acquiring.set()
+        await release.wait()
+        return lease
+
+    acquire.side_effect = acquire_lease
+    with patch.object(
+        Camera, "homekit_camera_active", new_callable=PropertyMock, return_value=True
+    ) as active:
+        native_camera.set_selected_stream_configuration(MOCK_START_STREAM_TLV)
+        await acquiring.wait()
+        active.return_value = False
+        release.set()
+        await hass.async_block_till_done()
+        lease.close.assert_awaited_once()
+        ffmpeg_mock.open.assert_not_awaited()
+
+
+@pytest.mark.parametrize("native_camera", [{}], indirect=True)
+async def test_camera_stop_during_native_ffmpeg_open(
+    hass: HomeAssistant,
+    native_camera: Camera,
+    native_restream_mocks: tuple[MagicMock, AsyncMock, MagicMock],
+) -> None:
+    """Stop a process created while accessory shutdown is pending."""
+    lease, _, ffmpeg_mock = native_restream_mocks
+    opening = asyncio.Event()
+    release = asyncio.Event()
+
+    async def open_ffmpeg(**kwargs: Any) -> bool:
+        opening.set()
+        await release.wait()
+        return True
+
+    ffmpeg_mock.open.side_effect = open_ffmpeg
+    with patch(
+        "homeassistant.components.homekit.type_cameras.pid_is_alive", return_value=True
+    ):
+        native_camera.set_selected_stream_configuration(MOCK_START_STREAM_TLV)
+        await opening.wait()
+        native_camera.async_stop()
+        release.set()
+        await hass.async_block_till_done()
+        ffmpeg_mock.close.assert_awaited_once()
+        lease.close.assert_awaited_once()
+
+
+@pytest.mark.parametrize("native_camera", [{}], indirect=True)
+@pytest.mark.parametrize(
+    ("ffmpeg_open", "process_alive"),
+    [
+        pytest.param(False, True, id="open-failed"),
+        pytest.param(True, False, id="process-exited"),
+    ],
+)
+async def test_camera_native_restream_start_failure(
+    hass: HomeAssistant,
+    native_camera: Camera,
+    native_restream_mocks: tuple[MagicMock, AsyncMock, MagicMock],
+    ffmpeg_open: bool,
+    process_alive: bool,
+) -> None:
+    """Release the native lease when FFmpeg fails to start."""
+    lease, acquire, ffmpeg_mock = native_restream_mocks
+    ffmpeg_mock.open.return_value = ffmpeg_open
+    with patch(
+        "homeassistant.components.homekit.type_cameras.pid_is_alive",
+        return_value=process_alive,
+    ):
+        await async_start_streaming(hass, native_camera)
+        acquire.assert_awaited_once_with(hass, native_camera.entity_id)
+        lease.close.assert_awaited_once()
+        await _async_stop_all_streams(hass, native_camera)
+        lease.close.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "native_camera",
+    [{CONF_STREAM_SOURCE: "rtsp://configured.example/stream"}],
+    indirect=True,
+)
+async def test_camera_configured_stream_has_priority(
+    hass: HomeAssistant,
+    native_camera: Camera,
+    native_restream_mocks: tuple[MagicMock, AsyncMock, MagicMock],
+) -> None:
+    """Do not allocate a native restream when the user configured a source."""
+    lease, acquire, ffmpeg_mock = native_restream_mocks
+    with patch(
+        "homeassistant.components.homekit.type_cameras.pid_is_alive", return_value=True
+    ):
+        await async_start_streaming(hass, native_camera)
+        assert (
+            ffmpeg_mock.open.call_args.kwargs["input_source"]
+            == "-i rtsp://configured.example/stream"
+        )
+        acquire.assert_not_awaited()
+        await _async_stop_all_streams(hass, native_camera)
+        lease.close.assert_not_awaited()
 
 
 async def test_camera_with_no_stream(hass: HomeAssistant, run_driver) -> None:
@@ -601,8 +803,8 @@ async def test_camera_with_no_stream(hass: HomeAssistant, run_driver) -> None:
     assert acc.aid == 2
     assert acc.category == 17  # Camera
 
-    await _async_setup_endpoints(hass, acc)
-    await _async_start_streaming(hass, acc)
+    await async_setup_endpoints(hass, acc)
+    await async_start_streaming(hass, acc)
     await _async_stop_all_streams(hass, acc)
 
     with pytest.raises(HomeAssistantError):
@@ -646,10 +848,10 @@ async def test_camera_stream_source_configured_and_copy_codec(
     assert acc.aid == 2
     assert acc.category == 17  # Camera
 
-    await _async_setup_endpoints(hass, acc)
+    await async_setup_endpoints(hass, acc)
     session_info = acc.sessions[MOCK_START_STREAM_SESSION_UUID]
 
-    working_ffmpeg = _get_working_mock_ffmpeg()
+    working_ffmpeg = get_working_mock_ffmpeg()
 
     with (
         patch(
@@ -661,7 +863,7 @@ async def test_camera_stream_source_configured_and_copy_codec(
             return_value=working_ffmpeg,
         ),
     ):
-        await _async_start_streaming(hass, acc)
+        await async_start_streaming(hass, acc)
         await _async_reconfigure_stream(hass, acc, session_info, {})
         await _async_stop_all_streams(hass, acc)
 
@@ -732,16 +934,16 @@ async def test_camera_stream_opus_packet_size_follows_packet_time(
 
     acc.run()
 
-    await _async_setup_endpoints(hass, acc)
+    await async_setup_endpoints(hass, acc)
     session_info = acc.sessions[MOCK_START_STREAM_SESSION_UUID]
 
-    working_ffmpeg = _get_working_mock_ffmpeg()
+    working_ffmpeg = get_working_mock_ffmpeg()
 
     with patch(
         "homeassistant.components.homekit.type_cameras.HAFFmpeg",
         return_value=working_ffmpeg,
     ):
-        await _async_start_streaming(hass, acc, MOCK_START_STREAM_60MS_AUDIO_TLV)
+        await async_start_streaming(hass, acc, MOCK_START_STREAM_60MS_AUDIO_TLV)
         await _async_stop_all_streams(hass, acc)
 
     # 24 kbit/s * 60 ms is 180 bytes per Opus packet on average
@@ -808,10 +1010,10 @@ async def test_camera_stream_source_configured_and_override_profile_names(
     assert acc.aid == 2
     assert acc.category == 17  # Camera
 
-    await _async_setup_endpoints(hass, acc)
+    await async_setup_endpoints(hass, acc)
     session_info = acc.sessions[MOCK_START_STREAM_SESSION_UUID]
 
-    working_ffmpeg = _get_working_mock_ffmpeg()
+    working_ffmpeg = get_working_mock_ffmpeg()
 
     with (
         patch(
@@ -823,7 +1025,7 @@ async def test_camera_stream_source_configured_and_override_profile_names(
             return_value=working_ffmpeg,
         ),
     ):
-        await _async_start_streaming(hass, acc)
+        await async_start_streaming(hass, acc)
         await _async_reconfigure_stream(hass, acc, session_info, {})
         await _async_stop_all_streams(hass, acc)
 
@@ -888,7 +1090,7 @@ async def test_camera_streaming_fails_after_starting_ffmpeg(
     assert acc.aid == 2
     assert acc.category == 17  # Camera
 
-    await _async_setup_endpoints(hass, acc)
+    await async_setup_endpoints(hass, acc)
     session_info = acc.sessions[MOCK_START_STREAM_SESSION_UUID]
 
     ffmpeg_with_invalid_pid = _get_exits_after_startup_mock_ffmpeg()
@@ -903,7 +1105,7 @@ async def test_camera_streaming_fails_after_starting_ffmpeg(
             return_value=ffmpeg_with_invalid_pid,
         ),
     ):
-        await _async_start_streaming(hass, acc)
+        await async_start_streaming(hass, acc)
         await _async_reconfigure_stream(hass, acc, session_info, {})
         # Should not throw
         await _async_stop_stream(hass, acc, {"id": "does_not_exist"})
@@ -2245,7 +2447,7 @@ STOP_STREAM_TLV = tlv.encode(
 @pytest.fixture
 def live_ffmpeg() -> Generator[MagicMock]:
     """Patch the live stream ffmpeg with one that keeps running."""
-    ffmpeg = _get_working_mock_ffmpeg()
+    ffmpeg = get_working_mock_ffmpeg()
     with (
         patch(
             "homeassistant.components.homekit.type_cameras.HAFFmpeg",
@@ -2262,7 +2464,7 @@ def live_ffmpeg() -> Generator[MagicMock]:
 async def _live_camera(hass: HomeAssistant, driver: HomeDriver) -> Camera:
     """Return a recording camera with stream endpoints set up."""
     acc = await _secure_video_camera(hass, driver)
-    await _async_setup_endpoints(hass, acc)
+    await async_setup_endpoints(hass, acc)
     return acc
 
 
@@ -2313,7 +2515,7 @@ async def test_camera_secure_video_turned_off(
 ) -> None:
     """Test turning the camera off in the Home app ends live streams."""
     acc = await _live_camera(hass, run_driver)
-    await _async_start_streaming(hass, acc)
+    await async_start_streaming(hass, acc)
     await _set_camera_active(run_driver, acc, 1)
     await hass.async_block_till_done()
     live_ffmpeg.close.assert_not_awaited()
@@ -2349,7 +2551,7 @@ async def test_camera_secure_video_turned_off_while_starting(
         return True
 
     live_ffmpeg.open.side_effect = open_and_turn_off
-    await _async_start_streaming(hass, acc)
+    await async_start_streaming(hass, acc)
 
     live_ffmpeg.close.assert_awaited_once_with()
     assert acc.sessions == {}
@@ -2443,7 +2645,7 @@ async def test_camera_secure_video_turned_off_new_session_keeps_slot(
         acc.sessions[new_id] = {**old_session, "id": new_id}
 
     live_ffmpeg.close.side_effect = close_while_new_session_starts
-    await _async_start_streaming(hass, acc)
+    await async_start_streaming(hass, acc)
     await _set_camera_active(run_driver, acc, 0)
     await hass.async_block_till_done()
 
