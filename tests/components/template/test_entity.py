@@ -826,6 +826,7 @@ async def test_registered_name_shown_until_name_is_rendered(
     await _setup(hass, config)
     assert hass.states.get("sensor.test").attributes["friendly_name"] == "Kitchen"
     events = async_capture_events(hass, EVENT_STATE_CHANGED)
+    updates = async_capture_events(hass, er.EVENT_ENTITY_REGISTRY_UPDATED)
 
     await apply_config(hass, config)
 
@@ -835,6 +836,53 @@ async def test_registered_name_shown_until_name_is_rendered(
         if (state := event.data["new_state"])
     }
     assert names == {"Kitchen"}
+    assert not [
+        update for update in updates if "original_name" in update.data["changes"]
+    ]
+
+
+@pytest.mark.parametrize(
+    "apply_config",
+    [pytest.param(_reload, id="reload"), pytest.param(_restart, id="restart")],
+)
+async def test_registered_name_kept_while_source_is_unavailable(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    apply_config: Callable[[HomeAssistant, dict], Awaitable[None]],
+) -> None:
+    """Test an unavailable source does not change a name that it no longer renders."""
+    config = _config(
+        "sensor",
+        name="{{ states('sensor.source') }}",
+        state="{{ 1 }}",
+        availability="{{ has_value('sensor.source') }}",
+    )
+    hass.states.async_set("sensor.source", "Kitchen")
+    await _setup(hass, config)
+    await _reload(hass, {"template": []})
+    hass.states.async_set("sensor.source", STATE_UNAVAILABLE)
+
+    await apply_config(hass, config)
+
+    assert hass.states.get("sensor.test").state == STATE_UNAVAILABLE
+    assert entity_registry.async_get("sensor.test").original_name == "Kitchen"
+
+
+async def test_restored_name_does_not_change_suggested_entity_id(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test the restored name does not become the base of the entity ID."""
+    config = _trigger_config("{{ trigger.event.data.name }}")
+    del config["template"]["sensor"]["default_entity_id"]
+    await _setup(hass, config)
+    updates = async_capture_events(hass, er.EVENT_ENTITY_REGISTRY_UPDATED)
+
+    await _reload(hass, config)
+
+    entry = entity_registry.async_get("sensor.template_unique_1")
+    assert entry.original_name == "Kitchen"
+    assert entity_registry.async_regenerate_entity_id(entry) == entry.entity_id
+    assert not updates
 
 
 async def test_name_kept_when_unique_id_is_added(

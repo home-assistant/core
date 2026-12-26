@@ -20,7 +20,11 @@ from homeassistant.const import (
 )
 from homeassistant.core import Context, HomeAssistant, State, callback
 from homeassistant.exceptions import TemplateError
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    restore_state as rs,
+)
 from homeassistant.helpers.entity import Entity, async_generate_entity_id
 from homeassistant.helpers.script import Script, _VarsType
 from homeassistant.helpers.template import Template, TemplateStateFromEntityId
@@ -84,8 +88,8 @@ class AbstractTemplateEntity(Entity):
     # If a tuple is supplied, all properties must be None for the state to restore.
     _restore_state_properties: tuple[str, ...] | None = None
 
-    # Original name in the entity registry before the entity was added, if registered
-    _registered_name: str | _SENTINEL | None = _SENTINEL
+    # Suggested object ID before the name was restored from the entity registry
+    _suggested_object_id: str | _SENTINEL | None = _SENTINEL
 
     def __init__(
         self,
@@ -157,9 +161,27 @@ class AbstractTemplateEntity(Entity):
         ):
             return
 
-        self._registered_name = registry.entities[entity_id].original_name
-        if self.name is None:
-            self.restore_attribute(CONF_NAME, "_attr_name", self._registered_name)
+        entry = registry.entities[entity_id]
+        last = rs.async_get(self.hass).async_get_stored_state(entity_id)
+        # Keep the rendered name if the last state will not be restored
+        if self.name is not None and (
+            self._config[CONF_NAME].is_static
+            or entry.disabled
+            or last is None
+            or last.state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE)
+        ):
+            return
+
+        self._suggested_object_id = self.suggested_object_id
+        self.restore_attribute(CONF_NAME, "_attr_name", entry.original_name)
+
+    @property
+    @override
+    def suggested_object_id(self) -> str | None:
+        """Return the suggested object ID, which must not follow the restored name."""
+        if self._suggested_object_id is not _SENTINEL:
+            return self._suggested_object_id
+        return super().suggested_object_id
 
     @property
     @abstractmethod
@@ -487,11 +509,10 @@ class AbstractTemplateEntity(Entity):
                 or attr not in last_state.attributes
             ):
                 continue
-            value = last_state.attributes[attr]
-            # The friendly name can be a custom name or include the device name
-            if conf_key == CONF_NAME and self._registered_name is not _SENTINEL:
-                value = self._registered_name
-            self.restore_attribute(conf_key, _attr, value)
+            # Already restored from the entity registry
+            if conf_key == CONF_NAME and self._suggested_object_id is not _SENTINEL:
+                continue
+            self.restore_attribute(conf_key, _attr, last_state.attributes[attr])
 
         self._attr_extra_state_attributes = {}
         # Restore attributes from template attributes
