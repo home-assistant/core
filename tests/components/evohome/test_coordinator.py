@@ -1025,49 +1025,52 @@ async def test_action_credentials_invalid(
 
 
 @pytest.mark.parametrize("install", ["default"])
-@pytest.mark.parametrize(
-    ("platform", "service", "service_data", "unique_id_suffix"),
-    [
-        pytest.param(
-            Platform.CLIMATE,
-            ClimateService.SET_PRESET_MODE,
-            {ClimateServiceArgument.PRESET_MODE: PRESET_NONE},
-            "",
-            id="climate",
-        ),
-        pytest.param(Platform.BUTTON, ButtonService.PRESS, {}, "_reset", id="button"),
-    ],
-)
-async def test_actions_sent_one_at_a_time(
+async def test_changes_made_one_at_a_time(
     hass: HomeAssistant,
     tcs: ControlSystem,
     entity_id: Callable[[Platform, str], str],
-    platform: Platform,
-    service: str,
-    service_data: dict[str, Any],
-    unique_id_suffix: str,
 ) -> None:
-    """Test an action on several zones waits for each request before the next."""
+    """Test a change is made only once the last is done, whatever its platform."""
 
     events: list[str] = []
 
-    async def reset() -> None:
-        events.append("start")
-        await asyncio.sleep(0)
-        events.append("end")
+    async def reset() -> CommTask:
+        events.append("requested")
+        return CommTask(MagicMock(), "1")
 
-    with patch.object(Zone, "reset", side_effect=reset):
-        await hass.services.async_call(
-            platform,
-            service,
-            {
-                TargetKey.ENTITY_ID: [
-                    entity_id(platform, f"{zone.id}{unique_id_suffix}")
-                    for zone in tcs.zones[:2]
-                ]
-            }
-            | service_data,
-            blocking=True,
+    async def get_state() -> CommTaskState:
+        await asyncio.sleep(0)
+        events.append("done")
+        return CommTaskState.SUCCEEDED
+
+    zones = tcs.zones[:2]
+
+    with (
+        patch.object(Zone, "reset", side_effect=reset),
+        patch.object(CommTask, "get_state", side_effect=get_state),
+    ):
+        await asyncio.gather(
+            hass.services.async_call(
+                CLIMATE_DOMAIN,
+                ClimateService.SET_PRESET_MODE,
+                {
+                    TargetKey.ENTITY_ID: [
+                        entity_id(Platform.CLIMATE, zone.id) for zone in zones
+                    ],
+                    ClimateServiceArgument.PRESET_MODE: PRESET_NONE,
+                },
+                blocking=True,
+            ),
+            hass.services.async_call(
+                BUTTON_DOMAIN,
+                ButtonService.PRESS,
+                {
+                    TargetKey.ENTITY_ID: [
+                        entity_id(Platform.BUTTON, f"{zone.id}_reset") for zone in zones
+                    ]
+                },
+                blocking=True,
+            ),
         )
 
-    assert events == ["start", "end"] * 2
+    assert events == ["requested", "done"] * 4

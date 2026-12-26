@@ -326,6 +326,8 @@ class EvoLocationCoordinator(DataUpdateCoordinator[EvoLocStatusT]):
 
         self.data: EvoLocStatusT = None  # type: ignore[assignment]
 
+        self._change_lock = asyncio.Lock()  # so changes aren't queued by the vendor
+
         self._first_refresh_done = False  # get schedules only after first refresh
         self._schedules_fetched: dict[str, datetime] = {}  # by DHW/zone id
 
@@ -365,8 +367,7 @@ class EvoLocationCoordinator(DataUpdateCoordinator[EvoLocStatusT]):
     ) -> _T:
         """Call a client API and update the Coordinator state if required.
 
-        If the call creates any comm tasks, wait for them, as the vendor accepts a
-        request before the change has reached the system.
+        A call that needs a refresh is a change: these are made one at a time.
 
         If the call fails, raise HomeAssistantError (ServiceValidationError, if the client
         rejected the request before making it). The client's error is chained to it, and
@@ -374,8 +375,9 @@ class EvoLocationCoordinator(DataUpdateCoordinator[EvoLocStatusT]):
         """
 
         try:
-            result = await client_api
-            await self._wait_for_comm_tasks(result)
+            result = await (
+                self._make_change(client_api) if request_refresh else client_api
+            )
 
         except ec2.BadUserCredentialsError as err:
             _log_api_call_failure(self.logger, err)
@@ -398,6 +400,19 @@ class EvoLocationCoordinator(DataUpdateCoordinator[EvoLocStatusT]):
 
         if request_refresh:
             await self.async_request_refresh()  # hass.async_create_task() won't help
+
+        return result
+
+    async def _make_change[_T](self, client_api: Awaitable[_T]) -> _T:
+        """Make a change, once any earlier change has been carried out.
+
+        The vendor accepts a change before it has reached the system, so wait for it.
+        The lock must not be held during a refresh, which would delay other changes.
+        """
+
+        async with self._change_lock:
+            result = await client_api
+            await self._wait_for_comm_tasks(result)
 
         return result
 
