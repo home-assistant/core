@@ -94,7 +94,10 @@ class HomeKitEventEntity(BaseCharacteristicEntity, EventEntity):
             # pollable, but always returns None when polled
             # Make sure we don't explode if we see that edge case.
             return
-        self._trigger_event(self._event_values[self._char.value])
+        if (event_type := self._event_values.get(self._char.value)) is None:
+            # Some accessories report values that HomeKit doesn't define
+            return
+        self._trigger_event(event_type)
         self.async_write_ha_state()
 
 

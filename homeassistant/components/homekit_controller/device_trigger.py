@@ -108,7 +108,7 @@ class TriggerSource:
 
         @callback
         def event_handler(ev: dict[str, Any]) -> None:
-            if sub_type != HK_TO_HA_INPUT_EVENT_VALUES[ev["value"]]:
+            if sub_type != HK_TO_HA_INPUT_EVENT_VALUES.get(ev["value"]):
                 return
             hass.async_run_hass_job(job, {"trigger": {**trigger_data, **config}})
 
