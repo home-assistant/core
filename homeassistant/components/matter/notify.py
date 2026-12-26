@@ -1,8 +1,9 @@
 """Matter notify platform."""
 
 from dataclasses import dataclass
-from typing import Any, override
-from uuid import uuid4
+from hashlib import sha256
+from secrets import token_bytes
+from typing import Any, cast, override
 
 from chip.clusters import Objects as clusters
 
@@ -25,6 +26,9 @@ from .models import MatterDiscoverySchema
 # The Matter specification limits the UTF-8 encoded text, not the characters
 MAX_MESSAGE_BYTES = 256
 
+# A message ID has 16 bytes: a prefix to recognize our messages and a random part
+MESSAGE_ID_PART_BYTES = 8
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -45,6 +49,12 @@ class MatterNotify(MatterEntity, NotifyEntity):
     """Representation of a Matter Messages cluster as notify entity."""
 
     entity_description: MatterNotifyEntityDescription
+
+    @property
+    def _message_id_prefix(self) -> bytes:
+        """Return the start of the ID of all messages sent by this config entry."""
+        entry = cast(MatterConfigEntry, self.platform.config_entry)
+        return sha256(entry.entry_id.encode()).digest()[:MESSAGE_ID_PART_BYTES]
 
     @override
     async def async_send_message(
@@ -74,7 +84,7 @@ class MatterNotify(MatterEntity, NotifyEntity):
             )
         await self.send_device_command(
             clusters.Messages.Commands.PresentMessagesRequest(
-                messageID=uuid4().bytes,
+                messageID=self._message_id_prefix + token_bytes(MESSAGE_ID_PART_BYTES),
                 priority=MESSAGE_PRIORITY_MAP[priority],
                 duration=duration * 1000,
                 messageText=message,
@@ -82,14 +92,19 @@ class MatterNotify(MatterEntity, NotifyEntity):
         )
 
     async def async_cancel_messages(self) -> None:
-        """Cancel all messages which are queued or showing."""
+        """Cancel all messages from Home Assistant which are queued or showing."""
         # The subscription may not have reported a message that was just sent
         await self.refresh_attribute(clusters.Messages.Attributes.Messages)
         messages: list[clusters.Messages.Structs.MessageStruct] = (
             self.get_matter_attribute_value(clusters.Messages.Attributes.Messages) or []
         )
-        # The message ID is left out for messages of other fabrics
-        message_ids = [message.messageID for message in messages if message.messageID]
+        # Devices may report the message IDs of other fabrics without a fabric index
+        prefix = self._message_id_prefix
+        message_ids = [
+            message.messageID
+            for message in messages
+            if message.messageID.startswith(prefix)
+        ]
         if not message_ids:
             return
         await self.send_device_command(

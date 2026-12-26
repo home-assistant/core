@@ -29,6 +29,18 @@ ENTITY_ID = "notify.mock_tv_messages"
 PRIORITY = clusters.Messages.Enums.MessagePriorityEnum
 
 
+def _message(message_id: bytes) -> dict[str, Any]:
+    """Return a message as reported by a device which leaves out the fabric index."""
+    return {
+        "0": base64.b64encode(message_id).decode(),
+        "1": 1,
+        "2": 0,
+        "3": None,
+        "4": 60000,
+        "5": "Water leak",
+    }
+
+
 @pytest.fixture
 def platform() -> Platform:
     """Return the platform under test."""
@@ -187,30 +199,43 @@ async def test_present_message_error(
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_tv"])
+@pytest.mark.parametrize(
+    "other_messages",
+    [
+        pytest.param([], id="only_own_messages"),
+        pytest.param([{"254": 1}], id="other_fabric_without_id"),
+        pytest.param(
+            [_message(bytes(range(16))) | {"254": 1}], id="other_fabric_with_id"
+        ),
+        pytest.param([_message(bytes(range(16)))], id="unknown_fabric_with_id"),
+    ],
+)
 async def test_cancel_messages(
     hass: HomeAssistant,
     matter_client: MagicMock,
     matter_node: MatterNode,
+    other_messages: list[dict[str, Any]],
 ) -> None:
-    """Test cancelling messages of our own fabric which are not reported yet."""
-    message_id = bytes(range(16))
+    """Test only messages from Home Assistant are canceled."""
+    for text in ("Water leak", "Door open"):
+        await hass.services.async_call(
+            NOTIFY_DOMAIN,
+            NotifyService.SEND_MESSAGE,
+            {TargetKey.ENTITY_ID: ENTITY_ID, NotifyServiceArgument.MESSAGE: text},
+            blocking=True,
+        )
+    message_ids = [
+        sent.kwargs["command"].messageID
+        for sent in matter_client.send_device_command.call_args_list
+    ]
+    assert len(set(message_ids)) == 2
+    matter_client.send_device_command.reset_mock()
 
     async def refresh_attribute(node_id: int, attribute_path: str) -> None:
         """Store the messages which are on the device."""
         matter_node.update_attribute(
             attribute_path,
-            [
-                {
-                    "0": base64.b64encode(message_id).decode(),
-                    "1": 1,
-                    "2": 0,
-                    "3": None,
-                    "4": 60000,
-                    "5": "Water leak",
-                    "254": 3,
-                },
-                {"254": 1},
-            ],
+            [*other_messages, *(_message(message_id) for message_id in message_ids)],
         )
 
     matter_client.refresh_attribute.side_effect = refresh_attribute
@@ -230,10 +255,27 @@ async def test_cancel_messages(
             node_id=matter_node.node_id,
             endpoint_id=1,
             command=clusters.Messages.Commands.CancelMessagesRequest(
-                messageIDs=[message_id]
+                messageIDs=message_ids
             ),
         )
     ]
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_tv"])
+@pytest.mark.parametrize("attributes", [{"1/151/0": [_message(bytes(range(16)))]}])
+@pytest.mark.usefixtures("matter_node")
+async def test_cancel_messages_only_other_messages(
+    hass: HomeAssistant, matter_client: MagicMock
+) -> None:
+    """Test no command is sent if all messages are from other controllers."""
+    await hass.services.async_call(
+        DOMAIN,
+        MatterService.CANCEL_MESSAGES,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
+    )
+
+    assert matter_client.send_device_command.call_count == 0
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_tv"])
