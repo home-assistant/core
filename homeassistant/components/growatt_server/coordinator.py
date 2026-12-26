@@ -186,6 +186,58 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
                 self.device_list = None
 
+    def _sync_update_min_data(self) -> dict[str, Any]:
+        """Fetch MIN device data via the Open API V1."""
+        try:
+            min_details = self.api.min_detail(self.device_id)
+            min_settings = self.api.min_settings(self.device_id)
+            min_energy = self.api.min_energy(self.device_id)
+        except growattServer.GrowattV1ApiError as err:
+            if err.error_code == GrowattV1ApiErrorCode.NO_PRIVILEGE:
+                raise ConfigEntryAuthFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="auth_failed",
+                    translation_placeholders={"error": err.error_msg or str(err)},
+                ) from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="fetch_data_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
+
+        min_info = {**min_details, **min_settings, **min_energy}
+        _LOGGER.debug("min_info for device %s: %r", self.device_id, min_info)
+        return min_info
+
+    def _sync_update_max_data(self) -> dict[str, Any]:
+        """Fetch MAX device data via the Open API V1."""
+        try:
+            max_info = self.api.max_energy(self.device_id)
+        except growattServer.GrowattV1ApiError as err:
+            if err.error_code == GrowattV1ApiErrorCode.NO_PRIVILEGE:
+                raise ConfigEntryAuthFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="auth_failed",
+                    translation_placeholders={"error": err.error_msg or str(err)},
+                ) from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="fetch_data_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
+
+        if not isinstance(max_info, dict):
+            # Rate-limited calls return a string in "data" instead of an
+            # object. Fail the update so entities become unavailable
+            # instead of showing stale readings.
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="rate_limit_exceeded",
+            )
+
+        _LOGGER.debug("max_info for device %s: %r", self.device_id, max_info)
+        return max_info
+
     def _sync_update_data(self) -> dict[str, Any]:
         """Update data via library synchronously."""
         _LOGGER.debug("Updating data for %s (%s)", self.device_id, self.device_type)
@@ -281,27 +333,9 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         elif self.device_type == "inverter":
             self.data = self.api.inverter_detail(self.device_id)
         elif self.device_type == "min":
-            # Open API V1: min device
-            try:
-                min_details = self.api.min_detail(self.device_id)
-                min_settings = self.api.min_settings(self.device_id)
-                min_energy = self.api.min_energy(self.device_id)
-            except growattServer.GrowattV1ApiError as err:
-                if err.error_code == GrowattV1ApiErrorCode.NO_PRIVILEGE:
-                    raise ConfigEntryAuthFailed(
-                        translation_domain=DOMAIN,
-                        translation_key="auth_failed",
-                        translation_placeholders={"error": err.error_msg or str(err)},
-                    ) from err
-                raise UpdateFailed(
-                    translation_domain=DOMAIN,
-                    translation_key="fetch_data_failed",
-                    translation_placeholders={"error": str(err)},
-                ) from err
-
-            min_info = {**min_details, **min_settings, **min_energy}
-            self.data = min_info
-            _LOGGER.debug("min_info for device %s: %r", self.device_id, min_info)
+            self.data = self._sync_update_min_data()
+        elif self.device_type == "max":
+            self.data = self._sync_update_max_data()
         elif self.device_type == "tlx":
             tlx_info = self.api.tlx_detail(self.device_id)
             self.data = tlx_info["data"]
