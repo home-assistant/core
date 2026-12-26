@@ -522,7 +522,7 @@ aiousbwatcher==1.1.2
 aiovitesy==1.5.1
 
 # homeassistant.components.vlc_telnet
-aiovlc==0.8.0
+aiovlc==0.17.6
 
 # homeassistant.components.vodafone_station
 aiovodafone==3.3.15
