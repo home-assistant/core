@@ -95,11 +95,11 @@ class MicroVadSpeexEnhancer(AudioEnhancer):
 
         if self.vad is not None:
             # Run VAD
-            speech_probability = self.vad.Process10ms(audio)
+            speech_probability = self.vad.process_10ms(audio)
 
         if self.audio_processor is not None:
             # Run noise suppression and auto gain
-            audio = self.audio_processor.Process10ms(audio).audio
+            audio = self.audio_processor.process_10ms(audio)
 
         return EnhancedAudioChunk(
             audio=audio,
