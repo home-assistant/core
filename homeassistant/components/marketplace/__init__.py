@@ -44,6 +44,7 @@ from .const import (
     LEGACY_HACS_SYSTEM_ID,
     RESTART_ISSUE_PREFIX,
 )
+from .duplicates import async_check_duplicate_installs
 from .enums import DisabledReason, LovelaceMode, MarketplaceStage
 from .exceptions import MarketplaceError
 from .migration import (
@@ -236,6 +237,7 @@ async def _async_restore(marketplace: MarketplaceManager) -> None:
             )
 
         marketplace.set_active_categories()
+        async_check_duplicate_installs(marketplace)
     except GitHubAuthenticationException as exception:
         if marketplace.github_connected:
             raise ConfigEntryAuthFailed(
