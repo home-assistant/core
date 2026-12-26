@@ -2,7 +2,7 @@
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
-      "invalid_ip_address": "Invalid IP address."
+      "invalid_host": "Invalid host. Enter a valid IP address or hostname."
     },
     "step": {
       "user": {
@@ -41,7 +41,7 @@
   },
   "options": {
     "abort": {
-      "invalid_ip_address": "[%key:component::ping::config::abort::invalid_ip_address%]"
+      "invalid_host": "[%key:component::ping::config::abort::invalid_host%]"
     },
     "step": {
       "init": {
