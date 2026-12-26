@@ -2,10 +2,13 @@
 
 import asyncio
 from collections.abc import Callable
+import logging
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.event import async_call_later
 from homeassistant.util.uuid import secure_uuid_hex
+
+_LOGGER = logging.getLogger(__name__)
 
 PUSH_CONFIRM_TIMEOUT = 10  # seconds
 
@@ -42,15 +45,20 @@ class PushChannel:
         async def handle_push_failed(_=None):
             """Handle a failed local push notification."""
             # Remove this handler from the pending dict
-            # If it didn't exist we hit a race condition between call_later and another
-            # push failing and tearing down the connection.
+            # If it didn't exist, the channel was torn down before this fired
+            # and the notification was already flushed to cloud
             if self.pending_confirms.pop(confirm_id, None) is None:
                 return
 
-            # Drop local channel if it's still open
-            if self.on_teardown is not None:
-                await self.async_teardown()
-
+            # A missed confirmation must not tear down the channel, the
+            # websocket may still be alive and delivering. Only this
+            # notification falls back to cloud delivery
+            _LOGGER.debug(
+                "Local push notification for %s was not confirmed within %s seconds, "
+                "falling back to cloud delivery",
+                self.webhook_id,
+                PUSH_CONFIRM_TIMEOUT,
+            )
             await fallback_send(data)
 
         self.pending_confirms[confirm_id] = {
