@@ -32,7 +32,7 @@
           "via": "List of up to 5 stations the route must go through"
         },
         "description": "Provide start and end station for your connection, and optionally up to 5 via stations.\n\nCheck the [stationboard]({stationboard_url}) for valid stations.",
-        "title": "Swiss Public Transport"
+        "title": "[%key:component::swiss_public_transport::config::step::user::title%]"
       },
       "stationboard": {
         "data": {
@@ -44,7 +44,7 @@
           "stops_at": "Only show departures that later stop at one of these stations. Leave empty to show all departures."
         },
         "description": "Provide the stations to show the next departures for, and optionally the stations a departure must stop at.\n\nCheck the [stationboard]({stationboard_url}) for valid stations.",
-        "title": "Swiss Public Transport"
+        "title": "[%key:component::swiss_public_transport::config::step::user::title%]"
       },
       "time_fixed": {
         "data": {
@@ -54,7 +54,7 @@
           "time_fixed": "The time of day for the connection"
         },
         "description": "Please select the relevant time for the connection (e.g. 7:12:00 AM every morning).",
-        "title": "Swiss Public Transport"
+        "title": "[%key:component::swiss_public_transport::config::step::user::title%]"
       },
       "time_offset": {
         "data": {
@@ -64,7 +64,7 @@
           "time_offset": "The time offset added to the earliest possible connection"
         },
         "description": "Please select the relevant offset to add to the earliest possible connection (e.g. add +00:05:00 offset, taking into account the time to walk to the station)",
-        "title": "Swiss Public Transport"
+        "title": "[%key:component::swiss_public_transport::config::step::user::title%]"
       },
       "user": {
         "menu_options": {

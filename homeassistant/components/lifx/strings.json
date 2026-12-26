@@ -1397,8 +1397,8 @@
       "description": "Starts a firmware-based effect on LIFX Mirror lights that sweeps through a palette of colors, by default the color temperature range.",
       "fields": {
         "duration": {
-          "description": "How long the effect runs. 0 runs it until it is stopped.",
-          "name": "Duration"
+          "description": "[%key:component::lifx::services::effect_clouds::fields::duration::description%]",
+          "name": "[%key:component::lifx::services::effect_clouds::fields::duration::name%]"
         },
         "palette": {
           "description": "List of at least 2 and at most 16 colors as hue (0-360), saturation (0-100), brightness (0-100) and Kelvin (1500-9000) values to sweep through. Defaults to sweeping from 1500 to 6500 Kelvin.",

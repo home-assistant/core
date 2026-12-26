@@ -34,7 +34,11 @@ from homeassistant.helpers.device_registry import (
     ChildDeviceInfo,
     DeviceInfo,
 )
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 from homeassistant.util import dt as dt_util
 
 from .const import CONF_HAS_AMBIENT, CONF_PROBE_COUNT, DOMAIN
@@ -179,6 +183,21 @@ class ToGrillCoordinator(DataUpdateCoordinator[dict[tuple[int, int | None], Pack
             await self.client.disconnect()
         self.client = None
 
+    async def async_disconnect(self, client: Client) -> None:
+        """Disconnect a client, so that the next update connects again."""
+        if self.client is not client:
+            return
+        self.client = None
+        try:
+            await client.disconnect()
+        except BleakError, TimeoutError:
+            self.logger.debug("Failed to disconnect", exc_info=True)
+
+    @callback
+    def async_schedule_refresh(self) -> None:
+        """Schedule a refresh, so that the device is connected again."""
+        self._debounced_refresh.async_schedule_call()
+
     async def _get_connected_client(self) -> Client:
         if self.client:
             return self.client
@@ -226,6 +245,9 @@ class ToGrillCoordinator(DataUpdateCoordinator[dict[tuple[int, int | None], Pack
                 await client.write(PacketA8Write(probe=0))
         except BleakError as exc:
             raise DeviceFailed(f"Device failed {exc}") from exc
+        except TimeoutError as exc:
+            await self.async_disconnect(client)
+            raise UpdateFailedUnreachable("Device did not respond") from exc
         return self.data
 
     @callback

@@ -6,6 +6,7 @@ from unittest.mock import patch
 from infrared_protocols.codes.generic.led import (
     BaseGenericLEDCode,
     Generic6KeyCode,
+    Generic8KeyCode,
     Generic10KeyCode,
     Generic13KeyCode,
     Generic21KeyCode,
@@ -52,6 +53,7 @@ def light_only() -> Generator[None]:
     "config_entry",
     [
         LEDIrDeviceType.GENERIC_6_KEY,
+        LEDIrDeviceType.GENERIC_8_KEY,
         LEDIrDeviceType.GENERIC_10_KEY,
         LEDIrDeviceType.GENERIC_10_KEY_B708,
         LEDIrDeviceType.GENERIC_13_KEY,
@@ -86,6 +88,20 @@ _LIGHT_ACTIONS: dict[
     LEDIrDeviceType.GENERIC_6_KEY: [
         (LightService.TURN_ON, {}, [Generic6KeyCode.ON]),
         (LightService.TURN_OFF, {}, [Generic6KeyCode.OFF]),
+    ],
+    LEDIrDeviceType.GENERIC_8_KEY: [
+        (LightService.TURN_ON, {}, [Generic8KeyCode.ON]),
+        (LightService.TURN_OFF, {}, [Generic8KeyCode.OFF]),
+        (
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "candle"},
+            [Generic8KeyCode.ON, Generic8KeyCode.CANDLE],
+        ),
+        (
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "light"},
+            [Generic8KeyCode.ON, Generic8KeyCode.LIGHT],
+        ),
     ],
     LEDIrDeviceType.GENERIC_10_KEY: [
         (LightService.TURN_ON, {}, [Generic10KeyCode.ON]),

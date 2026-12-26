@@ -1,8 +1,9 @@
 """Alexa entity adapters."""
 
 from collections.abc import Generator, Iterable
+from enum import StrEnum
 import logging
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, Any, cast, override
 
 from homeassistant.components import (
     binary_sensor,
@@ -140,7 +141,7 @@ ENTITY_ADAPTERS: Registry[str, type[AlexaEntity]] = Registry()
 TRANSLATION_TABLE = dict.fromkeys(map(ord, r"}{\/|\"()[]+~!><*%"), None)
 
 
-class DisplayCategory:
+class DisplayCategory(StrEnum):
     """Possible display categories for Discovery response.
 
     https://developer.amazon.com/docs/device-apis/alexa-discovery.html#display-categories
@@ -162,8 +163,17 @@ class DisplayCategory:
     # Indicates a device that improves the quality of air in interior spaces.
     AIR_PURIFIER = "AIR_PURIFIER"
 
+    # Indicates a device that measures air quality in interior spaces.
+    AIR_QUALITY_MONITOR = "AIR_QUALITY_MONITOR"
+
+    # Indicates a device with Alexa Built-in.
+    ALEXA_VOICE_ENABLED = "ALEXA_VOICE_ENABLED"
+
     # Indicates a smart device in an automobile, such as a dash camera.
     AUTO_ACCESSORY = "AUTO_ACCESSORY"
+
+    # Indicates a speaker that connects to an audio source over Bluetooth.
+    BLUETOOTH_SPEAKER = "BLUETOOTH_SPEAKER"
 
     # Indicates a security device with video or photo functionality.
     CAMERA = "CAMERA"
@@ -185,6 +195,12 @@ class DisplayCategory:
 
     # Indicates a doorbell.
     DOORBELL = "DOORBELL"
+
+    # Indicates an appliance that cleans dishes.
+    DISHWASHER = "DISHWASHER"
+
+    # Indicates an appliance that dries wet clothing.
+    DRYER = "DRYER"
 
     # Indicates a window covering on the outside of a structure.
     EXTERIOR_BLIND = "EXTERIOR_BLIND"
@@ -303,8 +319,14 @@ class DisplayCategory:
     # Indicates the endpoint is a television.
     TV = "TV"
 
+    # Indicates a vacuum cleaner or other type of vacuum.
+    VACUUM = "VACUUM"
+
     # Indicates a vacuum cleaner.
     VACUUM_CLEANER = "VACUUM_CLEANER"
+
+    # Indicates an appliance that cleans clothing.
+    WASHER = "WASHER"
 
     # Indicates a water heater.
     WATER_HEATER = "WATER_HEATER"
@@ -358,7 +380,8 @@ class AlexaEntity:
         """Return a list of display categories."""
         entity_conf = self.config.entity_config.get(self.entity.entity_id, {})
         if CONF_DISPLAY_CATEGORIES in entity_conf:
-            return [entity_conf[CONF_DISPLAY_CATEGORIES]]
+            # Validated as a list of categories by the entity config schema
+            return cast(list[str], entity_conf[CONF_DISPLAY_CATEGORIES])
         return self.default_display_categories()
 
     def default_display_categories(self) -> list[str] | None:
@@ -1028,13 +1051,13 @@ class BinarySensorCapabilities(AlexaEntity):
         # yield additional interfaces based on specified display category in config.
         entity_conf = self.config.entity_config.get(self.entity.entity_id, {})
         if CONF_DISPLAY_CATEGORIES in entity_conf:
-            if entity_conf[CONF_DISPLAY_CATEGORIES] == DisplayCategory.DOORBELL:
+            if DisplayCategory.DOORBELL in entity_conf[CONF_DISPLAY_CATEGORIES]:
                 yield AlexaDoorbellEventSource(self.entity)
-            elif entity_conf[CONF_DISPLAY_CATEGORIES] == DisplayCategory.CONTACT_SENSOR:
+            elif DisplayCategory.CONTACT_SENSOR in entity_conf[CONF_DISPLAY_CATEGORIES]:
                 yield AlexaContactSensor(self.hass, self.entity)
-            elif entity_conf[CONF_DISPLAY_CATEGORIES] == DisplayCategory.MOTION_SENSOR:
+            elif DisplayCategory.MOTION_SENSOR in entity_conf[CONF_DISPLAY_CATEGORIES]:
                 yield AlexaMotionSensor(self.hass, self.entity)
-            elif entity_conf[CONF_DISPLAY_CATEGORIES] == DisplayCategory.CAMERA:
+            elif DisplayCategory.CAMERA in entity_conf[CONF_DISPLAY_CATEGORIES]:
                 yield AlexaEventDetectionSensor(self.hass, self.entity)
 
         yield AlexaEndpointHealth(self.hass, self.entity)

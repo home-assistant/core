@@ -50,11 +50,6 @@ from homeassistant.exceptions import HomeAssistantError
 
 pytestmark = pytest.mark.usefixtures("setup_credentials", "mock_auth_manager")
 
-THERMOSTAT = (
-    ATTR_DEVICE_THERMOSTAT,
-    "YS4002-UC",
-    {"state": {"mode": "heat", "fan": FAN_AUTO}, "eco": {"mode": "on"}},
-)
 OUTLET = (ATTR_DEVICE_OUTLET, "YS6602-UC", {"state": "close"})
 SPRINKLER = (
     ATTR_DEVICE_SPRINKLER,
@@ -64,6 +59,15 @@ SPRINKLER = (
 
 CLIMATE_ENTITY = "climate.test_device"
 OUTLET_ENTITY = "switch.test_device"
+
+
+def _thermostat(eco_mode: str) -> tuple[str, str, dict[str, dict[str, str]]]:
+    """Return thermostat data with the given Eco mode."""
+    return (
+        ATTR_DEVICE_THERMOSTAT,
+        "YS4002-UC",
+        {"state": {"mode": "heat", "fan": FAN_AUTO}, "eco": {"mode": eco_mode}},
+    )
 
 
 @pytest.fixture
@@ -95,11 +99,11 @@ async def mock_execute(
     return execute
 
 
-@pytest.mark.parametrize("mock_execute", [THERMOSTAT], indirect=True)
 @pytest.mark.parametrize(
-    ("action", "argument", "initial", "value", "method", "params"),
+    ("mock_execute", "action", "argument", "initial", "value", "method", "params"),
     [
         pytest.param(
+            _thermostat("off"),
             ClimateService.SET_FAN_MODE,
             ClimateServiceArgument.FAN_MODE,
             FAN_AUTO,
@@ -109,15 +113,27 @@ async def mock_execute(
             id="fan",
         ),
         pytest.param(
+            _thermostat("off"),
             ClimateService.SET_PRESET_MODE,
             ClimateServiceArgument.PRESET_MODE,
             PRESET_NONE,
             PRESET_ECO,
             "Thermostat.setECO",
             {"mode": "on"},
-            id="eco",
+            id="eco-on",
+        ),
+        pytest.param(
+            _thermostat("on"),
+            ClimateService.SET_PRESET_MODE,
+            ClimateServiceArgument.PRESET_MODE,
+            PRESET_ECO,
+            PRESET_NONE,
+            "Thermostat.setECO",
+            {"mode": "off"},
+            id="eco-off",
         ),
     ],
+    indirect=["mock_execute"],
 )
 async def test_thermostat_action(
     hass: HomeAssistant,
@@ -150,7 +166,7 @@ async def test_thermostat_action(
     assert state.attributes[argument] == value
 
 
-@pytest.mark.parametrize("mock_execute", [THERMOSTAT], indirect=True)
+@pytest.mark.parametrize("mock_execute", [_thermostat("off")], indirect=True)
 @pytest.mark.parametrize(
     ("action", "service_data", "commands", "report", "expected_mode", "attributes"),
     [

@@ -203,6 +203,8 @@ class EventManager:
             try:
                 events = await onvif_parsers.parse(topic, unique_id, msg)
                 error = None
+            except onvif_parsers.errors.IgnoredTopicError:
+                continue
             except onvif_parsers.errors.UnknownTopicError:
                 if topic not in UNHANDLED_TOPICS:
                     LOGGER.warning(

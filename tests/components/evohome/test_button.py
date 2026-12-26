@@ -11,11 +11,13 @@ import pytest
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
+from homeassistant.components.evohome.const import DOMAIN
 from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
+from .conftest import setup_evohome
 from .const import TEST_INSTALLS
 
 
@@ -71,6 +73,32 @@ async def test_setup_platform(
 
     for x in button_states:
         assert x == snapshot(name=f"{x.entity_id}-state")
+
+
+@pytest.mark.parametrize("install", ["default"])
+async def test_registered_entity_id_is_kept(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    config: dict[str, str],
+    install: str,
+) -> None:
+    """Test a button registered before it had a device keeps its entity_id."""
+
+    entity_registry.async_get_or_create(
+        BUTTON_DOMAIN,
+        DOMAIN,
+        "3432522_reset",
+        suggested_object_id="reset_my_home",
+    )
+
+    async for _ in setup_evohome(hass, config, install=install):
+        pass
+
+    entry = entity_registry.async_get("button.reset_my_home")
+    assert entry is not None
+    assert entry.device_id is not None
+    assert hass.states.get("button.reset_my_home") is not None
+    assert hass.states.get("button.my_home_reset_system") is None
 
 
 @pytest.mark.parametrize("install", ["default"])

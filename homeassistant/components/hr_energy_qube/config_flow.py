@@ -39,8 +39,7 @@ async def _async_validate_device(hass: HomeAssistant, host: str) -> str | None:
             # A failed request drops the link; an error reply leaves it up
             return "not_qube_device" if client.is_connected else "cannot_connect"
     except ModbusDeviceInUseError:
-        # The device is already in use over different link settings
-        return "cannot_connect"
+        return "device_in_use"
 
 
 def _host_key(host: str) -> str:

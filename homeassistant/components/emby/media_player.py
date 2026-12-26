@@ -3,12 +3,13 @@
 from collections.abc import Awaitable, Callable, Coroutine
 from functools import wraps
 import logging
-from typing import Any, Concatenate, override
+from typing import TYPE_CHECKING, Any, Concatenate, override
 
 import probatio
 from pyemby import EmbyAuthError, EmbyConnectionError, EmbyError, EmbyServer
 
 from homeassistant.components.media_player import (
+    DOMAIN as MEDIA_PLAYER_DOMAIN,
     PLATFORM_SCHEMA as MEDIA_PLAYER_PLATFORM_SCHEMA,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
@@ -26,7 +27,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
     AddEntitiesCallback,
@@ -83,12 +84,16 @@ async def async_setup_platform(
 
 
 async def async_setup_entry(
-    _: HomeAssistant,
+    hass: HomeAssistant,
     entry: EmbyConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Emby media players."""
     emby = entry.runtime_data
+    server_id = entry.unique_id
+    if TYPE_CHECKING:
+        assert server_id is not None
+    entity_registry = er.async_get(hass)
 
     emby_devices: set[str] = set()
 
@@ -99,13 +104,43 @@ async def async_setup_entry(
         for dev_id in emby.devices:
             if dev_id not in emby_devices:
                 emby_devices.add(dev_id)
-                new_devices.append(EmbyDevice(emby, dev_id))
+                _async_migrate_unique_id(entity_registry, entry, server_id, dev_id)
+                new_devices.append(EmbyDevice(emby, server_id, dev_id))
 
         if new_devices:
             _LOGGER.debug("Adding new devices: %s", new_devices)
             async_add_entities(new_devices, True)
 
     emby.add_new_devices_callback(device_update_callback)
+
+
+@callback
+def _async_migrate_unique_id(
+    entity_registry: er.EntityRegistry,
+    entry: EmbyConfigEntry,
+    server_id: str,
+    device_id: str,
+) -> None:
+    """Move a media player from the YAML platform's unique ID to this server's."""
+    # The YAML platform used the client key alone, which is not unique across servers
+    if not (
+        entity_id := entity_registry.async_get_entity_id(
+            MEDIA_PLAYER_DOMAIN, DOMAIN, device_id
+        )
+    ):
+        return
+    entity_entry = entity_registry.async_get(entity_id)
+    if TYPE_CHECKING:
+        assert entity_entry is not None
+    if entity_entry.config_entry_id not in (None, entry.entry_id):
+        return
+    new_unique_id = f"{server_id}_{device_id}"
+    # A downgrade and upgrade can leave a media player with each unique ID
+    if entity_registry.async_get_entity_id(MEDIA_PLAYER_DOMAIN, DOMAIN, new_unique_id):
+        return
+    entity_registry.async_update_entity(
+        entity_id, config_entry_id=entry.entry_id, new_unique_id=new_unique_id
+    )
 
 
 def emby_command[_EmbyDeviceT: EmbyDevice, **_P](
@@ -138,7 +173,7 @@ class EmbyDevice(MediaPlayerEntity):
 
     _attr_should_poll = False
 
-    def __init__(self, emby: EmbyServer, device_id: str) -> None:
+    def __init__(self, emby: EmbyServer, server_id: str, device_id: str) -> None:
         """Initialize the Emby device."""
         _LOGGER.debug("New Emby Device initialized with ID: %s", device_id)
         self.emby = emby
@@ -148,7 +183,7 @@ class EmbyDevice(MediaPlayerEntity):
         self.media_status_last_position = None
         self.media_status_received = None
 
-        self._attr_unique_id = device_id
+        self._attr_unique_id = f"{server_id}_{device_id}"
 
     @override
     async def async_added_to_hass(self) -> None:

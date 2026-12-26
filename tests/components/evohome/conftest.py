@@ -106,7 +106,7 @@ def mock_make_request(install: str) -> Callable:
     async def make_request(
         self: Auth, method: HTTPMethod, url: str, **kwargs: Any
     ) -> JsonArrayType | JsonObjectType:
-        """Return the JSON for a HTTP get of a given URL."""
+        """Return the JSON for an HTTP get of a given URL."""
 
         if method != HTTPMethod.GET:
             pytest.fail(f"Unmocked method: {method} {url}")

@@ -2,9 +2,16 @@
 
 from datetime import timedelta
 import logging
+import struct
 from typing import override
 
-from airthings_ble import AirthingsBluetoothDeviceData, AirthingsDevice
+from airthings_ble import (
+    AirthingsBluetoothDeviceData,
+    AirthingsDevice,
+    DisconnectedError,
+    UnsupportedDeviceError,
+)
+from bleak import BleakError
 from bleak.backends.device import BLEDevice
 from bleak_retry_connector import close_stale_connections_by_address
 
@@ -83,12 +90,7 @@ class AirthingsBLEDataUpdateCoordinator(DataUpdateCoordinator[AirthingsDevice]):
 
         if DEVICE_MODEL not in self.config_entry.data:
             _LOGGER.debug("Fetching device info for migration")
-            try:
-                data = await self.airthings.update_device(self.ble_device)
-            except Exception as err:
-                raise UpdateFailed(
-                    f"Unable to fetch data for migration: {err}"
-                ) from err
+            data = await self._async_read_device("Unable to fetch data for migration")
 
             self.hass.config_entries.async_update_entry(
                 self.config_entry,
@@ -100,13 +102,24 @@ class AirthingsBLEDataUpdateCoordinator(DataUpdateCoordinator[AirthingsDevice]):
                 )
             )
 
+    async def _async_read_device(self, error_message: str) -> AirthingsDevice:
+        """Read the device for migration or a scheduled update."""
+        try:
+            return await self.airthings.update_device(self.ble_device)
+        except (
+            BleakError,
+            DisconnectedError,
+            OSError,
+            UnsupportedDeviceError,
+            ValueError,
+            struct.error,
+        ) as err:
+            raise UpdateFailed(f"{error_message}: {err}") from err
+
     @override
     async def _async_update_data(self) -> AirthingsDevice:
         """Get data from Airthings BLE."""
-        try:
-            data = await self.airthings.update_device(self.ble_device)
-        except Exception as err:
-            raise UpdateFailed(f"Unable to fetch data: {err}") from err
+        data = await self._async_read_device("Unable to fetch data")
 
         if not data.address:
             # The device did not report its address, which means the read did not

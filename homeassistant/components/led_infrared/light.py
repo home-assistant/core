@@ -54,6 +54,7 @@ SUPPORTED_EFFECTS = {
         "diy5",
         "diy6",
     ],
+    LEDIrDeviceType.GENERIC_8_KEY: ["candle", "light"],
     LEDIrDeviceType.GENERIC_10_KEY: ["candle", "light"],
     LEDIrDeviceType.GENERIC_10_KEY_B708: ["candle", "light"],
     LEDIrDeviceType.GENERIC_21_KEY: ["auto"],

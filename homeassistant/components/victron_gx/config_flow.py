@@ -335,7 +335,6 @@ class VictronGXConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="ssdp_token_pairing",
             errors=errors,
-            description_placeholders={"host": self.hostname},
         )
 
     async def async_step_ssdp_auth(
