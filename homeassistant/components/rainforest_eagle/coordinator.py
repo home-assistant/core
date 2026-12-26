@@ -99,6 +99,8 @@ class EagleDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.cloud_id,
                 self.config_entry.data[CONF_INSTALL_CODE],
                 host=self.config_entry.data[CONF_HOST],
+                protocol="auto",
+                ssl=False,
             )
             eagle200_meter = aioeagle.ElectricMeter.create_instance(
                 hub, self.hardware_address
