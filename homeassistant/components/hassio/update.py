@@ -7,6 +7,10 @@ from aiohasupervisor import SupervisorError
 from aiohasupervisor.models import Job
 from awesomeversion import AwesomeVersion, AwesomeVersionStrategy
 
+from homeassistant.components.homeassistant.const import (
+    CONTAINER_CORE_UPDATE_UNIQUE_ID,
+    DOMAIN as HOMEASSISTANT_DOMAIN,
+)
 from homeassistant.components.update import (
     UpdateEntity,
     UpdateEntityDescription,
@@ -14,6 +18,7 @@ from homeassistant.components.update import (
     UpdateEntityStateAttribute,
 )
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
 from homeassistant.core import (
     CALLBACK_TYPE,
     Event,
@@ -22,6 +27,7 @@ from homeassistant.core import (
     callback,
 )
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_state_change_event
 
@@ -59,16 +65,35 @@ async def async_setup_entry(
 ) -> None:
     """Set up Supervisor update based on a config entry."""
     coordinator = hass.data[MAIN_COORDINATOR]
+    core_update = SupervisorCoreUpdateEntity(
+        coordinator=coordinator,
+        entity_description=ENTITY_DESCRIPTION,
+    )
+
+    entity_registry = er.async_get(hass)
+    container_entity_id = entity_registry.async_get_entity_id(
+        Platform.UPDATE, HOMEASSISTANT_DOMAIN, CONTAINER_CORE_UPDATE_UNIQUE_ID
+    )
+    if (
+        container_entity_id is not None
+        and (core_unique_id := core_update.unique_id) is not None
+        and entity_registry.async_get_entity_id(Platform.UPDATE, DOMAIN, core_unique_id)
+        is None
+    ):
+        # A restored Container entry would otherwise reserve the Core entity ID.
+        entity_registry.async_update_entity_platform(
+            container_entity_id,
+            DOMAIN,
+            new_config_entry_id=config_entry.entry_id,
+            new_unique_id=core_unique_id,
+        )
 
     entities: list[UpdateEntity] = [
         SupervisorSupervisorUpdateEntity(
             coordinator=coordinator,
             entity_description=ENTITY_DESCRIPTION,
         ),
-        SupervisorCoreUpdateEntity(
-            coordinator=coordinator,
-            entity_description=ENTITY_DESCRIPTION,
-        ),
+        core_update,
     ]
 
     if coordinator.is_hass_os:
