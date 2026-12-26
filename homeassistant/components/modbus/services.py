@@ -189,6 +189,8 @@ async def _async_reload_config(call: ServiceCall) -> None:
     hubs = hass.data.get(DATA_MODBUS_HUBS, {})
     for _, hub in entry_hubs:
         hubs.pop(hub.name, None)
+    for hub in hubs.values():
+        await hub.async_close()
     reset_platforms = async_get_platforms(hass, DOMAIN)
     for reset_platform in reset_platforms:
         if reset_platform.config_entry is not None:

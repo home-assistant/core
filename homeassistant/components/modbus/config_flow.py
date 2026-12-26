@@ -295,6 +295,10 @@ class ModbusConfigFlow(ConfigFlow, domain=DOMAIN):
                 ),
                 errors={"base": "cannot_connect"},
             )
+        for entry in self._async_current_entries(include_ignore=False):
+            other = ModbusHub(self.hass, dict(entry.data))
+            if hub.endpoint == other.endpoint:
+                return self.async_abort(reason="already_configured")
         names = {
             *self.hass.data.get(DATA_MODBUS_HUBS, {}),
             *(entry.data[CONF_NAME] for entry in self._async_current_entries()),
@@ -318,6 +322,10 @@ class ModbusConfigFlow(ConfigFlow, domain=DOMAIN):
             None,
         )
         if existing is not None:
+            if existing.update_listeners:
+                return self.async_update_and_abort(
+                    existing, data=import_data, reason="already_configured"
+                )
             return self.async_update_reload_and_abort(existing, data=import_data)
         return self.async_create_entry(title=import_data[CONF_NAME], data=import_data)
 
