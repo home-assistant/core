@@ -387,6 +387,21 @@
       "description": "The Marketplace no longer manages Python scripts. The scripts it installed stay in place and the Python scripts integration keeps running them: {scripts}.\n\nUpdates for these scripts no longer come from the Marketplace. Keep them up to date yourself, outside of the Marketplace.",
       "title": "Python scripts are no longer managed by the Marketplace"
     },
+    "recover_install": {
+      "fix_flow": {
+        "abort": {
+          "no_longer_available": "The Marketplace can no longer reconnect this installation. The files were left unchanged.",
+          "retry_later": "The Marketplace could not reconnect this installation yet. Try again later."
+        },
+        "step": {
+          "confirm": {
+            "description": "Home Assistant found version {version} in `custom_components/{domain}`. Its manifest links to `{repository}`, but a local build can have the same links.\n\nOnly confirm if you installed this integration from that repository and want the Marketplace to manage it. Updates can overwrite local changes and uninstalling will delete the folder. Otherwise, close this dialog and ignore the repair.",
+            "title": "Let the Marketplace manage {repository}?"
+          }
+        }
+      },
+      "title": "Confirm whether the Marketplace should manage {repository}"
+    },
     "removed": {
       "description": "`{name}` was removed from the catalog. It stays installed, but no longer gets updates.\n\nThe reason given: {reason}\n\nUninstall it from its [page in the Marketplace](/marketplace/repository/{repository_id}).",
       "title": "Repository removed from the catalog"

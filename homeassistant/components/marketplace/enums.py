@@ -43,6 +43,14 @@ class LovelaceMode(StrEnum):
     YAML = "yaml"
 
 
+class RecoveryResult(StrEnum):
+    """Outcome of confirming an installation."""
+
+    RECOVERED = "recovered"
+    DEFERRED = "deferred"
+    UNAVAILABLE = "unavailable"
+
+
 class MarketplaceStage(StrEnum):
     """Stages the Marketplace moves through during its lifetime."""
 

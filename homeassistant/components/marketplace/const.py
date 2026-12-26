@@ -62,3 +62,5 @@ CONF_PROFILE = "profile"
 
 # Installs that need a restart get an issue per repository and version
 RESTART_ISSUE_PREFIX = "restart_required_"
+
+RECOVERY_ISSUE_PREFIX = "recover_install_"
