@@ -2,6 +2,10 @@
 # name: test_diagnostics
   dict({
     'data_configurations': dict({
+      'boostpower': dict({
+        'type': 'number',
+        'unit': 'W',
+      }),
       'cur_eth_mode': dict({
         'options': dict({
           '0': 'LAN',
@@ -30,6 +34,25 @@
         }),
         'type': 'enumeration',
       }),
+      'status': dict({
+        'options': dict({
+          '1': 'No connection',
+          '2': 'Heat',
+          '20': 'Legionella boost',
+          '201': 'Error overtemperature fuse',
+          '202': 'Error overtemperature',
+          '203': 'Error device overheat',
+          '204': 'Error hardware',
+          '205': 'Error temperature sensor',
+          '21': 'Device disabled',
+          '22': 'Block active',
+          '3': 'Standby',
+          '4': 'Boost',
+          '5': 'Heating finished',
+          '9': 'Setup mode',
+        }),
+        'type': 'enumeration',
+      }),
       'temp1': dict({
         'type': 'number',
         'unit': '°C',
@@ -50,6 +73,10 @@
         'type': 'number',
         'unit': '°C',
       }),
+      'tempchip': dict({
+        'type': 'number',
+        'unit': '°C',
+      }),
       'uptime': dict({
         'type': 'number',
         'unit': 'h',
@@ -58,19 +85,27 @@
         'type': 'number',
         'unit': 'V',
       }),
+      'ww1target': dict({
+        'type': 'number',
+        'unit': '°C',
+      }),
     }),
     'data_values': dict({
+      'boostpower': 0,
       'cur_eth_mode': '0',
       'freq': 49.965,
       'power': 3445,
       'screen_mode_flag': '4',
+      'status': '2',
       'temp1': 12.3,
       'temp2': 23.4,
       'temp3': 34.5,
       'temp4': 45.6,
       'temp_ps': 56.7,
+      'tempchip': 45.0,
       'uptime': 2,
       'volt_mains': 238,
+      'ww1target': 60.0,
     }),
     'device': dict({
       'connected': True,
@@ -90,6 +125,7 @@
         'options': dict({
           '0': 'Off',
           '1': 'On',
+          '2': 'Offline active',
           '3': 'Relais',
         }),
         'type': 'enumeration',

@@ -16,7 +16,7 @@ from . import ELWA2_SERIAL_NUMBER
 SETUP_CONFIGURATION = {
     "bstmode": {
         "type": "enumeration",
-        "options": {"0": "Off", "1": "On", "3": "Relais"},
+        "options": {"0": "Off", "1": "On", "2": "Offline active", "3": "Relais"},
     },
     "bsttemp": {"type": "number", "step": 0.1, "unit": "°C", "min": 5.0, "max": 95.0},
     "ww1boost": {"type": "number", "step": 0.1, "unit": "°C", "min": 5.0, "max": 95.0},
@@ -36,6 +36,7 @@ SETUP_VALUE = {
 }
 
 DATA_CONFIGURATION = {
+    "boostpower": {"type": "number", "unit": "W"},
     "cur_eth_mode": {
         "options": {"0": "LAN", "1": "WLAN", "2": "AP"},
         "type": "enumeration",
@@ -54,27 +55,52 @@ DATA_CONFIGURATION = {
         },
         "type": "enumeration",
     },
+    "status": {
+        "options": {
+            "1": "No connection",
+            "2": "Heat",
+            "3": "Standby",
+            "4": "Boost",
+            "5": "Heating finished",
+            "9": "Setup mode",
+            "20": "Legionella boost",
+            "21": "Device disabled",
+            "22": "Block active",
+            "201": "Error overtemperature fuse",
+            "202": "Error overtemperature",
+            "203": "Error device overheat",
+            "204": "Error hardware",
+            "205": "Error temperature sensor",
+        },
+        "type": "enumeration",
+    },
     "temp1": {"type": "number", "unit": "°C"},
     "temp2": {"type": "number", "unit": "°C"},
     "temp3": {"type": "number", "unit": "°C"},
     "temp4": {"type": "number", "unit": "°C"},
     "temp_ps": {"type": "number", "unit": "°C"},
+    "tempchip": {"type": "number", "unit": "°C"},
     "uptime": {"type": "number", "unit": "h"},
     "volt_mains": {"type": "number", "unit": "V"},
+    "ww1target": {"type": "number", "unit": "°C"},
 }
 
 DATA_VALUE = {
+    "boostpower": 0,
     "cur_eth_mode": "0",
     "freq": 49.965,
     "power": 3445,
     "screen_mode_flag": "4",
+    "status": "2",
     "temp1": 12.3,
     "temp2": 23.4,
     "temp3": 34.5,
     "temp4": 45.6,
     "temp_ps": 56.7,
+    "tempchip": 45.0,
     "uptime": 2,
     "volt_mains": 238,
+    "ww1target": 60.0,
 }
 
 

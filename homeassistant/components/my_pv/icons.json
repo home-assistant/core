@@ -7,6 +7,9 @@
       "screen_mode_flag": {
         "default": "mdi:check-circle"
       },
+      "status": {
+        "default": "mdi:check-circle"
+      },
       "wifi_signal": {
         "state": {
           "0": "mdi:wifi-strength-1",
