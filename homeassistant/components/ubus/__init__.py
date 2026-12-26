@@ -45,6 +45,7 @@ from .const import (
     ISSUE_MIGRATION_ZONE,
     ISSUE_ZONE_CONTESTED,
     ISSUE_ZONE_MISSING,
+    ISSUE_ZONE_UNSET,
     SUBENTRY_TYPE_ROUTER,
 )
 from .coordinator import (
@@ -507,22 +508,30 @@ async def async_setup_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None
     # the defect is healed; a clean load deletes it.
     zone_id: str | None = entry.data.get(CONF_ZONE)
     if zone_id is None or hass.states.get(zone_id) is None:
+        if zone_id is None:
+            issue_key = ISSUE_ZONE_UNSET
+            error_key = "setup_zone_unset"
+            placeholders: dict[str, str] = {}
+        else:
+            issue_key = ISSUE_ZONE_MISSING
+            error_key = "setup_zone_missing"
+            placeholders = {"zone": zone_id}
         ir.async_create_issue(
             hass,
             DOMAIN,
-            f"{ISSUE_ZONE_MISSING}_{entry.entry_id}",
+            f"{issue_key}_{entry.entry_id}",
             config_entry_id=entry.entry_id,
             data={"entry_id": entry.entry_id},
             is_fixable=False,
             is_persistent=True,
             severity=ir.IssueSeverity.ERROR,
-            translation_key=ISSUE_ZONE_MISSING,
-            translation_placeholders={"zone": zone_id or "(unset)"},
+            translation_key=issue_key,
+            translation_placeholders=placeholders,
         )
         raise ConfigEntryError(
             translation_domain=DOMAIN,
-            translation_key="setup_zone_missing",
-            translation_placeholders={"zone": zone_id or "(unset)"},
+            translation_key=error_key,
+            translation_placeholders=placeholders,
         )
     holder = async_entry_for_zone(
         hass, zone_id, exclude_entry_id=entry.entry_id, loaded_only=True
@@ -616,6 +625,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: UbusConfigEntry) -> None
     for issue_key in (
         ISSUE_ZONE_MISSING,
         ISSUE_ZONE_CONTESTED,
+        ISSUE_ZONE_UNSET,
         ISSUE_MIGRATION_ZONE,
         ISSUE_MIGRATION_CONFLICT,
     ):

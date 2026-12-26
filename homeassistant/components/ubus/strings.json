@@ -89,6 +89,9 @@
     },
     "setup_zone_missing": {
       "message": "The zone {zone} for this OpenWrt (ubus) entry does not exist."
+    },
+    "setup_zone_unset": {
+      "message": "This OpenWrt (ubus) entry has no zone assigned."
     }
   },
   "issues": {
@@ -178,6 +181,10 @@
     "zone_missing": {
       "description": "The OpenWrt (ubus) entry is bound to {zone}, which does not exist. Either reconfigure the entry to an existing zone, or recreate the zone and then reload this OpenWrt (ubus) entry from its integration page.",
       "title": "Zone missing"
+    },
+    "zone_unset": {
+      "description": "This OpenWrt (ubus) entry has no zone bound to it. Reconfigure the entry to an existing zone, then reload this OpenWrt (ubus) entry from its integration page.",
+      "title": "Zone not set"
     }
   },
   "options": {

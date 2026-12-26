@@ -34,6 +34,7 @@ from homeassistant.components.ubus.const import (
     ISSUE_MIGRATION_ZONE,
     ISSUE_ZONE_CONTESTED,
     ISSUE_ZONE_MISSING,
+    ISSUE_ZONE_UNSET,
     POLL_INTERVAL,
     SUBENTRY_TYPE_ROUTER,
 )
@@ -210,10 +211,15 @@ async def test_unreachable_router_at_setup_still_loads(
 
 
 @pytest.mark.parametrize(
-    ("data", "placeholder"),
+    ("data", "issue_key", "placeholders"),
     [
-        pytest.param({}, "(unset)", id="no_zone"),
-        pytest.param({CONF_ZONE: "zone.gone"}, "zone.gone", id="dead_zone"),
+        pytest.param({}, ISSUE_ZONE_UNSET, {}, id="no_zone"),
+        pytest.param(
+            {CONF_ZONE: "zone.gone"},
+            ISSUE_ZONE_MISSING,
+            {"zone": "zone.gone"},
+            id="dead_zone",
+        ),
     ],
 )
 async def test_load_validation_zone_missing(
@@ -221,13 +227,15 @@ async def test_load_validation_zone_missing(
     mock_ubus_client: MagicMock,
     zone_entities: None,
     data: dict[str, Any],
-    placeholder: str,
+    issue_key: str,
+    placeholders: dict[str, str],
     issue_registry: ir.IssueRegistry,
 ) -> None:
     """An entry with no zone or a dead zone fails to load with a repair (§3.1).
 
     No automatic retry: the repair stays until the defect is healed and a
-    reload picks the entry up.
+    reload picks the entry up. Each case carries its own translation key —
+    the placeholders never hold English prose.
     """
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -241,11 +249,9 @@ async def test_load_validation_zone_missing(
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.SETUP_ERROR
-    issue = issue_registry.async_get_issue(
-        DOMAIN, f"{ISSUE_ZONE_MISSING}_{entry.entry_id}"
-    )
+    issue = issue_registry.async_get_issue(DOMAIN, f"{issue_key}_{entry.entry_id}")
     assert issue is not None
-    assert issue.translation_placeholders["zone"] == placeholder
+    assert issue.translation_placeholders == placeholders
 
 
 async def test_load_contested_zone(
@@ -418,6 +424,7 @@ async def test_clean_load_deletes_the_entrys_repairs(
     mock_config_entry.add_to_hass(hass)
     issue_specs = (
         (ISSUE_ZONE_MISSING, {"zone": "zone.home"}, False),
+        (ISSUE_ZONE_UNSET, {}, False),
         (ISSUE_ZONE_CONTESTED, {"zone": "zone.home", "other_entry": "Other"}, False),
         (
             ISSUE_MIGRATION_ZONE,
