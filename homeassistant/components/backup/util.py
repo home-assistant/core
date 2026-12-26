@@ -12,7 +12,7 @@ from queue import SimpleQueue
 import sys
 import tarfile
 import threading
-from typing import IO, Any, cast
+from typing import IO, TYPE_CHECKING, Any, cast
 
 import aiohttp
 from securetar import (
@@ -97,8 +97,14 @@ async def async_write_archive(
         stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.PIPE,
     )
+    if TYPE_CHECKING:
+        assert process.stdin is not None
+        assert process.stderr is not None
     try:
-        _, stderr = await process.communicate(json.dumps(arguments).encode())
+        # Keep stdin open, the process exits when it's closed
+        process.stdin.write(json.dumps(arguments).encode() + b"\n")
+        stderr = await process.stderr.read()
+        await process.wait()
     finally:
         if process.returncode is None:
             process.kill()

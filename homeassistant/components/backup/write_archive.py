@@ -4,11 +4,14 @@ This file is run in a separate process, see async_write_archive in util.py. It i
 nothing from Home Assistant, so the process starts fast and needs little memory.
 """
 
+from contextlib import suppress
 import io
 import json
+import os
 from pathlib import Path, PurePath
 import sys
 import tarfile
+import threading
 import time
 
 from securetar import SecureTarArchive, SecureTarError, atomic_contents_add
@@ -57,8 +60,27 @@ def write_archive(
             )
 
 
+def exit_with_home_assistant(tar_file_path: str) -> None:
+    """Remove the archive and exit when Home Assistant is gone.
+
+    If Home Assistant is killed and started again, it writes to the databases while
+    they are added to the archive.
+    """
+    # Home Assistant sends nothing more, so this waits until its end of stdin is closed
+    os.read(sys.stdin.fileno(), 1)
+    with suppress(OSError):
+        Path(tar_file_path).unlink()
+    os._exit(1)
+
+
 if __name__ == "__main__":
+    arguments = json.loads(sys.stdin.buffer.readline())
+    threading.Thread(
+        target=exit_with_home_assistant,
+        args=(arguments["tar_file_path"],),
+        daemon=True,
+    ).start()
     try:
-        write_archive(**json.load(sys.stdin.buffer))
+        write_archive(**arguments)
     except (OSError, SecureTarError, tarfile.TarError) as err:
         sys.exit(f"{err} ({err.__class__.__name__})")

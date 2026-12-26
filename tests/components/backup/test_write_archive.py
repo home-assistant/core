@@ -1,11 +1,17 @@
 """Tests for writing the archive of a backup in a separate process."""
 
 import asyncio
+from collections.abc import Generator
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import runpy
+import subprocess
+import sys
 import tarfile
+import threading
+import time
 from typing import Any
 from unittest.mock import Mock, patch
 
@@ -111,6 +117,69 @@ async def test_async_write_archive_cancelled(
     assert not tar_file_path.exists()
 
 
+def test_write_archive_exits_with_home_assistant(
+    tmp_path: Path, config_dir: Path, arguments: dict[str, Any]
+) -> None:
+    """Test the process removes its archive and exits when Home Assistant is gone."""
+    tar_file_path = tmp_path / "test.tar"
+    arguments["tar_file_path"] = str(tar_file_path)
+    with (config_dir / "big_file").open("wb") as file:
+        file.truncate(2**40)
+
+    with subprocess.Popen(
+        [sys.executable, "-P", write_archive.__file__], stdin=subprocess.PIPE
+    ) as process:
+        assert process.stdin is not None
+        process.stdin.write(json.dumps(arguments).encode() + b"\n")
+        process.stdin.flush()
+        for _ in range(1000):
+            if tar_file_path.exists():
+                break
+            time.sleep(0.01)
+        assert tar_file_path.exists()
+        assert process.poll() is None
+
+        # The system does this as well when Home Assistant is killed
+        process.stdin.close()
+        assert process.wait(timeout=10) == 1
+
+    assert not tar_file_path.exists()
+
+
+def test_exit_with_home_assistant(tmp_path: Path) -> None:
+    """Test waiting until Home Assistant is gone."""
+    tar_file_path = tmp_path / "test.tar"
+    tar_file_path.touch()
+    read_fd, write_fd = os.pipe()
+
+    with (
+        open(read_fd, encoding="utf-8") as stdin,
+        patch("sys.stdin", stdin),
+        patch("os._exit") as mock_exit,
+    ):
+        thread = threading.Thread(
+            target=write_archive.exit_with_home_assistant, args=(str(tar_file_path),)
+        )
+        thread.start()
+        thread.join(0.1)
+        assert thread.is_alive()
+        assert tar_file_path.exists()
+
+        os.close(write_fd)
+        thread.join(10)
+
+    mock_exit.assert_called_once_with(1)
+    assert not tar_file_path.exists()
+
+
+@pytest.fixture
+def mock_thread() -> Generator[None]:
+    """Don't wait for Home Assistant to be gone in a thread, it exits this process."""
+    with patch("threading.Thread"):
+        yield
+
+
+@pytest.mark.usefixtures("mock_thread")
 def test_run_write_archive(tmp_path: Path, arguments: dict[str, Any]) -> None:
     """Test running the file which writes the archive."""
     tar_file_path = tmp_path / "test.tar"
@@ -122,6 +191,7 @@ def test_run_write_archive(tmp_path: Path, arguments: dict[str, Any]) -> None:
     _assert_archive(tar_file_path)
 
 
+@pytest.mark.usefixtures("mock_thread")
 def test_run_write_archive_error(tmp_path: Path, arguments: dict[str, Any]) -> None:
     """Test an error in the file which writes the archive."""
     arguments["config_dir"] = str(tmp_path / "missing")
