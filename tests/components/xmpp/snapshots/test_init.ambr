@@ -1,0 +1,20 @@
+# serializer version: 1
+# name: test_import_errors
+  dict({
+    'config': '''
+      notify:
+        platform: xmpp
+        sender: jabber@example.com
+        name: jabber
+        password: '**REDACTED**'
+        recipient:
+        - jabber@example.com
+        resource: home-assistant-12345
+        tls: true
+        verify: true
+        room: ''
+  
+    ''',
+    'url': '/config/integrations/dashboard/add?domain=xmpp',
+  })
+# ---

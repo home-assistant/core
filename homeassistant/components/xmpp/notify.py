@@ -7,7 +7,7 @@ import mimetypes
 import pathlib
 import random
 import string
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 import probatio
 import requests
@@ -26,16 +26,23 @@ from homeassistant.components.notify import (
     BaseNotificationService,
     NotifyServiceArgument,
 )
+from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.const import (
+    CONF_HOST,
     CONF_PASSWORD,
+    CONF_PORT,
     CONF_RECIPIENT,
     CONF_RESOURCE,
     CONF_ROOM,
     CONF_SENDER,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_validation as cv, template as template_helper
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+
+from .const import CONF_TLS, CONF_VERIFY, DEFAULT_RESOURCE, DOMAIN, XMPPSubentryType
+from .issue import async_deprecate_yaml_issue
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -46,11 +53,8 @@ ATTR_URL = "url"
 ATTR_URL_TEMPLATE = "url_template"
 ATTR_VERIFY = "verify"
 
-CONF_TLS = "tls"
-CONF_VERIFY = "verify"
 
 DEFAULT_CONTENT_TYPE = "application/octet-stream"
-DEFAULT_RESOURCE = "home-assistant"
 XEP_0363_TIMEOUT = 10
 
 PLATFORM_SCHEMA = NOTIFY_PLATFORM_SCHEMA.extend(
@@ -72,68 +76,98 @@ async def async_get_service(
     hass: HomeAssistant,
     config: ConfigType,
     discovery_info: DiscoveryInfoType | None = None,
-) -> XmppNotificationService:
+) -> XmppNotificationService | None:
     """Get the XMPP notification service."""
-    return XmppNotificationService(
-        config.get(CONF_SENDER),
-        config.get(CONF_RESOURCE),
-        config.get(CONF_PASSWORD),
-        config.get(CONF_RECIPIENT),
-        config.get(CONF_TLS),
-        config.get(CONF_VERIFY),
-        config.get(CONF_ROOM),
-        hass,
-    )
+    if config:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_IMPORT}, data=config
+        )
+        if result.get("type") is FlowResultType.CREATE_ENTRY or (
+            result.get("type") is FlowResultType.ABORT
+            and result.get("reason") == "already_configured"
+        ):
+            async_deprecate_yaml_issue(hass, config)
+        else:
+            async_deprecate_yaml_issue(hass, config, import_success=False)
+        return None
+
+    if discovery_info is None:
+        return None
+
+    entry: ConfigEntry = discovery_info["entry"]
+
+    service = XmppNotificationService(entry, hass)
+    entry.async_on_unload(service.async_unregister_services)
+    return service
 
 
 class XmppNotificationService(BaseNotificationService):
     """Implement the notification service for XMPP."""
 
-    def __init__(self, sender, resource, password, recipient, tls, verify, room, hass):
+    def __init__(self, entry: ConfigEntry, hass: HomeAssistant) -> None:
         """Initialize the service."""
+        self._entry = entry
         self._hass = hass
-        self._sender = sender
-        self._resource = resource
-        self._password = password
-        self._recipients = recipient
-        self._tls = tls
-        self._verify = verify
-        self._room = room
 
     @override
     async def async_send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send a message to a user."""
         title = kwargs.get(NotifyServiceArgument.TITLE, ATTR_TITLE_DEFAULT)
         text = f"{title}: {message}" if title else message
-        targets = kwargs.get(NotifyServiceArgument.TARGET, self._recipients)
+        # Currently only one groupchat supported in legacy action,
+        # additional groupchat subentries are ignored
+        room = (
+            rooms[0].unique_id
+            if (rooms := self._entry.get_subentries_of_type(XMPPSubentryType.GROUPCHAT))
+            and rooms[0].unique_id is not None
+            else None
+        )
+
+        # Recipients are ignored in legacy action when a groupchat is configured
+        recipients = (
+            [
+                subentry.unique_id
+                for subentry in self._entry.get_subentries_of_type(
+                    XMPPSubentryType.CHAT
+                )
+                if subentry.unique_id is not None
+            ]
+            if room is None
+            else [self._entry.data[CONF_SENDER]]
+        )
+        targets = kwargs.get(NotifyServiceArgument.TARGET, recipients)
         data = kwargs.get(NotifyServiceArgument.DATA)
         timeout = data.get(ATTR_TIMEOUT, XEP_0363_TIMEOUT) if data else None
 
         await async_send_message(
-            f"{self._sender}/{self._resource}",
-            self._password,
+            f"{self._entry.data[CONF_SENDER]}/{self._entry.options[CONF_RESOURCE]}",
+            self._entry.data[CONF_PASSWORD],
             targets,
-            self._tls,
-            self._verify,
-            self._room,
+            self._entry.data.get(CONF_TLS, True),
+            self._entry.data.get(CONF_VERIFY, True),
+            room,
             self._hass,
             text,
             timeout,
             data,
+            self._entry.data.get(CONF_HOST),
+            self._entry.data.get(CONF_PORT),
         )
 
 
 async def async_send_message(  # noqa: C901
-    sender,
-    password,
-    recipients,
-    use_tls,
-    verify_certificate,
-    room,
-    hass,
-    message,
-    timeout=None,
-    data=None,
+    sender: str,
+    password: str,
+    recipients: list[str],
+    use_tls: bool,
+    verify_certificate: bool,
+    room: str | None,
+    hass: HomeAssistant,
+    message: str,
+    timeout: float | None = None,
+    data: dict[str, Any] | None = None,
+    host: str | None = None,
+    port: int | None = None,
 ):
     """Send a message over XMPP."""
 
@@ -168,7 +202,7 @@ async def async_send_message(  # noqa: C901
                 self.register_plugin("xep_0128")  # Service Discovery
                 self.register_plugin("xep_0363")  # HTTP upload
 
-            self.connect()
+            self.connect(host, port)
 
         async def start(self, event):
             """Start the communication and sends the message."""
@@ -240,6 +274,8 @@ async def async_send_message(  # noqa: C901
             upload a file with XMPP XEP_0363 from a remote URL or a local
             file path and return a URL of that file.
             """
+            if TYPE_CHECKING:
+                assert data
             if data.get(ATTR_URL_TEMPLATE):
                 _LOGGER.debug("Got url template: %s", data[ATTR_URL_TEMPLATE])
                 templ = template_helper.Template(data[ATTR_URL_TEMPLATE], hass)
@@ -268,6 +304,8 @@ async def async_send_message(  # noqa: C901
 
             uploaded via XEP_0363 and HTTP and returns the resulting URL
             """
+            if TYPE_CHECKING:
+                assert data
             _LOGGER.debug("Getting file from %s", url)
 
             def get_url(url):
@@ -317,6 +355,8 @@ async def async_send_message(  # noqa: C901
 
         async def upload_file_from_path(self, path: str, timeout=None):
             """Upload a file from a local file path via XEP_0363."""
+            if TYPE_CHECKING:
+                assert data
             _LOGGER.debug("Uploading file from path, %s", path)
 
             if not hass.config.is_allowed_path(path):
