@@ -53,6 +53,8 @@
           'channelName': 'Channel 1',
           'channelNumber': '1',
         }),
+        'hdmi_signal_info': dict({
+        }),
         'inputs': dict({
           'in1': dict({
             'appId': 'app0',
