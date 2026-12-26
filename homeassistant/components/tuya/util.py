@@ -1,12 +1,14 @@
 """Utility methods for the Tuya integration."""
 
+from tuya_device_handlers.const import DPType
 from tuya_device_handlers.device import TuyaDevice
+from tuya_device_handlers.device_wrapper.common import DPCodeIntegerWrapper
 
 from homeassistant.const import UnitOfTemperature
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceInfo
 
-from .const import CELSIUS_ALIASES, DOMAIN, FAHRENHEIT_ALIASES, DPCode
+from .const import CELSIUS_ALIASES, DOMAIN, FAHRENHEIT_ALIASES, DeviceCategory, DPCode
 
 _TEMP_UNIT_CONVERT_MAPPING = {
     "c": UnitOfTemperature.CELSIUS,
@@ -90,4 +92,39 @@ def has_multiple_switch_channels(device: TuyaDevice, channels: int) -> bool:
             f"switch_{index}" in device.status_range for index in range(1, channels + 1)
         )
         > 1
+    )
+
+
+def supports_thermostat_setting(device: TuyaDevice, key: str) -> bool:
+    """Filter thermostat controls whose datapoints are missing or ambiguous."""
+    if device.category != DeviceCategory.WK or key not in {
+        DPCode.BRIGHTNESS,
+        DPCode.ECO,
+        DPCode.ECO_COOL_TEMP,
+        DPCode.ECO_HEAT_TEMP,
+        DPCode.LOWER_TEMP,
+        DPCode.UPPER_TEMP,
+    }:
+        return True
+
+    # Default definitions also accept status-only datapoints.
+    expected = DPType.BOOLEAN if key == DPCode.ECO else DPType.INTEGER
+    if (
+        not (command := device.function.get(key))
+        or DPType.try_parse(command.type) is not expected
+    ):
+        return False
+
+    if key not in {DPCode.LOWER_TEMP, DPCode.UPPER_TEMP}:
+        return True
+    if (
+        not (target := device.function.get(DPCode.TEMP_SET))
+        or DPType.try_parse(target.type) is not DPType.INTEGER
+    ):
+        return False
+
+    # Climate uses upper_temp as the room temperature when temp_current is absent.
+    return (
+        key != DPCode.UPPER_TEMP
+        or DPCodeIntegerWrapper.find_dpcode(device, DPCode.TEMP_CURRENT) is not None
     )
