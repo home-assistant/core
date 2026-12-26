@@ -110,10 +110,8 @@ class EagleDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         async with asyncio.timeout(30):
             data = await eagle200_meter.get_device_query()
 
-        # The connection status is None until the gateway has reported one
-        if not data and (
-            eagle200_meter.is_connected or eagle200_meter.connection_status is None
-        ):
+        # The first readings decide which sensors to create
+        if not data and (self.eagle200_meter is None or eagle200_meter.is_connected):
             raise UpdateFailed("Gateway returned no readings")
 
         if self.eagle200_meter is None:

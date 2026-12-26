@@ -107,10 +107,9 @@ async def test_no_readings(
 async def test_empty_first_response(
     hass: HomeAssistant, setup_rainforest_200: Mock, config_entry_200: MockConfigEntry
 ) -> None:
-    """Test setup is retried when the gateway does not report on the meter."""
+    """Test setup is retried when the first response has no readings."""
     setup_rainforest_200.get_device_query.return_value = {}
     setup_rainforest_200.is_connected = False
-    setup_rainforest_200.connection_status = None
     await hass.config_entries.async_reload(config_entry_200.entry_id)
 
     assert config_entry_200.state is ConfigEntryState.SETUP_RETRY
