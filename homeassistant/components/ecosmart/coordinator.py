@@ -88,16 +88,20 @@ class EcosmartCoordinator(DataUpdateCoordinator[dict[str, Spot]]):
             f"{scope.icp}-spot_price" not in taken for scope in identity.allowed_icps
         )
 
-    def _reload(self) -> dict[str, Spot]:
-        """Reload the entry and return the prices to show until then.
+    @property
+    def _in_use(self) -> bool:
+        """Return whether the entry still uses this coordinator.
 
-        Leaves the entry alone when it was unloaded or reloaded while the
-        request was pending.
+        It no longer does when it was unloaded or reloaded during a request.
         """
-        if (
+        return (
             self.config_entry.state is ConfigEntryState.LOADED
             and self.config_entry.runtime_data is self
-        ):
+        )
+
+    def _reload(self) -> dict[str, Spot]:
+        """Reload the entry and return the prices to show until then."""
+        if self._in_use:
             self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
         return self.data
 
@@ -106,8 +110,12 @@ class EcosmartCoordinator(DataUpdateCoordinator[dict[str, Spot]]):
         """Fetch every grid exit point at once."""
         try:
             # Setup has only just fetched the identity for the first refresh.
-            if self.data is not None and self._needs_reload(await self.client.me()):
-                return self._reload()
+            if self.data is not None:
+                identity = await self.client.me()
+                if not self._in_use:
+                    return self.data
+                if self._needs_reload(identity):
+                    return self._reload()
             results = await asyncio.gather(
                 *(self.client.spot(poc) for poc in self.pocs)
             )

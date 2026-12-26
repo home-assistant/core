@@ -839,6 +839,7 @@ async def test_disabled_sensor_does_not_reload(
 @pytest.mark.parametrize(
     ("slow_call", "late_answer"),
     [
+        pytest.param("me", load_identity(), id="icps_unchanged"),
         pytest.param(
             "me", replace(load_identity(), allowed_icps=[]), id="icps_changed"
         ),
@@ -886,13 +887,14 @@ async def test_answer_from_before_a_reload_is_ignored(
     await hass.config_entries.async_reload(mock_config_entry.entry_id)
     assert mock_config_entry.state is expected_state
 
-    mock_ecosmart_client.me.reset_mock()
+    mock_ecosmart_client.reset_mock()
     reloaded.set()
     await update
     await hass.async_block_till_done(wait_background_tasks=True)
 
     answer.assert_awaited_once()
     mock_ecosmart_client.me.assert_not_awaited()
+    mock_ecosmart_client.spot.assert_not_awaited()
     assert mock_config_entry.state is expected_state
     assert not hass.config_entries.flow.async_progress()
     assert replaced.last_exception is None
