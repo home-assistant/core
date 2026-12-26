@@ -43,7 +43,11 @@ def discover_climate_entities(controller: Velbus) -> list[Entity]:
     """Return climate entities for the current bus state."""
     from .climate import VelbusClimate  # noqa: PLC0415
 
-    return [VelbusClimate(channel) for channel in controller.get_all_climate()]
+    read_temperature_settings = controller.raw_backend is not None
+    return [
+        VelbusClimate(channel, read_temperature_settings=read_temperature_settings)
+        for channel in controller.get_all_climate()
+    ]
 
 
 def discover_cover_entities(controller: Velbus) -> list[Entity]:
