@@ -57,7 +57,9 @@ class ESPHomeDashboardCoordinator(DataUpdateCoordinator[dict[str, ConfiguredDevi
         return {dev["name"]: dev for dev in configured_devices}
 
     async def async_wait_available(self) -> None:
-        """Wait until the last refresh succeeded."""
+        """Wait until a refresh succeeds, unless the last one did."""
+        if self.last_update_success:
+            return
         available = asyncio.Event()
 
         @callback
@@ -66,8 +68,9 @@ class ESPHomeDashboardCoordinator(DataUpdateCoordinator[dict[str, ConfiguredDevi
                 available.set()
 
         remove_listener = self.async_add_listener(_async_check_available)
-        _async_check_available()
         try:
+            # The dashboard may have started since the last poll
+            await self.async_request_refresh()
             await available.wait()
         finally:
             remove_listener()

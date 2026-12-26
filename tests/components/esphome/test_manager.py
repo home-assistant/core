@@ -106,6 +106,7 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
+from homeassistant.helpers.update_coordinator import REQUEST_REFRESH_DEFAULT_COOLDOWN
 from homeassistant.setup import async_setup_component
 
 from . import DASHBOARD_HOST, DASHBOARD_PORT, DASHBOARD_SLUG
@@ -4274,6 +4275,83 @@ async def test_existing_key_synced_when_dashboard_becomes_available(
 
     mock_post_key.assert_awaited_once_with("test-device", test_key, mac=mac_address)
     assert "could not store the encryption key" not in caplog.text
+
+
+async def test_existing_key_synced_on_reconnect_before_next_dashboard_poll(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a reconnect finds a dashboard started since the last failed poll."""
+    mac_address = "11:22:33:44:55:aa"
+    test_key = base64.b64encode(b"existing_key_32_bytes_long!!!").decode()
+
+    hass_storage[ENCRYPTION_KEY_STORAGE_KEY] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": ENCRYPTION_KEY_STORAGE_KEY,
+        "data": {"keys": {mac_address: test_key}},
+    }
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_HOST: "192.168.1.100",
+            CONF_PORT: 6053,
+            CONF_PASSWORD: "",
+            CONF_DEVICE_NAME: "test-device",
+            CONF_NOISE_PSK: test_key,
+        },
+        unique_id=mac_address,
+    )
+    entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "esphome_dashboard_api.ESPHomeDashboardAPI.get_devices",
+            side_effect=aiohttp.ClientError,
+        ) as mock_get_devices,
+        patch(
+            "esphome_dashboard_api.ESPHomeDashboardAPI.post_encryption_key",
+            new_callable=AsyncMock,
+            return_value={
+                "result": "unchanged",
+                "configurations": ["test-device.yaml"],
+            },
+        ) as mock_post_key,
+    ):
+        await async_set_dashboard_info(
+            hass, DASHBOARD_SLUG, DASHBOARD_HOST, DASHBOARD_PORT
+        )
+        device = await mock_esphome_device(
+            mock_client=mock_client,
+            entry=entry,
+            device_info={
+                "uses_password": False,
+                "name": "test-device",
+                "mac_address": mac_address,
+                "esphome_version": "2023.12.0",
+                "api_encryption_supported": True,
+            },
+        )
+        # Let the refresh requested on connect fail, and its cooldown pass
+        for _ in range(2):
+            freezer.tick(REQUEST_REFRESH_DEFAULT_COOLDOWN)
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done()
+        assert mock_get_devices.await_count == 2
+        mock_post_key.assert_not_awaited()
+
+        mock_get_devices.side_effect = None
+        mock_get_devices.return_value = {"configured": [], "importable": []}
+        await device.mock_disconnect(True)
+        await device.mock_connect()
+        await hass.async_block_till_done()
+
+    assert mock_get_devices.await_count == 3
+    mock_post_key.assert_awaited_once_with("test-device", test_key, mac=mac_address)
 
 
 async def test_user_provided_key_not_resynced_to_dashboard(
