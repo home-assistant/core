@@ -320,11 +320,10 @@ async def test_edit_script(
         return result.data
 
     config = {"alias": "Moon", "sequence": []}
-    with pytest.raises((HomeAssistantError, probatio.Invalid), match="required key"):
-        await call(
-            "create_script",
-            {"script_id": "moon", "config": json.dumps({"alias": "Moon"})},
-        )
+    invalid = {"config": json.dumps({**config, "mode": "bad", "max": "bad"})}
+    result = await call("create_script", {"script_id": "moon", **invalid})
+    assert result["message"].startswith("Message malformed: ")
+    assert {error["path"][0] for error in result["errors"]} == {"mode", "max"}
     assert not path.exists()
 
     created = await call(
@@ -352,6 +351,9 @@ async def test_edit_script(
         await call("update_script", {**unknown, "config": json.dumps(stored)})
     with pytest.raises(HomeAssistantError, match="not found"):
         await call("delete_script", unknown)
+
+    result = await call("update_script", {**revision, **invalid})
+    assert {error["path"][0] for error in result["errors"]} == {"mode", "max"}
 
     updated = {**stored, "icon": "mdi:moon-full"}
     await call("update_script", {**revision, "config": json.dumps(updated)})
