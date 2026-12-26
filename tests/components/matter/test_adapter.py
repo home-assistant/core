@@ -182,6 +182,47 @@ async def test_endpoint_child_devices(
         assert switch_entry.device_id == child.id
 
 
+@pytest.mark.parametrize("node_fixture", ["zimi_smarter_switch_6_gang"])
+async def test_button_child_devices(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a switch splits its buttons into child devices next to its outputs."""
+    entry_id = hass.config_entries.async_entries(DOMAIN)[0].entry_id
+    parent = device_registry.async_get_device_by_identifier(
+        identifier_for(matter_client, matter_node, 0), entry_id
+    )
+    assert parent is not None
+
+    children = {
+        child.name: child
+        for child in dr.async_entries_for_parent_device(device_registry, parent.id)
+    }
+    assert set(children) == {
+        "Top left",
+        "Top right",
+        "Middle left",
+        "Middle right",
+        "Bottom left",
+        "Bottom right",
+    }
+    for name, endpoint_id in (("Bottom left", 5), ("Bottom right", 6)):
+        child = children[name]
+        child_device_id = get_child_device_id(
+            matter_client.server_info, matter_node.endpoints[endpoint_id]
+        )
+        assert (DOMAIN, f"{ID_TYPE_DEVICE_ID}_{child_device_id}") in child.identifiers
+        events = [
+            entry
+            for entry in er.async_entries_for_device(entity_registry, child.id)
+            if entry.domain == "event"
+        ]
+        assert len(events) == 1
+
+
 @pytest.mark.parametrize("node_fixture", ["tp_link_smart_outdoor_plug"])
 @pytest.mark.parametrize(
     "attributes",
