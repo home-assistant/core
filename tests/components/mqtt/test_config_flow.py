@@ -45,6 +45,7 @@ from pytest_homeassistant.components.mqtt.common import (
     MOCK_IMAGE_SUBENTRY_DATA_IMAGE_DATA,
     MOCK_IMAGE_SUBENTRY_DATA_IMAGE_URL,
     MOCK_LIGHT_BASIC_KELVIN_SUBENTRY_DATA,
+    MOCK_LIGHT_JSON_SUBENTRY_DATA,
     MOCK_LOCK_SUBENTRY_DATA,
     MOCK_NOTIFY_SUBENTRY_DATA,
     MOCK_NOTIFY_SUBENTRY_DATA_MULTI,
@@ -4709,6 +4710,28 @@ async def test_migrate_config_entry(
             id="light_basic_kelvin",
         ),
         pytest.param(
+            MOCK_LIGHT_JSON_SUBENTRY_DATA,
+            {"name": "Milk notifier", "mqtt_settings": {"qos": 0}},
+            {"name": "JSON light"},
+            {"schema": "json"},
+            (),
+            {
+                "command_topic": "test-topic",
+                "supported_color_modes": ["color_temp", "rgb"],
+            },
+            (
+                (
+                    {
+                        "command_topic": "test-topic",
+                        "supported_color_modes": ["brightness", "rgb"],
+                    },
+                    {"supported_color_modes": "invalid_supported_color_modes"},
+                ),
+            ),
+            "Milk notifier JSON light",
+            id="light_json_color_modes",
+        ),
+        pytest.param(
             MOCK_LOCK_SUBENTRY_DATA,
             {"name": "Milk notifier", "mqtt_settings": {"qos": 0}},
             {"name": "Lock"},
@@ -6095,6 +6118,27 @@ async def test_subentry_reconfigure_edit_entity_multi_entitites(
             },
             {"optimistic", "state_value_template", "entity_picture"},
             id="light_basic",
+        ),
+        pytest.param(
+            (
+                ConfigSubentryData(
+                    data=MOCK_LIGHT_JSON_SUBENTRY_DATA,
+                    subentry_type="device",
+                    title="Mock subentry",
+                ),
+            ),
+            (),
+            {},
+            {
+                "command_topic": "test-topic1-updated",
+                "supported_color_modes": ["hs", "white"],
+            },
+            {
+                "command_topic": "test-topic1-updated",
+                "supported_color_modes": ["hs", "white"],
+            },
+            {"entity_picture"},
+            id="light_json_color_modes",
         ),
         pytest.param(
             (
