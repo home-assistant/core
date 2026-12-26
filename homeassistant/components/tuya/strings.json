@@ -66,6 +66,9 @@
       "defrost": {
         "name": "Defrost"
       },
+      "double_lock": {
+        "name": "Double lock"
+      },
       "drop": {
         "name": "Drop"
       },
