@@ -33,7 +33,8 @@ from .entity import EvoChild
 
 _LOGGER = logging.getLogger(__name__)
 
-PARALLEL_UPDATES = 0
+# The vendor's servers don't handle queued requests well
+PARALLEL_UPDATES = 1
 
 STATE_AUTO = "auto"
 

@@ -1,5 +1,7 @@
 """The tests for the evohome coordinator."""
 
+import asyncio
+from collections.abc import Callable
 from contextlib import AbstractContextManager
 import logging
 from typing import Any, Final
@@ -11,8 +13,10 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
+from homeassistant.components.button import ButtonService
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
+    PRESET_NONE,
     ClimateService,
     ClimateServiceArgument,
 )
@@ -28,7 +32,7 @@ from homeassistant.components.water_heater import (
     WaterHeaterService,
 )
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, TargetKey
+from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.update_coordinator import (
@@ -902,3 +906,52 @@ async def test_action_credentials_invalid(
     await hass.async_block_till_done()
     flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
     assert [flow["context"]["source"] for flow in flows] == [SOURCE_REAUTH]
+
+
+@pytest.mark.parametrize("install", ["default"])
+@pytest.mark.parametrize(
+    ("platform", "service", "service_data", "unique_id_suffix"),
+    [
+        pytest.param(
+            Platform.CLIMATE,
+            ClimateService.SET_PRESET_MODE,
+            {ClimateServiceArgument.PRESET_MODE: PRESET_NONE},
+            "",
+            id="climate",
+        ),
+        pytest.param(Platform.BUTTON, ButtonService.PRESS, {}, "_reset", id="button"),
+    ],
+)
+async def test_actions_sent_one_at_a_time(
+    hass: HomeAssistant,
+    tcs: ControlSystem,
+    entity_id: Callable[[Platform, str], str],
+    platform: Platform,
+    service: str,
+    service_data: dict[str, Any],
+    unique_id_suffix: str,
+) -> None:
+    """Test an action on several zones waits for each request before the next."""
+
+    events: list[str] = []
+
+    async def reset() -> None:
+        events.append("start")
+        await asyncio.sleep(0)
+        events.append("end")
+
+    with patch.object(Zone, "reset", side_effect=reset):
+        await hass.services.async_call(
+            platform,
+            service,
+            {
+                TargetKey.ENTITY_ID: [
+                    entity_id(platform, f"{zone.id}{unique_id_suffix}")
+                    for zone in tcs.zones[:2]
+                ]
+            }
+            | service_data,
+            blocking=True,
+        )
+
+    assert events == ["start", "end"] * 2
