@@ -67,6 +67,7 @@ __all__ = [
     "async_get_serial_port_consumers",
     "async_is_serial_port_present",
     "async_notify_serial_ports_changed",
+    "async_rediscover",
     "async_register_port_event_callback",
     "async_register_scan_request_callback",
     "async_register_serial_port_scanner",
@@ -144,6 +145,14 @@ def async_notify_serial_ports_changed(hass: HomeAssistant) -> None:
     """Rescan after ports a scanner contributes appeared or disappeared."""
     # Unlike `async_request_scan`, this also rescans while the udev watcher is running
     hass.data[_USB_DATA].async_delayed_add_remove_scan()
+
+
+@hass_callback
+def async_rediscover(hass: HomeAssistant, domain: str) -> None:
+    """Start discovery flows again for the connected devices that match a domain."""
+    # Callers may run without USB discovery set up, e.g. removing a disabled entry
+    if usb_discovery := hass.data.get(_USB_DATA):
+        usb_discovery.async_rediscover(domain)
 
 
 @hass_callback
@@ -453,10 +462,16 @@ class USBDiscovery:
             if len(matcher) == most_matched_fields
         ]
 
-    async def _async_process_discovered_usb_device(self, device: USBDevice) -> None:
-        """Process a USB discovery."""
-        _LOGGER.debug("Discovered USB Device: %s", device)
-        matched = self.async_get_usb_matchers_for_device(device)
+    @hass_callback
+    def _async_create_discovery_flows(
+        self, device: USBDevice, domain: str | None = None
+    ) -> None:
+        """Create discovery flows for a device, optionally for one domain only."""
+        matched = [
+            matcher
+            for matcher in self.async_get_usb_matchers_for_device(device)
+            if domain is None or matcher["domain"] == domain
+        ]
         if not matched:
             return
 
@@ -469,6 +484,17 @@ class USBDiscovery:
                 {"source": config_entries.SOURCE_USB},
                 service_info,
             )
+
+    @hass_callback
+    def async_rediscover(self, domain: str) -> None:
+        """Create discovery flows for a domain for the connected devices."""
+        for device in self._last_processed_devices:
+            self._async_create_discovery_flows(device, domain)
+
+    async def _async_process_discovered_usb_device(self, device: USBDevice) -> None:
+        """Process a USB discovery."""
+        _LOGGER.debug("Discovered USB Device: %s", device)
+        self._async_create_discovery_flows(device)
 
     async def _async_process_removed_usb_device(self, device: USBDevice) -> None:
         """Process a USB removal."""
