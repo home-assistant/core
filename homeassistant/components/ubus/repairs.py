@@ -138,6 +138,10 @@ class MigrationZoneRepairFlow(_MigrationRepairFlow):
         holder = async_entry_for_zone(
             self.hass, DEFAULT_ZONE, exclude_entry_id=self.entry_id
         )
+        if holder is not None and holder.state is ConfigEntryState.MIGRATION_ERROR:
+            # A MIGRATION_ERROR holder has not completed its own migration and
+            # contributes nothing (§11); keep the source until it does.
+            holder = None
         if holder is None:
             # zone.home is free now: this entry becomes its holder. Record
             # the decision before retrying — the trackers' options caused the

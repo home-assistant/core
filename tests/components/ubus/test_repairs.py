@@ -43,7 +43,14 @@ from homeassistant.helpers import (
 )
 from homeassistant.setup import async_setup_component
 
-from .conftest import MAC_LAPTOP, MAC_PHONE, MOCK_CONFIG, MOCK_HOST, wifi_presence
+from .conftest import (
+    MAC_GUEST,
+    MAC_LAPTOP,
+    MAC_PHONE,
+    MOCK_CONFIG,
+    MOCK_HOST,
+    wifi_presence,
+)
 
 OTHER_HOST = "10.0.0.2"
 
@@ -207,6 +214,67 @@ async def test_zone_repair_consolidate(
     assert subentry.unique_id == OTHER_HOST
     assert dict(subentry.data) == {**MOCK_CONFIG, CONF_HOST: OTHER_HOST}
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_zone_repair_consolidate_rejects_an_unmigrated_holder(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    hass_client: ClientSessionGenerator,
+) -> None:
+    """A failed Assign-zone retry cannot leave a consolidation destination (§11).
+
+    The retry can leave ``CONF_ZONE`` in a legacy entry still stuck in
+    ``MIGRATION_ERROR``. That entry contributes nothing until it resolves,
+    so consolidating into it would strand the source's routers under a
+    broken entry the holder's own repair can delete with it: the source
+    stays intact until the holder migrates.
+    """
+    first = MockConfigEntry(
+        domain=DOMAIN,
+        entry_id="first",
+        version=1,
+        data=dict(MOCK_CONFIG),
+        title="First",
+    )
+    second = MockConfigEntry(
+        domain=DOMAIN,
+        entry_id="second",
+        version=1,
+        data={**MOCK_CONFIG, CONF_HOST: OTHER_HOST},
+        title="Second",
+    )
+    first.add_to_hass(hass)
+    second.add_to_hass(hass)
+    # Both entries refuse on mixed tracker zones: no migrated holder anywhere.
+    _add_tracker_entity(hass, first, MAC_PHONE, associated_zone="zone.work")
+    _add_tracker_entity(hass, first, MAC_LAPTOP, associated_zone="zone.guest")
+    _add_tracker_entity(hass, second, MAC_GUEST, associated_zone="zone.guest")
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+    assert first.state is ConfigEntryState.MIGRATION_ERROR
+    assert second.state is ConfigEntryState.MIGRATION_ERROR
+
+    # The state a failed Assign-zone retry leaves: the zone decision in the
+    # data, the entry still unmigrated.
+    hass.config_entries.async_update_entry(
+        first, data={**first.data, CONF_ZONE: "zone.home"}
+    )
+
+    issue_id = f"{ISSUE_MIGRATION_ZONE}_{second.entry_id}"
+    client, result = await _start_flow(hass, hass_client, issue_id)
+    result = await process_repair_fix_flow(
+        client, result["flow_id"], {"resolution": "consolidate"}
+    )
+
+    assert result["type"] == "form"
+    assert result["step_id"] == "init"
+    assert result["errors"] == {"base": "invalid_state"}
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.config_entries.async_get_entry(second.entry_id) is not None
+    assert second.state is ConfigEntryState.MIGRATION_ERROR
+    assert second.data[CONF_ZONE] == "zone.home"
+    assert not first.subentries
 
 
 async def test_zone_repair_consolidate_defers_absence_until_the_added_router_answers(
