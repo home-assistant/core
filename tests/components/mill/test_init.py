@@ -2,15 +2,16 @@
 
 from unittest.mock import MagicMock
 
+from aiohttp import ClientError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.mill.const import CLOUD, DOMAIN, LOCAL
+from homeassistant.components.mill.const import CLOUD, CONNECTION_TYPE, DOMAIN, LOCAL
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
+from homeassistant.const import CONF_IP_ADDRESS, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 
-from . import PASSWORD, USERNAME, setup_integration
+from . import LOCAL_IP_ADDRESS, LOCAL_MAC_ADDRESS, PASSWORD, USERNAME, setup_integration
 
 pytestmark = pytest.mark.usefixtures("recorder_mock")
 
@@ -85,3 +86,65 @@ async def test_setup_with_old_cloud_config(
     assert entry.state is ConfigEntryState.LOADED
     mock_mill_client.connect.assert_awaited_once()
     mock_mill_local_client.connect.assert_not_called()
+
+
+async def test_migrate_local_entry(
+    hass: HomeAssistant, mock_mill_local_client: MagicMock
+) -> None:
+    """Test a local entry migrates its unique ID from IP address to MAC address."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=LOCAL_IP_ADDRESS,
+        data={CONNECTION_TYPE: LOCAL, CONF_IP_ADDRESS: LOCAL_IP_ADDRESS},
+        minor_version=1,
+    )
+
+    await setup_integration(hass, entry)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.unique_id == LOCAL_MAC_ADDRESS
+    assert entry.minor_version == 2
+
+
+async def test_migrate_cloud_entry(
+    hass: HomeAssistant, mock_mill_client: MagicMock
+) -> None:
+    """Test a cloud entry keeps its unique ID during migration."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=USERNAME,
+        data={
+            CONNECTION_TYPE: CLOUD,
+            CONF_USERNAME: USERNAME,
+            CONF_PASSWORD: PASSWORD,
+        },
+        minor_version=1,
+    )
+
+    await setup_integration(hass, entry)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.unique_id == USERNAME
+    assert entry.minor_version == 2
+
+
+@pytest.mark.parametrize("side_effect", [TimeoutError, ClientError])
+async def test_migrate_local_entry_cannot_connect(
+    hass: HomeAssistant,
+    mock_mill_local_client: MagicMock,
+    side_effect: type[Exception],
+) -> None:
+    """Test the migration is retried when the heater is unreachable."""
+    mock_mill_local_client.connect.side_effect = side_effect
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=LOCAL_IP_ADDRESS,
+        data={CONNECTION_TYPE: LOCAL, CONF_IP_ADDRESS: LOCAL_IP_ADDRESS},
+        minor_version=1,
+    )
+
+    await setup_integration(hass, entry)
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.unique_id == LOCAL_IP_ADDRESS
+    assert entry.minor_version == 1
