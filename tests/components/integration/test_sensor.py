@@ -9,6 +9,7 @@ import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
+    async_mock_restore_state_shutdown_restart,
     mock_restore_cache_with_extra_data,
 )
 from syrupy.assertion import SnapshotAssertion
@@ -41,6 +42,7 @@ from homeassistant.helpers import (
     entity_registry as er,
 )
 from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.restore_state import STORAGE_KEY as RESTORE_STATE_KEY
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -1360,3 +1362,117 @@ async def test_no_integration_while_stopping(
         state_after_timer = hass.states.get("sensor.integration")
         assert state_after_timer is not None
         assert state_after_timer.state == state_before_stop.state
+
+
+@pytest.mark.parametrize(
+    "source_state",
+    [
+        pytest.param(
+            ("100", {"device_class": "power", "unit_of_measurement": "W"}),
+            id="available",
+        ),
+        pytest.param((STATE_UNKNOWN, {}), id="unknown"),
+        pytest.param(None, id="missing"),
+    ],
+)
+@pytest.mark.freeze_time("2026-01-01 00:00:00+00:00")
+@pytest.mark.parametrize("device_class_override", [None, "energy_storage"])
+async def test_restore_state_keeps_selected_unit(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    entity_registry: er.EntityRegistry,
+    device_class_override: str | None,
+    source_state: tuple[str, dict[str, str]] | None,
+) -> None:
+    """Test the first state after a restart is in the unit selected by the user."""
+    entry = entity_registry.async_get_or_create(
+        "sensor", "integration", "very_unique", suggested_object_id="integration"
+    )
+    entity_registry.async_update_entity_options(
+        entry.entity_id, "sensor", {"unit_of_measurement": "kWh"}
+    )
+    entity_registry.async_update_entity(
+        entry.entity_id, device_class=device_class_override
+    )
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(
+                    "sensor.integration",
+                    "734.213",
+                    # The published device class can differ from the sensor's own
+                    {"device_class": "energy_storage", "unit_of_measurement": "kWh"},
+                ),
+                {
+                    "native_value": {
+                        "__type": "<class 'decimal.Decimal'>",
+                        "decimal_str": "734213",
+                    },
+                    "native_unit_of_measurement": "Wh",
+                    "source_entity": "sensor.power",
+                    "last_valid_state": "734213",
+                    "device_class": "energy",
+                },
+            )
+        ],
+    )
+    if source_state is not None:
+        hass.states.async_set("sensor.power", *source_state)
+    states: list[tuple[str, str | None]] = []
+
+    @callback
+    def record(event: Event[EventStateChangedData]) -> None:
+        if (new_state := event.data["new_state"]) is not None:
+            states.append(
+                (new_state.state, new_state.attributes.get("unit_of_measurement"))
+            )
+
+    async_track_state_change_event(hass, "sensor.integration", record)
+    assert await async_setup_component(
+        hass,
+        "sensor",
+        {
+            "sensor": {
+                "platform": "integration",
+                "name": "integration",
+                "unique_id": "very_unique",
+                "source": "sensor.power",
+                "round": 3,
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    # The unit is kept while the source has no value
+    hass.states.async_set("sensor.power", STATE_UNKNOWN, {})
+    await hass.async_block_till_done()
+    hass.states.async_set(
+        "sensor.power",
+        "100",
+        {"device_class": "power", "unit_of_measurement": "W"},
+    )
+    await hass.async_block_till_done()
+    assert states
+    assert {(round(float(state), 3), unit) for state, unit in states} == {
+        (734.213, "kWh")
+    }
+
+    # The sensor's own device class is saved, not the one selected by the user
+    entry = entity_registry.async_get(entry.entity_id)
+    assert entry is not None
+    assert entry.original_device_class == "energy"
+    await async_mock_restore_state_shutdown_restart(hass)
+    restored = IntegrationSensorExtraStoredData.from_dict(
+        hass_storage[RESTORE_STATE_KEY]["data"][0]["extra_data"]
+    )
+    assert restored is not None
+    assert restored.device_class is SensorDeviceClass.ENERGY
+
+    # The selected unit is not used if the source has a value without a unit
+    states.clear()
+    hass.states.async_set("sensor.power", "100", {})
+    await hass.async_block_till_done()
+    assert {(round(float(state), 3), unit) for state, unit in states} == {
+        (734213, None)
+    }
