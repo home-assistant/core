@@ -92,6 +92,7 @@ _PV_INPUT_DESCRIPTIONS = tuple(
             options=list(_PV_TYPE.values()),
             value_fn=_PV_TYPE.get,
             entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=False,
         ),
         BluettiModbusSensorEntityDescription(
             key=f"pv_{pv_input}_i_p",
@@ -143,6 +144,7 @@ SENSOR_DESCRIPTIONS: tuple[BluettiModbusSensorEntityDescription, ...] = (
         key="d_num_inverters",
         translation_key="inverter_count",
         entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
     ),
     BluettiModbusSensorEntityDescription(
         key="ac_o_p_total",
@@ -234,6 +236,7 @@ SENSOR_DESCRIPTIONS: tuple[BluettiModbusSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.FREQUENCY,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
+        entity_registry_enabled_default=False,
     ),
     BluettiModbusSensorEntityDescription(
         key="g_1_i_v",
@@ -274,6 +277,7 @@ SENSOR_DESCRIPTIONS: tuple[BluettiModbusSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.VOLTAGE,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
+        entity_registry_enabled_default=False,
     ),
     BluettiModbusSensorEntityDescription(
         key="d_inverter_1_c",
@@ -282,11 +286,13 @@ SENSOR_DESCRIPTIONS: tuple[BluettiModbusSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.CURRENT,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
+        entity_registry_enabled_default=False,
     ),
     BluettiModbusSensorEntityDescription(
         key="pv_dc_count",
         translation_key="dc_pv_input_count",
         entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
     ),
     *_PV_INPUT_DESCRIPTIONS,
     BluettiModbusSensorEntityDescription(
@@ -367,11 +373,13 @@ SENSOR_DESCRIPTIONS: tuple[BluettiModbusSensorEntityDescription, ...] = (
         key="b_cell_count",
         translation_key="cell_count",
         entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
     ),
     BluettiModbusSensorEntityDescription(
         key="b_ntc_count",
         translation_key="temperature_sensor_count",
         entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
     ),
     BluettiModbusSensorEntityDescription(
         key="b_i_e",

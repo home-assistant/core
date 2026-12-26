@@ -26,6 +26,7 @@ PLAYER_OPTIONS_SELECT: Final[dict[str, bool]] = {
     "link_audio_quality": False,
     "link_control": False,
     "sleep": False,
+    "speaker_pattern": False,
     "surround_decoder_type": False,
     "tone_control_mode": True,
 }
