@@ -4,7 +4,7 @@ from collections.abc import Generator
 from copy import deepcopy
 import logging
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from fritzconnection.lib.fritzhosts import FritzHosts
 from fritzconnection.lib.fritzstatus import FritzStatus
@@ -17,6 +17,7 @@ from .const import (
     MOCK_HOST_ATTRIBUTES_DATA,
     MOCK_MESH_DATA,
     MOCK_MODELNAME,
+    MOCK_PROFILE_DATA,
     MOCK_STATUS_CONNECTION_DATA,
 )
 
@@ -174,3 +175,18 @@ def fs_class_mock() -> Generator[type[FritzStatus]]:
         patch.object(FritzStatus, "has_wan_enabled", True),
     ):
         yield result
+
+
+@pytest.fixture(name="profile_client_mock", autouse=True)
+def fixture_profile_client_mock() -> Generator[MagicMock]:
+    """Return a mocked FritzProfileClient."""
+    with patch(
+        "homeassistant.components.fritz.coordinator.FritzProfileClient",
+    ) as mock:
+        instance = mock.return_value
+        instance.async_load_device_profiles = AsyncMock(
+            side_effect=lambda: deepcopy(MOCK_PROFILE_DATA)
+        )
+        instance.async_set_device_profile = AsyncMock()
+        instance.async_close = AsyncMock()
+        yield mock

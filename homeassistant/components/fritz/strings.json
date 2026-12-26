@@ -108,6 +108,16 @@
         "name": "Wake on LAN"
       }
     },
+    "select": {
+      "internet_profile": {
+        "name": "Internet profile",
+        "state": {
+          "guest": "Guest",
+          "standard": "Standard",
+          "unrestricted": "Unrestricted"
+        }
+      }
+    },
     "sensor": {
       "connection_type": {
         "name": "WAN access type"
@@ -212,8 +222,20 @@
     "error_refresh_hosts_info": {
       "message": "Error refreshing hosts info"
     },
+    "error_set_device_profile": {
+      "message": "Error setting access profile on the FRITZ!Box."
+    },
+    "error_set_device_profile_auth": {
+      "message": "Authentication or confirmation failed while setting the access profile on the FRITZ!Box. Verify that the configured user has \"FRITZ!Box Settings\" permissions and does not require 2FA confirmation."
+    },
     "error_upnp_disabled": {
       "message": "UPnP is disabled on the FRITZ!Box. Please enable UPnP to use this integration."
+    },
+    "profile_auth_failed": {
+      "message": "Authentication failed for FRITZ!Box access profiles on {host}"
+    },
+    "profile_update_failed": {
+      "message": "Error while updating access profiles from the FRITZ!Box: {error}"
     },
     "service_dial_failed": {
       "message": "Failed to dial, check if the click to dial service of the FRITZ!Box is activated"
@@ -238,6 +260,12 @@
     },
     "update_failed": {
       "message": "Error while updating the data: {error}"
+    }
+  },
+  "issues": {
+    "profile_auth_failed": {
+      "description": "Home Assistant could not authenticate with the FRITZ!Box web interface on `{host}`, so **Internet profile** entities are currently unavailable.\n\nTo resolve this:\n1. Open the FRITZ!Box web interface and verify that the configured user has **FRITZ!Box Settings** permissions.\n2. Confirm that the credentials configured in Home Assistant are valid and that profile access does not require additional 2FA confirmation.\n3. Reload the FRITZ!Box Tools integration in Home Assistant.\n\nThe entities will become available once authentication succeeds.",
+      "title": "FRITZ!Box access profile authentication failed"
     }
   },
   "options": {

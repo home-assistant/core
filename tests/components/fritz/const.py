@@ -1157,3 +1157,22 @@ MOCK_REQUEST = (
     b"</Users>"
     b"</SessionInfo>\n"
 )
+
+MOCK_PROFILE_DATA: dict[str, Any] = {
+    "profiles": {
+        "filtprof1": "standard",
+        "filtprof2": "guest",
+        "filtprof3": "unrestricted",
+    },
+    "mac_to_landevice": {
+        "aa:bb:cc:00:11:22": "landevice1",
+        "aa:bb:cc:33:44:55": "landevice2",
+        "aa:bb:cc:66:77:88": "landevice3",
+    },
+    "mac_to_profile": {
+        "aa:bb:cc:00:11:22": "filtprof3",
+        "aa:bb:cc:33:44:55": "filtprof1",
+        "aa:bb:cc:66:77:88": "filtprof1",
+    },
+    "guest_macs": set(),
+}
