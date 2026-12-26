@@ -87,7 +87,8 @@
         "name": "CPU usage"
       },
       "devices_connected": {
-        "name": "Devices connected"
+        "name": "Devices connected",
+        "unit_of_measurement": "devices"
       },
       "download": {
         "name": "Download"
