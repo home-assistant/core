@@ -55,6 +55,7 @@ class ItemType(StrEnum):
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Search component."""
     websocket_api.async_register_command(hass, websocket_search_related)
+    websocket_api.async_register_command(hass, websocket_search_related_devices)
     return True
 
 
@@ -81,6 +82,42 @@ def websocket_search_related(
     connection.send_result(
         msg["id"], searcher.async_search(msg["item_type"], msg["item_id"])
     )
+
+
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "search/related_devices",
+        probatio.Required("item_type"): probatio.All(
+            probatio.Coerce(ItemType),
+            probatio.In((ItemType.AUTOMATION, ItemType.SCENE, ItemType.SCRIPT)),
+        ),
+        probatio.Optional("include_disabled_entities", default=False): bool,
+    }
+)
+@callback
+def websocket_search_related_devices(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Find the related devices of every automation, scene or script.
+
+    The result has every item of the type, with the devices search/related finds
+    for it, so an item without devices has an empty list.
+    """
+    item_type: ItemType = msg["item_type"]
+    entity_sources = get_entity_sources(hass)
+    result: dict[str, set[str]] = {}
+    for item_id in hass.states.async_entity_ids(item_type):
+        searcher = Searcher(
+            hass,
+            entity_sources,
+            include_disabled_entities=msg["include_disabled_entities"],
+        )
+        result[item_id] = searcher.async_search(item_type, item_id).get(
+            ItemType.DEVICE, set()
+        )
+    connection.send_result(msg["id"], result)
 
 
 class Searcher:
