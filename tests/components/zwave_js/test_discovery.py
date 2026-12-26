@@ -1,6 +1,7 @@
 """Test entity discovery for device-specific schemas for the Z-Wave JS integration."""
 
 from datetime import timedelta
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
@@ -14,13 +15,15 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
 )
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
-from homeassistant.components.cover import CoverDeviceClass
+from homeassistant.components.cover import DOMAIN as COVER_DOMAIN, CoverDeviceClass
+from homeassistant.components.fan import DOMAIN as FAN_DOMAIN
 from homeassistant.components.light import ColorMode, LightEntityCapabilityAttribute
 from homeassistant.components.number import (
     DOMAIN as NUMBER_DOMAIN,
     NumberService,
     NumberServiceArgument,
 )
+from homeassistant.components.select import DOMAIN as SELECT_DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.zwave_js.const import DOMAIN
 from homeassistant.components.zwave_js.discovery import (
@@ -227,6 +230,40 @@ async def test_fortrez_ssa3_siren(
 ) -> None:
     """Test Fortrezz SSA3 siren gets discovered correctly."""
     assert hass.states.get("select.siren_and_strobe_alarm") is not None
+
+
+@pytest.mark.parametrize(
+    ("node_state_fixture", "platform_domain"),
+    [
+        pytest.param("jasco_14314_state", FAN_DOMAIN, id="fan_value_mapping"),
+        pytest.param("fortrezz_ssa3_siren_state", SELECT_DOMAIN, id="siren_select"),
+    ],
+)
+async def test_device_specific_schema_wins_over_generic_cover(
+    hass: HomeAssistant,
+    request: pytest.FixtureRequest,
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    node_state_fixture: str,
+    platform_domain: str,
+) -> None:
+    """Test device specific fans and selects with a motor control device class."""
+    node_state: dict[str, Any] = request.getfixturevalue(node_state_fixture)
+    node_state["deviceClass"]["specific"] = {"key": 7, "label": "Motor Control Class C"}
+    node = Node(client, node_state)
+    client.driver.controller.nodes[node.node_id] = node
+    entry = MockConfigEntry(domain=DOMAIN, data={"url": "ws://test.org"})
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    unique_id = (
+        f"{client.driver.controller.home_id}.{node.node_id}-"
+        f"{CommandClass.SWITCH_MULTILEVEL}-0-currentValue"
+    )
+    assert entity_registry.async_get_entity_id(platform_domain, DOMAIN, unique_id)
+    assert not entity_registry.async_get_entity_id(COVER_DOMAIN, DOMAIN, unique_id)
 
 
 async def test_firmware_version_range_exception(hass: HomeAssistant) -> None:
