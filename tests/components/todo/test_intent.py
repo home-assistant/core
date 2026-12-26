@@ -191,6 +191,7 @@ async def test_complete_item_intent(
                 status=TodoItemStatus.NEEDS_ACTION,
                 description="Belgian",
                 due=dt.date(2026, 11, 20),
+                parent_uid="2",
             ),
             TodoItem(summary="Wine", uid="2", status=TodoItemStatus.NEEDS_ACTION),
         ]
@@ -221,6 +222,7 @@ async def test_complete_item_intent(
     # Completing an item keeps its other fields
     assert entity1.items[0].description == "Belgian"
     assert entity1.items[0].due == dt.date(2026, 11, 20)
+    assert entity1.items[0].parent_uid == "2"
 
 
 async def test_complete_item_intent_errors(
