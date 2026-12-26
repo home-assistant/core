@@ -98,5 +98,11 @@
     "update_error": {
       "message": "Unable to get info from {host}:{port}"
     }
+  },
+  "issues": {
+    "deprecated_satellite": {
+      "description": "Support for Wyoming satellites, such as {name}, is deprecated and will be removed. The Wyoming Satellite software has been replaced by [Linux Voice Assistant]({linux_voice_assistant_url}), which uses the ESPHome protocol.\n\nTo keep using {name} as a voice assistant, install Linux Voice Assistant on it and add it with the ESPHome integration. Then delete this Wyoming entry to resolve this issue.\n\nWyoming services for speech-to-text, text-to-speech, wake word detection, and conversation are not affected.",
+      "title": "Wyoming satellite {name} is deprecated"
+    }
   }
 }
