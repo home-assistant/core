@@ -1,17 +1,53 @@
 """Utilities for Flume."""
 
+from collections.abc import Mapping
 from typing import Any
 
-from pyflume import FlumeDeviceList
+from aiohttp import ClientError
+from pyflumeng import AsyncFlumeClient, AsyncPersonalAuth, Device, FlumeError
 
-from .const import KEY_DEVICE_LOCATION, KEY_DEVICE_LOCATION_NAME
+from homeassistant.const import (
+    CONF_CLIENT_ID,
+    CONF_CLIENT_SECRET,
+    CONF_PASSWORD,
+    CONF_USERNAME,
+)
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryError
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+from .const import BASE_TOKEN_FILENAME
+
+FLUME_ERRORS = (FlumeError, ClientError, OSError)
 
 
-def get_valid_flume_devices(flume_devices: FlumeDeviceList) -> list[dict[str, Any]]:
-    """Return a list of Flume devices that have a valid location."""
-    return [
-        device
-        for device in flume_devices.device_list
-        if KEY_DEVICE_LOCATION in device
-        and KEY_DEVICE_LOCATION_NAME in device[KEY_DEVICE_LOCATION]
-    ]
+class InvalidUsername(ConfigEntryError):
+    """The username cannot be used in a Flume token filename."""
+
+
+async def async_create_client(
+    hass: HomeAssistant,
+    data: Mapping[str, Any],
+    *,
+    validate: bool = False,
+) -> tuple[AsyncFlumeClient, list[Device]]:
+    """Authenticate and discover devices."""
+    username = data[CONF_USERNAME]
+    if any(char in username for char in ("/", "\\", "\0")):
+        raise InvalidUsername("Invalid Flume username")
+    token_path = hass.config.path(f"{BASE_TOKEN_FILENAME}-{username}")
+
+    auth = AsyncPersonalAuth(
+        username,
+        data[CONF_PASSWORD],
+        data[CONF_CLIENT_ID],
+        data[CONF_CLIENT_SECRET],
+        flume_token_file=None if validate else token_path,
+        http_session=async_get_clientsession(hass),
+        recover_invalid_grant=True,
+    )
+    client = AsyncFlumeClient(auth)
+    devices = await client.list_devices()
+    if validate and devices:
+        await auth.save_token_file(token_path)
+    return client, devices

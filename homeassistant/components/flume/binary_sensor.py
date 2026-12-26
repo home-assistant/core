@@ -15,10 +15,6 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .const import (
     FLUME_TYPE_BRIDGE,
     FLUME_TYPE_SENSOR,
-    KEY_DEVICE_ID,
-    KEY_DEVICE_LOCATION,
-    KEY_DEVICE_LOCATION_NAME,
-    KEY_DEVICE_TYPE,
     NOTIFICATION_HIGH_FLOW,
     NOTIFICATION_LEAK_DETECTED,
 )
@@ -28,7 +24,6 @@ from .coordinator import (
     FlumeNotificationDataUpdateCoordinator,
 )
 from .entity import FlumeEntity
-from .util import get_valid_flume_devices
 
 BINARY_SENSOR_DESCRIPTION_CONNECTED = BinarySensorEntityDescription(
     key="connected", device_class=BinarySensorDeviceClass.CONNECTIVITY
@@ -75,7 +70,6 @@ async def async_setup_entry(
 ) -> None:
     """Set up a Flume binary sensor.."""
     flume_domain_data = config_entry.runtime_data
-    flume_devices = flume_domain_data.devices
 
     flume_entity_list: list[
         FlumeNotificationBinarySensor
@@ -84,25 +78,26 @@ async def async_setup_entry(
     ] = []
 
     connection_coordinator = FlumeDeviceConnectionUpdateCoordinator(
-        hass=hass, config_entry=config_entry, flume_devices=flume_devices
+        hass=hass, config_entry=config_entry
     )
     notification_coordinator = flume_domain_data.notifications_coordinator
-    flume_devices = get_valid_flume_devices(flume_devices)
-    for device in flume_devices:
-        device_id = device[KEY_DEVICE_ID]
-        device_location_name = device[KEY_DEVICE_LOCATION][KEY_DEVICE_LOCATION_NAME]
+    for device in flume_domain_data.devices:
+        if device.id is None or not device.location or not device.location.name:
+            continue
+        device_id = str(device.id)
+        device_location_name = device.location.name
 
         connection_sensor = FlumeConnectionBinarySensor(
             coordinator=connection_coordinator,
             description=BINARY_SENSOR_DESCRIPTION_CONNECTED,
             device_id=device_id,
             location_name=device_location_name,
-            is_bridge=(device[KEY_DEVICE_TYPE] is FLUME_TYPE_BRIDGE),
+            is_bridge=(device.type == FLUME_TYPE_BRIDGE),
         )
 
         flume_entity_list.append(connection_sensor)
 
-        if device[KEY_DEVICE_TYPE] != FLUME_TYPE_SENSOR:
+        if device.type != FLUME_TYPE_SENSOR:
             continue
 
         flume_entity_list.append(
@@ -141,13 +136,10 @@ class FlumeNotificationBinarySensor(
     @override
     def is_on(self) -> bool:
         """Return on state."""
-        return bool(
-            (
-                notifications := self.coordinator.active_notifications_by_device.get(
-                    self.device_id
-                )
-            )
-            and self.entity_description.event_rule in notifications
+        return (
+            self.coordinator.data is not None
+            and (self.device_id, self.entity_description.event_rule)
+            in self.coordinator.data
         )
 
 
@@ -160,9 +152,10 @@ class FlumeLowBatteryBinarySensor(
     @override
     def is_on(self) -> bool | None:
         """Return True when the device reports a low battery."""
-        return BATTERY_LEVEL_IS_LOW.get(
-            self.coordinator.battery_level.get(self.device_id, "")
-        )
+        device = self.coordinator.data.get(self.device_id)
+        if device is None or device.battery_level is None:
+            return None
+        return BATTERY_LEVEL_IS_LOW.get(device.battery_level)
 
 
 class FlumeConnectionBinarySensor(
@@ -175,8 +168,7 @@ class FlumeConnectionBinarySensor(
 
     @property
     @override
-    def is_on(self) -> bool:
+    def is_on(self) -> bool | None:
         """Return connection status."""
-        return bool(
-            (connected := self.coordinator.connected) and connected[self.device_id]
-        )
+        device = self.coordinator.data.get(self.device_id)
+        return device.connected if device is not None else None

@@ -267,8 +267,6 @@ FORBIDDEN_PACKAGE_FILES_EXCEPTIONS = {
     # 7.13.x. Upstream fix pending in
     # https://github.com/tkdrob/pyefergy/pull/47
     "efergy": {"codecov": {"coverage"}},
-    # https://github.com/ChrisMandich/PyFlume  # Fixed with >=0.7.1
-    "flume": {"homeassistant": {"pyflume"}},
     # https://github.com/fortinet-solutions-cse/fortiosapi
     "fortios": {"homeassistant": {"fortiosapi"}},
     # https://github.com/manzanotti/geniushub-client

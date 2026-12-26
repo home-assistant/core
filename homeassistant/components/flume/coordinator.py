@@ -1,14 +1,22 @@
-"""The IntelliFire integration."""
+"""The Flume integration."""
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, override
+from functools import partial
+from typing import override
 
-import pyflume
-from pyflume import FlumeAuth, FlumeData, FlumeDeviceList
-from requests import Session
+from pyflumeng import (
+    AsyncFlumeClient,
+    Device,
+    FlumeAuthError,
+    FlumeRateLimitError,
+    Notification,
+    UsageSummary,
+)
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import (
@@ -18,31 +26,54 @@ from .const import (
     LOGGER,
     NOTIFICATION_SCAN_INTERVAL,
 )
+from .util import FLUME_ERRORS
 
 
 @dataclass
 class FlumeRuntimeData:
     """Runtime data for the Flume config entry."""
 
-    devices: FlumeDeviceList
-    auth: FlumeAuth
-    http_session: Session
     notifications_coordinator: FlumeNotificationDataUpdateCoordinator
+    devices: list[Device]
+    client: AsyncFlumeClient
 
 
 type FlumeConfigEntry = ConfigEntry[FlumeRuntimeData]
 
 
-class FlumeDeviceDataUpdateCoordinator(DataUpdateCoordinator[None]):
-    """Data update coordinator for an individual flume device."""
+class FlumeCoordinator[_T](DataUpdateCoordinator[_T]):
+    """Honor Retry-After even for refreshes queued during entity setup."""
 
     config_entry: FlumeConfigEntry
+    _retry_at: float = 0
+
+    async def _async_poll[_R](self, poll: Callable[[], Awaitable[_R]]) -> _R:
+        """Run a poll and translate API errors."""
+        if (delay := self._retry_at - self.hass.loop.time()) > 0:
+            raise UpdateFailed("Flume rate limit exceeded", retry_after=delay)
+        try:
+            return await poll()
+        except FlumeAuthError as err:
+            raise ConfigEntryAuthFailed from err
+        except FlumeRateLimitError as err:
+            if err.retry_after_seconds is not None:
+                self._retry_at = self.hass.loop.time() + err.retry_after_seconds
+            raise UpdateFailed(
+                "Flume rate limit exceeded", retry_after=err.retry_after_seconds
+            ) from err
+        except FLUME_ERRORS as err:
+            raise UpdateFailed(f"Error communicating with Flume API: {err}") from err
+
+
+class FlumeDeviceDataUpdateCoordinator(FlumeCoordinator[UsageSummary]):
+    """Data update coordinator for an individual flume device."""
 
     def __init__(
         self,
         hass: HomeAssistant,
         config_entry: FlumeConfigEntry,
-        flume_device: FlumeData,
+        device_id: str,
+        device_tz: str | None,
     ) -> None:
         """Initialize the Coordinator."""
         super().__init__(
@@ -53,32 +84,30 @@ class FlumeDeviceDataUpdateCoordinator(DataUpdateCoordinator[None]):
             update_interval=DEVICE_SCAN_INTERVAL,
         )
 
-        self.flume_device = flume_device
+        self._device_id = device_id
+        self._device_tz = device_tz
 
     @override
-    async def _async_update_data(self) -> None:
-        """Get the latest data from the Flume."""
-        try:
-            await self.hass.async_add_executor_job(self.flume_device.update_force)
-        except Exception as ex:
-            raise UpdateFailed(f"Error communicating with flume API: {ex}") from ex
-        LOGGER.debug(
-            "Flume Device Data Update values=%s query_payload=%s",
-            self.flume_device.values,
-            self.flume_device.query_payload,
+    async def _async_update_data(self) -> UsageSummary:
+        """Get the latest usage totals from Flume."""
+        runtime = self.config_entry.runtime_data
+        return await self._async_poll(
+            partial(
+                runtime.client.get_usage_summary,
+                self._device_id,
+                self._device_tz,
+                scan_interval=DEVICE_SCAN_INTERVAL,
+            ),
         )
 
 
-class FlumeDeviceConnectionUpdateCoordinator(DataUpdateCoordinator[None]):
-    """Date update coordinator to read connected status from Devices endpoint."""
-
-    config_entry: FlumeConfigEntry
+class FlumeDeviceConnectionUpdateCoordinator(FlumeCoordinator[dict[str, Device]]):
+    """Data update coordinator to read connected status from Devices endpoint."""
 
     def __init__(
         self,
         hass: HomeAssistant,
         config_entry: FlumeConfigEntry,
-        flume_devices: FlumeDeviceList,
     ) -> None:
         """Initialize the Coordinator."""
         super().__init__(
@@ -89,41 +118,21 @@ class FlumeDeviceConnectionUpdateCoordinator(DataUpdateCoordinator[None]):
             update_interval=DEVICE_CONNECTION_SCAN_INTERVAL,
         )
 
-        self.flume_devices = flume_devices
-        self.connected: dict[str, bool] = {}
-        self.battery_level: dict[str, str] = {}
-
-    def _update_device_status(self) -> None:
-        """Update device connectivity and battery level."""
-        devices = self.flume_devices.get_devices()
-        self.connected = {device["id"]: device["connected"] for device in devices}
-        # Only sensors report a battery level; bridges omit the key entirely.
-        self.battery_level = {
-            device["id"]: battery_level
-            for device in devices
-            if (battery_level := device.get("battery_level")) is not None
-        }
-        LOGGER.debug(
-            "Connectivity %s battery level %s", self.connected, self.battery_level
-        )
+    @staticmethod
+    def _by_id(devices: list[Device]) -> dict[str, Device]:
+        return {str(device.id): device for device in devices if device.id is not None}
 
     @override
-    async def _async_update_data(self) -> None:
+    async def _async_update_data(self) -> dict[str, Device]:
         """Update the device list."""
-        try:
-            await self.hass.async_add_executor_job(self._update_device_status)
-        except Exception as ex:
-            raise UpdateFailed(f"Error communicating with flume API: {ex}") from ex
+        runtime = self.config_entry.runtime_data
+        return self._by_id(await self._async_poll(runtime.client.list_devices))
 
 
-class FlumeNotificationDataUpdateCoordinator(DataUpdateCoordinator[None]):
+class FlumeNotificationDataUpdateCoordinator(FlumeCoordinator[set[tuple[str, str]]]):
     """Data update coordinator for flume notifications."""
 
-    config_entry: FlumeConfigEntry
-
-    def __init__(
-        self, hass: HomeAssistant, config_entry: FlumeConfigEntry, auth: FlumeAuth
-    ) -> None:
+    def __init__(self, hass: HomeAssistant, config_entry: FlumeConfigEntry) -> None:
         """Initialize the Coordinator."""
         super().__init__(
             hass,
@@ -132,40 +141,19 @@ class FlumeNotificationDataUpdateCoordinator(DataUpdateCoordinator[None]):
             logger=LOGGER,
             update_interval=NOTIFICATION_SCAN_INTERVAL,
         )
-        self.auth = auth
-        self.active_notifications_by_device: dict[str, set[str]] = {}
-        self.notifications: list[dict[str, Any]] = []
-
-    def _update_lists(self) -> None:
-        """Query flume for notification list."""
-        # Get notifications (read or unread).
-        # The related binary sensors (leak detected, high flow)
-        # will be active until the notification is deleted in the Flume app.
-        self.notifications = pyflume.FlumeNotificationList(
-            self.auth, read=None
-        ).notification_list
-        LOGGER.debug("Notifications %s", self.notifications)
-
-        active_notifications_by_device: dict[str, set[str]] = {}
-
-        for notification in self.notifications:
-            if (
-                not notification.get("device_id")
-                or not notification.get("extra")
-                or "event_rule_name" not in notification["extra"]
-            ):
-                continue
-            device_id = notification["device_id"]
-            rule = notification["extra"]["event_rule_name"]
-            active_notifications_by_device.setdefault(device_id, set()).add(rule)
-
-        self.active_notifications_by_device = active_notifications_by_device
+        self.notifications: list[Notification] = []
 
     @override
-    async def _async_update_data(self) -> None:
-        """Update data."""
-        LOGGER.debug("Updating Flume Notification")
-        try:
-            await self.hass.async_add_executor_job(self._update_lists)
-        except Exception as ex:
-            raise UpdateFailed(f"Error communicating with flume API: {ex}") from ex
+    async def _async_update_data(self) -> set[tuple[str, str]]:
+        """Return active device and rule pairs from the oldest 50 notifications."""
+        client = self.config_entry.runtime_data.client
+        self.notifications = await self._async_poll(
+            partial(
+                client.list_notifications, read=None, sort_direction="ASC", limit=50
+            )
+        )
+        return {
+            (str(item.device_id), item.extra.event_rule_name)
+            for item in self.notifications
+            if item.device_id is not None and item.extra and item.extra.event_rule_name
+        }
