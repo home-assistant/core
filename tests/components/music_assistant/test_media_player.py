@@ -1,5 +1,6 @@
 """Test Music Assistant media player entities."""
 
+import asyncio
 from typing import Any
 from unittest.mock import MagicMock, call, patch
 
@@ -24,9 +25,14 @@ from pytest_homeassistant.common import (
     mock_config_flow,
     mock_platform,
 )
-from pytest_homeassistant.typing import WebSocketGenerator
+from pytest_homeassistant.test_util.aiohttp import (
+    AiohttpClientMocker,
+    AiohttpClientMockResponse,
+)
+from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 from syrupy.filters import paths
+from yarl import URL
 
 from homeassistant.components.media_player import (
     DOMAIN as MEDIA_PLAYER_DOMAIN,
@@ -55,6 +61,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 
 from .common import (
+    create_library_tracks_from_fixture,
     create_players_from_fixture,
     load_and_parse_fixture,
     setup_integration_from_fixtures,
@@ -2292,6 +2299,267 @@ async def test_search_media_acts_as_calling_user(
         )
 
     assert search.call_args.kwargs["user"] == expected_user
+
+
+@pytest.mark.parametrize(
+    ("request_url", "external_url", "remote", "cloud", "expected_prefix"),
+    [
+        pytest.param(
+            "https://ha.example.org",
+            None,
+            "192.168.1.20",
+            False,
+            "http://localhost:8095/",
+            id="internal-only",
+        ),
+        pytest.param(
+            "https://ha.example.org",
+            "https://remote.example.org",
+            "192.168.1.20",
+            False,
+            "http://localhost:8095/",
+            id="distinct",
+        ),
+        pytest.param(
+            "https://ha.example.org",
+            "https://ha.example.org:8443",
+            "fd00::1",
+            False,
+            "http://localhost:8095/",
+            id="other-port",
+        ),
+        pytest.param(
+            "https://ha.example.org",
+            "https://ha.example.org",
+            "192.168.1.20",
+            False,
+            "/api/media_player_proxy/",
+            id="shared",
+        ),
+        pytest.param(
+            "https://ha.example.org",
+            "https://ha.example.org:443/",
+            "192.168.1.20",
+            False,
+            "/api/media_player_proxy/",
+            id="default-port",
+        ),
+        pytest.param(
+            "http://localhost:8123",
+            "https://remote.example.org",
+            "127.0.0.1",
+            False,
+            "http://localhost:8095/",
+            id="localhost",
+        ),
+        pytest.param(
+            "http://localhost:8123",
+            "https://remote.example.org",
+            "203.0.113.42",
+            False,
+            "/api/media_player_proxy/",
+            id="forwarded-remote",
+        ),
+        pytest.param(
+            "http://localhost:8123",
+            None,
+            "2001:db8::42",
+            False,
+            "/api/media_player_proxy/",
+            id="forwarded-no-external-url",
+        ),
+        pytest.param(
+            "http://localhost:8123",
+            None,
+            "127.0.0.1",
+            True,
+            "/api/media_player_proxy/",
+            id="cloud",
+        ),
+        pytest.param(
+            "https://ha.example.org",
+            None,
+            None,
+            False,
+            "/api/media_player_proxy/",
+            id="missing-address",
+        ),
+        pytest.param(
+            "https://ha.example.org",
+            None,
+            "unknown",
+            False,
+            "/api/media_player_proxy/",
+            id="invalid-address",
+        ),
+    ],
+)
+async def test_internal_thumbnails(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    hass_ws_client: WebSocketGenerator,
+    request_url: str,
+    external_url: str | None,
+    remote: str | None,
+    cloud: bool,
+    expected_prefix: str,
+) -> None:
+    """Test direct artwork is limited to unambiguous internal requests."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    artwork = f"{music_assistant_client.server_info.base_url}/imageproxy/cover?size=0"
+    tracks = create_library_tracks_from_fixture()[:1]
+    music_assistant_client.music.get_library_tracks.return_value = tracks
+    music_assistant_client.get_media_item_image_url.return_value = artwork
+    hass.config.api = MagicMock(use_ssl=False, port=8123, local_ip="192.168.1.10")
+    hass.config.internal_url = "https://ha.example.org"
+    hass.config.external_url = external_url
+    url = URL(request_url)
+    request = MagicMock(headers={"Host": url.raw_authority}, url=url, remote=remote)
+    ws = await hass_ws_client(hass)
+    with (
+        patch("homeassistant.helpers.http.current_request") as current_request,
+        patch("homeassistant.helpers.network.is_cloud_connection", return_value=cloud),
+        patch.object(
+            music_assistant_client.music,
+            "search",
+            return_value=SearchResults(tracks=tracks),
+        ),
+    ):
+        current_request.get.return_value = request
+        await ws.send_json_auto_id(
+            {
+                "type": "media_player/browse_media",
+                "entity_id": "media_player.test_player_1",
+                "media_content_type": DOMAIN,
+                "media_content_id": "tracks",
+            }
+        )
+        browse = await ws.receive_json()
+        await ws.send_json_auto_id(
+            {
+                "type": "media_player/search_media",
+                "entity_id": "media_player.test_player_1",
+                "search_query": "test",
+            }
+        )
+        search = await ws.receive_json()
+
+    assert browse["success"]
+    assert search["success"]
+    assert browse["result"]["children"][0]["thumbnail"].startswith(expected_prefix)
+    assert search["result"]["result"][0]["thumbnail"].startswith(expected_prefix)
+
+
+@patch(
+    "homeassistant.helpers.network.is_internal_request", MagicMock(return_value=False)
+)
+async def test_concurrent_browse_thumbnails(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    hass_ws_client: WebSocketGenerator,
+    hass_client: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test a slow cover still loads while other thumbnails fill the media grid."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    # Request more covers than the shared 16-entry now-playing cache can hold.
+    base_url = music_assistant_client.server_info.base_url
+    artwork = [f"{base_url}/imageproxy/cover{i}?size=0" for i in range(17)]
+    track = create_library_tracks_from_fixture()[0]
+    tracks = [track] * len(artwork)
+    music_assistant_client.music.get_library_tracks.return_value = tracks
+    music_assistant_client.get_media_item_image_url.side_effect = artwork
+    ws = await hass_ws_client(hass)
+    await ws.send_json_auto_id(
+        {
+            "type": "media_player/browse_media",
+            "entity_id": "media_player.test_player_1",
+            "media_content_type": DOMAIN,
+            "media_content_id": "tracks",
+        }
+    )
+    msg = await ws.receive_json()
+    assert msg["success"]
+    thumbnails = [item["thumbnail"] for item in msg["result"]["children"]]
+    assert len(set(thumbnails)) == len(artwork)
+    assert thumbnails[0].startswith(
+        "/api/media_player_proxy/media_player.test_player_1/browse_media/"
+    )
+    assert "cover0" not in thumbnails[0]
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    headers = {"Content-Type": "image/png"}
+
+    async def slow_cover(method: str, url: URL, data: Any) -> AiohttpClientMockResponse:
+        started.set()
+        await release.wait()
+        return AiohttpClientMockResponse(
+            method, url, response=b"first", headers=headers
+        )
+
+    aioclient_mock.get(artwork[0], side_effect=slow_cover)
+    for url in artwork[1:]:
+        aioclient_mock.get(url, content=b"cover", headers=headers)
+
+    client = await hass_client()
+    async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+        pending = group.create_task(client.get(thumbnails[0]))
+        await started.wait()
+        for thumbnail in thumbnails[1:]:
+            response = await client.get(thumbnail)
+            assert response.status == 200
+            assert await response.read() == b"cover"
+        release.set()
+
+    response = pending.result()
+    assert response.status == 200
+    assert response.content_type == "image/png"
+    assert await response.read() == b"first"
+
+    response = await client.get(
+        "/api/media_player_proxy/media_player.test_player_1/browse_media/music/unknown"
+    )
+    assert response.status == 404
+
+
+@patch(
+    "homeassistant.helpers.network.is_internal_request", MagicMock(return_value=False)
+)
+async def test_search_thumbnails(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test search proxies only Music Assistant artwork."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    public = "https://example.com/imageproxy/public"
+    music_assistant_client.get_media_item_image_url.side_effect = [
+        f"{music_assistant_client.server_info.base_url}/imageproxy?path=cover&size=0",
+        public,
+        None,
+    ]
+    ws = await hass_ws_client(hass)
+    with patch.object(
+        music_assistant_client.music,
+        "search",
+        return_value=SearchResults(tracks=create_library_tracks_from_fixture()[:3]),
+    ):
+        await ws.send_json_auto_id(
+            {
+                "type": "media_player/search_media",
+                "entity_id": "media_player.test_player_1",
+                "search_query": "test",
+            }
+        )
+        msg = await ws.receive_json()
+
+    assert msg["success"]
+    local, remote, missing = msg["result"]["result"]
+    assert local["thumbnail"].startswith("/api/media_player_proxy/")
+    assert remote["thumbnail"] == public
+    assert missing["thumbnail"] is None
 
 
 async def test_websocket_search_media_acts_as_calling_user(
