@@ -33,7 +33,7 @@ class FlumeEntity[
         is_bridge: bool = False,
     ) -> None:
         """Class initializer."""
-        super().__init__(coordinator, context=device_id)
+        super().__init__(coordinator)
         self.entity_description = description
         self.device_id = device_id
 
@@ -54,8 +54,8 @@ class FlumeEntity[
 
     @override
     async def async_added_to_hass(self) -> None:
-        """Start polling when the first enabled entity is added."""
-        first = next(self.coordinator.async_contexts(), None) is None
+        """Request an update when added."""
         await super().async_added_to_hass()
-        if first:
-            await self.coordinator.async_request_refresh()
+        # We do not ask for an update with async_add_entities()
+        # because it will update disabled entities
+        await self.coordinator.async_request_refresh()

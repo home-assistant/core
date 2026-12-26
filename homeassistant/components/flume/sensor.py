@@ -124,7 +124,6 @@ class FlumeSensor(FlumeEntity[FlumeDeviceDataUpdateCoordinator], SensorEntity):
     @override
     def native_value(self) -> StateType:
         """Return the state of the sensor."""
-        if self.coordinator.data is None:
-            return None
-        value = self.coordinator.data.get(self.entity_description.key)
+        usage = self.coordinator.data_or_none
+        value = usage.get(self.entity_description.key) if usage is not None else None
         return value if isinstance(value, (int, float)) else None

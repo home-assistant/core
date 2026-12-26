@@ -7,8 +7,11 @@ import time
 import jwt
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-import requests
-from requests_mock.mocker import Mocker
+from pytest_homeassistant.test_util.aiohttp import (
+    AiohttpClientMocker,
+    AiohttpClientMockResponse,
+)
+from yarl import URL
 
 from homeassistant.components.flume.const import DOMAIN
 from homeassistant.const import (
@@ -113,19 +116,38 @@ def token_directory(hass: HomeAssistant, tmp_path: Path) -> None:
     hass.config.config_dir = str(tmp_path)
 
 
-@pytest.fixture(name="access_token")
-def access_token_fixture(requests_mock: Mocker) -> None:
-    """Fixture to setup the access token."""
-    token_response = {
-        "refresh_token": REFRESH_TOKEN,
-        "access_token": encode_access_token(),
-    }
-    requests_mock.register_uri(
-        "POST",
+def mock_login(aioclient_mock: AiohttpClientMocker) -> None:
+    """Return a fresh login after resetting the HTTP mocks."""
+    aioclient_mock.post(
         TOKEN_URL,
-        status_code=HTTPStatus.OK,
-        json={"data": [token_response]},
+        json={
+            "data": [
+                {"refresh_token": REFRESH_TOKEN, "access_token": encode_access_token()}
+            ]
+        },
     )
+
+
+def calls_to(mock: AiohttpClientMocker, url: str) -> list[tuple]:
+    """Select requests for one endpoint from the shared session."""
+    return [call for call in mock.mock_calls if call[1].path == URL(url).path]
+
+
+def sequence(*responses: dict):
+    """Reply in order, repeating the last response for subsequent requests."""
+    remaining = list(responses)
+
+    async def respond(method: str, url: URL, data: object) -> AiohttpClientMockResponse:
+        response = remaining.pop(0) if len(remaining) > 1 else remaining[0]
+        return AiohttpClientMockResponse(method, url, **response)
+
+    return respond
+
+
+@pytest.fixture(name="access_token")
+def access_token_fixture(aioclient_mock: AiohttpClientMocker) -> None:
+    """Fixture to setup the access token."""
+    mock_login(aioclient_mock)
 
 
 @pytest.fixture(name="battery_level")
@@ -138,15 +160,17 @@ def battery_level_fixture() -> str | None:
 
 
 @pytest.fixture(name="device_list")
-def device_list_fixture(requests_mock: Mocker, battery_level: str | None) -> None:
+def device_list_fixture(
+    aioclient_mock: AiohttpClientMocker, battery_level: str | None
+) -> None:
     """Fixture to setup the device list API response access token."""
     sensor_device = SENSOR_DEVICE.copy()
     if battery_level is not None:
         sensor_device["battery_level"] = battery_level
-    requests_mock.register_uri(
+    aioclient_mock.request(
         "GET",
         DEVICE_LIST_URL,
-        status_code=HTTPStatus.OK,
+        status=HTTPStatus.OK,
         json={
             "data": [BRIDGE_DEVICE, sensor_device],
         },
@@ -154,33 +178,33 @@ def device_list_fixture(requests_mock: Mocker, battery_level: str | None) -> Non
 
 
 @pytest.fixture(name="device_list_timeout")
-def device_list_timeout_fixture(requests_mock: Mocker) -> None:
+def device_list_timeout_fixture(aioclient_mock: AiohttpClientMocker) -> None:
     """Fixture to test a timeout when connecting to the device list url."""
-    requests_mock.register_uri(
+    aioclient_mock.request(
         "GET",
         DEVICE_LIST_URL,
-        exc=requests.exceptions.ConnectTimeout,
+        exc=TimeoutError(),
     )
 
 
 @pytest.fixture(name="device_list_unauthorized")
-def device_list_unauthorized_fixture(requests_mock: Mocker) -> None:
+def device_list_unauthorized_fixture(aioclient_mock: AiohttpClientMocker) -> None:
     """Fixture to test an authorized error from the device list url."""
-    requests_mock.register_uri(
+    aioclient_mock.request(
         "GET",
         DEVICE_LIST_URL,
-        status_code=HTTPStatus.UNAUTHORIZED,
+        status=HTTPStatus.UNAUTHORIZED,
         json={},
     )
 
 
 @pytest.fixture(name="notifications_list")
-def notifications_list_fixture(requests_mock: Mocker) -> None:
+def notifications_list_fixture(aioclient_mock: AiohttpClientMocker) -> None:
     """Fixture to setup the device list API response access token."""
-    requests_mock.register_uri(
+    aioclient_mock.request(
         "GET",
         NOTIFICATIONS_URL,
-        status_code=HTTPStatus.OK,
+        status=HTTPStatus.OK,
         json={
             "data": NOTIFICATIONS_LIST,
         },

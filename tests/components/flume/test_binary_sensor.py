@@ -12,7 +12,7 @@ from pytest_homeassistant.common import (
     async_fire_time_changed,
     snapshot_platform,
 )
-from requests_mock.mocker import Mocker
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.flume.const import DOMAIN
@@ -26,6 +26,8 @@ from .conftest import (
     NOTIFICATIONS_URL,
     SENSOR_DEVICE,
     USER_ID,
+    calls_to,
+    sequence,
 )
 
 LOW_BATTERY_UNIQUE_ID = "low_battery_1234"
@@ -56,11 +58,11 @@ async def test_binary_sensors(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
-    requests_mock: Mocker,
+    aioclient_mock: AiohttpClientMocker,
     snapshot: SnapshotAssertion,
 ) -> None:
     """Test binary sensors with no notification outstanding."""
-    requests_mock.get(NOTIFICATIONS_URL, json={"data": []})
+    aioclient_mock.get(NOTIFICATIONS_URL, json={"data": []})
 
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
@@ -80,7 +82,7 @@ async def test_notification_binary_sensors(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
-    requests_mock: Mocker,
+    aioclient_mock: AiohttpClientMocker,
     event_rule_name: str,
     unique_id: str,
 ) -> None:
@@ -88,7 +90,7 @@ async def test_notification_binary_sensors(
 
     A notification stays in the list until it is deleted in the Flume app.
     """
-    requests_mock.get(
+    aioclient_mock.get(
         NOTIFICATIONS_URL,
         json={"data": [active_notification(event_rule_name)]},
     )
@@ -130,12 +132,12 @@ async def test_low_battery(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
-    requests_mock: Mocker,
+    aioclient_mock: AiohttpClientMocker,
     notifications: list[dict[str, Any]],
     expected_state: str,
 ) -> None:
     """Test the battery state is derived from the reported battery level."""
-    requests_mock.get(NOTIFICATIONS_URL, json={"data": notifications})
+    aioclient_mock.get(NOTIFICATIONS_URL, json={"data": notifications})
 
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
@@ -154,17 +156,18 @@ async def test_device_disappears(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
-    requests_mock: Mocker,
+    aioclient_mock: AiohttpClientMocker,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Handle a missing sensor during a scheduled poll."""
-    devices = requests_mock.get(
+    unassigned = {**SENSOR_DEVICE, "id": "9876", "location": None}
+    aioclient_mock.get(
         DEVICE_LIST_URL,
-        [
-            {"json": {"data": [BRIDGE_DEVICE, SENSOR_DEVICE]}},
+        side_effect=sequence(
+            {"json": {"data": [BRIDGE_DEVICE, SENSOR_DEVICE, unassigned]}},
             {"json": {"data": [BRIDGE_DEVICE, SENSOR_DEVICE]}},
             {"json": {"data": [BRIDGE_DEVICE]}},
-        ],
+        ),
     )
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -173,12 +176,18 @@ async def test_device_disappears(
     )
     assert entity_id is not None
     assert hass.states.is_state(entity_id, STATE_ON)
-    assert devices.call_count == 2
+    assert len(calls_to(aioclient_mock, DEVICE_LIST_URL)) == 2
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.BINARY_SENSOR, DOMAIN, "connected_9876"
+        )
+        is None
+    )
 
     freezer.tick(timedelta(hours=1))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert devices.call_count == 3
+    assert len(calls_to(aioclient_mock, DEVICE_LIST_URL)) == 3
     assert hass.states.is_state(entity_id, STATE_UNKNOWN)
 
 
@@ -186,16 +195,16 @@ async def test_device_disappears(
 async def test_notification_retry_after(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    requests_mock: Mocker,
+    aioclient_mock: AiohttpClientMocker,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Respect the server delay instead of polling again after five minutes."""
-    notifications = requests_mock.get(
+    aioclient_mock.get(
         NOTIFICATIONS_URL,
-        [
-            {"status_code": 429, "headers": {"Retry-After": "600"}},
+        side_effect=sequence(
+            {"status": 429, "headers": {"Retry-After": "600"}},
             {"json": {"data": []}},
-        ],
+        ),
     )
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -203,4 +212,4 @@ async def test_notification_retry_after(
         freezer.tick(timedelta(minutes=5, seconds=1))
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
-        assert notifications.call_count == expected
+        assert len(calls_to(aioclient_mock, NOTIFICATIONS_URL)) == expected

@@ -5,7 +5,6 @@ from typing import Any, override
 
 import probatio
 from pyflumeng import FlumeAuthError
-from requests import Session
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import (
@@ -17,7 +16,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN
-from .util import FLUME_ERRORS, create_client
+from .util import FLUME_ERRORS, async_create_client
 
 # If flume ever implements a login page for oauth
 # we can use the oauth2 support built into Home Assistant.
@@ -34,11 +33,12 @@ DATA_SCHEMA = probatio.Schema(
 )
 
 
-def _validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str, str]:
-    """Check the supplied credentials and return form errors for setup or reauth."""
+async def _async_validate_input(
+    hass: HomeAssistant, data: dict[str, Any]
+) -> dict[str, str]:
+    """Validate the supplied credentials without using a cached login."""
     try:
-        with Session() as session:
-            _, devices = create_client(hass, data, session, use_saved_token=False)
+        _, devices = await async_create_client(hass, data, validate=True)
     except FlumeAuthError:
         return {CONF_PASSWORD: "invalid_auth"}
     except FLUME_ERRORS:
@@ -65,9 +65,7 @@ class FlumeConfigFlow(ConfigFlow, domain=DOMAIN):
             await self.async_set_unique_id(user_input[CONF_USERNAME])
             self._abort_if_unique_id_configured()
 
-            errors = await self.hass.async_add_executor_job(
-                _validate_input, self.hass, user_input
-            )
+            errors = await _async_validate_input(self.hass, user_input)
             if not errors:
                 return self.async_create_entry(
                     title=user_input[CONF_USERNAME], data=user_input
@@ -98,9 +96,7 @@ class FlumeConfigFlow(ConfigFlow, domain=DOMAIN):
         assert existing_entry
         if user_input is not None:
             new_data = {**existing_entry.data, CONF_PASSWORD: user_input[CONF_PASSWORD]}
-            errors = await self.hass.async_add_executor_job(
-                _validate_input, self.hass, new_data
-            )
+            errors = await _async_validate_input(self.hass, new_data)
             if not errors:
                 self.hass.config_entries.async_update_entry(
                     existing_entry, data=new_data
