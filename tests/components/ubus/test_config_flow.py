@@ -485,6 +485,42 @@ async def test_subentry_add_invalid_host(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
+async def test_subentry_add_address_claimed_during_login(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_ubus_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """An address claimed while the login awaits is caught by the re-check.
+
+    The pre-login check passes, then a competing entry claims the address
+    during the login await; the post-login re-check must refuse the subentry
+    instead of creating a second configuration of the same router (§3.1).
+    """
+    mock_config_entry.add_to_hass(hass)
+
+    def _claim_address_during_login(*args: Any) -> None:
+        """Simulate another flow claiming the address during the login await."""
+        _zone_entry(hass, "zone.work", host=OTHER_HOST)
+
+    mock_ubus_client.return_value.login.side_effect = _claim_address_during_login
+
+    result = await _start_subentry_flow(hass, mock_config_entry)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input={**USER_INPUT, CONF_HOST: OTHER_HOST}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "already_configured"}
+
+    # The flow stays usable: an address nothing claims still creates.
+    mock_ubus_client.return_value.login.side_effect = None
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input={**USER_INPUT, CONF_HOST: "10.0.0.3"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
 async def test_subentry_reconfigure(
     hass: HomeAssistant,
     mock_setup_entry: AsyncMock,
@@ -543,6 +579,78 @@ async def test_subentry_reconfigure_conflict(
     # An address no other subentry holds completes the reconfigure.
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], user_input={**USER_INPUT, CONF_HOST: OTHER_HOST}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+
+
+@pytest.mark.parametrize(
+    ("side_effect", "error"),
+    [
+        pytest.param(UbusAuthenticationError, "invalid_auth", id="invalid_auth"),
+        pytest.param(UbusConnectionError, "cannot_connect", id="cannot_connect"),
+        pytest.param(UbusResponseError, "cannot_connect", id="unexpected_response"),
+        pytest.param(ValueError, "cannot_connect", id="invalid_host"),
+    ],
+)
+async def test_subentry_reconfigure_login_errors(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_ubus_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    side_effect: type[UbusError | ValueError],
+    error: str,
+) -> None:
+    """Login failures error the reconfigure form, and the same input recovers after."""
+    mock_config_entry.add_to_hass(hass)
+    subentry_id = next(iter(mock_config_entry.subentries))
+    user_input = {**USER_INPUT, CONF_HOST: OTHER_HOST}
+    mock_ubus_client.return_value.login.side_effect = side_effect("boom")
+
+    result = await mock_config_entry.start_subentry_reconfigure_flow(hass, subentry_id)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input=user_input
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": error}
+
+    mock_ubus_client.return_value.login.side_effect = None
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input=user_input
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+
+
+async def test_subentry_reconfigure_address_claimed_during_login(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_ubus_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A reconfigure target claimed during the login await is caught by the re-check."""
+    mock_config_entry.add_to_hass(hass)
+    subentry_id = next(iter(mock_config_entry.subentries))
+
+    def _claim_address_during_login(*args: Any) -> None:
+        """Simulate another flow claiming the address during the login await."""
+        _zone_entry(hass, "zone.work", host=OTHER_HOST)
+
+    mock_ubus_client.return_value.login.side_effect = _claim_address_during_login
+
+    result = await mock_config_entry.start_subentry_reconfigure_flow(hass, subentry_id)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input={**USER_INPUT, CONF_HOST: OTHER_HOST}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "already_configured"}
+
+    mock_ubus_client.return_value.login.side_effect = None
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], user_input={**USER_INPUT, CONF_HOST: "10.0.0.3"}
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
