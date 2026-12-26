@@ -96,6 +96,11 @@
       }
     }
   },
+  "exceptions": {
+    "auth_failed": {
+      "message": "Authentication with SmartTub failed. Please reauthenticate."
+    }
+  },
   "services": {
     "reset_reminder": {
       "description": "Resets the maintenance reminder on a hot tub.",
