@@ -91,15 +91,29 @@ async def test_unload_entry(
     assert config_entry_setup.state is ConfigEntryState.NOT_LOADED
 
 
+@pytest.mark.parametrize(
+    "entry_unique_id",
+    [
+        pytest.param(FORMATTED_MAC, id="same_camera"),
+        pytest.param("00:40:8c:65:43:21", id="replaced_camera"),
+    ],
+)
 async def test_remove_config_entry_device(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     device_registry: dr.DeviceRegistry,
     config_entry_setup: MockConfigEntry,
+    entry_unique_id: str,
 ) -> None:
-    """Test only devices other than the device of the entry can be removed."""
+    """Test only devices other than the camera in use can be removed.
+
+    A replaced camera leaves its ID on the config entry.
+    """
     assert await async_setup_component(hass, "config", {})
     client = await hass_ws_client(hass)
+    hass.config_entries.async_update_entry(
+        config_entry_setup, unique_id=entry_unique_id
+    )
     device = device_registry.async_get_device_by_identifier(
         (DOMAIN, FORMATTED_MAC), config_entry_setup.entry_id
     )
@@ -115,34 +129,6 @@ async def test_remove_config_entry_device(
     response = await client.remove_device(stale_device.id)
     assert response["success"]
     assert not device_registry.async_get(stale_device.id)
-
-
-async def test_remove_config_entry_device_replaced_camera(
-    hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
-    device_registry: dr.DeviceRegistry,
-    config_entry_setup: MockConfigEntry,
-) -> None:
-    """Test the camera in use is kept if the entry still has the ID of the old one."""
-    assert await async_setup_component(hass, "config", {})
-    client = await hass_ws_client(hass)
-    old_mac = "00:40:8c:65:43:21"
-    hass.config_entries.async_update_entry(config_entry_setup, unique_id=old_mac)
-    device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, FORMATTED_MAC), config_entry_setup.entry_id
-    )
-    old_device = device_registry.async_get_or_create(
-        config_entry_id=config_entry_setup.entry_id,
-        identifiers={(DOMAIN, old_mac)},
-    )
-
-    response = await client.remove_device(device.id)
-    assert not response["success"]
-    assert device_registry.async_get(device.id)
-
-    response = await client.remove_device(old_device.id)
-    assert response["success"]
-    assert not device_registry.async_get(old_device.id)
 
 
 async def test_remove_config_entry_device_not_loaded(
