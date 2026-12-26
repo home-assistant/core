@@ -5,7 +5,7 @@ from typing import override
 
 import probatio
 
-from homeassistant.components.llm import LLMTools, config_editor
+from homeassistant.components.llm import LLMTools
 from homeassistant.const import CONF_ID
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
@@ -16,6 +16,7 @@ from homeassistant.helpers import (
     entity_registry as er,
     label_registry as lr,
 )
+from homeassistant.helpers.config_editor import config_hash
 from homeassistant.helpers.json import json_dumps
 from homeassistant.helpers.llm import (
     LLM_API_HOME_ASSISTANT,
@@ -155,10 +156,20 @@ class GetConfigTool(Tool):
     ) -> ToolResult:
         """Return the configuration of the automation."""
         entity_id: str = self.parameters(tool_input.tool_args)["entity_id"]
-        if stored := await config_editor.async_get_stored_config(
-            async_get_config_editor(hass), entity_id, DOMAIN
-        ):
-            return stored
+        if entry := er.async_get(hass).async_get(entity_id):
+            try:
+                stored = await async_get_config_editor(hass).async_get(entry.unique_id)
+            except HomeAssistantError:
+                # The automation stays loaded when its file can no longer be read.
+                stored = None
+            if stored is not None:
+                return ToolResult(
+                    data={
+                        "entity_id": entity_id,
+                        "config": stored,
+                        "config_version": config_hash(stored),
+                    }
+                )
         if (
             (component := hass.data.get(DATA_COMPONENT)) is None
             or (entity := component.get_entity(entity_id)) is None
@@ -204,7 +215,9 @@ class CreateAutomationTool(Tool):
     integration = DOMAIN
     parameters = probatio.Schema(
         {
-            probatio.Required("config", description=_CONFIG_DESCRIPTION): str,
+            probatio.Required("config", description=_CONFIG_DESCRIPTION): probatio.All(
+                str, probatio.FromJSONString(dict)
+            ),
         }
     )
 
@@ -214,7 +227,7 @@ class CreateAutomationTool(Tool):
     ) -> ToolResult:
         """Validate and store the new automation."""
         args = self.parameters(tool_input.tool_args)
-        config = config_editor.parse_config(args["config"])
+        config = args["config"]
         # A copied configuration still has the ID of the original.
         config.pop(CONF_ID, None)
         automation_id = random_uuid_hex()
@@ -239,7 +252,9 @@ class UpdateAutomationTool(Tool):
     parameters = probatio.Schema(
         {
             probatio.Required("entity_id"): cv.entity_domain(DOMAIN),
-            probatio.Required("config", description=_CONFIG_DESCRIPTION): str,
+            probatio.Required("config", description=_CONFIG_DESCRIPTION): probatio.All(
+                str, probatio.FromJSONString(dict)
+            ),
             _CONFIG_VERSION: str,
         }
     )
@@ -250,14 +265,14 @@ class UpdateAutomationTool(Tool):
     ) -> ToolResult:
         """Replace the revision read by the caller."""
         args = self.parameters(tool_input.tool_args)
-        config = config_editor.parse_config(args["config"])
-        return await config_editor.async_update_config(
-            async_get_config_editor(hass),
-            args["entity_id"],
-            DOMAIN,
-            config,
-            args["config_version"],
+        entity_id: str = args["entity_id"]
+        entry = er.async_get(hass).async_get(entity_id)
+        if entry is None:
+            raise HomeAssistantError(f"Automation '{entity_id}' not found.")
+        await async_get_config_editor(hass).async_save(
+            entry.unique_id, args["config"], expected_hash=args["config_version"]
         )
+        return ToolResult(data={"entity_id": entity_id})
 
 
 class DeleteAutomationTool(Tool):
@@ -282,12 +297,14 @@ class DeleteAutomationTool(Tool):
     ) -> ToolResult:
         """Delete the automation and remove its entity."""
         args = self.parameters(tool_input.tool_args)
-        return await config_editor.async_delete_config(
-            async_get_config_editor(hass),
-            args["entity_id"],
-            DOMAIN,
-            args["config_version"],
+        entity_id: str = args["entity_id"]
+        entry = er.async_get(hass).async_get(entity_id)
+        if entry is None:
+            raise HomeAssistantError(f"Automation '{entity_id}' not found.")
+        deleted = await async_get_config_editor(hass).async_delete(
+            entry.unique_id, expected_hash=args["config_version"]
         )
+        return ToolResult(data={"entity_id": entity_id, "deleted_config": deleted})
 
 
 @callback

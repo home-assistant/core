@@ -366,6 +366,17 @@ async def test_edit_automation(
     assert read["config"] == stored
     revision = {**target, "config_version": read["config_version"]}
 
+    contents = path.read_text()
+    path.write_text("[")
+    assert "config_version" not in await call("get_config", target)
+    path.write_text(contents)
+
+    unknown = {**revision, "entity_id": "automation.unknown"}
+    with pytest.raises(HomeAssistantError, match="not found"):
+        await call("update_automation", {**unknown, "config": json.dumps(stored)})
+    with pytest.raises(HomeAssistantError, match="not found"):
+        await call("delete_automation", unknown)
+
     updated = {**stored, "description": "Changed"}
     await call("update_automation", {**revision, "config": json.dumps(updated)})
     with pytest.raises(HomeAssistantError, match="changed"):
