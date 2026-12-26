@@ -136,6 +136,15 @@
       "current_speed": {
         "name": "Current speed"
       },
+      "drum_state": {
+        "name": "Drum state",
+        "state": {
+          "green": "Green",
+          "measuring": "Measuring",
+          "red": "Red",
+          "yellow": "Yellow"
+        }
+      },
       "error_code": {
         "name": "Error code",
         "state": {
@@ -143,6 +152,9 @@
           "no_error": "No error",
           "rotor_stuck": "Rotor stuck"
         }
+      },
+      "food_level": {
+        "name": "Food level"
       },
       "operating_time": {
         "name": "Operating time"

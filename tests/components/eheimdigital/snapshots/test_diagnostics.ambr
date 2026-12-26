@@ -388,6 +388,127 @@
           'version': 11,
         }),
       }),
+      '00:00:00:00:00:06': dict({
+        'feeder_data': dict({
+          'breakDay': 0,
+          'configuration': list([
+            list([
+              list([
+                480,
+                1080,
+              ]),
+              list([
+                1,
+                2,
+              ]),
+            ]),
+            list([
+              list([
+              ]),
+              list([
+              ]),
+            ]),
+            list([
+              list([
+                480,
+              ]),
+              list([
+                1,
+              ]),
+            ]),
+            list([
+              list([
+              ]),
+              list([
+              ]),
+            ]),
+            list([
+              list([
+              ]),
+              list([
+              ]),
+            ]),
+            list([
+              list([
+              ]),
+              list([
+              ]),
+            ]),
+            list([
+              list([
+              ]),
+              list([
+              ]),
+            ]),
+            list([
+              list([
+              ]),
+              list([
+              ]),
+            ]),
+          ]),
+          'feedingBreak': 0,
+          'from': '00:00:00:00:00:06',
+          'isSpinning': 0,
+          'level': list([
+            58,
+            0,
+          ]),
+          'overfeeding': 0,
+          'partnerName': '',
+          'sollRegulation': 1,
+          'sync': '',
+          'title': 'FEEDER_DATA',
+          'to': 'USER',
+          'turnTimeFeeding': 0,
+          'weight': 12.51565505,
+        }),
+        'usrdta': dict({
+          'aqName': 'Mock Aquarium',
+          'build': list([
+            '1780398416000',
+            '1780391169576',
+          ]),
+          'demoUse': 0,
+          'dst': 1,
+          'emailAddr': '',
+          'firmwareAvailable': 0,
+          'firstStart': 0,
+          'from': '00:00:00:00:00:06',
+          'fstTime': 720,
+          'groupID': 0,
+          'host': 'eheimdigital',
+          'language': 'EN',
+          'latestAvailableRevision': list([
+            1032,
+            1032,
+            2046,
+            2046,
+          ]),
+          'liveTime': 0,
+          'meshing': 1,
+          'name': 'Mock autofeeder',
+          'netmode': 'ST',
+          'power': '9',
+          'remote': 0,
+          'revision': list([
+            1032,
+            1032,
+          ]),
+          'sstTime': 0,
+          'stMail': 0,
+          'stMailMode': 0,
+          'sysLED': 35,
+          'tID': 31,
+          'tankconfig': 'Feeder',
+          'timezone': 60,
+          'title': 'USRDTA',
+          'to': 'USER',
+          'unit': 0,
+          'usrName': '',
+          'version': 6,
+        }),
+      }),
     }),
     'entry': dict({
       'data': dict({
