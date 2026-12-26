@@ -1,4 +1,4 @@
-"""Support for Collection Image image."""
+"""Support for Image Collection images."""
 
 import logging
 from pathlib import Path
@@ -15,7 +15,10 @@ from homeassistant.components.media_player import (
     BrowseMedia,
     async_process_play_media_url,
 )
-from homeassistant.components.media_source import Unresolvable, async_resolve_media
+from homeassistant.components.media_source import (
+    async_get_media_image,
+    async_resolve_media,
+)
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -30,21 +33,24 @@ from .media import async_collection_images
 
 _LOGGER = logging.getLogger(__name__)
 
+PARALLEL_UPDATES = 1
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the Collection Image image entities."""
+    """Set up the Image Collection image entities."""
     async_add_entities([CollectionImageImageEntity(hass, entry)])
 
 
 class CollectionImageImageEntity(ImageEntity):
-    """Implement the image entity for Collection Image."""
+    """Implement the image entity for Image Collection."""
 
     path: Path | None
     _current_image_id: str | None = None
+    _image_content: bytes | None = None
     # The same image can come from more than one configured media item, so
     # navigation also tracks the index of the media item it comes from. After
     # select_image, the source is unknown.
@@ -62,6 +68,7 @@ class CollectionImageImageEntity(ImageEntity):
         """Set the entity to unavailable state."""
         self._attr_available = False
         self.path = None
+        self._image_content = None
         self._attr_image_url = Undefined
         self._cached_image = None
         self.async_write_ha_state()
@@ -165,6 +172,7 @@ class CollectionImageImageEntity(ImageEntity):
         """Clear the displayed image."""
         self._attr_image_last_updated = None
         self.path = None
+        self._image_content = None
         self._attr_image_url = Undefined
         self._attr_content_type = DEFAULT_CONTENT_TYPE
         self.async_write_ha_state()
@@ -174,8 +182,14 @@ class CollectionImageImageEntity(ImageEntity):
 
         self._cached_image = None
         try:
-            resolved = await async_resolve_media(self.hass, image_id, self.entity_id)
-        except Unresolvable as err:
+            # Camera and image entities resolve to a stream, so get a single
+            # image from them instead.
+            media_image = await async_get_media_image(self.hass, image_id)
+            if media_image is None:
+                resolved = await async_resolve_media(
+                    self.hass, image_id, self.entity_id
+                )
+        except HomeAssistantError as err:
             # Store the source together with the ID after the await, so
             # overlapping actions cannot mix up the two.
             self._current_image_id = image_id
@@ -192,6 +206,15 @@ class CollectionImageImageEntity(ImageEntity):
         self._current_image_id = image_id
         self._current_source = source
 
+        if media_image is not None:
+            self.path = None
+            self._image_content = media_image.content
+            self._attr_image_url = Undefined
+            self._attr_content_type = media_image.mime_type
+            self._attr_image_last_updated = dt_util.utcnow()
+            self.async_write_ha_state()
+            return
+
         try:
             valid_image_content_type(resolved.mime_type)
         except ImageContentTypeError as err:
@@ -206,6 +229,7 @@ class CollectionImageImageEntity(ImageEntity):
                 },
             ) from err
 
+        self._image_content = None
         if resolved.url:
             self.path = None
             self._attr_image_url = async_process_play_media_url(self.hass, resolved.url)
@@ -240,6 +264,8 @@ class CollectionImageImageEntity(ImageEntity):
     @override
     def image(self) -> bytes | None:
         """Return bytes of image."""
+        if self._image_content is not None:
+            return self._image_content
         if self.path:
             try:
                 return self.path.read_bytes()

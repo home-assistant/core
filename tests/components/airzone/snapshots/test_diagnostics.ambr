@@ -350,9 +350,6 @@
         'temp-set': 45,
         'temp-unit': 0,
       }),
-      'mqtt': dict({
-        'online': False,
-      }),
       'num-systems': 4,
       'num-zones': 8,
       'systems': dict({
@@ -429,10 +426,15 @@
           'problems': False,
         }),
       }),
-      'version': '1.62',
       'webserver': dict({
+        'api-feature-dhw': True,
+        'api-feature-iaq': False,
+        'api-feature-systems': True,
+        'api-feature-webserver': True,
+        'api-version': '1.62',
         'cloud-connected': False,
         'full-name': 'Airzone WebServer',
+        'http-quirks': False,
         'interface': 1,
         'mac': '**REDACTED**',
         'model': 'Airzone WebServer',

@@ -4,7 +4,10 @@ from collections.abc import Callable
 
 import probatio
 
-from homeassistant.components.climate import ATTR_PRESET_MODE, DOMAIN as CLIMATE_DOMAIN
+from homeassistant.components.climate import (
+    DOMAIN as CLIMATE_DOMAIN,
+    ClimateServiceArgument,
+)
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.water_heater import DOMAIN as WATER_HEATER_DOMAIN
 from homeassistant.core import HomeAssistant, SupportsResponse, callback
@@ -19,9 +22,13 @@ from .const import (
     CREDENTIAL_RULE_REVERSE_MAP,
     CREDENTIAL_TYPE_REVERSE_MAP,
     DOMAIN,
+    OPERATING_MODE_REVERSE_MAP,
     PRESET_SCENARIO_REVERSE_MAP,
+    SCHEDULE_CLEAR_ALL_INDEX,
+    SCHEDULE_USER_INDEX_MAX,
     SERVICE_CREDENTIAL_TYPES,
     USER_TYPE_REVERSE_MAP,
+    WEEKDAY_MAP,
     MatterService,
     MatterServiceArgument,
 )
@@ -67,7 +74,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
         "set_thermostat_preset",
         entity_domain=CLIMATE_DOMAIN,
         schema={
-            probatio.Optional(ATTR_PRESET_MODE): cv.string,
+            probatio.Optional(ClimateServiceArgument.PRESET_MODE): cv.string,
             probatio.Optional(ATTR_PRESET_SCENARIO): probatio.In(
                 PRESET_SCENARIO_REVERSE_MAP.keys()
             ),
@@ -90,7 +97,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
         "clear_thermostat_preset",
         entity_domain=CLIMATE_DOMAIN,
         schema={
-            probatio.Required(ATTR_PRESET_MODE): cv.string,
+            probatio.Required(ClimateServiceArgument.PRESET_MODE): cv.string,
         },
         func="async_clear_thermostat_preset",
     )
@@ -210,4 +217,170 @@ def async_setup_services(hass: HomeAssistant) -> None:
         },
         func="async_get_lock_credential_status",
         supports_response=SupportsResponse.ONLY,
+    )
+
+    # Lock services - Week day schedule management
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        MatterService.SET_WEEK_DAY_SCHEDULE,
+        entity_domain=LOCK_DOMAIN,
+        schema={
+            probatio.Required(MatterServiceArgument.WEEK_DAY_INDEX): probatio.All(
+                probatio.Coerce(int), probatio.Range(min=1, max=253)
+            ),
+            probatio.Required(MatterServiceArgument.USER_INDEX): probatio.All(
+                probatio.Coerce(int), probatio.Range(min=1, max=SCHEDULE_USER_INDEX_MAX)
+            ),
+            probatio.Required(MatterServiceArgument.DAYS): probatio.All(
+                probatio.EnsureList(),
+                [probatio.In(WEEKDAY_MAP)],
+                probatio.Length(min=1),
+            ),
+            probatio.Required(MatterServiceArgument.START_TIME): cv.time,
+            probatio.Required(MatterServiceArgument.END_TIME): cv.time,
+        },
+        func="async_set_week_day_schedule",
+        admin_only=True,
+    )
+
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        MatterService.GET_WEEK_DAY_SCHEDULE,
+        entity_domain=LOCK_DOMAIN,
+        schema={
+            probatio.Required(MatterServiceArgument.WEEK_DAY_INDEX): probatio.All(
+                probatio.Coerce(int), probatio.Range(min=1, max=253)
+            ),
+            probatio.Required(MatterServiceArgument.USER_INDEX): probatio.All(
+                probatio.Coerce(int), probatio.Range(min=1, max=SCHEDULE_USER_INDEX_MAX)
+            ),
+        },
+        func="async_get_week_day_schedule",
+        supports_response=SupportsResponse.ONLY,
+    )
+
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        MatterService.CLEAR_WEEK_DAY_SCHEDULE,
+        entity_domain=LOCK_DOMAIN,
+        schema={
+            probatio.Required(MatterServiceArgument.WEEK_DAY_INDEX): probatio.All(
+                probatio.Coerce(int),
+                probatio.Range(min=1, max=SCHEDULE_CLEAR_ALL_INDEX),
+            ),
+            probatio.Required(MatterServiceArgument.USER_INDEX): probatio.All(
+                probatio.Coerce(int),
+                probatio.Range(min=1, max=SCHEDULE_USER_INDEX_MAX),
+            ),
+        },
+        func="async_clear_week_day_schedule",
+        admin_only=True,
+    )
+
+    # Lock services - Year day schedule management
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        MatterService.SET_YEAR_DAY_SCHEDULE,
+        entity_domain=LOCK_DOMAIN,
+        schema={
+            probatio.Required(MatterServiceArgument.YEAR_DAY_INDEX): probatio.All(
+                probatio.Coerce(int), probatio.Range(min=1, max=253)
+            ),
+            probatio.Required(MatterServiceArgument.USER_INDEX): probatio.All(
+                probatio.Coerce(int), probatio.Range(min=1, max=SCHEDULE_USER_INDEX_MAX)
+            ),
+            probatio.Required(MatterServiceArgument.START_DATE_TIME): cv.datetime,
+            probatio.Required(MatterServiceArgument.END_DATE_TIME): cv.datetime,
+        },
+        func="async_set_year_day_schedule",
+        admin_only=True,
+    )
+
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        MatterService.GET_YEAR_DAY_SCHEDULE,
+        entity_domain=LOCK_DOMAIN,
+        schema={
+            probatio.Required(MatterServiceArgument.YEAR_DAY_INDEX): probatio.All(
+                probatio.Coerce(int), probatio.Range(min=1, max=253)
+            ),
+            probatio.Required(MatterServiceArgument.USER_INDEX): probatio.All(
+                probatio.Coerce(int), probatio.Range(min=1, max=SCHEDULE_USER_INDEX_MAX)
+            ),
+        },
+        func="async_get_year_day_schedule",
+        supports_response=SupportsResponse.ONLY,
+    )
+
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        MatterService.CLEAR_YEAR_DAY_SCHEDULE,
+        entity_domain=LOCK_DOMAIN,
+        schema={
+            probatio.Required(MatterServiceArgument.YEAR_DAY_INDEX): probatio.All(
+                probatio.Coerce(int),
+                probatio.Range(min=1, max=SCHEDULE_CLEAR_ALL_INDEX),
+            ),
+            probatio.Required(MatterServiceArgument.USER_INDEX): probatio.All(
+                probatio.Coerce(int),
+                probatio.Range(min=1, max=SCHEDULE_USER_INDEX_MAX),
+            ),
+        },
+        func="async_clear_year_day_schedule",
+        admin_only=True,
+    )
+
+    # Lock services - Holiday schedule management (lock-wide, no user_index)
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        MatterService.SET_HOLIDAY_SCHEDULE,
+        entity_domain=LOCK_DOMAIN,
+        schema={
+            probatio.Required(MatterServiceArgument.HOLIDAY_INDEX): probatio.All(
+                probatio.Coerce(int), probatio.Range(min=1, max=253)
+            ),
+            probatio.Required(MatterServiceArgument.START_DATE_TIME): cv.datetime,
+            probatio.Required(MatterServiceArgument.END_DATE_TIME): cv.datetime,
+            probatio.Required(MatterServiceArgument.OPERATING_MODE): probatio.In(
+                OPERATING_MODE_REVERSE_MAP.keys()
+            ),
+        },
+        func="async_set_holiday_schedule",
+        admin_only=True,
+    )
+
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        MatterService.GET_HOLIDAY_SCHEDULE,
+        entity_domain=LOCK_DOMAIN,
+        schema={
+            probatio.Required(MatterServiceArgument.HOLIDAY_INDEX): probatio.All(
+                probatio.Coerce(int), probatio.Range(min=1, max=253)
+            ),
+        },
+        func="async_get_holiday_schedule",
+        supports_response=SupportsResponse.ONLY,
+    )
+
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        MatterService.CLEAR_HOLIDAY_SCHEDULE,
+        entity_domain=LOCK_DOMAIN,
+        schema={
+            probatio.Required(MatterServiceArgument.HOLIDAY_INDEX): probatio.All(
+                probatio.Coerce(int),
+                probatio.Range(min=1, max=SCHEDULE_CLEAR_ALL_INDEX),
+            ),
+        },
+        func="async_clear_holiday_schedule",
+        admin_only=True,
     )

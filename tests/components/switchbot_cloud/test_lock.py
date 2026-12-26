@@ -25,6 +25,8 @@ from . import configure_integration
         ("Lock Vision Pro", 5),
         ("Smart Lock Pro Wifi", 6),
         ("Smart Lock Ultra Max", 7),
+        ("Smart Lock Nano", 8),
+        ("Smart SwitchBot UWB Lock", 9),
     ],
 )
 async def test_lock(
@@ -77,6 +79,8 @@ async def test_lock(
         ("Smart Lock Ultra", 2),
         ("Smart Lock Ultra Max", 3),
         ("Smart Lock Pro Wifi", 5),
+        ("Smart Lock Nano", 6),
+        ("Smart SwitchBot UWB Lock", 7),
     ],
 )
 async def test_lock_open(

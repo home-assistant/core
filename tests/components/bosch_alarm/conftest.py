@@ -4,8 +4,8 @@ from collections.abc import Generator
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
-from bosch_alarm_mode2.const import PANEL_FAMILY, PanelModel
-from bosch_alarm_mode2.panel import Area, Door, Output, Point
+from bosch_alarm_mode2.const import PANEL_FAMILY, PanelFeature, PanelModel
+from bosch_alarm_mode2.panel import Area, Door, Output, Panel, Point
 from bosch_alarm_mode2.utils import Observable
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -74,6 +74,14 @@ def panel_model(model: str) -> PanelModel | None:
 
 
 @pytest.fixture
+def supported_features(model: str) -> PanelFeature:
+    """Return the features supported by the panel."""
+    if model == "b5512":
+        return PanelFeature.PART_ARM_INSTANT | PanelFeature.POINT_BYPASS
+    return PanelFeature.PANIC_ALARM | PanelFeature.POINT_BYPASS
+
+
+@pytest.fixture
 def serial_number(model: str) -> str | None:
     """Return extra config entry data."""
     if model == "b5512":
@@ -110,6 +118,9 @@ def points() -> Generator[dict[int, Point]]:
         mock.status_observer = AsyncMock(spec=Observable)
         mock.is_open.return_value = False
         mock.is_normal.return_value = True
+        mock.is_bypassed.return_value = False
+        # Only the first point can be bypassed by the configured user.
+        mock.is_bypassable.return_value = i == 0
         points[i] = mock
     return points
 
@@ -168,6 +179,7 @@ def mock_panel(
     points: dict[int, AsyncMock],
     panel_model: str,
     serial_number: str | None,
+    supported_features: PanelFeature,
 ) -> Generator[AsyncMock]:
     """Define a fixture to set up Bosch Alarm."""
     with (
@@ -176,12 +188,21 @@ def mock_panel(
         ) as mock_panel,
         patch("homeassistant.components.bosch_alarm.config_flow.Panel", new=mock_panel),
     ):
+        # Autospec turns the load selector constants into mocks.
+        mock_panel.configure_mock(
+            **{
+                name: value
+                for name, value in vars(Panel).items()
+                if name.startswith("LOAD_")
+            }
+        )
         client = mock_panel.return_value
         client.areas = {1: area}
         client.doors = {1: door}
         client.outputs = {1: output}
         client.points = points
         client.model = panel_model
+        client.supported_features = supported_features
         client.faults = []
         client.events = []
         client.panel_faults_ids = []

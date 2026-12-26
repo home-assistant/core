@@ -26,8 +26,8 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.habitica.const import DOMAIN
 from homeassistant.components.todo import (
     DOMAIN as TODO_DOMAIN,
+    TodoService,
     TodoServiceArgument,
-    TodoServices,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform, TargetKey
@@ -90,7 +90,7 @@ async def test_todo_items(
 
     result = await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.GET_ITEMS,
+        TodoService.GET_ITEMS,
         {},
         target={TargetKey.ENTITY_ID: entity_id},
         blocking=True,
@@ -127,7 +127,7 @@ async def test_complete_todo_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {TodoServiceArgument.ITEM: uid, TodoServiceArgument.STATUS: "completed"},
         target={TargetKey.ENTITY_ID: entity_id},
         blocking=True,
@@ -167,7 +167,7 @@ async def test_uncomplete_todo_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {TodoServiceArgument.ITEM: uid, TodoServiceArgument.STATUS: "needs_action"},
         target={TargetKey.ENTITY_ID: entity_id},
         blocking=True,
@@ -225,7 +225,7 @@ async def test_complete_todo_item_exception(
     ):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.UPDATE_ITEM,
+            TodoService.UPDATE_ITEM,
             {TodoServiceArgument.ITEM: uid, TodoServiceArgument.STATUS: status},
             target={TargetKey.ENTITY_ID: "todo.test_user_to_do_s"},
             blocking=True,
@@ -322,7 +322,7 @@ async def test_update_todo_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         service_data,
         target={TargetKey.ENTITY_ID: entity_id},
         blocking=True,
@@ -366,7 +366,7 @@ async def test_update_todo_item_exception(
     with pytest.raises(expected_exception=expected_exception, match=exc_msg):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.UPDATE_ITEM,
+            TodoService.UPDATE_ITEM,
             {
                 TodoServiceArgument.ITEM: uid,
                 TodoServiceArgument.RENAME: "test-summary",
@@ -393,7 +393,7 @@ async def test_add_todo_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         {
             TodoServiceArgument.ITEM: "test-summary",
             TodoServiceArgument.DESCRIPTION: "test-description",
@@ -453,7 +453,7 @@ async def test_add_todo_item_exception(
     ):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.ADD_ITEM,
+            TodoService.ADD_ITEM,
             {
                 TodoServiceArgument.ITEM: "test-summary",
                 TodoServiceArgument.DESCRIPTION: "test-description",
@@ -480,7 +480,7 @@ async def test_delete_todo_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.REMOVE_ITEM,
+        TodoService.REMOVE_ITEM,
         {TodoServiceArgument.ITEM: uid},
         target={TargetKey.ENTITY_ID: "todo.test_user_to_do_s"},
         blocking=True,
@@ -529,7 +529,7 @@ async def test_delete_todo_item_exception(
     ):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.REMOVE_ITEM,
+            TodoService.REMOVE_ITEM,
             {TodoServiceArgument.ITEM: uid},
             target={TargetKey.ENTITY_ID: "todo.test_user_to_do_s"},
             blocking=True,
@@ -550,7 +550,7 @@ async def test_delete_completed_todo_items(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.REMOVE_COMPLETED_ITEMS,
+        TodoService.REMOVE_COMPLETED_ITEMS,
         {},
         target={TargetKey.ENTITY_ID: "todo.test_user_to_do_s"},
         blocking=True,
@@ -597,7 +597,7 @@ async def test_delete_completed_todo_items_exception(
     ):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.REMOVE_COMPLETED_ITEMS,
+            TodoService.REMOVE_COMPLETED_ITEMS,
             {},
             target={TargetKey.ENTITY_ID: "todo.test_user_to_do_s"},
             blocking=True,
@@ -804,7 +804,7 @@ async def test_next_due_date(
 
     result = await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.GET_ITEMS,
+        TodoService.GET_ITEMS,
         {},
         target={TargetKey.ENTITY_ID: dailies_entity},
         blocking=True,

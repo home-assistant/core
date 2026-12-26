@@ -9,10 +9,10 @@
   "codeowners": [
     "@markperdue",
     "@webdjoe",
-    "@thegardenmonkey",
+    "@TheGardenMonkey",
     "@cdnninja",
     "@iprak",
-    "@sapuseven"
+    "@SapuSeven"
   ],
   "config_flow": true,
   "connectivity": ["cloud"],
@@ -21,6 +21,6 @@
   "integration_type": "hub",
   "iot_class": "cloud_polling",
   "loggers": ["pyvesync"],
-  "quality_scale": "bronze",
+  "quality_scale": "silver",
   "requirements": ["pyvesync==3.6.0"]
 }

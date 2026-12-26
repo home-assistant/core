@@ -91,7 +91,7 @@ async def async_get_config_entry_diagnostics(
             last_error = repr(rpc_coordinator.device.last_error)
 
     if isinstance(device_status, dict):
-        device_status = async_redact_data(device_status, ["ssid"])
+        device_status = async_redact_data(device_status, ["ssid", "bssid"])
 
     return {
         "entry": async_redact_data(entry.as_dict(), TO_REDACT),

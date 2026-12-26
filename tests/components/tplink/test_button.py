@@ -22,10 +22,10 @@ from homeassistant.components.tplink.const import DOMAIN
 from homeassistant.components.tplink.entity import EXCLUDED_FEATURES
 from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
     CONF_HOST,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -459,7 +459,7 @@ async def test_ptz_preset_buttons_follow_camera(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == expected_state
-    assert state.attributes[ATTR_FRIENDLY_NAME] == expected_name
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == expected_name
 
 
 async def test_ptz_preset_buttons_on_hub_cameras(

@@ -102,6 +102,7 @@ async def test_invalid_password(hass: HomeAssistant, client: AsyncMock) -> None:
         ),
     ],
 )
+@pytest.mark.parametrize("config_entry_version", [1])
 async def test_migrate_1_2(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,

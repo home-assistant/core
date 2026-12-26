@@ -21,7 +21,11 @@ from probatio import Key
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PLATFORM, Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import (
+    area_registry as ar,
+    entity_registry as er,
+    floor_registry as fr,
+)
 from homeassistant.helpers.storage import Store
 from homeassistant.util.ulid import ulid_now
 
@@ -35,9 +39,12 @@ from . import migration
 from .const import CONF_DATA, CONF_ENTITY
 from .entity_store_schema import KnxEntityData
 from .entity_store_validation import (
+    EntityRegistryOptions,
     EntityStoreValidationException,
+    async_validate_registry_options,
     validate_entity_data,
 )
+from .entity_suggestions.const import SuggestedArea
 from .expose_controller import (
     ExposeConfig,
     KNXExposeStoreConfigModel,
@@ -75,6 +82,24 @@ class KNXConfigStoreModel(TypedDict):
     entities: KNXEntityStoreModel
     expose: KNXExposeStoreModel
     time_server: KNXTimeServerStoreModel
+
+
+@callback
+def _async_get_or_create_area(hass: HomeAssistant, area: SuggestedArea) -> str:
+    """Return the id of the suggested area, creating it if missing.
+
+    An existing area is returned unchanged. A new area is put on the suggested
+    floor if it exists; floors are never created, as HA floors may be named
+    differently than in ETS.
+    """
+    area_registry = ar.async_get(hass)
+    if (entry := area_registry.async_get_area_by_name(area["name"])) is not None:
+        return entry.id
+    floor_id = area["floor_id"]
+    if floor_id is not None and fr.async_get(hass).async_get_floor(floor_id) is None:
+        # deleted since the suggestion was made
+        floor_id = None
+    return area_registry.async_create(area["name"], floor_id=floor_id).id
 
 
 def to_storage_dict(data: KnxEntityData[Any]) -> dict[str, Any]:
@@ -294,9 +319,19 @@ class KNXConfigStore:
         return validated
 
     async def create_entity(
-        self, platform: Platform, data: KnxEntityData[Any]
+        self,
+        platform: Platform,
+        data: KnxEntityData[Any],
+        registry_options: EntityRegistryOptions | None = None,
     ) -> str | None:
-        """Create a new entity."""
+        """Create a new entity.
+
+        Raise EntityStoreValidationException before anything is created if the
+        registry options can't be applied.
+        """
+        area, device_class = await async_validate_registry_options(
+            self.hass, platform, registry_options, data
+        )
         platform_controller = self._platform_controllers[platform]
         unique_id = f"knx_es_{ulid_now()}"
         await platform_controller.create_entity(unique_id, data)
@@ -307,7 +342,31 @@ class KNXConfigStore:
         await self._store.async_save(self.data)
 
         entity_registry = er.async_get(self.hass)
-        return entity_registry.async_get_entity_id(platform, DOMAIN, unique_id)
+        entity_id = entity_registry.async_get_entity_id(platform, DOMAIN, unique_id)
+        if entity_id is None:
+            return None
+        updates: dict[str, Any] = {}
+        if device_class is not None:
+            updates["device_class"] = device_class
+        if area is not None:
+            area_id = (
+                area
+                if isinstance(area, str)
+                else _async_get_or_create_area(self.hass, area)
+            )
+            # an area deleted meanwhile is left out, as deleting it clears it anyway
+            if ar.async_get(self.hass).async_get_area(area_id):
+                updates["area_id"] = area_id
+        if not updates:
+            return entity_id
+        entry = entity_registry.async_update_entity(entity_id, **updates)
+        if "area_id" in updates:
+            # the id was generated without the area, which may be part of it
+            entity_id = entity_registry.async_update_entity(
+                entity_id,
+                new_entity_id=entity_registry.async_regenerate_entity_id(entry),
+            ).entity_id
+        return entity_id
 
     @callback
     def get_entity_config(self, entity_id: str) -> dict[str, Any]:

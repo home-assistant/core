@@ -7,17 +7,22 @@ from freezegun.api import FrozenDateTimeFactory
 import probatio
 import prowlpy
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import notify
 from homeassistant.components.notify import NotifyService, NotifyServiceArgument
 from homeassistant.components.prowl.const import DOMAIN
 from homeassistant.components.prowl.services import ProwlService, ProwlServiceArgument
-from homeassistant.config_entries import SOURCE_IMPORT
+from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntryState
 from homeassistant.const import CONF_API_KEY, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 
 from .conftest import ENTITY_ID, TEST_API_KEY
 
@@ -30,6 +35,26 @@ EXPECTED_SEND_PARAMETERS = {
     "priority": 0,
     "url": None,
 }
+
+
+@pytest.mark.usefixtures("mock_prowlpy", "prowl_notification_entity")
+async def test_setup(
+    hass: HomeAssistant,
+    mock_prowlpy_config_entry: MockConfigEntry,
+    snapshot: SnapshotAssertion,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Snapshot test states of notify platform."""
+    assert mock_prowlpy_config_entry.state is ConfigEntryState.LOADED
+
+    await snapshot_platform(
+        hass, entity_registry, snapshot, mock_prowlpy_config_entry.entry_id
+    )
+
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, mock_prowlpy_config_entry.entry_id), mock_prowlpy_config_entry.entry_id
+    ) == snapshot(name="DeviceInfo")
 
 
 @pytest.mark.usefixtures("configure_prowl_through_yaml")
@@ -233,7 +258,7 @@ async def test_other_exception_send_notification(
     ("service_data", "expected_send_parameters"),
     [
         pytest.param(
-            {notify.ATTR_MESSAGE: "Test Notification"},
+            {ProwlServiceArgument.MESSAGE: "Test Notification"},
             {
                 "application": "Home-Assistant",
                 "event": notify.ATTR_TITLE_DEFAULT,
@@ -245,8 +270,8 @@ async def test_other_exception_send_notification(
         ),
         pytest.param(
             {
-                notify.ATTR_MESSAGE: "Test Notification",
-                notify.ATTR_TITLE: "Test Title",
+                ProwlServiceArgument.MESSAGE: "Test Notification",
+                ProwlServiceArgument.TITLE: "Test Title",
                 "priority": "emergency",
                 "url": "https://www.home-assistant.io",
             },
@@ -260,7 +285,7 @@ async def test_other_exception_send_notification(
             id="all_options",
         ),
         pytest.param(
-            {notify.ATTR_MESSAGE: "Test Notification", "priority": "very_low"},
+            {ProwlServiceArgument.MESSAGE: "Test Notification", "priority": "very_low"},
             {
                 "application": "Home-Assistant",
                 "event": notify.ATTR_TITLE_DEFAULT,
@@ -272,7 +297,7 @@ async def test_other_exception_send_notification(
         ),
         pytest.param(
             {
-                notify.ATTR_MESSAGE: "Test Notification",
+                ProwlServiceArgument.MESSAGE: "Test Notification",
                 "url": "shortcuts://run-shortcut?name=Lights",
             },
             {

@@ -25,8 +25,8 @@ from homeassistant.helpers.entity import get_capability, get_supported_features
 from homeassistant.helpers.typing import ConfigType, TemplateVarsType
 
 from .const import (
-    ATTR_HVAC_MODE,
-    ATTR_PRESET_MODE,
+    CONF_HVAC_MODE,
+    CONF_PRESET_MODE,
     DOMAIN,
     HVAC_MODES,
     ClimateEntityCapabilityAttribute,
@@ -40,7 +40,7 @@ HVAC_MODE_CONDITION = DEVICE_CONDITION_BASE_SCHEMA.extend(
     {
         probatio.Required(CONF_ENTITY_ID): cv.entity_id_or_uuid,
         probatio.Required(CONF_TYPE): "is_hvac_mode",
-        probatio.Required(ATTR_HVAC_MODE): probatio.In(HVAC_MODES),
+        probatio.Required(CONF_HVAC_MODE): probatio.In(HVAC_MODES),
     }
 )
 
@@ -48,7 +48,7 @@ PRESET_MODE_CONDITION = DEVICE_CONDITION_BASE_SCHEMA.extend(
     {
         probatio.Required(CONF_ENTITY_ID): cv.entity_id_or_uuid,
         probatio.Required(CONF_TYPE): "is_preset_mode",
-        probatio.Required(ATTR_PRESET_MODE): str,
+        probatio.Required(CONF_PRESET_MODE): str,
     }
 )
 
@@ -101,11 +101,11 @@ def async_condition_from_config(
             return False
 
         if config[CONF_TYPE] == "is_hvac_mode":
-            return bool(state.state == config[ATTR_HVAC_MODE])
+            return bool(state.state == config[CONF_HVAC_MODE])
 
         return bool(
             state.attributes.get(ClimateEntityStateAttribute.PRESET_MODE)
-            == config[ATTR_PRESET_MODE]
+            == config[CONF_PRESET_MODE]
         )
 
     return test_is_state
@@ -134,7 +134,7 @@ async def async_get_condition_capabilities(
             )
         except HomeAssistantError:
             hvac_modes = []
-        fields[probatio.Required(ATTR_HVAC_MODE)] = probatio.In(hvac_modes)
+        fields[probatio.Required(CONF_HVAC_MODE)] = probatio.In(hvac_modes)
 
     elif condition_type == "is_preset_mode":
         try:
@@ -151,6 +151,6 @@ async def async_get_condition_capabilities(
             )
         except HomeAssistantError:
             preset_modes = []
-        fields[probatio.Required(ATTR_PRESET_MODE)] = probatio.In(preset_modes)
+        fields[probatio.Required(CONF_PRESET_MODE)] = probatio.In(preset_modes)
 
     return {"extra_fields": probatio.Schema(fields)}

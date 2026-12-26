@@ -11,7 +11,7 @@ from pytest_homeassistant.common import (
 )
 
 from homeassistant import config as hass_config
-from homeassistant.components.group import DOMAIN, SERVICE_RELOAD, light as group
+from homeassistant.components.group import DOMAIN, GroupService, light as group
 from homeassistant.components.light import (
     DOMAIN as LIGHT_DOMAIN,
     EFFECT_OFF,
@@ -735,6 +735,7 @@ async def test_white(hass: HomeAssistant) -> None:
         "white",
     ]
 
+    service_call_events = async_capture_events(hass, EVENT_CALL_SERVICE)
     await hass.services.async_call(
         "light",
         "turn_on",
@@ -742,6 +743,12 @@ async def test_white(hass: HomeAssistant) -> None:
         blocking=True,
     )
     await hass.async_block_till_done()
+
+    assert service_call_events[-1].data["service_data"] == {
+        TargetKey.ENTITY_ID: ["light.test1", "light.test2"],
+        LightServiceArgument.WHITE: True,
+        LightServiceArgument.BRIGHTNESS: 128,
+    }
 
     state = hass.states.get("light.light_group")
     assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "white"
@@ -1721,7 +1728,7 @@ async def test_reload(hass: HomeAssistant) -> None:
     with patch.object(hass_config, "YAML_CONFIG_FILE", yaml_path):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_RELOAD,
+            GroupService.RELOAD,
             {},
             blocking=True,
         )
@@ -1759,7 +1766,7 @@ async def test_reload_with_platform_not_setup(hass: HomeAssistant) -> None:
     with patch.object(hass_config, "YAML_CONFIG_FILE", yaml_path):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_RELOAD,
+            GroupService.RELOAD,
             {},
             blocking=True,
         )
@@ -1794,7 +1801,7 @@ async def test_reload_with_base_integration_platform_not_setup(
     with patch.object(hass_config, "YAML_CONFIG_FILE", yaml_path):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_RELOAD,
+            GroupService.RELOAD,
             {},
             blocking=True,
         )

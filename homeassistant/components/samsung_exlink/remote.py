@@ -7,10 +7,9 @@ from typing import Any, override
 from samsung_exlink import Key, TVState
 
 from homeassistant.components.remote import (
-    ATTR_DELAY_SECS,
-    ATTR_NUM_REPEATS,
     DEFAULT_DELAY_SECS,
     RemoteEntity,
+    RemoteServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
@@ -99,9 +98,9 @@ class SamsungExLinkRemote(CoordinatorEntity[SamsungExLinkCoordinator], RemoteEnt
                 )
             keys.append(KEY_MAP[name])
 
-        delay_secs = kwargs.get(ATTR_DELAY_SECS, DEFAULT_DELAY_SECS)
+        delay_secs = kwargs.get(RemoteServiceArgument.DELAY_SECS, DEFAULT_DELAY_SECS)
         first_command = True
-        for _ in range(kwargs[ATTR_NUM_REPEATS]):
+        for _ in range(kwargs[RemoteServiceArgument.NUM_REPEATS]):
             for key in keys:
                 if not first_command:
                     await asyncio.sleep(delay_secs)

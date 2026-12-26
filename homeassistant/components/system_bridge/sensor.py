@@ -1,5 +1,6 @@
 """Support for System Bridge sensors."""
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -38,10 +39,13 @@ from homeassistant.const import (
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_platform, entity_registry as er
+from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 from homeassistant.util import dt as dt_util
 
+from .const import DOMAIN
 from .coordinator import SystemBridgeConfigEntry, SystemBridgeDataUpdateCoordinator
 from .data import SystemBridgeData
 from .entity import SystemBridgeEntity, async_remove_gone_entities
@@ -83,15 +87,21 @@ def battery_state(state: BatteryState | None) -> str | None:
     return state
 
 
+def battery_id(battery: BatteryInfo) -> str:
+    """Return the ID of a battery that stays the same when it reconnects."""
+    # On Linux the name is the kernel's, which can change when a device reconnects
+    return battery.serial or battery.name
+
+
 def with_battery(func) -> Callable:
     """Wrap a function to ensure a battery is available."""
 
-    def wrapper(data: SystemBridgeData, name: str) -> StateType:
+    def wrapper(data: SystemBridgeData, id_: str) -> StateType:
         """Wrap a function to ensure a battery is available."""
         if not data.battery:
             return None
         for battery in data.battery.batteries:
-            if battery.name == name:
+            if battery_id(battery) == id_:
                 return func(battery)
         return None
 
@@ -114,13 +124,13 @@ def battery_info_sensor_types(
     battery: BatteryInfo,
 ) -> list[SystemBridgeSensorEntityDescription]:
     """Return the sensor descriptions for a battery."""
-    name = battery.name
-    placeholders = {"battery": battery.model or name}
+    id_ = battery_id(battery)
+    placeholders = {"battery": battery.model or battery.name}
     # The main battery sensors already cover the system's own battery
     enabled_default = battery.scope == BatteryScope.DEVICE
     return [
         SystemBridgeSensorEntityDescription(
-            key=f"battery_{name}",
+            key=f"battery_{id_}",
             translation_key="battery_info",
             translation_placeholders=placeholders,
             entity_registry_enabled_default=enabled_default,
@@ -128,16 +138,16 @@ def battery_info_sensor_types(
             state_class=SensorStateClass.MEASUREMENT,
             native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
             suggested_display_precision=0,
-            value=lambda data, k=name: battery_info_percentage(data, k),
+            value=lambda data, k=id_: battery_info_percentage(data, k),
         ),
         SystemBridgeSensorEntityDescription(
-            key=f"battery_{name}_state",
+            key=f"battery_{id_}_state",
             translation_key="battery_info_state",
             translation_placeholders=placeholders,
             entity_registry_enabled_default=enabled_default,
             device_class=SensorDeviceClass.ENUM,
             options=BATTERY_STATE_OPTIONS,
-            value=lambda data, k=name: battery_info_state(data, k),
+            value=lambda data, k=id_: battery_info_state(data, k),
         ),
     ]
 
@@ -1240,17 +1250,56 @@ async def async_setup_entry(
     _async_update_dynamic_sensors()
     entry.async_on_unload(coordinator.async_add_listener(_async_update_dynamic_sensors))
 
+    platform = entity_platform.async_get_current_platform()
     known_battery_sensors: set[str] = set()
+    pending_battery_sensors: dict[str, SystemBridgeSensor] = {}
 
     @callback
-    def _async_add_battery_sensors() -> None:
-        """Add battery sensors not seen before."""
+    def _async_update_battery_sensors() -> None:
+        """Add sensors for new batteries, removing those of gone ones."""
         if not (battery_data := coordinator.data.battery):
             return
-        new_descriptions = [
+        entity_registry = er.async_get(hass)
+        replaced: list[Entity] = []
+        # Batteries with a serial were keyed on their name before. Live sensors
+        # look their battery up by name, so they're replaced once moved
+        for battery in battery_data.batteries:
+            if not battery.serial:
+                continue
+            for suffix in ("", "_state"):
+                old_unique_id = f"{entry.unique_id}_battery_{battery.name}{suffix}"
+                new_unique_id = f"{entry.unique_id}_battery_{battery.serial}{suffix}"
+                if (
+                    entity_id := entity_registry.async_get_entity_id(
+                        SENSOR_DOMAIN, DOMAIN, old_unique_id
+                    )
+                ) and not entity_registry.async_get_entity_id(
+                    SENSOR_DOMAIN, DOMAIN, new_unique_id
+                ):
+                    entity_registry.async_update_entity(
+                        entity_id, new_unique_id=new_unique_id
+                    )
+                    known_battery_sensors.discard(f"battery_{battery.name}{suffix}")
+                    if live_entity := platform.entities.get(entity_id):
+                        replaced.append(live_entity)
+
+        descriptions = [
             description
             for battery in battery_data.batteries
             for description in battery_info_sensor_types(battery)
+        ]
+        removed_keys = async_remove_gone_entities(
+            entry,
+            SENSOR_DOMAIN,
+            ("battery_info",),
+            {description.key for description in descriptions},
+        )
+        known_battery_sensors.difference_update(removed_keys)
+        for key in removed_keys:
+            pending_battery_sensors.pop(key, None)
+        new_descriptions = [
+            description
+            for description in descriptions
             if description.key not in known_battery_sensors
         ]
         if not new_descriptions:
@@ -1258,13 +1307,37 @@ async def async_setup_entry(
         known_battery_sensors.update(
             description.key for description in new_descriptions
         )
-        async_add_entities(
+        new_entities = [
             SystemBridgeSensor(coordinator, description, entry.data[CONF_PORT])
             for description in new_descriptions
+        ]
+        if not replaced:
+            async_add_entities(new_entities)
+            return
+        pending_battery_sensors.update(
+            (entity.entity_description.key, entity) for entity in new_entities
         )
 
-    _async_add_battery_sensors()
-    entry.async_on_unload(coordinator.async_add_listener(_async_add_battery_sensors))
+        async def _async_replace_battery_sensors() -> None:
+            # The replacements take the moved registry entries, which a live
+            # entity would still hold
+            await asyncio.gather(
+                *(entity.async_remove(force_remove=True) for entity in replaced)
+            )
+            # Skip those whose battery went while the live ones were removed
+            async_add_entities(
+                [
+                    entity
+                    for entity in new_entities
+                    if pending_battery_sensors.pop(entity.entity_description.key, None)
+                    is entity
+                ]
+            )
+
+        entry.async_create_task(hass, _async_replace_battery_sensors())
+
+    _async_update_battery_sensors()
+    entry.async_on_unload(coordinator.async_add_listener(_async_update_battery_sensors))
 
 
 class SystemBridgeSensor(SystemBridgeEntity, SensorEntity):

@@ -4,7 +4,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN
 from homeassistant.components.flux_led.const import DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, CONF_HOST, CONF_NAME
+from homeassistant.const import CONF_HOST, CONF_NAME, TargetKey
 from homeassistant.core import HomeAssistant
 
 from . import (
@@ -38,7 +38,7 @@ async def test_button_reboot(hass: HomeAssistant) -> None:
     assert hass.states.get(entity_id)
 
     await hass.services.async_call(
-        BUTTON_DOMAIN, "press", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        BUTTON_DOMAIN, "press", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     switch.async_reboot.assert_called_once()
 
@@ -56,7 +56,7 @@ async def test_button_unpair_remotes_bulb(hass: HomeAssistant) -> None:
     assert hass.states.get(entity_id)
 
     await hass.services.async_call(
-        BUTTON_DOMAIN, "press", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        BUTTON_DOMAIN, "press", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     bulb.async_unpair_remotes.assert_called_once()
 
@@ -74,6 +74,6 @@ async def test_button_unpair_remotes_smart_switch(hass: HomeAssistant) -> None:
     assert hass.states.get(entity_id)
 
     await hass.services.async_call(
-        BUTTON_DOMAIN, "press", {ATTR_ENTITY_ID: entity_id}, blocking=True
+        BUTTON_DOMAIN, "press", {TargetKey.ENTITY_ID: entity_id}, blocking=True
     )
     switch.async_unpair_remotes.assert_called_once()

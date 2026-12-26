@@ -1059,6 +1059,80 @@ async def test_unreachable_adapter_is_logged_at_info(
     ) in caplog.record_tuples
 
 
+@pytest.mark.usefixtures("mock_get_unit")
+async def test_silent_link_is_reconnected(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_connection: MockModbusConnection,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test only three silent polls in a row on one link drop it."""
+    mock_config_entry.add_to_hass(hass)
+    unit = mock_connection.for_unit(1)
+    silent = ModbusTimeoutError("silent")
+    unit.fail_requests(silent)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    async def poll(error: ModbusError | None) -> bool:
+        unit.fail_requests(error)
+        freezer.tick(timedelta(seconds=SCAN_INTERVAL))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        return unit.connected
+
+    connected = [
+        await poll(silent),
+        await poll(ModbusError("busy")),
+        await poll(silent),
+        await poll(None),
+        await poll(silent),
+        await poll(silent),
+        await poll(silent),
+        await poll(None),
+        await poll(silent),
+        await poll(silent),
+    ]
+    mock_connection.simulate_connection_lost()
+    connected.append(await poll(silent))
+
+    assert connected == [
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+        False,
+        True,
+        True,
+        True,
+        True,
+    ]
+
+
+async def test_failed_teardown_still_reports_unreachable(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+    mock_connection: MockModbusConnection,
+    init_integration: MockConfigEntry,
+) -> None:
+    """Test a link that fails to tear down still reads as unreachable."""
+    unit = mock_connection.for_unit(1)
+    unit.fail_requests(ModbusTimeoutError("silent"))
+    with patch.object(
+        unit, "disconnect", side_effect=ModbusConnectionError("teardown")
+    ) as mock_disconnect:
+        for _ in range(3):
+            freezer.tick(timedelta(seconds=SCAN_INTERVAL))
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_disconnect.assert_awaited_once()
+    assert "Unexpected error" not in caplog.text
+
+
 async def test_component_failure_is_logged_once_until_it_recovers(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,

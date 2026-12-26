@@ -1,7 +1,5 @@
 """Entity base tests for iAquaLink."""
 
-from __future__ import annotations
-
 from iaqualink.client import AqualinkClient
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
