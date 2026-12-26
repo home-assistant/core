@@ -51,6 +51,17 @@ async def test_notify_entities(
 
 @pytest.mark.parametrize("node_fixture", ["mock_tv"])
 @pytest.mark.parametrize(
+    "attributes",
+    [{"1/151/65529": [clusters.Messages.Commands.CancelMessagesRequest.command_id]}],
+)
+@pytest.mark.usefixtures("matter_node")
+async def test_no_entity_without_present_command(hass: HomeAssistant) -> None:
+    """Test no entity is created if the device cannot present messages."""
+    assert hass.states.get(ENTITY_ID) is None
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_tv"])
+@pytest.mark.parametrize(
     ("domain", "service", "service_data", "priority", "duration"),
     [
         pytest.param(
