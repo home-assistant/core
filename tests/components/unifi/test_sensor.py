@@ -3356,6 +3356,13 @@ async def test_device_wireless_uplink(
     assert hass.states.get("sensor.bridge_uplink_rx_rate").state == "0.0"
     assert hass.states.get("sensor.bridge_uplink_tx_rate").state == "0.0"
 
+    # Data the device no longer reports is unknown, not 0
+    del device["uplink"]["mlo_links"]
+    mock_websocket_message(message=MessageKey.DEVICE, data=device)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.bridge_uplink_mlo_links").state == STATE_UNKNOWN
+
 
 @pytest.mark.parametrize("device_payload", [[deepcopy(WIRELESS_UPLINK_DEVICE)]])
 @pytest.mark.usefixtures("config_entry_setup")
