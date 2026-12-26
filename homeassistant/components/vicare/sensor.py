@@ -1907,6 +1907,30 @@ INVERTER_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
 ROOM_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
     ROOM_TEMPERATURE_SENSOR,
     ROOM_HUMIDITY_SENSOR,
+    ViCareSensorEntityDescription(
+        key="room_comfort_heating_temperature",
+        translation_key="comfort_heating_temperature",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_getter=lambda api: api.room_control.getRoomSetpointComfortHeating(api.id),
+    ),
+    ViCareSensorEntityDescription(
+        key="room_normal_heating_temperature",
+        translation_key="normal_heating_temperature",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_getter=lambda api: api.room_control.getRoomSetpointNormalHeating(api.id),
+    ),
+    ViCareSensorEntityDescription(
+        key="room_reduced_heating_temperature",
+        translation_key="reduced_heating_temperature",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_getter=lambda api: api.room_control.getRoomSetpointReducedHeating(api.id),
+    ),
 )
 
 
