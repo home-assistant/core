@@ -5,6 +5,7 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+from pytest_homeassistant.common import MockUser, async_capture_events
 from pytest_homeassistant.typing import WebSocketGenerator
 from webrtc_models import RTCIceCandidate, RTCIceCandidateInit, RTCIceServer
 
@@ -228,9 +229,12 @@ async def provide_webrtc_answer(stream_source: str, offer: str, stream_id: str) 
 
 @pytest.mark.usefixtures("mock_test_webrtc_cameras")
 async def test_websocket_webrtc_offer(
-    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_admin_user: MockUser,
 ) -> None:
     """Test initiating a WebRTC stream with offer and answer."""
+    view_events = async_capture_events(hass, "camera_view_requested")
     client = await hass_ws_client(hass)
     await client.send_json_auto_id(
         {
@@ -258,6 +262,7 @@ async def test_websocket_webrtc_offer(
         "type": "answer",
         "answer": WEBRTC_ANSWER,
     }
+    assert [event.context.user_id for event in view_events] == [hass_admin_user.id]
 
     # Unsubscribe/Close session
     await client.send_json_auto_id(
@@ -290,7 +295,7 @@ async def test_websocket_webrtc_offer_webrtc_provider_deprecated(
 
 
 @pytest.mark.parametrize(
-    ("message", "expected_frontend_message"),
+    ("message", "expected_frontend_message", "expected_views"),
     [
         (
             WebRTCCandidate(RTCIceCandidateInit("candidate")),
@@ -298,12 +303,14 @@ async def test_websocket_webrtc_offer_webrtc_provider_deprecated(
                 "type": "candidate",
                 "candidate": {"candidate": "candidate", "sdpMLineIndex": 0},
             },
+            0,
         ),
         (
             WebRTCError("webrtc_offer_failed", "error"),
             {"type": "error", "code": "webrtc_offer_failed", "message": "error"},
+            0,
         ),
-        (WebRTCAnswer("answer"), {"type": "answer", "answer": "answer"}),
+        (WebRTCAnswer("answer"), {"type": "answer", "answer": "answer"}, 1),
     ],
     ids=["candidate", "error", "answer"],
 )
@@ -314,8 +321,10 @@ async def test_websocket_webrtc_offer_webrtc_provider(
     register_test_provider: SomeTestProvider,
     message: WebRTCMessage,
     expected_frontend_message: dict[str, Any],
+    expected_views: int,
 ) -> None:
     """Test initiating a WebRTC stream with a webrtc provider."""
+    view_events = async_capture_events(hass, "camera_view_requested")
     await _test_websocket_webrtc_offer_webrtc_provider(
         hass,
         hass_ws_client,
@@ -323,6 +332,7 @@ async def test_websocket_webrtc_offer_webrtc_provider(
         message,
         expected_frontend_message,
     )
+    assert len(view_events) == expected_views
 
 
 async def _test_websocket_webrtc_offer_webrtc_provider(
