@@ -1,6 +1,7 @@
 """Support for sensor data from RainMachine."""
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, cast, override
 
@@ -11,13 +12,29 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import EntityCategory, UnitOfVolume
+from homeassistant.const import (
+    EntityCategory,
+    UnitOfArea,
+    UnitOfTime,
+    UnitOfVolume,
+    UnitOfVolumetricFlux,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.dt import utc_from_timestamp, utcnow
 
 from . import RainMachineConfigEntry, RainMachineData
-from .const import DATA_PROGRAMS, DATA_PROVISION_SETTINGS, DATA_ZONES
+from .const import (
+    CONF_USE_APP_RUN_TIMES,
+    DATA_PROGRAMS,
+    DATA_PROVISION_SETTINGS,
+    DATA_ZONES,
+    SLOPE_TYPE_MAP,
+    SOIL_TYPE_MAP,
+    SPRINKLER_TYPE_MAP,
+    SUN_EXPOSURE_MAP,
+    VEGETATION_MAP,
+)
 from .entity import RainMachineEntity, RainMachineEntityDescription
 from .util import RUN_STATE_MAP, RunStates, key_exists
 
@@ -51,6 +68,84 @@ class RainMachineSensorCompletionTimerDescription(
     """Describe a RainMachine completion timer sensor."""
 
     uid: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class RainMachineZoneRunTimeDescription(
+    SensorEntityDescription, RainMachineEntityDescription
+):
+    """Describe a zone's app-configured run time."""
+
+    uid: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class RainMachineZoneSensorDescription(
+    SensorEntityDescription, RainMachineEntityDescription
+):
+    """Describe a zone measurement or configuration value."""
+
+    api_category: str = DATA_ZONES
+    entity_category: EntityCategory | None = EntityCategory.DIAGNOSTIC
+    entity_registry_enabled_default: bool = False
+    data_key: str
+    value_map: Mapping[int, str] | None = None
+    water_sense: bool = False
+
+
+def _zone_enum(
+    key: str,
+    data_key: str,
+    values: Mapping[int, str],
+    *,
+    entity_category: EntityCategory | None = EntityCategory.DIAGNOSTIC,
+) -> RainMachineZoneSensorDescription:
+    """Build enum options from the existing switch attribute labels."""
+    value_map = {
+        code: label.lower().replace(" ", "_") for code, label in values.items()
+    }
+    return RainMachineZoneSensorDescription(
+        key=key,
+        data_key=data_key,
+        value_map=value_map,
+        device_class=SensorDeviceClass.ENUM,
+        options=list(dict.fromkeys(value_map.values())),
+        entity_category=entity_category,
+    )
+
+
+ZONE_SENSOR_DESCRIPTIONS = (
+    RainMachineZoneSensorDescription(
+        key="area",
+        data_key="area",
+        water_sense=True,
+        suggested_display_precision=2,
+        device_class=SensorDeviceClass.AREA,
+        native_unit_of_measurement=UnitOfArea.SQUARE_METERS,
+    ),
+    RainMachineZoneSensorDescription(key="current_cycle", data_key="cycle"),
+    RainMachineZoneSensorDescription(
+        key="field_capacity",
+        data_key="fieldCapacity",
+        water_sense=True,
+        suggested_display_precision=2,
+    ),
+    RainMachineZoneSensorDescription(key="number_of_cycles", data_key="noOfCycles"),
+    RainMachineZoneSensorDescription(
+        key="precipitation_rate",
+        data_key="precipitationRate",
+        water_sense=True,
+        suggested_display_precision=2,
+        device_class=SensorDeviceClass.PRECIPITATION_INTENSITY,
+        native_unit_of_measurement=UnitOfVolumetricFlux.MILLIMETERS_PER_HOUR,
+    ),
+    _zone_enum("slope", "slope", SLOPE_TYPE_MAP),
+    _zone_enum("soil_type", "soil", SOIL_TYPE_MAP),
+    _zone_enum("sprinkler_head_type", "group_id", SPRINKLER_TYPE_MAP),
+    _zone_enum("status", "state", RUN_STATE_MAP, entity_category=None),
+    _zone_enum("sun_exposure", "sun", SUN_EXPOSURE_MAP),
+    _zone_enum("vegetation_type", "type", VEGETATION_MAP),
+)
 
 
 SENSOR_DESCRIPTIONS = (
@@ -152,7 +247,7 @@ async def async_setup_entry(
         DATA_PROVISION_SETTINGS: ProvisionSettingsSensor,
     }
 
-    sensors: list[ProvisionSettingsSensor | TimeRemainingSensor] = [
+    sensors: list[RainMachineEntity] = [
         api_category_sensor_map[description.api_category](entry, data, description)
         for description in SENSOR_DESCRIPTIONS
         if (
@@ -196,6 +291,33 @@ async def async_setup_entry(
                 ),
             )
         )
+
+        for description in ZONE_SENSOR_DESCRIPTIONS:
+            values = (zone.get("waterSense") or {}) if description.water_sense else zone
+            if description.data_key in values:
+                sensors.append(ZoneSensor(entry, data, description, uid, zone["name"]))
+
+        if (
+            entry.options[CONF_USE_APP_RUN_TIMES]
+            and data.zone_duration(uid) is not None
+        ):
+            sensors.append(
+                ZoneRunTimeSensor(
+                    entry,
+                    data,
+                    RainMachineZoneRunTimeDescription(
+                        key=f"zone_{uid}_zone_run_time_from_app",
+                        translation_key="zone_run_time_from_app",
+                        translation_placeholders={"zone_name": zone["name"]},
+                        api_category=DATA_PROVISION_SETTINGS,
+                        entity_category=EntityCategory.DIAGNOSTIC,
+                        entity_registry_enabled_default=False,
+                        device_class=SensorDeviceClass.DURATION,
+                        native_unit_of_measurement=UnitOfTime.SECONDS,
+                        uid=uid,
+                    ),
+                )
+            )
 
     async_add_entities(sensors)
 
@@ -338,3 +460,54 @@ class ZoneTimeRemainingSensor(TimeRemainingSensor):
         return cast(
             int, self.coordinator.data[self.entity_description.uid]["remaining"]
         )
+
+
+class ZoneSensor(RainMachineEntity, SensorEntity):
+    """Expose an irrigation zone's metadata or water-sense value."""
+
+    entity_description: RainMachineZoneSensorDescription
+
+    def __init__(
+        self,
+        entry: RainMachineConfigEntry,
+        data: RainMachineData,
+        description: RainMachineZoneSensorDescription,
+        uid: int,
+        zone_name: str,
+    ) -> None:
+        """Bind the sensor description to one zone."""
+        super().__init__(
+            entry,
+            data,
+            replace(
+                description,
+                key=f"zone_{uid}_{description.key}",
+                translation_key=f"zone_{description.key}",
+                translation_placeholders={"zone_name": zone_name},
+            ),
+        )
+        self._uid = uid
+
+    @callback
+    @override
+    def update_from_latest_data(self) -> None:
+        """Read the configured value from the appropriate coordinator."""
+        description = self.entity_description
+        zone = self.coordinator.data[self._uid]
+        values = (zone.get("waterSense") or {}) if description.water_sense else zone
+        value = values.get(description.data_key)
+        if value is not None and description.value_map is not None:
+            value = description.value_map.get(value)
+        self._attr_native_value = value
+
+
+class ZoneRunTimeSensor(RainMachineEntity, SensorEntity):
+    """Expose the zone run time configured in the RainMachine app."""
+
+    entity_description: RainMachineZoneRunTimeDescription
+
+    @callback
+    @override
+    def update_from_latest_data(self) -> None:
+        """Read the duration from the controller's provisioning settings."""
+        self._attr_native_value = self._data.zone_duration(self.entity_description.uid)

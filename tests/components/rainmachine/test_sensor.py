@@ -1,12 +1,19 @@
 """Test RainMachine sensors."""
 
+from datetime import timedelta
 import logging
 from unittest.mock import AsyncMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.rainmachine.const import CONF_USE_APP_RUN_TIMES
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -28,6 +35,123 @@ async def test_sensors(
         assert await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
     await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
+
+
+async def test_missing_water_sense_metadata(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    client: AsyncMock,
+    controller: AsyncMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Skip unavailable WaterSense sensors without losing other zone sensors."""
+    zones = controller.zones.all.return_value.copy()
+    zones[1] = zones[1].copy()
+    del zones[1]["waterSense"]
+    zones[2] = {**zones[2], "waterSense": {"area": 92.9}}
+    controller.zones.all.return_value = zones
+
+    with (
+        patch("homeassistant.components.rainmachine.Client", return_value=client),
+        patch("homeassistant.components.rainmachine.PLATFORMS", [Platform.SENSOR]),
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entity_registry.async_get("sensor.12345_landscaping_status") is not None
+    assert entity_registry.async_get("sensor.12345_flower_box_status") is not None
+    assert entity_registry.async_get("sensor.12345_flower_box_area") is not None
+    for entity_id in (
+        "sensor.12345_landscaping_area",
+        "sensor.12345_landscaping_field_capacity",
+        "sensor.12345_landscaping_precipitation_rate",
+        "sensor.12345_flower_box_field_capacity",
+        "sensor.12345_flower_box_precipitation_rate",
+    ):
+        assert entity_registry.async_get(entity_id) is None
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_zone_metadata_updates(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    controller: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    client: AsyncMock,
+) -> None:
+    """Update per-zone sensors with new values from the coordinator."""
+    with (
+        patch("homeassistant.components.rainmachine.Client", return_value=client),
+        patch("homeassistant.components.rainmachine.PLATFORMS", [Platform.SENSOR]),
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    zones = controller.zones.all.return_value.copy()
+    zones[1] = {
+        **zones[1],
+        "soil": 1,
+        "state": 2,
+        "waterSense": {**zones[1]["waterSense"], "fieldCapacity": 0.12345},
+    }
+    controller.zones.all.return_value = zones
+    freezer.tick(timedelta(seconds=16))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.12345_landscaping_soil_type").state == "clay_loam"
+    assert hass.states.get("sensor.12345_landscaping_field_capacity").state == "0.12345"
+    status = hass.states.get("sensor.12345_landscaping_status")
+    assert status is not None
+    assert status.state == "queued"
+    assert "state_class" not in status.attributes
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_app_zone_run_time_sensor(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    controller: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    client: AsyncMock,
+) -> None:
+    """Expose and refresh the app-configured zone run time."""
+    hass.config_entries.async_update_entry(
+        config_entry,
+        options={**config_entry.options, CONF_USE_APP_RUN_TIMES: True},
+    )
+    with (
+        patch("homeassistant.components.rainmachine.Client", return_value=client),
+        patch("homeassistant.components.rainmachine.PLATFORMS", [Platform.SENSOR]),
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    entity_id = "sensor.12345_landscaping_run_time_from_app"
+    assert hass.states.get(entity_id).state == "300"
+
+    provision_data = controller.provisioning.settings.return_value.copy()
+    provision_data["system"] = {
+        **provision_data["system"],
+        "zoneDuration": [120, *provision_data["system"]["zoneDuration"][1:]],
+    }
+    controller.provisioning.settings.return_value = provision_data
+    freezer.tick(timedelta(seconds=61))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == "120"
+
+    controller.provisioning.settings.return_value = {
+        **provision_data,
+        "system": {**provision_data["system"], "zoneDuration": [0]},
+    }
+    freezer.tick(timedelta(seconds=61))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == "0"
+    assert (
+        hass.states.get("sensor.12345_flower_box_run_time_from_app").state == "unknown"
+    )
 
 
 async def test_device_info_hw_version_is_string(

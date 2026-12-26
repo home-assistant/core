@@ -81,6 +81,13 @@ class RainMachineData:
     controller: Controller
     coordinators: dict[str, RainMachineDataUpdateCoordinator]
 
+    def zone_duration(self, uid: int) -> int | None:
+        """Look up the app duration in the controller's zone order."""
+        settings = self.coordinators[DATA_PROVISION_SETTINGS].data
+        durations: list[int] = settings.get("system", {}).get("zoneDuration") or []
+        zones = self.coordinators[DATA_ZONES].data
+        return dict(zip(zones, durations, strict=False)).get(uid)
+
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up RainMachine."""
