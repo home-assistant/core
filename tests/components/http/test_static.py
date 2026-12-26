@@ -82,3 +82,51 @@ async def test_async_register_static_paths(
     assert resp.status == HTTPStatus.OK
     resp = await client.get("/something_else/__init__.py")
     assert resp.status == HTTPStatus.OK
+
+
+async def test_caching_static_resource_does_not_cache_disappearing_file(
+    hass: HomeAssistant, mock_http_client: TestClient, tmp_path: Path
+) -> None:
+    """Test a file removed after caching is not cached by browsers."""
+    app = hass.http.app
+    file_path = tmp_path / "exists.js"
+    file_path.write_text("export {};", encoding="utf-8")
+
+    resource = CachingStaticResource("/static-test", tmp_path)
+    app.router.register_resource(resource)
+    app[KEY_ALLOW_CONFIGURED_CORS](resource)
+
+    resp = await mock_http_client.get("/static-test/exists.js")
+    assert resp.status == HTTPStatus.OK
+    assert resp.headers["Cache-Control"] == "public, max-age=2678400"
+
+    file_path.unlink()
+
+    resp = await mock_http_client.get("/static-test/exists.js")
+    assert resp.status == HTTPStatus.NOT_FOUND
+    assert resp.headers["Cache-Control"] == "no-store"
+
+
+async def test_single_static_file_does_not_cache_missing_file(
+    hass: HomeAssistant, hass_client: ClientSessionGenerator, tmp_path: Path
+) -> None:
+    """Test single-file static routes do not cache missing files."""
+    existing_path = tmp_path / "exists.html"
+    existing_path.write_text("<html></html>", encoding="utf-8")
+    missing_path = tmp_path / "missing.html"
+
+    await hass.http.async_register_static_paths(
+        [
+            StaticPathConfig("/exists.html", str(existing_path)),
+            StaticPathConfig("/missing.html", str(missing_path)),
+        ]
+    )
+
+    client = await hass_client()
+    resp = await client.get("/exists.html")
+    assert resp.status == HTTPStatus.OK
+    assert resp.headers["Cache-Control"] == "public, max-age=2678400"
+
+    resp = await client.get("/missing.html")
+    assert resp.status == HTTPStatus.NOT_FOUND
+    assert resp.headers["Cache-Control"] == "no-store"
