@@ -72,6 +72,14 @@ class RepositoryUpdateEntity(RepositoryEntity, UpdateEntity):
 
     @property
     @override
+    def has_update(self) -> bool:
+        """Require a verifiably newer release for a recovered installation."""
+        if self.repository.recovered_version is not None:
+            return self.repository.pending_update
+        return super().has_update
+
+    @property
+    @override
     def latest_version(self) -> str:
         """Return latest version of the entity."""
         return self.repository.display_available_version
@@ -130,6 +138,17 @@ class RepositoryUpdateEntity(RepositoryEntity, UpdateEntity):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="warning_not_accepted",
+            )
+
+        if (
+            version is None
+            and self.repository.recovered_version is not None
+            and not self.has_update
+        ):
+            raise HomeAssistantError(
+                translation_domain="update",
+                translation_key="no_update_available",
+                translation_placeholders={"entity_id": self.entity_id},
             )
 
         to_install = version or self.latest_version

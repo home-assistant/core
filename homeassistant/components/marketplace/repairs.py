@@ -11,6 +11,7 @@ from homeassistant.helpers import issue_registry as ir
 
 from .const import CONF_PROFILE, DOMAIN, RECOVERY_ISSUE_PREFIX
 from .critical import CRITICAL_ISSUE_PREFIX, async_acknowledge_critical_repository
+from .enums import RecoveryResult
 from .profiles import PROFILE_ISSUE_PREFIX, async_create_profile_suggestion, get_profile
 
 if TYPE_CHECKING:
@@ -109,16 +110,18 @@ class RecoverInstallFixFlow(RepairsFlow):
         )
         if entry is not None:
             async with entry.setup_lock:
-                if (
-                    entry.state is ConfigEntryState.LOADED
-                    and await entry.runtime_data.data.async_confirm_install_recovery(
-                        self.issue_id.removeprefix(RECOVERY_ISSUE_PREFIX),
-                        str(self.data["repository"]),
-                        str(self.data["domain"]),
-                        str(self.data["version"]),
-                    )
-                ):
+                if entry.state is not ConfigEntryState.LOADED:
+                    return self.async_abort(reason="retry_later")
+                result = await entry.runtime_data.data.async_confirm_install_recovery(
+                    self.issue_id.removeprefix(RECOVERY_ISSUE_PREFIX),
+                    str(self.data["repository"]),
+                    str(self.data["domain"]),
+                    str(self.data["version"]),
+                )
+                if result is RecoveryResult.RECOVERED:
                     return self.async_create_entry(title="", data={})
+                if result is RecoveryResult.DEFERRED:
+                    return self.async_abort(reason="retry_later")
 
         issue = ir.async_get(self.hass).async_get_issue(DOMAIN, self.issue_id)
         if issue and issue.data == self.data:

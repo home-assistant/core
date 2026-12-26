@@ -369,7 +369,8 @@
     "recover_install": {
       "fix_flow": {
         "abort": {
-          "no_longer_available": "The Marketplace can no longer reconnect this installation. The files were left unchanged."
+          "no_longer_available": "The Marketplace can no longer reconnect this installation. The files were left unchanged.",
+          "retry_later": "The Marketplace could not reconnect this installation yet. Try again later."
         },
         "step": {
           "confirm": {

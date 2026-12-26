@@ -579,10 +579,7 @@ class Repository:
         # A commit that happens to look like a version is still a commit
         if (
             self.display_version_or_commit == "version"
-            and (
-                self.data.installed_version is not None
-                or self.recovered_version is not None
-            )
+            and self.data.installed_version is not None
             and (
                 newer := is_newer_version(
                     self.display_available_version, self.display_installed_version

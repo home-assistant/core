@@ -25,7 +25,13 @@ from ..const import (
     RESTART_ISSUE_PREFIX,
     SIGNAL_REPOSITORY_INSTALLED,
 )
-from ..enums import DisabledReason, MarketplaceSignal, RepositoryCategory
+from ..enums import (
+    DisabledReason,
+    MarketplaceSignal,
+    MarketplaceStage,
+    RecoveryResult,
+    RepositoryCategory,
+)
 from ..migration import async_forget_retired_repositories
 from ..repositories.base import (
     TOPIC_FILTER,
@@ -96,6 +102,13 @@ class _RecoveryCandidate(NamedTuple):
     repository: Repository
     repository_id: str
     full_name: str
+
+
+class _RecoveryScan(NamedTuple):
+    """Matches and existing issues to keep until their installation finishes."""
+
+    matches: dict[str, tuple[Repository, dict[str, Any]]]
+    deferred: set[str]
 
 
 def _matches_repository(manifest: dict[str, Any], expected: str) -> bool:
@@ -468,15 +481,11 @@ class MarketplaceData:
             repository.recovered_version = None
             await repository.async_remove_entity_device()
 
-    async def async_load_active_critical(
-        self, history: list[dict[str, Any]]
-    ) -> set[str] | None:
-        """Use the removal history only when upgrading from an older store."""
+    async def async_load_active_critical(self) -> set[str] | None:
+        """Only a saved snapshot can establish active exclusions while offline."""
         active = await self._async_load("active_critical")
-        if active is None:
-            return None
         if not active:
-            return {entry["repository"].lower() for entry in history}
+            return None
         names = active.get("repositories")
         if not isinstance(names, list) or not all(
             isinstance(name, str) and VALID_FULL_NAME.fullmatch(name) for name in names
@@ -488,11 +497,21 @@ class MarketplaceData:
         return {name.lower() for name in names}
 
     @callback
-    def _recovery_candidates(self) -> dict[str, _RecoveryCandidate]:
-        """Find domains with a single eligible update entity and no owner."""
+    def _recovery_candidates(
+        self, deferred: set[str]
+    ) -> dict[str, _RecoveryCandidate] | None:
+        """Return None when the scan cannot distinguish absence from missing evidence."""
         marketplace = self.marketplace
-        if marketplace.ordinary_removals is None or marketplace.active_critical is None:
-            return {}
+        if (
+            marketplace.stage != MarketplaceStage.RUNNING
+            or marketplace.configuration.config_entry.state
+            is not ConfigEntryState.LOADED
+            or marketplace.recovery_catalog is None
+            or RepositoryCategory.INTEGRATION in marketplace.unreachable_categories
+            or marketplace.ordinary_removals is None
+            or marketplace.active_critical is None
+        ):
+            return None
         registry = er.async_get(marketplace.hass)
         entry_id = marketplace.configuration.config_entry.entry_id
         owned_domains = {
@@ -518,36 +537,43 @@ class MarketplaceData:
             if entry.domain != Platform.UPDATE or entry.platform != DOMAIN:
                 continue
             if (
-                (repo := marketplace.repositories.get_by_id(entry.unique_id))
+                (row := marketplace.recovery_catalog.get(entry.unique_id)) is not None
+                and (repo := marketplace.repositories.get_by_id(entry.unique_id))
                 is not None
+                and row["full_name"].lower() == repo.data.full_name_lower
+                and row.get("domain") == repo.data.domain
                 and repo.data.category == RepositoryCategory.INTEGRATION
                 and not repo.data.installed
-                and not repo.installing
                 and (repo.data.last_version or repo.data.last_commit)
                 and (domain := repo.data.domain)
                 and domain not in owned_domains
                 and not repo.data.archived
                 and repo.data.full_name_lower not in excluded
             ):
+                if repo.installing:
+                    deferred.add(entry.unique_id)
                 candidates[domain].append(
                     _RecoveryCandidate(repo, entry.unique_id, repo.data.full_name_lower)
                 )
         return {
             domain: matches[0]
             for domain, matches in candidates.items()
-            if len(matches) == 1
+            if len(matches) == 1 and matches[0].repository_id not in deferred
         }
 
     async def _async_find_recoveries(
         self, domain: str | None = None
-    ) -> dict[str, tuple[Repository, dict[str, Any]]]:
-        """Check the files and recheck eligibility while holding the filesystem lock."""
+    ) -> _RecoveryScan | None:
+        """Use the same eligibility checks before and after reading the files."""
         hass = self.marketplace.hass
-        candidates = self._recovery_candidates()
+        deferred: set[str] = set()
+        candidates = self._recovery_candidates(deferred)
+        if candidates is None:
+            return None
         if domain is not None:
             candidates = {domain: candidates[domain]} if domain in candidates else {}
         if not candidates:
-            return {}
+            return _RecoveryScan({}, deferred)
 
         integrations = await async_get_custom_components(hass)
         matches = await hass.async_add_executor_job(
@@ -556,12 +582,17 @@ class MarketplaceData:
             candidates,
             integrations,
         )
-        current = self._recovery_candidates()
-        return {
-            key: (candidates[key].repository, manifest)
-            for key, manifest in matches.items()
-            if current.get(key) == candidates[key]
-        }
+        current = self._recovery_candidates(deferred)
+        if current is None:
+            return None
+        return _RecoveryScan(
+            {
+                key: (candidates[key].repository, manifest)
+                for key, manifest in matches.items()
+                if current.get(key) == candidates[key]
+            },
+            deferred,
+        )
 
     async def async_offer_install_recovery(self) -> None:
         """Offer to manage matching packages, which could also be local builds."""
@@ -569,14 +600,18 @@ class MarketplaceData:
         hass = marketplace.hass
         entry_id = marketplace.configuration.config_entry.entry_id
         async with marketplace.filesystem_lock:
-            matches = await self._async_find_recoveries()
+            if (scan := await self._async_find_recoveries()) is None:
+                return
             with ir.async_refresh_issues(
                 hass,
                 DOMAIN,
                 issue_id_pattern=RECOVERY_ISSUE_PREFIX,
                 config_entry_id=entry_id,
-            ):
-                for domain, (repo, manifest) in matches.items():
+            ) as refresh:
+                refresh.async_keep(
+                    f"{RECOVERY_ISSUE_PREFIX}{repo_id}" for repo_id in scan.deferred
+                )
+                for domain, (repo, manifest) in scan.matches.items():
                     ir.async_create_issue(
                         hass,
                         DOMAIN,
@@ -596,25 +631,32 @@ class MarketplaceData:
 
     async def async_confirm_install_recovery(
         self, repository_id: str, repository: str, domain: str, version: str
-    ) -> bool:
+    ) -> RecoveryResult:
         """Reconnect only the installation the user agreed to manage."""
         marketplace = self.marketplace
         async with marketplace.filesystem_lock:
-            matches = await self._async_find_recoveries(domain)
-            if (
-                domain not in matches
-                or marketplace.configuration.config_entry.state
-                is not ConfigEntryState.LOADED
-            ):
-                return False
-            repo, manifest = matches[domain]
+            scan = await self._async_find_recoveries(domain)
+            if scan is None or repository_id in scan.deferred:
+                return RecoveryResult.DEFERRED
+            if domain not in scan.matches:
+                return RecoveryResult.UNAVAILABLE
+            repo, manifest = scan.matches[domain]
             if (
                 repo.data.id != repository_id
                 or repo.data.full_name != repository
                 or manifest["version"] != version
             ):
-                return False
+                return RecoveryResult.UNAVAILABLE
 
+            previous = (
+                repo.content.path.local,
+                repo.data.releases,
+                repo.data.installed_version,
+                repo.data.installed_commit,
+                repo.recovered_version,
+                repo.data.manifest_name,
+                repo.data.config_flow,
+            )
             repo.content.path.local = repo.localpath
             repo.data.installed = True
             repo.data.releases = bool(repo.data.last_version)
@@ -623,9 +665,25 @@ class MarketplaceData:
             repo.recovered_version = version
             repo.data.manifest_name = manifest["name"]
             repo.data.config_flow = manifest.get("config_flow") is True
+            try:
+                await self.async_write()
+            except HomeAssistantError, NotImplementedError, OSError:
+                self.logger.exception(
+                    "Could not save the recovered install of %s", repository
+                )
+                repo.data.installed = False
+                (
+                    repo.content.path.local,
+                    repo.data.releases,
+                    repo.data.installed_version,
+                    repo.data.installed_commit,
+                    repo.recovered_version,
+                    repo.data.manifest_name,
+                    repo.data.config_flow,
+                ) = previous
+                return RecoveryResult.DEFERRED
             async_dispatcher_send(marketplace.hass, SIGNAL_REPOSITORY_INSTALLED, repo)
-            await self.async_write()
-            return True
+            return RecoveryResult.RECOVERED
 
     async def register_unknown_repositories(
         self, repositories: dict[str, dict[str, Any]], category: str | None = None

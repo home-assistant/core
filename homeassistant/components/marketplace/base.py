@@ -437,6 +437,7 @@ class MarketplaceManager:
         self.queue = QueueManager()
         self.stage: MarketplaceStage | None = None
         self.common = MarketplaceCommon()
+        self.recovery_catalog: dict[str, dict[str, Any]] | None = None
         self.critical_repositories: list[dict[str, Any]] | None = None
         self.active_critical: set[str] | None = None
         self.ordinary_removals: dict[str, dict[str, Any]] | None = None
@@ -927,7 +928,7 @@ class MarketplaceManager:
 
         # Removals nobody confirmed yet, also those made before the takeover
         history = await async_load_from_storage(self.hass, "critical") or []
-        self.active_critical = await self.data.async_load_active_critical(history)
+        self.active_critical = await self.data.async_load_active_critical()
         for critical in history:
             if not critical["acknowledged"]:
                 async_create_critical_repository_issue(self.hass, critical)
@@ -1200,7 +1201,10 @@ class MarketplaceManager:
             category_data = await self.data_client.async_get_category(category)
         except NotModifiedError:
             LOGGER.debug("No updates for %s", category)
+            retry = category in self.unreachable_categories
             self._async_catalog_reached(category)
+            if retry and category == RepositoryCategory.INTEGRATION:
+                await self.data.async_offer_install_recovery()
             return
         except MarketplaceError as exception:
             self._async_catalog_not_reached(category, exception)
@@ -1216,6 +1220,9 @@ class MarketplaceManager:
         }
 
         category_data = newest_id_per_name(category_data)
+        if category == RepositoryCategory.INTEGRATION:
+            # Registration can yield before the replacement IDs have been applied.
+            self.recovery_catalog = None
         await self.data.register_unknown_repositories(category_data, category)
 
         for repo_id, repo_data in category_data.items():
@@ -1230,11 +1237,25 @@ class MarketplaceManager:
 
         self.async_dispatch(MarketplaceSignal.REPOSITORY, {})
         self.coordinators[category].async_update_listeners()
-        if (
-            category == RepositoryCategory.INTEGRATION
-            and self.stage == MarketplaceStage.RUNNING
-        ):
-            await self.data.async_offer_install_recovery()
+        if category == RepositoryCategory.INTEGRATION:
+            # Only retain the rows needed to restore orphaned update entities
+            # after a removal is lifted and the catalog returns Not Modified.
+            self.recovery_catalog = (
+                {
+                    entry.unique_id: category_data[entry.unique_id]
+                    for entry in er.async_entries_for_config_entry(
+                        er.async_get(self.hass),
+                        self.configuration.config_entry.entry_id,
+                    )
+                    if entry.domain == Platform.UPDATE
+                    and entry.platform == DOMAIN
+                    and entry.unique_id in category_data
+                }
+                if category_data
+                else None
+            )
+            if self.stage == MarketplaceStage.RUNNING:
+                await self.data.async_offer_install_recovery()
 
     def _async_take_over_catalog_entry(
         self, repo_id: str, repo_data: dict[str, Any]
@@ -1371,7 +1392,7 @@ class MarketplaceManager:
             return
         self._async_feed_reached("removed")
         removals = {item["repository"].lower(): item for item in removed_repositories}
-        changed = self.ordinary_removals != removals
+        previous = self.ordinary_removals
         self.ordinary_removals = removals
 
         for item in removed_repositories:
@@ -1410,8 +1431,29 @@ class MarketplaceManager:
 
         if need_to_save:
             await self.data.async_write()
-        if changed and self.stage == MarketplaceStage.RUNNING:
-            await self.data.async_offer_install_recovery()
+        if previous != removals:
+            await self._async_reconcile_removals(set(previous or ()) - removals.keys())
+
+    async def _async_reconcile_removals(self, lifted: set[str]) -> None:
+        """Restore delisted entries before scanning, even if the catalog returns 304."""
+        if self.stage != MarketplaceStage.RUNNING:
+            return
+        if lifted and (catalog := self.recovery_catalog):
+            category = RepositoryCategory.INTEGRATION
+            entries = {
+                repo_id: data
+                for repo_id, data in catalog.items()
+                if data["full_name"].lower() in lifted
+                and data["full_name"].lower() not in (self.ordinary_removals or {})
+                and data["full_name"].lower() not in (self.active_critical or set())
+            }
+            await self.data.register_unknown_repositories(entries, category)
+            if self.recovery_catalog is not catalog:
+                # The newer catalog performs its own reconciliation.
+                return
+            for repo_id, data in entries.items():
+                self._async_take_over_catalog_entry(repo_id, data)
+        await self.data.async_offer_install_recovery()
 
     def _async_create_removed_issue(
         self, repository: Repository, removed: RemovedRepository
@@ -1510,7 +1552,7 @@ class MarketplaceManager:
 
         # Publish the complete list before processing individual removals.
         names = {item["repository"].lower() for item in critical}
-        changed = names != self.active_critical
+        previous = self.active_critical
         self.active_critical = names
         for removed in self.repositories.list_removed:
             if (
@@ -1523,13 +1565,18 @@ class MarketplaceManager:
                     self.repositories.removed_repository(
                         ordinary["repository"]
                     ).update_data(ordinary)
-        await async_save_to_storage(
-            self.hass, "active_critical", {"repositories": sorted(names)}
-        )
+        try:
+            await async_save_to_storage(
+                self.hass, "active_critical", {"repositories": sorted(names)}
+            )
+        except HomeAssistantError, NotImplementedError, OSError:
+            LOGGER.exception(
+                "Could not save the active critical list, using the live list"
+            )
         if critical:
             await self._async_process_critical_repositories(critical)
-        if changed and self.stage == MarketplaceStage.RUNNING:
-            await self.data.async_offer_install_recovery()
+        if previous != names:
+            await self._async_reconcile_removals((previous or set()) - names)
 
     async def _async_process_critical_repositories(
         self, critical: list[dict[str, Any]]
@@ -1556,15 +1603,12 @@ class MarketplaceManager:
                 # Confirming the repair is what acknowledges a removal
                 "acknowledged": previous["acknowledged"] if previous else True,
             }
-            if (
-                previous is None
-                and repository is not None
-                and repository.data.installed
-            ):
+            if repository is not None and repository.installing:
+                await repository.async_wait_for_install()
+            if repository is not None and repository.data.installed:
                 LOGGER.critical(
                     "Removing repository %s, it is marked as critical", full_name
                 )
-                await repository.async_wait_for_install()
                 try:
                     await repository.uninstall()
                 except MarketplaceError as exception:
