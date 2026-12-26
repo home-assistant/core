@@ -1,17 +1,20 @@
 """Support for AVM FRITZ!SmartHome devices."""
 
 from abc import ABC, abstractmethod
-from typing import override
+from collections.abc import Callable
+from typing import Protocol, override
 
 from pyfritzhome import FritzhomeDevice
 from pyfritzhome.devicetypes.fritzhomeentitybase import FritzhomeEntityBase
 
+from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import EntityDescription
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
-from .coordinator import FritzboxDataUpdateCoordinator
+from .coordinator import FritzboxConfigEntry, FritzboxDataUpdateCoordinator
 
 
 class FritzBoxEntity(CoordinatorEntity[FritzboxDataUpdateCoordinator], ABC):
@@ -61,3 +64,51 @@ class FritzBoxDeviceEntity(FritzBoxEntity):
     def device_info(self) -> DeviceInfo:
         """Return device specific attributes."""
         return DeviceInfo(identifiers={(DOMAIN, self.data.device_and_unit_id[0])})
+
+
+class _SuitableEntityDescription(Protocol):
+    """Entity description that tells which devices it suits."""
+
+    @property
+    def key(self) -> str:
+        """Return the key of the description."""
+
+    @property
+    def suitable(self) -> Callable[[FritzhomeDevice], bool]:
+        """Return the check for whether a device suits the description."""
+
+
+@callback
+def async_add_suitable_entities[_DescriptionT: _SuitableEntityDescription](
+    entry: FritzboxConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+    descriptions: tuple[_DescriptionT, ...],
+    entity_factory: Callable[
+        [FritzboxDataUpdateCoordinator, str, _DescriptionT], FritzBoxEntity
+    ],
+) -> None:
+    """Add entities for suitable descriptions, also when they become suitable later."""
+    coordinator = entry.runtime_data
+    added: dict[str, set[str]] = {}
+
+    @callback
+    def _add_entities() -> None:
+        """Add entities for suitable, not yet added descriptions."""
+        devices = coordinator.data.devices
+        # Forget removed devices so they get entities again if re-added.
+        for ain in added.keys() - devices.keys():
+            del added[ain]
+        entities: list[FritzBoxEntity] = []
+        for ain, device in devices.items():
+            added_keys = added.setdefault(ain, set())
+            # The values of a device are only known once it has been connected.
+            for description in descriptions:
+                if description.key not in added_keys and description.suitable(device):
+                    added_keys.add(description.key)
+                    entities.append(entity_factory(coordinator, ain, description))
+        if entities:
+            async_add_entities(entities)
+
+    entry.async_on_unload(coordinator.async_add_listener(_add_entities))
+
+    _add_entities()

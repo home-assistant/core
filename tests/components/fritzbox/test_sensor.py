@@ -120,6 +120,88 @@ async def test_discover_new_device(hass: HomeAssistant, fritz: Mock) -> None:
     assert state
 
 
+async def test_entities_added_when_device_becomes_present(
+    hass: HomeAssistant, fritz: Mock
+) -> None:
+    """Test entities of a device that was absent during setup are added later."""
+    device = FritzDeviceClimateMock()
+    device.present = False
+    device.comfort_temperature = None
+    device.eco_temperature = None
+    device.nextchange_endperiod = None
+    device.nextchange_temperature = None
+    await setup_config_entry(
+        hass, MOCK_CONFIG[DOMAIN][CONF_DEVICES][0], ENTITY_ID, device, fritz
+    )
+
+    assert hass.states.get(f"{ENTITY_ID}_comfort_temperature") is None
+    assert hass.states.get(f"{ENTITY_ID}_next_scheduled_change_time") is None
+
+    device.present = True
+    device.comfort_temperature = 22.0
+    device.eco_temperature = 16.0
+    device.nextchange_endperiod = 1726855200
+    device.nextchange_temperature = 16.0
+
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=200))
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(f"{ENTITY_ID}_comfort_temperature")
+    assert state
+    assert state.state == "22.0"
+    state = hass.states.get(f"{ENTITY_ID}_eco_temperature")
+    assert state
+    assert state.state == "16.0"
+    state = hass.states.get(f"{ENTITY_ID}_next_scheduled_change_time")
+    assert state
+    assert state.state == "2024-09-20T18:00:00+00:00"
+
+
+async def test_no_duplicate_entities_on_update(
+    hass: HomeAssistant, fritz: Mock, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test later updates do not add entities that already exist."""
+    device = FritzDeviceClimateMock()
+    await setup_config_entry(
+        hass, MOCK_CONFIG[DOMAIN][CONF_DEVICES][0], ENTITY_ID, device, fritz
+    )
+
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=200))
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert fritz().update_devices.call_count == 2
+    assert "does not generate unique IDs" not in caplog.text
+
+
+async def test_entities_added_when_device_is_readded(
+    hass: HomeAssistant, fritz: Mock
+) -> None:
+    """Test a device that disappeared and returned is tracked again."""
+    device = FritzDeviceClimateMock()
+    other = FritzDeviceSensorMock()
+    other.ain = "7890 1234"
+    other.device_and_unit_id = ("7890 1234", None)
+    other.name = "other_device"
+    await setup_config_entry(
+        hass, MOCK_CONFIG[DOMAIN][CONF_DEVICES][0], ENTITY_ID, device, fritz
+    )
+    set_devices(fritz, devices=[other])
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=200))
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(f"{ENTITY_ID}_comfort_temperature") is None
+
+    returned = FritzDeviceClimateMock()
+    returned.comfort_temperature = 21.0
+    set_devices(fritz, devices=[returned, other])
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=400))
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(f"{ENTITY_ID}_comfort_temperature")
+    assert state
+    assert state.state == "21.0"
+
+
 @pytest.mark.parametrize(
     ("next_changes", "expected_states"),
     [
