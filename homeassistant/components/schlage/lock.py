@@ -11,17 +11,26 @@ from pyschlage.code import (
 )
 from pyschlage.exceptions import Error as SchlageError
 
-from homeassistant.components.lock import LockEntity
+from homeassistant.components.lock import LockEntity, LockState
 from homeassistant.core import HomeAssistant, ServiceResponse, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN
+from .activity import missed_transitions
+from .const import (
+    DOMAIN,
+    EVENT_LOCK_ACTIVITY,
+    UPDATE_INTERVAL,
+    SchlageLockActivityEvent,
+)
 from .coordinator import LockData, SchlageConfigEntry, SchlageDataUpdateCoordinator
 from .entity import SchlageEntity
 
 PARALLEL_UPDATES = 1
+
+_BOLT_STATES = {LockState.LOCKED, LockState.UNLOCKED}
+_MAX_ACTIVITY_AGE = 4 * UPDATE_INTERVAL
 
 
 async def async_setup_entry(
@@ -53,6 +62,7 @@ class SchlageLockEntity(SchlageEntity, LockEntity):
         """Initialize a Schlage Lock."""
         super().__init__(coordinator=coordinator, device_id=device_id)
         self._update_attrs()
+        self._activity_since = dt_util.utcnow()
 
     @callback
     @override
@@ -60,7 +70,47 @@ class SchlageLockEntity(SchlageEntity, LockEntity):
         """Handle updated data from the coordinator."""
         if self.device_id in self.coordinator.data:
             self._update_attrs()
+        self._async_report_missed_activity()
         super()._handle_coordinator_update()
+
+    @callback
+    def _async_report_missed_activity(self) -> None:
+        """Report history transitions that the live entity did not observe."""
+        now = dt_util.utcnow()
+        previous = self.hass.states.get(self.entity_id)
+        current = self.state if self.available else None
+        if (
+            previous is None
+            or previous.state not in _BOLT_STATES
+            or current is None
+            or current not in _BOLT_STATES
+        ):
+            self._activity_since = now
+            return
+
+        since = max(self._activity_since, now - _MAX_ACTIVITY_AGE)
+        if previous.state != current:
+            self._activity_since = now
+        if not self._lock_data.logs_fetched:
+            return
+
+        transitions = missed_transitions(
+            self._lock_data.logs, since, now, previous.state, current
+        )
+        if transitions:
+            self._activity_since = max(self._activity_since, transitions[-1][0])
+        for occurred_at, event_type, source in transitions:
+            event: SchlageLockActivityEvent = {
+                "device_id": self.registry_entry.device_id
+                if self.registry_entry
+                else None,
+                "entity_id": self.entity_id,
+                "event_type": event_type,
+                "name": previous.name,
+                "occurred_at": occurred_at.isoformat(),
+                "source": source,
+            }
+            self.hass.bus.async_fire(EVENT_LOCK_ACTIVITY, event)
 
     def _update_attrs(self) -> None:
         """Update our internal state attributes."""

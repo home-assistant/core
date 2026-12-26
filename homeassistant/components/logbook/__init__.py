@@ -35,6 +35,7 @@ from .const import (
     LOGBOOK_ENTRY_NAME,
     LOGBOOK_ENTRY_RUN_ID,
     LOGBOOK_ENTRY_SOURCE,
+    LOGBOOK_ENTRY_STATE,
 )
 from .helpers import async_log_entry, log_entry
 from .models import LazyEventPartialState, LogbookConfig
@@ -55,6 +56,7 @@ __all__ = [
     "LOGBOOK_ENTRY_NAME",
     "LOGBOOK_ENTRY_RUN_ID",
     "LOGBOOK_ENTRY_SOURCE",
+    "LOGBOOK_ENTRY_STATE",
     "LazyEventPartialState",
     "async_log_entry",
     "log_entry",
