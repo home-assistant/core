@@ -200,7 +200,7 @@ class SmDataUpdateCoordinator(SmBaseDataUpdateCoordinator[SmData]):
         prop = SettingsProp[setting.name].value
         setattr(self.data.sensors, prop, value)
 
-        self.async_set_updated_data(self.data)
+        self.async_update_listeners()
 
     def update_ambilight(self, changes: dict) -> None:
         """Update the ambilight state from event."""
@@ -208,7 +208,7 @@ class SmDataUpdateCoordinator(SmBaseDataUpdateCoordinator[SmData]):
             if isinstance(color := changes.get(key), int):
                 changes[key] = f"#{color:06x}"
         self.data.sensors.ambilight = AmbilightPayload(**changes)
-        self.async_set_updated_data(self.data)
+        self.async_update_listeners()
 
     @override
     async def _internal_update_data(self) -> SmData:
