@@ -19,7 +19,11 @@ from homeassistant.components.ubus.const import (
     SIGNAL_CLIENTS_UPDATED,
 )
 from homeassistant.components.ubus.coordinator import ClientPresence, ClientStamp
-from homeassistant.components.ubus.engine import PresenceEngine, PresenceVerdict
+from homeassistant.components.ubus.engine import (
+    PresenceEngine,
+    PresenceVerdict,
+    transfer_client_device,
+)
 from homeassistant.components.zone import DATA_ZONE_ENTITY_IDS
 from homeassistant.config_entries import ConfigEntryDisabler
 from homeassistant.const import STATE_HOME, STATE_NOT_HOME
@@ -523,6 +527,102 @@ async def test_set_controller_attests_seeded_offline_trackers(
     verdict = engine.async_get_verdict(MAC)
     assert verdict.state == STATE_NOT_HOME
     assert verdict.available is True
+
+
+async def test_seed_updates_ownership_for_transferred_trackers(
+    hass: HomeAssistant, engine: PresenceEngine, entity_registry: er.EntityRegistry
+) -> None:
+    """Seeding re-owns a tracker explicitly transferred to the entry (§11).
+
+    A removal re-parented the tracker to an entry that never loaded, and a
+    later consolidation moved its records to this one. The engine must not
+    keep the record under its old owner: it would skip the stand-up and the
+    tracker would stand as a registry ghost until a sighting or a restart.
+    """
+    log: list[tuple[str, str, str]] = []
+    entry = MockConfigEntry(domain=DOMAIN, entry_id="to", data={CONF_ZONE: "zone.home"})
+    entry.add_to_hass(hass)
+    entity_registry.async_get_or_create(
+        "device_tracker", DOMAIN, MAC, config_entry=entry
+    )
+    _register(engine, "to", "zone.home", W180, "10.0.0.2")
+    engine.subscribe(MAC, _Recorder())
+    # The removal's fallback re-parented the tracker to an entry that never
+    # loaded; the consolidation moved its records here; the engine still
+    # names the old owner.
+    engine._devices[MAC].owner_entry_id = "from"
+
+    engine.async_set_controller("to", _FakeController("to", log))
+    assert log == [("to", "create", MAC)]
+
+
+async def test_fold_replaces_derived_disable_with_explicit(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """An explicit departing disable replaces the survivor's derived disable.
+
+    The survivor's CONFIG_ENTRY disable is derived from its disabled entry,
+    not a choice: the departing device's USER disable replaces it before the
+    duplicate is removed, so enabling the survivor's entry does not re-enable
+    a device the user disabled (§4, Ownership).
+    """
+    MockConfigEntry(domain=DOMAIN, entry_id="from").add_to_hass(hass)
+    MockConfigEntry(
+        domain=DOMAIN, entry_id="to", disabled_by=ConfigEntryDisabler.USER
+    ).add_to_hass(hass)
+    from_device = device_registry.async_get_or_create(
+        config_entry_id="from",
+        connections={(dr.CONNECTION_NETWORK_MAC, MAC)},
+        disabled_by=dr.DeviceEntryDisabler.USER,
+    )
+    to_device = device_registry.async_get_or_create(
+        config_entry_id="to",
+        connections={(dr.CONNECTION_NETWORK_MAC, MAC)},
+        disabled_by=dr.DeviceEntryDisabler.CONFIG_ENTRY,
+    )
+    assert to_device.disabled_by == dr.DeviceEntryDisabler.CONFIG_ENTRY
+
+    transfer_client_device(hass, MAC, "from", "to")
+
+    kept = device_registry.async_get(to_device.id)
+    assert kept is not None
+    assert kept.disabled_by == dr.DeviceEntryDisabler.USER
+    assert device_registry.async_get(from_device.id) is None
+
+
+async def test_fold_does_not_copy_a_derived_device_disable(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """A derived departing disable is not a choice and is not copied.
+
+    The departing device is CONFIG_ENTRY-disabled because its entry is
+    disabled; the survivor keeps its own enabled state instead of inheriting
+    the derived disable (§4, Ownership).
+    """
+    MockConfigEntry(
+        domain=DOMAIN, entry_id="from", disabled_by=ConfigEntryDisabler.USER
+    ).add_to_hass(hass)
+    MockConfigEntry(domain=DOMAIN, entry_id="to").add_to_hass(hass)
+    from_device = device_registry.async_get_or_create(
+        config_entry_id="from",
+        connections={(dr.CONNECTION_NETWORK_MAC, MAC)},
+        disabled_by=dr.DeviceEntryDisabler.CONFIG_ENTRY,
+    )
+    to_device = device_registry.async_get_or_create(
+        config_entry_id="to",
+        connections={(dr.CONNECTION_NETWORK_MAC, MAC)},
+    )
+    assert from_device.disabled_by == dr.DeviceEntryDisabler.CONFIG_ENTRY
+    assert to_device.disabled_by is None
+
+    transfer_client_device(hass, MAC, "from", "to")
+
+    kept = device_registry.async_get(to_device.id)
+    assert kept is not None
+    assert kept.disabled_by is None
+    assert device_registry.async_get(from_device.id) is None
 
 
 async def test_subscribe_delivers_until_age_out(

@@ -177,14 +177,18 @@ def transfer_client_device(
     if to_device is not None:
         # Reconcile: point the tracker at the surviving device and re-owner it
         # before the duplicate is removed, so the removal's cascade cannot
-        # unlink or delete it. A user-disabled departing device carries its
-        # disable over: the surviving device is disabled *before* the tracker's
-        # link changes, so the user's choice survives the re-link instead of
-        # being cleared as a derived disabler (§4, Ownership).
+        # unlink or delete it. An explicitly disabled departing device — USER
+        # or INTEGRATION — carries its disable over, replacing the survivor's
+        # derived CONFIG_ENTRY disable: the surviving device is disabled
+        # *before* the tracker's link changes, so the user's choice survives
+        # the re-link instead of being cleared as a derived disabler (§4,
+        # Ownership). A derived disable is not a choice and is not copied.
         if (
             from_device is not None
             and from_device.disabled_by is not None
-            and to_device.disabled_by is None
+            and from_device.disabled_by
+            in (dr.DeviceEntryDisabler.USER, dr.DeviceEntryDisabler.INTEGRATION)
+            and to_device.disabled_by in (None, dr.DeviceEntryDisabler.CONFIG_ENTRY)
         ):
             dev_reg.async_update_device(
                 to_device.id, disabled_by=from_device.disabled_by
@@ -371,8 +375,23 @@ class PresenceEngine:
         registry_macs = set(self._registry_macs(entry_id))
         for mac in registry_macs:
             device = self._device(mac)
-            if device.owner_entry_id is None:
-                device.owner_entry_id = entry_id
+            if mac in self._pending_handoffs:
+                # A hand-off in flight directs the ownership transition and
+                # stands the entity up after the device transfer (§4).
+                continue
+            if device.active is not None and device.active.entry_id == entry_id:
+                # Sighted under this entry before its controller registered:
+                # the replay below hands the ownership over through the
+                # hand-off, which moves the persisted device with the tracker
+                # — a direct assignment here would orphan it under the cold
+                # owner (§4, creation precedes reporting).
+                continue
+            # The registry names this entry as the tracker's owner: a record
+            # explicitly transferred here — a removal fallback, a later
+            # consolidation — must not stay under its old owner, or the
+            # stand-up below skips it and the tracker stands as a registry
+            # ghost until a sighting or a restart (§11).
+            device.owner_entry_id = entry_id
         for mac, device in list(self._devices.items()):
             active = device.active
             if (
@@ -487,6 +506,29 @@ class PresenceEngine:
         device = self._device(mac)
         self._merge_active(mac, device)
         return self._decide(device, mac, dt_util.utcnow(), stamp=False)
+
+    def async_earliest_attestation_deadline(self, now: datetime) -> datetime | None:
+        """Return the earliest finite attestation deadline still pending (§8).
+
+        An attestation lapses at ``time + window`` — the zone's window, or
+        the fixed default window when it carries no zone — and the lapse
+        changes the verdict, so its deadline needs a timer even where no
+        poll and no witness deadline would ever fire (polling disabled). An
+        attestation in an inert (polling-disabled) zone never lapses and is
+        not reported.
+        """
+        deadline: datetime | None = None
+        for device in self._devices.values():
+            attestation = device.attestation
+            if attestation is None:
+                continue
+            window = self._window_of(attestation.zone_id)
+            if window is None:
+                continue
+            candidate = attestation.time + window
+            if candidate > now and (deadline is None or candidate < deadline):
+                deadline = candidate
+        return deadline
 
     @callback
     def async_zone_coordinators(self) -> list[UbusZoneCoordinator]:

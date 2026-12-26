@@ -719,51 +719,61 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
     def _async_arm_expiry(self, presence: ClientPresence) -> None:
         """Re-arm the expiry timer for the earliest pending deadline (§8).
 
-        One timer serves two kinds of deadline. The *sighting* deadline is the
-        earliest retained stamp's ``time + window`` — the next claim to age out,
-        so no stamp keeps claiming its zone past its own deadline. The *witness*
-        deadline is the earliest router lapse — each read's ``last_success +
-        window``, capped by the window in effect at the read (§8) — the moment
-        the zone's ``complete`` flag lapses; the publication that fires on it
-        republishes ``complete`` false (a *completeness publication*) before
-        another zone's expiry can attest absence through the stale flag. The
-        witness deadline is what covers an empty table: ``complete`` is true but
-        no stamp is retained, so the sighting deadline alone would arm nothing.
-        A witness that has already lapsed is not re-armed — the publication
-        that crossed it has already republished ``complete`` false.
+        One timer serves three kinds of deadline. The *sighting* deadline is
+        the earliest retained stamp's ``time + window`` — the next claim to
+        age out, so no stamp keeps claiming its zone past its own deadline.
+        The *witness* deadline is the earliest router lapse — each read's
+        ``last_success + window``, capped by the window in effect at the read
+        (§8) — the moment the zone's ``complete`` flag lapses; the publication
+        that fires on it republishes ``complete`` false (a *completeness
+        publication*) before another zone's expiry can attest absence through
+        the stale flag. The *attestation* deadline is the earliest finite
+        stickiness still pending — an attestation's ``time + window``,
+        including a zoneless attestation's fixed default window — the moment
+        a `not_home` stops being attested even where no poll and no witness
+        deadline would ever fire (§8, Time constants; polling disabled). Each
+        firing re-arms for the next; a deadline that has already passed is not
+        re-armed — the publication that crossed it has already republished.
         """
         if self._expiry_unsub is not None:
             self._expiry_unsub()
             self._expiry_unsub = None
-        if not self._polling:
-            return
         now = dt_util.utcnow()
         arm_at: datetime | None = None
-        if presence.clients:
-            # Pruning drops age >= window, so a retained stamp's deadline
-            # (time + window) is always strictly after now.
-            arm_at = (
-                min(
-                    stamp.time
-                    for sub in presence.clients.values()
-                    for stamp in sub.values()
+        if self._polling:
+            if presence.clients:
+                # Pruning drops age >= window, so a retained stamp's deadline
+                # (time + window) is always strictly after now.
+                arm_at = (
+                    min(
+                        stamp.time
+                        for sub in presence.clients.values()
+                        for stamp in sub.values()
+                    )
+                    + self._window
                 )
-                + self._window
+            # The witness deadline is the earliest router lapse still in the
+            # future: complete needs *every* router fresh, so the first to
+            # lapse ends the zone's ability to vouch. Arm it only while still
+            # in the future.
+            lapse = min(
+                (
+                    value
+                    for state in self._routers.values()
+                    if (value := self._witness_lapse(state)) is not None
+                ),
+                default=None,
             )
-        # The witness deadline is the earliest router lapse still in the
-        # future: complete needs *every* router fresh, so the first to lapse
-        # ends the zone's ability to vouch. Arm it only while still in the
-        # future.
-        lapse = min(
-            (
-                value
-                for state in self._routers.values()
-                if (value := self._witness_lapse(state)) is not None
-            ),
-            default=None,
-        )
-        if lapse is not None and lapse > now and (arm_at is None or lapse < arm_at):
-            arm_at = lapse
+            if lapse is not None and lapse > now and (arm_at is None or lapse < arm_at):
+                arm_at = lapse
+        # The attestation deadline covers what the inert window cannot: an
+        # inert zone's stamps and witnesses never lapse, but its zoneless
+        # attestations still do, at the fixed default window (§8).
+        attestation_deadline = self._engine.async_earliest_attestation_deadline(now)
+        if attestation_deadline is not None and (
+            arm_at is None or attestation_deadline < arm_at
+        ):
+            arm_at = attestation_deadline
         if arm_at is None:
             return
         self._expiry_unsub = async_track_point_in_utc_time(

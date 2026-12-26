@@ -17,7 +17,7 @@ import asyncio
 from collections.abc import Callable, Coroutine
 from datetime import timedelta
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from aioubus import (
     CapabilityReason,
@@ -50,7 +50,7 @@ from homeassistant.components.ubus.coordinator import (
     normalize_router_address,
     read_window,
 )
-from homeassistant.components.ubus.engine import PresenceEngine
+from homeassistant.components.ubus.engine import PresenceEngine, PresenceVerdict
 from homeassistant.config_entries import ConfigEntryState, ConfigSubentry
 from homeassistant.const import (
     CONF_HOST,
@@ -833,8 +833,69 @@ async def test_polling_disabled_arms_no_timer_and_never_prunes(
 
 
 # ---------------------------------------------------------------------------
-# The expiry timer: both deadline kinds (§8, Expiry without polls)
+# The expiry timer: its deadline kinds (§8, Expiry without polls)
 # ---------------------------------------------------------------------------
+
+
+async def test_zoneless_attestation_lapses_without_polling(
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+    entity_registry: er.EntityRegistry,
+    mock_ubus_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A zoneless attestation lapses even with polling disabled (§8, Time constants).
+
+    Its 180-second stickiness is fixed independently of tuning. An added
+    router that never answers takes the zone's vouching away, so the
+    attestation is never refreshed; its deadline still gets a timer, where
+    no poll and no witness deadline would ever fire, and past it the tracker
+    is republished unavailable.
+    """
+    entry = _entry(hass, pref_disable_polling=True)
+    # A registered tracker keeps its engine record alive (§8).
+    entity_registry.async_get_or_create(
+        "device_tracker", DOMAIN, MAC_PHONE, config_entry=entry
+    )
+    coordinator = _coordinator(hass, engine, entry)
+    verdicts: list[PresenceVerdict] = []
+    engine.subscribe(MAC_PHONE, verdicts.append)
+
+    # The first router answers with an empty table: the complete zone
+    # attests the never-sighted device's absence.
+    client = mock_ubus_client.return_value
+    client.get_presence.return_value = wifi_presence({})
+    await _follow_up_round(hass, coordinator)
+    assert verdicts[-1].state == STATE_NOT_HOME
+
+    # An added router never answers: the zone stops vouching, so the
+    # attestation is never refreshed and its 180-second deadline runs out.
+    dead_client = MagicMock()
+    dead_client.close = AsyncMock()
+    dead_client.get_presence = AsyncMock(
+        side_effect=UbusConnectionError("the router is down")
+    )
+    mock_ubus_client.side_effect = lambda *args, **kwargs: (
+        dead_client if args[0] == "10.77.0.1" else client
+    )
+    hass.config_entries.async_add_subentry(
+        entry,
+        ConfigSubentry(
+            data={**MOCK_CONFIG, CONF_HOST: "10.77.0.1"},
+            subentry_type=SUBENTRY_TYPE_ROUTER,
+            title="10.77.0.1",
+            unique_id="10.77.0.1",
+        ),
+    )
+    # The setup wiring chases a subentry change with a round; drive it here
+    # as the coordinator-level test stands in for the entry's listener.
+    await _follow_up_round(hass, coordinator)
+
+    freezer.tick(timedelta(seconds=181))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert verdicts[-1].state is None
+    assert verdicts[-1].available is False
 
 
 async def test_sighting_expiry_ages_out_without_a_poll(
