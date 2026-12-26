@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncGenerator, Generator
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -127,10 +128,29 @@ class Model:
 
 
 @pytest.fixture
-async def mock_openai_client() -> AsyncGenerator[AsyncMock]:
+def mock_decision_models() -> list[SimpleNamespace]:
+    """Mock OpenRouter decisions models."""
+    return [
+        SimpleNamespace(
+            id="typesafe/jev-1.14",
+            model_extra={
+                "name": "TypeSafe: Jev 1.14",
+                "architecture": {"output_modalities": ["decisions"]},
+            },
+        )
+    ]
+
+
+@pytest.fixture
+async def mock_openai_client(
+    mock_decision_models: list[SimpleNamespace],
+) -> AsyncGenerator[AsyncMock]:
     """Initialize integration."""
     with patch("homeassistant.components.open_router.AsyncOpenAI") as mock_client:
         client = mock_client.return_value
+        client.models.list = AsyncMock(
+            return_value=SimpleNamespace(data=mock_decision_models)
+        )
         client.chat.completions.create = AsyncMock(
             return_value=get_generator_from_data(
                 [

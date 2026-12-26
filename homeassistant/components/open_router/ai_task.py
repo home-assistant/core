@@ -386,6 +386,73 @@ def _parse_evaluation_response(
     return answers
 
 
+def _parse_decisions_response(
+    task: ai_task.EvaluationTask, data: Any
+) -> dict[str, ai_task.EvaluationAnswer]:
+    """Validate and map a Decisions API response to answers."""
+    if not isinstance(data, dict):
+        raise _invalid_evaluation_response()
+    raw_answers = data.get("answers")
+    if not isinstance(raw_answers, dict) or set(raw_answers) != set(task.questions):
+        raise _invalid_evaluation_response()
+
+    answers: dict[str, ai_task.EvaluationAnswer] = {}
+    for question_id, question in task.questions.items():
+        answer = raw_answers[question_id]
+        if not isinstance(answer, dict):
+            raise _invalid_evaluation_response()
+
+        if question["type"] == "noul":
+            if answer.get("type") != "noul":
+                raise _invalid_evaluation_response()
+            answers[question_id] = ai_task.NoulAnswer(
+                noul=_as_probability(answer.get("noul"))
+            )
+        elif question["type"] == "choice":
+            criteria = question["criteria"]
+            raw_choice_probabilities = answer.get("probabilities")
+            choice = answer.get("choice")
+            if (
+                answer.get("type") != "choice"
+                or not isinstance(choice, str)
+                or choice not in criteria
+                or not isinstance(raw_choice_probabilities, dict)
+                or set(raw_choice_probabilities) != set(criteria)
+            ):
+                raise _invalid_evaluation_response()
+            choice_probabilities = {
+                key: _as_probability(raw_choice_probabilities[key]) for key in criteria
+            }
+            if abs(sum(choice_probabilities.values()) - 1.0) > 0.01:
+                raise _invalid_evaluation_response()
+            answers[question_id] = ai_task.ChoiceAnswer(
+                choice=choice, probabilities=choice_probabilities
+            )
+        else:
+            score_criteria = question["criteria"]
+            raw_score_probabilities = answer.get("probabilities")
+            if answer.get("type") != "score":
+                raise _invalid_evaluation_response()
+            score = _as_number(answer.get("score"))
+            expected_keys = {str(index) for index in range(len(score_criteria))}
+            if (
+                not 0 <= score <= len(score_criteria) - 1
+                or not isinstance(raw_score_probabilities, dict)
+                or set(raw_score_probabilities) != expected_keys
+            ):
+                raise _invalid_evaluation_response()
+            score_probabilities = [
+                _as_probability(raw_score_probabilities[str(index)])
+                for index in range(len(score_criteria))
+            ]
+            if abs(sum(score_probabilities) - 1.0) > 0.01:
+                raise _invalid_evaluation_response()
+            answers[question_id] = ai_task.ScoreAnswer(
+                score=score, probabilities=score_probabilities
+            )
+    return answers
+
+
 class OpenRouterEvaluationEntity(
     ai_task.AITaskEntity,
     OpenRouterEntity,
@@ -400,6 +467,71 @@ class OpenRouterEvaluationEntity(
 
     @override
     async def _async_evaluate(
+        self, task: ai_task.EvaluationTask
+    ) -> ai_task.EvaluationTaskResult:
+        """Evaluate questions using a decisions model or structured output."""
+        if "decisions" in self.subentry.data.get(CONF_OUTPUT_MODALITIES, []):
+            return await self._async_evaluate_decisions(task)
+        return await self._async_evaluate_structured(task)
+
+    async def _async_evaluate_decisions(
+        self, task: ai_task.EvaluationTask
+    ) -> ai_task.EvaluationTaskResult:
+        """Evaluate questions using the OpenRouter Decisions API."""
+        state_text = (
+            task.state
+            if isinstance(task.state, str) or task.state is None
+            else json_dumps(task.state)
+        )
+        state: str | list[str | ChatCompletionContentPartParam]
+        if task.attachments:
+            state_parts: list[str | ChatCompletionContentPartParam] = []
+            if state_text is not None:
+                state_parts.append(state_text)
+            state_parts.extend(
+                await self.hass.async_add_executor_job(
+                    _prepare_evaluation_images, task.attachments
+                )
+            )
+            state = state_parts
+        else:
+            state = state_text or ""
+
+        body: dict[str, Any] = {
+            "model": self.model,
+            "state": state,
+            "questions": task.questions,
+            "session_id": secure_ulid_now(),
+        }
+        client = self.entry.runtime_data
+        try:
+            data = await client.post(
+                "/decisions",
+                cast_to=dict[str, Any],
+                body=body,
+                options={
+                    "headers": {
+                        "X-Title": "Home Assistant",
+                        "HTTP-Referer": (
+                            "https://www.home-assistant.io/integrations/open_router"
+                        ),
+                    }
+                },
+            )
+        except openai.OpenAIError as err:
+            # pylint: disable-next=home-assistant-log-and-raise
+            _LOGGER.error("Error talking to API: %s", err)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="api_error",
+                translation_placeholders={"error": str(err)},
+            ) from err
+
+        return ai_task.EvaluationTaskResult(
+            answers=_parse_decisions_response(task, data)
+        )
+
+    async def _async_evaluate_structured(
         self, task: ai_task.EvaluationTask
     ) -> ai_task.EvaluationTaskResult:
         """Evaluate questions using structured output."""

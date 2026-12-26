@@ -21,6 +21,7 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import ai_task, media_source
+from homeassistant.components.open_router.const import CONF_OUTPUT_MODALITIES
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import CONF_MODEL, Platform
 from homeassistant.core import HomeAssistant
@@ -51,6 +52,25 @@ EVALUATION_RESPONSE = {
         "probabilities": {"door": 0.9, "other": 0.1},
     },
     "attention": {"score": 0.15, "probabilities": [0.9, 0.05, 0.05]},
+}
+DECISIONS_RESPONSE = {
+    "model": "typesafe/jev-1.14-20261014",
+    "answers": {
+        "delivered": {"type": "noul", "noul": 0.97},
+        "location": {
+            "type": "choice",
+            "choice": "door",
+            "probabilities": {"door": 0.9, "other": 0.1},
+            "confidence": 0.9,
+        },
+        "attention": {
+            "type": "score",
+            "score": 0.15,
+            "probabilities": {"0": 0.9, "1": 0.05, "2": 0.05},
+            "confidence": 0.5,
+        },
+    },
+    "usage": {"input_tokens": 10, "output_tokens": 0, "cost": 0.0001},
 }
 
 
@@ -100,6 +120,29 @@ async def evaluation_entity(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
     return "ai_task.openai_gpt_4"
+
+
+@pytest.fixture
+async def decision_evaluation_entity(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_openai_client: AsyncMock,
+    mock_open_router_client: AsyncMock,
+) -> str:
+    """Create an AI task evaluation entity using a decisions model."""
+    await setup_integration(hass, mock_config_entry)
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "ai_task_evaluate"),
+        context={"source": SOURCE_USER},
+    )
+    assert result["type"] is FlowResultType.FORM
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_MODEL: "typesafe/jev-1.14"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    return "ai_task.typesafe_jev_1_14"
 
 
 def _image_completion(
@@ -1144,6 +1187,7 @@ async def test_create_evaluation_entity_and_service(
         },
         {"value": "openrouter/auto", "label": "Auto Router"},
         {"value": "openai/gpt-oss-20b", "label": "OpenAI: gpt-oss-20b"},
+        {"value": "typesafe/jev-1.14", "label": "TypeSafe: Jev 1.14"},
     ]
 
     result = await hass.config_entries.subentries.async_configure(
@@ -1151,7 +1195,10 @@ async def test_create_evaluation_entity_and_service(
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "OpenAI: GPT-4"
-    assert result["data"] == {CONF_MODEL: "openai/gpt-4"}
+    assert result["data"] == {
+        CONF_MODEL: "openai/gpt-4",
+        CONF_OUTPUT_MODALITIES: ["text"],
+    }
     await hass.async_block_till_done()
 
     entity_id = "ai_task.openai_gpt_4"
@@ -1201,3 +1248,221 @@ async def test_create_evaluation_entity_and_service(
             },
         }
     }
+
+
+@pytest.mark.usefixtures("decision_evaluation_entity")
+async def test_evaluate_decisions(
+    hass: HomeAssistant, mock_openai_client: AsyncMock
+) -> None:
+    """Test evaluation uses the OpenRouter Decisions API for a decision model."""
+    mock_openai_client.post = AsyncMock(return_value=DECISIONS_RESPONSE)
+
+    result = await ai_task.async_evaluate(
+        hass,
+        task_name="Delivery",
+        entity_id="ai_task.typesafe_jev_1_14",
+        state="Delivered at the door",
+        questions=QUESTIONS,
+    )
+
+    assert result.answers == {
+        "delivered": ai_task.NoulAnswer(noul=0.97),
+        "location": ai_task.ChoiceAnswer(
+            choice="door", probabilities={"door": 0.9, "other": 0.1}
+        ),
+        "attention": ai_task.ScoreAnswer(score=0.15, probabilities=[0.9, 0.05, 0.05]),
+    }
+    call = mock_openai_client.post.call_args
+    assert call.args[0] == "/decisions"
+    body = call.kwargs["body"]
+    assert body["model"] == "typesafe/jev-1.14"
+    assert body["state"] == "Delivered at the door"
+    assert body["questions"] == QUESTIONS
+    assert isinstance(body["session_id"], str)
+    assert call.kwargs["options"]["headers"]["X-Title"] == "Home Assistant"
+    mock_openai_client.chat.completions.create.assert_not_called()
+
+
+@pytest.mark.usefixtures("decision_evaluation_entity")
+@pytest.mark.parametrize(
+    "state",
+    [
+        pytest.param(None, id="image-only"),
+        pytest.param("Look at the front door", id="image-and-state"),
+    ],
+)
+async def test_evaluate_decisions_with_attachments(
+    hass: HomeAssistant,
+    mock_openai_client: AsyncMock,
+    state: str | None,
+) -> None:
+    """Test decisions image attachments are sent as state content parts."""
+    mock_openai_client.post = AsyncMock(return_value=DECISIONS_RESPONSE)
+
+    with patch(
+        "homeassistant.components.media_source.async_get_media_image",
+        return_value=media_source.MediaImage(
+            mime_type="image/jpg", content=b"camera image"
+        ),
+    ):
+        await ai_task.async_evaluate(
+            hass,
+            task_name="Delivery",
+            entity_id="ai_task.typesafe_jev_1_14",
+            state=state,
+            questions=QUESTIONS,
+            attachments=[
+                {
+                    "media_content_id": "media-source://camera/camera.front_door",
+                    "media_content_type": "application/vnd.apple.mpegurl",
+                }
+            ],
+        )
+
+    expected_state = [] if state is None else [state]
+    assert mock_openai_client.post.call_args.kwargs["body"]["state"] == [
+        *expected_state,
+        {
+            "type": "image_url",
+            "image_url": {"url": "data:image/jpeg;base64,Y2FtZXJhIGltYWdl"},
+        },
+    ]
+
+
+def _decisions_response(answers: dict[str, Any]) -> dict[str, Any]:
+    """Return a decisions response with the provided answers."""
+    return {**DECISIONS_RESPONSE, "answers": answers}
+
+
+def _decisions_with_answer(question_id: str, answer: dict[str, Any]) -> dict[str, Any]:
+    """Return a decisions response with one answer replaced."""
+    return _decisions_response({**DECISIONS_RESPONSE["answers"], question_id: answer})
+
+
+@pytest.mark.usefixtures("decision_evaluation_entity")
+@pytest.mark.parametrize(
+    "response",
+    [
+        pytest.param(
+            _decisions_with_answer("delivered", {"type": "refusal"}),
+            id="refusal",
+        ),
+        pytest.param(
+            _decisions_with_answer("delivered", {"type": "choice", "noul": 0.5}),
+            id="wrong-answer-type",
+        ),
+        pytest.param(
+            _decisions_with_answer("delivered", {"type": "noul", "noul": 1.2}),
+            id="noul-out-of-range",
+        ),
+        pytest.param(
+            _decisions_response(
+                {
+                    "delivered": DECISIONS_RESPONSE["answers"]["delivered"],
+                    "location": DECISIONS_RESPONSE["answers"]["location"],
+                }
+            ),
+            id="missing-question",
+        ),
+        pytest.param(
+            _decisions_with_answer("extra", {"type": "noul", "noul": 0.5}),
+            id="unknown-question",
+        ),
+        pytest.param(
+            _decisions_with_answer(
+                "location",
+                {
+                    "type": "choice",
+                    "choice": "garage",
+                    "probabilities": {"door": 0.9, "other": 0.1},
+                },
+            ),
+            id="unknown-choice",
+        ),
+        pytest.param(
+            _decisions_with_answer(
+                "location",
+                {
+                    "type": "choice",
+                    "choice": "door",
+                    "probabilities": {"door": 0.9},
+                },
+            ),
+            id="missing-probability-key",
+        ),
+        pytest.param(
+            _decisions_with_answer(
+                "location",
+                {
+                    "type": "choice",
+                    "choice": "door",
+                    "probabilities": {"door": 0.5, "other": 0.1},
+                },
+            ),
+            id="probabilities-do-not-sum-to-one",
+        ),
+        pytest.param(
+            _decisions_with_answer(
+                "attention",
+                {
+                    "type": "score",
+                    "score": 0.15,
+                    "probabilities": {"0": 0.5, "1": 0.5},
+                },
+            ),
+            id="wrong-score-probability-keys",
+        ),
+        pytest.param(
+            _decisions_with_answer(
+                "attention",
+                {
+                    "type": "score",
+                    "score": 3,
+                    "probabilities": {"0": 0.9, "1": 0.05, "2": 0.05},
+                },
+            ),
+            id="score-out-of-range",
+        ),
+    ],
+)
+async def test_evaluate_decisions_invalid_response(
+    hass: HomeAssistant,
+    mock_openai_client: AsyncMock,
+    response: dict[str, Any],
+) -> None:
+    """Test malformed decisions responses raise a translated error."""
+    mock_openai_client.post = AsyncMock(return_value=response)
+
+    with pytest.raises(
+        HomeAssistantError,
+        match="OpenRouter returned an invalid evaluation response",
+    ) as exc_info:
+        await ai_task.async_evaluate(
+            hass,
+            task_name="Delivery",
+            entity_id="ai_task.typesafe_jev_1_14",
+            state="Delivered",
+            questions=QUESTIONS,
+        )
+    assert exc_info.value.translation_key == "invalid_evaluation_response"
+
+
+@pytest.mark.usefixtures("decision_evaluation_entity")
+async def test_evaluate_decisions_api_error(
+    hass: HomeAssistant, mock_openai_client: AsyncMock
+) -> None:
+    """Test Decisions API errors are translated."""
+    mock_openai_client.post = AsyncMock(side_effect=OpenAIError("boom"))
+
+    with pytest.raises(
+        HomeAssistantError,
+        match="Error communicating with the OpenRouter API: boom",
+    ) as exc_info:
+        await ai_task.async_evaluate(
+            hass,
+            task_name="Delivery",
+            entity_id="ai_task.typesafe_jev_1_14",
+            state="Delivered",
+            questions=QUESTIONS,
+        )
+    assert exc_info.value.translation_key == "api_error"

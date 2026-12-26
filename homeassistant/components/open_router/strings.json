@@ -58,7 +58,7 @@
           "data_description": {
             "model": "The model to use for AI task evaluation"
           },
-          "description": "Select the model for AI task evaluation. The list shows models that support structured outputs."
+          "description": "Select the model for AI task evaluation. The list shows models that support structured outputs or the Decisions API."
         }
       }
     },

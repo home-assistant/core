@@ -3,6 +3,7 @@
 import logging
 from typing import Any, override
 
+from openai import OpenAIError
 import probatio
 from python_open_router import (
     Model,
@@ -135,6 +136,7 @@ class OpenRouterSubentryFlowHandler(ConfigSubentryFlow):
     def __init__(self) -> None:
         """Initialize the subentry flow."""
         self.models: dict[str, Model] = {}
+        self.decision_models: dict[str, tuple[str, list[str]]] = {}
 
     async def _get_models(self) -> None:
         """Fetch models from OpenRouter."""
@@ -144,6 +146,24 @@ class OpenRouterSubentryFlowHandler(ConfigSubentryFlow):
         )
         models = await client.get_models()
         self.models = {model.id: model for model in models}
+
+    async def _get_decision_models(self) -> None:
+        """Fetch decisions models from OpenRouter."""
+        entry = self._get_entry()
+        page = await entry.runtime_data.models.list(
+            extra_query={"output_modalities": "decisions"}, timeout=10.0
+        )
+        for model in page.data:
+            extra: dict[str, Any] = model.model_extra or {}
+            architecture: dict[str, Any] = extra.get("architecture") or {}
+            modalities = [
+                str(modality)
+                for modality in architecture.get("output_modalities", ["decisions"])
+            ]
+            self.decision_models[model.id] = (
+                str(extra.get("name") or model.id),
+                modalities,
+            )
 
 
 class ConversationFlowHandler(OpenRouterSubentryFlowHandler):
@@ -410,9 +430,18 @@ class AITaskEvaluateFlowHandler(OpenRouterSubentryFlowHandler):
             return self.async_abort(reason="entry_not_loaded")
 
         if user_input is not None:
-            model = self.models[user_input[CONF_MODEL]]
+            model_id = user_input[CONF_MODEL]
+            if model_id in self.decision_models:
+                name, modalities = self.decision_models[model_id]
+            else:
+                model = self.models[model_id]
+                name = model.name
+                modalities = [
+                    str(modality) for modality in model.architecture.output_modalities
+                ]
+            user_input[CONF_OUTPUT_MODALITIES] = modalities
             if self._is_new:
-                return self.async_create_entry(title=model.name, data=user_input)
+                return self.async_create_entry(title=name, data=user_input)
             return self.async_update_and_abort(
                 self._get_entry(),
                 self._get_reconfigure_subentry(),
@@ -421,7 +450,8 @@ class AITaskEvaluateFlowHandler(OpenRouterSubentryFlowHandler):
 
         try:
             await self._get_models()
-        except OpenRouterError:
+            await self._get_decision_models()
+        except OpenAIError, OpenRouterError:
             return self.async_abort(reason="cannot_connect")
         except Exception:
             _LOGGER.exception("Unexpected exception")
@@ -432,6 +462,10 @@ class AITaskEvaluateFlowHandler(OpenRouterSubentryFlowHandler):
             for model in self.models.values()
             if SupportedParameter.STRUCTURED_OUTPUTS in model.supported_parameters
         ]
+        options.extend(
+            SelectOptionDict(value=model_id, label=name)
+            for model_id, (name, _modalities) in self.decision_models.items()
+        )
 
         return self.async_show_form(
             step_id="init",
