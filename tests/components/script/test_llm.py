@@ -321,9 +321,12 @@ async def test_edit_script(
 
     config = {"alias": "Moon", "sequence": []}
     invalid = {"config": json.dumps({**config, "mode": "bad", "max": "bad"})}
-    result = await call("create_script", {"script_id": "moon", **invalid})
-    assert result["message"].startswith("Message malformed: ")
-    assert {error["path"][0] for error in result["errors"]} == {"mode", "max"}
+    result = await api.async_call_tool(
+        llm.ToolInput("script__create_script", {"script_id": "moon", **invalid})
+    )
+    assert result.error
+    assert result.data["message"].startswith("Message malformed: ")
+    assert {error["path"][0] for error in result.data["errors"]} == {"mode", "max"}
     assert not path.exists()
 
     created = await call(
@@ -352,8 +355,11 @@ async def test_edit_script(
     with pytest.raises(HomeAssistantError, match="not found"):
         await call("delete_script", unknown)
 
-    result = await call("update_script", {**revision, **invalid})
-    assert {error["path"][0] for error in result["errors"]} == {"mode", "max"}
+    result = await api.async_call_tool(
+        llm.ToolInput("script__update_script", {**revision, **invalid})
+    )
+    assert result.error
+    assert {error["path"][0] for error in result.data["errors"]} == {"mode", "max"}
 
     updated = {**stored, "icon": "mdi:moon-full"}
     await call("update_script", {**revision, "config": json.dumps(updated)})
