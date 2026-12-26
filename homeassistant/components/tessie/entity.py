@@ -147,6 +147,7 @@ class TessieStreamEntity(Entity):
     _last_live_update_at: float = 0.0
     _undated_live_update: bool = False
     _last_stream_valid: bool = True
+    _last_stream_value: Any = None
     _command_sequence = 0
     _last_successful_command = 0
     _last_command_at: float = 0.0
@@ -297,6 +298,7 @@ class TessieStreamEntity(Entity):
                 self._last_stream_valid = True
                 self._command_pending = False
                 if frame_ts is not None:
+                    self._last_stream_value = parsed
                     self._last_stream_ts_ms = frame_ts
             else:
                 self._last_stream_valid = False
@@ -369,7 +371,12 @@ class TessieStreamEntity(Entity):
             )
         ):
             return False
-        elif 0 < self._last_stream_ts_ms == snapshot_ts and self._last_stream_valid:
+        # A matching snapshot can fill a gap left by a partial fallback poll.
+        elif (
+            0 < self._last_stream_ts_ms == snapshot_ts
+            and self._last_stream_valid
+            and (self._undated_live_update or parsed_value != self._last_stream_value)
+        ):
             self._restore_available()
             return True
         self._apply_snapshot(data)

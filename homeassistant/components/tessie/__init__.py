@@ -35,7 +35,13 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.event import async_call_later
 
-from .const import DOMAIN, MODELS, STREAM_DISCONNECT_GRACE_PERIOD
+from .const import (
+    DOMAIN,
+    MODELS,
+    STREAM_DISCONNECT_GRACE_PERIOD,
+    STREAM_FIELD_CHARGE_PORT_LATCH,
+    STREAM_FIELD_LOCKED,
+)
 from .coordinator import (
     TessieEnergyHistoryCoordinator,
     TessieEnergySiteInfoCoordinator,
@@ -62,7 +68,9 @@ PLATFORMS = [
 
 _LOGGER = logging.getLogger(__name__)
 
-SUPPORTED_STREAM_FIELDS: frozenset[str] = frozenset({"Locked", "ChargePortLatch"})
+SUPPORTED_STREAM_FIELDS: frozenset[str] = frozenset(
+    {STREAM_FIELD_LOCKED, STREAM_FIELD_CHARGE_PORT_LATCH}
+)
 TELEMETRY_CONFIG_TIMEOUT = 10
 
 type TessieConfigEntry = ConfigEntry[TessieData]

@@ -10,7 +10,12 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import TessieConfigEntry
-from .const import DOMAIN, TessieChargeCableLockStates
+from .const import (
+    DOMAIN,
+    STREAM_FIELD_CHARGE_PORT_LATCH,
+    STREAM_FIELD_LOCKED,
+    TessieChargeCableLockStates,
+)
 from .entity import TessieEntity, TessieStreamEntity
 from .models import TessieVehicleData
 
@@ -57,12 +62,12 @@ async def async_setup_entry(
     for vehicle in data.vehicles:
         entities.append(
             TessieStreamingLockEntity(vehicle)
-            if vehicle.streams_fields("Locked")
+            if vehicle.streams_fields(STREAM_FIELD_LOCKED)
             else TessieLockEntity(vehicle)
         )
         entities.append(
             TessieStreamingCableLockEntity(vehicle)
-            if vehicle.streams_fields("ChargePortLatch")
+            if vehicle.streams_fields(STREAM_FIELD_CHARGE_PORT_LATCH)
             else TessieCableLockEntity(vehicle)
         )
 
@@ -121,7 +126,7 @@ class TessieStreamingLockEntity(TessieStreamEntity, LockEntity):
     async def async_added_to_hass(self) -> None:
         """Subscribe to Locked telemetry updates."""
         await super().async_added_to_hass()
-        self._listen_field("Locked", self._handle_locked)
+        self._listen_field(STREAM_FIELD_LOCKED, self._handle_locked)
 
     @callback
     def _handle_locked(self, value: bool | None) -> None:
@@ -198,7 +203,7 @@ class TessieStreamingCableLockEntity(TessieStreamEntity, LockEntity):
     async def async_added_to_hass(self) -> None:
         """Subscribe to ChargePortLatch telemetry updates."""
         await super().async_added_to_hass()
-        self._listen_field("ChargePortLatch", self._handle_latch)
+        self._listen_field(STREAM_FIELD_CHARGE_PORT_LATCH, self._handle_latch)
 
     @callback
     def _handle_latch(self, value: bool | None) -> None:

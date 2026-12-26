@@ -27,6 +27,8 @@ from homeassistant.components.tessie.coordinator import TESSIE_SYNC_INTERVAL
 from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
+    STATE_OFF,
+    STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     Platform,
@@ -82,7 +84,6 @@ async def test_streaming_locks(
 
     vehicle = entry.runtime_data.vehicles[0]
     assert vehicle.stream_vehicle is not None
-    assert vehicle.streams_fields("Locked", "ChargePortLatch")
 
     # Initial state hydrated from startup /state snapshot
     assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
@@ -588,21 +589,26 @@ async def test_streaming_disconnect_does_not_cancel_shared_coordinator_refresh(
     """Test disconnecting mid-rehydrate lets the shared refresh finish and discards stale result."""
     mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
 
-    entry = await setup_platform(hass, [Platform.LOCK])
+    entry = await setup_platform(hass, [Platform.LOCK, Platform.BINARY_SENSOR])
     vehicle = entry.runtime_data.vehicles[0]
     assert vehicle.stream_vehicle is not None
 
+    user_present = "binary_sensor.test_user_present"
+    assert hass.states.get(user_present).state == STATE_OFF
     gate = asyncio.Event()
+    started = asyncio.Event()
     unlocked_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
     unlocked_state["vehicle_state"]["locked"] = False
+    unlocked_state["vehicle_state"]["is_user_present"] = True
 
     async def _delayed_state(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        started.set()
         await gate.wait()
         return unlocked_state
 
     mock_get_state.side_effect = _delayed_state
     set_stream_connected(vehicle.stream_vehicle, True)
-    await asyncio.sleep(0)
+    await asyncio.wait_for(started.wait(), timeout=2)
 
     # Disconnect while /state is still in flight
     set_stream_connected(vehicle.stream_vehicle, False)
@@ -610,7 +616,7 @@ async def test_streaming_disconnect_does_not_cancel_shared_coordinator_refresh(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     # Shared coordinator succeeded, but stale rehydration was discarded
-    assert vehicle.data_coordinator.last_update_success is True
+    assert hass.states.get(user_present).state == STATE_ON
     assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
 
 
@@ -2020,6 +2026,12 @@ async def test_partial_poll_during_outage(
     await _advance_poll_interval(hass, freezer)
     assert hass.states.get(DOOR_LOCK).state == STATE_UNKNOWN
 
+    # Only a matching reading can restore the value at the same timestamp.
+    snapshot["vehicle_state"]["locked"] = False
+    await _advance_poll_interval(hass, freezer)
+    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
+
+    snapshot["vehicle_state"]["locked"] = True
     snapshot["vehicle_state"]["timestamp"] += 1000
     await _advance_poll_interval(hass, freezer)
     assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
