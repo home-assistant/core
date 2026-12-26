@@ -300,6 +300,12 @@ async def test_event_entities_removed_on_unload(
             "indoor_unit_remote",
             "indoor_unit",
         ),
+        (
+            "GDS",
+            "GDS3722",
+            "di_1_alarm_active",
+            "di_1_doorbell_active",
+        ),
     ],
 )
 async def test_event_types_follow_the_device_capabilities(
