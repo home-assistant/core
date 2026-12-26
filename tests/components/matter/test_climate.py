@@ -3007,6 +3007,43 @@ async def test_late_presets_report_after_write_keeps_names(
 
 
 @pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
+async def test_empty_presets_during_rejected_write_keep_presets(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Presets stay listed when the device reports an empty list and rejects the write."""
+    _mock_preset_write(matter_client)
+    state = hass.states.get(EVE_THERMO_ENTITY_ID)
+    assert state
+    expected_modes = state.attributes["preset_modes"]
+
+    async def reject_with_empty_report(*args: Any, **kwargs: Any) -> Any:
+        await _set_presets(hass, matter_client, matter_node, [])
+        return [{"Status": 1}]
+
+    matter_client.write_atomic_attribute.side_effect = reject_with_empty_report
+
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            DOMAIN,
+            "clear_thermostat_preset",
+            {
+                ATTR_ENTITY_ID: EVE_THERMO_ENTITY_ID,
+                ClimateServiceArgument.PRESET_MODE: "sleep",
+            },
+            blocking=True,
+        )
+    # A report of another attribute re-reads the node's cached presets
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get(EVE_THERMO_ENTITY_ID)
+    assert state
+    assert state.attributes["preset_modes"] == expected_modes
+    assert state.attributes["preset_mode"] == "home"
+
+
+@pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
 async def test_empty_presets_report_keeps_name_assignments(
     hass: HomeAssistant,
     matter_client: MagicMock,
