@@ -194,6 +194,7 @@ async def test_scoped_veto_stamps_not_home(
 ) -> None:
     """A device that leaves a complete, healthy zone is attested absent (§8)."""
     coord = _register(engine, "a", "zone.work", W180, "10.0.0.1")
+    engine.subscribe(MAC, _Recorder())  # keeps the record referenced (§8)
     now = dt_util.utcnow()
     engine.async_publish_zone(coord, _listing(ClientStamp(now, "phone")))
     assert engine.async_get_verdict(MAC).state == "Work"
@@ -216,6 +217,7 @@ async def test_attestation_stickiness_uses_its_own_zone_window(
     """The attestation is sticky for its own zone's window, not another's (§8)."""
     coord_a = _register(engine, "a", "zone.work", W600, "10.0.0.1")
     coord_b = _register(engine, "b", "zone.home", W180, "10.0.0.2")
+    engine.subscribe(MAC, _Recorder())  # keeps the record referenced (§8)
     now = dt_util.utcnow()
     engine.async_publish_zone(coord_a, _listing(ClientStamp(now, "phone")))
 
@@ -291,6 +293,7 @@ async def test_dead_zone_never_seen_does_not_veto(
     """A zone that never saw the device does not veto, dead or alive (§8)."""
     coord_a = _register(engine, "a", "zone.work", W180, "10.0.0.1")
     coord_b = _register(engine, "b", "zone.home", W180, "10.0.0.2")
+    engine.subscribe(MAC, _Recorder())  # keeps the record referenced (§8)
     now = dt_util.utcnow()
     engine.async_publish_zone(coord_a, _listing(ClientStamp(now, "phone")))
 
@@ -368,6 +371,7 @@ async def test_polling_disabled_inert_window(
 ) -> None:
     """A polling-disabled zone's window is inert: no lapse ever elapses (§8)."""
     coord = _register(engine, "a", "zone.work", None, "10.0.0.1")
+    engine.subscribe(MAC, _Recorder())  # keeps the record referenced (§8)
     now = dt_util.utcnow()
     engine.async_publish_zone(coord, _listing(ClientStamp(now, "phone")))
     assert engine.async_get_verdict(MAC).state == "Work"
@@ -753,6 +757,7 @@ async def test_newer_sighting_clears_older_attestation(
     """
     coord_a = _register(engine, "a", "zone.home", W600, "10.0.0.1")
     coord_b = _register(engine, "b", "zone.work", W180, "10.0.0.2")
+    engine.subscribe(MAC, _Recorder())  # keeps the record referenced (§8)
     now = dt_util.utcnow()
     engine.async_publish_zone(coord_a, _listing(ClientStamp(now, "phone")))
     assert engine.async_get_verdict(MAC).state == STATE_HOME
@@ -789,6 +794,7 @@ async def test_recovered_router_stamps_not_home_without_a_sighting(
     complete again, and the absence rule stamps (§8, Rulings).
     """
     coord = _register(engine, "a", "zone.work", W180, "10.0.0.1")
+    engine.subscribe(MAC, _Recorder())  # keeps the record referenced (§8)
     now = dt_util.utcnow()
     engine.async_publish_zone(coord, _listing(ClientStamp(now, "phone")))
     assert engine.async_get_verdict(MAC).state == "Work"
@@ -866,6 +872,79 @@ async def test_resighting_narrows_the_fallback_scope(
     assert engine.async_get_verdict(MAC).state == STATE_NOT_HOME
 
 
+async def test_departed_unreferenced_record_is_evicted(
+    engine: PresenceEngine,
+) -> None:
+    """A guest nobody references is reclaimed once it leaves (§8, lifecycle).
+
+    Without the sweep the installation-wide dict grows with every MAC the
+    routers ever listed, and only a restart empties it.
+    """
+    coord = _register(engine, "a", "zone.work", W180, "10.0.0.1")
+    engine.async_publish_zone(coord, _listing(ClientStamp(dt_util.utcnow(), "guest")))
+    assert MAC in engine._devices
+
+    # The guest leaves for good: unlisted, unsubscribed, unregistered.
+    engine.async_publish_zone(coord, _not_listing())
+    assert MAC not in engine._devices
+
+
+async def test_registered_offline_tracker_keeps_its_record(
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A registered tracker's record survives the sweep after the device leaves.
+
+    The record is what attests the absence: evicting it would drop the
+    offline tracker's `not_home` to `unavailable` (§8, lifecycle).
+    """
+    entry = MockConfigEntry(domain=DOMAIN, entry_id="a", data={CONF_ZONE: "zone.work"})
+    entry.add_to_hass(hass)
+    entity_registry.async_get_or_create(
+        "device_tracker", DOMAIN, MAC, config_entry=entry
+    )
+    coord = _register(engine, "a", "zone.work", W180, "10.0.0.1")
+    engine.async_publish_zone(coord, _listing(ClientStamp(dt_util.utcnow(), "phone")))
+
+    freezer.tick(timedelta(seconds=200))
+    engine.async_publish_zone(coord, _not_listing())
+
+    assert MAC in engine._devices
+    assert engine.async_get_verdict(MAC).state == STATE_NOT_HOME
+
+
+async def test_evicted_guest_is_reborn_on_a_later_sighting(
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+) -> None:
+    """A later sighting recreates an evicted record and stands the tracker up.
+
+    The reborn record walks the cold-memory path a restart walks: no
+    in-memory owner, the registry names none, the platform mints the device
+    (§8, §4).
+    """
+    log: list[tuple[str, str, str]] = []
+    coord = _register(
+        engine, "a", "zone.work", W180, "10.0.0.1", _FakeController("a", log)
+    )
+    engine.async_publish_zone(coord, _listing(ClientStamp(dt_util.utcnow(), "guest")))
+    await hass.async_block_till_done()
+    assert log == [("a", "create", MAC)]
+
+    # The guest leaves: the unreferenced record is reclaimed.
+    engine.async_publish_zone(coord, _not_listing())
+    await hass.async_block_till_done()
+    assert MAC not in engine._devices
+
+    # It comes back: the reborn record re-claims and re-stands the tracker.
+    engine.async_publish_zone(coord, _listing(ClientStamp(dt_util.utcnow(), "guest")))
+    await hass.async_block_till_done()
+    assert log == [("a", "create", MAC), ("a", "create", MAC)]
+    assert engine.async_get_verdict(MAC).state == "Work"
+
+
 # ---------------------------------------------------------------------------
 # §9 — withdrawal, rebind and removal vs. the Seen(D) veto
 # ---------------------------------------------------------------------------
@@ -880,6 +959,7 @@ async def test_withdrawn_zone_keeps_its_seen_veto_until_reload(
     """
     coord_a = _register(engine, "a", "zone.work", W180, "10.0.0.1")
     coord_b = _register(engine, "b", "zone.home", W180, "10.0.0.2")
+    engine.subscribe(MAC, _Recorder())  # keeps the record referenced (§8)
     engine.async_publish_zone(coord_a, _listing(ClientStamp(dt_util.utcnow(), "phone")))
 
     # The work entry stops being loaded: its sightings claim nothing.
@@ -948,6 +1028,7 @@ async def test_rebinding_an_entry_retires_its_old_zone_from_seen(
     """
     coord = _FakeCoordinator("e", "10.0.0.1")
     engine.async_register_zone(coord, "zone.work", W180)
+    engine.subscribe(MAC, _Recorder())  # keeps the record referenced (§8)
     engine.async_publish_zone(coord, _listing(ClientStamp(dt_util.utcnow(), "phone")))
     # The device is home in zone.work, so zone.work is in its Seen(D).
     assert engine.async_get_verdict(MAC).state == "Work"
@@ -974,6 +1055,7 @@ async def test_forget_entry_retires_the_removed_zone_from_seen(
     """
     coord = _FakeCoordinator("e", "10.0.0.1")
     engine.async_register_zone(coord, "zone.work", W180)
+    engine.subscribe(MAC, _Recorder())  # keeps the record referenced (§8)
     engine.async_publish_zone(coord, _listing(ClientStamp(dt_util.utcnow(), "phone")))
     coord_b = _register(engine, "s", "zone.home", W180, "10.0.0.2")
 

@@ -1180,6 +1180,19 @@ And `Seen(D)`: the set of zones that have sighted the device since the last
 Home Assistant start, held only in RAM, cleared on restart, and never
 persisted.
 
+**The record lifecycle.** Evidence is kept while a device is referenced, not
+forever. A record dies when nothing references it anymore: no registry entry
+names the MAC — loaded or not, so a registered offline tracker keeps its
+evidence — no tracker subscribes to its verdicts, no hand-off is in flight, no
+loaded zone lists it, and its `Seen(D)` holds no withdrawn zone's pending veto
+(§9). The sweep runs at the end of every evaluation, keeping the
+installation-wide dict proportional to referenced MACs instead of growing with
+every guest the routers ever listed. Every condition a later sighting or a
+reload restores: the reborn record walks the cold-memory path a restart
+already walks, and the evidence a dead record held had no consumer — a newer
+sighting clears an attestation anyway — so its loss changes no verdict anyone
+can observe.
+
 **The state.** Evaluated at every poll and expiry, in priority order:
 
 1. `home` — the active sighting exists, its zone still lists the device, and

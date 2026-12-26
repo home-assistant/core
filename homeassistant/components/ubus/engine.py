@@ -552,6 +552,33 @@ class PresenceEngine:
                 changed.append(mac)
         if changed:
             self._publish_changes(changed)
+        # Eviction runs last: _publish_changes indexes _devices by MAC.
+        self._evict_records()
+
+    @callback
+    def _evict_records(self) -> None:
+        """Drop the records nothing references anymore (§8, Record lifecycle).
+
+        Dead means: no registry entry names the MAC — loaded or not, so a
+        registered offline tracker keeps its evidence — no tracker subscribes
+        to its verdicts, no hand-off is in flight, no loaded zone lists it,
+        and its ``Seen(D)`` holds no withdrawn zone's pending veto (§9).
+        Every condition a later sighting or reload restores, and the reborn
+        record walks the cold-memory path a restart already walks.
+        """
+        ent_reg = er.async_get(self._hass)
+        loaded_zone_ids = {zone.zone_id for zone in self._zones.values()}
+        for mac in list(self._devices):
+            if mac in self._subscribers or mac in self._pending_handoffs:
+                continue
+            entity_id = ent_reg.async_get_entity_id(DEVICE_TRACKER_DOMAIN, DOMAIN, mac)
+            if entity_id is not None:
+                continue  # a registered tracker keeps its evidence, loaded or not
+            if any(mac in zone.presence.clients for zone in self._zones.values()):
+                continue  # listed: its owner keeps the R10 direction cheap
+            if self._devices[mac].seen - loaded_zone_ids:
+                continue  # a withdrawn zone's pending veto (§9)
+            del self._devices[mac]
 
     def _merge_active(self, mac: str, device: _Device) -> bool:
         """Refresh the active sighting from the loaded zones' current presence.

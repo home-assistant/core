@@ -60,7 +60,7 @@ from homeassistant.const import (
     STATE_NOT_HOME,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.util import dt as dt_util
 
 from .conftest import (
@@ -452,6 +452,7 @@ async def test_round_is_a_request_not_a_wait(
 async def test_removed_subentry_drops_stamps_closes_repairs_and_attests_absence(
     hass: HomeAssistant,
     engine: PresenceEngine,
+    entity_registry: er.EntityRegistry,
     mock_ubus_client: MagicMock,
     issue_registry: ir.IssueRegistry,
     freezer: FrozenDateTimeFactory,
@@ -462,6 +463,10 @@ async def test_removed_subentry_drops_stamps_closes_repairs_and_attests_absence(
     removal leads to not_home, never home (§6 step 2, §8 Rulings).
     """
     entry = _entry(hass)
+    # A registered tracker keeps its engine record alive (§8).
+    entity_registry.async_get_or_create(
+        "device_tracker", DOMAIN, MAC_PHONE, config_entry=entry
+    )
     _coordinator(hass, engine, entry)
     client = mock_ubus_client.return_value
     await _interval_round(hass, freezer)
@@ -534,6 +539,7 @@ async def test_apply_discards_outcomes_for_removed_or_reconfigured_subentries(
 async def test_address_change_clears_the_retained_table(
     hass: HomeAssistant,
     engine: PresenceEngine,
+    entity_registry: er.EntityRegistry,
     mock_ubus_client: MagicMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
@@ -542,6 +548,10 @@ async def test_address_change_clears_the_retained_table(
     The old address's sightings are not evidence for the new one (§6 step 2, §12).
     """
     entry = _entry(hass)
+    # A registered tracker keeps its engine record alive (§8).
+    entity_registry.async_get_or_create(
+        "device_tracker", DOMAIN, MAC_PHONE, config_entry=entry
+    )
     _coordinator(hass, engine, entry)
     client = mock_ubus_client.return_value
     await _interval_round(hass, freezer)
@@ -807,7 +817,10 @@ async def test_window_change_recomputes_the_zone_live(
 
 
 async def test_polling_disabled_replaces_the_table(
-    hass: HomeAssistant, engine: PresenceEngine, mock_ubus_client: MagicMock
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+    entity_registry: er.EntityRegistry,
+    mock_ubus_client: MagicMock,
 ) -> None:
     """With polling disabled each completed poll replaces the router's table.
 
@@ -815,6 +828,10 @@ async def test_polling_disabled_replaces_the_table(
     count as in the zone on a stale sighting (§8, Polling disabled).
     """
     entry = _entry(hass, pref_disable_polling=True)
+    # A registered tracker keeps its engine record alive (§8).
+    entity_registry.async_get_or_create(
+        "device_tracker", DOMAIN, MAC_PHONE, config_entry=entry
+    )
     coordinator = _coordinator(hass, engine, entry)
     client = mock_ubus_client.return_value
     client.get_hostapd_clients.side_effect = authorized_on_all_interfaces(MAC_PHONE)
@@ -862,6 +879,7 @@ async def test_polling_disabled_arms_no_timer_and_never_prunes(
 async def test_sighting_expiry_ages_out_without_a_poll(
     hass: HomeAssistant,
     engine: PresenceEngine,
+    entity_registry: er.EntityRegistry,
     mock_ubus_client: MagicMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
@@ -871,6 +889,10 @@ async def test_sighting_expiry_ages_out_without_a_poll(
     home → not_home arrives on time while nothing is being polled (§8).
     """
     entry = _entry(hass)
+    # A registered tracker keeps its engine record alive (§8).
+    entity_registry.async_get_or_create(
+        "device_tracker", DOMAIN, MAC_PHONE, config_entry=entry
+    )
     coordinator = _coordinator(hass, engine, entry)
     _manual_rounds_only(coordinator)
     client = mock_ubus_client.return_value
@@ -1103,6 +1125,7 @@ async def test_window_shrink_rejudges_retained_views_at_once(
 async def test_window_shrink_does_not_attest_through_a_lapsed_witness(
     hass: HomeAssistant,
     engine: PresenceEngine,
+    entity_registry: er.EntityRegistry,
     mock_ubus_client: MagicMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
@@ -1116,6 +1139,10 @@ async def test_window_shrink_does_not_attest_through_a_lapsed_witness(
     holds.
     """
     entry = _entry(hass)
+    # A registered tracker keeps its engine record alive (§8).
+    entity_registry.async_get_or_create(
+        "device_tracker", DOMAIN, MAC_PHONE, config_entry=entry
+    )
     coordinator = _coordinator(hass, engine, entry)
     client = mock_ubus_client.return_value
 
