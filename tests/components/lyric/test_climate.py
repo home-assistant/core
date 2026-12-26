@@ -1,5 +1,6 @@
 """Tests for the Honeywell Lyric climate platform."""
 
+import asyncio
 from collections.abc import Generator
 from datetime import timedelta
 from typing import Any
@@ -279,6 +280,85 @@ async def test_set_temperature_off(hass: HomeAssistant, mock_lyric: MagicMock) -
     )
 
     mock_lyric.update_thermostat.assert_not_awaited()
+
+
+def store_mode_changes(lyric: MagicMock, mac_id: str) -> None:
+    """Store a changed mode in the mocked API data once the request is done."""
+
+    async def update_thermostat(*args: Any, mode: str | None = None, **_: Any) -> None:
+        await asyncio.sleep(0)
+        if mode is not None:
+            set_changeable_values(lyric, mac_id, mode=mode)
+
+    lyric.update_thermostat.side_effect = update_thermostat
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "mac_id", "auto_changeover", "setpoint"),
+    [
+        pytest.param(LCC_ENTITY_ID, LCC_MAC_ID, None, 25, id="lcc_from_heat"),
+        pytest.param(TCC_ENTITY_ID, TCC_MAC_ID, False, 77, id="tcc_from_off"),
+    ],
+)
+async def test_set_temperature_with_hvac_mode(
+    hass: HomeAssistant,
+    mock_lyric: MagicMock,
+    entity_id: str,
+    mac_id: str,
+    auto_changeover: bool | None,
+    setpoint: float,
+) -> None:
+    """Test the mode is changed first and the temperature goes to its setpoint."""
+    store_mode_changes(mock_lyric, mac_id)
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.COOL,
+            ClimateServiceArgument.TEMPERATURE: 25,
+        },
+        blocking=True,
+    )
+
+    assert mock_lyric.update_thermostat.await_args_list == [
+        call(ANY, ANY, mode="Cool", auto_changeover_active=auto_changeover),
+        call(ANY, ANY, cool_setpoint=setpoint),
+    ]
+
+
+async def test_set_temperature_during_hvac_mode_change(
+    hass: HomeAssistant, mock_lyric: MagicMock
+) -> None:
+    """Test a temperature set during a mode change goes to the new mode's setpoint."""
+    store_mode_changes(mock_lyric, LCC_MAC_ID)
+
+    await asyncio.gather(
+        hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_HVAC_MODE,
+            {
+                TargetKey.ENTITY_ID: LCC_ENTITY_ID,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.COOL,
+            },
+            blocking=True,
+        ),
+        hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_TEMPERATURE,
+            {
+                TargetKey.ENTITY_ID: LCC_ENTITY_ID,
+                ClimateServiceArgument.TEMPERATURE: 25,
+            },
+            blocking=True,
+        ),
+    )
+
+    assert mock_lyric.update_thermostat.await_args_list == [
+        call(ANY, ANY, mode="Cool", auto_changeover_active=None),
+        call(ANY, ANY, cool_setpoint=25),
+    ]
 
 
 @pytest.mark.parametrize(
