@@ -78,25 +78,30 @@ async def connect_to_server(data: Mapping[str, Any]) -> IMAP4_SSL:
         data[CONF_PORT],
         data.get(CONF_VERIFY_SSL, True),
     )
-    await client.wait_hello_from_server()
-    if client.protocol.state == NONAUTH:
-        _LOGGER.debug(
-            "Authenticating with %s on server %s",
-            data[CONF_USERNAME],
-            data[CONF_SERVER],
-        )
-        await client.login(data[CONF_USERNAME], data[CONF_PASSWORD])
-    if client.protocol.state not in {AUTH, SELECTED}:
-        raise InvalidAuth("Invalid username or password")
-    if client.protocol.state == AUTH:
-        _LOGGER.debug(
-            "Selecting mail folder %s on server %s",
-            data[CONF_FOLDER],
-            data[CONF_SERVER],
-        )
-        await client.select(data[CONF_FOLDER])
-    if client.protocol.state != SELECTED:
-        raise InvalidFolder(f"Folder {data[CONF_FOLDER]} is invalid")
+    try:
+        await client.wait_hello_from_server()
+        if client.protocol.state == NONAUTH:
+            _LOGGER.debug(
+                "Authenticating with %s on server %s",
+                data[CONF_USERNAME],
+                data[CONF_SERVER],
+            )
+            await client.login(data[CONF_USERNAME], data[CONF_PASSWORD])
+        if client.protocol.state not in {AUTH, SELECTED}:
+            raise InvalidAuth("Invalid username or password")
+        if client.protocol.state == AUTH:
+            _LOGGER.debug(
+                "Selecting mail folder %s on server %s",
+                data[CONF_FOLDER],
+                data[CONF_SERVER],
+            )
+            await client.select(data[CONF_FOLDER])
+        if client.protocol.state != SELECTED:
+            raise InvalidFolder(f"Folder {data[CONF_FOLDER]} is invalid")
+    finally:
+        # There is no transport if the connection was never established
+        if client.protocol.state != SELECTED and client.protocol.transport is not None:
+            client.protocol.transport.close()
     return client
 
 
@@ -391,17 +396,19 @@ class ImapDataUpdateCoordinator(DataUpdateCoordinator[int | None]):
 
     async def _cleanup(self, log_error: bool = False) -> None:
         """Close resources."""
-        if self.imap_client:
+        if client := self.imap_client:
             try:
-                if self.imap_client.has_pending_idle():
-                    self.imap_client.idle_done()
-                await self.imap_client.stop_wait_server_push()
-                await self.imap_client.close()
-                await self.imap_client.logout()
+                if client.has_pending_idle():
+                    client.idle_done()
+                await client.stop_wait_server_push()
+                await client.close()
+                await client.logout()
             except AioImapException, TimeoutError:
                 if log_error:
                     _LOGGER.debug("Error while cleaning up imap connection")
             finally:
+                # A failed close or logout leaves the connection open
+                client.protocol.transport.close()
                 self.imap_client = None
 
     async def shutdown(self, *_: Any) -> None:
