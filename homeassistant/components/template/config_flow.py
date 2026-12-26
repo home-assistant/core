@@ -979,7 +979,7 @@ def validate_user_input(
 ]:
     """Do post validation of user input.
 
-    For sensors: Validate unit of measurement.
+    For sensors: Validate unit of measurement and state class.
     For covers: Validate an open or set position action is set.
     For all domains: Validate actions like the entity does when it is set up.
     For climates, lights, media players, vacuums and water heaters: Validate
@@ -996,8 +996,14 @@ def validate_user_input(
         schema = options_schema(template_type, options=handler.options)
         user_input = _flatten_sections(schema, user_input)
         if template_type == Platform.SENSOR:
-            _validate_unit(user_input)
-            _validate_state_class(user_input)
+            try:
+                _validate_unit(user_input)
+            except probatio.Invalid as err:
+                raise SchemaFlowError("unit_of_measurement_invalid") from err
+            try:
+                _validate_state_class(user_input)
+            except probatio.Invalid as err:
+                raise SchemaFlowError("state_class_invalid") from err
         removed_options: list[str] = []
         if template_type == Platform.LIGHT and (
             CONF_TEMPERATURE_KELVIN in user_input
