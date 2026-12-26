@@ -143,6 +143,7 @@ class TeslemetryStreamingUpdateEntity(
 
     _download_percentage: int = 0
     _install_percentage: int = 0
+    _restored_percentage: int | None = None
     _scheduled: bool = False
     _scheduled_start: int | None = None
     _cleared_start: int | None = None
@@ -185,9 +186,10 @@ class TeslemetryStreamingUpdateEntity(
                 self._attr_in_progress = state.attributes.get(
                     UpdateEntityStateAttribute.IN_PROGRESS, False
                 )
-                self._attr_update_percentage = state.attributes.get(
+                self._restored_percentage = state.attributes.get(
                     UpdateEntityStateAttribute.UPDATE_PERCENTAGE
                 )
+                self._attr_update_percentage = self._restored_percentage
                 self._scheduled = self._attr_in_progress
             self.async_write_ha_state()
 
@@ -221,6 +223,7 @@ class TeslemetryStreamingUpdateEntity(
         """Handle software update download percent complete."""
 
         self._download_percentage = round(value) if value is not None else 0
+        self._restored_percentage = None
         if self.scoped and self._download_percentage == 100:
             self._attr_supported_features = (
                 UpdateEntityFeature.PROGRESS | UpdateEntityFeature.INSTALL
@@ -236,6 +239,7 @@ class TeslemetryStreamingUpdateEntity(
         """Handle software update installation percent complete."""
 
         self._install_percentage = round(value) if value is not None else 0
+        self._restored_percentage = None
         self._async_update_progress()
         self.async_write_ha_state()
 
@@ -258,12 +262,7 @@ class TeslemetryStreamingUpdateEntity(
             self._attr_installed_version if self._pending_cleared else value
         )
         if self._pending_cleared:
-            # The vehicle may never reset these, and the next update must not
-            # inherit them.
-            self._scheduled = False
-            self._cleared_start = self._scheduled_start
-            self._download_percentage = 0
-            self._install_percentage = 0
+            self._async_end_update()
         self._async_update_progress()
         self.async_write_ha_state()
 
@@ -271,13 +270,27 @@ class TeslemetryStreamingUpdateEntity(
         """Handle version."""
 
         if value is not None:
+            was_up_to_date = self._up_to_date
             self._attr_installed_version = value.split(" ")[0]
             if self._pending_cleared:
                 self._attr_latest_version = self._attr_installed_version
+            elif self._up_to_date and not was_up_to_date:
+                self._async_end_update()
             # A new installed version can be the only signal that an offline
             # install finished, so re-evaluate any lingering scheduled flag.
             self._async_update_progress()
             self.async_write_ha_state()
+
+    def _async_end_update(self) -> None:
+        """Forget the progress of an update that has ended.
+
+        The vehicle may never reset these, and the next update must not inherit them.
+        """
+        self._scheduled = False
+        self._cleared_start = self._scheduled_start
+        self._download_percentage = 0
+        self._install_percentage = 0
+        self._restored_percentage = None
 
     @property
     def _up_to_date(self) -> bool:
@@ -306,7 +319,7 @@ class TeslemetryStreamingUpdateEntity(
             self._attr_update_percentage = self._install_percentage
         elif self._scheduled:
             self._attr_in_progress = True
-            self._attr_update_percentage = None
+            self._attr_update_percentage = self._restored_percentage
         else:
             self._attr_in_progress = False
             self._attr_update_percentage = None

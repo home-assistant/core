@@ -253,6 +253,7 @@ async def test_update_streaming_scheduled_not_clobbered(
 async def test_update_streaming_restore(
     hass: HomeAssistant,
     mock_vehicle_data: AsyncMock,
+    mock_add_listener: AsyncMock,
 ) -> None:
     """Test that the streaming update entity restores update_percentage, not install_percentage."""
 
@@ -279,6 +280,34 @@ async def test_update_streaming_restore(
     state = hass.states.get(entity_id)
     assert state.attributes["in_progress"] is True
     assert state.attributes["update_percentage"] == 42
+
+    # The stream repeats the versions on connection without any new progress
+    mock_add_listener.send(
+        {
+            "vin": VEHICLE_DATA_ALT["response"]["vin"],
+            "data": {
+                Signal.SOFTWARE_UPDATE_VERSION: "2025.2.1",
+                Signal.VERSION: "2025.1.1",
+            },
+            "createdAt": "2024-10-04T10:45:17.537Z",
+        }
+    )
+    await hass.async_block_till_done()
+    state = hass.states.get(entity_id)
+    assert state.attributes["in_progress"] is True
+    assert state.attributes["update_percentage"] == 42
+
+    mock_add_listener.send(
+        {
+            "vin": VEHICLE_DATA_ALT["response"]["vin"],
+            "data": {Signal.SOFTWARE_UPDATE_DOWNLOAD_PERCENT_COMPLETE: 100},
+            "createdAt": "2024-10-04T10:45:18.537Z",
+        }
+    )
+    await hass.async_block_till_done()
+    state = hass.states.get(entity_id)
+    assert state.attributes["in_progress"] is True
+    assert state.attributes["update_percentage"] is None
 
 
 @pytest.mark.parametrize("installed_version", ["2026.26.1", "2026.32.1"])
@@ -362,6 +391,23 @@ async def test_update_streaming_completed_while_scheduled(
     state = hass.states.get("update.test_update")
     assert state.attributes["in_progress"] is False
     assert state.attributes["update_percentage"] is None
+
+    # The next version must not inherit the finished update's schedule
+    mock_add_listener.send(
+        {
+            "vin": VEHICLE_DATA_ALT["response"]["vin"],
+            "data": {
+                Signal.SOFTWARE_UPDATE_SCHEDULED_START_TIME: 1735689600,
+                Signal.SOFTWARE_UPDATE_VERSION: "2025.3.1",
+            },
+            "createdAt": "2024-10-04T10:45:19.537Z",
+        }
+    )
+    await hass.async_block_till_done()
+    state = hass.states.get("update.test_update")
+    assert state.state == STATE_ON
+    assert state.attributes["latest_version"] == "2025.3.1"
+    assert state.attributes["in_progress"] is False
 
 
 @pytest.mark.parametrize(
