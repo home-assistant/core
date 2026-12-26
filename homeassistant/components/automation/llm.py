@@ -2,11 +2,11 @@
 
 from datetime import datetime
 from typing import override
-import uuid
 
 import probatio
 
 from homeassistant.components.llm import LLMTools, config_editor
+from homeassistant.const import CONF_ID
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
@@ -26,6 +26,7 @@ from homeassistant.helpers.llm import (
     ToolResult,
 )
 from homeassistant.util.json import JsonObjectType, JsonValueType, json_loads_object
+from homeassistant.util.uuid import random_uuid_hex
 
 from .config import async_get_config_editor
 from .const import DATA_COMPONENT, DOMAIN, AutomationEntityStateAttribute
@@ -194,8 +195,8 @@ class CreateAutomationTool(Tool):
     name = "automation__create_automation"
     title = "Create automation"
     description = (
-        "Create an automation and return its entity_id after reload. The ID is "
-        "generated. Omit id from config."
+        "Create an automation. It loads in the background. "
+        "Use automation__list_automations to find its entity_id."
     )
     annotations = ToolAnnotations(
         read_only=False, destructive=False, idempotent=False, open_world=False
@@ -214,10 +215,11 @@ class CreateAutomationTool(Tool):
         """Validate and store the new automation."""
         args = self.parameters(tool_input.tool_args)
         config = config_editor.parse_config(args["config"])
-        key = uuid.uuid4().hex
-        return await config_editor.async_create_config(
-            async_get_config_editor(hass), DOMAIN, DOMAIN, key, config
-        )
+        # A copied configuration still has the ID of the original.
+        config.pop(CONF_ID, None)
+        automation_id = random_uuid_hex()
+        await async_get_config_editor(hass).async_save(automation_id, config)
+        return ToolResult(data={"automation_id": automation_id})
 
 
 class UpdateAutomationTool(Tool):
@@ -251,8 +253,8 @@ class UpdateAutomationTool(Tool):
         config = config_editor.parse_config(args["config"])
         return await config_editor.async_update_config(
             async_get_config_editor(hass),
-            DOMAIN,
             args["entity_id"],
+            DOMAIN,
             config,
             args["config_version"],
         )
@@ -282,8 +284,8 @@ class DeleteAutomationTool(Tool):
         args = self.parameters(tool_input.tool_args)
         return await config_editor.async_delete_config(
             async_get_config_editor(hass),
-            DOMAIN,
             args["entity_id"],
+            DOMAIN,
             args["config_version"],
         )
 
