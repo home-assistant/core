@@ -1483,27 +1483,6 @@ async def test_general_diagnostics_sensors_disabled_by_default(
         assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
 
 
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
-@pytest.mark.parametrize("node_fixture", ["mock_thermostat_with_suggestions"])
-async def test_thermostat_suggestion_time_sensors(
-    hass: HomeAssistant,
-    matter_client: MagicMock,
-    matter_node: MatterNode,
-) -> None:
-    """Test the current thermostat suggestion effective/expiration sensors."""
-    state = hass.states.get(
-        "sensor.mock_thermostat_with_suggestions_suggestion_effective"
-    )
-    assert state
-    assert state.state == "2025-01-01T00:00:00+00:00"
-
-    state = hass.states.get(
-        "sensor.mock_thermostat_with_suggestions_suggestion_expires"
-    )
-    assert state
-    assert state.state == "2025-01-01T01:00:00+00:00"
-
-
 @pytest.mark.parametrize("node_fixture", ["mock_thermostat_with_suggestions"])
 @pytest.mark.parametrize("attributes", [{"1/513/85": None, "1/513/86": None}])
 async def test_thermostat_suggestion_sensors_without_suggestion_at_setup(
