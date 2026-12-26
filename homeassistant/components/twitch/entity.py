@@ -18,20 +18,25 @@ class TwitchEntity(CoordinatorEntity[TwitchCoordinator]):
         """Initialize the entity."""
         super().__init__(coordinator)
         self.channel_id = channel_id
+        self._is_owner = channel_id == coordinator.current_user.id
         self._attr_device_info = DeviceInfo(
             entry_type=DeviceEntryType.SERVICE,
             identifiers={(DOMAIN, channel_id)},
             manufacturer="Twitch",
-            name=coordinator.data[channel_id].name,
+            name=self.channel.name,
         )
 
     @property
     @override
     def available(self) -> bool:
         """Return if entity is available."""
-        return super().available and self.channel_id in self.coordinator.data
+        return super().available and (
+            self._is_owner or self.channel_id in self.coordinator.data.channels
+        )
 
     @property
     def channel(self) -> TwitchUpdate:
         """Return the channel data."""
-        return self.coordinator.data[self.channel_id]
+        if self._is_owner:
+            return self.coordinator.data.owner
+        return self.coordinator.data.channels[self.channel_id]

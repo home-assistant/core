@@ -10,14 +10,19 @@ from pytest_homeassistant.common import (
     snapshot_platform,
 )
 from syrupy.assertion import SnapshotAssertion
-from twitchAPI.object.api import FollowedChannel, Stream, UserSubscription
+from twitchAPI.object.api import FollowedChannel, Stream, TwitchUser, UserSubscription
 from twitchAPI.type import TwitchResourceNotFound
 
 from homeassistant.components.twitch.const import DOMAIN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from . import TwitchIterObject, get_generator_from_data, setup_integration
+from . import (
+    TwitchIterObject,
+    get_generator,
+    get_generator_from_data,
+    setup_integration,
+)
 
 ENTITY_ID = "sensor.channel123"
 
@@ -30,6 +35,25 @@ async def test_all_entities(
     snapshot: SnapshotAssertion,
 ) -> None:
     """Test all entities."""
+    twitch_mock.return_value.get_channel_followers.return_value = MagicMock(total=42)
+    await setup_integration(hass, config_entry)
+
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
+
+
+async def test_owner_and_followed_channel(
+    hass: HomeAssistant,
+    twitch_mock: AsyncMock,
+    config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the owner's channel and a followed channel each get a sensor."""
+    twitch_mock.return_value.get_users = lambda *args, **kwargs: get_generator(
+        hass,
+        "get_users.json" if kwargs.get("logins") else "get_users_owner.json",
+        TwitchUser,
+    )
     twitch_mock.return_value.get_channel_followers.return_value = MagicMock(total=42)
     await setup_integration(hass, config_entry)
 
