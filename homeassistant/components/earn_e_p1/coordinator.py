@@ -69,11 +69,20 @@ class EarnEP1Coordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         return self.data
 
-    def _handle_update(self, device: EarnEP1Device, _raw: dict[str, Any]) -> None:
+    def _handle_update(self, device: EarnEP1Device, raw: dict[str, Any]) -> None:
         """Handle data update from the listener."""
-        if self.model != device.model or self.sw_version != device.sw_version:
-            self.model = device.model
-            self.sw_version = device.sw_version
+        # Another device can take over this IP while the entry is still loaded.
+        # The library has already added its packet to the device, so register
+        # again to start over with an empty one.
+        if raw.get("serial", device.serial) != self.serial:
+            self.start()
+            return
+        # A device that started over lacks these until the next full telegram.
+        model = device.model or self.model
+        sw_version = device.sw_version or self.sw_version
+        if self.model != model or self.sw_version != sw_version:
+            self.model = model
+            self.sw_version = sw_version
             device_registry = dr.async_get(self.hass)
             if (
                 device_entry := device_registry.async_get_device_by_identifier(
@@ -90,7 +99,9 @@ class EarnEP1Coordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.info("Device at %s is available", self.host)
         # Listeners run synchronously from async_set_updated_data and read this.
         self.data_complete = device.data_complete
-        self.async_set_updated_data(device.data)
+        # Copy, as the library updates device.data in place, and keep the values
+        # that a device that started over has not received again yet.
+        self.async_set_updated_data({**(self.data or {}), **device.data})
 
     def start(self) -> None:
         """Register with the shared listener."""
@@ -98,4 +109,4 @@ class EarnEP1Coordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def stop(self) -> None:
         """Unregister from the shared listener."""
-        self._listener.unregister(self.host)
+        self._listener.unregister(self.host, self._handle_update)
