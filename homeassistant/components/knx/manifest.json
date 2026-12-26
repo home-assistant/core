@@ -13,7 +13,7 @@
   "loggers": ["xknx", "xknxproject"],
   "quality_scale": "platinum",
   "requirements": [
-    "xknx==4.1.1",
+    "xknx==4.2.0",
     "xknxproject==3.12.1",
     "knx-frontend==2026.12.3.95500",
     "knx-telegram-store[sqlite,postgres]==0.16.0"
