@@ -318,7 +318,9 @@ async def async_handle_waypoint(hass, name_base, waypoint):
     if hass.states.get(entity_id) is not None:
         return
 
-    zone = zone_comp.Zone.from_yaml(
+    await zone_comp.async_add_imported_zone(
+        hass,
+        entity_id,
         {
             zone_comp.CONF_NAME: pretty_name,
             zone_comp.CONF_LATITUDE: lat,
@@ -328,9 +330,6 @@ async def async_handle_waypoint(hass, name_base, waypoint):
             zone_comp.CONF_PASSIVE: False,
         },
     )
-    zone.hass = hass
-    zone.entity_id = entity_id
-    zone.async_write_ha_state()
 
 
 @HANDLERS.register("waypoint")

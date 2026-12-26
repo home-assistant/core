@@ -1302,7 +1302,9 @@ async def test_complex_movement_sticky_keys_beacon(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.usefixtures("context")
-async def test_waypoint_import_simple(hass: HomeAssistant) -> None:
+async def test_waypoint_import_simple(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
     """Test a simple import of list of waypoints."""
     waypoints_message = WAYPOINTS_EXPORTED_MESSAGE.copy()
     await send_message(hass, WAYPOINTS_TOPIC, waypoints_message)
@@ -1311,6 +1313,7 @@ async def test_waypoint_import_simple(hass: HomeAssistant) -> None:
     assert wayp is not None
     wayp = hass.states.get(WAYPOINT_ENTITY_NAMES[1])
     assert wayp is not None
+    assert "does not have a platform" not in caplog.text
 
 
 @pytest.mark.usefixtures("context")
