@@ -35,7 +35,7 @@ from homeassistant.core import callback
 from homeassistant.helpers.selector import SelectSelector, SelectSelectorConfig
 from homeassistant.util.ulid import ulid_now
 
-from . import ModbusConfigEntry
+from . import ModbusConfigEntry, async_is_yaml_managed
 from .const import (
     CALL_TYPE_COIL,
     CALL_TYPE_DISCRETE,
@@ -119,7 +119,11 @@ def _entity_schema(platform: Platform) -> probatio.Schema:
         schema[probatio.Optional(CONF_DATA_TYPE, default=DataType.INT16)] = (
             SelectSelector(
                 SelectSelectorConfig(
-                    options=[data_type.value for data_type in DataType]
+                    options=[
+                        data_type.value
+                        for data_type in DataType
+                        if data_type is not DataType.CUSTOM
+                    ]
                 )
             )
         )
@@ -304,6 +308,8 @@ class ModbusDeviceSubentryFlow(ConfigSubentryFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """Name the device."""
+        if async_is_yaml_managed(self.hass, self._get_entry()):
+            return self.async_abort(reason="yaml_managed")
         if user_input is not None:
             self._name = user_input[CONF_TITLE]
             return await self.async_step_platform()
@@ -316,6 +322,8 @@ class ModbusDeviceSubentryFlow(ConfigSubentryFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """Add entities to an existing device."""
+        if async_is_yaml_managed(self.hass, self._get_entry()):
+            return self.async_abort(reason="yaml_managed")
         subentry = self._get_reconfigure_subentry()
         self._name = subentry.title
         self._entities = list(subentry.data[CONF_ENTITIES])

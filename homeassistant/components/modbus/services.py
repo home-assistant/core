@@ -6,6 +6,8 @@ from typing import Any
 
 import probatio
 
+from homeassistant.config_entries import SOURCE_IMPORT
+from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
@@ -20,6 +22,7 @@ from .const import (
     CALL_TYPE_WRITE_REGISTER,
     CALL_TYPE_WRITE_REGISTERS,
     DATA_MODBUS_HUBS,
+    DATA_YAML_HUBS,
     DEFAULT_HUB,
     DOMAIN,
     LOGGER,
@@ -129,6 +132,16 @@ async def _async_stop_hub(service: ServiceCall) -> None:
     await hub.async_close()
 
 
+async def async_import_yaml_hubs(
+    hass: HomeAssistant, hubs: list[dict[str, Any]]
+) -> None:
+    """Create or update the config entries mirroring the YAML hubs."""
+    for hub in hubs:
+        await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_IMPORT}, data=dict(hub)
+        )
+
+
 async def _async_reload_config(call: ServiceCall) -> None:
     """Reload Modbus."""
     hass = call.hass
@@ -136,6 +149,10 @@ async def _async_reload_config(call: ServiceCall) -> None:
     if DOMAIN not in hass.config.components:
         LOGGER.error("Modbus failed to set up, restart Home Assistant to retry")
         return
+    # Unload the config entries first, so that only the YAML hubs are left
+    entries = hass.config_entries.async_entries(DOMAIN, include_disabled=False)
+    for entry in entries:
+        await hass.config_entries.async_unload(entry.entry_id)
     # Without YAML hubs there is nothing to close, but YAML may have been added
     hubs = hass.data.get(DATA_MODBUS_HUBS, {})
     for hub in hubs.values():
@@ -149,11 +166,19 @@ async def _async_reload_config(call: ServiceCall) -> None:
     if not reload_config or DOMAIN not in reload_config:
         LOGGER.debug("Modbus not present anymore")
         hubs.clear()
-        return
-    LOGGER.debug("Modbus reloading")
-    # Setup replaces the hubs only once it has new ones to replace them with
-    if not await async_modbus_setup(hass, reload_config):
-        hubs.clear()
+    else:
+        LOGGER.debug("Modbus reloading")
+        # Setup replaces the hubs only once it has new ones to replace them with
+        if await async_modbus_setup(hass, reload_config):
+            # Hubs removed from YAML stay YAML managed until the next restart
+            hass.data.setdefault(DATA_YAML_HUBS, set()).update(
+                hub[CONF_NAME] for hub in reload_config[DOMAIN]
+            )
+            await async_import_yaml_hubs(hass, reload_config[DOMAIN])
+        else:
+            hubs.clear()
+    for entry in entries:
+        await hass.config_entries.async_reload(entry.entry_id)
 
 
 @callback

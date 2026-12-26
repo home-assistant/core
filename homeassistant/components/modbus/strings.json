@@ -91,7 +91,8 @@
   "config_subentries": {
     "device": {
       "abort": {
-        "reconfigure_successful": "[%key:common::config_flow::abort::reconfigure_successful%]"
+        "reconfigure_successful": "[%key:common::config_flow::abort::reconfigure_successful%]",
+        "yaml_managed": "This hub is still configured in YAML. Remove it from configuration.yaml and restart Home Assistant before adding devices."
       },
       "entry_type": "Modbus device",
       "error": {

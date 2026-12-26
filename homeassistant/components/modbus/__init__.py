@@ -1,6 +1,5 @@
 """Support for Modbus."""
 
-from collections.abc import Mapping
 from typing import Any
 
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
@@ -31,7 +30,7 @@ from .const import (
 )
 from .modbus import ModbusHub, async_modbus_setup
 from .schemas import CONFIG_SCHEMA
-from .services import async_setup_services
+from .services import async_import_yaml_hubs, async_setup_services
 
 __all__ = [
     "CONFIG_SCHEMA",
@@ -81,8 +80,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     yaml_hubs = {hub[CONF_NAME] for hub in config[DOMAIN]}
     hass.data[DATA_YAML_HUBS] = yaml_hubs
-    for hub in config[DOMAIN]:
-        hass.async_create_task(_async_import_yaml_hub(hass, hub))
+    hass.async_create_task(async_import_yaml_hubs(hass, config[DOMAIN]))
 
     ir.async_create_issue(
         hass,
@@ -99,15 +97,6 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         },
     )
     return True
-
-
-async def _async_import_yaml_hub(hass: HomeAssistant, hub: Mapping[str, Any]) -> None:
-    """Import one YAML hub into a config entry."""
-    await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_IMPORT},
-        data=dict(hub),
-    )
 
 
 def async_get_platform_configs(
@@ -138,11 +127,16 @@ def async_get_platform_configs(
     return configs
 
 
+def async_is_yaml_managed(hass: HomeAssistant, entry: ModbusConfigEntry) -> bool:
+    """Return if the entry mirrors a hub still defined in YAML."""
+    return entry.source == SOURCE_IMPORT and entry.data[CONF_NAME] in hass.data.get(
+        DATA_YAML_HUBS, set()
+    )
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ModbusConfigEntry) -> None:
     """Set up a Modbus connection from a config entry."""
-    if entry.source == SOURCE_IMPORT and entry.data[CONF_NAME] in hass.data.get(
-        DATA_YAML_HUBS, set()
-    ):
+    if async_is_yaml_managed(hass, entry):
         # YAML remains authoritative until the user removes it. The imported
         # entry is ready to take over on the first restart without YAML.
         return
@@ -179,9 +173,7 @@ async def _async_update_listener(hass: HomeAssistant, entry: ModbusConfigEntry) 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ModbusConfigEntry) -> None:
     """Unload a Modbus config entry."""
-    if entry.source == SOURCE_IMPORT and entry.data[CONF_NAME] in hass.data.get(
-        DATA_YAML_HUBS, set()
-    ):
+    if not hasattr(entry, "runtime_data"):
         return
     await hass.config_entries.async_unload_platforms_or_raise(
         entry, tuple(platform for platform, _ in PLATFORMS)
