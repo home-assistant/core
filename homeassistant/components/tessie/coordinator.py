@@ -83,8 +83,15 @@ class TessieStateUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Removing the last coordinator listener cancels debounced reads.
             # Keep the manual request subscribed until the next refresh finishes.
             if self._snapshot_unsub is None:
-                self._snapshot_unsub = self.async_add_listener(listener)
+                self._snapshot_unsub = self.async_add_listener(lambda: None)
             await self.async_request_refresh()
+
+    @callback
+    def async_cancel_snapshot(self, listener: CALLBACK_TYPE) -> None:
+        """Drop a removed entity's request without cancelling other requests."""
+        self._refresh_callbacks.discard(listener)
+        if not self._refresh_callbacks:
+            self._release_snapshot()
 
     @callback
     def _release_snapshot(self) -> None:

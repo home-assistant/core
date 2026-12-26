@@ -188,6 +188,11 @@ class TessieStreamEntity(Entity):
             self.vehicle.add_rehydrate_listener(self._handle_rehydrate)
         )
         self.async_on_remove(self._stop_polling)
+        self.async_on_remove(
+            lambda: self.vehicle.data_coordinator.async_cancel_snapshot(
+                self._handle_manual_refresh
+            )
+        )
         self._handle_connection(self.stream_vehicle.connected)
 
     async def async_update(self) -> None:
@@ -203,6 +208,7 @@ class TessieStreamEntity(Entity):
         coordinator = self.vehicle.data_coordinator
         if (
             self.hass is not None
+            and self.enabled
             and coordinator.last_update_success
             and (self.stream_vehicle.connected or self._disconnect_unsub is not None)
         ):
@@ -293,7 +299,8 @@ class TessieStreamEntity(Entity):
                     self._last_stream_ts_ms = frame_ts
             else:
                 self._last_stream_valid = False
-            self._attr_available = True
+            if not is_resend:
+                self._attr_available = True
             handler(parsed)
             if (
                 parsed is not None

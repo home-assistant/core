@@ -7,6 +7,7 @@ from aiohttp import ClientConnectionError, ClientResponseError
 from aiohttp.client import RequestInfo
 from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixture
 from syrupy.assertion import SnapshotAssertion
+from tesla_fleet_api.tessie import TessieStreamVehicle
 
 from homeassistant.components.tessie import PLATFORMS
 from homeassistant.components.tessie.const import DOMAIN
@@ -99,3 +100,8 @@ def assert_entities(
         assert entity_entry == snapshot(name=f"{entity_entry.entity_id}-entry")
         assert (state := hass.states.get(entity_entry.entity_id))
         assert state == snapshot(name=f"{entity_entry.entity_id}-state")
+
+
+def set_stream_connected(stream: TessieStreamVehicle, connected: bool) -> None:
+    """Simulate a WebSocket connection change without opening a socket."""
+    stream._set_connected(connected)
