@@ -1,5 +1,7 @@
 """Tests for the automation LLM tools."""
 
+import json
+from pathlib import Path
 from unittest.mock import patch
 
 import probatio
@@ -22,6 +24,7 @@ from homeassistant.helpers import (
     llm,
 )
 from homeassistant.setup import async_setup_component
+from homeassistant.util import yaml as yaml_util
 from homeassistant.util.json import JsonObjectType
 
 
@@ -112,6 +115,9 @@ async def test_async_get_tools(
     assert [tool.name for tool in tools.tools] == [
         "automation__list_automations",
         "automation__get_config",
+        "automation__create_automation",
+        "automation__update_automation",
+        "automation__delete_automation",
     ]
 
 
@@ -315,3 +321,92 @@ async def test_get_config_of_blueprint_automation(
         "alias": "From blueprint",
         "use_blueprint": use_blueprint,
     }
+
+
+async def test_edit_automation(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+    llm_context: llm.LLMContext,
+    entity_registry: er.EntityRegistry,
+    tmp_path: Path,
+) -> None:
+    """Create, read, update and delete through the API."""
+    hass.config.config_dir = str(tmp_path)
+    # Saving reloads the automations from the configuration.
+    (tmp_path / "configuration.yaml").write_text(
+        "automation: !include automations.yaml\n"
+    )
+    path = tmp_path / "automations.yaml"
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    assert await async_setup_component(hass, "llm", {})
+    await hass.async_block_till_done()
+    llm_context.context = Context(user_id=hass_admin_user.id)
+    api = await llm.async_get_api(hass, llm.LLM_API_HOME_ASSISTANT, llm_context)
+
+    async def call(tool: str, args: JsonObjectType) -> JsonObjectType:
+        result = await api.async_call_tool(llm.ToolInput(f"automation__{tool}", args))
+        await hass.async_block_till_done()
+        return result.data
+
+    config = {"alias": "Moon", "triggers": [], "actions": []}
+    invalid = {"config": json.dumps({**config, "mode": "bad", "max": "bad"})}
+    result = await api.async_call_tool(
+        llm.ToolInput("automation__create_automation", {**invalid})
+    )
+    assert result.error
+    assert result.data["message"].startswith("Message malformed: ")
+    assert {error["path"][0] for error in result.data["errors"]} == {"mode", "max"}
+    assert not path.exists()
+
+    created = await call(
+        "create_automation", {"config": json.dumps({"id": "original", **config})}
+    )
+    stored = {"id": created["automation_id"], **config}
+    assert stored["id"] != "original"
+    assert created["entity_id"] == "automation.moon"
+    assert yaml_util.parse_yaml(path.read_text()) == [stored]
+    assert hass.states.get("automation.moon") is not None
+
+    target = {"entity_id": "automation.moon"}
+    read = await call("get_config", target)
+    assert read["config"] == stored
+    revision = {**target, "config_version": read["config_version"]}
+
+    contents = path.read_text()
+    path.write_text("[")
+    assert "config_version" not in await call("get_config", target)
+    path.write_text(contents)
+
+    unknown = {**revision, "entity_id": "automation.unknown"}
+    with pytest.raises(HomeAssistantError, match="not found"):
+        await call("update_automation", {**unknown, "config": json.dumps(stored)})
+    with pytest.raises(HomeAssistantError, match="not found"):
+        await call("delete_automation", unknown)
+
+    result = await api.async_call_tool(
+        llm.ToolInput("automation__update_automation", {**revision, **invalid})
+    )
+    assert result.error
+    assert {error["path"][0] for error in result.data["errors"]} == {"mode", "max"}
+
+    updated = {**stored, "description": "Changed"}
+    await call("update_automation", {**revision, "config": json.dumps(updated)})
+    with pytest.raises(HomeAssistantError, match="changed"):
+        await call("update_automation", {**revision, "config": json.dumps(stored)})
+    with pytest.raises(HomeAssistantError, match="changed"):
+        await call("delete_automation", revision)
+    assert yaml_util.parse_yaml(path.read_text()) == [updated]
+
+    read = await call("get_config", target)
+    assert read["config"] == updated
+    deleted = await call(
+        "delete_automation", {**target, "config_version": read["config_version"]}
+    )
+    assert deleted["deleted_config"] == updated
+    assert yaml_util.parse_yaml(path.read_text()) == []
+    assert entity_registry.async_get("automation.moon") is None
+
+    # Without the include, the saved automation never loads.
+    (tmp_path / "configuration.yaml").write_text("")
+    created = await call("create_automation", {"config": json.dumps(config)})
+    assert list(created) == ["automation_id"]

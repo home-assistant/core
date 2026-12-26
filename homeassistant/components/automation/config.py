@@ -517,7 +517,10 @@ def async_get_config_editor(hass: HomeAssistant) -> IdBasedConfigEditor:
         """Reload or remove automations."""
         if action != ACTION_DELETE:
             await hass.services.async_call(
-                DOMAIN, AutomationService.RELOAD, {CONF_ID: config_key}
+                DOMAIN,
+                AutomationService.RELOAD,
+                {CONF_ID: config_key},
+                blocking=True,
             )
             return
 
