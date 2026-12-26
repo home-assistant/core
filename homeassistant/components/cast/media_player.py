@@ -1,5 +1,6 @@
 """Provide functionality to interact with Cast devices on the network."""
 
+import asyncio
 from collections.abc import Callable
 from contextlib import suppress
 from datetime import datetime
@@ -41,6 +42,7 @@ from homeassistant.components.media_player import (
     MediaType,
     async_process_play_media_url,
 )
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CAST_APP_ID_HOMEASSISTANT_LOVELACE,
     CONF_UUID,
@@ -63,7 +65,11 @@ from .const import (
     SIGNAL_HASS_CAST_SHOW_VIEW,
     HomeAssistantControllerData,
 )
-from .discovery import setup_internal_discovery
+from .discovery import (
+    async_stop_discovery,
+    config_entry_updated,
+    setup_internal_discovery,
+)
 from .helpers import (
     CastStatusListener,
     ChromecastInfo,
@@ -130,6 +136,7 @@ def _async_create_cast_device(
     if info.is_dynamic_group:
         # This is a dynamic group, do not add it but connect to the service.
         group = DynamicCastGroup(hass, config_entry, info)
+        config_entry.runtime_data.dynamic_groups.add(group)
         group.async_setup()
         return None
 
@@ -143,13 +150,26 @@ async def async_setup_entry(
 ) -> None:
     """Set up Cast from a config entry."""
     # Import CEC IGNORE attributes
-    pychromecast.IGNORE_CEC += config_entry.data.get(CONF_IGNORE_CEC) or []
+    ignore_cec: list[str] = config_entry.data.get(CONF_IGNORE_CEC) or []
+    pychromecast.IGNORE_CEC += ignore_cec
+
+    def _remove_ignore_cec() -> None:
+        """Undo the CEC IGNORE attributes added during setup."""
+        for pattern in ignore_cec:
+            if pattern in pychromecast.IGNORE_CEC:
+                pychromecast.IGNORE_CEC.remove(pattern)
+
+    config_entry.async_on_unload(_remove_ignore_cec)
 
     wanted_uuids = config_entry.data.get(CONF_UUID) or None
 
     @callback
     def async_cast_discovered(discover: ChromecastInfo) -> None:
         """Handle discovery of a new chromecast."""
+        if config_entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS:
+            # Don't add cast devices while the config entry is being unloaded
+            return
+
         # If wanted_uuids is set, we're only accepting specific cast devices identified
         # by UUID
         if wanted_uuids is not None and str(discover.uuid) not in wanted_uuids:
@@ -160,9 +180,20 @@ async def async_setup_entry(
         if cast_device is not None:
             async_add_entities([cast_device])
 
-    async_dispatcher_connect(hass, SIGNAL_CAST_DISCOVERED, async_cast_discovered)
+    config_entry.async_on_unload(
+        async_dispatcher_connect(hass, SIGNAL_CAST_DISCOVERED, async_cast_discovered)
+    )
     ChromeCastZeroconf.set_zeroconf(await zeroconf.async_get_instance(hass))
-    hass.async_add_executor_job(setup_internal_discovery, hass, config_entry)
+    config_entry.async_on_unload(config_entry.add_update_listener(config_entry_updated))
+
+    async def _async_stop_discovery(_event: Event) -> None:
+        """Stop internal discovery on Home Assistant stop."""
+        await async_stop_discovery(hass, config_entry)
+
+    config_entry.async_on_unload(
+        hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, _async_stop_discovery)
+    )
+    await hass.async_add_executor_job(setup_internal_discovery, hass, config_entry)
 
 
 class CastDevice:
@@ -192,6 +223,7 @@ class CastDevice:
         self._add_remove_handler: Callable[[], None] | None = None
         self._del_remove_handler: Callable[[], None] | None = None
         self._stop_listener: Callable[[], None] | None = None
+        self._connect_task: asyncio.Task[None] | None = None
         self._name: str | None = None
 
     def _async_setup(self, name: str) -> None:
@@ -209,18 +241,23 @@ class CastDevice:
         # async_create_background_task is used to avoid delaying
         # startup wrapup if the device
         # is discovered already during startup but then fails to respond
-        self.hass.async_create_background_task(
+        self._connect_task = self.hass.async_create_background_task(
             async_create_catching_coro(self._async_connect_to_chromecast()),
             "cast-connect",
         )
 
     async def _async_tear_down(self) -> None:
         """Disconnect chromecast object and remove listeners."""
+        if self._connect_task is not None:
+            # If the Chromecast object is still being created, the task is
+            # cancelled before it starts the connection.
+            self._connect_task.cancel()
+            self._connect_task = None
         await self._async_disconnect()
         if self._cast_info.uuid is not None:
             # Remove the entity from the added casts so that it can dynamically
             # be re-added again.
-            self._config_entry.runtime_data.added_cast_devices.remove(
+            self._config_entry.runtime_data.added_cast_devices.discard(
                 self._cast_info.uuid
             )
         if self._add_remove_handler:
@@ -1135,10 +1172,35 @@ class DynamicCastGroup(CastDevice):
     """Representation of a Cast device on the network - for dynamic cast groups."""
 
     _mz_only = True
+    _tear_down_task: asyncio.Task[None] | None = None
 
     def async_setup(self):
         """Create chromecast object."""
         self._async_setup("Dynamic group")
+
+    async def async_tear_down(self) -> None:
+        """Tear down the dynamic group when the config entry is unloaded."""
+        await self._async_tear_down()
+
+    @override
+    async def _async_tear_down(self) -> None:
+        """Tear down the dynamic group.
+
+        Discovery removal and config entry unload can both tear down the group,
+        they share a single teardown so unload waits for one that is in progress.
+        """
+        if self._tear_down_task is None:
+            self._tear_down_task = self.hass.async_create_task(
+                self._async_tear_down_and_untrack(), "cast-dynamic-group-tear-down"
+            )
+        await self._tear_down_task
+
+    async def _async_tear_down_and_untrack(self) -> None:
+        """Disconnect chromecast object, then stop tracking the dynamic group."""
+        try:
+            await super()._async_tear_down()
+        finally:
+            self._config_entry.runtime_data.dynamic_groups.discard(self)
 
     @override
     async def _async_cast_removed(self, discover: ChromecastInfo):

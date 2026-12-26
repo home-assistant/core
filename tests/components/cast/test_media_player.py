@@ -2,8 +2,9 @@
 
 import asyncio
 from collections.abc import Callable
+from datetime import timedelta
 import json
-from threading import Thread
+from threading import Event as ThreadingEvent, Thread
 from typing import Any
 from unittest.mock import ANY, AsyncMock, MagicMock, Mock, patch
 from uuid import UUID
@@ -14,6 +15,7 @@ from pychromecast.const import CAST_TYPE_CHROMECAST, CAST_TYPE_GROUP
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
+    async_fire_time_changed,
     async_load_fixture,
     mock_platform,
 )
@@ -30,6 +32,7 @@ from homeassistant.components.cast import (
 )
 from homeassistant.components.cast.const import (
     DOMAIN,
+    SIGNAL_CAST_DISCOVERED,
     SIGNAL_HASS_CAST_SHOW_VIEW,
     HomeAssistantControllerData,
 )
@@ -43,6 +46,7 @@ from homeassistant.components.media_player import (
     MediaPlayerService,
     MediaPlayerServiceArgument,
 )
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CAST_APP_ID_HOMEASSISTANT_LOVELACE,
     EVENT_HOMEASSISTANT_STOP,
@@ -59,6 +63,7 @@ from homeassistant.helpers.dispatcher import (
 )
 from homeassistant.helpers.integration_platform import LazyIntegrationPlatforms
 from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
 
 from tests.components.media_player import common
 
@@ -2592,3 +2597,379 @@ async def test_entity_media_states_active_app_reported_idle(
 
     state = hass.states.get(entity_id)
     assert state.state == "off"
+
+
+async def test_unload_entry(hass: HomeAssistant, castbrowser_mock) -> None:
+    """Test the config entry can be unloaded and discovery is stopped."""
+    await async_setup_cast(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    assert entry.state is ConfigEntryState.LOADED
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.NOT_LOADED
+    assert castbrowser_mock.return_value.stop_discovery.call_count == 1
+
+
+async def test_reload_entry_restarts_discovery(
+    hass: HomeAssistant, castbrowser_mock
+) -> None:
+    """Test discovery is started again when the config entry is reloaded."""
+    await async_setup_cast(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    assert castbrowser_mock.return_value.start_discovery.call_count == 1
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert castbrowser_mock.return_value.stop_discovery.call_count == 1
+    assert castbrowser_mock.return_value.start_discovery.call_count == 2
+
+
+async def test_discovery_listener_removed_on_unload(hass: HomeAssistant) -> None:
+    """Test discovered casts are handled once after a reload, and not after unload."""
+    await async_setup_cast(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    with patch(
+        "homeassistant.components.cast.media_player._async_create_cast_device",
+        return_value=None,
+    ) as create_cast_device:
+        async_dispatcher_send(hass, SIGNAL_CAST_DISCOVERED, get_fake_chromecast_info())
+        await hass.async_block_till_done()
+        assert create_cast_device.call_count == 1
+
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+        async_dispatcher_send(hass, SIGNAL_CAST_DISCOVERED, get_fake_chromecast_info())
+        await hass.async_block_till_done()
+        assert create_cast_device.call_count == 1
+
+
+async def test_dynamic_group_torn_down_on_unload(
+    hass: HomeAssistant, get_multizone_status_mock, get_chromecast_mock
+) -> None:
+    """Test a dynamic group disconnects when the config entry is unloaded."""
+    cast_info = get_fake_chromecast_info(host="host_1", port=23456, uuid=FakeUUID)
+    zconf = get_fake_zconf(host="host_1", port=23456)
+    dynamic_group = MagicMock()
+    dynamic_group.uuid = FakeUUID
+    get_multizone_status_mock.return_value.dynamic_groups = [dynamic_group]
+
+    discover_cast, _, add_entities = await async_setup_cast_internal_discovery(hass)
+    with patch(
+        "homeassistant.components.cast.discovery.ChromeCastZeroconf.get_zeroconf",
+        return_value=zconf,
+    ):
+        discover_cast(pychromecast.discovery.MDNSServiceInfo("service"), cast_info)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert add_entities.call_count == 0
+    get_chromecast_mock.assert_called_once()
+
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    get_chromecast_mock.return_value.disconnect.assert_called_once()
+
+
+async def test_unload_after_stop(
+    hass: HomeAssistant, castbrowser_mock, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test unloading after Home Assistant stopped does not stop discovery again."""
+    await async_setup_cast(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert castbrowser_mock.return_value.stop_discovery.call_count == 1
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert castbrowser_mock.return_value.stop_discovery.call_count == 1
+    assert "Unable to remove unknown job listener" not in caplog.text
+
+
+async def test_ignore_cec_removed_on_unload(hass: HomeAssistant) -> None:
+    """Test the ignore_cec patterns are removed on unload and not added twice."""
+    await async_setup_cast(hass, {"ignore_cec": ["Living*"]})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    assert pychromecast.IGNORE_CEC.count("Living*") == 1
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert pychromecast.IGNORE_CEC.count("Living*") == 1
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert "Living*" not in pychromecast.IGNORE_CEC
+
+
+async def test_reload_while_connecting(
+    hass: HomeAssistant, get_chromecast_mock
+) -> None:
+    """Test a pending connection is not started after the entry is reloaded."""
+    connect_started = ThreadingEvent()
+    release_connect = ThreadingEvent()
+    chromecast = get_chromecast_mock.return_value
+
+    def _blocking_get_chromecast(*args: Any) -> MagicMock:
+        connect_started.set()
+        release_connect.wait(5)
+        return chromecast
+
+    get_chromecast_mock.side_effect = _blocking_get_chromecast
+    info = get_fake_chromecast_info(service=FAKE_HOST_SERVICE)
+
+    # Set up without mocking the entity add, so the discovered entity is added
+    # and starts connecting.
+    browser = MagicMock(devices={}, zc={})
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={"ignore_cec": [], "known_hosts": [], "uuid": []}
+    )
+    entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.cast.discovery.pychromecast.discovery.CastBrowser",
+        return_value=browser,
+    ) as cast_browser:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    browser.devices[info.uuid] = pychromecast.discovery.CastInfo(
+        {FAKE_HOST_SERVICE},
+        info.uuid,
+        info.cast_info.model_name,
+        info.friendly_name,
+        info.cast_info.host,
+        info.cast_info.port,
+        info.cast_info.cast_type,
+        info.cast_info.manufacturer,
+    )
+    cast_browser.call_args[0][0].add_cast(info.uuid, "")
+    await hass.async_block_till_done()
+    assert await hass.async_add_executor_job(connect_started.wait, 5)
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    release_connect.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    chromecast.start.assert_not_called()
+
+
+async def test_no_discovery_during_unload(hass: HomeAssistant) -> None:
+    """Test cast devices discovered while unloading are not added."""
+    info = get_fake_chromecast_info()
+    chromecast, _ = await async_setup_media_player_cast(hass, info)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+
+    disconnect_started = ThreadingEvent()
+    release_disconnect = ThreadingEvent()
+
+    def _blocking_disconnect(*args: Any) -> None:
+        disconnect_started.set()
+        release_disconnect.wait(5)
+
+    chromecast.disconnect.side_effect = _blocking_disconnect
+
+    with patch(
+        "homeassistant.components.cast.media_player._async_create_cast_device",
+        return_value=None,
+    ) as create_cast_device:
+        unload_task = hass.async_create_task(
+            hass.config_entries.async_unload(entry.entry_id)
+        )
+        assert await hass.async_add_executor_job(disconnect_started.wait, 5)
+        assert entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS
+
+        async_dispatcher_send(
+            hass, SIGNAL_CAST_DISCOVERED, get_fake_chromecast_info(uuid=FakeUUID2)
+        )
+        await asyncio.sleep(0)
+        release_disconnect.set()
+        assert await unload_task
+
+    create_cast_device.assert_not_called()
+    assert entry.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_removed_dynamic_group_not_kept(
+    hass: HomeAssistant, get_multizone_status_mock, get_chromecast_mock
+) -> None:
+    """Test a dynamic group removed by discovery is no longer tracked."""
+    cast_info = get_fake_chromecast_info(host="host_1", port=23456, uuid=FakeUUID)
+    zconf = get_fake_zconf(host="host_1", port=23456)
+    dynamic_group = MagicMock()
+    dynamic_group.uuid = FakeUUID
+    get_multizone_status_mock.return_value.dynamic_groups = [dynamic_group]
+
+    discover_cast, remove_cast, _ = await async_setup_cast_internal_discovery(hass)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    service = pychromecast.discovery.MDNSServiceInfo("service")
+
+    with patch(
+        "homeassistant.components.cast.discovery.ChromeCastZeroconf.get_zeroconf",
+        return_value=zconf,
+    ):
+        discover_cast(service, cast_info)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert len(entry.runtime_data.dynamic_groups) == 1
+
+        remove_cast("service", cast_info)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert not entry.runtime_data.dynamic_groups
+
+        discover_cast(service, cast_info)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert len(entry.runtime_data.dynamic_groups) == 1
+
+    assert get_chromecast_mock.call_count == 2
+    get_chromecast_mock.return_value.disconnect.reset_mock()
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    get_chromecast_mock.return_value.disconnect.assert_called_once()
+
+
+async def test_dynamic_group_removal_during_unload(
+    hass: HomeAssistant,
+    get_multizone_status_mock,
+    get_chromecast_mock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test unload waits for a dynamic group teardown started by discovery."""
+    cast_info = get_fake_chromecast_info(host="host_1", port=23456, uuid=FakeUUID)
+    zconf = get_fake_zconf(host="host_1", port=23456)
+    dynamic_group = MagicMock()
+    dynamic_group.uuid = FakeUUID
+    get_multizone_status_mock.return_value.dynamic_groups = [dynamic_group]
+
+    discover_cast, remove_cast, _ = await async_setup_cast_internal_discovery(hass)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    with patch(
+        "homeassistant.components.cast.discovery.ChromeCastZeroconf.get_zeroconf",
+        return_value=zconf,
+    ):
+        discover_cast(pychromecast.discovery.MDNSServiceInfo("service"), cast_info)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert len(entry.runtime_data.dynamic_groups) == 1
+
+    disconnect_started = ThreadingEvent()
+    release_disconnect = ThreadingEvent()
+
+    def _blocking_disconnect(*args: Any) -> None:
+        disconnect_started.set()
+        release_disconnect.wait(5)
+
+    chromecast = get_chromecast_mock.return_value
+    chromecast.disconnect.side_effect = _blocking_disconnect
+
+    # Discovery removes the group, its teardown blocks while disconnecting
+    remove_cast("service", cast_info)
+    assert await hass.async_add_executor_job(disconnect_started.wait, 5)
+
+    unload_task = hass.async_create_task(
+        hass.config_entries.async_unload(entry.entry_id)
+    )
+    await asyncio.sleep(0.1)
+    assert not unload_task.done()
+
+    release_disconnect.set()
+    assert await unload_task
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.state is ConfigEntryState.NOT_LOADED
+    chromecast.disconnect.assert_called_once()
+    assert "AttributeError" not in caplog.text
+
+
+async def test_unload_waits_for_slow_discovery_stop(
+    hass: HomeAssistant, castbrowser_mock
+) -> None:
+    """Test unload waits for discovery to stop, also beyond the callback deadline."""
+    await async_setup_cast(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+
+    stop_started = ThreadingEvent()
+    release_stop = ThreadingEvent()
+
+    def _blocking_stop_discovery() -> None:
+        stop_started.set()
+        release_stop.wait(5)
+
+    browser = castbrowser_mock.return_value
+    browser.stop_discovery.side_effect = _blocking_stop_discovery
+
+    unload_task = hass.async_create_task(
+        hass.config_entries.async_unload(entry.entry_id)
+    )
+    assert await hass.async_add_executor_job(stop_started.wait, 5)
+
+    # Pass the deadline for awaiting unload callbacks
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=11))
+    await asyncio.sleep(0)
+    assert not unload_task.done()
+    assert entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS
+
+    release_stop.set()
+    assert await unload_task
+    assert entry.state is ConfigEntryState.NOT_LOADED
+
+    # Discovery is started again when the config entry is set up again
+    browser.stop_discovery.side_effect = None
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert browser.start_discovery.call_count == 2
+
+
+async def test_unload_waits_for_discovery_stop_on_shutdown(
+    hass: HomeAssistant, castbrowser_mock
+) -> None:
+    """Test unload waits for a discovery stop started by Home Assistant stop."""
+    await async_setup_cast(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+
+    stop_started = ThreadingEvent()
+    release_stop = ThreadingEvent()
+
+    def _blocking_stop_discovery() -> None:
+        stop_started.set()
+        release_stop.wait(5)
+
+    browser = castbrowser_mock.return_value
+    browser.stop_discovery.side_effect = _blocking_stop_discovery
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    assert await hass.async_add_executor_job(stop_started.wait, 5)
+
+    unload_task = hass.async_create_task(
+        hass.config_entries.async_unload(entry.entry_id)
+    )
+    await asyncio.sleep(0.1)
+    assert not unload_task.done()
+
+    release_stop.set()
+    assert await unload_task
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert browser.stop_discovery.call_count == 1
+
+    # Discovery is started again when the config entry is set up again
+    browser.stop_discovery.side_effect = None
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert browser.start_discovery.call_count == 2
