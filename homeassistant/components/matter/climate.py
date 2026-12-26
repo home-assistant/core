@@ -174,7 +174,8 @@ def _sync_preset_names(
     name to a different preset when one is added or removed elsewhere, or
     when a removed preset leaves a sibling as the sole survivor of its
     scenario. Instead, a handle whose scenario and device name haven't
-    changed since it was last named keeps that name; only a new, changed, or
+    changed since it was last named keeps that name, and so does the owner of
+    a scenario's plain name when it is only renamed; only a new, changed, or
     previously unseen handle gets one computed fresh, avoiding the names and
     scenario ownership a stable preset already has.
     """
@@ -185,14 +186,20 @@ def _sync_preset_names(
 
     for index, preset in enumerate(presets):
         handle = _preset_handle(preset)
-        if handle is None or sticky_identities.get(handle) != _preset_identity(preset):
+        if handle is None or (identity := sticky_identities.get(handle)) is None:
             changed.append((index, preset))
             continue
         name = sticky_names[handle]
+        scenario = preset.presetScenario
+        plain_name = PRESET_SCENARIO_TO_HA_PRESET.get(scenario)
+        owns_plain_name = identity[0] == scenario and name == plain_name
+        if not owns_plain_name and identity != _preset_identity(preset):
+            changed.append((index, preset))
+            continue
         names[index] = name
         used_names.add(name)
-        if name == PRESET_SCENARIO_TO_HA_PRESET.get(preset.presetScenario):
-            claimed_scenarios.add(preset.presetScenario)
+        if owns_plain_name:
+            claimed_scenarios.add(scenario)
 
     if changed:
         names.update(
@@ -571,9 +578,7 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
         """Translate client errors of a preset write and refresh presets after it.
 
         While a write runs, an empty Presets report is an intermediate state of
-        the atomic write and is not shown; a write that ends with no presets
-        left applies that result itself (see `async_clear_thermostat_preset`),
-        rather than relying on this guard.
+        the atomic write and is not shown.
         """
         self._preset_writes_in_progress += 1
         try:
@@ -590,6 +595,16 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
             self._update_presets()
             self._preset_writes_in_progress -= 1
             self.async_write_ha_state()
+
+    def _apply_written_presets(
+        self, presets: list[clusters.Thermostat.Structs.PresetStruct]
+    ) -> None:
+        """Store a written list in the node's cache until the device reports it."""
+        self._matter_presets = presets
+        self._endpoint.set_attribute_value(
+            self.get_matter_attribute_path(clusters.Thermostat.Attributes.Presets),
+            presets,
+        )
 
     async def async_set_thermostat_preset(self, **kwargs: Any) -> None:
         """Create a new thermostat preset, or edit an existing one."""
@@ -617,7 +632,7 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
         heating_setpoint: float | None = kwargs.get(ATTR_HEATING_SETPOINT)
         cooling_setpoint: float | None = kwargs.get(ATTR_COOLING_SETPOINT)
         with self._preset_write():
-            next_presets = await set_thermostat_preset(
+            written_presets = await set_thermostat_preset(
                 self.matter_client,
                 self._endpoint,
                 preset_handle=preset_handle,
@@ -634,13 +649,13 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
                     else None
                 ),
             )
-        if next_presets is not None:
-            # Editing a preset keeps its handle, so the written list can be
-            # applied directly instead of waiting on the device's own report
-            # of it. Adding one returns None: the device assigns the new
-            # preset's handle, so there is nothing to apply optimistically.
-            self._update_presets(next_presets)
-            self.async_write_ha_state()
+            if preset_handle is not None:
+                self._apply_written_presets(written_presets)
+            elif not self.get_matter_attribute_value(
+                clusters.Thermostat.Attributes.Presets
+            ):
+                # The added preset's handle is only known from the device's report.
+                self._apply_written_presets(written_presets[:-1])
 
     async def async_clear_thermostat_preset(self, **kwargs: Any) -> None:
         """Remove a thermostat preset."""
@@ -667,15 +682,11 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
                 translation_domain=DOMAIN, translation_key="preset_active_not_removable"
             )
         with self._preset_write():
-            is_empty = await remove_thermostat_preset(
-                self.matter_client, self._endpoint, preset_handle
+            self._apply_written_presets(
+                await remove_thermostat_preset(
+                    self.matter_client, self._endpoint, preset_handle
+                )
             )
-        if is_empty:
-            # The device confirmed the removed preset was the last one; apply
-            # that directly rather than wait for its own report of it, which
-            # the guard above would otherwise still be suppressing.
-            self._update_presets([])
-            self.async_write_ha_state()
 
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
@@ -730,16 +741,8 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
         self._update_temperature_limits()
 
     @callback
-    def _update_presets(
-        self, presets: list[clusters.Thermostat.Structs.PresetStruct] | None = None
-    ) -> None:
-        """Update preset modes and active preset.
-
-        `presets` overrides the device's cached report with the result of a
-        write already known to have succeeded, since that cache can still
-        reflect the state from before it until the device's own report
-        catches up.
-        """
+    def _update_presets(self) -> None:
+        """Update preset modes and active preset."""
         # Check if the device supports presets feature before attempting to load.
         # Use the already computed supported features instead of re-reading
         # the FeatureMap attribute to keep a single source of truth and avoid
@@ -754,16 +757,13 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
             self._attr_preset_mode = None
             return
 
-        if presets is not None:
+        presets = (
+            self.get_matter_attribute_value(clusters.Thermostat.Attributes.Presets)
+            or []
+        )
+        # The device may report an empty list in the middle of an atomic write.
+        if presets or not self._preset_writes_in_progress:
             self._matter_presets = presets
-        else:
-            presets = (
-                self.get_matter_attribute_value(clusters.Thermostat.Attributes.Presets)
-                or []
-            )
-            # The device may report an empty list in the middle of an atomic write.
-            if presets or not self._preset_writes_in_progress:
-                self._matter_presets = presets
 
         names = _sync_preset_names(
             self._matter_presets,
@@ -771,8 +771,11 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
             self._preset_identity_by_handle,
         )
         self._preset_handle_by_name = {}
-        self._preset_name_by_handle = {}
-        self._preset_identity_by_handle = {}
+        # An empty list can be the intermediate state of an atomic write, so it
+        # keeps the names for when the handles are reported again.
+        if self._matter_presets:
+            self._preset_name_by_handle = {}
+            self._preset_identity_by_handle = {}
         for preset, preset_name in zip(self._matter_presets, names, strict=True):
             preset_handle = _preset_handle(preset)
             self._preset_handle_by_name[preset_name] = preset_handle
@@ -792,8 +795,11 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
         active_preset_handle = self.get_matter_attribute_value(
             clusters.Thermostat.Attributes.ActivePresetHandle
         )
-        self._attr_preset_mode = self._preset_name_by_handle.get(
-            active_preset_handle, PRESET_NONE
+        active_preset = self._preset_name_by_handle.get(active_preset_handle)
+        self._attr_preset_mode = (
+            active_preset
+            if active_preset in self._preset_handle_by_name
+            else PRESET_NONE
         )
 
     @callback
