@@ -2,12 +2,23 @@
 
 from unittest.mock import MagicMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
+import requests
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.camera import async_get_image, async_get_stream_source
+from homeassistant.components.camera import (
+    CameraState,
+    async_get_image,
+    async_get_stream_source,
+)
 from homeassistant.components.hikvision.const import DOMAIN
+from homeassistant.components.hikvision.coordinator import SCAN_INTERVAL
 from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -210,28 +221,67 @@ async def test_substream_stream_source(
     camera.get_stream_url.assert_called_with(1, stream_type=2)
 
 
-async def test_camera_unavailable_when_stream_disconnected(
+@pytest.mark.parametrize(
+    ("device_info", "expected_state"),
+    [
+        pytest.param([{"model": "DVR"}], CameraState.IDLE, id="device_answers"),
+        pytest.param([None], STATE_UNAVAILABLE, id="no_answer"),
+        pytest.param(
+            requests.exceptions.ConnectionError,
+            STATE_UNAVAILABLE,
+            id="connection_error",
+        ),
+    ],
+)
+async def test_camera_availability_when_stream_disconnected(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_hikcamera: MagicMock,
+    device_info: list[dict[str, str] | None] | type[Exception],
+    expected_state: str,
 ) -> None:
-    """Test the camera goes unavailable when the event stream disconnects."""
+    """Test the camera only goes unavailable if the device stops answering."""
     camera = mock_hikcamera.return_value
     await setup_integration(hass, mock_config_entry)
 
-    state = hass.states.get("camera.front_camera")
-    assert state is not None
-    assert state.state != STATE_UNAVAILABLE
+    camera.get_device_info.assert_not_called()
+    assert (state := hass.states.get("camera.front_camera"))
+    assert state.state == CameraState.IDLE
 
     # pyhik notifies every registered callback when the stream drops
+    camera.get_device_info.side_effect = device_info
     camera.stream_connected = False
-    callback_func = camera.add_update_callback.call_args_list[0][0][0]
-    callback_func("stream disconnected")
+    for call in camera.add_update_callback.call_args_list:
+        call.args[0]("stream disconnected")
     await hass.async_block_till_done()
 
-    state = hass.states.get("camera.front_camera")
-    assert state is not None
-    assert state.state == STATE_UNAVAILABLE
+    camera.get_device_info.assert_called_once_with()
+    assert (state := hass.states.get("camera.front_camera"))
+    assert state.state == expected_state
+
+
+async def test_camera_recovers_while_stream_stays_disconnected(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the camera follows the device while the event stream is refused."""
+    camera = mock_hikcamera.return_value
+    camera.stream_connected = False
+    await setup_integration(hass, mock_config_entry)
+
+    for device_info, expected_state in (
+        (None, STATE_UNAVAILABLE),
+        ({"model": "DVR"}, CameraState.IDLE),
+    ):
+        camera.get_device_info.return_value = device_info
+        freezer.tick(SCAN_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        assert (state := hass.states.get("camera.front_camera"))
+        assert state.state == expected_state
 
 
 async def test_camera_callback_removed_with_entity(
