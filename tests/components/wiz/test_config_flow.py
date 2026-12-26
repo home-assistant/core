@@ -8,7 +8,7 @@ from pywizlight.exceptions import WizLightConnectionError, WizLightTimeOutError
 
 from homeassistant import config_entries
 from homeassistant.components import wiz
-from homeassistant.components.wiz.const import DOMAIN
+from homeassistant.components.wiz.const import CONF_SIGNING_KEY, DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_DEVICE, CONF_HOST
 from homeassistant.core import HomeAssistant
@@ -22,6 +22,7 @@ from . import (
     FAKE_MAC,
     FAKE_RGBW_BULB,
     FAKE_RGBWW_BULB,
+    FAKE_SIGNING_KEY,
     FAKE_SOCKET,
     TEST_CONNECTION,
     TEST_SYSTEM_INFO,
@@ -767,3 +768,195 @@ async def test_reconfigure_flow_unique_id_mismatch(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "unique_id_mismatch"
     assert entry.data == TEST_CONNECTION
+
+
+async def test_user_flow_with_signing_key(hass: HomeAssistant) -> None:
+    """Test the user flow stores the signing key and uses it to connect."""
+    bulb = _mocked_wizlight(None, None, FAKE_DIMMABLE_BULB)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    with (
+        patch(
+            "homeassistant.components.wiz.config_flow.wizlight", return_value=bulb
+        ) as mock_wizlight,
+        patch("homeassistant.components.wiz.async_setup_entry", return_value=None),
+        patch("homeassistant.components.wiz.async_setup", return_value=True),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_HOST: FAKE_IP, CONF_SIGNING_KEY: f" {FAKE_SIGNING_KEY} "},
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {CONF_HOST: FAKE_IP, CONF_SIGNING_KEY: FAKE_SIGNING_KEY}
+    assert result["result"].unique_id == FAKE_MAC
+    mock_wizlight.assert_called_once_with(FAKE_IP, signing_key=FAKE_SIGNING_KEY)
+
+
+async def test_user_flow_invalid_signing_key(hass: HomeAssistant) -> None:
+    """Test the user flow rejects a signing key that is not hexadecimal."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: FAKE_IP, CONF_SIGNING_KEY: "not hex"}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_SIGNING_KEY: "invalid_signing_key"}
+
+    with (
+        _patch_wizlight(),
+        patch("homeassistant.components.wiz.async_setup_entry", return_value=None),
+        patch("homeassistant.components.wiz.async_setup", return_value=True),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: FAKE_IP, CONF_SIGNING_KEY: FAKE_SIGNING_KEY}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {CONF_HOST: FAKE_IP, CONF_SIGNING_KEY: FAKE_SIGNING_KEY}
+
+
+async def test_pick_device_with_signing_key(hass: HomeAssistant) -> None:
+    """Test the signing key entered in the user step is used for the picked device."""
+    bulb = _mocked_wizlight(None, None, FAKE_DIMMABLE_BULB)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    with _patch_discovery():
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_SIGNING_KEY: FAKE_SIGNING_KEY}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "pick_device"
+
+    with (
+        patch(
+            "homeassistant.components.wiz.config_flow.wizlight", return_value=bulb
+        ) as mock_wizlight,
+        patch("homeassistant.components.wiz.async_setup_entry", return_value=None),
+        patch("homeassistant.components.wiz.async_setup", return_value=True),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_DEVICE: FAKE_MAC}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {CONF_HOST: FAKE_IP, CONF_SIGNING_KEY: FAKE_SIGNING_KEY}
+    assert result["result"].unique_id == FAKE_MAC
+    mock_wizlight.assert_called_once_with(FAKE_IP, signing_key=FAKE_SIGNING_KEY)
+
+
+@pytest.mark.parametrize(
+    ("entry_data", "user_input", "expected_data"),
+    [
+        pytest.param(
+            TEST_CONNECTION,
+            {CONF_HOST: FAKE_IP, CONF_SIGNING_KEY: FAKE_SIGNING_KEY},
+            {CONF_HOST: FAKE_IP, CONF_SIGNING_KEY: FAKE_SIGNING_KEY},
+            id="add_signing_key",
+        ),
+        pytest.param(
+            {CONF_HOST: FAKE_IP, CONF_SIGNING_KEY: FAKE_SIGNING_KEY},
+            {CONF_HOST: FAKE_IP},
+            {CONF_HOST: FAKE_IP},
+            id="remove_signing_key",
+        ),
+    ],
+)
+async def test_reconfigure_flow_signing_key(
+    hass: HomeAssistant,
+    entry_data: dict[str, str],
+    user_input: dict[str, str],
+    expected_data: dict[str, str],
+) -> None:
+    """Test adding and removing the signing key with the reconfigure flow."""
+    entry = MockConfigEntry(domain=DOMAIN, data=entry_data, unique_id=FAKE_MAC)
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reconfigure_flow(hass)
+
+    with (
+        _patch_wizlight(),
+        patch("homeassistant.components.wiz.async_setup_entry", return_value=None),
+        patch("homeassistant.components.wiz.async_setup", return_value=True),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data == expected_data
+
+
+async def test_reconfigure_flow_invalid_signing_key(hass: HomeAssistant) -> None:
+    """Test the reconfigure flow rejects a signing key that is not hexadecimal."""
+    entry = MockConfigEntry(domain=DOMAIN, data=TEST_CONNECTION, unique_id=FAKE_MAC)
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: FAKE_IP, CONF_SIGNING_KEY: "not hex"}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+    assert result["errors"] == {CONF_SIGNING_KEY: "invalid_signing_key"}
+    assert entry.data == TEST_CONNECTION
+
+    with (
+        _patch_wizlight(),
+        patch("homeassistant.components.wiz.async_setup_entry", return_value=None),
+        patch("homeassistant.components.wiz.async_setup", return_value=True),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: FAKE_IP, CONF_SIGNING_KEY: FAKE_SIGNING_KEY}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data == {CONF_HOST: FAKE_IP, CONF_SIGNING_KEY: FAKE_SIGNING_KEY}
+
+
+async def test_user_flow_adds_signing_key_to_loaded_entry(hass: HomeAssistant) -> None:
+    """Test adding the key to a loaded entry from the user flow reloads it once."""
+    bulb, entry = await async_setup_integration(hass)
+    assert entry.state is ConfigEntryState.LOADED
+    # The startup discovery would otherwise run during the flow
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    with (
+        _patch_discovery(),
+        _patch_wizlight(device=bulb),
+        patch(
+            "homeassistant.components.wiz.async_setup_entry",
+            wraps=wiz.async_setup_entry,
+        ) as mock_setup_entry,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: FAKE_IP, CONF_SIGNING_KEY: FAKE_SIGNING_KEY}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data == {CONF_HOST: FAKE_IP, CONF_SIGNING_KEY: FAKE_SIGNING_KEY}
+    assert entry.state is ConfigEntryState.LOADED
+    assert len(mock_setup_entry.mock_calls) == 1
