@@ -24,6 +24,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.os_error import os_read_error
+from homeassistant.helpers.restore_state import RestoredExtraData, RestoreEntity
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import Undefined
 from homeassistant.util import dt as dt_util
@@ -45,7 +46,7 @@ async def async_setup_entry(
     async_add_entities([CollectionImageImageEntity(hass, entry)])
 
 
-class CollectionImageImageEntity(ImageEntity):
+class CollectionImageImageEntity(ImageEntity, RestoreEntity):
     """Implement the image entity for Image Collection."""
 
     path: Path | None
@@ -86,7 +87,11 @@ class CollectionImageImageEntity(ImageEntity):
     async def get_random_image(self) -> None:
         """Update the image entity with a random image from the source media."""
 
-        filtered = await self.get_valid_images()
+        await self._select_random_image(await self.get_valid_images())
+
+    async def _select_random_image(
+        self, filtered: list[tuple[int, BrowseMedia]]
+    ) -> None:
         if not filtered:
             self.set_unavailable()
 
@@ -177,7 +182,9 @@ class CollectionImageImageEntity(ImageEntity):
         self._attr_content_type = DEFAULT_CONTENT_TYPE
         self.async_write_ha_state()
 
-    async def update_image(self, image_id: str, source: int | None) -> None:
+    async def update_image(
+        self, image_id: str, source: int | None, *, restoring: bool = False
+    ) -> None:
         """Update the entity from the image_id of the configured media at source."""
 
         self._cached_image = None
@@ -189,7 +196,10 @@ class CollectionImageImageEntity(ImageEntity):
                 resolved = await async_resolve_media(
                     self.hass, image_id, self.entity_id
                 )
-        except HomeAssistantError as err:
+                # Local media URLs resolve even if the file has been deleted.
+                if restoring and resolved.path is not None:
+                    await self.hass.async_add_executor_job(resolved.path.stat)
+        except (HomeAssistantError, OSError) as err:
             # Store the source together with the ID after the await, so
             # overlapping actions cannot mix up the two.
             self._current_image_id = image_id
@@ -247,19 +257,51 @@ class CollectionImageImageEntity(ImageEntity):
         """Return the state attributes."""
         return {"current_media_id": self._current_image_id}
 
+    @property
+    @override
+    def extra_restore_state_data(self) -> RestoredExtraData:
+        """Keep the source index to distinguish duplicate images."""
+        return RestoredExtraData({"source": self._current_source})
+
+    async def _restore_image(self, images: list[tuple[int, BrowseMedia]]) -> bool:
+        """Restore the selection if it is still available."""
+        if (state := await self.async_get_last_state()) is None or not (
+            image_id := state.attributes.get("current_media_id")
+        ):
+            return False
+
+        extra = await self.async_get_last_extra_data()
+        # An explicit select_image can be outside the collection.
+        source = extra.as_dict()["source"] if extra else Undefined
+        if source is not None:
+            sources = [i for i, item in images if item.media_content_id == image_id]
+            if not sources:
+                return False
+            if source not in sources:
+                source = sources[0]
+
+        try:
+            await self.update_image(image_id, source, restoring=True)
+        except HomeAssistantError:
+            if not any(item.media_content_id != image_id for _, item in images):
+                raise
+            return False
+        return True
+
     @override
     async def async_added_to_hass(self) -> None:
-        """Initialize the first image after entity has been created."""
+        """Load the initial image once media sources are ready."""
+        await super().async_added_to_hass()
 
-        async def get_random_image_on_start(_hass: HomeAssistant) -> None:
+        async def load_initial_image(_hass: HomeAssistant) -> None:
             try:
-                await self.get_random_image()
+                images = await self.get_valid_images()
+                if not await self._restore_image(images):
+                    await self._select_random_image(images)
             except HomeAssistantError:
-                _LOGGER.exception(
-                    "Unable to get an initial image",
-                )
+                _LOGGER.exception("Unable to get an initial image")
 
-        self.async_on_remove(async_at_started(self.hass, get_random_image_on_start))
+        self.async_on_remove(async_at_started(self.hass, load_initial_image))
 
     @override
     def image(self) -> bytes | None:
