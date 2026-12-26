@@ -167,6 +167,7 @@ async def async_setup_entry(
         device_info=device_info,
         inverter_device_id=inverter.id,
         attachments=_attachment_identities(solaredge),
+        slot_named_meters=_slot_named_meters(hass, entry, solaredge, serial_number),
     )
 
     silent = solaredge.unresponsive_blocks & _probed_blocks(solaredge).keys()
@@ -231,14 +232,46 @@ def _attachment_identities(solaredge: SolarEdge) -> frozenset[str]:
     return frozenset(
         [
             *(
-                f"meter_{attachment_identity(meter, index)}"
-                for index, meter in enumerate(solaredge.meters, 1)
+                f"meter_{attachment_identity(solaredge.meters, index)}"
+                for index in range(1, len(solaredge.meters) + 1)
             ),
             *(
-                f"battery_{attachment_identity(battery, index)}"
-                for index, battery in enumerate(solaredge.batteries, 1)
+                f"battery_{attachment_identity(solaredge.batteries, index)}"
+                for index in range(1, len(solaredge.batteries) + 1)
             ),
         ]
+    )
+
+
+def _slot_named_meters(
+    hass: HomeAssistant,
+    entry: SolarEdgeModbusConfigEntry,
+    solaredge: SolarEdge,
+    serial_number: str,
+) -> frozenset[int]:
+    """Return the slots of meters that keep the name they had before.
+
+    Every meter used to be named for its slot. One whose device still has that
+    name keeps it; any other name was either chosen by this integration for
+    where the meter is installed, or set by the user, who keeps theirs anyway.
+    """
+    names = {
+        identifier: device.name
+        for device in dr.async_entries_for_config_entry(
+            dr.async_get(hass), entry.entry_id
+        )
+        for identifier in device.identifiers
+    }
+    return frozenset(
+        index
+        for index in range(1, len(solaredge.meters) + 1)
+        if names.get(
+            (
+                DOMAIN,
+                f"{serial_number}_meter_{attachment_identity(solaredge.meters, index)}",
+            )
+        )
+        == f"Meter {index}"
     )
 
 
@@ -346,12 +379,18 @@ def _async_remove_stale_devices(
     """
     current = {(DOMAIN, serial_number)}
     current.update(
-        (DOMAIN, f"{serial_number}_meter_{attachment_identity(meter, index)}")
-        for index, meter in enumerate(solaredge.meters, 1)
+        (
+            DOMAIN,
+            f"{serial_number}_meter_{attachment_identity(solaredge.meters, index)}",
+        )
+        for index in range(1, len(solaredge.meters) + 1)
     )
     current.update(
-        (DOMAIN, f"{serial_number}_battery_{attachment_identity(battery, index)}")
-        for index, battery in enumerate(solaredge.batteries, 1)
+        (
+            DOMAIN,
+            f"{serial_number}_battery_{attachment_identity(solaredge.batteries, index)}",
+        )
+        for index in range(1, len(solaredge.batteries) + 1)
     )
 
     unproven = tuple(

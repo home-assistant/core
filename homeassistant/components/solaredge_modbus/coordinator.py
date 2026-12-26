@@ -193,6 +193,11 @@ class SolarEdgeModbusRuntimeData:
     # replaced by another one leaves the count alone.
     attachments: frozenset[str]
 
+    # The slots of meters whose device still has the name every meter had
+    # before meters were named for where they are installed. Renaming one would
+    # rename all its entities on an update, so they keep it.
+    slot_named_meters: frozenset[int] = frozenset()
+
     # Blocks that answered nothing while setting up and nothing again on the
     # first check after it. Asking costs a full timeout each, which on a shared
     # link is time every other inverter spends waiting, so they are taken for

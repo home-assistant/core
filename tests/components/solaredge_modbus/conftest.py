@@ -36,6 +36,7 @@ BATTERY_SERIAL_NUMBERS = ("7E7C33E4", "7E8D44F5")
 METER_BASE = 40121
 METER_STRIDE = 174
 METER_SERIAL_BASE = 40171
+METER_OPTION_BASE = 40155
 
 # The same for the batteries, whose blocks sit at fixed offsets rather than a
 # stride, with the rated-energy register the probe counts them by.
@@ -125,6 +126,20 @@ def add_second_meter(unit: MockModbusUnit, serial_number: str) -> None:
         }
     )
     unit.holding.update(block)
+
+
+def _encode_string(text: str, registers: int) -> list[int]:
+    """Return a SunSpec string as the registers that hold it."""
+    padded = text.ljust(registers * 2, "\0").encode()
+    return [(padded[i * 2] << 8) | padded[i * 2 + 1] for i in range(registers)]
+
+
+def set_meter_option(unit: MockModbusUnit, index: int, option: str) -> None:
+    """Set what a meter reports as its option, which is where it was installed."""
+    base = METER_OPTION_BASE + METER_STRIDE * (index - 1)
+    unit.holding.update(
+        dict(zip(range(base, base + 8), _encode_string(option, 8), strict=True))
+    )
 
 
 def add_storage_capacity(unit: MockModbusUnit, state_of_charge: int) -> None:
