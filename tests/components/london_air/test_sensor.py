@@ -155,7 +155,11 @@ async def test_connection_error_logs_unavailable_once(
     state = hass.states.get("sensor.merton_air_quality")
     assert state is not None
     assert state.state == "Low"
-    assert "Fetching london_air data recovered" in caplog.text
+    assert caplog.text.count("Fetching london_air data recovered") == 1
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert caplog.text.count("Fetching london_air data recovered") == 1
 
 
 @pytest.mark.parametrize(
