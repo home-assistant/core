@@ -111,8 +111,8 @@
       "description": "Sets the group's volume while preserving member volume ratios.",
       "fields": {
         "volume_level": {
-          "description": "The volume. 0 is inaudible, 1 is the maximum volume.",
-          "name": "Level"
+          "description": "[%key:component::media_player::services::volume_set::fields::volume_level::description%]",
+          "name": "[%key:component::media_player::services::volume_set::fields::volume_level::name%]"
         }
       },
       "name": "Set group volume"

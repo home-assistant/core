@@ -69,8 +69,8 @@
       "description": "Starts playing specified media shuffled. Overwrites current play queue.",
       "fields": {
         "media": {
-          "description": "The media selected to play.",
-          "name": "Media"
+          "description": "[%key:component::media_player::services::play_media::fields::media::description%]",
+          "name": "[%key:component::media_player::services::play_media::fields::media::name%]"
         }
       },
       "name": "Play media shuffled"

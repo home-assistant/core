@@ -53,8 +53,8 @@
       "description": "Sends a Prowl push notification.",
       "fields": {
         "message": {
-          "description": "The message body of the notification.",
-          "name": "Message"
+          "description": "[%key:component::notify::services::notify::fields::message::description%]",
+          "name": "[%key:component::notify::services::notify::fields::message::name%]"
         },
         "priority": {
           "description": "Priority of the notification. Emergency notifications may bypass quiet hours, depending on the settings in the Prowl app.",

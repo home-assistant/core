@@ -462,8 +462,8 @@
           "name": "[%key:component::telegram_bot::services::send_message::fields::inline_keyboard::name%]"
         },
         "message": {
-          "description": "Message body of the notification.",
-          "name": "Message"
+          "description": "[%key:component::notify::services::notify::fields::message::description%]",
+          "name": "[%key:component::notify::services::notify::fields::message::name%]"
         },
         "message_id": {
           "description": "ID of the message to edit.",
