@@ -1,5 +1,6 @@
 """Data update coordinator for Grandstream devices."""
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
 import logging
@@ -30,6 +31,10 @@ class GrandstreamRuntimeData:
     device_model: str
     product_model: str | None
     unique_id: str
+    # stops the pending push URL retry, set only when the device was unreachable
+    push_url_retry: Callable[[], Awaitable[None]] | None = None
+    # the push URLs this entry wrote, only those are cleared again on unload
+    push_url_registered: bool = False
 
 
 class GrandstreamCoordinator(DataUpdateCoordinator[str]):
@@ -74,12 +79,21 @@ class GrandstreamCoordinator(DataUpdateCoordinator[str]):
         """Fetch data from API endpoint (polling)."""
         try:
             result = await self.hass.async_add_executor_job(fetch_gds_status, self._api)
-        except (RuntimeError, ValueError, OSError, KeyError) as e:
+        except TimeoutError as err:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="connection_timeout",
+            ) from err
+        except OSError as err:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="connection_error",
+            ) from err
+        except (RuntimeError, ValueError, KeyError) as err:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="communication_error",
-                translation_placeholders={"error": str(e)},
-            ) from e
+            ) from err
 
         if result is None:
             raise UpdateFailed(

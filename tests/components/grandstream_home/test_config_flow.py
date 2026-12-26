@@ -1,6 +1,7 @@
 """Test the Grandstream Home config flow."""
 
 from ipaddress import ip_address
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -16,6 +17,7 @@ from homeassistant.const import (
     CONF_TYPE,
     CONF_USERNAME,
     CONF_VERIFY_SSL,
+    CONF_WEBHOOK_ID,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -25,11 +27,19 @@ from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 pytestmark = pytest.mark.usefixtures("mock_gds_api")
 
 
+def _created_data(result: ConfigFlowResult) -> dict[str, Any]:
+    """Return the created entry data without the random webhook id."""
+    data = dict(result["data"])
+    webhook_id = data.pop(CONF_WEBHOOK_ID)
+    assert webhook_id
+    return data
+
+
 def _assert_created_entry(hass: HomeAssistant, result: ConfigFlowResult) -> None:
     """Assert the flow created the expected config entry from the mocked device."""
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "GDS 00:0B:82:12:34:56"
-    assert result["data"] == {
+    assert _created_data(result) == {
         CONF_HOST: "192.168.1.100",
         CONF_PASSWORD: "password",
         CONF_PORT: 443,
@@ -186,7 +196,7 @@ async def test_full_zeroconf_flow(hass: HomeAssistant) -> None:
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "GDS3710-EC74D79753C5"
-    assert result["data"] == {
+    assert _created_data(result) == {
         CONF_HOST: "192.168.1.100",
         CONF_PASSWORD: "password",
         CONF_PORT: 443,
@@ -338,7 +348,7 @@ async def test_zeroconf_gsc_device(hass: HomeAssistant) -> None:
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "GSC4505-EC74D79753C5"
-    assert result["data"] == {
+    assert _created_data(result) == {
         CONF_HOST: "192.168.1.100",
         CONF_PASSWORD: "password",
         CONF_PORT: 443,
@@ -421,7 +431,7 @@ async def test_zeroconf_edge_cases(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == title
-    assert result["data"] == {
+    assert _created_data(result) == {
         CONF_HOST: "192.168.1.100",
         CONF_PASSWORD: "password",
         CONF_PORT: 443,
