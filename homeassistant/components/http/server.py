@@ -29,8 +29,9 @@ from cryptography.x509.oid import NameOID
 from yarl import URL
 
 from homeassistant.const import SERVER_PORT
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.http import (
     KEY_ALLOW_CONFIGURED_CORS,
     KEY_HASS,
@@ -70,6 +71,12 @@ _LOGGER: Final = logging.getLogger(__name__)
 
 MAX_CLIENT_SIZE: Final = 1024**2 * 16
 MAX_LINE_SIZE: Final = 24570
+
+# How often the certificate files are checked for a renewal
+SSL_RELOAD_INTERVAL: Final = dt.timedelta(hours=1)
+
+# The device, inode, size, change and modification time of each SSL file
+type _SSLFilesState = tuple[tuple[int, int, int, int, int], ...]
 
 _HAS_IPV6 = hasattr(socket, "AF_INET6")
 DEFAULT_BIND = ["0.0.0.0", "::"] if _HAS_IPV6 else ["0.0.0.0"]
@@ -321,6 +328,12 @@ class HomeAssistantHTTP:
         self.runner: web.AppRunner | None = None
         self.supervisor_site: HomeAssistantUnixSite | None = None
         self.context: ssl.SSLContext | None = None
+        # A certificate renewed on disk is loaded into a new context, which
+        # new connections are switched to as they come in.
+        self._reloaded_context: ssl.SSLContext | None = None
+        self._ssl_files_loaded: _SSLFilesState | None = None
+        self._ssl_files_seen: _SSLFilesState | None = None
+        self._ssl_reload_unsub: CALLBACK_TYPE | None = None
         self._server: asyncio.Server | None = None
         # Redirect the previous default port to the active one, bound to
         # onboarding: it starts only while onboarding is pending and is torn
@@ -347,7 +360,7 @@ class HomeAssistantHTTP:
         """
         if self.ssl_certificate:
             self.context = await self.hass.async_add_executor_job(
-                self._create_ssl_context
+                self._load_ssl_context
             )
         self._server = await self._async_create_server()
 
@@ -568,6 +581,90 @@ class HomeAssistantHTTP:
 
         return context
 
+    def _ssl_files_state(self) -> _SSLFilesState:
+        """Return what tells one version of the SSL files from another."""
+        # The change time moves on every write, and when the modification
+        # time is put back, so a renewal that keeps both size and modification
+        # time is still seen.
+        paths = (self.ssl_certificate, self.ssl_key, self.ssl_peer_certificate)
+        stats = [os.stat(path) for path in paths if path]
+        return tuple(
+            (stat.st_dev, stat.st_ino, stat.st_size, stat.st_ctime_ns, stat.st_mtime_ns)
+            for stat in stats
+        )
+
+    def _load_ssl_context(self) -> ssl.SSLContext | None:
+        """Create the SSL context and note which files it was made from."""
+        try:
+            self._ssl_files_loaded = self._ssl_files_state()
+        except OSError:
+            # Creating the context reports the file that cannot be read
+            self._ssl_files_loaded = None
+        return self._create_ssl_context()
+
+    def _reload_ssl_context(self) -> ssl.SSLContext | None:
+        """Return a context with the certificate on disk, if it changed."""
+        state = self._ssl_files_state()
+        if state == self._ssl_files_loaded:
+            self._ssl_files_seen = None
+            return None
+        if state != self._ssl_files_seen:
+            # Load the files once they are the same at two checks in a row,
+            # so a renewal that is still being written is not loaded half way.
+            self._ssl_files_seen = state
+            return None
+        assert self.ssl_certificate is not None
+        context = self._create_ssl_context()
+        # The first certificate in the file is the one that is served
+        certificate = x509.load_pem_x509_certificate(
+            Path(self.ssl_certificate).read_bytes()
+        )
+        if (state_after := self._ssl_files_state()) != state:
+            # A renewal started while the files were being read, so what was
+            # read may be half of it. Load them once they are the same at the
+            # next check.
+            self._ssl_files_seen = state_after
+            return None
+        # Raised before the files count as loaded, so a certificate that is
+        # not valid yet is tried again at the next check without another
+        # change to them.
+        now = dt_util.utcnow()
+        if now < certificate.not_valid_before_utc:
+            raise HomeAssistantError(
+                f"SSL certificate from {self.ssl_certificate} is not valid until"
+                f" {certificate.not_valid_before_utc}"
+            )
+        if now > certificate.not_valid_after_utc:
+            raise HomeAssistantError(
+                f"SSL certificate from {self.ssl_certificate} expired on"
+                f" {certificate.not_valid_after_utc}"
+            )
+        self._ssl_files_loaded = state
+        return context
+
+    async def _async_reload_ssl_context(self, _now: dt.datetime) -> None:
+        """Pick up a renewed certificate without a restart."""
+        try:
+            context = await self.hass.async_add_executor_job(self._reload_ssl_context)
+        except (OSError, ValueError, HomeAssistantError) as err:
+            # Keep serving the certificate we have and try again at the next
+            # check.
+            _LOGGER.warning("Could not reload SSL certificate: %s", err)
+            return
+        if context is not None:
+            self._reloaded_context = context
+            _LOGGER.info("Reloaded SSL certificate from %s", self.ssl_certificate)
+
+    def _select_ssl_context(
+        self,
+        ssl_object: ssl.SSLObject | ssl.SSLSocket,
+        _server_name: str | None,
+        _context: ssl.SSLContext,
+    ) -> None:
+        """Give a new connection the certificate that was loaded last."""
+        if self._reloaded_context is not None:
+            ssl_object.context = self._reloaded_context
+
     def _create_emergency_ssl_context(self) -> ssl.SSLContext:
         """Create an emergency ssl certificate so we can still startup."""
         context = ssl_util.server_context(self.ssl_profile)
@@ -660,6 +757,13 @@ class HomeAssistantHTTP:
         # Setup either binds the server or fails, so it is always available
         # here.
         assert self._server is not None
+        # Not in recovery mode, where a certificate that fails to load is
+        # replaced by a self signed one.
+        if self.context is not None and not self.hass.config.recovery_mode:
+            self.context.sni_callback = self._select_ssl_context
+            self._ssl_reload_unsub = async_track_time_interval(
+                self.hass, self._async_reload_ssl_context, SSL_RELOAD_INTERVAL
+            )
         await self._server.start_serving()
 
         _LOGGER.info("Now listening on port %d", self.server_port)
@@ -746,6 +850,9 @@ class HomeAssistantHTTP:
 
     async def stop(self) -> None:
         """Stop the aiohttp server."""
+        if self._ssl_reload_unsub is not None:
+            self._ssl_reload_unsub()
+            self._ssl_reload_unsub = None
         await self._async_stop_legacy_redirect()
         if self.supervisor_site is not None:
             await self.supervisor_site.stop()
