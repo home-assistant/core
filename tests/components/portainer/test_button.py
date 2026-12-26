@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import AsyncGenerator
 from datetime import timedelta
 from typing import Any, cast
-from unittest.mock import AsyncMock, _Call, call, patch
+from unittest.mock import AsyncMock, MagicMock, _Call, call, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from pyportainer.exceptions import (
@@ -44,6 +44,7 @@ BUTTON_DOMAIN = "button"
 UPDATE_STACK_ENTITY_ID = "button.webstack_update_stack"
 PULL_IMAGE_ENTITY_ID = "button.practical_morse_pull_image"
 RECREATE_ENTITY_ID = "button.practical_morse_recreate_container"
+CHECK_IMAGE_UPDATES_ENTITY_ID = "button.portainer_test_check_for_image_updates"
 
 
 async def test_all_button_entities_snapshot(
@@ -476,3 +477,54 @@ async def test_button_recreate_refuses_replacing_portainer_container(
         )
     assert exc_info.value.translation_key == "recreate_portainer_container"
     mock_portainer_client.container_recreate.assert_not_called()
+
+
+async def test_button_check_image_updates(
+    hass: HomeAssistant,
+    mock_portainer_client: AsyncMock,
+    mock_portainer_watcher: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the check for image updates button runs a check and refreshes."""
+    await setup_integration(hass, mock_config_entry)
+    pre_calls = len(mock_portainer_client.get_containers.mock_calls)
+
+    await hass.services.async_call(
+        BUTTON_DOMAIN,
+        ButtonService.PRESS,
+        {TargetKey.ENTITY_ID: CHECK_IMAGE_UPDATES_ENTITY_ID},
+        blocking=True,
+    )
+
+    mock_portainer_watcher.check_now.assert_awaited_once()
+    assert len(mock_portainer_client.get_containers.mock_calls) > pre_calls
+
+
+@pytest.mark.parametrize(
+    ("exception", "translation_key"),
+    [
+        (PortainerConnectionError("conn"), "cannot_connect"),
+        (PortainerTimeoutError("timeout"), "timeout_connect"),
+    ],
+)
+async def test_button_check_image_updates_exceptions(
+    hass: HomeAssistant,
+    mock_portainer_client: AsyncMock,
+    mock_portainer_watcher: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    exception: Exception,
+    translation_key: str,
+) -> None:
+    """Test the check for image updates button reports a failed check."""
+    await setup_integration(hass, mock_config_entry)
+    mock_portainer_watcher.check_now.side_effect = exception
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            BUTTON_DOMAIN,
+            ButtonService.PRESS,
+            {TargetKey.ENTITY_ID: CHECK_IMAGE_UPDATES_ENTITY_ID},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == translation_key
