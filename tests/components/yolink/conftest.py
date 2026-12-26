@@ -115,14 +115,15 @@ def mock_access_token_auth_mgr() -> Generator[MagicMock]:
 @pytest.fixture(name="mock_get_home_info")
 def mock_get_home_info() -> Generator[AsyncMock]:
     """Mock the home information lookup."""
+    # Load the flow before patching the helper it imports from api.
     with (
         patch(
-            "homeassistant.components.yolink.api.async_get_home_info",
+            "homeassistant.components.yolink.config_flow.async_get_home_info",
             autospec=True,
             return_value=YoLinkHomeInfo(id=TEST_HOME_ID, name=TEST_HOME_NAME),
         ) as mock_info,
         patch(
-            "homeassistant.components.yolink.config_flow.async_get_home_info",
+            "homeassistant.components.yolink.api.async_get_home_info",
             new=mock_info,
         ),
     ):

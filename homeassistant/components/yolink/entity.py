@@ -1,9 +1,7 @@
 """Support for YoLink Device."""
 
 from abc import abstractmethod
-from typing import Any, override
-
-from yolink.client_request import ClientRequest
+from typing import override
 
 from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -32,6 +30,16 @@ class YoLinkEntity(CoordinatorEntity[YoLinkCoordinator]):
         """Return the device id of the YoLink device."""
         return self.coordinator.device.id
 
+    def _unique_id(self, suffix: str = "") -> str:
+        """Return the unique ID for the entity."""
+        return f"{self.coordinator.device.id}{suffix}"
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return whether the device is available."""
+        return super().available and self.coordinator.device.is_online()
+
     @override
     async def async_added_to_hass(self) -> None:
         """Update state."""
@@ -43,8 +51,9 @@ class YoLinkEntity(CoordinatorEntity[YoLinkCoordinator]):
     def _handle_coordinator_update(self) -> None:
         """Update state."""
         data = self.coordinator.data
-        if data is not None and len(data) > 0:
+        if self.coordinator.last_update_success and data:
             self.update_entity_state(data)
+        super()._handle_coordinator_update()
 
     @property
     @override
@@ -62,7 +71,3 @@ class YoLinkEntity(CoordinatorEntity[YoLinkCoordinator]):
     @abstractmethod
     def update_entity_state(self, state: dict) -> None:
         """Parse and update entity state, should be overridden."""
-
-    async def call_device(self, request: ClientRequest) -> dict[str, Any]:
-        """Call device api."""
-        return await self.coordinator.call_device(request)

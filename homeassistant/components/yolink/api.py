@@ -5,9 +5,10 @@ from dataclasses import dataclass
 from aiohttp import ClientSession
 from yolink.auth_mgr import YoLinkAuthMgr
 from yolink.cloud_client import YoLinkCloudClinet
-from yolink.exception import YoLinkClientError
+from yolink.exception import YoLinkApiCode, YoLinkAuthFailError, YoLinkClientError
 
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import OAuth2TokenRequestReauthError
 from homeassistant.helpers import config_entry_oauth2_flow
 
 
@@ -51,5 +52,11 @@ class ConfigEntryAuth(YoLinkAuthMgr):
 
     async def check_and_refresh_token(self) -> str:
         """Check the token."""
-        await self.oauth_session.async_ensure_token_valid()
+        try:
+            await self.oauth_session.async_ensure_token_valid()
+        except OAuth2TokenRequestReauthError as err:
+            raise YoLinkAuthFailError(
+                YoLinkApiCode.AUTH_FAILED.value,
+                "YoLink account requires reauthentication",
+            ) from err
         return self.access_token()

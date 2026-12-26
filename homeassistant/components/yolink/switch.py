@@ -4,15 +4,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, override
 
-from yolink.client_request import ClientRequest
-from yolink.const import (
-    ATTR_DEVICE_MANIPULATOR,
-    ATTR_DEVICE_MULTI_OUTLET,
-    ATTR_DEVICE_OUTLET,
-    ATTR_DEVICE_SWITCH,
-)
 from yolink.device import YoLinkDevice
-from yolink.devices import YoLinkMultiOutlet, YoLinkOutlet
+from yolink.devices import (
+    YoLinkManipulator,
+    YoLinkMultiOutlet,
+    YoLinkOutlet,
+    YoLinkSwitch,
+)
 
 from homeassistant.components.switch import (
     SwitchDeviceClass,
@@ -22,7 +20,6 @@ from homeassistant.components.switch import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DEV_MODEL_MULTI_OUTLET_YS6801
 from .coordinator import YoLinkConfigEntry, YoLinkCoordinator
 from .entity import YoLinkEntity
 
@@ -40,27 +37,26 @@ DEVICE_TYPES: tuple[YoLinkSwitchEntityDescription, ...] = (
         key="outlet_state",
         device_class=SwitchDeviceClass.OUTLET,
         name=None,
-        exists_fn=lambda device: device.type == ATTR_DEVICE_OUTLET,
+        exists_fn=lambda device: isinstance(device, YoLinkOutlet),
     ),
     YoLinkSwitchEntityDescription(
         key="manipulator_state",
         translation_key="manipulator_state",
         name=None,
-        exists_fn=lambda device: device.type == ATTR_DEVICE_MANIPULATOR,
+        exists_fn=lambda device: isinstance(device, YoLinkManipulator),
     ),
     YoLinkSwitchEntityDescription(
         key="switch_state",
         name=None,
         device_class=SwitchDeviceClass.SWITCH,
-        exists_fn=lambda device: device.type == ATTR_DEVICE_SWITCH,
+        exists_fn=lambda device: isinstance(device, YoLinkSwitch),
     ),
     YoLinkSwitchEntityDescription(
         key="multi_outlet_usb_ports",
         translation_key="usb_ports",
         device_class=SwitchDeviceClass.OUTLET,
         exists_fn=lambda device: (
-            device.type == ATTR_DEVICE_MULTI_OUTLET
-            and (device.model_name or "").startswith(DEV_MODEL_MULTI_OUTLET_YS6801)
+            isinstance(device, YoLinkMultiOutlet) and device.has_usb_ports
         ),
         plug_index_fn=lambda _: 0,
     ),
@@ -68,22 +64,18 @@ DEVICE_TYPES: tuple[YoLinkSwitchEntityDescription, ...] = (
         key="multi_outlet_plug_1",
         translation_key="plug_1",
         device_class=SwitchDeviceClass.OUTLET,
-        exists_fn=lambda device: device.type == ATTR_DEVICE_MULTI_OUTLET,
+        exists_fn=lambda device: isinstance(device, YoLinkMultiOutlet),
         plug_index_fn=lambda device: (
-            1
-            if (device.model_name or "").startswith(DEV_MODEL_MULTI_OUTLET_YS6801)
-            else 0
+            1 if isinstance(device, YoLinkMultiOutlet) and device.has_usb_ports else 0
         ),
     ),
     YoLinkSwitchEntityDescription(
         key="multi_outlet_plug_2",
         translation_key="plug_2",
         device_class=SwitchDeviceClass.OUTLET,
-        exists_fn=lambda device: device.type == ATTR_DEVICE_MULTI_OUTLET,
+        exists_fn=lambda device: isinstance(device, YoLinkMultiOutlet),
         plug_index_fn=lambda device: (
-            2
-            if (device.model_name or "").startswith(DEV_MODEL_MULTI_OUTLET_YS6801)
-            else 1
+            2 if isinstance(device, YoLinkMultiOutlet) and device.has_usb_ports else 1
         ),
     ),
     YoLinkSwitchEntityDescription(
@@ -91,8 +83,7 @@ DEVICE_TYPES: tuple[YoLinkSwitchEntityDescription, ...] = (
         translation_key="plug_3",
         device_class=SwitchDeviceClass.OUTLET,
         exists_fn=lambda device: (
-            device.type == ATTR_DEVICE_MULTI_OUTLET
-            and (device.model_name or "").startswith(DEV_MODEL_MULTI_OUTLET_YS6801)
+            isinstance(device, YoLinkMultiOutlet) and device.outlet_count >= 3
         ),
         plug_index_fn=lambda _: 3,
     ),
@@ -101,19 +92,13 @@ DEVICE_TYPES: tuple[YoLinkSwitchEntityDescription, ...] = (
         translation_key="plug_4",
         device_class=SwitchDeviceClass.OUTLET,
         exists_fn=lambda device: (
-            device.type == ATTR_DEVICE_MULTI_OUTLET
-            and (device.model_name or "").startswith(DEV_MODEL_MULTI_OUTLET_YS6801)
+            isinstance(device, YoLinkMultiOutlet) and device.outlet_count >= 4
         ),
         plug_index_fn=lambda _: 4,
     ),
 )
 
-DEVICE_TYPE = [
-    ATTR_DEVICE_MANIPULATOR,
-    ATTR_DEVICE_MULTI_OUTLET,
-    ATTR_DEVICE_OUTLET,
-    ATTR_DEVICE_SWITCH,
-]
+type SwitchDevice = YoLinkManipulator | YoLinkMultiOutlet | YoLinkOutlet | YoLinkSwitch
 
 
 async def async_setup_entry(
@@ -123,16 +108,15 @@ async def async_setup_entry(
 ) -> None:
     """Set up YoLink switch from a config entry."""
     device_coordinators = config_entry.runtime_data.device_coordinators
-    switch_device_coordinators = [
-        device_coordinator
-        for device_coordinator in device_coordinators.values()
-        if device_coordinator.device.type in DEVICE_TYPE
-    ]
     async_add_entities(
-        YoLinkSwitchEntity(config_entry, switch_device_coordinator, description)
-        for switch_device_coordinator in switch_device_coordinators
+        YoLinkSwitchEntity(config_entry, coordinator, device, description)
+        for coordinator in device_coordinators.values()
+        if isinstance(
+            device := coordinator.device,
+            (YoLinkManipulator, YoLinkMultiOutlet, YoLinkOutlet, YoLinkSwitch),
+        )
         for description in DEVICE_TYPES
-        if description.exists_fn(switch_device_coordinator.device)
+        if description.exists_fn(device)
     )
 
 
@@ -145,12 +129,15 @@ class YoLinkSwitchEntity(YoLinkEntity, SwitchEntity):
         self,
         config_entry: YoLinkConfigEntry,
         coordinator: YoLinkCoordinator,
+        device: SwitchDevice,
         description: YoLinkSwitchEntityDescription,
     ) -> None:
         """Init YoLink switch."""
         super().__init__(config_entry, coordinator)
+        self._device = device
+        self._plug_index = description.plug_index_fn(device)
         self.entity_description = description
-        self._attr_unique_id = f"{coordinator.device.id} {self.entity_description.key}"
+        self._attr_unique_id = self._unique_id(f" {self.entity_description.key}")
 
     def _get_state(
         self, state_value: str | list[str] | None, plug_index: int | None
@@ -165,21 +152,14 @@ class YoLinkSwitchEntity(YoLinkEntity, SwitchEntity):
     def update_entity_state(self, state: dict[str, str | list[str]]) -> None:
         """Update HA Entity State."""
         if (state_value := state.get("state")) is not None:
-            self._attr_is_on = self._get_state(
-                state_value,
-                self.entity_description.plug_index_fn(self.coordinator.device),
-            )
-            self.async_write_ha_state()
+            self._attr_is_on = self._get_state(state_value, self._plug_index)
 
     async def call_state_change(self, state: str) -> None:
         """Call setState api to change switch state."""
-        device = self.coordinator.device
-        plug_index = self.entity_description.plug_index_fn(device)
-        if isinstance(device, (YoLinkOutlet, YoLinkMultiOutlet)):
-            await self.coordinator.async_execute(device.set_state(state, plug_index))
-        else:
-            await self.call_device(ClientRequest("setState", {"state": state}))
-        self._attr_is_on = self._get_state(state, plug_index)
+        await self.coordinator.async_execute(
+            self._device.set_state(state, self._plug_index)
+        )
+        self._attr_is_on = self._get_state(state, self._plug_index)
         self.async_write_ha_state()
 
     @override

@@ -27,7 +27,7 @@ class YoLinkSelectEntityDescription(SelectEntityDescription):
     on_option_selected: Callable[[YoLinkCoordinator, str], Awaitable[bool]]
 
 
-async def set_sprinker_mode_fn(coordinator: YoLinkCoordinator, option: str) -> bool:
+async def set_sprinkler_mode_fn(coordinator: YoLinkCoordinator, option: str) -> bool:
     """Set sprinkler mode."""
     device = cast(YoLinkSprinkler, coordinator.device)
     data = await coordinator.async_execute(device.set_mode(option))
@@ -45,7 +45,7 @@ SELECTOR_MAPPINGS: tuple[YoLinkSelectEntityDescription, ...] = (
         ),  # watering state report will missing state field
         exists_fn=lambda device: device.type == ATTR_DEVICE_SPRINKLER,
         should_update_entity=lambda value: value is not None,
-        on_option_selected=set_sprinker_mode_fn,
+        on_option_selected=set_sprinkler_mode_fn,
     ),
 )
 
@@ -58,11 +58,10 @@ async def async_setup_entry(
     """Set up YoLink select from a config entry."""
     device_coordinators = config_entry.runtime_data.device_coordinators
     async_add_entities(
-        YoLinkSelectEntity(config_entry, selector_device_coordinator, description)
-        for selector_device_coordinator in device_coordinators.values()
-        if selector_device_coordinator.device.type == ATTR_DEVICE_SPRINKLER
+        YoLinkSelectEntity(config_entry, device_coordinator, description)
+        for device_coordinator in device_coordinators.values()
         for description in SELECTOR_MAPPINGS
-        if description.exists_fn(selector_device_coordinator.device)
+        if description.exists_fn(device_coordinator.device)
     )
 
 
@@ -80,7 +79,7 @@ class YoLinkSelectEntity(YoLinkEntity, SelectEntity):
         """Init YoLink Select."""
         super().__init__(config_entry, coordinator)
         self.entity_description = description
-        self._attr_unique_id = f"{coordinator.device.id} {self.entity_description.key}"
+        self._attr_unique_id = self._unique_id(f" {self.entity_description.key}")
 
     @callback
     @override
@@ -95,7 +94,6 @@ class YoLinkSelectEntity(YoLinkEntity, SelectEntity):
         ) is False:
             return
         self._attr_current_option = current_value
-        self.async_write_ha_state()
 
     @override
     async def async_select_option(self, option: str) -> None:
