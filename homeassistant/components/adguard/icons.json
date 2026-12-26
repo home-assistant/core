@@ -16,6 +16,9 @@
       "parental_control_blocked": {
         "default": "mdi:human-male-girl"
       },
+      "protection_resumes": {
+        "default": "mdi:shield-sync"
+      },
       "rules_count": {
         "default": "mdi:counter"
       },
