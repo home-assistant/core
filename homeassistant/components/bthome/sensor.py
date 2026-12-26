@@ -285,7 +285,10 @@ SENSOR_DESCRIPTIONS = {
         state_class=SensorStateClass.MEASUREMENT,
     ),
     # Progress (percent)
-    (BTHomeExtendedSensorDeviceClass.PROGRESS, Units.PERCENTAGE): SensorEntityDescription(
+    (
+        BTHomeExtendedSensorDeviceClass.PROGRESS,
+        Units.PERCENTAGE,
+    ): SensorEntityDescription(
         key=f"{BTHomeExtendedSensorDeviceClass.PROGRESS}_{Units.PERCENTAGE}",
         native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
