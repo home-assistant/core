@@ -641,7 +641,9 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
                     "Error querying ubus at %s: %s",
                     host.address,
                     outcome,
-                    exc_info=not isinstance(outcome, UbusError),
+                    # The queue settles outside its except block, so
+                    # exc_info=True would find no active exception.
+                    exc_info=outcome if not isinstance(outcome, UbusError) else None,
                 )
             if isinstance(outcome, UbusAuthenticationError):
                 self._async_raise_invalid_auth(subentry_id, host.address)

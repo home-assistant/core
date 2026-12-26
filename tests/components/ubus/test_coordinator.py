@@ -1299,10 +1299,10 @@ async def test_rehost_closes_the_old_address_repairs(
 
 
 @pytest.mark.parametrize(
-    ("side_effect", "has_traceback"),
+    ("side_effect", "expected_exc_type"),
     [
-        pytest.param(ValueError, True, id="unexpected_keeps_the_traceback"),
-        pytest.param(UbusConnectionError, False, id="expected_stays_one_line"),
+        pytest.param(ValueError, ValueError, id="unexpected_keeps_the_traceback"),
+        pytest.param(UbusConnectionError, None, id="expected_stays_one_line"),
     ],
 )
 async def test_poll_error_logging_keeps_tracebacks_only_for_unexpected(
@@ -1312,12 +1312,14 @@ async def test_poll_error_logging_keeps_tracebacks_only_for_unexpected(
     caplog: pytest.LogCaptureFixture,
     freezer: FrozenDateTimeFactory,
     side_effect: type[UbusError | ValueError],
-    has_traceback: bool,
+    expected_exc_type: type | None,
 ) -> None:
     """The first failure of a class keeps its traceback only when unexpected.
 
     A programming error surfacing through the poll must stay diagnosable;
-    an expected network failure stays a one-line warning.
+    an expected network failure stays a one-line warning. The record must
+    carry the exception's type: the queue settles outside its except block,
+    so exc_info=True would find no active exception and log NoneType: None.
     """
     entry = _entry(hass)
     _coordinator(hass, engine, entry)
@@ -1332,7 +1334,8 @@ async def test_poll_error_logging_keeps_tracebacks_only_for_unexpected(
         if "Error querying ubus" in record.getMessage()
     ]
     assert len(logged) == 1
-    assert bool(logged[0].exc_info) is has_traceback
+    exc_info = logged[0].exc_info
+    assert (exc_info[0] if exc_info is not None else None) is expected_exc_type
 
 
 # ---------------------------------------------------------------------------
