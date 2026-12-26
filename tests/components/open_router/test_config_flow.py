@@ -169,6 +169,7 @@ async def test_create_conversation_agent(
             "label": "OpenAI: gpt-oss-20b",
         },
     ]
+    assert result["data_schema"].schema["model"].config["custom_value"] is True
 
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
@@ -372,6 +373,7 @@ async def test_create_ai_task(
             "label": "OpenAI: gpt-oss-20b",
         },
     ]
+    assert result["data_schema"].schema["model"].config["custom_value"] is True
 
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
@@ -382,6 +384,62 @@ async def test_create_ai_task(
     assert result["data"] == {
         CONF_MODEL: model,
         CONF_OUTPUT_MODALITIES: expected_modalities,
+    }
+
+
+async def test_create_conversation_agent_model_not_supported(
+    hass: HomeAssistant,
+    mock_open_router_client: AsyncMock,
+    mock_openai_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a custom model value not returned by OpenRouter is rejected."""
+    await setup_integration(hass, mock_config_entry)
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "conversation"),
+        context={"source": SOURCE_USER},
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_MODEL: "not/a-model"}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_MODEL: "model_not_supported"}
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_MODEL: "openai/gpt-3.5-turbo"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_create_ai_task_unsupported_custom_model(
+    hass: HomeAssistant,
+    mock_open_router_client: AsyncMock,
+    mock_openai_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a model without structured outputs is rejected for AI task data."""
+    await setup_integration(hass, mock_config_entry)
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "ai_task_data"),
+        context={"source": SOURCE_USER},
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_MODEL: "openai/gpt-3.5-turbo"}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_MODEL: "model_not_supported"}
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_MODEL: "openai/gpt-4"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {
+        CONF_MODEL: "openai/gpt-4",
+        CONF_OUTPUT_MODALITIES: ["text"],
     }
 
 

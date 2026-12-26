@@ -205,8 +205,11 @@ class ConversationFlowHandler(OpenRouterSubentryFlowHandler):
         if user_input is not None:
             if user_input.get(CONF_LLM_HASS_API) is None:
                 user_input.pop(CONF_LLM_HASS_API, None)
-            model = self.models[user_input[CONF_MODEL]]
-            if not _reasoning_supported(model, user_input[CONF_REASONING]):
+            model = self.models.get(user_input[CONF_MODEL])
+            if model is None:
+                errors[CONF_MODEL] = "model_not_supported"
+                self.options = user_input
+            elif not _reasoning_supported(model, user_input[CONF_REASONING]):
                 errors[CONF_REASONING] = "reasoning_not_supported"
                 self.options = user_input
             elif self._is_new:
@@ -253,7 +256,10 @@ class ConversationFlowHandler(OpenRouterSubentryFlowHandler):
                         CONF_MODEL, default=self.options.get(CONF_MODEL)
                     ): SelectSelector(
                         SelectSelectorConfig(
-                            options=options, mode=SelectSelectorMode.DROPDOWN, sort=True
+                            options=options,
+                            mode=SelectSelectorMode.DROPDOWN,
+                            custom_value=True,
+                            sort=True,
                         ),
                     ),
                     probatio.Optional(
@@ -353,18 +359,27 @@ class AITaskDataFlowHandler(OpenRouterSubentryFlowHandler):
         if self._get_entry().state is not ConfigEntryState.LOADED:
             return self.async_abort(reason="entry_not_loaded")
 
+        errors: dict[str, str] = {}
         if user_input is not None:
-            model = self.models[user_input[CONF_MODEL]]
-            user_input[CONF_OUTPUT_MODALITIES] = [
-                str(modality) for modality in model.architecture.output_modalities
-            ]
-            if self._is_new:
-                return self.async_create_entry(title=model.name, data=user_input)
-            return self.async_update_and_abort(
-                self._get_entry(),
-                self._get_reconfigure_subentry(),
-                data=user_input,
-            )
+            model = self.models.get(user_input[CONF_MODEL])
+            if (
+                model is None
+                or SupportedParameter.STRUCTURED_OUTPUTS
+                not in model.supported_parameters
+            ):
+                errors[CONF_MODEL] = "model_not_supported"
+                self.options = user_input
+            else:
+                user_input[CONF_OUTPUT_MODALITIES] = [
+                    str(modality) for modality in model.architecture.output_modalities
+                ]
+                if self._is_new:
+                    return self.async_create_entry(title=model.name, data=user_input)
+                return self.async_update_and_abort(
+                    self._get_entry(),
+                    self._get_reconfigure_subentry(),
+                    data=user_input,
+                )
 
         try:
             await self._get_models()
@@ -388,11 +403,15 @@ class AITaskDataFlowHandler(OpenRouterSubentryFlowHandler):
                         CONF_MODEL, default=self.options.get(CONF_MODEL)
                     ): SelectSelector(
                         SelectSelectorConfig(
-                            options=options, mode=SelectSelectorMode.DROPDOWN, sort=True
+                            options=options,
+                            mode=SelectSelectorMode.DROPDOWN,
+                            custom_value=True,
+                            sort=True,
                         ),
                     ),
                 }
             ),
+            errors=errors,
         )
 
 
