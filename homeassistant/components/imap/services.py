@@ -21,7 +21,7 @@ from homeassistant.core import (
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
-from .const import DOMAIN, INVALID_COMMAND_CHARS
+from .const import DOMAIN, INVALID_COMMAND_CHARS, MAX_ERRORS
 from .coordinator import ImapMessage, connect_to_server, get_parts
 from .errors import InvalidAuth, InvalidFolder
 
@@ -88,6 +88,10 @@ async def async_get_imap_client(hass: HomeAssistant, entry_id: str) -> IMAP4_SSL
         raise ServiceValidationError(
             translation_domain=DOMAIN,
             translation_key="invalid_entry",
+        )
+    if entry.runtime_data.auth_errors >= MAX_ERRORS:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="invalid_auth"
         )
     try:
         client = await connect_to_server(entry.data)
