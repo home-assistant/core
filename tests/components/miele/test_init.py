@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 from aiohttp import ClientConnectionError, ClientResponseError
 from freezegun.api import FrozenDateTimeFactory
-from pymiele import OAUTH2_TOKEN
+from pymiele import OAUTH2_TOKEN, OAUTH2_TOKEN_NEW
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -18,7 +18,7 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.miele.const import DOMAIN
+from homeassistant.components.miele.const import CONF_DEVICE_SPECIFIC, DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_entry_oauth2_flow, device_registry as dr
@@ -97,6 +97,40 @@ async def test_expired_token_refresh_connection_failure(
     await setup_integration(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+
+@pytest.mark.parametrize(
+    ("provider", "token_url"),
+    [
+        pytest.param({}, OAUTH2_TOKEN, id="existing"),
+        pytest.param(
+            {CONF_DEVICE_SPECIFIC: True}, OAUTH2_TOKEN_NEW, id="device-specific"
+        ),
+    ],
+)
+@pytest.mark.parametrize("expires_at", [0])
+@pytest.mark.usefixtures("mock_miele_client")
+async def test_refresh_uses_saved_provider(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    provider: dict[str, bool],
+    token_url: str,
+) -> None:
+    """Refresh an expired token with the provider that issued it."""
+    hass.config_entries.async_update_entry(
+        mock_config_entry, data={**mock_config_entry.data, **provider}
+    )
+    aioclient_mock.post(
+        token_url,
+        json={"access_token": "renewed", "expires_in": 3600},
+    )
+    await setup_integration(hass, mock_config_entry)
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert mock_config_entry.data["token"]["access_token"] == "renewed"
+    assert mock_config_entry.data.get(CONF_DEVICE_SPECIFIC) == provider.get(
+        CONF_DEVICE_SPECIFIC
+    )
 
 
 async def test_devices_multiple_created_count(
