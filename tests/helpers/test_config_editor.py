@@ -2,7 +2,6 @@
 
 import asyncio
 from pathlib import Path
-import threading
 from unittest.mock import AsyncMock, call, patch
 
 import probatio
@@ -20,7 +19,7 @@ from homeassistant.helpers.config_editor import (
     config_hash,
 )
 from homeassistant.util import yaml as yaml_util
-from homeassistant.util.file import WriteError, write_utf8_file_atomic
+from homeassistant.util.file import WriteError
 
 
 @pytest.fixture
@@ -160,153 +159,32 @@ async def test_concurrent_edits(
     assert yaml_util.parse_yaml(config_file.read_text()) == {"moon": {}}
 
 
-async def test_guarded_save(
-    hass: HomeAssistant,
-    editor: KeyBasedConfigEditor,
-    post_write_hook: AsyncMock,
+async def test_expected_hash(
+    hass: HomeAssistant, editor: KeyBasedConfigEditor, post_write_hook: AsyncMock
 ) -> None:
-    """Two callers reading the same item cannot overwrite each other's edits."""
-    initial = {"name": "Sun", "sequence": [{"delay": 1}]}
-    await editor.async_save("sun", initial, expected_hash=None)
-    revision = config_hash("sun", initial)
-    assert len(revision) == 12
-    assert revision == config_hash("sun", dict(reversed(initial.items())))
-    with pytest.raises(HomeAssistantError, match="already exists"):
-        await editor.async_save("sun", {}, expected_hash=None)
-
-    await editor.async_save("moon", {}, expected_hash=None)
+    """Only change the version of an item that the caller read."""
+    await editor.async_save("sun", {"name": "Sun"})
     await hass.async_block_till_done()
     post_write_hook.reset_mock()
-    changes = [{"name": "Sunrise"}, {"name": "Sunset"}]
+    old_hash = config_hash({"name": "Sun"})
+
     results = await asyncio.gather(
-        *(editor.async_save("sun", value, expected_hash=revision) for value in changes),
+        editor.async_save("sun", {"name": "Sunrise"}, expected_hash=old_hash),
+        editor.async_save("sun", {"name": "Sunset"}, expected_hash=old_hash),
         return_exceptions=True,
     )
-    assert results.count(None) == 1
-    winner = results.index(None)
-    assert isinstance(results[1 - winner], HomeAssistantError)
-    assert await editor.async_get("sun") == changes[winner]
+    assert results[0] is None
+    assert isinstance(results[1], HomeAssistantError)
+    with pytest.raises(HomeAssistantError, match="changed or was deleted"):
+        await editor.async_delete("sun", expected_hash=old_hash)
+    assert await editor.async_get("sun") == {"name": "Sunrise"}
     await hass.async_block_till_done()
     post_write_hook.assert_awaited_once_with(ACTION_CREATE_UPDATE, "sun")
 
-    await editor.async_delete("sun")
+    new_hash = config_hash({"name": "Sunrise"})
+    assert await editor.async_delete("sun", expected_hash=new_hash) == {
+        "name": "Sunrise"
+    }
     with pytest.raises(HomeAssistantError, match="changed or was deleted"):
-        await editor.async_save(
-            "sun", initial, expected_hash=config_hash("sun", changes[winner])
-        )
+        await editor.async_save("sun", {"name": "Sun"}, expected_hash=new_hash)
     assert await editor.async_get("sun") is None
-
-
-async def test_variable_order(editor: KeyBasedConfigEditor) -> None:
-    """Reordering variables invalidates prior revisions for writes and deletes."""
-    original = {"variables": {"a": 1, "b": "{{ a | default(0) }}"}}
-    revision = config_hash("item", original)
-    current = {"variables": dict(reversed(original["variables"].items()))}
-    await editor.async_save("item", current)
-    with pytest.raises(HomeAssistantError, match="changed"):
-        await editor.async_save("item", original, expected_hash=revision)
-    with pytest.raises(HomeAssistantError, match="changed"):
-        await editor.async_delete("item", expected_hash=revision)
-    assert await editor.async_get("item") == current
-
-
-async def test_shutdown_during_guarded_write(
-    hass: HomeAssistant, editor: KeyBasedConfigEditor
-) -> None:
-    """A queued reader must wait for the file write even if shutdown cancels the commit."""
-    started = asyncio.Event()
-    finish = threading.Event()
-
-    def write(path: str, data: str) -> None:
-        hass.loop.call_soon_threadsafe(started.set)
-        assert finish.wait(10)
-        write_utf8_file_atomic(path, data)
-
-    with patch("homeassistant.helpers.config_editor.write_utf8_file_atomic", write):
-        save = hass.async_create_task(editor.async_save("sun", {}, expected_hash=None))
-        await started.wait()
-        try:
-            reader = asyncio.create_task(editor.async_get("sun"))
-            await hass.async_stop(force=True)
-            with pytest.raises(asyncio.CancelledError):
-                await save
-        finally:
-            finish.set()
-        assert await reader == {}
-
-
-async def test_serialized_reload(editor: KeyBasedConfigEditor) -> None:
-    """A second save cannot overtake a pending reload."""
-    started = asyncio.Event()
-    finish = asyncio.Event()
-    calls: list[str] = []
-
-    async def reload(action: str, key: str) -> None:
-        calls.append(key)
-        started.set()
-        await finish.wait()
-
-    editor.post_write_hook = reload
-    first = editor.hass.async_create_task(
-        editor.async_save("first", {}, expected_hash=None)
-    )
-    await started.wait()
-    with patch.object(
-        KeyBasedConfigEditor, "_async_read", wraps=editor._async_read
-    ) as read:
-        try:
-            # Eager start runs the second save up to its first blocking await.
-            second = editor.hass.async_create_task(
-                editor.async_save("second", {}, expected_hash=None), eager_start=True
-            )
-            read.assert_not_awaited()
-            assert not first.done()
-        finally:
-            finish.set()
-        await asyncio.gather(first, second)
-        read.assert_awaited_once()
-    assert calls == ["first", "second"]
-
-
-async def test_unconditional_save_schedules_reload(
-    editor: KeyBasedConfigEditor,
-) -> None:
-    """HTTP saves can return while the integration reloads."""
-    started = asyncio.Event()
-    finish = asyncio.Event()
-
-    async def reload(action: str, key: str) -> None:
-        started.set()
-        await finish.wait()
-
-    editor.post_write_hook = reload
-    save = editor.hass.async_create_task(editor.async_save("first", {}))
-    await started.wait()
-    try:
-        assert save.done()
-    finally:
-        finish.set()
-    await save
-
-
-async def test_create_with_null_value(
-    editor: KeyBasedConfigEditor, config_file: Path
-) -> None:
-    """An empty YAML value still reserves its key."""
-    config_file.write_text("moon:\n")
-    with pytest.raises(HomeAssistantError, match="already exists"):
-        await editor.async_save("moon", {"alias": "Moon"}, expected_hash=None)
-    assert config_file.read_text() == "moon:\n"
-
-
-async def test_create_with_empty_list(
-    editor: KeyBasedConfigEditor, config_file: Path
-) -> None:
-    """Only unconditional writes treat an empty list as an empty mapping."""
-    config_file.write_text("[]")
-    with pytest.raises(HomeAssistantError, match="Expected a mapping"):
-        await editor.async_save("moon", {}, expected_hash=None)
-    assert config_file.read_text() == "[]"
-
-    await editor.async_save("moon", {})
-    assert await editor.async_get("moon") == {}

@@ -75,7 +75,7 @@ def async_get_config_editor(hass: HomeAssistant) -> IdBasedConfigEditor:
     async def hook(action: str, config_key: str) -> None:
         """Reload or remove scenes."""
         if action != ACTION_DELETE:
-            await hass.services.async_call(DOMAIN, SceneService.RELOAD, blocking=True)
+            await hass.services.async_call(DOMAIN, SceneService.RELOAD)
             return
 
         ent_reg = er.async_get(hass)

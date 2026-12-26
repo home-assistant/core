@@ -1,13 +1,12 @@
 """LLM tools for the scene integration."""
 
 from typing import Any, override
-import uuid
 
 import probatio
 
 from homeassistant.components.homeassistant.scene import HomeAssistantScene
 from homeassistant.components.llm import LLMTools, config_editor
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import CONF_ID, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
@@ -27,6 +26,7 @@ from homeassistant.helpers.llm import (
     ToolResult,
 )
 from homeassistant.util.json import JsonObjectType, JsonValueType, json_loads_object
+from homeassistant.util.uuid import random_uuid_hex
 
 from .config import async_get_config_editor
 from .const import DATA_COMPONENT, DOMAIN
@@ -124,8 +124,7 @@ class GetConfigTool(Tool):
         "each entity. Only scenes made in Home Assistant have a configuration, "
         "not scenes that come from an integration. Use scene__list_scenes or "
         "search__search to find the entity_id. "
-        "Editable scenes include editable_config as a JSON string and the "
-        "config_version required to update or delete them."
+        "Editable configurations include the config_version required to update or delete them."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
@@ -145,19 +144,13 @@ class GetConfigTool(Tool):
     ) -> ToolResult:
         """Return the configuration of the scene."""
         entity_id: str = self.parameters(tool_input.tool_args)["entity_id"]
-        data: JsonObjectType = {"entity_id": entity_id}
         if stored := await config_editor.async_get_stored_config(
             async_get_config_editor(hass), entity_id, HOMEASSISTANT_DOMAIN
         ):
-            data["editable_config"] = json_dumps(stored.data["config"])
-            data["config_version"] = stored.data["config_version"]
-
+            return stored
         if (component := hass.data.get(DATA_COMPONENT)) is None or (
             entity := component.get_entity(entity_id)
         ) is None:
-            # Disabled scenes have a stored configuration but no live entity.
-            if stored is not None:
-                return ToolResult(data=data)
             raise HomeAssistantError(f"Scene '{entity_id}' not found.")
         if not isinstance(entity, HomeAssistantScene):
             raise HomeAssistantError(
@@ -176,8 +169,12 @@ class GetConfigTool(Tool):
             scene_entity_id: {**state.attributes, "state": state.state}
             for scene_entity_id, state in scene_config.states.items()
         }
-        data["config"] = json_loads_object(json_dumps(config))
-        return ToolResult(data=data)
+        return ToolResult(
+            data={
+                "entity_id": entity_id,
+                "config": json_loads_object(json_dumps(config)),
+            }
+        )
 
 
 _CONFIG_VERSION = probatio.Required(
@@ -202,8 +199,8 @@ class CreateSceneTool(Tool):
     name = "scene__create_scene"
     title = "Create scene"
     description = (
-        "Create a scene and return its entity_id after reload. The ID is generated. "
-        "Omit id from config."
+        "Create a scene. It loads in the background. "
+        "Use scene__list_scenes to find its entity_id."
     )
     annotations = ToolAnnotations(
         read_only=False, destructive=False, idempotent=False, open_world=False
@@ -222,14 +219,11 @@ class CreateSceneTool(Tool):
         """Validate and store the new scene."""
         args = self.parameters(tool_input.tool_args)
         config = config_editor.parse_config(args["config"])
-        key = uuid.uuid4().hex
-        return await config_editor.async_create_config(
-            async_get_config_editor(hass),
-            DOMAIN,
-            HOMEASSISTANT_DOMAIN,
-            key,
-            config,
-        )
+        # A copied configuration still has the ID of the original.
+        config.pop(CONF_ID, None)
+        scene_id = random_uuid_hex()
+        await async_get_config_editor(hass).async_save(scene_id, config)
+        return ToolResult(data={"scene_id": scene_id})
 
 
 class UpdateSceneTool(Tool):
@@ -239,8 +233,7 @@ class UpdateSceneTool(Tool):
     title = "Update scene"
     description = (
         "Replace the full configuration of a scene. Read it with "
-        "scene__get_config first and edit editable_config. If it changed, "
-        "read it again and "
+        "scene__get_config first. If it changed, read it again and "
         "reapply the intended changes."
     )
     annotations = ToolAnnotations(
@@ -264,8 +257,8 @@ class UpdateSceneTool(Tool):
         config = config_editor.parse_config(args["config"])
         return await config_editor.async_update_config(
             async_get_config_editor(hass),
-            HOMEASSISTANT_DOMAIN,
             args["entity_id"],
+            HOMEASSISTANT_DOMAIN,
             config,
             args["config_version"],
         )
@@ -293,8 +286,8 @@ class DeleteSceneTool(Tool):
         args = self.parameters(tool_input.tool_args)
         return await config_editor.async_delete_config(
             async_get_config_editor(hass),
-            HOMEASSISTANT_DOMAIN,
             args["entity_id"],
+            HOMEASSISTANT_DOMAIN,
             args["config_version"],
         )
 
