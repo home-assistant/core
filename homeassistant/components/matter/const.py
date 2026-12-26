@@ -38,6 +38,7 @@ ZIMI_SWITCH_PRODUCT_IDS = (0x1041, 0x1042, 0x1044, 0x1046, 0x1143)
 class MatterService(StrEnum):
     """Store keys for Matter services."""
 
+    CANCEL_MESSAGES = "cancel_messages"
     CLEAR_HOLIDAY_SCHEDULE = "clear_holiday_schedule"
     CLEAR_LOCK_CREDENTIAL = "clear_lock_credential"
     CLEAR_LOCK_USER = "clear_lock_user"
@@ -49,6 +50,7 @@ class MatterService(StrEnum):
     GET_LOCK_USERS = "get_lock_users"
     GET_WEEK_DAY_SCHEDULE = "get_week_day_schedule"
     GET_YEAR_DAY_SCHEDULE = "get_year_day_schedule"
+    PRESENT_MESSAGE = "present_message"
     SET_HOLIDAY_SCHEDULE = "set_holiday_schedule"
     SET_LOCK_CREDENTIAL = "set_lock_credential"
     SET_LOCK_USER = "set_lock_user"
@@ -80,6 +82,18 @@ class MatterServiceArgument(StrEnum):
     END_DATE_TIME = "end_date_time"
     HOLIDAY_INDEX = "holiday_index"
     OPERATING_MODE = "operating_mode"
+    MESSAGE = "message"
+    PRIORITY = "priority"
+
+
+DEFAULT_MESSAGE_DURATION = 60  # seconds
+DEFAULT_MESSAGE_PRIORITY = "medium"
+MESSAGE_PRIORITY_MAP = {
+    "low": clusters.Messages.Enums.MessagePriorityEnum.kLow,
+    "medium": clusters.Messages.Enums.MessagePriorityEnum.kMedium,
+    "high": clusters.Messages.Enums.MessagePriorityEnum.kHigh,
+    "critical": clusters.Messages.Enums.MessagePriorityEnum.kCritical,
+}
 
 
 # --- Lock domain constants ---

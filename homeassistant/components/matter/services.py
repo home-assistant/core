@@ -3,6 +3,7 @@
 import probatio
 
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
+from homeassistant.components.notify import DOMAIN as NOTIFY_DOMAIN
 from homeassistant.components.water_heater import DOMAIN as WATER_HEATER_DOMAIN
 from homeassistant.core import HomeAssistant, SupportsResponse, callback
 from homeassistant.helpers import config_validation as cv, service
@@ -11,7 +12,10 @@ from .const import (
     CLEAR_ALL_INDEX,
     CREDENTIAL_RULE_REVERSE_MAP,
     CREDENTIAL_TYPE_REVERSE_MAP,
+    DEFAULT_MESSAGE_DURATION,
+    DEFAULT_MESSAGE_PRIORITY,
     DOMAIN,
+    MESSAGE_PRIORITY_MAP,
     OPERATING_MODE_REVERSE_MAP,
     SCHEDULE_CLEAR_ALL_INDEX,
     SCHEDULE_USER_INDEX_MAX,
@@ -43,6 +47,32 @@ def async_setup_services(hass: HomeAssistant) -> None:
             ),
         },
         func="async_set_boost",
+    )
+
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        MatterService.PRESENT_MESSAGE,
+        entity_domain=NOTIFY_DOMAIN,
+        schema={
+            probatio.Required(MatterServiceArgument.MESSAGE): cv.string,
+            probatio.Optional(
+                MatterServiceArgument.PRIORITY, default=DEFAULT_MESSAGE_PRIORITY
+            ): probatio.In(MESSAGE_PRIORITY_MAP.keys()),
+            probatio.Optional(
+                MatterServiceArgument.DURATION, default=DEFAULT_MESSAGE_DURATION
+            ): probatio.All(probatio.Coerce(int), probatio.Range(min=1, max=86400)),
+        },
+        func="async_present_message",
+    )
+
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        MatterService.CANCEL_MESSAGES,
+        entity_domain=NOTIFY_DOMAIN,
+        schema=None,
+        func="async_cancel_messages",
     )
 
     # Lock services - Full user CRUD
