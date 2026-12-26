@@ -7,18 +7,15 @@ from collections.abc import AsyncIterator, Callable, Coroutine
 from dataclasses import dataclass, replace
 from enum import StrEnum
 import hashlib
-import io
 from itertools import chain
 import json
-from pathlib import Path, PurePath, PureWindowsPath
+from pathlib import Path, PureWindowsPath
 import shutil
 import sys
 import tarfile
-import time
 from typing import IO, TYPE_CHECKING, Any, Protocol, TypedDict, cast, override
 
 import aiohttp
-from securetar import SecureTarArchive, atomic_contents_add
 
 from homeassistant.backup_restore import RESTORE_BACKUP_FILE, RESTORE_BACKUP_RESULT_FILE
 from homeassistant.const import __version__ as HAVERSION
@@ -43,13 +40,11 @@ from .config import (
     delete_backups_exceeding_configured_count,
 )
 from .const import (
-    BUF_SIZE,
     DATA_MANAGER,
     DOMAIN,
     EXCLUDE_DATABASE_FROM_BACKUP,
     EXCLUDE_FROM_BACKUP,
     LOGGER,
-    SECURETAR_CREATE_VERSION,
 )
 from .models import (
     AddonInfo,
@@ -67,6 +62,7 @@ from .store import BackupStore
 from .util import (
     DecryptedBackupStreamer,
     EncryptedBackupStreamer,
+    async_write_archive,
     iter_upload_chunks,
     make_backup_dir,
     read_backup,
@@ -1884,17 +1880,15 @@ class CoreBackupReaderWriter(BackupReaderWriter):
                 "version": 2,
             }
 
-            tar_file_path, size_in_bytes = await self._hass.async_add_executor_job(
-                self._mkdir_and_generate_backup_contents,
+            tar_file_path, size_in_bytes = await self._async_generate_backup_contents(
                 backup_data,
                 include_database,
                 password,
                 local_agent_tar_file_path,
             )
-        except (BackupManagerError, OSError, tarfile.TarError, ValueError) as err:
+        except (BackupManagerError, OSError, ValueError) as err:
             # BackupManagerError from async_pre_backup_actions
             # OSError from file operations
-            # TarError from tarfile
             # ValueError from json_bytes
             raise BackupReaderWriterError(str(err)) from err
         else:
@@ -1952,7 +1946,7 @@ class CoreBackupReaderWriter(BackupReaderWriter):
                     [unhandled_exc, err],
                 ) from None
 
-    def _mkdir_and_generate_backup_contents(
+    async def _async_generate_backup_contents(
         self,
         backup_data: dict[str, Any],
         database_included: bool,
@@ -1963,7 +1957,9 @@ class CoreBackupReaderWriter(BackupReaderWriter):
         if not tar_file_path:
             tar_file_path = self.temp_backup_dir / f"{backup_data['slug']}.tar"
         try:
-            make_backup_dir(tar_file_path.parent)
+            await self._hass.async_add_executor_job(
+                make_backup_dir, tar_file_path.parent
+            )
         except OSError as err:
             raise BackupReaderWriterError(
                 f"Failed to create dir {tar_file_path.parent}: "
@@ -1974,44 +1970,15 @@ class CoreBackupReaderWriter(BackupReaderWriter):
         if not database_included:
             excludes = excludes + EXCLUDE_DATABASE_FROM_BACKUP
 
-        def is_excluded_by_filter(path: PurePath) -> bool:
-            """Filter to filter excludes."""
-
-            for exclude in excludes:
-                # The home assistant core configuration directory is added as "data"
-                # in the tar file, so we need to prefix that path to the filters.
-                if not path.full_match(f"data/{exclude}"):
-                    continue
-                LOGGER.debug("Ignoring %s because of %s", path, exclude)
-                return True
-
-            return False
-
-        with SecureTarArchive(
+        await async_write_archive(
+            self._hass,
             tar_file_path,
-            "w",
-            bufsize=BUF_SIZE,
-            create_version=SECURETAR_CREATE_VERSION,
+            backup_json=json_bytes(backup_data).decode(),
+            excludes=excludes,
             password=password,
-        ) as outer_secure_tarfile:
-            raw_bytes = json_bytes(backup_data)
-            fileobj = io.BytesIO(raw_bytes)
-            tar_info = tarfile.TarInfo(name="./backup.json")
-            tar_info.size = len(raw_bytes)
-            tar_info.mtime = int(time.time())
-            outer_secure_tarfile.tar.addfile(tar_info, fileobj=fileobj)
-            with outer_secure_tarfile.create_tar(
-                "./homeassistant.tar.gz",
-                gzip=True,
-            ) as core_tar:
-                atomic_contents_add(
-                    tar_file=core_tar,
-                    origin_path=Path(self._hass.config.path()),
-                    file_filter=is_excluded_by_filter,
-                    arcname="data",
-                )
+        )
         try:
-            stat_result = tar_file_path.stat()
+            stat_result = await self._hass.async_add_executor_job(tar_file_path.stat)
         except OSError as err:
             raise BackupReaderWriterError(
                 f"Error getting size of {tar_file_path}: "

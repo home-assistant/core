@@ -2,15 +2,18 @@
 
 import asyncio
 from collections.abc import AsyncIterator, Callable, Coroutine
+from contextlib import suppress
 import copy
 from dataclasses import dataclass, replace
 from io import BytesIO
 import json
 from pathlib import Path, PurePath, PureWindowsPath
 from queue import SimpleQueue
+import sys
 import tarfile
 import threading
-from typing import IO, Any, cast
+from typing import IO, TYPE_CHECKING, Any, cast
+from uuid import uuid4
 
 import aiohttp
 from securetar import (
@@ -25,6 +28,7 @@ from securetar import (
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import instance_id
 from homeassistant.util import dt as dt_util
 from homeassistant.util.async_iterator import (
     Abort,
@@ -33,8 +37,14 @@ from homeassistant.util.async_iterator import (
 )
 from homeassistant.util.json import JsonObjectType, json_loads_object
 
-from .const import BUF_SIZE, LOGGER, SECURETAR_CREATE_VERSION
-from .models import AddonInfo, AgentBackup, Folder, InvalidBackupFilename
+from .const import BUF_SIZE, LOGGER, PARTIAL_ARCHIVE, SECURETAR_CREATE_VERSION
+from .models import (
+    AddonInfo,
+    AgentBackup,
+    BackupReaderWriterError,
+    Folder,
+    InvalidBackupFilename,
+)
 
 
 class DecryptError(HomeAssistantError):
@@ -70,6 +80,85 @@ class BackupEmpty(DecryptError):
 def make_backup_dir(path: Path) -> None:
     """Create a backup directory if it does not exist."""
     path.mkdir(exist_ok=True)
+
+
+async def async_write_archive(
+    hass: HomeAssistant,
+    tar_file_path: Path,
+    *,
+    backup_json: str,
+    excludes: list[str],
+    password: str | None,
+) -> None:
+    """Write the archive of a backup.
+
+    Only a complete archive gets the name of a backup, whatever is killed. If an
+    incomplete one is left behind, the next backup in this directory removes it.
+    """
+    # Other installations may write to this directory as well.
+    pattern = PARTIAL_ARCHIVE.replace("*", f"{await instance_id.async_get(hass)}_*")
+    # Each archive has its own name, so a process which didn't stop can't change it.
+    partial_path = tar_file_path.with_name(pattern.replace("*", uuid4().hex))
+    arguments = {
+        "backup_json": backup_json,
+        "bufsize": BUF_SIZE,
+        "config_dir": hass.config.path(),
+        "create_version": SECURETAR_CREATE_VERSION,
+        "excludes": excludes,
+        "password": password,
+        "tar_file_path": str(partial_path),
+    }
+    await hass.async_add_executor_job(
+        _remove_partial_archives, tar_file_path.parent, pattern
+    )
+    try:
+        await _async_run_write_archive(arguments)
+        await hass.async_add_executor_job(partial_path.replace, tar_file_path)
+    except BaseException:
+        with suppress(OSError):
+            await hass.async_add_executor_job(partial_path.unlink)
+        raise
+
+
+def _remove_partial_archives(directory: Path, pattern: str) -> None:
+    """Remove incomplete archives which were left behind."""
+    for path in directory.glob(pattern):
+        with suppress(OSError):
+            path.unlink()
+
+
+async def _async_run_write_archive(arguments: dict[str, Any]) -> None:
+    """Write an archive in a separate process.
+
+    A process loses all its locks on a file when it closes the file. If this process
+    read the config dir, SQLite would lose its locks on the databases which are open.
+    """
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        # Without this, http.py of this integration would hide the standard module.
+        "-P",
+        Path(__file__).with_name("write_archive.py"),
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    if TYPE_CHECKING:
+        assert process.stdin is not None
+        assert process.stderr is not None
+    try:
+        # Keep stdin open, the process exits when it's closed.
+        process.stdin.write(json.dumps(arguments).encode() + b"\n")
+        stderr = await process.stderr.read()
+        await process.wait()
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+    if process.returncode:
+        raise BackupReaderWriterError(
+            f"Error writing the archive (exit code {process.returncode}): "
+            f"{stderr.decode(errors='replace').strip()}"
+        )
 
 
 def read_backup(backup_path: Path) -> AgentBackup:

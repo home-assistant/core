@@ -13,11 +13,15 @@ DOMAIN = "backup"
 DATA_MANAGER: HassKey[BackupManager] = HassKey(DOMAIN)
 LOGGER = getLogger(__package__)
 
+# Names of incomplete archives, a complete one gets the name of its backup.
+PARTIAL_ARCHIVE = "ha_backup_*.partial"
+
 EXCLUDE_FROM_BACKUP = [
     "**/__pycache__/*",
     "**/.DS_Store",
+    f"**/{PARTIAL_ARCHIVE}",
     ".HA_RESTORE",
-    # Reading a live -shm in this process drops SQLite's locks on it (SIGBUS)
+    # SQLite creates this file again when the database is opened.
     "**/*.db-shm",
     "*.log.*",
     "*.log",
