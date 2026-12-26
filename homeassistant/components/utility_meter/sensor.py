@@ -29,6 +29,7 @@ from homeassistant.const import (
     EntityStateAttribute,
 )
 from homeassistant.core import (
+    CALLBACK_TYPE,
     Event,
     EventStateChangedData,
     HomeAssistant,
@@ -348,6 +349,7 @@ class UtilityMeterSensor(RestoreSensor):
         self._last_reset = dt_util.utcnow()
         self._last_valid_state = None
         self._collecting = None
+        self._availability_listener: CALLBACK_TYPE | None = None
         self._attr_name = name
         self._input_device_class = None
         self._attr_native_unit_of_measurement = None
@@ -390,6 +392,8 @@ class UtilityMeterSensor(RestoreSensor):
 
     def start(self, attributes: Mapping[str, Any]) -> None:
         """Initialize unit and state upon source initial update."""
+        if self.hass is None or not self.enabled:
+            return
         self._input_device_class = attributes.get(EntityStateAttribute.DEVICE_CLASS)
         self._attr_native_unit_of_measurement = attributes.get(
             EntityStateAttribute.UNIT_OF_MEASUREMENT
@@ -441,6 +445,36 @@ class UtilityMeterSensor(RestoreSensor):
         return None
 
     @callback
+    def _subscribe_availability(self) -> None:
+        """Track source availability while this tariff is not collecting."""
+        if self._sensor_always_available or self._availability_listener is not None:
+            return
+        self._availability_listener = async_track_state_change_event(
+            self.hass,
+            [self._sensor_source_id],
+            self._async_source_availability_change,
+        )
+
+    @callback
+    def _unsubscribe_availability(self) -> None:
+        """Stop tracking source availability separately."""
+        if self._availability_listener is not None:
+            self._availability_listener()
+            self._availability_listener = None
+
+    @callback
+    def _async_source_availability_change(
+        self, event: Event[EventStateChangedData]
+    ) -> None:
+        """Update availability when paused and source availability changes."""
+        source_state = self.hass.states.get(self._sensor_source_id)
+        available = source_state is not None and source_state.state != STATE_UNAVAILABLE
+        if self._attr_available == available:
+            return
+        self._attr_available = available
+        self.async_write_ha_state()
+
+    @callback
     def async_reading(self, event: Event[EventStateChangedData]) -> None:
         """Handle the sensor state changes."""
         if (
@@ -451,12 +485,13 @@ class UtilityMeterSensor(RestoreSensor):
                 self.async_write_ha_state()
             return
 
-        self._attr_available = True
-
         old_state = event.data["old_state"]
         new_state = event.data["new_state"]
         if new_state is None:
             return
+
+        was_available = self._attr_available
+        self._attr_available = True
         new_state_attributes: Mapping[str, Any] = new_state.attributes or {}
 
         # First check if the new_state is valid (see discussion in PR #88446)
@@ -467,6 +502,8 @@ class UtilityMeterSensor(RestoreSensor):
                 self._sensor_source_id,
                 new_state.state,
             )
+            if not was_available:
+                self.async_write_ha_state()
             return
 
         if self.native_value is None:
@@ -509,15 +546,34 @@ class UtilityMeterSensor(RestoreSensor):
 
         self._change_status(new_state.state)
 
+    @callback
+    def _update_availability_from_source(self) -> bool:
+        """Sync availability with the current source state."""
+        if self._sensor_always_available:
+            return False
+        source_state = self.hass.states.get(self._sensor_source_id)
+        if source_state is None:
+            return False
+        available = source_state.state != STATE_UNAVAILABLE
+        if self._attr_available == available:
+            return False
+        self._attr_available = available
+        return True
+
     def _change_status(self, tariff: str) -> None:
         if self._collecting:
             self._collecting()
         self._collecting = None
 
         if self._tariff == tariff:
+            self._unsubscribe_availability()
             self._collecting = async_track_state_change_event(
                 self.hass, [self._sensor_source_id], self.async_reading
             )
+        else:
+            self._subscribe_availability()
+
+        self._update_availability_from_source()
 
         # Reset the last_valid_state during state change
         # because if the last state before the tariff
@@ -616,6 +672,8 @@ class UtilityMeterSensor(RestoreSensor):
                 dt_util.as_local(self._last_reset) if self._last_reset else None
             )
 
+        self._update_availability_from_source()
+
         await self._program_reset()
 
         @callback
@@ -634,6 +692,9 @@ class UtilityMeterSensor(RestoreSensor):
                 tariff_entity_state = self.hass.states.get(self._tariff_entity)
                 if not tariff_entity_state:
                     # The utility meter is not yet added
+                    self._subscribe_availability()
+                    if self._update_availability_from_source():
+                        self.async_write_ha_state()
                     return
 
                 self._change_status(tariff_entity_state.state)
@@ -648,6 +709,8 @@ class UtilityMeterSensor(RestoreSensor):
             self._collecting = async_track_state_change_event(
                 self.hass, [self._sensor_source_id], self.async_reading
             )
+            if self._update_availability_from_source():
+                self.async_write_ha_state()
 
         self.async_on_remove(async_at_started(self.hass, async_source_tracking))
 
@@ -670,6 +733,7 @@ class UtilityMeterSensor(RestoreSensor):
         if self._collecting:
             self._collecting()
         self._collecting = None
+        self._unsubscribe_availability()
 
     @property
     @override
