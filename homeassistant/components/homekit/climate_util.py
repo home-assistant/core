@@ -212,10 +212,8 @@ def resolve_target_temp_range(
     The unchanged side keeps its current value and a deadband is enforced so
     the range is never inverted. A setpoint within margin of a bound may still
     be clamped by the entity, so an enforced deadband is kept against the
-    bounds narrowed by margin, unless that leaves no room for the deadband.
+    bounds narrowed by margin.
     """
-    if max_temp - min_temp - 2 * margin < HEAT_COOL_DEADBAND:
-        margin = 0
     high = current_high
     low = current_low
     deadband_enforced = False
@@ -239,6 +237,12 @@ def resolve_target_temp_range(
         if inner_high - inner_low < HEAT_COOL_DEADBAND:
             if high >= max_temp - margin:
                 low = max(min_temp, inner_high - HEAT_COOL_DEADBAND)
+                # If the margin leaves no room below, move the high setpoint up
+                if high - low < HEAT_COOL_DEADBAND:
+                    high = min(max_temp, low + HEAT_COOL_DEADBAND)
             else:
                 high = min(max_temp, inner_low + HEAT_COOL_DEADBAND)
+                # If the margin leaves no room above, move the low setpoint down
+                if high - low < HEAT_COOL_DEADBAND:
+                    low = max(min_temp, high - HEAT_COOL_DEADBAND)
     return high, low
