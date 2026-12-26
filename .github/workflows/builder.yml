@@ -506,8 +506,44 @@ jobs:
           # when build locally for testing!
           pip install build
           python -m build
-          python3 -m packages.package_release
+          python3 -m packages.package_release packages/pytest-homeassistant
           python -m build packages/pytest-homeassistant --outdir dist
+
+      - name: Upload package to PyPI
+        uses: pypa/gh-action-pypi-publish@v1.14.3
+        with:
+          skip-existing: true
+
+  build_pylint:
+    name: Build pylint-homeassistant package
+    environment: ${{ needs.init.outputs.channel }}
+    needs: ["init", "build_python"]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read # To check out the repository
+      id-token: write # For PyPI trusted publishing
+    if: >-
+      github.repository_owner == 'home-assistant'
+      && needs.init.outputs.publish == 'true'
+      && needs.init.outputs.channel == 'stable'
+      && endsWith(needs.init.outputs.version, '.0')
+    steps:
+      - name: Checkout the repository
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version-file: ".python-version"
+
+      - name: Build package
+        shell: bash
+        run: |
+          pip install build
+          python3 -m packages.package_release packages/pylint-homeassistant
+          python -m build packages/pylint-homeassistant --outdir dist
 
       - name: Upload package to PyPI
         uses: pypa/gh-action-pypi-publish@v1.14.3
