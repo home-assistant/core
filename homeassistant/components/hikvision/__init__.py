@@ -22,6 +22,7 @@ from homeassistant.const import (
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.typing import Undefined
 
 from .const import DOMAIN
 
@@ -166,9 +167,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
     device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
         identifiers={(DOMAIN, device_id)},
+        connections=(
+            {(dr.CONNECTION_NETWORK_MAC, camera.mac_address)}
+            if camera.mac_address
+            else set()
+        ),
         name=device_name,
         manufacturer="Hikvision",
-        model=device_type,
+        model=camera.device_model or device_type,
+        serial_number=camera.serial_number or Undefined,
+        sw_version=camera.firmware_version or Undefined,
     )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
