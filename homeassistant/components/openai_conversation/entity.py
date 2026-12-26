@@ -38,6 +38,7 @@ from openai.types.responses import (
     ResponseReasoningSummaryTextDeltaEvent,
     ResponseStreamEvent,
     ResponseTextDeltaEvent,
+    ResponseUsage,
     ToolChoiceTypesParam,
     ToolParam,
     WebSearchToolParam,
@@ -64,9 +65,10 @@ import probatio
 
 from homeassistant.components import conversation
 from homeassistant.config_entries import ConfigSubentry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, issue_registry as ir, llm
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.json import json_dumps
 from homeassistant.util import slugify
@@ -108,6 +110,7 @@ from .const import (
     RECOMMENDED_VERBOSITY,
     RECOMMENDED_WEB_SEARCH_CONTEXT_SIZE,
     RECOMMENDED_WEB_SEARCH_INLINE_CITATIONS,
+    SIGNAL_USAGE,
 )
 from .schema import adjust_schema
 
@@ -278,10 +281,30 @@ def _convert_content_to_param(
     return messages
 
 
+@callback
+def _async_report_usage(
+    chat_log: conversation.ChatLog,
+    usage: ResponseUsage,
+    usage_callback: Callable[[ResponseUsage], None] | None,
+) -> None:
+    """Trace the token usage of a response and report it to the entity."""
+    chat_log.async_trace(
+        {
+            "stats": {
+                "input_tokens": usage.input_tokens,
+                "output_tokens": usage.output_tokens,
+            }
+        }
+    )
+    if usage_callback is not None:
+        usage_callback(usage)
+
+
 async def _transform_stream(  # noqa: C901 - This is complex, but better to have it in one place
     chat_log: conversation.ChatLog,
     stream: AsyncStream[ResponseStreamEvent],
     remove_citations: bool = False,
+    usage_callback: Callable[[ResponseUsage], None] | None = None,
 ) -> AsyncGenerator[
     conversation.AssistantContentDeltaDict | conversation.ToolResultContentDeltaDict
 ]:
@@ -448,24 +471,10 @@ async def _transform_stream(  # noqa: C901 - This is complex, but better to have
             ):
                 yield {"content": ""}
             if event.response.usage is not None:
-                chat_log.async_trace(
-                    {
-                        "stats": {
-                            "input_tokens": event.response.usage.input_tokens,
-                            "output_tokens": event.response.usage.output_tokens,
-                        }
-                    }
-                )
+                _async_report_usage(chat_log, event.response.usage, usage_callback)
         elif isinstance(event, ResponseIncompleteEvent):
             if event.response.usage is not None:
-                chat_log.async_trace(
-                    {
-                        "stats": {
-                            "input_tokens": event.response.usage.input_tokens,
-                            "output_tokens": event.response.usage.output_tokens,
-                        }
-                    }
-                )
+                _async_report_usage(chat_log, event.response.usage, usage_callback)
 
             if (
                 event.response.incomplete_details
@@ -483,20 +492,29 @@ async def _transform_stream(  # noqa: C901 - This is complex, but better to have
             raise HomeAssistantError(f"OpenAI response incomplete: {reason}")
         elif isinstance(event, ResponseFailedEvent):
             if event.response.usage is not None:
-                chat_log.async_trace(
-                    {
-                        "stats": {
-                            "input_tokens": event.response.usage.input_tokens,
-                            "output_tokens": event.response.usage.output_tokens,
-                        }
-                    }
-                )
+                _async_report_usage(chat_log, event.response.usage, usage_callback)
             reason = "unknown reason"
             if event.response.error is not None:
                 reason = event.response.error.message
             raise HomeAssistantError(f"OpenAI response failed: {reason}")
         elif isinstance(event, ResponseErrorEvent):
             raise HomeAssistantError(f"OpenAI response error: {event.message}")
+
+
+def get_device_info(subentry: ConfigSubentry) -> dr.DeviceInfo:
+    """Return the device of a subentry."""
+    return dr.DeviceInfo(
+        identifiers={(DOMAIN, subentry.subentry_id)},
+        name=subentry.title,
+        manufacturer="OpenAI",
+        model=subentry.data.get(
+            CONF_CHAT_MODEL,
+            RECOMMENDED_CHAT_MODEL
+            if subentry.subentry_type != "stt"
+            else RECOMMENDED_STT_MODEL,
+        ),
+        entry_type=dr.DeviceEntryType.SERVICE,
+    )
 
 
 class OpenAIBaseLLMEntity(Entity):
@@ -510,17 +528,13 @@ class OpenAIBaseLLMEntity(Entity):
         self.entry = entry
         self.subentry = subentry
         self._attr_unique_id = subentry.subentry_id
-        self._attr_device_info = dr.DeviceInfo(
-            identifiers={(DOMAIN, subentry.subentry_id)},
-            name=subentry.title,
-            manufacturer="OpenAI",
-            model=subentry.data.get(
-                CONF_CHAT_MODEL,
-                RECOMMENDED_CHAT_MODEL
-                if subentry.subentry_type != "stt"
-                else RECOMMENDED_STT_MODEL,
-            ),
-            entry_type=dr.DeviceEntryType.SERVICE,
+        self._attr_device_info = get_device_info(subentry)
+
+    @callback
+    def _async_report_usage(self, usage: ResponseUsage) -> None:
+        """Report the token usage of a response to the usage sensors."""
+        async_dispatcher_send(
+            self.hass, SIGNAL_USAGE.format(self.subentry.subentry_id), usage
         )
 
     async def _async_handle_chat_log(  # noqa: C901
@@ -692,7 +706,9 @@ class OpenAIBaseLLMEntity(Entity):
 
                 content_stream = chat_log.async_add_delta_content_stream(
                     self.entity_id,
-                    _transform_stream(chat_log, stream, remove_citations),
+                    _transform_stream(
+                        chat_log, stream, remove_citations, self._async_report_usage
+                    ),
                 )
                 messages.extend(
                     _convert_content_to_param(
