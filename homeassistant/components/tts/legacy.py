@@ -42,6 +42,7 @@ from .const import (
     DATA_TTS_MANAGER,
     DEFAULT_CACHE,
     DEFAULT_CACHE_DIR,
+    DEFAULT_PREGENERATE,
     DEFAULT_TIME_MEMORY,
     DOMAIN,
     TextToSpeechServiceArgument,
@@ -84,6 +85,9 @@ SCHEMA_SERVICE_SAY = probatio.Schema(
     {
         probatio.Required(TextToSpeechServiceArgument.MESSAGE): cv.string,
         probatio.Optional(TextToSpeechServiceArgument.CACHE): cv.boolean,
+        probatio.Optional(
+            TextToSpeechServiceArgument.PREGENERATE, default=DEFAULT_PREGENERATE
+        ): cv.boolean,
         probatio.Required(CommonServiceArgument.ENTITY_ID): cv.comp_entity_ids,
         probatio.Optional(TextToSpeechServiceArgument.LANGUAGE): cv.string,
         probatio.Optional(TextToSpeechServiceArgument.OPTIONS): dict,
@@ -158,6 +162,9 @@ async def async_setup_legacy(
                         language=service.data.get(TextToSpeechServiceArgument.LANGUAGE),
                         options=service.data.get(TextToSpeechServiceArgument.OPTIONS),
                         cache=service.data.get(TextToSpeechServiceArgument.CACHE),
+                        pregenerate=service.data[
+                            TextToSpeechServiceArgument.PREGENERATE
+                        ],
                     ),
                     MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
                     MediaPlayerServiceArgument.ANNOUNCE: True,

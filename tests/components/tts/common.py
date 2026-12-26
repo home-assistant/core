@@ -1,5 +1,6 @@
 """Provide common tests tools for tts."""
 
+import asyncio
 from collections.abc import Generator
 from http import HTTPStatus
 from pathlib import Path
@@ -184,6 +185,24 @@ class MockTTSEntity(BaseProvider, TextToSpeechEntity):
     """Test speech API provider."""
 
     _attr_name = "Test"
+
+
+class MockSlowTTSEntity(MockTTSEntity):
+    """Test speech API entity that waits before returning audio."""
+
+    def __init__(self, lang: str) -> None:
+        """Initialize entity."""
+        super().__init__(lang)
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def async_get_tts_audio(
+        self, message: str, language: str, options: dict[str, Any]
+    ) -> TtsAudioType:
+        """Return audio once released."""
+        self.started.set()
+        await self.release.wait()
+        return ("mp3", b"slow audio")
 
 
 class MockTTS(MockPlatform):
