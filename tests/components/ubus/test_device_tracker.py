@@ -742,6 +742,49 @@ async def test_deleted_disabled_tracker_is_recreated_on_next_sighting(
     assert entity_registry.async_get(entity_id) is not None
 
 
+async def test_renamed_disabled_tracker_memo_follows_the_rename(
+    hass: HomeAssistant,
+    mock_ubus_client: MagicMock,
+    zone_entities: None,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A rename re-keys the memo so a later deletion still recreates the tracker.
+
+    The registry rename event names the previous ID as old_entity_id; without
+    following it the memo keeps the obsolete ID and the deletion is missed,
+    blocking the R10 recreation for good.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=2,
+        data={CONF_ZONE: "zone.home"},
+        title="Home",
+        subentries_data=[router_subentry()],
+        pref_disable_new_entities=True,
+    )
+    entry.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    entity_id = _entity_id(hass, MAC_PHONE)
+    assert entity_id is not None
+
+    renamed = "device_tracker.renamed_phone"
+    entity_registry.async_update_entity(entity_id, new_entity_id=renamed)
+    await hass.async_block_till_done()
+    entity_registry.async_remove(renamed)
+    await hass.async_block_till_done()
+
+    built: list[str] = []
+    with _count_constructions(built):
+        freezer.tick(timedelta(seconds=POLL_INTERVAL + 1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert MAC_PHONE in built
+
+
 async def test_disabled_tracker_device_name_follows_the_router(
     hass: HomeAssistant,
     mock_ubus_client: MagicMock,

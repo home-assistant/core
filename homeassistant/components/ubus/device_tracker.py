@@ -241,14 +241,18 @@ class UbusEntryController:
         Enablement stands the tracker up at once instead of at the next
         sighting; deletion drops the memo so the next sighting recreates the
         tracker (R10); a re-parent leaves the record to the entry that now
-        owns it, whose engine directs its own create.
+        owns it, whose engine directs its own create. A rename re-keys the
+        memo, so events after it still match.
         """
         entity_id: str = event.data["entity_id"]
+        old_entity_id: str | None = None
+        if event.data["action"] == "update" and "old_entity_id" in event.data:
+            old_entity_id = event.data["old_entity_id"]
         mac = next(
             (
                 memoized
                 for memoized, memoized_entity in self._disabled_registered.items()
-                if memoized_entity == entity_id
+                if memoized_entity in (entity_id, old_entity_id)
             ),
             None,
         )
@@ -257,7 +261,9 @@ class UbusEntryController:
         entry = er.async_get(self._hass).async_get(entity_id)
         if entry is None or entry.config_entry_id != self._config_entry.entry_id:
             del self._disabled_registered[mac]
-        elif entry.disabled_by is None:
+            return
+        self._disabled_registered[mac] = entity_id
+        if entry.disabled_by is None:
             del self._disabled_registered[mac]
             self._hass.async_create_background_task(
                 self.create(mac), f"{DOMAIN}_create_{mac}"
