@@ -123,7 +123,7 @@
         },
         "step": {
           "confirm": {
-            "description": "Honeywell Total Connect Comfort has repeatedly rejected login attempts for {name} for more than 10 minutes, so your devices cannot update.\n\nThis can happen if your password has changed or if the Honeywell service is experiencing an outage.\n\n1. Check that your account can still sign in at [mytotalconnectcomfort.com]({portal_url}).\n2. Select **Submit** to open the re-authentication form and re-enter or update your credentials.\n\nHome Assistant will continue retrying automatically in the background, and this issue will be cleared once login succeeds.",
+            "description": "Honeywell Total Connect Comfort has repeatedly rejected login attempts for {name} for more than 10 minutes, so your devices cannot update.\n\nThis can happen if your password has changed or if the Honeywell service is experiencing an outage.\n\n1. Check that your account can still sign in at [mytotalconnectcomfort.com]({portal_url}).\n2. Select **Submit** to open the re-authentication form and re-enter or update your credentials.\n\nHome Assistant will continue retrying automatically in the background, and this issue will be cleared once login succeeds.\n\nIf a definate authentication error occurs while the reauth form is open, automatic retires will stop and the repair will stay visible.",
             "title": "Re-authenticate {name}"
           }
         }

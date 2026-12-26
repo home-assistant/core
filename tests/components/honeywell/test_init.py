@@ -222,6 +222,66 @@ async def test_null_cookie_error_creates_and_clears_repair_issue(
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
 
+async def test_null_cookie_cleared_when_login_succeeds_but_discover_times_out(
+    hass: HomeAssistant,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test login success clears the repair and timer even if discover times out."""
+    issue_id = f"{ISSUE_NULL_COOKIE}_{config_entry.entry_id}"
+    client.login.side_effect = aiosomecomfort.NullCookieError
+    await init_integration(hass, config_entry)
+
+    freezer.tick(NULL_COOKIE_REPAIR_DELAY)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+    assert config_entry.entry_id in hass.data[DATA_NULL_COOKIE_SINCE]
+    await config_entry.start_reauth_flow(hass)
+    assert len(hass.config_entries.flow.async_progress_by_handler(DOMAIN)) == 1
+
+    # Sign-in succeeds, but discovery times out.
+    client.login.side_effect = None
+    client.discover.side_effect = TimeoutError
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+    assert config_entry.entry_id not in hass.data[DATA_NULL_COOKIE_SINCE]
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+
+    # A later null-cookie failure must start a fresh 10-minute window.
+    client.login.side_effect = aiosomecomfort.NullCookieError
+    client.discover.side_effect = None
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+    assert config_entry.entry_id in hass.data[DATA_NULL_COOKIE_SINCE]
+
+    freezer.tick(NULL_COOKIE_REPAIR_DELAY - timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+    freezer.tick(timedelta(minutes=2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+
 async def test_null_cookie_issue_cleared_on_auth_error(
     hass: HomeAssistant,
     client: MagicMock,

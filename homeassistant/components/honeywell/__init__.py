@@ -33,6 +33,13 @@ DATA_NULL_COOKIE_SINCE: HassKey[dict[str, datetime]] = HassKey(
     f"{DOMAIN}_null_cookie_since"
 )
 NULL_COOKIE_REPAIR_DELAY = timedelta(minutes=10)
+CONNECTION_ERRORS = (
+    aiosomecomfort.ConnectionError,
+    aiosomecomfort.ConnectionTimeout,
+    aiosomecomfort.SomeComfortError,
+    ClientConnectionError,
+    TimeoutError,
+)
 
 type HoneywellConfigEntry = ConfigEntry[HoneywellData]
 
@@ -90,8 +97,6 @@ async def async_setup_entry(
     client = aiosomecomfort.AIOSomeComfort(username, password, session=session)
     try:
         await client.login()
-        await client.discover()
-
     except aiosomecomfort.NullCookieError as ex:
         null_cookie_since = hass.data.setdefault(DATA_NULL_COOKIE_SINCE, {})
         now = dt_util.utcnow()
@@ -102,19 +107,11 @@ async def async_setup_entry(
             translation_domain=DOMAIN,
             translation_key="null_cookie",
         ) from ex
-
     except aiosomecomfort.AuthError as ex:
         if not any(config_entry.async_get_active_flows(hass, {SOURCE_REAUTH})):
             _async_clear_null_cookie_state(hass, config_entry)
         raise ConfigEntryAuthFailed("Incorrect Password") from ex
-
-    except (
-        aiosomecomfort.ConnectionError,
-        aiosomecomfort.ConnectionTimeout,
-        aiosomecomfort.SomeComfortError,
-        ClientConnectionError,
-        TimeoutError,
-    ) as ex:
+    except CONNECTION_ERRORS as ex:
         raise ConfigEntryNotReady(
             "Failed to initialize the Honeywell client: Connection error"
         ) from ex
@@ -122,6 +119,13 @@ async def async_setup_entry(
     _async_clear_null_cookie_state(hass, config_entry)
     for flow in config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}):
         hass.config_entries.flow.async_abort(flow["flow_id"])
+
+    try:
+        await client.discover()
+    except CONNECTION_ERRORS as ex:
+        raise ConfigEntryNotReady(
+            "Failed to initialize the Honeywell client: Connection error"
+        ) from ex
 
     devices = {}
     for location in client.locations_by_id.values():
