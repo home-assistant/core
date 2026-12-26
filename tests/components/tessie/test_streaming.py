@@ -1364,6 +1364,7 @@ async def test_streaming_timestampless_live_frame_survives_cached_reconnect(
 
 async def test_streaming_invalid_frame_recovers_on_equal_timestamp_snapshot(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     mock_fleet_telemetry_config: AsyncMock,
     mock_get_state: AsyncMock,
 ) -> None:
@@ -1391,13 +1392,32 @@ async def test_streaming_invalid_frame_recovers_on_equal_timestamp_snapshot(
     assert hass.states.get(DOOR_LOCK).state == STATE_UNKNOWN
 
     same_ts_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
-    same_ts_state["vehicle_state"]["locked"] = False
+    same_ts_state["vehicle_state"]["locked"] = True
     same_ts_state["vehicle_state"]["timestamp"] = int(t10.timestamp() * 1000)
     mock_get_state.return_value = same_ts_state
 
     set_stream_connected(vehicle.stream_vehicle, True)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert hass.states.get(DOOR_LOCK).state == LockState.UNLOCKED
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
+
+    set_stream_connected(vehicle.stream_vehicle, False)
+    partial = deepcopy(same_ts_state)
+    partial["vehicle_state"].pop("locked")
+    mock_get_state.return_value = partial
+    freezer.tick(STREAM_DISCONNECT_GRACE_PERIOD)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(DOOR_LOCK).state == STATE_UNKNOWN
+
+    # Repeating the repaired reading should restore the lock without further retries.
+    mock_get_state.return_value = same_ts_state
+    set_stream_connected(vehicle.stream_vehicle, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
+
+    mock_get_state.reset_mock()
+    await _advance_poll_interval(hass, freezer)
+    mock_get_state.assert_not_awaited()
 
 
 async def test_streaming_pending_command_ignores_pre_command_poll_and_equal_resend(

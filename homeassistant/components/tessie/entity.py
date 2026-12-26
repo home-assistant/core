@@ -388,6 +388,8 @@ class TessieStreamEntity(Entity):
         self._attr_available = True
         if snapshot_ts is not None:
             self._undated_live_update = False
+            if snapshot_ts == self._last_stream_ts_ms:
+                self._last_stream_value = parsed_value
             self._last_snapshot_ts_ms = max(self._last_snapshot_ts_ms, snapshot_ts)
         self.async_write_ha_state()
         return True
