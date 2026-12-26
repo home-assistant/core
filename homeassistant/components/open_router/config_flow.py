@@ -3,6 +3,7 @@
 import logging
 from typing import Any, override
 
+from openai import OpenAIError
 import probatio
 from python_open_router import (
     Model,
@@ -34,6 +35,8 @@ from homeassistant.helpers.selector import (
 
 from . import OpenRouterConfigEntry
 from .const import (
+    CONF_INCLUDE_STRUCTURED_MODELS,
+    CONF_INPUT_MODALITIES,
     CONF_OUTPUT_MODALITIES,
     CONF_REASONING,
     CONF_WEB_SEARCH,
@@ -92,6 +95,7 @@ class OpenRouterConfigFlow(ConfigFlow, domain=DOMAIN):
         return {
             "conversation": ConversationFlowHandler,
             "ai_task_data": AITaskDataFlowHandler,
+            "ai_task_evaluate": AITaskEvaluateFlowHandler,
         }
 
     @override
@@ -134,6 +138,7 @@ class OpenRouterSubentryFlowHandler(ConfigSubentryFlow):
     def __init__(self) -> None:
         """Initialize the subentry flow."""
         self.models: dict[str, Model] = {}
+        self.decision_models: dict[str, tuple[str, list[str], list[str]]] = {}
 
     async def _get_models(self) -> None:
         """Fetch models from OpenRouter."""
@@ -143,6 +148,28 @@ class OpenRouterSubentryFlowHandler(ConfigSubentryFlow):
         )
         models = await client.get_models()
         self.models = {model.id: model for model in models}
+
+    async def _get_decision_models(self) -> None:
+        """Fetch decisions models from OpenRouter."""
+        entry = self._get_entry()
+        page = await entry.runtime_data.models.list(
+            extra_query={"output_modalities": "decisions"}, timeout=10.0
+        )
+        for model in page.data:
+            extra: dict[str, Any] = model.model_extra or {}
+            architecture: dict[str, Any] = extra.get("architecture") or {}
+            input_modalities = [
+                str(modality) for modality in architecture.get("input_modalities", [])
+            ]
+            output_modalities = [
+                str(modality)
+                for modality in architecture.get("output_modalities", ["decisions"])
+            ]
+            self.decision_models[model.id] = (
+                str(extra.get("name") or model.id),
+                input_modalities,
+                output_modalities,
+            )
 
 
 class ConversationFlowHandler(OpenRouterSubentryFlowHandler):
@@ -183,8 +210,11 @@ class ConversationFlowHandler(OpenRouterSubentryFlowHandler):
         if user_input is not None:
             if user_input.get(CONF_LLM_HASS_API) is None:
                 user_input.pop(CONF_LLM_HASS_API, None)
-            model = self.models[user_input[CONF_MODEL]]
-            if not _reasoning_supported(model, user_input[CONF_REASONING]):
+            model = self.models.get(user_input[CONF_MODEL])
+            if model is None:
+                errors[CONF_MODEL] = "model_not_supported"
+                self.options = user_input
+            elif not _reasoning_supported(model, user_input[CONF_REASONING]):
                 errors[CONF_REASONING] = "reasoning_not_supported"
                 self.options = user_input
             elif self._is_new:
@@ -231,7 +261,10 @@ class ConversationFlowHandler(OpenRouterSubentryFlowHandler):
                         CONF_MODEL, default=self.options.get(CONF_MODEL)
                     ): SelectSelector(
                         SelectSelectorConfig(
-                            options=options, mode=SelectSelectorMode.DROPDOWN, sort=True
+                            options=options,
+                            mode=SelectSelectorMode.DROPDOWN,
+                            custom_value=True,
+                            sort=True,
                         ),
                     ),
                     probatio.Optional(
@@ -331,18 +364,27 @@ class AITaskDataFlowHandler(OpenRouterSubentryFlowHandler):
         if self._get_entry().state is not ConfigEntryState.LOADED:
             return self.async_abort(reason="entry_not_loaded")
 
+        errors: dict[str, str] = {}
         if user_input is not None:
-            model = self.models[user_input[CONF_MODEL]]
-            user_input[CONF_OUTPUT_MODALITIES] = [
-                str(modality) for modality in model.architecture.output_modalities
-            ]
-            if self._is_new:
-                return self.async_create_entry(title=model.name, data=user_input)
-            return self.async_update_and_abort(
-                self._get_entry(),
-                self._get_reconfigure_subentry(),
-                data=user_input,
-            )
+            model = self.models.get(user_input[CONF_MODEL])
+            if (
+                model is None
+                or SupportedParameter.STRUCTURED_OUTPUTS
+                not in model.supported_parameters
+            ):
+                errors[CONF_MODEL] = "model_not_supported"
+                self.options = user_input
+            else:
+                user_input[CONF_OUTPUT_MODALITIES] = [
+                    str(modality) for modality in model.architecture.output_modalities
+                ]
+                if self._is_new:
+                    return self.async_create_entry(title=model.name, data=user_input)
+                return self.async_update_and_abort(
+                    self._get_entry(),
+                    self._get_reconfigure_subentry(),
+                    data=user_input,
+                )
 
         try:
             await self._get_models()
@@ -366,9 +408,168 @@ class AITaskDataFlowHandler(OpenRouterSubentryFlowHandler):
                         CONF_MODEL, default=self.options.get(CONF_MODEL)
                     ): SelectSelector(
                         SelectSelectorConfig(
-                            options=options, mode=SelectSelectorMode.DROPDOWN, sort=True
+                            options=options,
+                            mode=SelectSelectorMode.DROPDOWN,
+                            custom_value=True,
+                            sort=True,
                         ),
                     ),
                 }
             ),
+            errors=errors,
+        )
+
+
+class AITaskEvaluateFlowHandler(OpenRouterSubentryFlowHandler):
+    """Handle AI task evaluation subentry flow."""
+
+    def __init__(self) -> None:
+        """Initialize the subentry flow."""
+        super().__init__()
+        self.options: dict[str, Any] = {}
+        self._include_structured_models = False
+
+    @property
+    def _is_new(self) -> bool:
+        """Return if this is a new subentry."""
+        return self.source == SOURCE_USER
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """User flow to create an AI task evaluation."""
+        self.options = {}
+        return await self.async_step_init(user_input)
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Handle reconfiguration of an AI task evaluation."""
+        self.options = self._get_reconfigure_subentry().data.copy()
+        return await self.async_step_init(user_input)
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Choose which evaluation model types to show."""
+        if self._get_entry().state is not ConfigEntryState.LOADED:
+            return self.async_abort(reason="entry_not_loaded")
+
+        if user_input is not None:
+            self._include_structured_models = user_input[CONF_INCLUDE_STRUCTURED_MODELS]
+            return await self.async_step_model()
+
+        default_include = bool(
+            CONF_MODEL in self.options
+            and "decisions" not in self.options.get(CONF_OUTPUT_MODALITIES, [])
+        )
+        return self.async_show_form(
+            step_id="init",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(
+                        CONF_INCLUDE_STRUCTURED_MODELS, default=default_include
+                    ): bool,
+                }
+            ),
+        )
+
+    def _async_save_evaluation_model(
+        self,
+        user_input: dict[str, Any],
+        name: str,
+        input_modalities: list[str],
+        output_modalities: list[str],
+    ) -> SubentryFlowResult:
+        """Create or update an evaluation subentry."""
+        user_input[CONF_INPUT_MODALITIES] = input_modalities
+        user_input[CONF_OUTPUT_MODALITIES] = output_modalities
+        if self._is_new:
+            return self.async_create_entry(title=name, data=user_input)
+        return self.async_update_and_abort(
+            self._get_entry(),
+            self._get_reconfigure_subentry(),
+            data=user_input,
+        )
+
+    async def async_step_model(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Manage AI task evaluation model configuration."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            model_id = user_input[CONF_MODEL]
+            if (decision_model := self.decision_models.get(model_id)) is not None:
+                (
+                    name,
+                    input_modalities,
+                    output_modalities,
+                ) = decision_model
+                return self._async_save_evaluation_model(
+                    user_input, name, input_modalities, output_modalities
+                )
+            model = self.models.get(model_id)
+            if (
+                self._include_structured_models
+                and model is not None
+                and SupportedParameter.STRUCTURED_OUTPUTS in model.supported_parameters
+            ):
+                return self._async_save_evaluation_model(
+                    user_input,
+                    model.name,
+                    [str(modality) for modality in model.architecture.input_modalities],
+                    [
+                        str(modality)
+                        for modality in model.architecture.output_modalities
+                    ],
+                )
+            errors[CONF_MODEL] = "model_not_supported"
+
+        if not self.decision_models or (
+            self._include_structured_models and not self.models
+        ):
+            try:
+                await self._get_decision_models()
+                if self._include_structured_models:
+                    await self._get_models()
+            except OpenAIError, OpenRouterError:
+                return self.async_abort(reason="cannot_connect")
+            except Exception:
+                _LOGGER.exception("Unexpected exception")
+                return self.async_abort(reason="unknown")
+
+        options = [
+            SelectOptionDict(value=model_id, label=name)
+            for model_id, (name, _input_modalities, _output_modalities) in (
+                self.decision_models.items()
+            )
+        ]
+        if self._include_structured_models:
+            options.extend(
+                SelectOptionDict(value=model.id, label=model.name)
+                for model in self.models.values()
+                if SupportedParameter.STRUCTURED_OUTPUTS in model.supported_parameters
+            )
+        option_values = {option["value"] for option in options}
+        default_model = self.options.get(CONF_MODEL)
+        if default_model not in option_values:
+            default_model = None
+
+        return self.async_show_form(
+            step_id="model",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(
+                        CONF_MODEL, default=default_model
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=options,
+                            mode=SelectSelectorMode.DROPDOWN,
+                            custom_value=True,
+                            sort=True,
+                        ),
+                    ),
+                }
+            ),
+            errors=errors,
         )
