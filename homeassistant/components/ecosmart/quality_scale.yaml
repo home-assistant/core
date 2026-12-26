@@ -63,10 +63,10 @@ rules:
     status: exempt
     comment: >-
       Home Assistant has no device class for an energy price, and the monetary
-      class does not fit a rate in cents per kilowatt hour.
+      class does not fit a rate per kilowatt hour.
   entity-disabled-by-default:
     status: exempt
-    comment: The one entity is the point of the integration and is not noisy.
+    comment: Both prices are the point of the integration, and neither is noisy.
   entity-translations: done
   exception-translations: done
   icon-translations: done
