@@ -7,12 +7,18 @@ from propcache.api import cached_property
 
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity import EntityDescription
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.util import dt as dt_util
 from homeassistant.util.async_ import run_callback_threadsafe
 
-from .const import NotifyEntityFeature, NotifyServiceArgument
+from .attachments import (
+    Attachment,
+    async_check_attachment_permissions,
+    async_resolve_attachments,
+)
+from .const import DOMAIN, NotifyEntityFeature, NotifyServiceArgument
 
 
 class NotifyEntityDescription(EntityDescription, frozen_or_thawed=True):
@@ -69,19 +75,56 @@ class NotifyEntity(RestoreEntity):
 
         Should not be overridden, handle setting last notification timestamp.
         """
-        await self.async_send_message(**kwargs)
+        if not (attachments := kwargs.pop(NotifyServiceArgument.ATTACHMENTS, None)):
+            await self.async_send_message(**kwargs)
+            self._async_record_notification()
+            return
+
+        if not (
+            self.supported_features
+            and self.supported_features & NotifyEntityFeature.ATTACHMENTS
+        ):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="attachments_not_supported",
+                translation_placeholders={"entity_id": self.entity_id},
+            )
+
+        await async_check_attachment_permissions(self.hass, attachments, self._context)
+        async with async_resolve_attachments(self.hass, attachments) as resolved:
+            await self.async_send_message(attachments=resolved, **kwargs)
         self._async_record_notification()
 
     def send_message(
-        self, message: str, title: str | None = None, **kwargs: Any
+        self,
+        message: str,
+        title: str | None = None,
+        *,
+        attachments: list[Attachment] | None = None,
+        **kwargs: Any,
     ) -> None:
-        """Send a message."""
+        """Send a message.
+
+        Attachments are only passed to entities that support
+        NotifyEntityFeature.ATTACHMENTS.
+        """
         raise NotImplementedError
 
     async def async_send_message(
-        self, message: str, title: str | None = None, **kwargs: Any
+        self,
+        message: str,
+        title: str | None = None,
+        *,
+        attachments: list[Attachment] | None = None,
+        **kwargs: Any,
     ) -> None:
-        """Send a message."""
+        """Send a message.
+
+        Attachments are only passed to entities that support
+        NotifyEntityFeature.ATTACHMENTS.
+        """
+        if attachments is not None:
+            kwargs[NotifyServiceArgument.ATTACHMENTS] = attachments
         if (
             title is not None
             and self.supported_features

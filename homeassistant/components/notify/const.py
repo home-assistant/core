@@ -35,6 +35,7 @@ class NotifyEntityFeature(IntFlag):
     """Supported features of a notify entity."""
 
     TITLE = 1
+    ATTACHMENTS = 2
 
 
 class NotifyService(StrEnum):
@@ -48,6 +49,7 @@ class NotifyService(StrEnum):
 class NotifyServiceArgument(StrEnum):
     """Store keys for notify service arguments."""
 
+    ATTACHMENTS = "attachments"
     DATA = "data"
     MESSAGE = "message"
     TARGET = "target"
