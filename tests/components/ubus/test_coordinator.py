@@ -1261,6 +1261,42 @@ async def test_rehost_clears_the_error_log_dedup(
     )
 
 
+async def test_rehost_closes_the_old_address_repairs(
+    hass: HomeAssistant,
+    engine: PresenceEngine,
+    mock_ubus_client: MagicMock,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A rehost closes the old address's repairs with its discarded evidence.
+
+    The invalid-auth repair describes the old address's credentials; a
+    replacement failing with a connection error must not leave it pointing
+    the user at a password for a router the entry no longer configures
+    (§6 step 2, §9 R6).
+    """
+    entry = _entry(hass)
+    _coordinator(hass, engine, entry)
+    client = mock_ubus_client.return_value
+    subentry = _subentry(entry)
+    issue_id = f"{ISSUE_INVALID_AUTH}_{subentry.subentry_id}"
+
+    # The old address rejects the credentials: the repair points at them.
+    client.get_hostapd_clients.side_effect = UbusAuthenticationError("nope")
+    await _interval_round(hass, freezer)
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+    # The rehost discards the old address's evidence, repairs included; the
+    # replacement fails with a connection error, not credentials, so nothing
+    # re-raises the invalid-auth repair.
+    hass.config_entries.async_update_subentry(
+        entry, subentry, data={**MOCK_CONFIG, CONF_HOST: "10.9.9.9"}
+    )
+    client.get_hostapd_clients.side_effect = UbusConnectionError("boom")
+    await _interval_round(hass, freezer)
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
 # ---------------------------------------------------------------------------
 # Repairs (§9, R6, R8)
 # ---------------------------------------------------------------------------

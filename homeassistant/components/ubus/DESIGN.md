@@ -993,8 +993,11 @@ coordinator runs rounds the same way; the queue is shared.
    subentry's router is dropped (its stamps go with it, its
    repair issue closes); a new subentry appears (unpolled, unhealthy); a
    reconfigured subentry is replaced — a changed address starts a fresh
-   session and clears the retained table, a same-address settings change keeps
-   the table until the next poll answers under the new settings.
+   session, clears the retained table, and closes the old address's repair
+   issues along with the evidence that raised them, since an issue about the
+   old address says nothing about the new one and a failing new address
+   raises its own afresh; a same-address settings change keeps the table
+   until the next poll answers under the new settings.
 3. **Submit** — every router goes to the queue. The queue starts the poll
    unless the global cap is full — the submit joins the deferred FIFO,
    arrival order, no dupes (§4) — or unless a poll for that address is

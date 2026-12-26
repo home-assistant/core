@@ -528,7 +528,8 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
                     # A changed address starts a fresh session and clears the
                     # retained table; the old address's sightings and last error
                     # class are not evidence for the new one, so its first failure
-                    # logs again. The never-answered clock restarts too: the entry
+                    # logs again and its repair issues close with the discarded
+                    # evidence. The never-answered clock restarts too: the entry
                     # comes to know the new address at this reconcile, not at the
                     # old address's discovery (R6, §9).
                     state.view = None
@@ -537,6 +538,7 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
                     state.last_failure = None
                     state.last_error_class = None
                     state.known_since = dt_util.utcnow()
+                    self._async_close_repairs(subentry.subentry_id)
                 # A same-address settings change keeps the table until the next
                 # poll answers under the new settings.
                 self._hass.async_create_background_task(
@@ -955,7 +957,11 @@ class UbusZoneCoordinator(DataUpdateCoordinator[ClientPresence]):
 
     @callback
     def _async_close_repairs(self, subentry_id: str) -> None:
-        """Delete the poll repairs for a router that answered successfully."""
+        """Delete the poll repairs for a router whose evidence is discarded.
+
+        A successful answer heals them; a rehost discards the old address's
+        evidence wholesale, and a failing new address raises its own.
+        """
         ir.async_delete_issue(self._hass, DOMAIN, f"{ISSUE_INVALID_AUTH}_{subentry_id}")
         ir.async_delete_issue(
             self._hass, DOMAIN, f"{ISSUE_ROUTER_UNREACHABLE}_{subentry_id}"
