@@ -107,17 +107,18 @@ class RecoverInstallFixFlow(RepairsFlow):
         entry: MarketplaceConfigEntry | None = self.hass.config_entries.async_get_entry(
             str(self.data["entry_id"])
         )
-        if (
-            entry is not None
-            and entry.state is ConfigEntryState.LOADED
-            and await entry.runtime_data.data.async_confirm_install_recovery(
-                self.issue_id.removeprefix(RECOVERY_ISSUE_PREFIX),
-                str(self.data["repository"]),
-                str(self.data["domain"]),
-                str(self.data["version"]),
-            )
-        ):
-            return self.async_create_entry(title="", data={})
+        if entry is not None:
+            async with entry.setup_lock:
+                if (
+                    entry.state is ConfigEntryState.LOADED
+                    and await entry.runtime_data.data.async_confirm_install_recovery(
+                        self.issue_id.removeprefix(RECOVERY_ISSUE_PREFIX),
+                        str(self.data["repository"]),
+                        str(self.data["domain"]),
+                        str(self.data["version"]),
+                    )
+                ):
+                    return self.async_create_entry(title="", data={})
 
         issue = ir.async_get(self.hass).async_get_issue(DOMAIN, self.issue_id)
         if issue and issue.data == self.data:

@@ -437,7 +437,9 @@ class MarketplaceManager:
         self.queue = QueueManager()
         self.stage: MarketplaceStage | None = None
         self.common = MarketplaceCommon()
-        self.critical_repositories: list[dict[str, Any]] = []
+        self.critical_repositories: list[dict[str, Any]] | None = None
+        self.active_critical: set[str] | None = None
+        self.ordinary_removals: dict[str, dict[str, Any]] | None = None
         self.coordinators: dict[str, MarketplaceUpdateCoordinator] = {}
         # Repositories can claim the same folder, one changes the disk at a time
         self.filesystem_lock = asyncio.Lock()
@@ -924,7 +926,9 @@ class MarketplaceManager:
         self.set_stage(MarketplaceStage.STARTUP)
 
         # Removals nobody confirmed yet, also those made before the takeover
-        for critical in await async_load_from_storage(self.hass, "critical") or []:
+        history = await async_load_from_storage(self.hass, "critical") or []
+        self.active_critical = await self.data.async_load_active_critical(history)
+        for critical in history:
             if not critical["acknowledged"]:
                 async_create_critical_repository_issue(self.hass, critical)
 
@@ -971,11 +975,11 @@ class MarketplaceManager:
         # start over with every restart.
         await self.async_update_installed_custom_repositories()
 
+        await self.async_handle_critical_repositories()
         self.set_stage(MarketplaceStage.RUNNING)
 
         self.async_dispatch(MarketplaceSignal.RELOAD, {"force": True})
 
-        await self.async_handle_critical_repositories()
         await self.data.async_offer_install_recovery()
         await self.async_process_queue()
 
@@ -1226,6 +1230,11 @@ class MarketplaceManager:
 
         self.async_dispatch(MarketplaceSignal.REPOSITORY, {})
         self.coordinators[category].async_update_listeners()
+        if (
+            category == RepositoryCategory.INTEGRATION
+            and self.stage == MarketplaceStage.RUNNING
+        ):
+            await self.data.async_offer_install_recovery()
 
     def _async_take_over_catalog_entry(
         self, repo_id: str, repo_data: dict[str, Any]
@@ -1352,9 +1361,18 @@ class MarketplaceManager:
         try:
             removed_repositories = await self.data_client.async_get_removed()
         except MarketplaceError as exception:
-            self._async_feed_not_reached("removed", exception)
+            if (
+                isinstance(exception, NotModifiedError)
+                and self.ordinary_removals is not None
+            ):
+                self._async_feed_reached("removed")
+            else:
+                self._async_feed_not_reached("removed", exception)
             return
         self._async_feed_reached("removed")
+        removals = {item["repository"].lower(): item for item in removed_repositories}
+        changed = self.ordinary_removals != removals
+        self.ordinary_removals = removals
 
         for item in removed_repositories:
             removed = self.repositories.removed_repository(item["repository"])
@@ -1392,6 +1410,8 @@ class MarketplaceManager:
 
         if need_to_save:
             await self.data.async_write()
+        if changed and self.stage == MarketplaceStage.RUNNING:
+            await self.data.async_offer_install_recovery()
 
     def _async_create_removed_issue(
         self, repository: Repository, removed: RemovedRepository
@@ -1474,13 +1494,12 @@ class MarketplaceManager:
         self, _: datetime | None = None
     ) -> None:
         """Handle critical repositories."""
-        critical: list[dict[str, Any]] = []
-        was_installed = False
-
         try:
             critical = await self.data_client.async_get_critical()
         except GitHubNotModifiedException, NotModifiedError:
             # Unchanged, still checked: a removal that failed before is tried again
+            if self.critical_repositories is None:
+                return
             critical = self.critical_repositories
         except MarketplaceError as exception:
             self._async_feed_not_reached("critical", exception)
@@ -1489,10 +1508,34 @@ class MarketplaceManager:
             self.critical_repositories = critical
         self._async_feed_reached("critical")
 
-        if not critical:
-            LOGGER.debug("No critical repositories")
-            return
+        # Publish the complete list before processing individual removals.
+        names = {item["repository"].lower() for item in critical}
+        changed = names != self.active_critical
+        self.active_critical = names
+        for removed in self.repositories.list_removed:
+            if (
+                removed.removal_type == "critical"
+                and (name := removed.repository)
+                and name.lower() not in names
+            ):
+                self.repositories.forget_removed(name)
+                if ordinary := (self.ordinary_removals or {}).get(name.lower()):
+                    self.repositories.removed_repository(
+                        ordinary["repository"]
+                    ).update_data(ordinary)
+        await async_save_to_storage(
+            self.hass, "active_critical", {"repositories": sorted(names)}
+        )
+        if critical:
+            await self._async_process_critical_repositories(critical)
+        if changed and self.stage == MarketplaceStage.RUNNING:
+            await self.data.async_offer_install_recovery()
 
+    async def _async_process_critical_repositories(
+        self, critical: list[dict[str, Any]]
+    ) -> None:
+        """Remove installed repositories and record the acknowledgments separately."""
+        was_installed = False
         previously_stored = {
             stored["repository"]: stored
             for stored in await async_load_from_storage(self.hass, "critical") or []

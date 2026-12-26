@@ -1,5 +1,6 @@
 """Test reconnecting Marketplace repositories to existing integration files."""
 
+import asyncio
 import json
 from pathlib import Path
 import sys
@@ -8,13 +9,14 @@ from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_load_json_object_fixture
 from pytest_homeassistant.components.repairs import (
     process_repair_fix_flow,
     start_repair_fix_flow,
 )
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 
+from homeassistant.components.marketplace import base
 from homeassistant.components.marketplace.const import (
     DOMAIN,
     LEGACY_HACS_STORAGE_VERSION,
@@ -22,7 +24,10 @@ from homeassistant.components.marketplace.const import (
     STORAGE_VERSION,
 )
 from homeassistant.components.marketplace.data_client import CatalogClient
-from homeassistant.components.marketplace.exceptions import MarketplaceError
+from homeassistant.components.marketplace.exceptions import (
+    MarketplaceError,
+    NotModifiedError,
+)
 from homeassistant.components.marketplace.migration import LEGACY_HACS_DOMAIN
 from homeassistant.components.update import UpdateEntityStateAttribute
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, Platform
@@ -32,7 +37,8 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.loader import Integration, async_get_custom_components
 from homeassistant.setup import async_setup_component
 
-from . import get_marketplace, setup_integration
+from . import get_marketplace, mocked_response, setup_integration
+from .conftest import MarketplaceResponses
 from .const import REPOSITORY_INTEGRATION, REPOSITORY_INTEGRATION_ID
 
 VERSION = "0.9.0"
@@ -157,7 +163,8 @@ async def test_confirm_install(
     assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "1.0.0"
     saved = hass_storage[f"{DOMAIN}.repositories"]["data"][REPOSITORY_INTEGRATION_ID]
     assert saved["installed"] is True
-    assert saved["version_installed"] == VERSION
+    assert "version_installed" not in saved
+    assert saved["recovered_version"] == VERSION
 
 
 @pytest.mark.usefixtures("enable_custom_integrations", "disconnected_manifest")
@@ -574,3 +581,296 @@ async def test_ignore_recovery(
     assert hass.states.is_state(old_update_entity.entity_id, STATE_UNAVAILABLE)
     saved = hass_storage[f"{DOMAIN}.repositories"]["data"][REPOSITORY_INTEGRATION_ID]
     assert not saved.get("installed")
+
+
+@pytest.mark.usefixtures(
+    "enable_custom_integrations", "disconnected_manifest", "old_update_entity"
+)
+@pytest.mark.parametrize("error", [MarketplaceError("offline"), NotModifiedError()])
+async def test_wait_for_removals(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+    error: MarketplaceError,
+) -> None:
+    """An initial error or 304 cannot establish that a repository is safe."""
+    with patch.object(CatalogClient, "async_get_removed", side_effect=error):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(DOMAIN, ISSUE_ID) is None
+    marketplace = get_marketplace(hass)
+    with patch.object(
+        CatalogClient, "async_get_removed", side_effect=[[], NotModifiedError()]
+    ):
+        await marketplace.async_handle_removed_repositories()
+        await marketplace.async_handle_removed_repositories()
+    assert "removed" not in marketplace.unreachable_feeds
+    assert issue_registry.async_get_issue(DOMAIN, ISSUE_ID)
+
+
+@pytest.mark.usefixtures(
+    "enable_custom_integrations", "disconnected_manifest", "old_update_entity"
+)
+@pytest.mark.parametrize("disconnected_manifest", [None], indirect=True)
+async def test_catalog_recovers(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Offer recovery once the catalog can identify a missing repository."""
+    with patch.object(
+        CatalogClient, "async_get_category", side_effect=MarketplaceError("offline")
+    ):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(DOMAIN, ISSUE_ID) is None
+    await get_marketplace(hass).async_get_all_category_repositories()
+    assert issue_registry.async_get_issue(DOMAIN, ISSUE_ID)
+
+
+@pytest.mark.usefixtures("enable_custom_integrations", "disconnected_manifest")
+@pytest.mark.parametrize(
+    ("release", "ref"),
+    [
+        pytest.param({"last_version": "release_1.0.0"}, "release_1.0.0", id="release"),
+        pytest.param({}, "abcdef1", id="commit"),
+    ],
+)
+async def test_recovered_version_is_not_a_ref(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_config_entry: MockConfigEntry,
+    old_update_entity: er.RegistryEntry,
+    response_mocker: MarketplaceResponses,
+    release: dict[str, str],
+    ref: str,
+) -> None:
+    """Show the manifest version but use catalog refs for remote requests."""
+    feed = await async_load_json_object_fixture(
+        hass, "proxy/data-v2.hacs.xyz/integration/data.json", DOMAIN
+    )
+    entry = feed[REPOSITORY_INTEGRATION_ID]
+    entry["last_commit"] = "abcdef1"
+    entry.pop("last_version")
+    entry.update(release)
+    url = "https://data-v2.hacs.xyz/integration/data.json"
+    response_mocker.add(url, mocked_response(url, json_content=feed), keep=True)
+    assert await async_setup_component(hass, "repairs", {})
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    await _confirm_recovery(hass, hass_client, old_update_entity)
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    marketplace = get_marketplace(hass)
+    repo = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    assert repo
+    assert repo.data.installed_version is None
+    assert repo.data.installed_commit is None
+    assert repo.data.releases is bool(release)
+    state = hass.states.get(old_update_entity.entity_id)
+    assert state
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == VERSION
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == ref
+    with patch.object(
+        marketplace, "async_download_file", return_value=b"README"
+    ) as download:
+        await repo.get_documentation(filename="README.md")
+    assert (
+        download.call_args.args[0].path == f"{REPOSITORY_INTEGRATION}/{ref}/README.md"
+    )
+
+
+@pytest.mark.usefixtures(
+    "enable_custom_integrations", "disconnected_manifest", "old_update_entity"
+)
+async def test_critical_delisting(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+    hass_storage: dict[str, Any],
+) -> None:
+    """An empty live list supersedes removal history even on an offline restart."""
+    critical = {"repository": REPOSITORY_INTEGRATION, "reason": "Removed", "link": None}
+    with patch.object(CatalogClient, "async_get_critical", return_value=[critical]):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(DOMAIN, ISSUE_ID) is None
+    marketplace = get_marketplace(hass)
+    with patch.object(CatalogClient, "async_get_critical", return_value=[]):
+        await marketplace.async_handle_critical_repositories()
+    assert issue_registry.async_get_issue(DOMAIN, ISSUE_ID)
+    assert hass_storage[f"{DOMAIN}.critical"]["data"]
+    with patch.object(
+        CatalogClient, "async_get_critical", side_effect=MarketplaceError("offline")
+    ):
+        await marketplace.async_handle_critical_repositories()
+        assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(DOMAIN, ISSUE_ID)
+
+
+@pytest.mark.usefixtures(
+    "enable_custom_integrations", "disconnected_manifest", "old_update_entity"
+)
+async def test_critical_refresh_during_confirmation(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    hass_client: ClientSessionGenerator,
+) -> None:
+    """A critical listing takes effect before removal processing yields."""
+    assert await async_setup_component(hass, "repairs", {})
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    marketplace = get_marketplace(hass)
+    client = await hass_client()
+    flow = await start_repair_fix_flow(client, DOMAIN, ISSUE_ID)
+    critical = {
+        "repository": REPOSITORY_INTEGRATION.upper(),
+        "reason": "Removed",
+        "link": None,
+    }
+    loading = asyncio.Event()
+    resume = asyncio.Event()
+    load = base.async_load_from_storage
+
+    async def pause_load(hass: HomeAssistant, key: str) -> Any:
+        loading.set()
+        await resume.wait()
+        return await load(hass, key)
+
+    with (
+        patch.object(CatalogClient, "async_get_critical", return_value=[critical]),
+        patch.object(base, "async_load_from_storage", pause_load),
+    ):
+        task = asyncio.create_task(marketplace.async_handle_critical_repositories())
+        try:
+            await loading.wait()
+            result = await process_repair_fix_flow(client, flow["flow_id"])
+        finally:
+            resume.set()
+            await task
+    assert result["type"] == "abort"
+    assert not marketplace.repositories.list_installed
+
+
+@pytest.mark.usefixtures(
+    "enable_custom_integrations", "disconnected_manifest", "old_update_entity"
+)
+async def test_reload_during_confirmation(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    hass_client: ClientSessionGenerator,
+    hass_storage: dict[str, Any],
+) -> None:
+    """A reload cannot replace the manager between scanning and saving."""
+    assert await async_setup_component(hass, "repairs", {})
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    client = await hass_client()
+    flow = await start_repair_fix_flow(client, DOMAIN, ISSUE_ID)
+    reading = asyncio.Event()
+    resume = asyncio.Event()
+
+    async def pause_scan(hass: HomeAssistant) -> dict[str, Integration]:
+        reading.set()
+        await resume.wait()
+        return await async_get_custom_components(hass)
+
+    with patch(
+        "homeassistant.components.marketplace.utils.data.async_get_custom_components",
+        pause_scan,
+    ):
+        confirming = asyncio.create_task(
+            process_repair_fix_flow(client, flow["flow_id"])
+        )
+        await reading.wait()
+        reload_task = asyncio.create_task(
+            hass.config_entries.async_reload(mock_config_entry.entry_id)
+        )
+        await asyncio.sleep(0)
+        resume.set()
+        assert (await confirming)["type"] == "create_entry"
+        assert await reload_task
+    await hass.async_block_till_done()
+    assert hass_storage[f"{DOMAIN}.repositories"]["data"][REPOSITORY_INTEGRATION_ID][
+        "installed"
+    ]
+    assert get_marketplace(hass).repositories.list_installed
+
+
+@pytest.mark.usefixtures(
+    "enable_custom_integrations", "disconnected_manifest", "old_update_entity"
+)
+async def test_reinstall_clears_repair(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Installing normally makes the recovery suggestion obsolete."""
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(DOMAIN, ISSUE_ID)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {
+            "type": "marketplace/repository/install",
+            "repository": REPOSITORY_INTEGRATION_ID,
+        }
+    )
+    assert (await client.receive_json())["success"]
+    assert issue_registry.async_get_issue(DOMAIN, ISSUE_ID) is None
+
+
+@pytest.mark.usefixtures(
+    "enable_custom_integrations", "disconnected_manifest", "old_update_entity"
+)
+@pytest.mark.parametrize("names", [None, [REPOSITORY_INTEGRATION.upper()]])
+async def test_saved_active_critical(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    hass_storage: dict[str, Any],
+    issue_registry: ir.IssueRegistry,
+    names: list[str] | None,
+) -> None:
+    """A 304 without a live list cannot clear a saved or unreadable exclusion."""
+    hass_storage[f"{DOMAIN}.active_critical"] = {
+        "version": STORAGE_VERSION,
+        "data": {"repositories": names},
+    }
+    with patch.object(
+        CatalogClient, "async_get_critical", side_effect=NotModifiedError
+    ):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(DOMAIN, ISSUE_ID) is None
+    with patch.object(CatalogClient, "async_get_critical", return_value=[]):
+        await get_marketplace(hass).async_handle_critical_repositories()
+    assert issue_registry.async_get_issue(DOMAIN, ISSUE_ID)
+
+
+@pytest.mark.usefixtures(
+    "enable_custom_integrations", "disconnected_manifest", "old_update_entity"
+)
+async def test_both_feeds_must_clear(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """A critical delisting cannot lift an independent ordinary removal."""
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    marketplace = get_marketplace(hass)
+    removal = {"repository": REPOSITORY_INTEGRATION, "reason": "removed", "link": None}
+    with (
+        patch.object(CatalogClient, "async_get_removed", side_effect=[[removal], []]),
+        patch.object(CatalogClient, "async_get_critical", side_effect=[[removal], []]),
+    ):
+        await marketplace.async_handle_removed_repositories()
+        await marketplace.async_handle_critical_repositories()
+        await marketplace.async_handle_critical_repositories()
+        await marketplace.async_get_all_category_repositories()
+        assert issue_registry.async_get_issue(DOMAIN, ISSUE_ID) is None
+        await marketplace.async_handle_removed_repositories()
+        await marketplace.async_get_all_category_repositories()
+    assert issue_registry.async_get_issue(DOMAIN, ISSUE_ID)

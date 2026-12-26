@@ -260,6 +260,8 @@ class MarketplaceData:
 
         if repository.data.installed_version:
             data["version_installed"] = repository.data.installed_version
+        if repository.data.installed and repository.recovered_version:
+            data["recovered_version"] = repository.recovered_version
         if repository.data.last_fetched:
             data["last_fetched"] = repository.data.last_fetched.timestamp()
         # Kept for a start without the catalog, the next catalog fetch decides
@@ -463,14 +465,34 @@ class MarketplaceData:
             repository.data.installed = False
             repository.data.installed_version = None
             repository.data.installed_commit = None
+            repository.recovered_version = None
             await repository.async_remove_entity_device()
 
+    async def async_load_active_critical(
+        self, history: list[dict[str, Any]]
+    ) -> set[str] | None:
+        """Use the removal history only when upgrading from an older store."""
+        active = await self._async_load("active_critical")
+        if active is None:
+            return None
+        if not active:
+            return {entry["repository"].lower() for entry in history}
+        names = active.get("repositories")
+        if not isinstance(names, list) or not all(
+            isinstance(name, str) and VALID_FULL_NAME.fullmatch(name) for name in names
+        ):
+            self.logger.warning(
+                "Invalid saved critical list, waiting for a successful refresh"
+            )
+            return None
+        return {name.lower() for name in names}
+
     @callback
-    def _recovery_candidates(
-        self, saved_critical: set[str]
-    ) -> dict[str, _RecoveryCandidate]:
+    def _recovery_candidates(self) -> dict[str, _RecoveryCandidate]:
         """Find domains with a single eligible update entity and no owner."""
         marketplace = self.marketplace
+        if marketplace.ordinary_removals is None or marketplace.active_critical is None:
+            return {}
         registry = er.async_get(marketplace.hass)
         entry_id = marketplace.configuration.config_entry.entry_id
         owned_domains = {
@@ -489,8 +511,8 @@ class MarketplaceData:
             for removed in marketplace.repositories.list_removed
             if removed.repository
         )
-        if "critical" in marketplace.unreachable_feeds:
-            excluded.update(saved_critical)
+        excluded.update(marketplace.ordinary_removals)
+        excluded.update(marketplace.active_critical)
         candidates: defaultdict[str, list[_RecoveryCandidate]] = defaultdict(list)
         for entry in er.async_entries_for_config_entry(registry, entry_id):
             if entry.domain != Platform.UPDATE or entry.platform != DOMAIN:
@@ -501,7 +523,7 @@ class MarketplaceData:
                 and repo.data.category == RepositoryCategory.INTEGRATION
                 and not repo.data.installed
                 and not repo.installing
-                and repo.data.last_version
+                and (repo.data.last_version or repo.data.last_commit)
                 and (domain := repo.data.domain)
                 and domain not in owned_domains
                 and not repo.data.archived
@@ -521,13 +543,7 @@ class MarketplaceData:
     ) -> dict[str, tuple[Repository, dict[str, Any]]]:
         """Check the files and recheck eligibility while holding the filesystem lock."""
         hass = self.marketplace.hass
-        saved_critical = set()
-        if "critical" in self.marketplace.unreachable_feeds:
-            saved_critical = {
-                item["repository"].lower()
-                for item in await async_load_from_storage(hass, "critical") or []
-            }
-        candidates = self._recovery_candidates(saved_critical)
+        candidates = self._recovery_candidates()
         if domain is not None:
             candidates = {domain: candidates[domain]} if domain in candidates else {}
         if not candidates:
@@ -540,7 +556,7 @@ class MarketplaceData:
             candidates,
             integrations,
         )
-        current = self._recovery_candidates(saved_critical)
+        current = self._recovery_candidates()
         return {
             key: (candidates[key].repository, manifest)
             for key, manifest in matches.items()
@@ -601,8 +617,10 @@ class MarketplaceData:
 
             repo.content.path.local = repo.localpath
             repo.data.installed = True
-            repo.data.releases = True
-            repo.data.installed_version = version
+            repo.data.releases = bool(repo.data.last_version)
+            repo.data.installed_version = None
+            repo.data.installed_commit = None
+            repo.recovered_version = version
             repo.data.manifest_name = manifest["name"]
             repo.data.config_flow = manifest.get("config_flow") is True
             async_dispatcher_send(marketplace.hass, SIGNAL_REPOSITORY_INSTALLED, repo)
@@ -681,6 +699,10 @@ class MarketplaceData:
         repository.data.last_commit = repository_data.get("last_commit")
         repository.data.installed_version = repository_data.get("version_installed")
         repository.data.installed_commit = repository_data.get("installed_commit")
+        if repository.data.installed and isinstance(
+            recovered := repository_data.get("recovered_version"), str
+        ):
+            repository.recovered_version = recovered
         repository.data.manifest_name = repository_data.get("manifest_name")
         repository.data.config_flow = repository_data.get("config_flow", False)
         repository.pending_restart = entry in self._waiting_for_restart
