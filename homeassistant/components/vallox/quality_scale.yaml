@@ -3,10 +3,8 @@ rules:
   action-setup:
     status: todo
     comment: >-
-      (1) The set_profile and set_profile_fan_speed_* actions have no target,
-      and raise a plain ValueError unless exactly one entry is loaded.
-      (2) Replace the leftover YAML CONFIG_SCHEMA with
-      cv.config_entry_only_config_schema.
+      The set_profile and set_profile_fan_speed_* actions have no target, and
+      raise a plain ValueError unless exactly one entry is loaded.
   appropriate-polling: done
   brands: done
   common-modules: done
