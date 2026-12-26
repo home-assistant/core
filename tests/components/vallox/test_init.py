@@ -14,10 +14,7 @@ from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from . import setup_integration
-
-# Built by the library from the A_CYC_UUID registers in metrics.json.
-DEVICE_UUID = "00050006-0007-0008-0009-000a000b000c"
+from . import TEST_UUID, setup_integration
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -28,7 +25,7 @@ async def test_device(
 ) -> None:
     """Test the device of the unit."""
     device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, DEVICE_UUID), mock_config_entry.entry_id
+        (DOMAIN, TEST_UUID), mock_config_entry.entry_id
     )
 
     assert device == snapshot

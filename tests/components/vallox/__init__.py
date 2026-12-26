@@ -6,6 +6,8 @@ from homeassistant.core import HomeAssistant
 
 TEST_HOST = "192.168.100.50"
 TEST_NAME = "Vallox"
+# Built by the library from the A_CYC_UUID registers in metrics.json.
+TEST_UUID = "00050006-0007-0008-0009-000a000b000c"
 
 # Values for the metrics fixture, see conftest.py.
 METRICS_UNIT_ON = {"A_CYC_MODE": 0}
