@@ -2,12 +2,14 @@
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 from pysma import SmaAuthenticationException, SmaConnectionException, SmaReadException
 from pysma.helpers import DeviceInfo
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed
 from pytest_homeassistant.plugins import MockConfigEntry
 
-from homeassistant.components.sma.const import CONF_GROUP, DOMAIN
+from homeassistant.components.sma.const import CONF_GROUP, DEFAULT_SCAN_INTERVAL, DOMAIN
 from homeassistant.config_entries import SOURCE_DHCP, SOURCE_USER
 from homeassistant.const import (
     CONF_HOST,
@@ -28,6 +30,7 @@ from . import (
     MOCK_USER_INPUT,
     MOCK_USER_REAUTH,
     MOCK_USER_RECONFIGURE,
+    setup_integration,
 )
 
 DHCP_DISCOVERY = DhcpServiceInfo(
@@ -202,24 +205,106 @@ async def test_dhcp_already_configured(
     assert result["reason"] == "already_configured"
 
 
+DHCP_DISCOVERY_NEW_HOST = DhcpServiceInfo(
+    ip="1.1.1.2", hostname="SMA123456789", macaddress="0015bb00abcd"
+)
+
+
 @pytest.mark.usefixtures("mock_setup_entry")
 async def test_dhcp_updates_host(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_sma_client: MagicMock,
 ) -> None:
     """Test DHCP discovery updates the host of a device that changed IP address."""
     mock_config_entry.add_to_hass(hass)
 
     result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_DHCP},
-        data=DhcpServiceInfo(
-            ip="1.1.1.2", hostname="SMA123456789", macaddress="0015bb00abcd"
-        ),
+        DOMAIN, context={"source": SOURCE_DHCP}, data=DHCP_DISCOVERY_NEW_HOST
     )
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
     assert mock_config_entry.data[CONF_HOST] == "1.1.1.2"
+    mock_sma_client.close_session.assert_awaited_once()
+
+
+async def test_dhcp_updates_host_after_connection_lost(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_sma_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test DHCP discovery updates the host when the configured host stops answering."""
+    await setup_integration(hass, mock_config_entry)
+    mock_sma_client.read.side_effect = SmaConnectionException
+
+    freezer.tick(DEFAULT_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_DHCP}, data=DHCP_DISCOVERY_NEW_HOST
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert mock_config_entry.data[CONF_HOST] == "1.1.1.2"
+
+
+async def test_dhcp_keeps_host_while_connected(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_sma_client: MagicMock,
+) -> None:
+    """Test DHCP discovery keeps the host while the configured host answers."""
+    await setup_integration(hass, mock_config_entry)
+    mock_sma_client.new_session.reset_mock()
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_DHCP}, data=DHCP_DISCOVERY_NEW_HOST
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert mock_config_entry.data[CONF_HOST] == "1.1.1.1"
+    assert mock_config_entry.data[CONF_MAC] == "00:15:bb:00:ab:cd"
+    mock_sma_client.new_session.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("new_session", "device_info"),
+    [
+        pytest.param(SmaConnectionException, MOCK_DEVICE, id="cannot_connect"),
+        pytest.param(SmaAuthenticationException, MOCK_DEVICE, id="invalid_auth"),
+        pytest.param(
+            True,
+            DeviceInfo(manufacturer="SMA", serial=987654321),
+            id="other_serial",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_dhcp_keeps_host_unverified(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_sma_client: MagicMock,
+    new_session: type[Exception] | bool,
+    device_info: DeviceInfo,
+) -> None:
+    """Test DHCP discovery keeps the host when the new host is not the device."""
+    mock_config_entry.add_to_hass(hass)
+    mock_sma_client.new_session.side_effect = [new_session]
+    mock_sma_client.device_info.return_value = device_info
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_DHCP}, data=DHCP_DISCOVERY_NEW_HOST
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert mock_config_entry.data[CONF_HOST] == "1.1.1.1"
+    assert mock_config_entry.data[CONF_MAC] == "00:15:bb:00:ab:cd"
 
 
 async def test_dhcp_already_configured_duplicate(
