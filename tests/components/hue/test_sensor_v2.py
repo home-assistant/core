@@ -2,6 +2,8 @@
 
 from unittest.mock import Mock
 
+from aiohue.v2.models.zigbee_connectivity import ConnectivityServiceStatus
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.const import STATE_UNKNOWN, Platform
@@ -117,6 +119,24 @@ async def test_enable_sensor(
     state = hass.states.get(entity_id)
     assert state.state == "connected"
     assert state.attributes["mac_address"] == "00:17:88:01:0b:aa:bb:99"
+
+
+@pytest.mark.parametrize(
+    "status", [status.value for status in ConnectivityServiceStatus]
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_zigbee_connectivity_status(
+    hass: HomeAssistant, mock_bridge_v2: Mock, status: str
+) -> None:
+    """Test every status the bridge can report is a valid sensor state."""
+    await mock_bridge_v2.api.load_test_data(
+        [FAKE_DEVICE, {**FAKE_ZIGBEE_CONNECTIVITY, "status": status}]
+    )
+    await setup_platform(hass, mock_bridge_v2, Platform.SENSOR)
+
+    state = hass.states.get("sensor.hue_mocked_device_zigbee_connectivity")
+    assert state is not None
+    assert state.state == status
 
 
 async def test_sensor_add_update(hass: HomeAssistant, mock_bridge_v2: Mock) -> None:
