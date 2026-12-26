@@ -24,6 +24,7 @@ from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 
 from .const import DOMAIN
+from .coordinator import HikvisionReachabilityCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -35,6 +36,7 @@ class HikvisionData:
     """Data class for Hikvision runtime data."""
 
     camera: HikCamera
+    reachability: HikvisionReachabilityCoordinator
     device_id: str
     device_name: str
     device_type: str
@@ -85,6 +87,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
 
     entry.runtime_data = HikvisionData(
         camera=camera,
+        reachability=HikvisionReachabilityCoordinator(hass, entry, camera),
         device_id=device_id,
         device_name=device_name,
         device_type=device_type,

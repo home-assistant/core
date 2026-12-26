@@ -5,7 +5,7 @@ from typing import override
 from pyhik.hikvision import VideoChannel
 
 from homeassistant.components.camera import Camera, CameraEntityFeature
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -76,6 +76,38 @@ class HikvisionCamera(HikvisionEntity, Camera):
             self._attr_entity_registry_enabled_default = False
             self._attr_unique_id += "_substream"
             self._callback_id += ".substream"
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return true if the device answers, even without its event stream."""
+        return super().available or (
+            self._data.reachability.last_update_success
+            # Camera.available: a video stream known to have failed
+            and super(HikvisionEntity, self).available
+        )
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Follow the reachability of the device."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self._data.reachability.async_add_listener(self.async_write_ha_state)
+        )
+
+    @callback
+    @override
+    def _async_handle_stream_update(self) -> None:
+        """Check the device when the event stream drops, except at shutdown."""
+        super()._async_handle_stream_update()
+        if (
+            self._stream_updates_wanted
+            and not self._camera.stream_connected
+            and not self.hass.is_stopping
+        ):
+            self._data.reachability.config_entry.async_create_task(
+                self.hass, self._data.reachability.async_request_refresh()
+            )
 
     @override
     async def async_camera_image(
