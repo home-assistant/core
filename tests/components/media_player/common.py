@@ -242,7 +242,7 @@ async def async_play_media(
     media_type: str,
     media_id: str,
     entity_id: str = ENTITY_MATCH_ALL,
-    enqueue: MediaPlayerEnqueue | bool | None = None,
+    enqueue: MediaPlayerEnqueue | None = None,
 ) -> None:
     """Send the media player the command for playing media."""
     data = {
@@ -266,7 +266,7 @@ def play_media(
     media_type: str,
     media_id: str,
     entity_id: str = ENTITY_MATCH_ALL,
-    enqueue: MediaPlayerEnqueue | bool | None = None,
+    enqueue: MediaPlayerEnqueue | None = None,
 ) -> None:
     """Send the media player the command for playing media."""
     hass.add_job(async_play_media, hass, media_type, media_id, entity_id, enqueue)
