@@ -34,6 +34,7 @@ async def async_setup_entry(
     arm_options = options.get(OPTIONS_ARM, DEFAULT_ARM_OPTIONS)
 
     entity = AlarmDecoderAlarmPanel(
+        entry=entry,
         client=entry.runtime_data.client,
         auto_bypass=arm_options[CONF_AUTO_BYPASS],
         code_arm_required=arm_options[CONF_CODE_ARM_REQUIRED],
@@ -54,10 +55,12 @@ class AlarmDecoderAlarmPanel(AlarmDecoderEntity, AlarmControlPanelEntity):
         | AlarmControlPanelEntityFeature.ARM_NIGHT
     )
 
-    def __init__(self, client, auto_bypass, code_arm_required, alt_night_mode):
+    def __init__(
+        self, entry, client, auto_bypass, code_arm_required, alt_night_mode
+    ) -> None:
         """Initialize the alarm panel."""
-        super().__init__(client)
-        self._attr_unique_id = f"{client.serial_number}-panel"
+        super().__init__(entry, client)
+        self._attr_unique_id = f"{entry.entry_id}-panel"
         self._auto_bypass = auto_bypass
         self._attr_code_arm_required = code_arm_required
         self._alt_night_mode = alt_night_mode
@@ -67,7 +70,9 @@ class AlarmDecoderAlarmPanel(AlarmDecoderEntity, AlarmControlPanelEntity):
         """Register callbacks."""
         self.async_on_remove(
             async_dispatcher_connect(
-                self.hass, SIGNAL_PANEL_MESSAGE, self._message_callback
+                self.hass,
+                SIGNAL_PANEL_MESSAGE.format(self._entry_id),
+                self._message_callback,
             )
         )
 
