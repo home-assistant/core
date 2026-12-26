@@ -64,6 +64,8 @@ FIXTURES = [
     "ikea_scroll_wheel",
     "inovelli_vtm30",
     "inovelli_vtm31",
+    "inovelli_vtm35",
+    "inovelli_vtm36",
     "lifx_switch_115",
     "lifx_switch_89",
     "lixee_zlinky_tic",

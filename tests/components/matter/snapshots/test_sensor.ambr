@@ -23261,7 +23261,7 @@
     'state': '2025-01-01T13:59:06+00:00',
   })
 # ---
-# name: test_sensors[inovelli_vtm30][sensor.white_series_onoff_switch_active_current-entry]
+# name: test_sensors[inovelli_vtm30][sensor.inovelli_on_off_switch_active_current-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -23277,7 +23277,7 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.white_series_onoff_switch_active_current',
+    'entity_id': 'sensor.inovelli_on_off_switch_active_current',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -23306,23 +23306,23 @@
     'unit_of_measurement': <UnitOfElectricCurrent.AMPERE: 'A'>,
   })
 # ---
-# name: test_sensors[inovelli_vtm30][sensor.white_series_onoff_switch_active_current-state]
+# name: test_sensors[inovelli_vtm30][sensor.inovelli_on_off_switch_active_current-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'current',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Active current',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch Active current',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfElectricCurrent.AMPERE: 'A'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.white_series_onoff_switch_active_current',
+    'entity_id': 'sensor.inovelli_on_off_switch_active_current',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.0',
   })
 # ---
-# name: test_sensors[inovelli_vtm30][sensor.white_series_onoff_switch_boot_reason-entry]
+# name: test_sensors[inovelli_vtm30][sensor.inovelli_on_off_switch_boot_reason-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -23346,7 +23346,7 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.white_series_onoff_switch_boot_reason',
+    'entity_id': 'sensor.inovelli_on_off_switch_boot_reason',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -23369,11 +23369,11 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_sensors[inovelli_vtm30][sensor.white_series_onoff_switch_boot_reason-state]
+# name: test_sensors[inovelli_vtm30][sensor.inovelli_on_off_switch_boot_reason-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Boot reason',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch Boot reason',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'unspecified',
         'power_on_reboot',
@@ -23385,14 +23385,14 @@
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.white_series_onoff_switch_boot_reason',
+    'entity_id': 'sensor.inovelli_on_off_switch_boot_reason',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'power_on_reboot',
   })
 # ---
-# name: test_sensors[inovelli_vtm30][sensor.white_series_onoff_switch_current_switch_position_config-entry]
+# name: test_sensors[inovelli_vtm30][sensor.inovelli_on_off_switch_current_switch_position_config-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -23408,7 +23408,7 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.white_series_onoff_switch_current_switch_position_config',
+    'entity_id': 'sensor.inovelli_on_off_switch_current_switch_position_config',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -23431,21 +23431,21 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_sensors[inovelli_vtm30][sensor.white_series_onoff_switch_current_switch_position_config-state]
+# name: test_sensors[inovelli_vtm30][sensor.inovelli_on_off_switch_current_switch_position_config-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Current switch position (Config)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch Current switch position (Config)',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.white_series_onoff_switch_current_switch_position_config',
+    'entity_id': 'sensor.inovelli_on_off_switch_current_switch_position_config',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0',
   })
 # ---
-# name: test_sensors[inovelli_vtm30][sensor.white_series_onoff_switch_current_switch_position_down-entry]
+# name: test_sensors[inovelli_vtm30][sensor.inovelli_on_off_switch_current_switch_position_down-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -23461,7 +23461,7 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.white_series_onoff_switch_current_switch_position_down',
+    'entity_id': 'sensor.inovelli_on_off_switch_current_switch_position_down',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -23484,21 +23484,21 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_sensors[inovelli_vtm30][sensor.white_series_onoff_switch_current_switch_position_down-state]
+# name: test_sensors[inovelli_vtm30][sensor.inovelli_on_off_switch_current_switch_position_down-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Current switch position (Down)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch Current switch position (Down)',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.white_series_onoff_switch_current_switch_position_down',
+    'entity_id': 'sensor.inovelli_on_off_switch_current_switch_position_down',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0',
   })
 # ---
-# name: test_sensors[inovelli_vtm30][sensor.white_series_onoff_switch_current_switch_position_up-entry]
+# name: test_sensors[inovelli_vtm30][sensor.inovelli_on_off_switch_current_switch_position_up-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -23514,7 +23514,7 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.white_series_onoff_switch_current_switch_position_up',
+    'entity_id': 'sensor.inovelli_on_off_switch_current_switch_position_up',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -23537,21 +23537,21 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_sensors[inovelli_vtm30][sensor.white_series_onoff_switch_current_switch_position_up-state]
+# name: test_sensors[inovelli_vtm30][sensor.inovelli_on_off_switch_current_switch_position_up-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Current switch position (Up)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch Current switch position (Up)',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.white_series_onoff_switch_current_switch_position_up',
+    'entity_id': 'sensor.inovelli_on_off_switch_current_switch_position_up',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0',
   })
 # ---
-# name: test_sensors[inovelli_vtm30][sensor.white_series_onoff_switch_energy-entry]
+# name: test_sensors[inovelli_vtm30][sensor.inovelli_on_off_switch_energy-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -23567,7 +23567,7 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.white_series_onoff_switch_energy',
+    'entity_id': 'sensor.inovelli_on_off_switch_energy',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -23596,23 +23596,23 @@
     'unit_of_measurement': <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
   })
 # ---
-# name: test_sensors[inovelli_vtm30][sensor.white_series_onoff_switch_energy-state]
+# name: test_sensors[inovelli_vtm30][sensor.inovelli_on_off_switch_energy-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'energy',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Energy',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch Energy',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL_INCREASING: 'total_increasing'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.white_series_onoff_switch_energy',
+    'entity_id': 'sensor.inovelli_on_off_switch_energy',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': '13.13919',
+    'state': '13.09322',
   })
 # ---
-# name: test_sensors[inovelli_vtm30][sensor.white_series_onoff_switch_humidity-entry]
+# name: test_sensors[inovelli_vtm30][sensor.inovelli_on_off_switch_humidity-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -23628,7 +23628,7 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.white_series_onoff_switch_humidity',
+    'entity_id': 'sensor.inovelli_on_off_switch_humidity',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -23651,23 +23651,23 @@
     'unit_of_measurement': <UnitOfRatio.PERCENTAGE: '%'>,
   })
 # ---
-# name: test_sensors[inovelli_vtm30][sensor.white_series_onoff_switch_humidity-state]
+# name: test_sensors[inovelli_vtm30][sensor.inovelli_on_off_switch_humidity-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'humidity',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Humidity',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch Humidity',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfRatio.PERCENTAGE: '%'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.white_series_onoff_switch_humidity',
+    'entity_id': 'sensor.inovelli_on_off_switch_humidity',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': '62.92',
+    'state': '39.69',
   })
 # ---
-# name: test_sensors[inovelli_vtm30][sensor.white_series_onoff_switch_power-entry]
+# name: test_sensors[inovelli_vtm30][sensor.inovelli_on_off_switch_power-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -23683,7 +23683,7 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.white_series_onoff_switch_power',
+    'entity_id': 'sensor.inovelli_on_off_switch_power',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -23712,23 +23712,23 @@
     'unit_of_measurement': <UnitOfPower.WATT: 'W'>,
   })
 # ---
-# name: test_sensors[inovelli_vtm30][sensor.white_series_onoff_switch_power-state]
+# name: test_sensors[inovelli_vtm30][sensor.inovelli_on_off_switch_power-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'power',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Power',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch Power',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfPower.WATT: 'W'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.white_series_onoff_switch_power',
+    'entity_id': 'sensor.inovelli_on_off_switch_power',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.0',
   })
 # ---
-# name: test_sensors[inovelli_vtm30][sensor.white_series_onoff_switch_reboot_count-entry]
+# name: test_sensors[inovelli_vtm30][sensor.inovelli_on_off_switch_reboot_count-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -23744,7 +23744,7 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.white_series_onoff_switch_reboot_count',
+    'entity_id': 'sensor.inovelli_on_off_switch_reboot_count',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -23767,21 +23767,21 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_sensors[inovelli_vtm30][sensor.white_series_onoff_switch_reboot_count-state]
+# name: test_sensors[inovelli_vtm30][sensor.inovelli_on_off_switch_reboot_count-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Reboot count',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch Reboot count',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL_INCREASING: 'total_increasing'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.white_series_onoff_switch_reboot_count',
+    'entity_id': 'sensor.inovelli_on_off_switch_reboot_count',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': '3',
+    'state': '25',
   })
 # ---
-# name: test_sensors[inovelli_vtm30][sensor.white_series_onoff_switch_temperature-entry]
+# name: test_sensors[inovelli_vtm30][sensor.inovelli_on_off_switch_temperature-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -23797,7 +23797,7 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.white_series_onoff_switch_temperature',
+    'entity_id': 'sensor.inovelli_on_off_switch_temperature',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -23823,23 +23823,23 @@
     'unit_of_measurement': <UnitOfTemperature.CELSIUS: '°C'>,
   })
 # ---
-# name: test_sensors[inovelli_vtm30][sensor.white_series_onoff_switch_temperature-state]
+# name: test_sensors[inovelli_vtm30][sensor.inovelli_on_off_switch_temperature-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'temperature',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Temperature',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch Temperature',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTemperature.CELSIUS: '°C'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.white_series_onoff_switch_temperature',
+    'entity_id': 'sensor.inovelli_on_off_switch_temperature',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': '21.83',
+    'state': '23.25',
   })
 # ---
-# name: test_sensors[inovelli_vtm30][sensor.white_series_onoff_switch_thread_channel-entry]
+# name: test_sensors[inovelli_vtm30][sensor.inovelli_on_off_switch_thread_channel-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -23853,7 +23853,7 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.white_series_onoff_switch_thread_channel',
+    'entity_id': 'sensor.inovelli_on_off_switch_thread_channel',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -23876,20 +23876,20 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_sensors[inovelli_vtm30][sensor.white_series_onoff_switch_thread_channel-state]
+# name: test_sensors[inovelli_vtm30][sensor.inovelli_on_off_switch_thread_channel-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Thread channel',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch Thread channel',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.white_series_onoff_switch_thread_channel',
+    'entity_id': 'sensor.inovelli_on_off_switch_thread_channel',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': '25',
+    'state': '15',
   })
 # ---
-# name: test_sensors[inovelli_vtm30][sensor.white_series_onoff_switch_thread_network_name-entry]
+# name: test_sensors[inovelli_vtm30][sensor.inovelli_on_off_switch_thread_network_name-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -23903,7 +23903,7 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.white_series_onoff_switch_thread_network_name',
+    'entity_id': 'sensor.inovelli_on_off_switch_thread_network_name',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -23926,20 +23926,20 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_sensors[inovelli_vtm30][sensor.white_series_onoff_switch_thread_network_name-state]
+# name: test_sensors[inovelli_vtm30][sensor.inovelli_on_off_switch_thread_network_name-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Thread network name',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch Thread network name',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.white_series_onoff_switch_thread_network_name',
+    'entity_id': 'sensor.inovelli_on_off_switch_thread_network_name',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'MyHome*****',
+    'state': 'ha-thread-****',
   })
 # ---
-# name: test_sensors[inovelli_vtm30][sensor.white_series_onoff_switch_thread_routing_role-entry]
+# name: test_sensors[inovelli_vtm30][sensor.inovelli_on_off_switch_thread_routing_role-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -23964,7 +23964,7 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.white_series_onoff_switch_thread_routing_role',
+    'entity_id': 'sensor.inovelli_on_off_switch_thread_routing_role',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -23987,11 +23987,11 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_sensors[inovelli_vtm30][sensor.white_series_onoff_switch_thread_routing_role-state]
+# name: test_sensors[inovelli_vtm30][sensor.inovelli_on_off_switch_thread_routing_role-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Thread routing role',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch Thread routing role',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'unspecified',
         'unassigned',
@@ -24004,14 +24004,14 @@
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.white_series_onoff_switch_thread_routing_role',
+    'entity_id': 'sensor.inovelli_on_off_switch_thread_routing_role',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'router',
+    'state': 'reed',
   })
 # ---
-# name: test_sensors[inovelli_vtm30][sensor.white_series_onoff_switch_uptime-entry]
+# name: test_sensors[inovelli_vtm30][sensor.inovelli_on_off_switch_uptime-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -24025,7 +24025,7 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.white_series_onoff_switch_uptime',
+    'entity_id': 'sensor.inovelli_on_off_switch_uptime',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -24048,21 +24048,21 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_sensors[inovelli_vtm30][sensor.white_series_onoff_switch_uptime-state]
+# name: test_sensors[inovelli_vtm30][sensor.inovelli_on_off_switch_uptime-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'uptime',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Uptime',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch Uptime',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.white_series_onoff_switch_uptime',
+    'entity_id': 'sensor.inovelli_on_off_switch_uptime',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': '2024-12-11T21:15:20+00:00',
+    'state': '2024-12-17T06:48:27+00:00',
   })
 # ---
-# name: test_sensors[inovelli_vtm30][sensor.white_series_onoff_switch_voltage-entry]
+# name: test_sensors[inovelli_vtm30][sensor.inovelli_on_off_switch_voltage-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -24078,7 +24078,7 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.white_series_onoff_switch_voltage',
+    'entity_id': 'sensor.inovelli_on_off_switch_voltage',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -24107,20 +24107,20 @@
     'unit_of_measurement': <UnitOfElectricPotential.VOLT: 'V'>,
   })
 # ---
-# name: test_sensors[inovelli_vtm30][sensor.white_series_onoff_switch_voltage-state]
+# name: test_sensors[inovelli_vtm30][sensor.inovelli_on_off_switch_voltage-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'voltage',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Voltage',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch Voltage',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfElectricPotential.VOLT: 'V'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.white_series_onoff_switch_voltage',
+    'entity_id': 'sensor.inovelli_on_off_switch_voltage',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': '124.643',
+    'state': '120.559',
   })
 # ---
 # name: test_sensors[inovelli_vtm31][sensor.inovelli_boot_reason-entry]
@@ -24626,6 +24626,857 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '2024-12-20T04:52:48+00:00',
+  })
+# ---
+# name: test_sensors[inovelli_vtm35][sensor.vtm35_sn_boot_reason-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'unspecified',
+        'power_on_reboot',
+        'brown_out_reset',
+        'software_watchdog_reset',
+        'hardware_watchdog_reset',
+        'software_update_completed',
+        'software_reset',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.vtm35_sn_boot_reason',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Boot reason',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
+    'original_icon': None,
+    'original_name': 'Boot reason',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'boot_reason',
+    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-0-GeneralDiagnosticsBootReason-51-4',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[inovelli_vtm35][sensor.vtm35_sn_boot_reason-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'VTM35-SN Boot reason',
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'unspecified',
+        'power_on_reboot',
+        'brown_out_reset',
+        'software_watchdog_reset',
+        'hardware_watchdog_reset',
+        'software_update_completed',
+        'software_reset',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.vtm35_sn_boot_reason',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'power_on_reboot',
+  })
+# ---
+# name: test_sensors[inovelli_vtm35][sensor.vtm35_sn_current_switch_position_config-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.vtm35_sn_current_switch_position_config',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Current switch position (Config)',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Current switch position (Config)',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'switch_current_position',
+    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-5-SwitchCurrentPosition-59-1',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[inovelli_vtm35][sensor.vtm35_sn_current_switch_position_config-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'VTM35-SN Current switch position (Config)',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.vtm35_sn_current_switch_position_config',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '0',
+  })
+# ---
+# name: test_sensors[inovelli_vtm35][sensor.vtm35_sn_current_switch_position_down-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.vtm35_sn_current_switch_position_down',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Current switch position (Down)',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Current switch position (Down)',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'switch_current_position',
+    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-4-SwitchCurrentPosition-59-1',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[inovelli_vtm35][sensor.vtm35_sn_current_switch_position_down-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'VTM35-SN Current switch position (Down)',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.vtm35_sn_current_switch_position_down',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '0',
+  })
+# ---
+# name: test_sensors[inovelli_vtm35][sensor.vtm35_sn_current_switch_position_up-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.vtm35_sn_current_switch_position_up',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Current switch position (Up)',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Current switch position (Up)',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'switch_current_position',
+    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-3-SwitchCurrentPosition-59-1',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[inovelli_vtm35][sensor.vtm35_sn_current_switch_position_up-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'VTM35-SN Current switch position (Up)',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.vtm35_sn_current_switch_position_up',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '0',
+  })
+# ---
+# name: test_sensors[inovelli_vtm35][sensor.vtm35_sn_reboot_count-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL_INCREASING: 'total_increasing'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.vtm35_sn_reboot_count',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Reboot count',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Reboot count',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'reboot_count',
+    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-0-GeneralDiagnosticsRebootCount-51-1',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[inovelli_vtm35][sensor.vtm35_sn_reboot_count-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'VTM35-SN Reboot count',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL_INCREASING: 'total_increasing'>,
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.vtm35_sn_reboot_count',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '11',
+  })
+# ---
+# name: test_sensors[inovelli_vtm35][sensor.vtm35_sn_thread_channel-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.vtm35_sn_thread_channel',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Thread channel',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Thread channel',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'thread_channel',
+    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-0-ThreadDiagnosticsChannel-53-0',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[inovelli_vtm35][sensor.vtm35_sn_thread_channel-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'VTM35-SN Thread channel',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.vtm35_sn_thread_channel',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '25',
+  })
+# ---
+# name: test_sensors[inovelli_vtm35][sensor.vtm35_sn_thread_network_name-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.vtm35_sn_thread_network_name',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Thread network name',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Thread network name',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'thread_network_name',
+    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-0-ThreadDiagnosticsNetworkName-53-2',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[inovelli_vtm35][sensor.vtm35_sn_thread_network_name-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'VTM35-SN Thread network name',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.vtm35_sn_thread_network_name',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'MyHome*****',
+  })
+# ---
+# name: test_sensors[inovelli_vtm35][sensor.vtm35_sn_thread_routing_role-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'unspecified',
+        'unassigned',
+        'sleepy_end_device',
+        'end_device',
+        'reed',
+        'router',
+        'leader',
+        'unknown',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.vtm35_sn_thread_routing_role',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Thread routing role',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
+    'original_icon': None,
+    'original_name': 'Thread routing role',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'thread_routing_role',
+    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-0-ThreadDiagnosticsRoutingRole-53-1',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[inovelli_vtm35][sensor.vtm35_sn_thread_routing_role-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'VTM35-SN Thread routing role',
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'unspecified',
+        'unassigned',
+        'sleepy_end_device',
+        'end_device',
+        'reed',
+        'router',
+        'leader',
+        'unknown',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.vtm35_sn_thread_routing_role',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'reed',
+  })
+# ---
+# name: test_sensors[inovelli_vtm35][sensor.vtm35_sn_uptime-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.vtm35_sn_uptime',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Uptime',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.UPTIME: 'uptime'>,
+    'original_icon': None,
+    'original_name': 'Uptime',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'uptime',
+    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-0-GeneralDiagnosticsUpTime-51-2',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[inovelli_vtm35][sensor.vtm35_sn_uptime-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'uptime',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'VTM35-SN Uptime',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.vtm35_sn_uptime',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2024-12-15T21:04:13+00:00',
+  })
+# ---
+# name: test_sensors[inovelli_vtm36][sensor.white_series_lightfan_module_boot_reason-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'unspecified',
+        'power_on_reboot',
+        'brown_out_reset',
+        'software_watchdog_reset',
+        'hardware_watchdog_reset',
+        'software_update_completed',
+        'software_reset',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000055-MatterNodeDevice'), ('matter', 'serial_serial_85')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.white_series_lightfan_module_boot_reason',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Boot reason',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
+    'original_icon': None,
+    'original_name': 'Boot reason',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'boot_reason',
+    'unique_id': '00000000000004D2-0000000000000055-MatterNodeDevice-0-GeneralDiagnosticsBootReason-51-4',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[inovelli_vtm36][sensor.white_series_lightfan_module_boot_reason-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series LightFan Module Boot reason',
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'unspecified',
+        'power_on_reboot',
+        'brown_out_reset',
+        'software_watchdog_reset',
+        'hardware_watchdog_reset',
+        'software_update_completed',
+        'software_reset',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.white_series_lightfan_module_boot_reason',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'software_update_completed',
+  })
+# ---
+# name: test_sensors[inovelli_vtm36][sensor.white_series_lightfan_module_reboot_count-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL_INCREASING: 'total_increasing'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000055-MatterNodeDevice'), ('matter', 'serial_serial_85')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.white_series_lightfan_module_reboot_count',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Reboot count',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Reboot count',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'reboot_count',
+    'unique_id': '00000000000004D2-0000000000000055-MatterNodeDevice-0-GeneralDiagnosticsRebootCount-51-1',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[inovelli_vtm36][sensor.white_series_lightfan_module_reboot_count-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series LightFan Module Reboot count',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL_INCREASING: 'total_increasing'>,
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.white_series_lightfan_module_reboot_count',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '19',
+  })
+# ---
+# name: test_sensors[inovelli_vtm36][sensor.white_series_lightfan_module_thread_channel-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000055-MatterNodeDevice'), ('matter', 'serial_serial_85')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.white_series_lightfan_module_thread_channel',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Thread channel',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Thread channel',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'thread_channel',
+    'unique_id': '00000000000004D2-0000000000000055-MatterNodeDevice-0-ThreadDiagnosticsChannel-53-0',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[inovelli_vtm36][sensor.white_series_lightfan_module_thread_channel-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series LightFan Module Thread channel',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.white_series_lightfan_module_thread_channel',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '15',
+  })
+# ---
+# name: test_sensors[inovelli_vtm36][sensor.white_series_lightfan_module_thread_network_name-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000055-MatterNodeDevice'), ('matter', 'serial_serial_85')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.white_series_lightfan_module_thread_network_name',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Thread network name',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Thread network name',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'thread_network_name',
+    'unique_id': '00000000000004D2-0000000000000055-MatterNodeDevice-0-ThreadDiagnosticsNetworkName-53-2',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[inovelli_vtm36][sensor.white_series_lightfan_module_thread_network_name-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series LightFan Module Thread network name',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.white_series_lightfan_module_thread_network_name',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'ha-thread-****',
+  })
+# ---
+# name: test_sensors[inovelli_vtm36][sensor.white_series_lightfan_module_thread_routing_role-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'unspecified',
+        'unassigned',
+        'sleepy_end_device',
+        'end_device',
+        'reed',
+        'router',
+        'leader',
+        'unknown',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000055-MatterNodeDevice'), ('matter', 'serial_serial_85')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.white_series_lightfan_module_thread_routing_role',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Thread routing role',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
+    'original_icon': None,
+    'original_name': 'Thread routing role',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'thread_routing_role',
+    'unique_id': '00000000000004D2-0000000000000055-MatterNodeDevice-0-ThreadDiagnosticsRoutingRole-53-1',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[inovelli_vtm36][sensor.white_series_lightfan_module_thread_routing_role-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series LightFan Module Thread routing role',
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'unspecified',
+        'unassigned',
+        'sleepy_end_device',
+        'end_device',
+        'reed',
+        'router',
+        'leader',
+        'unknown',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.white_series_lightfan_module_thread_routing_role',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'router',
+  })
+# ---
+# name: test_sensors[inovelli_vtm36][sensor.white_series_lightfan_module_uptime-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000055-MatterNodeDevice'), ('matter', 'serial_serial_85')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.white_series_lightfan_module_uptime',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Uptime',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.UPTIME: 'uptime'>,
+    'original_icon': None,
+    'original_name': 'Uptime',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'uptime',
+    'unique_id': '00000000000004D2-0000000000000055-MatterNodeDevice-0-GeneralDiagnosticsUpTime-51-2',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[inovelli_vtm36][sensor.white_series_lightfan_module_uptime-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'uptime',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series LightFan Module Uptime',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.white_series_lightfan_module_uptime',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2024-11-19T22:54:30+00:00',
   })
 # ---
 # name: test_sensors[lifx_switch_115][sensor.kitchen_switch_boot_reason-entry]

@@ -2229,7 +2229,66 @@
     'state': 'Celsius',
   })
 # ---
-# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_button_press_delay-entry]
+# name: test_selects[inovelli_vtm30][select.inovelli_on_off_switch_advanced_timer-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Advanced Timer Disable',
+        'Advanced Timer Enable',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice'), ('matter', 'serial_serial_256')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.inovelli_on_off_switch_advanced_timer',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Advanced Timer',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Advanced Timer',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'mode',
+    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-29-MatterModeSelect-80-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm30][select.inovelli_on_off_switch_advanced_timer-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch Advanced Timer',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Advanced Timer Disable',
+        'Advanced Timer Enable',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.inovelli_on_off_switch_advanced_timer',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Advanced Timer Disable',
+  })
+# ---
+# name: test_selects[inovelli_vtm30][select.inovelli_on_off_switch_button_delay-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2254,7 +2313,7 @@
     'disabled_by': None,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.white_series_onoff_switch_button_press_delay',
+    'entity_id': 'select.inovelli_on_off_switch_button_delay',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2262,25 +2321,25 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Button Press Delay',
+    'object_id_base': 'Button Delay',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Button Press Delay',
+    'original_name': 'Button Delay',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'mode',
-    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-5-MatterModeSelect-80-3',
+    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-24-MatterModeSelect-80-3',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_button_press_delay-state]
+# name: test_selects[inovelli_vtm30][select.inovelli_on_off_switch_button_delay-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Button Press Delay',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch Button Delay',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'No Delay',
         '300ms',
@@ -2293,14 +2352,75 @@
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'select.white_series_onoff_switch_button_press_delay',
+    'entity_id': 'select.inovelli_on_off_switch_button_delay',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '300ms',
   })
 # ---
-# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_dimming_speed-entry]
+# name: test_selects[inovelli_vtm30][select.inovelli_on_off_switch_control_of_switch_load-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Remote & paddle control',
+        'Remote control only',
+        'Remote only with bindings',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice'), ('matter', 'serial_serial_256')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.inovelli_on_off_switch_control_of_switch_load',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Control of switch load',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Control of switch load',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'mode',
+    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-22-MatterModeSelect-80-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm30][select.inovelli_on_off_switch_control_of_switch_load-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch Control of switch load',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Remote & paddle control',
+        'Remote control only',
+        'Remote only with bindings',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.inovelli_on_off_switch_control_of_switch_load',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Remote & paddle control',
+  })
+# ---
+# name: test_selects[inovelli_vtm30][select.inovelli_on_off_switch_dimming_speed_simulated-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2332,7 +2452,7 @@
     'disabled_by': None,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.white_series_onoff_switch_dimming_speed',
+    'entity_id': 'select.inovelli_on_off_switch_dimming_speed_simulated',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2340,25 +2460,25 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Dimming Speed',
+    'object_id_base': 'Dimming Speed(Simulated)',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Dimming Speed',
+    'original_name': 'Dimming Speed(Simulated)',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'mode',
-    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-4-MatterModeSelect-80-3',
+    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-23-MatterModeSelect-80-3',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_dimming_speed-state]
+# name: test_selects[inovelli_vtm30][select.inovelli_on_off_switch_dimming_speed_simulated-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Dimming Speed',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch Dimming Speed(Simulated)',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'Instant',
         '500ms',
@@ -2378,14 +2498,14 @@
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'select.white_series_onoff_switch_dimming_speed',
+    'entity_id': 'select.inovelli_on_off_switch_dimming_speed_simulated',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'Instant',
   })
 # ---
-# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_led_color-entry]
+# name: test_selects[inovelli_vtm30][select.inovelli_on_off_switch_led_color-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2415,7 +2535,7 @@
     'disabled_by': None,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.white_series_onoff_switch_led_color',
+    'entity_id': 'select.inovelli_on_off_switch_led_color',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2423,25 +2543,25 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'LED Color',
+    'object_id_base': 'LED Color ',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'LED Color',
+    'original_name': 'LED Color ',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'mode',
-    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-6-MatterModeSelect-80-3',
+    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-25-MatterModeSelect-80-3',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_led_color-state]
+# name: test_selects[inovelli_vtm30][select.inovelli_on_off_switch_led_color-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch LED Color',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch LED Color ',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'Red',
         'Orange',
@@ -2459,14 +2579,14 @@
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'select.white_series_onoff_switch_led_color',
+    'entity_id': 'select.inovelli_on_off_switch_led_color',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'Green',
+    'state': 'Blue',
   })
 # ---
-# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_led_effect-entry]
+# name: test_selects[inovelli_vtm30][select.inovelli_on_off_switch_led_effect-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2474,6 +2594,7 @@
     'area_id': None,
     'capabilities': dict({
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Off',
         'Solid',
         'Fast Blink',
         'Slow Blink',
@@ -2500,7 +2621,7 @@
     'disabled_by': None,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.white_series_onoff_switch_led_effect',
+    'entity_id': 'select.inovelli_on_off_switch_led_effect',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2519,15 +2640,16 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'mode',
-    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-7-MatterModeSelect-80-3',
+    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-26-MatterModeSelect-80-3',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_led_effect-state]
+# name: test_selects[inovelli_vtm30][select.inovelli_on_off_switch_led_effect-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch LED Effect',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch LED Effect',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Off',
         'Solid',
         'Fast Blink',
         'Slow Blink',
@@ -2548,14 +2670,14 @@
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'select.white_series_onoff_switch_led_effect',
+    'entity_id': 'select.inovelli_on_off_switch_led_effect',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'Solid',
   })
 # ---
-# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_local_protection-entry]
+# name: test_selects[inovelli_vtm30][select.inovelli_on_off_switch_led_intensity_off-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2563,8 +2685,28 @@
     'area_id': None,
     'capabilities': dict({
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'Local Protection Disable',
-        'Local Protection Enable',
+        '0',
+        '1',
+        '3',
+        '5',
+        '8',
+        '10',
+        '13',
+        '16',
+        '20',
+        '23',
+        '26',
+        '30',
+        '33',
+        '36',
+        '40',
+        '45',
+        '50',
+        '60',
+        '70',
+        '80',
+        '90',
+        '100',
       ]),
     }),
     'config_entry_id': <ANY>,
@@ -2574,7 +2716,7 @@
     'disabled_by': None,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.white_series_onoff_switch_local_protection',
+    'entity_id': 'select.inovelli_on_off_switch_led_intensity_off',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2582,39 +2724,59 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Local Protection',
+    'object_id_base': 'LED Intensity(Off)',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Local Protection',
+    'original_name': 'LED Intensity(Off)',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'mode',
-    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-8-MatterModeSelect-80-3',
+    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-28-MatterModeSelect-80-3',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_local_protection-state]
+# name: test_selects[inovelli_vtm30][select.inovelli_on_off_switch_led_intensity_off-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Local Protection',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch LED Intensity(Off)',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'Local Protection Disable',
-        'Local Protection Enable',
+        '0',
+        '1',
+        '3',
+        '5',
+        '8',
+        '10',
+        '13',
+        '16',
+        '20',
+        '23',
+        '26',
+        '30',
+        '33',
+        '36',
+        '40',
+        '45',
+        '50',
+        '60',
+        '70',
+        '80',
+        '90',
+        '100',
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'select.white_series_onoff_switch_local_protection',
+    'entity_id': 'select.inovelli_on_off_switch_led_intensity_off',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'Local Protection Disable',
+    'state': '1',
   })
 # ---
-# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_local_timer-entry]
+# name: test_selects[inovelli_vtm30][select.inovelli_on_off_switch_led_intensity_on-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2622,8 +2784,28 @@
     'area_id': None,
     'capabilities': dict({
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'Local Timer Disable',
-        'Local Timer Enable',
+        '0',
+        '1',
+        '3',
+        '5',
+        '8',
+        '10',
+        '13',
+        '16',
+        '20',
+        '23',
+        '26',
+        '30',
+        '33',
+        '36',
+        '40',
+        '45',
+        '50',
+        '60',
+        '70',
+        '80',
+        '90',
+        '100',
       ]),
     }),
     'config_entry_id': <ANY>,
@@ -2633,7 +2815,7 @@
     'disabled_by': None,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.white_series_onoff_switch_local_timer',
+    'entity_id': 'select.inovelli_on_off_switch_led_intensity_on',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2641,39 +2823,59 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Local Timer',
+    'object_id_base': 'LED Intensity(On)',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Local Timer',
+    'original_name': 'LED Intensity(On)',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'mode',
-    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-3-MatterModeSelect-80-3',
+    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-27-MatterModeSelect-80-3',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_local_timer-state]
+# name: test_selects[inovelli_vtm30][select.inovelli_on_off_switch_led_intensity_on-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Local Timer',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch LED Intensity(On)',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'Local Timer Disable',
-        'Local Timer Enable',
+        '0',
+        '1',
+        '3',
+        '5',
+        '8',
+        '10',
+        '13',
+        '16',
+        '20',
+        '23',
+        '26',
+        '30',
+        '33',
+        '36',
+        '40',
+        '45',
+        '50',
+        '60',
+        '70',
+        '80',
+        '90',
+        '100',
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'select.white_series_onoff_switch_local_timer',
+    'entity_id': 'select.inovelli_on_off_switch_led_intensity_on',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'Local Timer Disable',
+    'state': '33',
   })
 # ---
-# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_power_on_behavior_load_control-entry]
+# name: test_selects[inovelli_vtm30][select.inovelli_on_off_switch_power_on_behavior_load_control-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2694,7 +2896,7 @@
     'disabled_by': None,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.white_series_onoff_switch_power_on_behavior_load_control',
+    'entity_id': 'select.inovelli_on_off_switch_power_on_behavior_load_control',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2717,10 +2919,10 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_power_on_behavior_load_control-state]
+# name: test_selects[inovelli_vtm30][select.inovelli_on_off_switch_power_on_behavior_load_control-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Power-on behavior (Load Control)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch Power-on behavior (Load Control)',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'on',
         'off',
@@ -2729,14 +2931,14 @@
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'select.white_series_onoff_switch_power_on_behavior_load_control',
+    'entity_id': 'select.inovelli_on_off_switch_power_on_behavior_load_control',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'previous',
   })
 # ---
-# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_power_on_behavior_rgb_indicator-entry]
+# name: test_selects[inovelli_vtm30][select.inovelli_on_off_switch_power_on_behavior_rgb_indicator-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2757,7 +2959,7 @@
     'disabled_by': None,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.white_series_onoff_switch_power_on_behavior_rgb_indicator',
+    'entity_id': 'select.inovelli_on_off_switch_power_on_behavior_rgb_indicator',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2780,10 +2982,10 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_power_on_behavior_rgb_indicator-state]
+# name: test_selects[inovelli_vtm30][select.inovelli_on_off_switch_power_on_behavior_rgb_indicator-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Power-on behavior (RGB Indicator)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch Power-on behavior (RGB Indicator)',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'on',
         'off',
@@ -2792,14 +2994,14 @@
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'select.white_series_onoff_switch_power_on_behavior_rgb_indicator',
+    'entity_id': 'select.inovelli_on_off_switch_power_on_behavior_rgb_indicator',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'previous',
+    'state': 'off',
   })
 # ---
-# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_smart_bulb_mode-entry]
+# name: test_selects[inovelli_vtm30][select.inovelli_on_off_switch_smart_bulb_mode-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2818,7 +3020,7 @@
     'disabled_by': None,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.white_series_onoff_switch_smart_bulb_mode',
+    'entity_id': 'select.inovelli_on_off_switch_smart_bulb_mode',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2837,28 +3039,28 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'mode',
-    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-2-MatterModeSelect-80-3',
+    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-21-MatterModeSelect-80-3',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_smart_bulb_mode-state]
+# name: test_selects[inovelli_vtm30][select.inovelli_on_off_switch_smart_bulb_mode-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Smart Bulb Mode',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch Smart Bulb Mode',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'Smart Bulb Disable',
         'Smart Bulb Enable',
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'select.white_series_onoff_switch_smart_bulb_mode',
+    'entity_id': 'select.inovelli_on_off_switch_smart_bulb_mode',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'Smart Bulb Disable',
   })
 # ---
-# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_switch_mode-entry]
+# name: test_selects[inovelli_vtm30][select.inovelli_on_off_switch_switch_type-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2866,10 +3068,8 @@
     'area_id': None,
     'capabilities': dict({
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'On/Off+Single',
-        'On/Off+AUX',
-        'Dimmer+Single',
-        'Dimmer+AUX',
+        'Single-Pole',
+        'Multi-Way with Inovelli Aux Switch',
       ]),
     }),
     'config_entry_id': <ANY>,
@@ -2879,7 +3079,7 @@
     'disabled_by': None,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.white_series_onoff_switch_switch_mode',
+    'entity_id': 'select.inovelli_on_off_switch_switch_type',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2887,38 +3087,36 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Switch Mode',
+    'object_id_base': 'Switch Type',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Switch Mode',
+    'original_name': 'Switch Type',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'mode',
-    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-1-MatterModeSelect-80-3',
+    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-20-MatterModeSelect-80-3',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_switch_mode-state]
+# name: test_selects[inovelli_vtm30][select.inovelli_on_off_switch_switch_type-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Switch Mode',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch Switch Type',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'On/Off+Single',
-        'On/Off+AUX',
-        'Dimmer+Single',
-        'Dimmer+AUX',
+        'Single-Pole',
+        'Multi-Way with Inovelli Aux Switch',
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'select.white_series_onoff_switch_switch_mode',
+    'entity_id': 'select.inovelli_on_off_switch_switch_type',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'On/Off+Single',
+    'state': 'Multi-Way with Inovelli Aux Switch',
   })
 # ---
 # name: test_selects[inovelli_vtm31][select.inovelli_dimming_edge-entry]
@@ -3457,6 +3655,1930 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'Dimmer+Single',
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_breeze_mode-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Breeze Mode Disabled',
+        'Gentle Breeze',
+        'Tropical Breeze',
+        'Winter Blast',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.vtm35_sn_breeze_mode',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Breeze Mode',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Breeze Mode',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'mode',
+    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-35-MatterModeSelect-80-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_breeze_mode-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'VTM35-SN Breeze Mode',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Breeze Mode Disabled',
+        'Gentle Breeze',
+        'Tropical Breeze',
+        'Winter Blast',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.vtm35_sn_breeze_mode',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Breeze Mode Disabled',
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_button_delay-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'No Delay',
+        '300ms',
+        '400ms',
+        '500ms',
+        '600ms',
+        '700ms',
+        '800ms',
+        '900ms',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.vtm35_sn_button_delay',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Button Delay',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Button Delay',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'mode',
+    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-22-MatterModeSelect-80-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_button_delay-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'VTM35-SN Button Delay',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'No Delay',
+        '300ms',
+        '400ms',
+        '500ms',
+        '600ms',
+        '700ms',
+        '800ms',
+        '900ms',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.vtm35_sn_button_delay',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '300ms',
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_control_of_switch_load-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Remote & paddle control',
+        'Remote control only',
+        'Remote only with bindings',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.vtm35_sn_control_of_switch_load',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Control of switch load',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Control of switch load',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'mode',
+    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-23-MatterModeSelect-80-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_control_of_switch_load-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'VTM35-SN Control of switch load',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Remote & paddle control',
+        'Remote control only',
+        'Remote only with bindings',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.vtm35_sn_control_of_switch_load',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Remote & paddle control',
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_fan_max_speed-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Low',
+        'Medium',
+        'High',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.vtm35_sn_fan_max_speed',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Fan Max Speed',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Fan Max Speed',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'mode',
+    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-32-MatterModeSelect-80-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_fan_max_speed-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'VTM35-SN Fan Max Speed',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Low',
+        'Medium',
+        'High',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.vtm35_sn_fan_max_speed',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'High',
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_fan_min_speed-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Low',
+        'Medium',
+        'High',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.vtm35_sn_fan_min_speed',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Fan Min Speed',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Fan Min Speed',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'mode',
+    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-31-MatterModeSelect-80-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_fan_min_speed-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'VTM35-SN Fan Min Speed',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Low',
+        'Medium',
+        'High',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.vtm35_sn_fan_min_speed',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Low',
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_fan_quick_start-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Quick Start Disable',
+        '1s',
+        '2s',
+        '3s',
+        '4s',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.vtm35_sn_fan_quick_start',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Fan Quick Start',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Fan Quick Start',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'mode',
+    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-30-MatterModeSelect-80-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_fan_quick_start-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'VTM35-SN Fan Quick Start',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Quick Start Disable',
+        '1s',
+        '2s',
+        '3s',
+        '4s',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.vtm35_sn_fan_quick_start',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Quick Start Disable',
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_led_color-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Red',
+        'Orange',
+        'Lemon',
+        'Lime',
+        'Green',
+        'Teal',
+        'Cyan',
+        'Aqua',
+        'Blue',
+        'Violet',
+        'Magenta',
+        'Pink',
+        'White',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.vtm35_sn_led_color',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'LED Color',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'LED Color',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'mode',
+    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-24-MatterModeSelect-80-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_led_color-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'VTM35-SN LED Color',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Red',
+        'Orange',
+        'Lemon',
+        'Lime',
+        'Green',
+        'Teal',
+        'Cyan',
+        'Aqua',
+        'Blue',
+        'Violet',
+        'Magenta',
+        'Pink',
+        'White',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.vtm35_sn_led_color',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Green',
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_led_effect-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Off',
+        'Solid',
+        'Fast Blink',
+        'Slow Blink',
+        'Middle Chase',
+        'Open Close',
+        'Small To Big',
+        'Slow Falling',
+        'Middle Falling',
+        'Fast Falling',
+        'Slow Rising',
+        'Middle Rising',
+        'Fast Rising',
+        'Middle Blink',
+        'Slow Chase',
+        'Fast Chase',
+        'Slow Siren',
+        'Fast Siren',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.vtm35_sn_led_effect',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'LED Effect',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'LED Effect',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'mode',
+    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-25-MatterModeSelect-80-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_led_effect-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'VTM35-SN LED Effect',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Off',
+        'Solid',
+        'Fast Blink',
+        'Slow Blink',
+        'Middle Chase',
+        'Open Close',
+        'Small To Big',
+        'Slow Falling',
+        'Middle Falling',
+        'Fast Falling',
+        'Slow Rising',
+        'Middle Rising',
+        'Fast Rising',
+        'Middle Blink',
+        'Slow Chase',
+        'Fast Chase',
+        'Slow Siren',
+        'Fast Siren',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.vtm35_sn_led_effect',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Solid',
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_led_intensity_off-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        '0',
+        '1',
+        '2',
+        '3',
+        '4',
+        '5',
+        '8',
+        '10',
+        '13',
+        '16',
+        '20',
+        '23',
+        '26',
+        '30',
+        '33',
+        '36',
+        '40',
+        '45',
+        '50',
+        '60',
+        '70',
+        '80',
+        '90',
+        '100',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.vtm35_sn_led_intensity_off',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'LED Intensity(off)',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'LED Intensity(off)',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'mode',
+    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-29-MatterModeSelect-80-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_led_intensity_off-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'VTM35-SN LED Intensity(off)',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        '0',
+        '1',
+        '2',
+        '3',
+        '4',
+        '5',
+        '8',
+        '10',
+        '13',
+        '16',
+        '20',
+        '23',
+        '26',
+        '30',
+        '33',
+        '36',
+        '40',
+        '45',
+        '50',
+        '60',
+        '70',
+        '80',
+        '90',
+        '100',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.vtm35_sn_led_intensity_off',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '1',
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_led_intensity_on-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        '0',
+        '1',
+        '2',
+        '3',
+        '4',
+        '5',
+        '8',
+        '10',
+        '13',
+        '16',
+        '20',
+        '23',
+        '26',
+        '30',
+        '33',
+        '36',
+        '40',
+        '45',
+        '50',
+        '60',
+        '70',
+        '80',
+        '90',
+        '100',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.vtm35_sn_led_intensity_on',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'LED Intensity(on)',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'LED Intensity(on)',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'mode',
+    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-28-MatterModeSelect-80-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_led_intensity_on-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'VTM35-SN LED Intensity(on)',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        '0',
+        '1',
+        '2',
+        '3',
+        '4',
+        '5',
+        '8',
+        '10',
+        '13',
+        '16',
+        '20',
+        '23',
+        '26',
+        '30',
+        '33',
+        '36',
+        '40',
+        '45',
+        '50',
+        '60',
+        '70',
+        '80',
+        '90',
+        '100',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.vtm35_sn_led_intensity_on',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '33',
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_load_indicator_timeout-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Not Display',
+        '1s',
+        '2s',
+        '3s',
+        '4s',
+        '5s',
+        '6s',
+        '7s',
+        '8s',
+        '9s',
+        '10s',
+        'Display Not Timeout',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.vtm35_sn_load_indicator_timeout',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Load Indicator Timeout',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Load Indicator Timeout',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'mode',
+    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-33-MatterModeSelect-80-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_load_indicator_timeout-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'VTM35-SN Load Indicator Timeout',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Not Display',
+        '1s',
+        '2s',
+        '3s',
+        '4s',
+        '5s',
+        '6s',
+        '7s',
+        '8s',
+        '9s',
+        '10s',
+        'Display Not Timeout',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.vtm35_sn_load_indicator_timeout',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Display Not Timeout',
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_local_fan_timer-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Local Fan Timer Disable',
+        'Local Fan Timer Enable',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.vtm35_sn_local_fan_timer',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Local Fan Timer',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Local Fan Timer',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'mode',
+    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-27-MatterModeSelect-80-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_local_fan_timer-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'VTM35-SN Local Fan Timer',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Local Fan Timer Disable',
+        'Local Fan Timer Enable',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.vtm35_sn_local_fan_timer',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Local Fan Timer Disable',
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_power_on_behavior_load_control-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'on',
+        'off',
+        'toggle',
+        'previous',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.vtm35_sn_power_on_behavior_load_control',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Power-on behavior (Load Control)',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Power-on behavior (Load Control)',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'startup_on_off',
+    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-1-MatterStartUpOnOff-6-16387',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_power_on_behavior_load_control-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'VTM35-SN Power-on behavior (Load Control)',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'on',
+        'off',
+        'toggle',
+        'previous',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.vtm35_sn_power_on_behavior_load_control',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'previous',
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_power_on_behavior_rgb_indicator-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'on',
+        'off',
+        'toggle',
+        'previous',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.vtm35_sn_power_on_behavior_rgb_indicator',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Power-on behavior (RGB Indicator)',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Power-on behavior (RGB Indicator)',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'startup_on_off',
+    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-6-MatterStartUpOnOff-6-16387',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_power_on_behavior_rgb_indicator-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'VTM35-SN Power-on behavior (RGB Indicator)',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'on',
+        'off',
+        'toggle',
+        'previous',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.vtm35_sn_power_on_behavior_rgb_indicator',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_power_type-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Non Neutral',
+        'Have Neutral',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.vtm35_sn_power_type',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Power Type',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Power Type',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'mode',
+    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-21-MatterModeSelect-80-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_power_type-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'VTM35-SN Power Type',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Non Neutral',
+        'Have Neutral',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.vtm35_sn_power_type',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Have Neutral',
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_single_tap_behavior-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Default Behavior',
+        'Single Tap Cycle',
+        'Tap Down Always Off',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.vtm35_sn_single_tap_behavior',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Single Tap Behavior',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Single Tap Behavior',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'mode',
+    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-34-MatterModeSelect-80-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_single_tap_behavior-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'VTM35-SN Single Tap Behavior',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Default Behavior',
+        'Single Tap Cycle',
+        'Tap Down Always Off',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.vtm35_sn_single_tap_behavior',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Default Behavior',
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_smart_fan_mode-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Smart Fan Disable',
+        'Smart Fan Enable',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.vtm35_sn_smart_fan_mode',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Smart Fan Mode',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Smart Fan Mode',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'mode',
+    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-20-MatterModeSelect-80-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_smart_fan_mode-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'VTM35-SN Smart Fan Mode',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Smart Fan Disable',
+        'Smart Fan Enable',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.vtm35_sn_smart_fan_mode',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Smart Fan Disable',
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_switch_mode-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Ceiling (3 Speed)',
+        'Exhaust (On/Off)',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000052-MatterNodeDevice')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.vtm35_sn_switch_mode',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Switch Mode',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Switch Mode',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'mode',
+    'unique_id': '00000000000004D2-0000000000000052-MatterNodeDevice-26-MatterModeSelect-80-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm35][select.vtm35_sn_switch_mode-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'VTM35-SN Switch Mode',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Ceiling (3 Speed)',
+        'Exhaust (On/Off)',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.vtm35_sn_switch_mode',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Ceiling (3 Speed)',
+  })
+# ---
+# name: test_selects[inovelli_vtm36][select.white_series_lightfan_module_fan_breeze_mode-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Breeze Mode Disabled',
+        'Gentle Breeze',
+        'Tropical Breeze',
+        'Winter Blast',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000055-MatterNodeDevice'), ('matter', 'serial_serial_85')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.white_series_lightfan_module_fan_breeze_mode',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Fan Breeze Mode',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Fan Breeze Mode',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'mode',
+    'unique_id': '00000000000004D2-0000000000000055-MatterNodeDevice-26-MatterModeSelect-80-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm36][select.white_series_lightfan_module_fan_breeze_mode-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series LightFan Module Fan Breeze Mode',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Breeze Mode Disabled',
+        'Gentle Breeze',
+        'Tropical Breeze',
+        'Winter Blast',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.white_series_lightfan_module_fan_breeze_mode',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Breeze Mode Disabled',
+  })
+# ---
+# name: test_selects[inovelli_vtm36][select.white_series_lightfan_module_fan_max_speed-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Low',
+        'Medium',
+        'High',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000055-MatterNodeDevice'), ('matter', 'serial_serial_85')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.white_series_lightfan_module_fan_max_speed',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Fan Max Speed',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Fan Max Speed',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'mode',
+    'unique_id': '00000000000004D2-0000000000000055-MatterNodeDevice-25-MatterModeSelect-80-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm36][select.white_series_lightfan_module_fan_max_speed-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series LightFan Module Fan Max Speed',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Low',
+        'Medium',
+        'High',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.white_series_lightfan_module_fan_max_speed',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'High',
+  })
+# ---
+# name: test_selects[inovelli_vtm36][select.white_series_lightfan_module_fan_min_speed-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Low',
+        'Medium',
+        'High',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000055-MatterNodeDevice'), ('matter', 'serial_serial_85')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.white_series_lightfan_module_fan_min_speed',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Fan Min Speed',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Fan Min Speed',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'mode',
+    'unique_id': '00000000000004D2-0000000000000055-MatterNodeDevice-24-MatterModeSelect-80-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm36][select.white_series_lightfan_module_fan_min_speed-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series LightFan Module Fan Min Speed',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Low',
+        'Medium',
+        'High',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.white_series_lightfan_module_fan_min_speed',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Low',
+  })
+# ---
+# name: test_selects[inovelli_vtm36][select.white_series_lightfan_module_fan_mode-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Exhaust (On/Off)',
+        'Ceiling (3 Speed)',
+        'Smart Fan Mode',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000055-MatterNodeDevice'), ('matter', 'serial_serial_85')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.white_series_lightfan_module_fan_mode',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Fan Mode',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Fan Mode',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'mode',
+    'unique_id': '00000000000004D2-0000000000000055-MatterNodeDevice-21-MatterModeSelect-80-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm36][select.white_series_lightfan_module_fan_mode-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series LightFan Module Fan Mode',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Exhaust (On/Off)',
+        'Ceiling (3 Speed)',
+        'Smart Fan Mode',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.white_series_lightfan_module_fan_mode',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Ceiling (3 Speed)',
+  })
+# ---
+# name: test_selects[inovelli_vtm36][select.white_series_lightfan_module_fanquick_start-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Quick Start Disable',
+        '1s',
+        '2s',
+        '3s',
+        '4s',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000055-MatterNodeDevice'), ('matter', 'serial_serial_85')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.white_series_lightfan_module_fanquick_start',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'FanQuick Start',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'FanQuick Start',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'mode',
+    'unique_id': '00000000000004D2-0000000000000055-MatterNodeDevice-27-MatterModeSelect-80-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm36][select.white_series_lightfan_module_fanquick_start-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series LightFan Module FanQuick Start',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Quick Start Disable',
+        '1s',
+        '2s',
+        '3s',
+        '4s',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.white_series_lightfan_module_fanquick_start',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Quick Start Disable',
+  })
+# ---
+# name: test_selects[inovelli_vtm36][select.white_series_lightfan_module_ligh_max_level-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        '60%',
+        '65%',
+        '70%',
+        '75%',
+        '80%',
+        '82%',
+        '85%',
+        '88%',
+        '90%',
+        '92%',
+        '95%',
+        '98%',
+        '100%',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000055-MatterNodeDevice'), ('matter', 'serial_serial_85')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.white_series_lightfan_module_ligh_max_level',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Ligh  Max Level',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Ligh  Max Level',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'mode',
+    'unique_id': '00000000000004D2-0000000000000055-MatterNodeDevice-23-MatterModeSelect-80-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm36][select.white_series_lightfan_module_ligh_max_level-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series LightFan Module Ligh  Max Level',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        '60%',
+        '65%',
+        '70%',
+        '75%',
+        '80%',
+        '82%',
+        '85%',
+        '88%',
+        '90%',
+        '92%',
+        '95%',
+        '98%',
+        '100%',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.white_series_lightfan_module_ligh_max_level',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '100%',
+  })
+# ---
+# name: test_selects[inovelli_vtm36][select.white_series_lightfan_module_ligh_min_level-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        '1%',
+        '3%',
+        '5%',
+        '8%',
+        '10%',
+        '13%',
+        '15%',
+        '18%',
+        '20%',
+        '25%',
+        '30%',
+        '35%',
+        '40%',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000055-MatterNodeDevice'), ('matter', 'serial_serial_85')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.white_series_lightfan_module_ligh_min_level',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Ligh Min Level',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Ligh Min Level',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'mode',
+    'unique_id': '00000000000004D2-0000000000000055-MatterNodeDevice-22-MatterModeSelect-80-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm36][select.white_series_lightfan_module_ligh_min_level-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series LightFan Module Ligh Min Level',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        '1%',
+        '3%',
+        '5%',
+        '8%',
+        '10%',
+        '13%',
+        '15%',
+        '18%',
+        '20%',
+        '25%',
+        '30%',
+        '35%',
+        '40%',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.white_series_lightfan_module_ligh_min_level',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '1%',
+  })
+# ---
+# name: test_selects[inovelli_vtm36][select.white_series_lightfan_module_light_mode-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'On/Off',
+        'Leading Dimmer',
+        'Trailing Dimmer',
+        'Smart Bulb Mode',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000055-MatterNodeDevice'), ('matter', 'serial_serial_85')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.white_series_lightfan_module_light_mode',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Light Mode',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Light Mode',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'mode',
+    'unique_id': '00000000000004D2-0000000000000055-MatterNodeDevice-20-MatterModeSelect-80-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm36][select.white_series_lightfan_module_light_mode-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series LightFan Module Light Mode',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'On/Off',
+        'Leading Dimmer',
+        'Trailing Dimmer',
+        'Smart Bulb Mode',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.white_series_lightfan_module_light_mode',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'On/Off',
+  })
+# ---
+# name: test_selects[inovelli_vtm36][select.white_series_lightfan_module_power_on_behavior_1-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'on',
+        'off',
+        'toggle',
+        'previous',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000055-MatterNodeDevice'), ('matter', 'serial_serial_85')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.white_series_lightfan_module_power_on_behavior_1',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Power-on behavior (1)',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Power-on behavior (1)',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'startup_on_off',
+    'unique_id': '00000000000004D2-0000000000000055-MatterNodeDevice-1-MatterStartUpOnOff-6-16387',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm36][select.white_series_lightfan_module_power_on_behavior_1-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series LightFan Module Power-on behavior (1)',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'on',
+        'off',
+        'toggle',
+        'previous',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.white_series_lightfan_module_power_on_behavior_1',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_selects[inovelli_vtm36][select.white_series_lightfan_module_power_on_behavior_2-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'on',
+        'off',
+        'toggle',
+        'previous',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000055-MatterNodeDevice'), ('matter', 'serial_serial_85')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.white_series_lightfan_module_power_on_behavior_2',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Power-on behavior (2)',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Power-on behavior (2)',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'startup_on_off',
+    'unique_id': '00000000000004D2-0000000000000055-MatterNodeDevice-2-MatterStartUpOnOff-6-16387',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm36][select.white_series_lightfan_module_power_on_behavior_2-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series LightFan Module Power-on behavior (2)',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'on',
+        'off',
+        'toggle',
+        'previous',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.white_series_lightfan_module_power_on_behavior_2',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
   })
 # ---
 # name: test_selects[lifx_switch_115][select.kitchen_switch_channel_1_power_on_behavior-entry]
