@@ -213,12 +213,12 @@ class SmDataUpdateCoordinator(SmBaseDataUpdateCoordinator[SmData]):
     @override
     async def _internal_update_data(self) -> SmData:
         """Fetch sensor data from the SMLIGHT device."""
+        info = await self.client.get_info()
+        self._verify_device(info)
+
         sensors = Sensors()
         if not self.legacy_api:
             sensors = await self.client.get_sensors()
-
-        info = await self.client.get_info()
-        self._verify_device(info)
 
         return SmData(sensors=sensors, info=info)
 

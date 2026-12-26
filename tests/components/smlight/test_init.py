@@ -519,6 +519,8 @@ async def test_other_device_at_host_after_setup(
     mock_smlight_client.get_info.side_effect = lambda: replace(
         get_info(), MAC="AA:BB:CC:11:22:33"
     )
+    get_sensors = mock_smlight_client.get_sensors.side_effect
+    mock_smlight_client.get_sensors.side_effect = SmlightAuthError
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
         HomeAssistantService.UPDATE_ENTITY,
@@ -534,6 +536,7 @@ async def test_other_device_at_host_after_setup(
         assert state.state == STATE_UNAVAILABLE
 
     mock_smlight_client.get_info.side_effect = get_info
+    mock_smlight_client.get_sensors.side_effect = get_sensors
     freezer.tick(timedelta(minutes=1))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
