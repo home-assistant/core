@@ -40,6 +40,14 @@
       "upload_speed": {
         "default": "mdi:upload-network"
       }
+    },
+    "switch": {
+      "led": {
+        "default": "mdi:led-on",
+        "state": {
+          "off": "mdi:led-off"
+        }
+      }
     }
   }
 }

@@ -125,6 +125,16 @@
       "uptime": {
         "name": "Uptime"
       }
+    },
+    "switch": {
+      "led": {
+        "name": "LED"
+      }
+    }
+  },
+  "exceptions": {
+    "led_failed": {
+      "message": "Failed to change the LED state of the router."
     }
   },
   "options": {

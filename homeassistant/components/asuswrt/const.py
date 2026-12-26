@@ -39,6 +39,7 @@ SENSORS_CPU = [
     "cpu7_usage",
     "cpu8_usage",
 ]
+SENSORS_LED = ["led"]
 SENSORS_LOAD_AVG = ["sensor_load_avg1", "sensor_load_avg5", "sensor_load_avg15"]
 SENSORS_MEMORY = ["mem_usage_perc", "mem_free", "mem_used"]
 SENSORS_RATES = ["sensor_rx_rates", "sensor_tx_rates"]
