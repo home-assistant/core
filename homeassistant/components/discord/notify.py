@@ -231,7 +231,11 @@ class DiscordNotificationService(BaseNotificationService):
                         _LOGGER.warning("Channel not found for ID: %s", channelid)
                         continue
                 # Sending consumes the files, so each channel needs its own.
-                files = await self.hass.async_add_executor_job(self._open_files, images)
+                files = (
+                    await self.hass.async_add_executor_job(self._open_files, images)
+                    if images
+                    else []
+                )
                 try:
                     await channel.send(message, files=files, embeds=embeds)
                 finally:
