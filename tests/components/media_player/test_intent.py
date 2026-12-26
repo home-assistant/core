@@ -821,7 +821,7 @@ async def test_search_and_play_media_player_intent(hass: HomeAssistant) -> None:
 
     # Test no search results
     search_results.clear()
-    with pytest.raises(intent.IntentHandleError, match="No results found"):
+    with pytest.raises(intent.IntentHandleError, match="No results found") as err:
         await intent.async_handle(
             hass,
             "test",
@@ -830,6 +830,7 @@ async def test_search_and_play_media_player_intent(hass: HomeAssistant) -> None:
         )
     await hass.async_block_till_done()
 
+    assert err.value.response_key == "media_not_found"
     assert len(search_calls) == 2  # Search was called again
     assert len(play_calls) == 1  # Play was not called again
 
@@ -865,13 +866,7 @@ async def test_search_and_play_media_player_intent(hass: HomeAssistant) -> None:
 
     # Test play media service errors
     search_results.append(search_result_item)
-    hass.states.async_set(
-        entity_id,
-        STATE_IDLE,
-        attributes={
-            EntityStateAttribute.SUPPORTED_FEATURES: MediaPlayerEntityFeature.SEARCH_MEDIA
-        },
-    )
+    hass.states.async_set(entity_id, STATE_IDLE, attributes=attributes)
 
     async_mock_service(
         hass,
@@ -879,13 +874,15 @@ async def test_search_and_play_media_player_intent(hass: HomeAssistant) -> None:
         MediaPlayerService.PLAY_MEDIA,
         raise_exception=HomeAssistantError("Play failed"),
     )
-    with pytest.raises(intent.MatchFailedError):
+    with pytest.raises(intent.IntentHandleError, match="Error playing media") as err:
         await intent.async_handle(
             hass,
             "test",
             media_player_intent.INTENT_MEDIA_SEARCH_AND_PLAY,
             {"search_query": {"value": "play error query"}},
         )
+
+    assert err.value.response_key is None
 
     # Test search service error
     hass.states.async_set(entity_id, STATE_IDLE, attributes=attributes)
@@ -895,13 +892,103 @@ async def test_search_and_play_media_player_intent(hass: HomeAssistant) -> None:
         MediaPlayerService.SEARCH_MEDIA,
         raise_exception=HomeAssistantError("Search failed"),
     )
-    with pytest.raises(intent.IntentHandleError, match="Error searching media"):
+    with pytest.raises(intent.IntentHandleError, match="Error searching media") as err:
         await intent.async_handle(
             hass,
             "test",
             media_player_intent.INTENT_MEDIA_SEARCH_AND_PLAY,
             {"search_query": {"value": "error query"}},
         )
+    assert err.value.response_key is None
+
+
+@pytest.mark.parametrize(
+    ("media_class", "response_key"),
+    [
+        (MediaClass.ARTIST, "media_artist_not_found"),
+        (MediaClass.TRACK, "media_track_not_found"),
+        (MediaClass.ALBUM, "media_album_not_found"),
+        (MediaClass.PLAYLIST, "media_not_found"),
+    ],
+)
+async def test_search_and_play_media_player_intent_no_results(
+    hass: HomeAssistant, media_class: MediaClass, response_key: str
+) -> None:
+    """Test localized error keys for valid searches without matches."""
+    await media_player_intent.async_setup_intents(hass)
+
+    entity_id = f"{DOMAIN}.test_media_player"
+    hass.states.async_set(
+        entity_id,
+        STATE_IDLE,
+        attributes={
+            EntityStateAttribute.SUPPORTED_FEATURES: (
+                MediaPlayerEntityFeature.SEARCH_MEDIA
+                | MediaPlayerEntityFeature.PLAY_MEDIA
+            )
+        },
+    )
+    search_calls = async_mock_service(
+        hass,
+        DOMAIN,
+        MediaPlayerService.SEARCH_MEDIA,
+        response={entity_id: SearchMedia(result=[])},
+    )
+    play_calls = async_mock_service(hass, DOMAIN, MediaPlayerService.PLAY_MEDIA)
+
+    with pytest.raises(intent.IntentHandleError, match="No results found") as err:
+        await intent.async_handle(
+            hass,
+            "test",
+            media_player_intent.INTENT_MEDIA_SEARCH_AND_PLAY,
+            {
+                "search_query": {"value": "unknown media"},
+                "media_class": {"value": media_class.value},
+            },
+        )
+
+    assert err.value.response_key == response_key
+    assert len(search_calls) == 1
+    assert not play_calls
+
+
+async def test_search_and_play_media_player_intent_missing_response(
+    hass: HomeAssistant,
+) -> None:
+    """Test that missing player responses remain technical errors."""
+    await media_player_intent.async_setup_intents(hass)
+
+    entity_id = f"{DOMAIN}.test_media_player"
+    hass.states.async_set(
+        entity_id,
+        STATE_IDLE,
+        attributes={
+            EntityStateAttribute.SUPPORTED_FEATURES: (
+                MediaPlayerEntityFeature.SEARCH_MEDIA
+                | MediaPlayerEntityFeature.PLAY_MEDIA
+            )
+        },
+    )
+    async_mock_service(
+        hass,
+        DOMAIN,
+        MediaPlayerService.SEARCH_MEDIA,
+        response={f"{DOMAIN}.other_player": SearchMedia(result=[])},
+    )
+    play_calls = async_mock_service(hass, DOMAIN, MediaPlayerService.PLAY_MEDIA)
+
+    with pytest.raises(
+        intent.IntentHandleError, match="Missing media search response"
+    ) as err:
+        await intent.async_handle(
+            hass,
+            "test",
+            media_player_intent.INTENT_MEDIA_SEARCH_AND_PLAY,
+            {"search_query": {"value": "unknown media"}},
+        )
+
+    assert err.value.response_key is None
+    assert not play_calls
 
 
 async def test_search_and_play_media_player_intent_with_media_class(
