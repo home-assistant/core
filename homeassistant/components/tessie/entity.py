@@ -141,6 +141,8 @@ class TessieStreamEntity(Entity):
     _attr_has_entity_name = True
     _attr_should_poll = False
     _disconnect_unsub: CALLBACK_TYPE | None = None
+    _poll_unsub: CALLBACK_TYPE | None = None
+    _poll_received: bool = False
     _last_live_update_at: float = 0.0
     _last_live_update_has_ts: bool = False
     _last_stream_valid: bool = True
@@ -182,8 +184,28 @@ class TessieStreamEntity(Entity):
         self.async_on_remove(
             self.vehicle.add_rehydrate_listener(self._handle_rehydrate)
         )
-        self.async_on_remove(self._cancel_disconnect_timer)
+        self.async_on_remove(self._stop_polling)
         self._handle_connection(self.stream_vehicle.connected)
+
+    async def async_update(self) -> None:
+        """Refresh the lock from cached state on a manual entity update."""
+        if self.enabled:
+            await self.vehicle.data_coordinator.async_request_snapshot(
+                self._handle_manual_refresh
+            )
+
+    @callback
+    def _handle_manual_refresh(self) -> None:
+        """Use the requested snapshot unless the polling listener already handles it."""
+        coordinator = self.vehicle.data_coordinator
+        if (
+            self.hass is not None
+            and coordinator.last_update_success
+            and (self.stream_vehicle.connected or self._disconnect_unsub is not None)
+        ):
+            self._handle_rehydrate(
+                coordinator.data, coordinator.last_refresh_started_at
+            )
 
     def _frame_timestamp_ms(self) -> float | None:
         """Return the vehicle event timestamp (epoch ms) from current frame metadata."""
@@ -349,8 +371,11 @@ class TessieStreamEntity(Entity):
         return True
 
     @callback
-    def _cancel_disconnect_timer(self) -> None:
-        """Cancel any pending disconnect grace-period timer."""
+    def _stop_polling(self) -> None:
+        """Stop consuming coordinator updates when telemetry resumes."""
+        if self._poll_unsub is not None:
+            self._poll_unsub()
+            self._poll_unsub = None
         if self._disconnect_unsub is not None:
             self._disconnect_unsub()
             self._disconnect_unsub = None
@@ -359,28 +384,50 @@ class TessieStreamEntity(Entity):
     def _handle_connection(self, connected: bool) -> None:
         """Update availability on stream connection changes with a grace period."""
         if connected:
-            self._cancel_disconnect_timer()
+            self._stop_polling()
             return
 
-        if (
-            self._disconnect_unsub is None
-            and self._attr_available
-            and not self.hass.is_stopping
-        ):
+        if self._poll_unsub is None and not self.hass.is_stopping:
+            self._poll_received = False
+            self._poll_unsub = self.vehicle.data_coordinator.async_add_listener(
+                self._handle_poll
+            )
             self._disconnect_unsub = async_call_later(
                 self.hass,
                 STREAM_DISCONNECT_GRACE_PERIOD,
-                self._mark_unavailable,
+                self._start_polling,
             )
 
     @callback
-    def _mark_unavailable(self, _now: datetime) -> None:
-        """Mark the entity unavailable after the disconnect grace period expires."""
+    def _start_polling(self, _now: datetime) -> None:
+        """Use the latest poll received during the outage once the grace period ends."""
         self._disconnect_unsub = None
-        if self.hass.is_stopping:
-            return
-        self._attr_available = False
-        self.async_write_ha_state()
+        if not self.hass.is_stopping:
+            self._apply_poll()
+
+    @callback
+    def _handle_poll(self) -> None:
+        """Track shared vehicle polls while the stream is disconnected."""
+        self._poll_received = True
+        if self._disconnect_unsub is None:
+            self._apply_poll()
+
+    @callback
+    def _apply_poll(self) -> None:
+        """Accept only usable snapshots at least as recent as the last observation."""
+        coordinator = self.vehicle.data_coordinator
+        if self._poll_received and coordinator.last_update_success:
+            if self._handle_rehydrate(coordinator.data, time.monotonic()):
+                return
+            # A repeat of the pre-command value can arrive before the cache catches up.
+            if (
+                self._command_pending
+                and self._parse_value(coordinator.data.get(self.data_key)) is not None
+            ):
+                return
+        if self._attr_available:
+            self._attr_available = False
+            self.async_write_ha_state()
 
     def get_initial(self, key: str | None = None, default: Any = None) -> Any:
         """Return an initial value from the startup /state snapshot."""

@@ -75,6 +75,12 @@ class TessieStateUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.data = flatten(data)
         self._refresh_callbacks: set[CALLBACK_TYPE] = set()
 
+    async def async_request_snapshot(self, listener: CALLBACK_TYPE) -> None:
+        """Deliver a manual update even if the coordinator debounces the request."""
+        self._refresh_callbacks.add(listener)
+        if not self._refreshing:
+            await self.async_request_refresh()
+
     @callback
     def async_on_refresh_finished(self, listener: CALLBACK_TYPE) -> bool:
         """Register a one-shot listener only if a /state request is in progress."""
