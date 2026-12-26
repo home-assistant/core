@@ -1,0 +1,9 @@
+{
+  "entity": {
+    "sensor": {
+      "nearest_arrival": {
+        "default": "mdi:bus"
+      }
+    }
+  }
+}
