@@ -167,7 +167,7 @@ class TessieStreamEntity(Entity):
         self._initial_data = vehicle.data_coordinator.data
         self.key = key
         self.data_key = data_key or key
-        if self._initial_data.get(self.data_key) is not None:
+        if self._parse_value(self._initial_data.get(self.data_key)) is not None:
             self._last_snapshot_ts_ms = (
                 self._snapshot_timestamp_ms(self._initial_data) or 0.0
             )
@@ -216,11 +216,14 @@ class TessieStreamEntity(Entity):
         ]
         return max(timestamps) if timestamps else None
 
+    def _parse_value(self, value: Any) -> Any:
+        """Parse and validate a raw telemetry or snapshot value."""
+        return value
+
     def _listen_field(
         self,
         field_name: str,
         handler: Callable[[Any], None],
-        parser: Callable[[Any], Any] | None = None,
     ) -> None:
         """Subscribe to a telemetry field and order updates by source timestamp."""
 
@@ -249,7 +252,7 @@ class TessieStreamEntity(Entity):
                 )
             ):
                 return
-            parsed = parser(value) if parser is not None else value
+            parsed = self._parse_value(value)
             if parsed is not None:
                 if not is_resend:
                     self._last_live_update_at = time.monotonic()
@@ -262,6 +265,12 @@ class TessieStreamEntity(Entity):
                 self._last_stream_valid = False
             self._attr_available = True
             handler(parsed)
+            if (
+                parsed is not None
+                and not is_resend
+                and self.vehicle.on_live_update is not None
+            ):
+                self.vehicle.on_live_update()
 
         self.async_on_remove(self.stream_vehicle.listen_field(field_name, _wrapped))
 
@@ -280,15 +289,16 @@ class TessieStreamEntity(Entity):
     def _handle_rehydrate(self, data: dict[str, Any], connected_at: float) -> bool:
         """Rehydrate from /state unless a fresher update arrived; return True when done."""
         snapshot_ts = self._snapshot_timestamp_ms(data)
+        parsed_value = self._parse_value(data.get(self.data_key))
         if (
             self._command_pending
             and self.vehicle.data_coordinator.last_refresh_started_at
             < self._last_command_at
         ):
-            if data.get(self.data_key) is not None and snapshot_ts is not None:
+            if parsed_value is not None and snapshot_ts is not None:
                 self._last_snapshot_ts_ms = max(self._last_snapshot_ts_ms, snapshot_ts)
             return False
-        if data.get(self.data_key) is None:
+        if parsed_value is None:
             return self._last_live_update_at >= connected_at and self._last_stream_valid
         last_vehicle_ts = max(self._last_stream_ts_ms, self._last_snapshot_ts_ms)
         if (
@@ -382,6 +392,8 @@ class TessieStreamEntity(Entity):
         coordinator_ts = (
             self._snapshot_timestamp_ms(self.vehicle.data_coordinator.data)
             if self.vehicle.data_coordinator.data
+            and self._parse_value(self.vehicle.data_coordinator.data.get(self.data_key))
+            is not None
             else None
         )
         if isawaitable(command):

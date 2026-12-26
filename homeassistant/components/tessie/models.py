@@ -56,6 +56,7 @@ class TessieVehicleData:
     rehydrate_listeners: list[Callable[[dict[str, Any], float], bool]] = field(
         default_factory=list
     )
+    on_live_update: Callable[[], None] | None = None
 
     def streams_fields(self, *fields: str) -> bool:
         """Return True if Fleet Telemetry streams all given fields for this vehicle."""

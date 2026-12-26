@@ -1567,3 +1567,86 @@ async def test_streaming_delayed_pre_command_reconnect_does_not_revert_unlock(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get("lock.test_lock").state == LockState.LOCKED
+
+
+async def test_streaming_unparseable_snapshot_keeps_rehydration_pending(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_fleet_telemetry_config: AsyncMock,
+    mock_get_state: AsyncMock,
+) -> None:
+    """Test an unrecognized /state latch value does not overwrite state or end retries."""
+    mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
+
+    entry = await setup_platform(hass, [Platform.LOCK])
+    vehicle = entry.runtime_data.vehicles[0]
+    assert vehicle.stream_vehicle is not None
+    assert hass.states.get("lock.test_charge_cable_lock").state == LockState.LOCKED
+
+    bad_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
+    bad_state["charge_state"]["charge_port_latch"] = "ChargePortLatchSNA"
+    bad_state["charge_state"]["timestamp"] += 10_000
+    mock_get_state.return_value = bad_state
+
+    vehicle.stream_vehicle._set_connected(True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("lock.test_charge_cable_lock").state == LockState.LOCKED
+
+    # A subsequent valid snapshot recovers the cable lock even with an earlier timestamp
+    good_state = deepcopy(TEST_VEHICLE_STATE_ONLINE)
+    good_state["charge_state"]["charge_port_latch"] = "Disengaged"
+    good_state["charge_state"]["timestamp"] += 5_000
+    mock_get_state.return_value = good_state
+
+    freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("lock.test_charge_cable_lock").state == LockState.UNLOCKED
+
+
+async def test_streaming_live_telemetry_clears_retry_during_persistent_rest_outage(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_fleet_telemetry_config: AsyncMock,
+    mock_get_state: AsyncMock,
+) -> None:
+    """Test valid live telemetry stops reconnect retries even while REST keeps failing."""
+    mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
+
+    entry = await setup_platform(hass, [Platform.LOCK])
+    vehicle = entry.runtime_data.vehicles[0]
+    assert vehicle.stream_vehicle is not None
+
+    mock_get_state.side_effect = TeslaFleetError
+    vehicle.stream_vehicle._set_connected(True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # First retry poll still fails
+    freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # Fresh live telemetry arrives for both locks while REST is still down
+    fresh_iso = "2026-12-23T02:00:00Z"
+    vehicle.stream_vehicle.handle_message(
+        {
+            "createdAt": fresh_iso,
+            "data": [
+                {"key": "Locked", "value": {"booleanValue": False}},
+                {
+                    "key": "ChargePortLatch",
+                    "value": {"chargePortLatchValue": "ChargePortLatchDisengaged"},
+                },
+            ],
+        }
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("lock.test_lock").state == LockState.UNLOCKED
+    assert hass.states.get("lock.test_charge_cable_lock").state == LockState.UNLOCKED
+
+    # Retry listener was cleared immediately -> no further REST polls
+    mock_get_state.reset_mock()
+    freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_get_state.assert_not_awaited()

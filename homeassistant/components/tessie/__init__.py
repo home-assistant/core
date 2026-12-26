@@ -354,6 +354,7 @@ class _VehicleStreamRehydrator:
             self._schedule_disconnect_log()
 
     def _clear_retry(self) -> None:
+        self._vehicle.on_live_update = None
         if self._retry_unsub is not None:
             self._retry_unsub()
             self._retry_unsub = None
@@ -390,11 +391,12 @@ class _VehicleStreamRehydrator:
         self,
         pending: set[Callable[[dict[str, Any], float], bool]],
         connected_at: float,
+        data: dict[str, Any] | None = None,
     ) -> bool:
-        data = self._vehicle.data_coordinator.data
+        snapshot = self._vehicle.data_coordinator.data if data is None else data
         for listener in list(pending):
             if listener not in self._vehicle.rehydrate_listeners or listener(
-                data, connected_at
+                snapshot, connected_at
             ):
                 pending.discard(listener)
         return not pending
@@ -411,6 +413,12 @@ class _VehicleStreamRehydrator:
             ):
                 self._clear_retry()
 
+        @callback
+        def _on_live_update() -> None:
+            if self._notify(pending, connected_at, {}):
+                self._clear_retry()
+
+        self._vehicle.on_live_update = _on_live_update
         self._retry_unsub = self._vehicle.data_coordinator.async_add_listener(
             _on_coordinator_update
         )
@@ -429,9 +437,12 @@ class _VehicleStreamRehydrator:
             pending = set(self._vehicle.rehydrate_listeners)
             if not pending:
                 return
-            if self._vehicle.data_coordinator.last_update_success and self._notify(
-                pending, connected_at
-            ):
+            data = (
+                self._vehicle.data_coordinator.data
+                if self._vehicle.data_coordinator.last_update_success
+                else {}
+            )
+            if self._notify(pending, connected_at, data):
                 return
             self._register_retry(pending, connected_at)
             return
