@@ -27,12 +27,19 @@ from homeassistant.util.json import json_loads
 from homeassistant.util.ulid import secure_ulid_now
 
 from . import OpenRouterConfigEntry
-from .const import CONF_OUTPUT_MODALITIES, DOMAIN
+from .const import CONF_INPUT_MODALITIES, CONF_OUTPUT_MODALITIES, DOMAIN
 from .entity import OpenRouterEntity, _transform_stream
 
 _LOGGER = logging.getLogger(__name__)
 
 EVALUATION_IMAGE_MIME_TYPES = ("image/png", "image/jpeg", "image/webp", "image/gif")
+_DECISIONS_ANSWER_FIELDS = {
+    "noul": frozenset({"type", "noul", "confidence", "evidence"}),
+    "choice": frozenset({"type", "choice", "probabilities", "confidence", "evidence"}),
+    "score": frozenset(
+        {"type", "score", "probabilities", "legend", "confidence", "evidence"}
+    ),
+}
 
 _EVALUATION_SYSTEM_PROMPT = (
     "You evaluate questions about the provided state and attachments. "
@@ -403,7 +410,10 @@ def _parse_decisions_response(
             raise _invalid_evaluation_response()
 
         if question["type"] == "noul":
-            if answer.get("type") != "noul":
+            if (
+                answer.get("type") != "noul"
+                or not set(answer) <= _DECISIONS_ANSWER_FIELDS["noul"]
+            ):
                 raise _invalid_evaluation_response()
             answers[question_id] = ai_task.NoulAnswer(
                 noul=_as_probability(answer.get("noul"))
@@ -414,6 +424,7 @@ def _parse_decisions_response(
             choice = answer.get("choice")
             if (
                 answer.get("type") != "choice"
+                or not set(answer) <= _DECISIONS_ANSWER_FIELDS["choice"]
                 or not isinstance(choice, str)
                 or choice not in criteria
                 or not isinstance(raw_choice_probabilities, dict)
@@ -431,7 +442,10 @@ def _parse_decisions_response(
         else:
             score_criteria = question["criteria"]
             raw_score_probabilities = answer.get("probabilities")
-            if answer.get("type") != "score":
+            if (
+                answer.get("type") != "score"
+                or not set(answer) <= _DECISIONS_ANSWER_FIELDS["score"]
+            ):
                 raise _invalid_evaluation_response()
             score = _as_number(answer.get("score"))
             expected_keys = {str(index) for index in range(len(score_criteria))}
@@ -460,10 +474,16 @@ class OpenRouterEvaluationEntity(
     """OpenRouter AI Task evaluation entity."""
 
     _attr_name = None
-    _attr_supported_features = (
-        ai_task.AITaskEntityFeature.EVALUATE
-        | ai_task.AITaskEntityFeature.SUPPORT_ATTACHMENTS
-    )
+    _attr_supported_features = ai_task.AITaskEntityFeature.EVALUATE
+
+    def __init__(self, entry: OpenRouterConfigEntry, subentry: ConfigSubentry) -> None:
+        """Initialize the entity."""
+        super().__init__(entry, subentry)
+        if Modality.IMAGE in subentry.data.get(CONF_INPUT_MODALITIES, []):
+            self._attr_supported_features = (
+                self._attr_supported_features
+                | ai_task.AITaskEntityFeature.SUPPORT_ATTACHMENTS
+            )
 
     @override
     async def _async_evaluate(
@@ -582,6 +602,11 @@ class OpenRouterEvaluationEntity(
         client = self.entry.runtime_data
         try:
             stream = await client.chat.completions.create(**model_args, stream=True)
+            text_parts = [
+                chunk_content
+                async for delta in _transform_stream(stream)
+                if (chunk_content := delta.get("content"))
+            ]
         except openai.OpenAIError as err:
             # pylint: disable-next=home-assistant-log-and-raise
             _LOGGER.error("Error talking to API: %s", err)
@@ -590,12 +615,6 @@ class OpenRouterEvaluationEntity(
                 translation_key="api_error",
                 translation_placeholders={"error": str(err)},
             ) from err
-
-        text_parts = [
-            chunk_content
-            async for delta in _transform_stream(stream)
-            if (chunk_content := delta.get("content"))
-        ]
 
         if not (text := "".join(text_parts)):
             raise _invalid_evaluation_response()

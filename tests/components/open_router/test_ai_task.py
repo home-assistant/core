@@ -23,6 +23,7 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components import ai_task, media_source
 from homeassistant.components.open_router.const import (
     CONF_INCLUDE_STRUCTURED_MODELS,
+    CONF_INPUT_MODALITIES,
     CONF_OUTPUT_MODALITIES,
 )
 from homeassistant.config_entries import SOURCE_USER
@@ -70,7 +71,9 @@ DECISIONS_RESPONSE = {
             "type": "score",
             "score": 0.15,
             "probabilities": {"0": 0.9, "1": 0.05, "2": 0.05},
+            "legend": {"0": "Not urgent", "1": "Somewhat urgent", "2": "Urgent"},
             "confidence": 0.5,
+            "evidence": [],
         },
     },
     "usage": {"input_tokens": 10, "output_tokens": 0, "cost": 0.0001},
@@ -122,11 +125,11 @@ async def evaluation_entity(
     )
     assert result["type"] is FlowResultType.FORM
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_MODEL: "openai/gpt-4"}
+        result["flow_id"], {CONF_MODEL: "deepseek/deepseek-v4.1-flash-1017"}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
-    return "ai_task.openai_gpt_4"
+    return "ai_task.deepseek_deepseek_v4_1_flash_1017"
 
 
 @pytest.fixture
@@ -824,7 +827,7 @@ async def test_evaluate(
     result = await ai_task.async_evaluate(
         hass,
         task_name="Delivery",
-        entity_id="ai_task.openai_gpt_4",
+        entity_id="ai_task.deepseek_deepseek_v4_1_flash_1017",
         state=state,
         questions=QUESTIONS,
     )
@@ -837,7 +840,7 @@ async def test_evaluate(
         "attention": ai_task.ScoreAnswer(score=0.15, probabilities=[0.9, 0.05, 0.05]),
     }
     call_kwargs = mock_openai_client.chat.completions.create.call_args.kwargs
-    assert call_kwargs["model"] == "openai/gpt-4"
+    assert call_kwargs["model"] == "deepseek/deepseek-v4.1-flash-1017"
     assert call_kwargs["stream"] is True
     assert call_kwargs["extra_body"]["provider"] == {"require_parameters": True}
     response_format = call_kwargs["response_format"]
@@ -910,7 +913,7 @@ async def test_evaluate_with_attachments(
         result = await ai_task.async_evaluate(
             hass,
             task_name="Delivery",
-            entity_id="ai_task.openai_gpt_4",
+            entity_id="ai_task.deepseek_deepseek_v4_1_flash_1017",
             state=state,
             questions=QUESTIONS,
             attachments=[
@@ -1042,7 +1045,7 @@ async def test_evaluate_invalid_response(
         await ai_task.async_evaluate(
             hass,
             task_name="Delivery",
-            entity_id="ai_task.openai_gpt_4",
+            entity_id="ai_task.deepseek_deepseek_v4_1_flash_1017",
             state="Delivered",
             questions=QUESTIONS,
         )
@@ -1065,7 +1068,7 @@ async def test_evaluate_invalid_json(
         await ai_task.async_evaluate(
             hass,
             task_name="Delivery",
-            entity_id="ai_task.openai_gpt_4",
+            entity_id="ai_task.deepseek_deepseek_v4_1_flash_1017",
             state="Delivered",
             questions=QUESTIONS,
         )
@@ -1096,7 +1099,7 @@ async def test_evaluate_unsupported_attachment(
         await ai_task.async_evaluate(
             hass,
             task_name="Delivery",
-            entity_id="ai_task.openai_gpt_4",
+            entity_id="ai_task.deepseek_deepseek_v4_1_flash_1017",
             questions=QUESTIONS,
             attachments=[
                 {
@@ -1133,7 +1136,7 @@ async def test_evaluate_unreadable_attachment(
         await ai_task.async_evaluate(
             hass,
             task_name="Delivery",
-            entity_id="ai_task.openai_gpt_4",
+            entity_id="ai_task.deepseek_deepseek_v4_1_flash_1017",
             questions=QUESTIONS,
             attachments=[
                 {
@@ -1162,7 +1165,7 @@ async def test_evaluate_api_error(
         await ai_task.async_evaluate(
             hass,
             task_name="Delivery",
-            entity_id="ai_task.openai_gpt_4",
+            entity_id="ai_task.deepseek_deepseek_v4_1_flash_1017",
             state="Delivered",
             questions=QUESTIONS,
         )
@@ -1207,17 +1210,18 @@ async def test_create_evaluation_entity_and_service(
     ]
 
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_MODEL: "openai/gpt-4"}
+        result["flow_id"], {CONF_MODEL: "deepseek/deepseek-v4.1-flash-1017"}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "OpenAI: GPT-4"
+    assert result["title"] == "DeepSeek: DeepSeek V4.1 Flash 1017"
     assert result["data"] == {
-        CONF_MODEL: "openai/gpt-4",
+        CONF_MODEL: "deepseek/deepseek-v4.1-flash-1017",
+        CONF_INPUT_MODALITIES: ["text", "image"],
         CONF_OUTPUT_MODALITIES: ["text"],
     }
     await hass.async_block_till_done()
 
-    entity_id = "ai_task.openai_gpt_4"
+    entity_id = "ai_task.deepseek_deepseek_v4_1_flash_1017"
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.attributes["supported_features"] == 10
@@ -1364,6 +1368,36 @@ def _decisions_with_answer(question_id: str, answer: dict[str, Any]) -> dict[str
             id="refusal",
         ),
         pytest.param(
+            _decisions_with_answer(
+                "delivered",
+                {
+                    **DECISIONS_RESPONSE["answers"]["delivered"],
+                    "unexpected": True,
+                },
+            ),
+            id="unexpected-noul-field",
+        ),
+        pytest.param(
+            _decisions_with_answer(
+                "location",
+                {
+                    **DECISIONS_RESPONSE["answers"]["location"],
+                    "unexpected": True,
+                },
+            ),
+            id="unexpected-choice-field",
+        ),
+        pytest.param(
+            _decisions_with_answer(
+                "attention",
+                {
+                    **DECISIONS_RESPONSE["answers"]["attention"],
+                    "unexpected": True,
+                },
+            ),
+            id="unexpected-score-field",
+        ),
+        pytest.param(
             _decisions_with_answer("delivered", {"type": "choice", "noul": 0.5}),
             id="wrong-answer-type",
         ),
@@ -1482,3 +1516,68 @@ async def test_evaluate_decisions_api_error(
             questions=QUESTIONS,
         )
     assert exc_info.value.translation_key == "api_error"
+
+
+async def _failing_completion() -> AsyncGenerator[ChatCompletionChunk]:
+    """Yield an empty chunk and then fail during stream iteration."""
+    yield ChatCompletionChunk.model_construct(
+        id="chatcmpl-1234567890ABCDEFGHIJKLMNOPQRS",
+        choices=[],
+        created=1700000000,
+        model="deepseek/deepseek-v4.1-flash-1017",
+        object="chat.completion.chunk",
+        system_fingerprint=None,
+    )
+    raise OpenAIError("stream boom")
+
+
+@pytest.mark.usefixtures("evaluation_entity")
+async def test_evaluate_stream_api_error(
+    hass: HomeAssistant, mock_openai_client: AsyncMock
+) -> None:
+    """Test errors while consuming the stream are translated."""
+    mock_openai_client.chat.completions.create = AsyncMock(
+        return_value=_failing_completion()
+    )
+
+    with pytest.raises(
+        HomeAssistantError,
+        match="Error communicating with the OpenRouter API: stream boom",
+    ) as exc_info:
+        await ai_task.async_evaluate(
+            hass,
+            task_name="Delivery",
+            entity_id="ai_task.deepseek_deepseek_v4_1_flash_1017",
+            state="Delivered",
+            questions=QUESTIONS,
+        )
+    assert exc_info.value.translation_key == "api_error"
+
+
+async def test_evaluation_entity_text_only_model(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_openai_client: AsyncMock,
+    mock_open_router_client: AsyncMock,
+) -> None:
+    """Test text-only evaluation models do not advertise attachments."""
+    await setup_integration(hass, mock_config_entry)
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "ai_task_evaluate"),
+        context={"source": SOURCE_USER},
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_INCLUDE_STRUCTURED_MODELS: True}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_MODEL: "openai/gpt-4"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+
+    state = hass.states.get("ai_task.openai_gpt_4")
+    assert state is not None
+    assert state.attributes["supported_features"] == (
+        ai_task.AITaskEntityFeature.EVALUATE
+    )

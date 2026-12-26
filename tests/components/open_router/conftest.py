@@ -135,7 +135,10 @@ def mock_decision_models() -> list[SimpleNamespace]:
             id="typesafe/jev-1.14",
             model_extra={
                 "name": "TypeSafe: Jev 1.14",
-                "architecture": {"output_modalities": ["decisions"]},
+                "architecture": {
+                    "input_modalities": ["text", "image"],
+                    "output_modalities": ["decisions"],
+                },
             },
         )
     ]

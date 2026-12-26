@@ -8,6 +8,7 @@ from python_open_router import OpenRouterError
 
 from homeassistant.components.open_router.const import (
     CONF_INCLUDE_STRUCTURED_MODELS,
+    CONF_INPUT_MODALITIES,
     CONF_OUTPUT_MODALITIES,
     CONF_PROMPT,
     CONF_REASONING,
@@ -500,6 +501,7 @@ async def test_create_ai_task_evaluate(
     assert result["title"] == "OpenAI: GPT-4"
     assert result["data"] == {
         CONF_MODEL: "openai/gpt-4",
+        CONF_INPUT_MODALITIES: ["text"],
         CONF_OUTPUT_MODALITIES: ["text"],
     }
 
@@ -538,6 +540,7 @@ async def test_create_ai_task_evaluate_decision_model(
     assert result["title"] == "TypeSafe: Jev 1.14"
     assert result["data"] == {
         CONF_MODEL: "typesafe/jev-1.14",
+        CONF_INPUT_MODALITIES: ["text", "image"],
         CONF_OUTPUT_MODALITIES: ["decisions"],
     }
 
@@ -627,6 +630,7 @@ async def test_reconfigure_ai_task_evaluate(
     assert result["reason"] == "reconfigure_successful"
     subentry = mock_config_entry.subentries[subentry_id]
     assert subentry.data[CONF_MODEL] == "openai/gpt-oss-20b"
+    assert subentry.data[CONF_INPUT_MODALITIES] == ["text"]
     assert subentry.data[CONF_OUTPUT_MODALITIES] == ["text"]
 
 

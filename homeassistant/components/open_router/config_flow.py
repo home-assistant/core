@@ -36,6 +36,7 @@ from homeassistant.helpers.selector import (
 from . import OpenRouterConfigEntry
 from .const import (
     CONF_INCLUDE_STRUCTURED_MODELS,
+    CONF_INPUT_MODALITIES,
     CONF_OUTPUT_MODALITIES,
     CONF_REASONING,
     CONF_WEB_SEARCH,
@@ -137,7 +138,7 @@ class OpenRouterSubentryFlowHandler(ConfigSubentryFlow):
     def __init__(self) -> None:
         """Initialize the subentry flow."""
         self.models: dict[str, Model] = {}
-        self.decision_models: dict[str, tuple[str, list[str]]] = {}
+        self.decision_models: dict[str, tuple[str, list[str], list[str]]] = {}
 
     async def _get_models(self) -> None:
         """Fetch models from OpenRouter."""
@@ -157,13 +158,17 @@ class OpenRouterSubentryFlowHandler(ConfigSubentryFlow):
         for model in page.data:
             extra: dict[str, Any] = model.model_extra or {}
             architecture: dict[str, Any] = extra.get("architecture") or {}
-            modalities = [
+            input_modalities = [
+                str(modality) for modality in architecture.get("input_modalities", [])
+            ]
+            output_modalities = [
                 str(modality)
                 for modality in architecture.get("output_modalities", ["decisions"])
             ]
             self.decision_models[model.id] = (
                 str(extra.get("name") or model.id),
-                modalities,
+                input_modalities,
+                output_modalities,
             )
 
 
@@ -470,10 +475,15 @@ class AITaskEvaluateFlowHandler(OpenRouterSubentryFlowHandler):
         )
 
     def _async_save_evaluation_model(
-        self, user_input: dict[str, Any], name: str, modalities: list[str]
+        self,
+        user_input: dict[str, Any],
+        name: str,
+        input_modalities: list[str],
+        output_modalities: list[str],
     ) -> SubentryFlowResult:
         """Create or update an evaluation subentry."""
-        user_input[CONF_OUTPUT_MODALITIES] = modalities
+        user_input[CONF_INPUT_MODALITIES] = input_modalities
+        user_input[CONF_OUTPUT_MODALITIES] = output_modalities
         if self._is_new:
             return self.async_create_entry(title=name, data=user_input)
         return self.async_update_and_abort(
@@ -490,8 +500,14 @@ class AITaskEvaluateFlowHandler(OpenRouterSubentryFlowHandler):
         if user_input is not None:
             model_id = user_input[CONF_MODEL]
             if (decision_model := self.decision_models.get(model_id)) is not None:
-                name, modalities = decision_model
-                return self._async_save_evaluation_model(user_input, name, modalities)
+                (
+                    name,
+                    input_modalities,
+                    output_modalities,
+                ) = decision_model
+                return self._async_save_evaluation_model(
+                    user_input, name, input_modalities, output_modalities
+                )
             model = self.models.get(model_id)
             if (
                 self._include_structured_models
@@ -501,6 +517,7 @@ class AITaskEvaluateFlowHandler(OpenRouterSubentryFlowHandler):
                 return self._async_save_evaluation_model(
                     user_input,
                     model.name,
+                    [str(modality) for modality in model.architecture.input_modalities],
                     [
                         str(modality)
                         for modality in model.architecture.output_modalities
@@ -523,7 +540,9 @@ class AITaskEvaluateFlowHandler(OpenRouterSubentryFlowHandler):
 
         options = [
             SelectOptionDict(value=model_id, label=name)
-            for model_id, (name, _modalities) in self.decision_models.items()
+            for model_id, (name, _input_modalities, _output_modalities) in (
+                self.decision_models.items()
+            )
         ]
         if self._include_structured_models:
             options.extend(
