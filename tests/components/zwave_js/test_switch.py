@@ -9,6 +9,7 @@ from zwave_js_server.event import Event
 from zwave_js_server.exceptions import FailedZWaveCommand
 from zwave_js_server.model.node import Node
 
+from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.zwave_js.const import DOMAIN
 from homeassistant.components.zwave_js.helpers import ZwaveValueMatcher
@@ -269,6 +270,65 @@ async def test_indicator_switch_discovery(
     assert (
         entity_registry.async_get_entity_id(SWITCH_DOMAIN, DOMAIN, unique_id)
         == entity_id
+    )
+
+
+async def test_binary_switch_with_multilevel_and_color_switch_discovery(
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    aeotec_smart_switch_7: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test Binary Switch CC is a switch when Multilevel and Color Switch CC exist."""
+    unique_id_prefix = (
+        f"{client.driver.controller.home_id}.{aeotec_smart_switch_7.node_id}"
+    )
+    binary_unique_id = f"{unique_id_prefix}-{CommandClass.SWITCH_BINARY}-0-currentValue"
+    multilevel_unique_id = (
+        f"{unique_id_prefix}-{CommandClass.SWITCH_MULTILEVEL}-0-currentValue"
+    )
+    assert (
+        entity_registry.async_get_entity_id(SWITCH_DOMAIN, DOMAIN, binary_unique_id)
+        == "switch.smart_switch_7"
+    )
+    assert (
+        entity_registry.async_get_entity_id(LIGHT_DOMAIN, DOMAIN, binary_unique_id)
+        is None
+    )
+    assert (
+        entity_registry.async_get_entity_id(LIGHT_DOMAIN, DOMAIN, multilevel_unique_id)
+        == "light.smart_switch_7"
+    )
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "switch_entity_id", "light_entity_id"),
+    [
+        pytest.param(1, None, "light.matrix_office", id="with_color_switch"),
+        pytest.param(5, "switch.matrix_office_5", None, id="with_multilevel_switch"),
+    ],
+)
+async def test_binary_switch_with_color_or_multilevel_switch_discovery(
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    logic_group_zdb5100: Node,
+    integration: MockConfigEntry,
+    endpoint: int,
+    switch_entity_id: str | None,
+    light_entity_id: str | None,
+) -> None:
+    """Test Binary Switch CC is a light only when Color Switch CC exists."""
+    unique_id = (
+        f"{client.driver.controller.home_id}.{logic_group_zdb5100.node_id}"
+        f"-{CommandClass.SWITCH_BINARY}-{endpoint}-currentValue"
+    )
+    assert (
+        entity_registry.async_get_entity_id(SWITCH_DOMAIN, DOMAIN, unique_id)
+        == switch_entity_id
+    )
+    assert (
+        entity_registry.async_get_entity_id(LIGHT_DOMAIN, DOMAIN, unique_id)
+        == light_entity_id
     )
 
 
