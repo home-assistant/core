@@ -6,6 +6,7 @@ import logging
 from typing import Any
 
 import probatio
+from tesla_fleet_api.const import NavigationOrder
 from tesla_fleet_api.exceptions import InvalidResource
 from tesla_fleet_api.tesla import EnergySiteRouter
 from tesla_fleet_api.tesla.powerwall.dispatch import DispatchRoute
@@ -87,6 +88,14 @@ MAX_DISPATCH_POWER = 100000
 MAX_DISPATCH_DURATION = 86400
 
 ENERGY_REMOTE_ACCESS_DISABLED = "energy_remote_access_disabled"
+
+# The Fleet API's trip order numbers; it treats 0 (unknown) as replace
+NAVIGATION_ORDERS = {
+    0: NavigationOrder.REPLACE,
+    1: NavigationOrder.REPLACE,
+    2: NavigationOrder.PREPEND,
+    3: NavigationOrder.APPEND,
+}
 
 
 def async_get_device_and_config_for_service_call(
@@ -258,7 +267,9 @@ def async_setup_services(hass: HomeAssistant) -> None:
             vehicle.api.navigation_gps_request(
                 lat=call.data[TeslemetryServiceArgument.GPS][CONF_LATITUDE],
                 lon=call.data[TeslemetryServiceArgument.GPS][CONF_LONGITUDE],
-                order=call.data.get(TeslemetryServiceArgument.ORDER, 0),
+                order=NAVIGATION_ORDERS[
+                    call.data.get(TeslemetryServiceArgument.ORDER, 0)
+                ],
             ),
         )
 
@@ -273,7 +284,9 @@ def async_setup_services(hass: HomeAssistant) -> None:
                     probatio.Required(CONF_LATITUDE): cv.latitude,
                     probatio.Required(CONF_LONGITUDE): cv.longitude,
                 },
-                probatio.Optional(TeslemetryServiceArgument.ORDER): cv.positive_int,
+                probatio.Optional(TeslemetryServiceArgument.ORDER): probatio.All(
+                    cv.positive_int, probatio.In(NAVIGATION_ORDERS)
+                ),
             }
         ),
     )
