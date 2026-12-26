@@ -4,9 +4,10 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components import axis
-from homeassistant.components.axis.const import CONF_COMPANION
+from homeassistant.components.axis.const import CONF_COMPANION, DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_HOST,
@@ -17,12 +18,15 @@ from homeassistant.const import (
     CONF_USERNAME,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
+from homeassistant.setup import async_setup_component
 
 from .const import (
     API_DISCOVERY_BASIC_DEVICE_INFO,
     BASIC_DEVICE_INFO_COMPANION_RESPONSE,
     BASIC_DEVICE_INFO_RESPONSE,
     DEFAULT_HOST,
+    FORMATTED_MAC,
     MODEL,
     NAME,
 )
@@ -85,6 +89,60 @@ async def test_unload_entry(
 
     assert await hass.config_entries.async_unload(config_entry_setup.entry_id)
     assert config_entry_setup.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_remove_config_entry_device(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    device_registry: dr.DeviceRegistry,
+    config_entry_setup: MockConfigEntry,
+) -> None:
+    """Test only devices other than the device of the entry can be removed."""
+    assert await async_setup_component(hass, "config", {})
+    client = await hass_ws_client(hass)
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, FORMATTED_MAC), config_entry_setup.entry_id
+    )
+    stale_device = device_registry.async_get_or_create(
+        config_entry_id=config_entry_setup.entry_id,
+        identifiers={(DOMAIN, "00:40:8c:65:43:21")},
+    )
+
+    response = await client.remove_device(device.id)
+    assert not response["success"]
+    assert device_registry.async_get(device.id)
+
+    response = await client.remove_device(stale_device.id)
+    assert response["success"]
+    assert not device_registry.async_get(stale_device.id)
+
+
+async def test_remove_config_entry_device_not_loaded(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    device_registry: dr.DeviceRegistry,
+    config_entry_setup: MockConfigEntry,
+) -> None:
+    """Test the device of the entry is also kept while the entry is not loaded."""
+    assert await async_setup_component(hass, "config", {})
+    client = await hass_ws_client(hass)
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, FORMATTED_MAC), config_entry_setup.entry_id
+    )
+    stale_device = device_registry.async_get_or_create(
+        config_entry_id=config_entry_setup.entry_id,
+        identifiers={(DOMAIN, "00:40:8c:65:43:21")},
+    )
+    assert await hass.config_entries.async_unload(config_entry_setup.entry_id)
+
+    response = await client.remove_device(device.id)
+    assert not response["success"]
+    assert "rejected by integration" in response["error"]["message"]
+    assert device_registry.async_get(device.id)
+
+    response = await client.remove_device(stale_device.id)
+    assert response["success"]
+    assert not device_registry.async_get(stale_device.id)
 
 
 @pytest.mark.parametrize("config_entry_version", [1])
