@@ -4,6 +4,7 @@ import asyncio
 import base64
 from collections.abc import Generator
 from dataclasses import asdict
+from datetime import timedelta
 import json
 import logging
 import math
@@ -108,6 +109,7 @@ from homeassistant.helpers import (
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.helpers.update_coordinator import REQUEST_REFRESH_DEFAULT_COOLDOWN
 from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
 
 from . import DASHBOARD_HOST, DASHBOARD_PORT, DASHBOARD_SLUG
 from .common import MockDashboardRefresh
@@ -4282,7 +4284,6 @@ async def test_existing_key_synced_on_reconnect_before_next_dashboard_poll(
     mock_client: APIClient,
     mock_esphome_device: MockESPHomeDeviceType,
     hass_storage: dict[str, Any],
-    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test a reconnect finds a dashboard started since the last failed poll."""
     mac_address = "11:22:33:44:55:aa"
@@ -4338,17 +4339,31 @@ async def test_existing_key_synced_on_reconnect_before_next_dashboard_poll(
         )
         # Let the refresh requested on connect fail, and its cooldown pass
         for _ in range(2):
-            freezer.tick(REQUEST_REFRESH_DEFAULT_COOLDOWN)
-            async_fire_time_changed(hass)
+            async_fire_time_changed(
+                hass,
+                dt_util.utcnow() + timedelta(seconds=REQUEST_REFRESH_DEFAULT_COOLDOWN),
+            )
             await hass.async_block_till_done()
         assert mock_get_devices.await_count == 2
         mock_post_key.assert_not_awaited()
 
-        mock_get_devices.side_effect = None
-        mock_get_devices.return_value = {"configured": [], "importable": []}
-        await device.mock_disconnect(True)
-        await device.mock_connect()
-        await hass.async_block_till_done()
+        dashboard_answers = asyncio.Event()
+
+        async def get_devices() -> dict[str, Any]:
+            await dashboard_answers.wait()
+            return {"configured": [], "importable": []}
+
+        mock_get_devices.side_effect = get_devices
+        # A dashboard that is slow to answer must not block startup
+        try:
+            async with asyncio.timeout(1):
+                await device.mock_disconnect(True)
+                await device.mock_connect()
+                await hass.async_block_till_done()
+            mock_post_key.assert_not_awaited()
+        finally:
+            dashboard_answers.set()
+        await hass.async_block_till_done(wait_background_tasks=True)
 
     assert mock_get_devices.await_count == 3
     mock_post_key.assert_awaited_once_with("test-device", test_key, mac=mac_address)
