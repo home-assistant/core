@@ -3,9 +3,10 @@
 from ipaddress import IPv4Network
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import ClientSessionGenerator
-from telegram.error import TimedOut
+from telegram.error import InvalidToken, TelegramError, TimedOut
 
 from homeassistant.components.telegram_bot.bot import ALLOWED_UPDATES
 from homeassistant.components.telegram_bot.const import DOMAIN
@@ -161,9 +162,17 @@ async def test_webhooks_unauthorized_network(
         mock_remote.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(TimedOut("mock timeout"), id="timed_out"),
+        pytest.param(InvalidToken("Unauthorized"), id="invalid_token"),
+    ],
+)
 async def test_webhooks_deregister_failed(
     hass: HomeAssistant,
     webhook_bot,
+    error: TelegramError,
 ) -> None:
     """Test deregister webhooks."""
 
@@ -173,7 +182,7 @@ async def test_webhooks_deregister_failed(
     with patch(
         "homeassistant.components.telegram_bot.webhooks.Bot.delete_webhook",
     ) as mock_delete_webhook:
-        mock_delete_webhook.side_effect = TimedOut("mock timeout")
+        mock_delete_webhook.side_effect = error
         await hass.config_entries.async_unload(config_entry.entry_id)
 
     mock_delete_webhook.assert_called_once()
