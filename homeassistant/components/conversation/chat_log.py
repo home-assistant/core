@@ -893,18 +893,25 @@ class ChatLog:
         )
 
         if (
-            user_llm_hass_api
-            and self.llm_api is not None
-            and llm_context.agent_id is not None
+            llm_context.agent_id is not None
             and llm_api_key == self._llm_api_key
             and user_extra_system_prompt in (None, self.extra_system_prompt)
         ):
             # Keep the system prompt and tools static between turns, so LLM
             # providers can cache them. Tool calls use the context of this turn.
-            self.llm_api.llm_context = llm_context
+            # This also applies when no LLM API is selected: the prompt would
+            # otherwise be re-rendered on every turn, and the appended current
+            # time changes between turns, which breaks providers that bind
+            # earlier thinking blocks to the system prompt (e.g. Anthropic
+            # preserved thinking rejects the follow-up request).
+            if self.llm_api is not None:
+                self.llm_api.llm_context = llm_context
             self.llm_input_provided_index = len(self.content)
             self.async_trace(
-                {"messages": list(self.content), "tools": self.llm_api.tools}
+                {
+                    "messages": list(self.content),
+                    "tools": self.llm_api.tools if self.llm_api else None,
+                }
             )
             return
 
@@ -966,10 +973,12 @@ class ChatLog:
         if llm_api:
             prompt_parts.append(llm_api.api_prompt)
 
-        # Append current date and time to the prompt if the
-        # corresponding tool is not provided
+        # Append current date and time to the prompt if the agent uses an
+        # LLM API and the corresponding tool is not provided. Without an
+        # LLM API the prompt is kept static between turns, so appending
+        # the time here would leave a stale time in the prompt.
         llm_tools: list[llm.Tool] = llm_api.tools if llm_api else []
-        if not any(tool.name.endswith("GetDateTime") for tool in llm_tools):
+        if llm_api and not any(tool.name.endswith("GetDateTime") for tool in llm_tools):
             prompt_parts.append(
                 await self._async_expand_prompt_template(
                     llm_context,

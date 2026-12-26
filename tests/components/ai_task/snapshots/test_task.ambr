@@ -2,10 +2,7 @@
 # name: test_run_data_task_updates_chat_log
   list([
     dict({
-      'content': '''
-        You are a Home Assistant expert and help users with their tasks.
-        Current time is 15:59:00. Today's date is 2025-06-14.
-      ''',
+      'content': 'You are a Home Assistant expert and help users with their tasks.',
       'created': HAFakeDatetime(2025, 6, 14, 22, 59, tzinfo=datetime.timezone.utc),
       'role': 'system',
     }),
