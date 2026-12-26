@@ -257,12 +257,18 @@ class TeslemetryStreamingUpdateEntity(
     def _async_handle_software_update_version(self, value: str | None) -> None:
         """Handle software update version."""
 
+        previous_version = self._attr_latest_version
         self._pending_cleared = not value or value == " "
         self._attr_latest_version = (
             self._attr_installed_version if self._pending_cleared else value
         )
         if self._pending_cleared:
             self._async_end_update()
+        elif value != previous_version:
+            # Restored progress belongs to the version it was stored with.
+            self._restored_percentage = None
+            if self._scheduled_start is None:
+                self._scheduled = False
         self._async_update_progress()
         self.async_write_ha_state()
 

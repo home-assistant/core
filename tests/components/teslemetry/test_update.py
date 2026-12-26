@@ -310,6 +310,65 @@ async def test_update_streaming_restore(
     assert state.attributes["update_percentage"] is None
 
 
+@pytest.mark.parametrize(
+    ("data", "expected_in_progress"),
+    [
+        pytest.param(
+            {Signal.SOFTWARE_UPDATE_VERSION: "2025.3.1"}, False, id="version_only"
+        ),
+        pytest.param(
+            {
+                Signal.SOFTWARE_UPDATE_SCHEDULED_START_TIME: 1735689600,
+                Signal.SOFTWARE_UPDATE_VERSION: "2025.3.1",
+            },
+            True,
+            id="version_and_schedule",
+        ),
+    ],
+)
+async def test_update_streaming_restore_superseded_version(
+    hass: HomeAssistant,
+    mock_vehicle_data: AsyncMock,
+    mock_add_listener: AsyncMock,
+    data: dict[Signal, Any],
+    expected_in_progress: bool,
+) -> None:
+    """Test restored progress is not applied to a different pending version."""
+
+    mock_vehicle_data.return_value = VEHICLE_DATA_ALT
+    entity_id = "update.test_update"
+    mock_restore_cache(
+        hass,
+        (
+            State(
+                entity_id,
+                STATE_ON,
+                attributes={
+                    "in_progress": True,
+                    "update_percentage": 42,
+                    "installed_version": "2025.1.1",
+                    "latest_version": "2025.2.1",
+                },
+            ),
+        ),
+    )
+    await setup_platform(hass, [Platform.UPDATE])
+
+    mock_add_listener.send(
+        {
+            "vin": VEHICLE_DATA_ALT["response"]["vin"],
+            "data": data,
+            "createdAt": "2024-10-04T10:45:17.537Z",
+        }
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state.attributes["latest_version"] == "2025.3.1"
+    assert state.attributes["in_progress"] is expected_in_progress
+    assert state.attributes["update_percentage"] is None
+
+
 @pytest.mark.parametrize("installed_version", ["2026.26.1", "2026.32.1"])
 async def test_update_streaming_restore_completed_not_in_progress(
     hass: HomeAssistant,
