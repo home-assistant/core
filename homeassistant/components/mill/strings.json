@@ -1,11 +1,13 @@
 {
   "config": {
     "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_account%]"
+      "already_configured": "[%key:common::config_flow::abort::already_configured_account%]",
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]"
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]"
     },
+    "flow_title": "{name}",
     "step": {
       "cloud": {
         "data": {
@@ -24,6 +26,9 @@
           "connection_type": "Select connection type"
         },
         "description": "Select connection type. Local requires generation 3 heaters"
+      },
+      "zeroconf_confirm": {
+        "description": "Do you want to set up the Mill heater at {ip_address}?"
       }
     }
   },
