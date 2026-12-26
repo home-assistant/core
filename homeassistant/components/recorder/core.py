@@ -1187,13 +1187,22 @@ class Recorder(threading.Thread):
         entity_removed = not event.data.get("new_state")
         entity_id = event.data["entity_id"]
 
-        dbstate = States.from_event(event)
-        old_state = event.data["old_state"]
+        if not entity_id:
+            return
 
+        shared_attrs_bytes = state_attributes_manager.serialize_from_event(event)
+        states_manager = self.states_manager
+        old_state = event.data["old_state"]
+        if shared_attrs_bytes is not None and states_manager.coalesce_report(
+            entity_id, old_state, event.data["new_state"], shared_attrs_bytes
+        ):
+            self._event_session_has_pending_writes = True
+            return
+
+        dbstate = States.from_event(event)
         assert self.event_session is not None
         session = self.event_session
 
-        states_manager = self.states_manager
         if pending_state := states_manager.pop_pending(entity_id):
             dbstate.old_state = pending_state
             if old_state:
@@ -1204,15 +1213,17 @@ class Recorder(threading.Thread):
                 states_manager.update_pending_last_reported(
                     old_state_id, old_state.last_reported_timestamp
                 )
+        if shared_attrs_bytes is None:
+            # The next state must not link across a serialization failure.
+            self._event_session_has_pending_writes = True
+            return
+        if not shared_attrs_bytes:
+            shared_attrs_bytes = b"{}"
+
         if entity_removed:
             dbstate.state = None
         else:
             states_manager.add_pending(entity_id, dbstate)
-
-        if entity_id is None or not (
-            shared_attrs_bytes := state_attributes_manager.serialize_from_event(event)
-        ):
-            return
 
         # Map the entity_id to the StatesMeta table
         if pending_states_meta := states_meta_manager.get_pending(entity_id):

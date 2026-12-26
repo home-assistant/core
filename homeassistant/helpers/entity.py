@@ -259,6 +259,7 @@ class StateInfo(TypedDict):
     """State info."""
 
     unrecorded_attributes: frozenset[str]
+    coalesce_unrecorded_attributes: NotRequired[bool]
 
 
 class EntityPlatformState(Enum):
@@ -595,6 +596,8 @@ class Entity(
     # Additional integration specific attributes to exclude from recording, set by
     # platforms, e.g. a derived class in hue.light
     _unrecorded_attributes: frozenset[str] = frozenset()
+    # Opt in only when history consumers do not need each individual report.
+    _coalesce_unrecorded_attributes: bool = False
     # Union of _entity_component_unrecorded_attributes and _unrecorded_attributes,
     # set automatically by __init_subclass__
     __combined_unrecorded_attributes: frozenset[str] = (
@@ -1627,6 +1630,8 @@ class Entity(
         self._state_info = {
             "unrecorded_attributes": self.__combined_unrecorded_attributes
         }
+        if self._coalesce_unrecorded_attributes:
+            self._state_info["coalesce_unrecorded_attributes"] = True
 
         if self.registry_entry is not None:
             # This is an assert as it should never happen, but helps in tests

@@ -9,6 +9,7 @@ from pytest_homeassistant.common import (
     assert_setup_component,
     get_fixture_path,
 )
+from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 
 from homeassistant import config as hass_config
 from homeassistant.components.filter.const import (
@@ -790,6 +791,37 @@ def test_time_sma_window() -> None:
     # a value counts from its own timestamp until the next sample, and the value
     # that left the window last covers the stretch before the oldest sample in it
     assert filtered == [10, 10, 15, 25, 35, 50, 52.5]
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_reload_replays_repeated_samples(hass: HomeAssistant) -> None:
+    """A low-pass filter needs each sample even when the reading stays equal."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        options={
+            CONF_NAME: DEFAULT_NAME,
+            CONF_ENTITY_ID: "sensor.source",
+            CONF_FILTER_NAME: "lowpass",
+            CONF_FILTER_WINDOW_SIZE: 4,
+            "time_constant": 10,
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    for seen, value in enumerate(("10", "20", "20", "20")):
+        hass.states.async_set(
+            "sensor.source",
+            value,
+            {"last_seen": seen},
+            state_info={"unrecorded_attributes": frozenset({"last_seen"})},
+        )
+        await async_wait_recording_done(hass)
+
+    assert hass.states.get("sensor.filtered_sensor").state == "12.71"
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.filtered_sensor").state == "12.71"
 
 
 async def test_reload(recorder_mock: Recorder, hass: HomeAssistant) -> None:
