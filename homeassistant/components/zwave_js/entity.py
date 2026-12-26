@@ -17,7 +17,7 @@ from zwave_js_server.model.value import (
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.device_registry import ChildDeviceInfo, DeviceInfo
+from homeassistant.helpers.device_registry import ChildDeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity, EntityDescription
 from homeassistant.helpers.typing import Undefined
@@ -105,10 +105,10 @@ class ZWaveBaseEntity(Entity):
 
     @property
     @override
-    def device_info(self) -> DeviceInfo | ChildDeviceInfo | None:
+    def device_info(self) -> ChildDeviceInfo | None:
         """Return device info for this entity."""
         if (endpoint_device := self._endpoint_device) is None:
-            return DeviceInfo(identifiers={get_device_id(self.driver, self.info.node)})
+            return None
         parent_device_id = dr.async_get_device_id_by_identifier(
             self.hass,
             get_device_id(self.driver, self.info.node),
@@ -117,6 +117,16 @@ class ZWaveBaseEntity(Entity):
         return get_device_info(
             self.driver, self.info.node, endpoint_device, parent_device_id
         )
+
+    @override
+    async def async_prepare_to_add_to_hass(self) -> None:
+        """Use the node device, which is registered before discovery."""
+        await super().async_prepare_to_add_to_hass()
+        if self._endpoint_device is None:
+            self.device_entry = dr.async_get(self.hass).async_get_device_by_identifier(
+                get_device_id(self.driver, self.info.node),
+                self.config_entry.entry_id,
+            )
 
     @callback
     def on_value_update(self) -> None:
