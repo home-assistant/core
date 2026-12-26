@@ -39,6 +39,7 @@
     }
   },
   "services": {
+    "add_to_playlist": { "service": "mdi:playlist-plus" },
     "clear_sleep_timer": { "service": "mdi:sleep-off" },
     "get_library": { "service": "mdi:music-box-multiple" },
     "get_queue": { "service": "mdi:playlist-music" },
