@@ -707,7 +707,7 @@ async def test_entity_id_changed_before_templates_start(
 
 
 def _trigger_config(name: str) -> dict:
-    config = _config("sensor", name=name, state="{{ 1 }}")
+    config = _config("sensor", name=name, state="{{ 1 }}", icon="{{ 'mdi:stove' }}")
     config["template"]["trigger"] = {"platform": "event", "event_type": "test_event"}
     return config
 
@@ -717,7 +717,7 @@ def _trigger_config(name: str) -> dict:
     [pytest.param(_reload, id="reload"), pytest.param(_restart, id="restart")],
 )
 @pytest.mark.parametrize(
-    ("config", "custom_name", "friendly_name", "restored_name"),
+    ("config", "custom_name", "friendly_name", "original_name"),
     [
         pytest.param(
             _trigger_config("{{ trigger.event.data.name }}"),
@@ -738,6 +738,7 @@ def _trigger_config(name: str) -> dict:
                 "sensor",
                 name="{{ this.attributes.get('room', 'Unknown') }}",
                 state="{{ 1 }}",
+                icon="{{ 'mdi:stove' }}",
                 attributes={"room": "Kitchen"},
             ),
             None,
@@ -746,7 +747,12 @@ def _trigger_config(name: str) -> dict:
             id="state_this",
         ),
         pytest.param(
-            _config("sensor", name="{{ 'Kitchen' }}", state="{{ 1 }}"),
+            _config(
+                "sensor",
+                name="{{ 'Kitchen' }}",
+                state="{{ 1 }}",
+                icon="{{ 'mdi:stove' }}",
+            ),
             "My kitchen",
             "My kitchen",
             "Kitchen",
@@ -754,16 +760,16 @@ def _trigger_config(name: str) -> dict:
         ),
     ],
 )
-async def test_custom_name_not_restored_as_original_name(
+async def test_restored_name(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     config: dict,
     custom_name: str | None,
     friendly_name: str,
-    restored_name: str | None,
+    original_name: str | None,
     apply_config: Callable[[HomeAssistant, dict], Awaitable[None]],
 ) -> None:
-    """Test a custom name does not become the original name of an entity."""
+    """Test the name of an entity after a reload or restart."""
     assert await async_setup_component(hass, DOMAIN, config)
     await hass.async_start()
     await hass.async_block_till_done()
@@ -789,8 +795,9 @@ async def test_custom_name_not_restored_as_original_name(
     await apply_config(hass, config)
 
     assert "My kitchen" not in original_names
-    assert entity_registry.async_get("sensor.test").original_name == restored_name
+    assert entity_registry.async_get("sensor.test").original_name == original_name
     assert friendly_names == {friendly_name}
+    assert hass.states.get("sensor.test").attributes["icon"] == "mdi:stove"
 
     hass.bus.async_fire("test_event", {"name": "Kitchen"})
     await hass.async_block_till_done()

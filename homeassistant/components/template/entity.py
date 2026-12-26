@@ -463,7 +463,7 @@ class AbstractTemplateEntity(Entity):
                 or attr not in last_state.attributes
             ):
                 continue
-            # The friendly name is the custom name if there is one
+            # With a custom name, the friendly name does not contain the original name
             if (
                 conf_key == CONF_NAME
                 and self.registry_entry is not None
