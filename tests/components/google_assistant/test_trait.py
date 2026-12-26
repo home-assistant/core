@@ -4564,6 +4564,89 @@ async def test_media_state(hass: HomeAssistant, state) -> None:
     }
 
 
+TUNED_TV_ATTRIBUTES = {
+    EntityStateAttribute.DEVICE_CLASS: media_player.MediaPlayerDeviceClass.TV,
+    MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE: MediaType.CHANNEL,
+    MediaPlayerEntityStateAttribute.MEDIA_CHANNEL: "6",
+}
+
+
+@pytest.mark.parametrize(
+    ("state", "attributes", "activity_state", "playback_state"),
+    [
+        pytest.param(STATE_ON, TUNED_TV_ATTRIBUTES, "ACTIVE", "STOPPED", id="tuned_tv"),
+        pytest.param(
+            STATE_ON,
+            TUNED_TV_ATTRIBUTES | {MediaPlayerEntityStateAttribute.MEDIA_CHANNEL: None},
+            "STANDBY",
+            "STOPPED",
+            id="no_channel",
+        ),
+        pytest.param(
+            STATE_ON,
+            TUNED_TV_ATTRIBUTES | {MediaPlayerEntityStateAttribute.MEDIA_CHANNEL: ""},
+            "STANDBY",
+            "STOPPED",
+            id="empty_channel",
+        ),
+        pytest.param(
+            STATE_ON,
+            TUNED_TV_ATTRIBUTES
+            | {MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE: MediaType.APP},
+            "STANDBY",
+            "STOPPED",
+            id="app_with_leftover_channel",
+        ),
+        pytest.param(
+            STATE_ON,
+            TUNED_TV_ATTRIBUTES
+            | {
+                EntityStateAttribute.DEVICE_CLASS: (
+                    media_player.MediaPlayerDeviceClass.RECEIVER
+                )
+            },
+            "STANDBY",
+            "STOPPED",
+            id="receiver",
+        ),
+        pytest.param(
+            STATE_ON,
+            TUNED_TV_ATTRIBUTES | {EntityStateAttribute.DEVICE_CLASS: None},
+            "STANDBY",
+            "STOPPED",
+            id="no_device_class",
+        ),
+        pytest.param(STATE_OFF, TUNED_TV_ATTRIBUTES, "INACTIVE", "STOPPED", id="off"),
+        pytest.param(STATE_IDLE, TUNED_TV_ATTRIBUTES, "STANDBY", "STOPPED", id="idle"),
+        pytest.param(
+            STATE_STANDBY, TUNED_TV_ATTRIBUTES, "STANDBY", "STOPPED", id="standby"
+        ),
+        pytest.param(
+            STATE_PAUSED, TUNED_TV_ATTRIBUTES, "STANDBY", "PAUSED", id="paused"
+        ),
+        pytest.param(
+            STATE_PLAYING, TUNED_TV_ATTRIBUTES, "ACTIVE", "PLAYING", id="playing"
+        ),
+    ],
+)
+async def test_media_state_tv_channel(
+    hass: HomeAssistant,
+    state: str,
+    attributes: dict[str, Any],
+    activity_state: str,
+    playback_state: str,
+) -> None:
+    """Test the MediaStateTrait reports a TV tuned to a channel as active."""
+    trt = trait.MediaStateTrait(
+        hass, State("media_player.tv", state, attributes), BASIC_CONFIG
+    )
+
+    assert trt.query_attributes() == {
+        "activityState": activity_state,
+        "playbackState": playback_state,
+    }
+
+
 async def test_channel(hass: HomeAssistant) -> None:
     """Test Channel trait support."""
     assert helpers.get_google_type(media_player.DOMAIN, None) is not None
