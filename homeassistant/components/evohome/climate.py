@@ -38,8 +38,7 @@ from .helpers import as_snake_case, unique_zone_id
 
 _LOGGER = logging.getLogger(__name__)
 
-# The vendor's servers don't handle queued requests well
-PARALLEL_UPDATES = 1
+PARALLEL_UPDATES = 0
 
 PRESET_CUSTOM = "Custom"
 
