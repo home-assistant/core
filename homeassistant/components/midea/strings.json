@@ -1080,6 +1080,33 @@
       },
       "water_temperature": {
         "name": "Water temperature"
+      },
+      "working_mode": {
+        "name": "Wash program",
+        "state": {
+          "90min": "90-minute wash",
+          "auto_wash": "Auto wash",
+          "bowl_wash": "Bowl wash",
+          "cloud_wash": "Cloud wash",
+          "eco_wash": "Eco wash",
+          "fast_wash": "Quick wash",
+          "fruit_wash": "Fruit wash",
+          "germ": "Sanitizing",
+          "glass_wash": "Glass wash",
+          "hot_pot_wash": "Hot pot wash",
+          "hour_wash": "One-hour wash",
+          "kill_germ": "High-temperature sanitizing",
+          "less_wash": "Light wash",
+          "none": "No program selected",
+          "oil_net_wash": "Grease filter wash",
+          "quiet_night_wash": "Quiet night wash",
+          "sea_food_wash": "Seafood wash",
+          "self_clean": "Self-cleaning",
+          "self_define": "Custom wash",
+          "soak_wash": "Soak wash",
+          "standard_wash": "Standard wash",
+          "strong_wash": "Intensive wash"
+        }
       }
     },
     "switch": {
