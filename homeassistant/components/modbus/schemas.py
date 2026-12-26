@@ -422,6 +422,10 @@ CLIMATE_SCHEMA = probatio.All(
     ensure_and_check_conflicting_scales_and_offsets,
 )
 
+COVER_STATE_SCHEMA = probatio.All(
+    probatio.EnsureList(), [cv.positive_int], probatio.Length(min=1)
+)
+
 COVERS_SCHEMA = BASE_COMPONENT_SCHEMA.extend(
     {
         probatio.Optional(
@@ -434,10 +438,10 @@ COVERS_SCHEMA = BASE_COMPONENT_SCHEMA.extend(
             ]
         ),
         probatio.Optional(CONF_DEVICE_CLASS): COVER_DEVICE_CLASSES_SCHEMA,
-        probatio.Optional(CONF_STATE_CLOSED, default=0): cv.positive_int,
-        probatio.Optional(CONF_STATE_CLOSING, default=3): cv.positive_int,
-        probatio.Optional(CONF_STATE_OPEN, default=1): cv.positive_int,
-        probatio.Optional(CONF_STATE_OPENING, default=2): cv.positive_int,
+        probatio.Optional(CONF_STATE_CLOSED, default=0): COVER_STATE_SCHEMA,
+        probatio.Optional(CONF_STATE_CLOSING, default=3): COVER_STATE_SCHEMA,
+        probatio.Optional(CONF_STATE_OPEN, default=1): COVER_STATE_SCHEMA,
+        probatio.Optional(CONF_STATE_OPENING, default=2): COVER_STATE_SCHEMA,
         probatio.Optional(CONF_STATUS_REGISTER): cv.positive_int,
         probatio.Optional(
             CONF_STATUS_REGISTER_TYPE,
