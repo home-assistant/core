@@ -1357,7 +1357,7 @@
     'state': 'off',
   })
 # ---
-# name: test_switches[inovelli_vtm30][switch.white_series_onoff_switch_switch_load_control-entry]
+# name: test_switches[inovelli_vtm30][switch.inovelli_on_off_switch_switch_load_control-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1371,7 +1371,7 @@
     'disabled_by': None,
     'domain': 'switch',
     'entity_category': None,
-    'entity_id': 'switch.white_series_onoff_switch_switch_load_control',
+    'entity_id': 'switch.inovelli_on_off_switch_switch_load_control',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1394,14 +1394,14 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_switches[inovelli_vtm30][switch.white_series_onoff_switch_switch_load_control-state]
+# name: test_switches[inovelli_vtm30][switch.inovelli_on_off_switch_switch_load_control-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'outlet',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Switch (Load Control)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch Switch (Load Control)',
     }),
     'context': <ANY>,
-    'entity_id': 'switch.white_series_onoff_switch_switch_load_control',
+    'entity_id': 'switch.inovelli_on_off_switch_switch_load_control',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -2823,6 +2823,57 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'off',
+  })
+# ---
+# name: test_switches[mock_tv][switch.mock_tv_power-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000C8-MatterNodeDevice')]>,
+    'disabled_by': None,
+    'domain': 'switch',
+    'entity_category': None,
+    'entity_id': 'switch.mock_tv_power',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Power',
+    'options': dict({
+    }),
+    'original_device_class': <SwitchDeviceClass.SWITCH: 'switch'>,
+    'original_icon': None,
+    'original_name': 'Power',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'power',
+    'unique_id': '00000000000004D2-00000000000000C8-MatterNodeDevice-1-MatterPowerToggle-6-0',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_switches[mock_tv][switch.mock_tv_power-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'switch',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mock TV Power',
+    }),
+    'context': <ANY>,
+    'entity_id': 'switch.mock_tv_power',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'on',
   })
 # ---
 # name: test_switches[mock_window_covering_full][switch.mock_full_window_covering_reverse_motor_direction-entry]

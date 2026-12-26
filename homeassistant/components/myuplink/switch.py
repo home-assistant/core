@@ -16,6 +16,9 @@ from .coordinator import MyUplinkConfigEntry, MyUplinkDataCoordinator
 from .entity import MyUplinkEntity, async_add_device_entities
 from .helpers import find_matching_platform, skip_entity, transform_model_series
 
+# Send one command at a time to the API
+PARALLEL_UPDATES = 1
+
 CATEGORY_BASED_DESCRIPTIONS: dict[str, dict[str, SwitchEntityDescription]] = {
     F_SERIES: {
         "50004": SwitchEntityDescription(

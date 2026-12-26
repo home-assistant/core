@@ -13,20 +13,8 @@ from homeassistant.const import (
     CONF_USERNAME,
     CONF_VERIFY_SSL,
 )
-from homeassistant.helpers.selector import (
-    SelectSelector,
-    SelectSelectorConfig,
-    SelectSelectorMode,
-)
 
-from .const import (
-    CONF_DHCP_SOFTWARE,
-    DEFAULT_DHCP_SOFTWARE,
-    DEFAULT_SSL,
-    DEFAULT_VERIFY_SSL,
-    DHCP_SOFTWARES,
-    DOMAIN,
-)
+from .const import DEFAULT_SSL, DEFAULT_VERIFY_SSL, DOMAIN
 from .coordinator import async_create_client
 
 STEP_USER_DATA_SCHEMA = probatio.Schema(
@@ -36,15 +24,6 @@ STEP_USER_DATA_SCHEMA = probatio.Schema(
         probatio.Required(probatio.Secret(CONF_PASSWORD)): str,
         probatio.Optional(CONF_SSL, default=DEFAULT_SSL): bool,
         probatio.Optional(CONF_VERIFY_SSL, default=DEFAULT_VERIFY_SSL): bool,
-        probatio.Required(
-            CONF_DHCP_SOFTWARE, default=DEFAULT_DHCP_SOFTWARE
-        ): SelectSelector(
-            SelectSelectorConfig(
-                options=DHCP_SOFTWARES,
-                translation_key="dhcp_software",
-                mode=SelectSelectorMode.DROPDOWN,
-            )
-        ),
     }
 )
 
@@ -52,7 +31,7 @@ STEP_USER_DATA_SCHEMA = probatio.Schema(
 class UbusConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for OpenWrt (ubus)."""
 
-    VERSION = 1
+    VERSION = 2
 
     async def _async_validate_connection(self, data: dict[str, Any]) -> None:
         """Validate that we can log in to the router with the given configuration."""

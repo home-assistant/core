@@ -27,6 +27,7 @@ from boschshcpy import (
     SHCHeatingCircuit,
     SHCInformation,
     SHCIntrusionSystem,
+    SHCLight,
     SHCLightControl,
     SHCLightSwitch,
     SHCLightSwitchBSM,
@@ -118,6 +119,8 @@ _EMPTY_DEVICE_BUCKETS: dict[str, Any] = {
         "camera_outdoor_gen2",
         "climate_controls",
         "heating_circuits",
+        "hue_lights",
+        "ledvance_lights",
         "light_switches_bsm",
         "micromodule_blinds",
         "micromodule_dimmers",
@@ -776,6 +779,42 @@ def micromodule_dimmer_device(
         if supports_dimmer_configuration
         else None
     )
+    return device
+
+
+def color_light_device(
+    device_id: str = "hdm:HueBridge:light1",
+    name: str = "Hue light",
+    binarystate: bool = False,
+    brightness: int = 0,
+    color: int = 0,
+    hs_color: tuple[float, float] | None = None,
+    supports_brightness: bool = True,
+    supports_color_temp: bool = False,
+    supports_color_hsb: bool = False,
+    min_color_temperature: int = 153,
+    max_color_temperature: int = 500,
+) -> SHCLight:
+    """Build a minimal device double for the hue_lights/ledvance_lights buckets."""
+    device = create_autospec(SHCLight, instance=True, spec_set=True)
+    device.name = name
+    device.id = device_id
+    device.root_device_id = "test-mac"
+    device.serial = f"serial-{device_id}"
+    device.manufacturer = "Signify"
+    device.device_model = "HUE_LIGHT"
+    device.device_services = []
+    device.deleted = False
+    device.status = "AVAILABLE"
+    device.binarystate = binarystate
+    device.brightness = brightness
+    device.color = color
+    device.hs_color = hs_color
+    device.supports_brightness = supports_brightness
+    device.supports_color_temp = supports_color_temp
+    device.supports_color_hsb = supports_color_hsb
+    device.min_color_temperature = min_color_temperature
+    device.max_color_temperature = max_color_temperature
     return device
 
 

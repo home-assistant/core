@@ -8,9 +8,11 @@
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -66,9 +68,11 @@
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:coffee-maker',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -1021,9 +1025,11 @@
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -1079,9 +1085,11 @@
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:pot-steam-outline',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -1116,9 +1124,11 @@
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -1174,9 +1184,11 @@
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:pot-steam-outline',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -2111,9 +2123,11 @@
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -2169,9 +2183,11 @@
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:turbine',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -2851,9 +2867,11 @@
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -2909,9 +2927,11 @@
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:fridge-outline',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -2946,9 +2966,11 @@
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -3004,9 +3026,11 @@
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:fridge-outline',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -3860,9 +3884,11 @@
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -3918,9 +3944,11 @@
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:pot-steam-outline',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -5100,9 +5128,11 @@
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -5158,9 +5188,11 @@
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:fridge-industrial-outline',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -5253,9 +5285,11 @@
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -5311,9 +5345,11 @@
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:turbine',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -5885,9 +5921,11 @@
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -5943,9 +5981,11 @@
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:chef-hat',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -7832,9 +7872,11 @@
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -7890,9 +7932,11 @@
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:fridge-industrial-outline',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -7985,9 +8029,11 @@
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -8043,9 +8089,11 @@
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:washing-machine',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -9113,9 +9161,11 @@
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -9171,9 +9221,11 @@
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:fridge-industrial-outline',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -9266,9 +9318,11 @@
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -9324,9 +9378,11 @@
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:turbine',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -9898,9 +9954,11 @@
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -9956,9 +10014,11 @@
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:chef-hat',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -11845,9 +11905,11 @@
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -11903,9 +11965,11 @@
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:fridge-industrial-outline',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -11998,9 +12062,11 @@
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -12056,9 +12122,11 @@
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:washing-machine',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -13126,9 +13194,11 @@
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -13184,9 +13254,11 @@
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:fridge-industrial-outline',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -13279,9 +13351,11 @@
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -13337,9 +13411,11 @@
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:turbine',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -13911,9 +13987,11 @@
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -13969,9 +14047,11 @@
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:chef-hat',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -15858,9 +15938,11 @@
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -15916,9 +15998,11 @@
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:fridge-industrial-outline',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -16011,9 +16095,11 @@
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -16069,9 +16155,11 @@
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:washing-machine',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -17784,9 +17872,11 @@
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
@@ -17842,9 +17932,11 @@
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:robot-vacuum',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'autocleaning',
+        'default',
         'failure',
         'idle',
         'in_use',
+        'locked',
         'not_connected',
         'off',
         'on',
