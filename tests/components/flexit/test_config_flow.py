@@ -210,7 +210,7 @@ async def test_form_shared_link_conflict(
     hass: HomeAssistant,
     mock_get_temporary_modbus_unit: MagicMock,
 ) -> None:
-    """Test an incompatible shared connection is a connection error."""
+    """Test an incompatible shared connection is reported as in use."""
     temporary_unit = mock_get_temporary_modbus_unit.side_effect
     mock_get_temporary_modbus_unit.side_effect = ModbusDeviceInUseError
 
@@ -225,7 +225,7 @@ async def test_form_shared_link_conflict(
     )
 
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "cannot_connect"}
+    assert result["errors"] == {"base": "device_in_use"}
 
     mock_get_temporary_modbus_unit.side_effect = temporary_unit
     result = await hass.config_entries.flow.async_configure(

@@ -1,6 +1,7 @@
 """Fixtures for tests."""
 
 from collections.abc import Generator
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -10,12 +11,21 @@ from requests_mock import Mocker
 from homeassistant.components.ecobee import ECOBEE_API_KEY, ECOBEE_REFRESH_TOKEN
 
 
+@pytest.fixture
+def thermostat_data() -> dict[str, Any]:
+    """Return thermostat API payload."""
+    return load_json_object_fixture("ecobee-data.json", "ecobee")
+
+
 @pytest.fixture(autouse=True)
-def requests_mock_fixture(requests_mock: Mocker) -> None:
+def requests_mock_fixture(
+    requests_mock: Mocker,
+    thermostat_data: dict[str, Any],
+) -> None:
     """Fixture to provide a requests mocker."""
     requests_mock.get(
         "https://api.ecobee.com/1/thermostat",
-        text=load_fixture("ecobee/ecobee-data.json"),
+        json=thermostat_data,
     )
     requests_mock.post(
         "https://api.ecobee.com/token",

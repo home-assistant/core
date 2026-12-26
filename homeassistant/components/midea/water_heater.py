@@ -14,9 +14,9 @@ from homeassistant.components.water_heater import (
     WaterHeaterEntity,
     WaterHeaterEntityDescription,
     WaterHeaterEntityFeature,
+    WaterHeaterServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_TEMPERATURE,
     PRECISION_HALVES,
     PRECISION_WHOLE,
     STATE_OFF,
@@ -156,10 +156,8 @@ class MideaWaterHeater(MideaEntity, WaterHeaterEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Midea Water Heater set temperature."""
-        if ATTR_TEMPERATURE not in kwargs:
-            return  # pragma: no cover
         with midea_api_call():
-            temperature = float(kwargs[ATTR_TEMPERATURE])
+            temperature = float(kwargs[WaterHeaterServiceArgument.TEMPERATURE])
             self._device.set_attribute("target_temperature", temperature)
 
     @override
@@ -252,10 +250,8 @@ class MideaC3WaterHeater(MideaWaterHeater):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Midea C3 Water Heater set temperature."""
-        if ATTR_TEMPERATURE not in kwargs:
-            return  # pragma: no cover
         with midea_api_call():
-            temperature = float(kwargs[ATTR_TEMPERATURE])
+            temperature = float(kwargs[WaterHeaterServiceArgument.TEMPERATURE])
             self._device.set_attribute(C3Attributes.dhw_target_temp, temperature)
 
     @property
@@ -353,10 +349,8 @@ class MideaE6WaterHeater(MideaWaterHeater):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Midea E6 Water Heater set temperature."""
-        if ATTR_TEMPERATURE not in kwargs:
-            return  # pragma: no cover
         with midea_api_call():
-            temperature = float(kwargs[ATTR_TEMPERATURE])
+            temperature = float(kwargs[WaterHeaterServiceArgument.TEMPERATURE])
             self._device.set_attribute(self._target_temperature_attr, temperature)
 
     @property

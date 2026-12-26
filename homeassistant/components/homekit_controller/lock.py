@@ -7,7 +7,7 @@ from aiohomekit.model.services import Service, ServicesTypes
 
 from homeassistant.components.lock import LockEntity, LockState
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_BATTERY_LEVEL, STATE_UNKNOWN, Platform
+from homeassistant.const import STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -137,6 +137,6 @@ class HomeKitLock(HomeKitEntity, LockEntity):
 
         battery_level = self.service.value(CharacteristicsTypes.BATTERY_LEVEL)
         if battery_level:
-            attributes[ATTR_BATTERY_LEVEL] = battery_level
+            attributes["battery_level"] = battery_level
 
         return attributes

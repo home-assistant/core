@@ -5,6 +5,7 @@
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "device_in_use": "This connection is already in use with different Modbus link settings. All devices on one connection must use the same settings.",
       "invalid_integer": "Enter a whole number.",
       "same_unit": "The ventilation and heat pump unit IDs must be different."
     },
@@ -211,6 +212,15 @@
       "domestic_hot_water_temperature_setpoint": {
         "name": "Domestic hot water temperature setpoint"
       },
+      "heating_boost_duration": {
+        "name": "Heating boost duration"
+      },
+      "heating_boost_temperature_increase": {
+        "name": "Heating boost temperature increase"
+      },
+      "party_duration": {
+        "name": "Party duration"
+      },
       "room_temperature_setpoint": {
         "name": "Room temperature setpoint"
       }
@@ -304,6 +314,9 @@
           "starting_compressor": "Starting compressor"
         }
       },
+      "heat_pump_status_end": {
+        "name": "Heat pump status end"
+      },
       "heating_stage_operating_hours": {
         "name": "Heating stage {stage} operating hours"
       },
@@ -393,6 +406,14 @@
       },
       "total_conveyed_air_volume": {
         "name": "Total conveyed air volume"
+      }
+    },
+    "switch": {
+      "bathroom_boost": {
+        "name": "Bathroom boost"
+      },
+      "heating_boost": {
+        "name": "Heating boost"
       }
     }
   },

@@ -206,10 +206,12 @@ async def test_fractional_connection_values_are_rejected(
 
 
 @pytest.mark.parametrize(
-    "error",
+    ("error", "expected"),
     [
-        pytest.param(OSError("unreachable"), id="unreachable"),
-        pytest.param(ModbusDeviceInUseError("in use"), id="device_in_use"),
+        pytest.param(OSError("unreachable"), "cannot_connect", id="unreachable"),
+        pytest.param(
+            ModbusDeviceInUseError("in use"), "device_in_use", id="device_in_use"
+        ),
     ],
 )
 @pytest.mark.usefixtures("mock_modbus_unit_ventilation", "mock_modbus_unit_heat_pump")
@@ -218,6 +220,7 @@ async def test_cannot_connect(
     mock_modbus_api: MockModbusApi,
     mock_setup_entry: AsyncMock,
     error: Exception,
+    expected: str,
 ) -> None:
     """A unit that cannot be reached shows a form error instead of aborting."""
     working_side_effect = mock_modbus_api.temporary_unit.side_effect
@@ -235,7 +238,7 @@ async def test_cannot_connect(
     )
 
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "cannot_connect"}
+    assert result["errors"] == {"base": expected}
 
     mock_modbus_api.temporary_unit.side_effect = working_side_effect
     result = await hass.config_entries.flow.async_configure(

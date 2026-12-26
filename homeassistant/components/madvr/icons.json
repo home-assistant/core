@@ -63,9 +63,6 @@
       "incoming_signal_type": {
         "default": "mdi:video-image"
       },
-      "mac_address": {
-        "default": "mdi:ethernet"
-      },
       "masking_dec": {
         "default": "mdi:television"
       },

@@ -93,6 +93,7 @@ from .const import (
     ISSUE_ENERGY_SITE_NOT_PAIRED,
     ISSUE_GATEWAY_NOT_FOUND,
     ISSUE_LOCAL_CONTROL_FAILED,
+    ISSUE_REMOTE_SERVICES_DISABLED,
     ISSUE_STREAMING_ALLOWANCE,
     ISSUE_TYPE_BLE_KEY_REJECTED,
     LABS_CHARGE_ON_SOLAR_FEATURE,
@@ -120,6 +121,7 @@ from .helpers import (
     GatewayMismatchError,
     async_expire_token,
     async_get_ble_parent,
+    async_get_local_networks,
     async_handle_credits,
     async_update_device_sw_version,
     check_gateway_din,
@@ -127,6 +129,7 @@ from .helpers import (
     energy_site_not_paired_issue_id,
     flatten,
     gateway_issue_id,
+    remote_services_disabled_issue_id,
 )
 from .models import (
     TeslemetryChargeOnSolarStore,
@@ -252,8 +255,19 @@ def _setup_dynamic_discovery(
     known_vins: set[str],
     known_site_ids: set[str],
     polling_vins: set[str],
+    energysites: list[TeslemetryEnergyData],
 ) -> None:
     """Set up reloads for subscription changes and vehicles able to stream."""
+
+    def _config_write_site_ids(data: dict[str, Any]) -> set[int]:
+        """Return the energy sites a gateway config.json write can reach."""
+        return {
+            energysite.id
+            for energysite in energysites
+            if energysite.config_writes_available(data)
+        }
+
+    known_config_write_site_ids = _config_write_site_ids(metadata_coordinator.data)
 
     @callback
     def _handle_metadata_update() -> None:
@@ -296,6 +310,13 @@ def _setup_dynamic_discovery(
                 streamable_vins or "none",
             )
             polling_vins.difference_update(streamable_vins)
+            hass.config_entries.async_schedule_reload(entry.entry_id)
+        elif _config_write_site_ids(data) != known_config_write_site_ids:
+            # Gateway setting entities exist only while a write can reach the site.
+            LOGGER.info(
+                "Teslemetry pairing with an energy gateway changed, "
+                "reloading integration"
+            )
             hass.config_entries.async_schedule_reload(entry.entry_id)
 
     entry.async_on_unload(
@@ -370,7 +391,19 @@ def _setup_energy_site_repairs(
     metadata_coordinator: TeslemetryMetadataCoordinator,
     energysites: list[TeslemetryEnergyData],
 ) -> None:
-    """Clear pairing repair issues once signed commands can reach their site."""
+    """Keep energy site repairs in step with the sites and their pairing."""
+    with ir.async_refresh_issues(
+        hass,
+        DOMAIN,
+        issue_id_pattern=f"{ISSUE_REMOTE_SERVICES_DISABLED}_",
+        config_entry_id=entry.entry_id,
+    ):
+        for energysite in energysites:
+            ir.async_keep_issue(
+                hass,
+                DOMAIN,
+                remote_services_disabled_issue_id(entry.entry_id, energysite.id),
+            )
 
     @callback
     def _handle_metadata_update() -> None:
@@ -707,8 +740,9 @@ async def _async_rediscover_gateway(
     """Return a client at the gateway's new address, or the stale client if not found."""
     site_id = cloud_energy_site.energy_site_id
     issue_id = gateway_issue_id(entry.entry_id, site_id)
+    networks = await async_get_local_networks(hass)
     try:
-        host = await cloud_energy_site.find_gateway_address()
+        host = await cloud_energy_site.find_gateway_address(networks)
     except (ClientError, TeslaFleetError, TimeoutError) as err:
         LOGGER.debug(
             "Gateway address lookup failed for energy site %s: %s", site_id, err
@@ -1177,6 +1211,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
             for vehicle in vehicles
             if vehicle_metadata[vehicle.vin].get("polling")
         },
+        energysites,
     )
 
     _setup_vehicle_repairs(

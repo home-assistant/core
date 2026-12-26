@@ -11,8 +11,10 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.helpers import device_registry as dr
 
 from .const import CONF_ACCESS_CODE, CONF_SERIAL_NUMBER, DOMAIN
+from .entity import printer_device_info
 
 _PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
@@ -54,6 +56,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: BambuLabConfigEntry) -> 
         ) from err
 
     entry.runtime_data = client
+    # The devices of the AMS units are connected through the one of the printer.
+    dr.async_get(hass).async_get_or_create_from_info(
+        config_entry_id=entry.entry_id, device_info=printer_device_info(client)
+    )
     entry.async_on_unload(client.disconnect)
 
     async def _async_disconnect(event: Event) -> None:

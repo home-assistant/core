@@ -12,11 +12,13 @@ from homeassistant.components.fan import DOMAIN as FAN_DOMAIN
 from homeassistant.components.humidifier import DOMAIN as HUMIDIFIER_DOMAIN
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN, SensorDeviceClass
-from homeassistant.const import ATTR_BATTERY_CHARGING, ATTR_BATTERY_LEVEL, CONF_TYPE
+from homeassistant.const import CONF_TYPE
 from homeassistant.core import State, callback
 from homeassistant.helpers import entity_registry as er
 
 from .const import (
+    ATTR_BATTERY_CHARGING,
+    ATTR_BATTERY_LEVEL,
     CONF_LINKED_BATTERY_CHARGING_SENSOR,
     CONF_LINKED_BATTERY_SENSOR,
     CONF_LINKED_DOORBELL_SENSOR,

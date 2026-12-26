@@ -5,17 +5,25 @@ from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from starlink_grpc import GrpcError
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.time import (
     DOMAIN as TIME_DOMAIN,
     TimeService,
     TimeServiceArgument,
 )
-from homeassistant.const import STATE_UNAVAILABLE, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+
+from . import setup_integration
 
 ENTITY_ID = "time.starlink_sleep_start"
 END_ENTITY_ID = "time.starlink_sleep_end"
@@ -113,3 +121,37 @@ async def test_set_sleep_time_error(hass: HomeAssistant, entity_id: str) -> None
             {TargetKey.ENTITY_ID: entity_id, TimeServiceArgument.TIME: "18:00:00"},
             blocking=True,
         )
+
+
+@pytest.mark.freeze_time("2026-06-01 12:00:00+00:00")
+@pytest.mark.parametrize(
+    "sleep_config",
+    [pytest.param([0, 60, True], id="sleep_enabled")],
+    indirect=True,
+)
+async def test_all_entities(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test all time entities."""
+    with patch("homeassistant.components.starlink.PLATFORMS", [Platform.TIME]):
+        await setup_integration(hass, mock_config_entry)
+
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+
+@pytest.mark.freeze_time("2026-06-01 12:00:00+00:00")
+@pytest.mark.parametrize(
+    "sleep_config",
+    # Starts at 23:00 UTC and lasts 2 hours, so it ends at 01:00 UTC.
+    [pytest.param([1380, 120, True], id="ends_next_day")],
+    indirect=True,
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_sleep_end_after_midnight(hass: HomeAssistant) -> None:
+    """Test the sleep end of a schedule that runs past midnight UTC."""
+    # Times are local (UTC-7 in June).
+    assert hass.states.get(ENTITY_ID).state == "16:00:00"
+    assert hass.states.get(END_ENTITY_ID).state == "18:00:00"

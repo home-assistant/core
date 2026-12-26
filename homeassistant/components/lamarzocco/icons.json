@@ -73,14 +73,14 @@
         "state": {
           "disabled": "mdi:water-pump-off",
           "prebrew": "mdi:water-pump",
-          "typeb": "mdi:water-pump"
+          "preinfusion": "mdi:water-pump"
         }
       },
       "smart_standby_mode": {
         "default": "mdi:power",
         "state": {
-          "lastbrewing": "mdi:coffee",
-          "poweron": "mdi:power"
+          "last_brewing": "mdi:coffee",
+          "power_on": "mdi:power"
         }
       },
       "steam_temp_select": {

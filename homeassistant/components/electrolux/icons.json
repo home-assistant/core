@@ -1,11 +1,20 @@
 {
   "entity": {
     "binary_sensor": {
+      "bottomoven_food_probe_state": {
+        "default": "mdi:thermometer-probe"
+      },
       "drawer_status": {
         "default": "mdi:file-cabinet"
       },
+      "food_probe_state": {
+        "default": "mdi:thermometer-probe"
+      },
       "hood_auto_switch_off_event": {
         "default": "mdi:power-sleep"
+      },
+      "upperoven_food_probe_state": {
+        "default": "mdi:thermometer-probe"
       }
     },
     "button": {
@@ -57,9 +66,6 @@
       "bottomoven_display_temperature": {
         "default": "mdi:thermometer"
       },
-      "bottomoven_food_probe_state": {
-        "default": "mdi:thermometer-probe"
-      },
       "bottomoven_food_probe_temperature": {
         "default": "mdi:thermometer-probe"
       },
@@ -93,9 +99,6 @@
       "filter_state_water": {
         "default": "mdi:filter"
       },
-      "food_probe_state": {
-        "default": "mdi:thermometer-probe"
-      },
       "food_probe_temperature": {
         "default": "mdi:thermometer-probe"
       },
@@ -114,9 +117,6 @@
       "running_time": {
         "default": "mdi:timer-outline"
       },
-      "sound_volume": {
-        "default": "mdi:volume-high"
-      },
       "start_at": {
         "default": "mdi:timer-play-outline"
       },
@@ -128,9 +128,6 @@
       },
       "upperoven_display_temperature": {
         "default": "mdi:thermometer"
-      },
-      "upperoven_food_probe_state": {
-        "default": "mdi:thermometer-probe"
       },
       "upperoven_food_probe_temperature": {
         "default": "mdi:thermometer-probe"

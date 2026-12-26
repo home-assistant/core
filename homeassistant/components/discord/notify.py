@@ -259,7 +259,9 @@ class DiscordNotifyEntity(NotifyEntity):
         )
 
     @override
-    async def async_send_message(self, message: str, title: str | None = None) -> None:
+    async def async_send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a message to the configured Discord target."""
         nextcord.VoiceClient.warn_nacl = False
         target = int(self._target_id)

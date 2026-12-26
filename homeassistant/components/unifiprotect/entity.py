@@ -127,16 +127,11 @@ def _async_public_only_entities(
     public: PublicDeviceModel,
     descs: Sequence[ProtectEntityDescription],
 ) -> list[BaseProtectEntity]:
-    """Build the entities a public device supports without a private fill.
-
-    ``NO_WRITE`` mirrors are skipped: an API key can always write, so the
-    writable entity already exposes the setting.
-    """
+    """Build the entities a public device supports without a private fill."""
     entities: list[BaseProtectEntity] = []
     for description in descs:
         if (
             not description.is_public_value
-            or description.ufp_perm is PermRequired.NO_WRITE
             or not description.has_required_public(public)
             or not _async_capability_supported(public, None, description)
         ):
@@ -600,27 +595,9 @@ class ProtectNVREntity(BaseProtectEntity):
     @callback
     @override
     def _async_set_device_info(self) -> None:
-        if self.data.api.is_public_only:
-            # The public NVR carries no market name, version or console URL.
-            mac = _async_unifi_mac_from_hass(self.device.mac)
-            self._attr_device_info = DeviceInfo(
-                connections={(dr.CONNECTION_NETWORK_MAC, mac)},
-                identifiers={(DOMAIN, mac)},
-                manufacturer=DEFAULT_BRAND,
-                name=self.device.display_name or None,
-                model=self.device.type,
-            )
-            return
-        self._attr_device_info = DeviceInfo(
-            connections={(dr.CONNECTION_NETWORK_MAC, self.device.mac)},
-            identifiers={(DOMAIN, self.device.mac)},
-            manufacturer=DEFAULT_BRAND,
-            name=self.device.display_name,
-            model=self.device.market_name or self.device.type,
-            model_id=self.device.type,
-            sw_version=str(self.device.version),
-            configuration_url=self.device.api.base_url,
-        )
+        # Setup registers the NVR device with its details before the platforms load.
+        mac = _async_unifi_mac_from_hass(self.device.mac)
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, mac)})
 
 
 class EventEntityMixin(ProtectDeviceEntity):
@@ -693,9 +670,9 @@ class ProtectEntityDescription(EntityDescription, Generic[T]):  # noqa: UP046
     def get_ufp_value(self, obj: T) -> Any:
         """Return value from UniFi Protect device; overridden in __post_init__."""
         # ufp_value or ufp_value_fn are required, the
-        # RuntimeError is to catch any issues in the code
+        # NotImplementedError is to catch any issues in the code
         # with new descriptions.
-        raise RuntimeError(  # pragma: no cover
+        raise NotImplementedError(
             f"`ufp_value` or `ufp_value_fn` is required for {self}"
         )
 

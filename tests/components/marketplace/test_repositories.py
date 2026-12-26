@@ -14,6 +14,7 @@ import zipfile
 from aiogithubapi import GitHubAuthenticationException, GitHubReleaseAssetModel
 from aiogithubapi.models.git_tree import GitHubGitTreeEntryModel
 from aiogithubapi.models.release import GitHubReleaseModel
+from aiohttp import ClientError
 from awesomeversion import AwesomeVersion
 import pytest
 from pytest_homeassistant.common import (
@@ -51,6 +52,7 @@ from homeassistant.components.marketplace.exceptions import (
     MarketplaceError,
     NotModifiedError,
     RepositoryArchivedError,
+    RepositoryManifestUnreadableError,
 )
 from homeassistant.components.marketplace.repositories import REPOSITORY_CLASSES
 from homeassistant.components.marketplace.repositories.base import (
@@ -82,6 +84,9 @@ from .const import REPOSITORY_INTEGRATION, REPOSITORY_PLUGIN
 
 RATE_LIMITED = {"message": "API rate limit exceeded for 127.0.0.1."}
 BIG_FILE = github_raw_file(repository="owner/repository", ref="main", path="big")
+MANIFEST_URL = (
+    f"https://raw.githubusercontent.com/{REPOSITORY_INTEGRATION}/1.0.0/hacs.json"
+)
 
 
 @pytest.fixture
@@ -791,25 +796,75 @@ async def test_get_repository_manifest(
     assert (manifest.name if manifest else None) == expected
 
 
-async def test_get_repository_manifest_swallows_exceptions(
+@pytest.mark.parametrize(
+    ("response", "translation_key", "placeholders"),
+    [
+        pytest.param(
+            mocked_response(MANIFEST_URL, status=HTTPStatus.SERVICE_UNAVAILABLE),
+            "version_repository_manifest_status",
+            {"url": MANIFEST_URL, "status": "503"},
+            id="status",
+        ),
+        pytest.param(
+            AiohttpClientMockResponse("get", URL(MANIFEST_URL), exc=TimeoutError),
+            "version_repository_manifest_timeout",
+            {"url": MANIFEST_URL},
+            id="timeout",
+        ),
+        pytest.param(
+            AiohttpClientMockResponse("get", URL(MANIFEST_URL), exc=ClientError),
+            "version_repository_manifest_unreachable",
+            {"url": MANIFEST_URL},
+            id="unreachable",
+        ),
+        pytest.param(
+            mocked_response(
+                MANIFEST_URL,
+                content=b"",
+                headers={"Content-Length": str(MAX_DOWNLOAD_SIZE + 1)},
+            ),
+            "version_repository_manifest_too_large",
+            {"url": MANIFEST_URL, "limit": str(MAX_DOWNLOAD_SIZE)},
+            id="too-large",
+        ),
+        pytest.param(
+            mocked_response(MANIFEST_URL, content=b"<html>"),
+            "version_repository_manifest_invalid",
+            {},
+            id="not-json",
+        ),
+        pytest.param(
+            mocked_response(MANIFEST_URL, content=b"[]"),
+            "version_repository_manifest_invalid",
+            {},
+            id="not-an-object",
+        ),
+    ],
+)
+async def test_get_repository_manifest_that_can_not_be_read(
     marketplace: MarketplaceManager,
+    response_mocker: MarketplaceResponses,
+    response: AiohttpClientMockResponse,
+    translation_key: str,
+    placeholders: dict[str, str],
 ) -> None:
-    """Test that a broken hacs.json never propagates out."""
+    """Test a hacs.json that could not be read is not taken for a missing one."""
     repository = Repository(marketplace)
     repository.data.full_name = REPOSITORY_INTEGRATION
+    response_mocker.add(MANIFEST_URL, response, keep=True)
 
-    with patch.object(
-        repository,
-        "get_repository_manifest_raw",
-        side_effect=Exception("Test exception"),
+    with (
+        patch("homeassistant.components.marketplace.base.asyncio.sleep"),
+        pytest.raises(RepositoryManifestUnreadableError) as exc_info,
     ):
-        assert await repository.get_repository_manifest(version="1.0.0") is None
+        await repository.get_repository_manifest(version="1.0.0")
 
-    with patch(
-        "homeassistant.components.marketplace.repositories.base.RepositoryManifest.from_dict",
-        side_effect=ValueError("Invalid manifest"),
-    ):
-        assert await repository.get_repository_manifest(version="1.0.0") is None
+    assert exc_info.value.translation_key == translation_key
+    assert exc_info.value.translation_placeholders == {
+        "repository": REPOSITORY_INTEGRATION,
+        "version": "1.0.0",
+        **placeholders,
+    }
 
 
 @pytest.mark.parametrize(
@@ -827,25 +882,6 @@ async def test_get_repository_manifest_raw(
     repository.data.full_name = REPOSITORY_INTEGRATION
 
     assert await repository.get_repository_manifest_raw(version=version) == expected
-
-
-async def test_get_repository_manifest_raw_swallows_exceptions(
-    marketplace: MarketplaceManager,
-) -> None:
-    """Test that an unreadable hacs.json never propagates out."""
-    repository = Repository(marketplace)
-    repository.data.full_name = REPOSITORY_INTEGRATION
-
-    with patch.object(
-        marketplace, "async_download_file", side_effect=Exception("boom")
-    ):
-        assert await repository.get_repository_manifest_raw(version="1.0.0") is None
-
-    with patch(
-        "homeassistant.components.marketplace.repositories.base.json_loads_object",
-        side_effect=ValueError("Invalid JSON"),
-    ):
-        assert await repository.get_repository_manifest_raw(version="1.0.0") is None
 
 
 @pytest.mark.parametrize(
@@ -3503,6 +3539,13 @@ def _archive_without_content(repository: str) -> bytes:
             {"status": HTTPStatus.NOT_FOUND},
             ["custom_components/example/manifest.json"],
             id="no-hacs-json",
+        ),
+        pytest.param(
+            REPOSITORY_INTEGRATION,
+            MANIFEST_URL,
+            {"status": HTTPStatus.SERVICE_UNAVAILABLE},
+            ["custom_components/example/manifest.json"],
+            id="unreadable-hacs-json",
         ),
         pytest.param(
             REPOSITORY_INTEGRATION,

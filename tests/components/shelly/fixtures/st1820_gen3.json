@@ -54,6 +54,22 @@
       "persisted": false,
       "role": "enable"
     },
+    "boolean:203": {
+      "access": "cr",
+      "default_value": false,
+      "id": 203,
+      "meta": {
+        "cloud": ["log"],
+        "ui": {
+          "titles": ["OFF", "ON"],
+          "view": "label"
+        }
+      },
+      "name": "C1C2 relay status",
+      "owner": "service:0",
+      "persisted": false,
+      "role": "c1c2_relay_status"
+    },
     "bthome": {},
     "cloud": {
       "enable": false,
@@ -255,6 +271,9 @@
       "value": true
     },
     "boolean:202": {
+      "value": true
+    },
+    "boolean:203": {
       "value": true
     },
     "bthome": {},

@@ -92,7 +92,7 @@
       },
       "log_set_unavailable": {
         "description": "A LOG.SET file selects the registers the pump sends without being asked. It can only be created while the integration is loaded.",
-        "title": "LOG.SET for MODBUS40"
+        "title": "[%key:component::nibe_heatpump::options::step::log_set::title%]"
       }
     }
   }

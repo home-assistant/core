@@ -28,7 +28,7 @@ from homeassistant.const import (
     CONF_USERNAME,
     CONF_VERIFY_SSL,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
 from .conftest import ERROR_BAD_REQUEST, ERROR_NOT_AUTHORIZED
@@ -637,16 +637,30 @@ async def test_add_party_member_not_in_a_party(
 
 
 @pytest.mark.usefixtures("habitica")
-async def test_add_party_member_entry_disabled(hass: HomeAssistant) -> None:
-    """Test we abort add party member subentry flow.
-
-    Specifically when the main config entry is disabled.
-    """
+@pytest.mark.parametrize(
+    ("disabled_by", "reason", "translation_domain"),
+    [
+        pytest.param(
+            ConfigEntryDisabler.USER,
+            "entry_disabled",
+            HOMEASSISTANT_DOMAIN,
+            id="disabled",
+        ),
+        pytest.param(None, "config_entry_disabled", None, id="not_loaded"),
+    ],
+)
+async def test_add_party_member_entry_not_loaded(
+    hass: HomeAssistant,
+    disabled_by: ConfigEntryDisabler | None,
+    reason: str,
+    translation_domain: str | None,
+) -> None:
+    """Test we abort the add party member flow when the entry is not loaded."""
 
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id="ffce870c-3ff3-4fa4-bad1-87612e52b8e7",
-        disabled_by=ConfigEntryDisabler.USER,
+        disabled_by=disabled_by,
     )
     config_entry.add_to_hass(hass)
 
@@ -656,4 +670,5 @@ async def test_add_party_member_entry_disabled(hass: HomeAssistant) -> None:
     )
 
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "config_entry_disabled"
+    assert result["reason"] == reason
+    assert result.get("translation_domain") == translation_domain

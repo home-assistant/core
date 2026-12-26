@@ -49,7 +49,9 @@ async def check_controller_model(
             hass, ModbusTcpParams(host=host, port=port), UNIT_ID
         ) as unit:
             await get_controller_model(unit)
-    except StiebelEltronModbusError, ModbusDeviceInUseError:
+    except ModbusDeviceInUseError:
+        return "device_in_use"
+    except StiebelEltronModbusError:
         _LOGGER.debug("Cannot connect to Stiebel Eltron device", exc_info=True)
         return "cannot_connect"
     except Exception:

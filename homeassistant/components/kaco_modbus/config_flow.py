@@ -73,7 +73,9 @@ class KacoModbusConfigFlow(ConfigFlow, domain=DOMAIN):
             return None, {"base": "not_a_kaco_inverter"}
         except KacoError:
             return None, {"base": "not_a_sunspec_inverter"}
-        except ModbusError, ModbusDeviceInUseError:
+        except ModbusDeviceInUseError:
+            return None, {"base": "device_in_use"}
+        except ModbusError:
             return None, {"base": "cannot_connect"}
         except Exception:
             _LOGGER.exception("Unexpected exception")

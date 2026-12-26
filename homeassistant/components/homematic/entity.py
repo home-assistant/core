@@ -1,7 +1,9 @@
 """Homematic base entity."""
 
 from abc import abstractmethod
+from collections.abc import Callable
 from datetime import timedelta
+from functools import partial
 import logging
 from typing import Any, override
 
@@ -209,6 +211,7 @@ class HMHub(Entity):
         self._variables: dict[str, Any] = {}
         self._name = name
         self._state: int | None = None
+        self._listeners: list[Callable[[], None]] = []
 
         # Load data
         track_time_interval(self.hass, self._update_hub, SCAN_INTERVAL_HUB)
@@ -241,6 +244,17 @@ class HMHub(Entity):
         """Return the icon to use in the frontend, if any."""
         return "mdi:gradient-vertical"
 
+    def add_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
+        """Call the listener when the state or a variable changes."""
+        self._listeners.append(listener)
+        return partial(self._listeners.remove, listener)
+
+    def _state_changed(self) -> None:
+        """Write the state and call the listeners."""
+        self.schedule_update_ha_state()
+        for listener in list(self._listeners):
+            listener()
+
     def _update_hub(self, now):
         """Retrieve latest state."""
         service_message = self._homematic.getServiceMessages(self._name)
@@ -249,7 +263,7 @@ class HMHub(Entity):
         # state have change?
         if self._state != state:
             self._state = state
-            self.schedule_update_ha_state()
+            self._state_changed()
 
     def _update_variables(self, now):
         """Retrieve all variable data and update hmvariable states."""
@@ -266,7 +280,7 @@ class HMHub(Entity):
             self._variables.update({key: value})
 
         if state_change:
-            self.schedule_update_ha_state()
+            self._state_changed()
 
     def hm_set_variable(self, name, value):
         """Set variable value on CCU/Homegear."""
@@ -281,4 +295,4 @@ class HMHub(Entity):
         self._homematic.setSystemVariable(self.name, name, value)
 
         self._variables.update({name: value})
-        self.schedule_update_ha_state()
+        self._state_changed()

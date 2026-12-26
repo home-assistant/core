@@ -58,8 +58,8 @@ rules:
   docs-troubleshooting: done
   docs-use-cases: todo
   dynamic-devices:
-    status: exempt
-    comment: A config entry is one printer.
+    status: todo
+    comment: An AMS connected after setup only gets its device after a reload.
   entity-category: done
   entity-device-class: done
   entity-disabled-by-default: todo
@@ -69,8 +69,8 @@ rules:
   reconfiguration-flow: todo
   repair-issues: todo
   stale-devices:
-    status: exempt
-    comment: A config entry is one printer.
+    status: todo
+    comment: The device of an AMS that is disconnected is not removed.
 
   # Platinum
   async-dependency: done

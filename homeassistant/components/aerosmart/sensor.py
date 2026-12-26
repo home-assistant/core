@@ -1,6 +1,7 @@
 """Sensor platform for aerosmart."""
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import cast, override
 
 from homeassistant.components.sensor import (
@@ -20,8 +21,10 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util.variance import ignore_variance
 
-from .coordinator import AerosmartConfigEntry
+from .const import READINGS_SCAN_INTERVAL
+from .coordinator import AerosmartConfigEntry, AerosmartCoordinator
 from .entity import AerosmartEntity, AerosmartEntityDescription
 
 PARALLEL_UPDATES = 0
@@ -51,6 +54,16 @@ class AerosmartSensorEntityDescription(
 
     enum_options: dict[int, str] | None = None
 
+
+HEAT_PUMP_STATUS_END_DESCRIPTION = AerosmartSensorEntityDescription(
+    key="heat_pump_status_end",
+    translation_key="heat_pump_status_end",
+    component="heat_pump",
+    attribute="wp_status_restlaufzeit",
+    entity_category=EntityCategory.DIAGNOSTIC,
+    entity_registry_enabled_default=False,
+    device_class=SensorDeviceClass.TIMESTAMP,
+)
 
 SENSOR_DESCRIPTIONS: tuple[AerosmartSensorEntityDescription, ...] = (
     AerosmartSensorEntityDescription(
@@ -640,10 +653,18 @@ async def async_setup_entry(
 ) -> None:
     """Set up aerosmart sensors."""
     runtime = entry.runtime_data
-    async_add_entities(
+    entities: list[SensorEntity] = [
         AerosmartSensor(runtime.coordinator_for(description.component), description)
         for description in SENSOR_DESCRIPTIONS
+    ]
+    entities.extend(
+        (
+            AerosmartHeatPumpStatusEnd(
+                runtime.readings, HEAT_PUMP_STATUS_END_DESCRIPTION
+            ),
+        )
     )
+    async_add_entities(entities)
 
 
 class AerosmartSensor(AerosmartEntity, SensorEntity):
@@ -665,3 +686,51 @@ class AerosmartSensor(AerosmartEntity, SensorEntity):
             float | int,
             value,
         )
+
+
+class AerosmartHeatPumpStatusEnd(AerosmartEntity, SensorEntity):
+    """Expose the expected end of the current heat-pump status."""
+
+    entity_description: AerosmartSensorEntityDescription
+
+    def __init__(
+        self,
+        coordinator: AerosmartCoordinator,
+        entity_description: AerosmartSensorEntityDescription,
+    ) -> None:
+        """Initialize the status end sensor."""
+        super().__init__(coordinator, entity_description)
+        self._last_status = coordinator.device.heat_pump.wp_status
+        self._reset_status_end_filter()
+
+    @staticmethod
+    def _calculate_status_end(sampled_at: datetime, seconds: int) -> datetime:
+        """Calculate the expected end of the current status."""
+        return sampled_at + timedelta(seconds=seconds)
+
+    def _reset_status_end_filter(self) -> None:
+        """Reset the filter after the countdown stops or becomes invalid."""
+        self._get_status_end = ignore_variance(
+            self._calculate_status_end,
+            ignored_variance=READINGS_SCAN_INTERVAL,
+        )
+
+    @property
+    @override
+    def native_value(self) -> datetime | None:
+        """Calculate the end from the last successful poll and its countdown."""
+        sampled_at = self.coordinator.last_update_success_time
+        heat_pump = self.coordinator.device.heat_pump
+        status = heat_pump.wp_status
+        if status != self._last_status:
+            self._last_status = status
+            self._reset_status_end_filter()
+        seconds = heat_pump.wp_status_restlaufzeit
+        if sampled_at is None or seconds is None or not 0 < seconds <= 3600:
+            self._reset_status_end_filter()
+            return None
+        status_end = self._get_status_end(sampled_at, seconds)
+        if status_end <= sampled_at:
+            self._reset_status_end_filter()
+            status_end = self._get_status_end(sampled_at, seconds)
+        return status_end

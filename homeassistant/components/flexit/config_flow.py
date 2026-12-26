@@ -72,7 +72,9 @@ async def check_connection(hass: HomeAssistant, data: dict[str, Any]) -> str | N
             hass, create_modbus_params(data), data[CONF_UNIT]
         ) as unit:
             await Flexit(unit).async_update()
-    except ModbusDeviceInUseError, ModbusError:
+    except ModbusDeviceInUseError:
+        return "device_in_use"
+    except ModbusError:
         _LOGGER.debug("Cannot connect to Flexit device", exc_info=True)
         return "cannot_connect"
     except Exception:

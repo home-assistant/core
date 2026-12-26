@@ -4,8 +4,8 @@ from collections.abc import Mapping
 
 from aiohttp import ClientResponse
 
-from ..const import DOMAIN, DOWNLOAD_CHUNK_SIZE, MAX_DOWNLOAD_SIZE
-from ..exceptions import MarketplaceError
+from ..const import DOWNLOAD_CHUNK_SIZE, MAX_DOWNLOAD_SIZE
+from ..exceptions import DownloadTooLargeError
 
 
 def _declared_size(headers: Mapping[str, str]) -> int:
@@ -27,20 +27,12 @@ async def async_read_limited(
         limit = MAX_DOWNLOAD_SIZE
 
     if _declared_size(response.headers) > limit:
-        raise MarketplaceError(
-            translation_domain=DOMAIN,
-            translation_key="download_too_large",
-            translation_placeholders={"url": url, "limit": str(limit)},
-        )
+        raise DownloadTooLargeError(url, limit)
 
     content = bytearray()
     async for chunk in response.content.iter_chunked(DOWNLOAD_CHUNK_SIZE):
         content.extend(chunk)
         if len(content) > limit:
-            raise MarketplaceError(
-                translation_domain=DOMAIN,
-                translation_key="download_too_large",
-                translation_placeholders={"url": url, "limit": str(limit)},
-            )
+            raise DownloadTooLargeError(url, limit)
 
     return bytes(content)

@@ -814,7 +814,7 @@ async def test_homekit_aborts_when_uid_configured_during_discovery(
     """Test HomeKit aborts if the discovered UID gets configured mid-resolution."""
     mock_discovery.controllers = {"000000001": "192.0.2.3"}
 
-    async def _discover_with_midflight_config() -> DiscoveredEndpoints:
+    async def _discover_with_midflight_config(uid: str) -> ControllerEndpoint | None:
         MockConfigEntry(
             domain=DOMAIN,
             unique_id="000000001",
@@ -822,9 +822,9 @@ async def test_homekit_aborts_when_uid_configured_during_discovery(
             version=2,
             minor_version=2,
         ).add_to_hass(hass)
-        return await mock_discovery.discover_all()
+        return await mock_discovery.discover_by_uid(uid)
 
-    mock_discovery.service.discover_all.side_effect = _discover_with_midflight_config
+    mock_discovery.service.discover_by_uid.side_effect = _discover_with_midflight_config
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": config_entries.SOURCE_HOMEKIT},
@@ -865,32 +865,28 @@ async def test_homekit_aborts_when_target_uid_not_discovered(
     assert result["reason"] == "no_devices_found"
 
 
-@pytest.mark.usefixtures("mock_entry_setup")
-async def test_homekit_resolves_uid_via_discover_endpoint(
+async def test_homekit_looks_up_only_the_advertised_controller(
     hass: HomeAssistant, mock_discovery: MockDiscovery
 ) -> None:
-    """HomeKit looks again for a controller that only replies after discover_all."""
+    """HomeKit uses a known controller and doesn't offer the others again."""
+    mock_discovery.controllers = {"000000001": "192.0.2.1", "000000002": "192.0.2.2"}
+    await _async_start_discovery(hass)
+    assert _shelf(hass) == mock_discovery.controllers
+    for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN):
+        hass.config_entries.flow.async_abort(flow["flow_id"])
 
-    async def _discover_all_then_reply() -> DiscoveredEndpoints:
-        endpoints = await mock_discovery.discover_all()
-        mock_discovery.controllers["000000001"] = "192.0.2.1"
-        return endpoints
-
-    mock_discovery.controllers = {"000000002": "192.0.2.2"}
-    mock_discovery.service.discover_all.side_effect = _discover_all_then_reply
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": config_entries.SOURCE_HOMEKIT},
         data=_make_homekit_info("iZone 000000001", "203.0.113.1"),
     )
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "confirm"
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     await hass.async_block_till_done()
 
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"] == {CONF_HOST: "192.0.2.1"}
-    assert result["result"].unique_id == "000000001"
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "confirm"
+    assert _shelf(hass) == {}
+    mock_discovery.service.discover_by_uid.assert_awaited_once_with("000000001")
+    mock_discovery.service.discover_all.assert_not_called()
 
 
 @pytest.mark.parametrize(

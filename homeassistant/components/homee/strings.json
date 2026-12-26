@@ -452,6 +452,9 @@
       "valve_position": {
         "name": "Valve position"
       },
+      "ventilation_level": {
+        "name": "Ventilation Level"
+      },
       "voltage_instance": {
         "name": "Voltage {instance}"
       },

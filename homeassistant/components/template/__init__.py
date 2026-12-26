@@ -147,12 +147,16 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) ->
                 config_entry, version=1, minor_version=2
             )
 
+    if config_entry.version < 3:
         options = {**config_entry.options}
-        # The "advanced_options" section was renamed to "additional_options"
-        if (additional := options.pop("advanced_options", None)) is not None:
-            options[CONF_ADDITIONAL_OPTIONS] = additional
+        # Options in UI sections are stored flat, "advanced_options" is the old name
+        options |= options.pop("advanced_options", {})
+        options |= options.pop(CONF_ADDITIONAL_OPTIONS, {})
         hass.config_entries.async_update_entry(
-            config_entry, options=options, version=2, minor_version=1
+            config_entry,
+            options=options,
+            version=3,
+            minor_version=1,
         )
 
     _LOGGER.debug(
