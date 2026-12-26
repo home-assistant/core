@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, override
 import probatio
 
 from homeassistant.components.homeassistant import async_should_expose
-from homeassistant.components.llm import LLMTools, config_editor
+from homeassistant.components.llm import LLMTools
 from homeassistant.core import HomeAssistant, callback, split_entity_id
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
@@ -17,6 +17,7 @@ from homeassistant.helpers import (
     entity_registry as er,
     label_registry as lr,
 )
+from homeassistant.helpers.config_editor import config_hash
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.json import json_dumps
 from homeassistant.helpers.llm import (
@@ -194,10 +195,20 @@ class GetConfigTool(Tool):
     ) -> ToolResult:
         """Return the configuration of the script."""
         entity_id: str = self.parameters(tool_input.tool_args)["entity_id"]
-        if stored := await config_editor.async_get_stored_config(
-            async_get_config_editor(hass), entity_id, DOMAIN
-        ):
-            return stored
+        if entry := er.async_get(hass).async_get(entity_id):
+            try:
+                stored = await async_get_config_editor(hass).async_get(entry.unique_id)
+            except HomeAssistantError:
+                # The script stays loaded when its file can no longer be read.
+                stored = None
+            if stored is not None:
+                return ToolResult(
+                    data={
+                        "entity_id": entity_id,
+                        "config": stored,
+                        "config_version": config_hash(stored),
+                    }
+                )
         component: EntityComponent[BaseScriptEntity] | None = hass.data.get(DOMAIN)
         if (
             component is None
@@ -248,7 +259,9 @@ class CreateScriptTool(Tool):
                 "script_id",
                 description="Unique slug, for example the slug of the alias.",
             ): str,
-            probatio.Required("config", description=_CONFIG_DESCRIPTION): str,
+            probatio.Required("config", description=_CONFIG_DESCRIPTION): probatio.All(
+                str, probatio.FromJSONString(dict)
+            ),
         }
     )
 
@@ -258,13 +271,12 @@ class CreateScriptTool(Tool):
     ) -> ToolResult:
         """Validate and store the new script."""
         args = self.parameters(tool_input.tool_args)
-        config = config_editor.parse_config(args["config"])
         script_id: str = args["script_id"]
         editor = async_get_config_editor(hass)
         # Saving replaces an existing script, which requires its config_version.
         if await editor.async_get(script_id) is not None:
             raise HomeAssistantError(f"Script '{script_id}' already exists.")
-        await editor.async_save(script_id, config)
+        await editor.async_save(script_id, args["config"])
         return ToolResult(data={"script_id": script_id})
 
 
@@ -285,7 +297,9 @@ class UpdateScriptTool(Tool):
     parameters = probatio.Schema(
         {
             probatio.Required("entity_id"): cv.entity_domain(DOMAIN),
-            probatio.Required("config", description=_CONFIG_DESCRIPTION): str,
+            probatio.Required("config", description=_CONFIG_DESCRIPTION): probatio.All(
+                str, probatio.FromJSONString(dict)
+            ),
             _CONFIG_VERSION: str,
         }
     )
@@ -296,14 +310,14 @@ class UpdateScriptTool(Tool):
     ) -> ToolResult:
         """Replace the revision read by the caller."""
         args = self.parameters(tool_input.tool_args)
-        config = config_editor.parse_config(args["config"])
-        return await config_editor.async_update_config(
-            async_get_config_editor(hass),
-            args["entity_id"],
-            DOMAIN,
-            config,
-            args["config_version"],
+        entity_id: str = args["entity_id"]
+        entry = er.async_get(hass).async_get(entity_id)
+        if entry is None:
+            raise HomeAssistantError(f"Script '{entity_id}' not found.")
+        await async_get_config_editor(hass).async_save(
+            entry.unique_id, args["config"], expected_hash=args["config_version"]
         )
+        return ToolResult(data={"entity_id": entity_id})
 
 
 class DeleteScriptTool(Tool):
@@ -326,12 +340,14 @@ class DeleteScriptTool(Tool):
     ) -> ToolResult:
         """Delete the script and remove its entity."""
         args = self.parameters(tool_input.tool_args)
-        return await config_editor.async_delete_config(
-            async_get_config_editor(hass),
-            args["entity_id"],
-            DOMAIN,
-            args["config_version"],
+        entity_id: str = args["entity_id"]
+        entry = er.async_get(hass).async_get(entity_id)
+        if entry is None:
+            raise HomeAssistantError(f"Script '{entity_id}' not found.")
+        deleted = await async_get_config_editor(hass).async_delete(
+            entry.unique_id, expected_hash=args["config_version"]
         )
+        return ToolResult(data={"entity_id": entity_id, "deleted_config": deleted})
 
 
 @callback
