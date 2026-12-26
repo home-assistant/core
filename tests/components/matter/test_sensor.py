@@ -1495,13 +1495,13 @@ async def test_thermostat_suggestion_time_sensors(
         "sensor.mock_thermostat_with_suggestions_suggestion_effective"
     )
     assert state
-    assert state.state == "2055-01-01T00:00:00+00:00"
+    assert state.state == "2025-01-01T00:00:00+00:00"
 
     state = hass.states.get(
         "sensor.mock_thermostat_with_suggestions_suggestion_expires"
     )
     assert state
-    assert state.state == "2055-01-01T01:00:00+00:00"
+    assert state.state == "2025-01-01T01:00:00+00:00"
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_thermostat_with_suggestions"])
@@ -1523,16 +1523,27 @@ async def test_thermostat_suggestion_sensors_without_suggestion_at_setup(
         assert state.state == STATE_UNKNOWN
 
     set_node_attribute(
-        matter_node, 1, 513, 85, {"0": 7, "1": "AQ==", "2": 1735689600, "3": 1735693200}
+        matter_node, 1, 513, 85, {"0": 7, "1": "AQ==", "2": 789004800, "3": 789008400}
     )
     set_node_attribute(matter_node, 1, 513, 86, 1)
     await trigger_subscription_callback(hass, matter_client)
 
     assert [hass.states.get(entity_id).state for entity_id in entity_ids] == [
-        "2055-01-01T00:00:00+00:00",
-        "2055-01-01T01:00:00+00:00",
+        "2025-01-01T00:00:00+00:00",
+        "2025-01-01T01:00:00+00:00",
         "demand_response_event",
     ]
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_thermostat_with_suggestions"])
+@pytest.mark.parametrize("attributes", [{"1/29/0": [{"0": 114, "1": 2}]}])
+@pytest.mark.usefixtures("matter_node")
+@pytest.mark.parametrize("key", ["effective", "expires", "status"])
+async def test_thermostat_suggestion_sensors_room_air_conditioner(
+    hass: HomeAssistant, key: str
+) -> None:
+    """Test the suggestion sensors are created for a room air conditioner."""
+    assert hass.states.get(f"sensor.mock_thermostat_with_suggestions_suggestion_{key}")
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_thermostat_with_suggestions"])
@@ -1581,7 +1592,7 @@ async def test_thermostat_suggestion_status_follows_current_suggestion(
 ) -> None:
     """Test the status updates when only the current suggestion changes."""
     set_node_attribute(
-        matter_node, 1, 513, 85, {"0": 7, "1": "AQ==", "2": 1735689600, "3": 1735693200}
+        matter_node, 1, 513, 85, {"0": 7, "1": "AQ==", "2": 789004800, "3": 789008400}
     )
     await trigger_subscription_callback(hass, matter_client, attribute_path="1/513/85")
 

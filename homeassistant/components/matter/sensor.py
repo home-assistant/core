@@ -2065,7 +2065,7 @@ DISCOVERY_SCHEMAS = [
         required_attributes=(
             clusters.Thermostat.Attributes.CurrentThermostatSuggestion,
         ),
-        device_type=(device_types.Thermostat,),
+        device_type=(device_types.Thermostat, device_types.RoomAirConditioner),
         featuremap_contains=clusters.Thermostat.Bitmaps.Feature.kThermostatSuggestions,
         allow_none_value=True,
         allow_multi=True,  # also used by ThermostatSuggestionExpirationTime
@@ -2085,7 +2085,7 @@ DISCOVERY_SCHEMAS = [
         required_attributes=(
             clusters.Thermostat.Attributes.CurrentThermostatSuggestion,
         ),
-        device_type=(device_types.Thermostat,),
+        device_type=(device_types.Thermostat, device_types.RoomAirConditioner),
         featuremap_contains=clusters.Thermostat.Bitmaps.Feature.kThermostatSuggestions,
         allow_none_value=True,
     ),
@@ -2110,7 +2110,7 @@ DISCOVERY_SCHEMAS = [
         optional_attributes=(
             clusters.Thermostat.Attributes.CurrentThermostatSuggestion,
         ),
-        device_type=(device_types.Thermostat,),
+        device_type=(device_types.Thermostat, device_types.RoomAirConditioner),
         featuremap_contains=clusters.Thermostat.Bitmaps.Feature.kThermostatSuggestions,
         allow_none_value=True,
     ),
