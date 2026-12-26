@@ -1,6 +1,7 @@
 "Test SMLIGHT SLZB device integration initialization."
 
 import asyncio
+from dataclasses import replace
 from datetime import timedelta
 from unittest.mock import MagicMock, call
 
@@ -12,6 +13,10 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.homeassistant import (
+    DOMAIN as HOMEASSISTANT_DOMAIN,
+    HomeAssistantService,
+)
 from homeassistant.components.smlight.const import (
     DOMAIN,
     SCAN_FIRMWARE_INTERVAL,
@@ -25,11 +30,13 @@ from homeassistant.const import (
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.issue_registry import IssueRegistry
+from homeassistant.setup import async_setup_component
 
 from .conftest import setup_integration
 
@@ -377,8 +384,11 @@ async def test_legacy_firmware_issue_per_entry(
         data=mock_config_entry.data,
         unique_id="aa:bb:cc:dd:ee:00",
     )
-    other_entry.add_to_hass(hass)
     await setup_integration(hass, mock_config_entry)
+    mock_smlight_client.get_info.return_value = Info(
+        legacy_api=2, sw_version="v0.9.9", MAC="AA:BB:CC:DD:EE:00"
+    )
+    await setup_integration(hass, other_entry)
 
     for entry in (mock_config_entry, other_entry):
         issue = issue_registry.async_get_issue(
@@ -448,3 +458,90 @@ async def test_async_execute_command_auth_failed(
     assert len(progress) == 1
     assert progress[0]["step_id"] == "reauth_confirm"
     assert progress[0]["context"]["unique_id"] == "aa:bb:cc:dd:ee:ff"
+
+
+async def test_setup_retry_other_device_at_host(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    issue_registry: IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_smlight_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test another device at the configured host is not added to the entry."""
+    get_info = mock_smlight_client.get_info.side_effect
+    mock_smlight_client.get_info.side_effect = lambda: replace(
+        get_info(), MAC="AA:BB:CC:11:22:33", legacy_api=2
+    )
+
+    entry = await setup_integration(hass, mock_config_entry)
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == "unexpected_device"
+    assert not dr.async_entries_for_config_entry(device_registry, entry.entry_id)
+    assert not issue_registry.issues
+
+    mock_smlight_client.get_info.side_effect = get_info
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.state is ConfigEntryState.LOADED
+    devices = dr.async_entries_for_config_entry(device_registry, entry.entry_id)
+    assert [device.connections for device in devices] == [
+        {(dr.CONNECTION_NETWORK_MAC, "aa:bb:cc:dd:ee:ff")}
+    ]
+
+
+@pytest.mark.parametrize(
+    "polled_entity_id",
+    [
+        pytest.param("sensor.mock_title_core_chip_temp", id="data"),
+        pytest.param("update.mock_title_core_firmware", id="firmware"),
+    ],
+)
+async def test_other_device_at_host_after_setup(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_smlight_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    polled_entity_id: str,
+) -> None:
+    """Test the entry is unloaded while another device answers at the host."""
+    assert await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
+    entry = await setup_integration(hass, mock_config_entry)
+    entity_ids = ("sensor.mock_title_core_chip_temp", "update.mock_title_core_firmware")
+    for entity_id in entity_ids:
+        assert (state := hass.states.get(entity_id))
+        assert state.state != STATE_UNAVAILABLE
+
+    get_info = mock_smlight_client.get_info.side_effect
+    mock_smlight_client.get_info.side_effect = lambda: replace(
+        get_info(), MAC="AA:BB:CC:11:22:33"
+    )
+    get_sensors = mock_smlight_client.get_sensors.side_effect
+    mock_smlight_client.get_sensors.side_effect = SmlightAuthError
+    await hass.services.async_call(
+        HOMEASSISTANT_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {TargetKey.ENTITY_ID: polled_entity_id},
+        blocking=True,
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == "unexpected_device"
+    for entity_id in entity_ids:
+        assert (state := hass.states.get(entity_id))
+        assert state.state == STATE_UNAVAILABLE
+
+    mock_smlight_client.get_info.side_effect = get_info
+    mock_smlight_client.get_sensors.side_effect = get_sensors
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.state is ConfigEntryState.LOADED
+    for entity_id in entity_ids:
+        assert (state := hass.states.get(entity_id))
+        assert state.state != STATE_UNAVAILABLE
