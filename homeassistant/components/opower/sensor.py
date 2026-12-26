@@ -19,22 +19,25 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.helpers.update_coordinator import (
+    CoordinatorEntity,
+    DataUpdateCoordinator,
+)
 
 from .const import DOMAIN
-from .coordinator import OpowerConfigEntry, OpowerCoordinator, OpowerData
+from .coordinator import OpowerConfigEntry, OpowerData, OpowerStatisticsData
 
 PARALLEL_UPDATES = 0
 
 
 @dataclass(frozen=True, kw_only=True)
-class OpowerEntityDescription(SensorEntityDescription):
+class OpowerEntityDescription[DataT](SensorEntityDescription):
     """Class describing Opower sensors entities."""
 
-    value_fn: Callable[[OpowerData], str | float | date | datetime | None]
+    value_fn: Callable[[DataT], str | float | date | datetime | None]
 
 
-COMMON_SENSORS: tuple[OpowerEntityDescription, ...] = (
+COMMON_SENSORS: tuple[OpowerEntityDescription[OpowerStatisticsData], ...] = (
     OpowerEntityDescription(
         key="last_changed",
         translation_key="last_changed",
@@ -54,7 +57,7 @@ COMMON_SENSORS: tuple[OpowerEntityDescription, ...] = (
 # suggested_display_precision=0 for all sensors since
 # Opower provides 0 decimal points for all these.
 # (for the statistics in the energy dashboard Opower does provide decimal points)
-ELEC_SENSORS: tuple[OpowerEntityDescription, ...] = (
+ELEC_SENSORS: tuple[OpowerEntityDescription[OpowerData], ...] = (
     OpowerEntityDescription(
         key="elec_usage_to_date",
         translation_key="elec_usage_to_date",
@@ -127,7 +130,7 @@ ELEC_SENSORS: tuple[OpowerEntityDescription, ...] = (
         value_fn=lambda data: data.forecast.end_date if data.forecast else None,
     ),
 )
-GAS_SENSORS: tuple[OpowerEntityDescription, ...] = (
+GAS_SENSORS: tuple[OpowerEntityDescription[OpowerData], ...] = (
     OpowerEntityDescription(
         key="gas_usage_to_date",
         translation_key="gas_usage_to_date",
@@ -207,15 +210,40 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Opower sensor."""
-    coordinator = entry.runtime_data
+    coordinator = entry.runtime_data.coordinator
+    statistics_coordinator = entry.runtime_data.statistics_coordinator
     created_sensors: set[tuple[str, str]] = set()
 
     @callback
     def _update_entities() -> None:
         """Update entities."""
-        new_entities: list[OpowerSensor] = []
+        new_entities: list[
+            OpowerSensor[OpowerData] | OpowerSensor[OpowerStatisticsData]
+        ] = []
         current_account_device_ids: set[str] = set()
         current_account_ids: set[str] = set()
+
+        def _add_sensors[DataT: (OpowerData, OpowerStatisticsData)](
+            target_coordinator: DataUpdateCoordinator[dict[str, DataT]],
+            descriptions: tuple[OpowerEntityDescription[DataT], ...],
+            utility_account_id: str,
+            device: DeviceInfo,
+            device_id: str,
+        ) -> None:
+            for sensor in descriptions:
+                sensor_key = (utility_account_id, sensor.key)
+                if sensor_key in created_sensors:
+                    continue
+                created_sensors.add(sensor_key)
+                new_entities.append(
+                    OpowerSensor(
+                        target_coordinator,
+                        sensor,
+                        utility_account_id,
+                        device,
+                        device_id,
+                    )
+                )
 
         for opower_data in coordinator.data.values():
             account = opower_data.account
@@ -232,33 +260,33 @@ async def async_setup_entry(
                 model=coordinator.api.utility.name(),
                 entry_type=DeviceEntryType.SERVICE,
             )
-            sensors: tuple[OpowerEntityDescription, ...] = COMMON_SENSORS
+            _add_sensors(
+                statistics_coordinator,
+                COMMON_SENSORS,
+                account.utility_account_id,
+                device,
+                device_id,
+            )
+            forecast_sensors: tuple[OpowerEntityDescription[OpowerData], ...] = ()
             if (
                 account.meter_type is MeterType.ELEC
                 and forecast is not None
                 and forecast.unit_of_measure is UnitOfMeasure.KWH
             ):
-                sensors += ELEC_SENSORS
+                forecast_sensors = ELEC_SENSORS
             elif (
                 account.meter_type is MeterType.GAS
                 and forecast is not None
                 and forecast.unit_of_measure in [UnitOfMeasure.THERM, UnitOfMeasure.CCF]
             ):
-                sensors += GAS_SENSORS
-            for sensor in sensors:
-                sensor_key = (account.utility_account_id, sensor.key)
-                if sensor_key in created_sensors:
-                    continue
-                created_sensors.add(sensor_key)
-                new_entities.append(
-                    OpowerSensor(
-                        coordinator,
-                        sensor,
-                        account.utility_account_id,
-                        device,
-                        device_id,
-                    )
-                )
+                forecast_sensors = GAS_SENSORS
+            _add_sensors(
+                coordinator,
+                forecast_sensors,
+                account.utility_account_id,
+                device,
+                device_id,
+            )
 
         if new_entities:
             async_add_entities(new_entities)
@@ -303,16 +331,18 @@ async def async_setup_entry(
     entry.async_on_unload(coordinator.async_add_listener(_update_entities))
 
 
-class OpowerSensor(CoordinatorEntity[OpowerCoordinator], SensorEntity):
+class OpowerSensor[DataT](
+    CoordinatorEntity[DataUpdateCoordinator[dict[str, DataT]]], SensorEntity
+):
     """Representation of an Opower sensor."""
 
     _attr_has_entity_name = True
-    entity_description: OpowerEntityDescription
+    entity_description: OpowerEntityDescription[DataT]
 
     def __init__(
         self,
-        coordinator: OpowerCoordinator,
-        description: OpowerEntityDescription,
+        coordinator: DataUpdateCoordinator[dict[str, DataT]],
+        description: OpowerEntityDescription[DataT],
         utility_account_id: str,
         device: DeviceInfo,
         device_id: str,
@@ -328,7 +358,11 @@ class OpowerSensor(CoordinatorEntity[OpowerCoordinator], SensorEntity):
     @override
     def available(self) -> bool:
         """Return if entity is available."""
-        return super().available and self.utility_account_id in self.coordinator.data
+        return (
+            super().available
+            and self.coordinator.data is not None
+            and self.utility_account_id in self.coordinator.data
+        )
 
     @property
     @override

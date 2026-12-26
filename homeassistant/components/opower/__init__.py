@@ -8,7 +8,12 @@ from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import issue_registry as ir
 
 from .const import CONF_UTILITY, DOMAIN
-from .coordinator import OpowerConfigEntry, OpowerCoordinator
+from .coordinator import (
+    OpowerConfigEntry,
+    OpowerCoordinator,
+    OpowerRuntimeData,
+    OpowerStatisticsCoordinator,
+)
 
 PLATFORMS: list[Platform] = [Platform.SENSOR]
 
@@ -42,9 +47,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: OpowerConfigEntry) -> No
 
     coordinator = OpowerCoordinator(hass, entry)
     await coordinator.async_config_entry_first_refresh()
-    entry.runtime_data = coordinator
+    statistics_coordinator = OpowerStatisticsCoordinator(hass, entry, coordinator.api)
+    entry.runtime_data = OpowerRuntimeData(
+        coordinator=coordinator,
+        statistics_coordinator=statistics_coordinator,
+    )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_create_background_task(
+        hass,
+        statistics_coordinator.async_refresh(),
+        f"{DOMAIN}_{entry.entry_id}_statistics",
+    )
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: OpowerConfigEntry) -> None:
