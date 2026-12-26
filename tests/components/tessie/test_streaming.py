@@ -1980,10 +1980,10 @@ async def test_streaming_live_update_during_retry(
     mock_get_state.assert_not_awaited()
 
 
-async def test_out_of_order_command_responses(
+async def test_streaming_lock_commands_are_serialized(
     hass: HomeAssistant, mock_fleet_telemetry_config: AsyncMock
 ) -> None:
-    """An older unlock response cannot overwrite a subsequent successful lock."""
+    """A second command waits for the first response."""
     mock_fleet_telemetry_config.return_value = LOCK_TELEMETRY_CONFIG
     await setup_platform(hass, [Platform.LOCK])
     started = asyncio.Event()
@@ -2003,13 +2003,17 @@ async def test_out_of_order_command_responses(
         patch("homeassistant.components.tessie.lock.unlock", side_effect=slow_unlock),
         patch(
             "homeassistant.components.tessie.lock.lock", return_value={"result": True}
-        ),
+        ) as lock,
     ):
         first = hass.async_create_task(send(LockService.UNLOCK))
         await started.wait()
-        await send(LockService.LOCK)
-        release.set()
-        await first
+        second = hass.async_create_task(send(LockService.LOCK))
+        try:
+            lock.assert_not_awaited()
+        finally:
+            release.set()
+        await asyncio.gather(first, second)
+        lock.assert_awaited_once()
 
     assert hass.states.get(DOOR_LOCK).state == LockState.LOCKED
 

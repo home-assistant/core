@@ -1,6 +1,7 @@
 """Tessie parent entity class."""
 
 from abc import abstractmethod
+import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from inspect import isawaitable
@@ -148,8 +149,6 @@ class TessieStreamEntity(Entity):
     _undated_live_update: bool = False
     _last_stream_valid: bool = True
     _last_stream_value: Any = None
-    _command_sequence = 0
-    _last_successful_command = 0
     _last_command_at: float = 0.0
     _command_pending: bool = False
     _last_stream_ts_ms: float = 0.0
@@ -165,6 +164,7 @@ class TessieStreamEntity(Entity):
         if TYPE_CHECKING:
             assert vehicle.stream_vehicle is not None
         self.vehicle = vehicle
+        self._command_lock = asyncio.Lock()
         self.stream_vehicle = vehicle.stream_vehicle
         self.api = vehicle.api
         self.vin = vehicle.vin
@@ -472,37 +472,33 @@ class TessieStreamEntity(Entity):
         command: Callable[..., Awaitable[dict[str, Any]]] | Awaitable[dict[str, Any]],
         **kargs: Any,
     ) -> bool:
-        """Apply the command result only if no newer command or live update won."""
-        self._command_sequence += 1
-        sequence = self._command_sequence
-        live_before = self._live_updates
-        coordinator = self.vehicle.data_coordinator
-        data_before = coordinator.data
-        if isawaitable(command):
-            await handle_command(command)
-        else:
-            await handle_legacy_command(
-                command(
-                    session=self._session,
-                    vin=self.vin,
-                    api_key=self._api_key,
-                    **kargs,
-                ),
-                name=getattr(self, "name", self.entity_id),
-            )
-        if sequence < self._last_successful_command:
-            return False
-        self._last_successful_command = sequence
-        if self._live_updates != live_before:
-            return False
-        self._record_snapshot_timestamp(data_before)
-        if coordinator.data is not data_before:
-            self._record_snapshot_timestamp(coordinator.data)
-        self._last_command_at = time.monotonic()
-        self._command_pending = True
-        self._last_stream_valid = True
-        coordinator.async_on_refresh_finished(self._handle_command_refresh)
-        return True
+        """Run commands in order and preserve live telemetry."""
+        async with self._command_lock:
+            live_before = self._live_updates
+            coordinator = self.vehicle.data_coordinator
+            data_before = coordinator.data
+            if isawaitable(command):
+                await handle_command(command)
+            else:
+                await handle_legacy_command(
+                    command(
+                        session=self._session,
+                        vin=self.vin,
+                        api_key=self._api_key,
+                        **kargs,
+                    ),
+                    name=getattr(self, "name", self.entity_id),
+                )
+            if self._live_updates != live_before:
+                return False
+            self._record_snapshot_timestamp(data_before)
+            if coordinator.data is not data_before:
+                self._record_snapshot_timestamp(coordinator.data)
+            self._last_command_at = time.monotonic()
+            self._command_pending = True
+            self._last_stream_valid = True
+            coordinator.async_on_refresh_finished(self._handle_command_refresh)
+            return True
 
 
 class TessieEnergyEntity(TessieBaseEntity):
