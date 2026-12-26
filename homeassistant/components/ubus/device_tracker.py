@@ -33,14 +33,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import (
-    CONF_DHCP_SOFTWARE,
-    DEFAULT_DHCP_SOFTWARE,
-    DEFAULT_SSL,
-    DEFAULT_VERIFY_SSL,
-    DHCP_SOFTWARES,
-    DOMAIN,
-)
+from .const import CONF_DHCP_SOFTWARE, DEFAULT_SSL, DEFAULT_VERIFY_SSL, DOMAIN
 from .coordinator import UbusConfigEntry, UbusDataUpdateCoordinator
 
 PLATFORM_SCHEMA = DEVICE_TRACKER_PLATFORM_SCHEMA.extend(
@@ -50,9 +43,8 @@ PLATFORM_SCHEMA = DEVICE_TRACKER_PLATFORM_SCHEMA.extend(
         probatio.Required(CONF_USERNAME): cv.string,
         probatio.Optional(CONF_SSL, default=DEFAULT_SSL): cv.boolean,
         probatio.Optional(CONF_VERIFY_SSL, default=DEFAULT_VERIFY_SSL): cv.boolean,
-        probatio.Optional(
-            CONF_DHCP_SOFTWARE, default=DEFAULT_DHCP_SOFTWARE
-        ): probatio.In(DHCP_SOFTWARES),
+        # Names come from the router's leases whatever the DHCP software is.
+        probatio.Optional(CONF_DHCP_SOFTWARE): cv.string,
     }
 )
 
@@ -70,7 +62,6 @@ async def async_setup_scanner(
         CONF_PASSWORD: config[CONF_PASSWORD],
         CONF_SSL: config[CONF_SSL],
         CONF_VERIFY_SSL: config[CONF_VERIFY_SSL],
-        CONF_DHCP_SOFTWARE: config[CONF_DHCP_SOFTWARE],
     }
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_IMPORT}, data=import_data
