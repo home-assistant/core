@@ -1457,11 +1457,30 @@ NETWORK_VPN = {
 @pytest.mark.parametrize("network_payload", [[NETWORK_CHILDREN]])
 @pytest.mark.usefixtures("config_entry_setup")
 async def test_network_internet_access_switch_disabled_by_default(
-    hass: HomeAssistant, entity_registry: er.EntityRegistry
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_websocket_message: WebsocketMessageMock,
+    network_payload: list[dict[str, Any]],
 ) -> None:
-    """The network internet access switch is created disabled."""
+    """The switch is created disabled and removed with its network."""
     entity_id = "switch.unifi_network_children_internet_access"
     assert hass.states.get(entity_id) is None
+    entry = entity_registry.async_get(entity_id)
+    assert entry is not None
+    assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+
+    # Deleting the network removes the registry entry of the disabled switch
+    mock_websocket_message(
+        message=MessageKey.NETWORK_CONF_DELETED, data=network_payload[0]
+    )
+    await hass.async_block_till_done()
+    assert entity_registry.async_get(entity_id) is None
+
+    # Adding the network again creates the switch again
+    mock_websocket_message(
+        message=MessageKey.NETWORK_CONF_ADDED, data=network_payload[0]
+    )
+    await hass.async_block_till_done()
     entry = entity_registry.async_get(entity_id)
     assert entry is not None
     assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION

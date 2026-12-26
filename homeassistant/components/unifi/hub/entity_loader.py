@@ -473,7 +473,25 @@ class UnifiEntityLoader:
                     [unifi_platform_entity(obj_id, self.hub, description)]
                 )
 
+        @callback
+        def remove_disabled_entity(
+            description: UnifiEntityDescription, event: ItemEvent, obj_id: str
+        ) -> None:
+            """Remove the registry entry of a disabled entity on event.
+
+            A loaded entity removes itself, a disabled one gets no updates.
+            """
+            obj = (description.key, obj_id)
+            for entity_id, disabled_obj in self.known_but_disabled.items():
+                if disabled_obj == obj:
+                    er.async_get(self.hub.hass).async_remove(entity_id)
+                    return
+
         for description in descriptions:
-            description.api_handler_fn(self.hub.api).subscribe(
+            handler = description.api_handler_fn(self.hub.api)
+            handler.subscribe(
                 partial(create_unifi_entity, description), ItemEvent.ADDED
+            )
+            handler.subscribe(
+                partial(remove_disabled_entity, description), ItemEvent.DELETED
             )
