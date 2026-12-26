@@ -58,6 +58,9 @@
     },
     "message": {
       "service": "mdi:message"
+    },
+    "send_message": {
+      "service": "mdi:message-badge"
     }
   }
 }

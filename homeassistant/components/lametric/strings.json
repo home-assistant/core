@@ -172,6 +172,12 @@
       "message": "Could not fetch the state of the LaMetric device: {error}"
     }
   },
+  "issues": {
+    "deprecated_notify_action": {
+      "description": "The `{action}` action is deprecated and will be removed in a future release.\n\nYour LaMetric device {title} has a notify entity, `{entity_id}`. Update your automations and scripts to use this entity with the `lametric.send_message` action, which supports the same options as the `data` of the deprecated action, or with the `notify.send_message` action for a plain text message.",
+      "title": "The LaMetric notify action {action} is deprecated"
+    }
+  },
   "selector": {
     "icon_type": {
       "options": {
@@ -320,6 +326,44 @@
         }
       },
       "name": "Display a message"
+    },
+    "send_message": {
+      "description": "Sends a message with an icon and notification options to LaMetric notify entities.",
+      "fields": {
+        "cycles": {
+          "description": "[%key:component::lametric::services::chart::fields::cycles::description%]",
+          "name": "[%key:component::lametric::services::chart::fields::cycles::name%]"
+        },
+        "icon": {
+          "description": "[%key:component::lametric::services::message::fields::icon::description%]",
+          "name": "[%key:component::lametric::services::message::fields::icon::name%]"
+        },
+        "icon_type": {
+          "description": "[%key:component::lametric::services::chart::fields::icon_type::description%]",
+          "name": "[%key:component::lametric::services::chart::fields::icon_type::name%]"
+        },
+        "message": {
+          "description": "[%key:component::lametric::services::message::fields::message::description%]",
+          "name": "[%key:component::lametric::services::message::fields::message::name%]"
+        },
+        "priority": {
+          "description": "[%key:component::lametric::services::chart::fields::priority::description%]",
+          "name": "[%key:component::lametric::services::chart::fields::priority::name%]"
+        },
+        "repeat": {
+          "description": "[%key:component::lametric::services::chart::fields::repeat::description%]",
+          "name": "[%key:component::lametric::services::chart::fields::repeat::name%]"
+        },
+        "sound": {
+          "description": "[%key:component::lametric::services::chart::fields::sound::description%]",
+          "name": "[%key:component::lametric::services::chart::fields::sound::name%]"
+        },
+        "sound_url": {
+          "description": "[%key:component::lametric::services::chart::fields::sound_url::description%]",
+          "name": "[%key:component::lametric::services::chart::fields::sound_url::name%]"
+        }
+      },
+      "name": "Send a message"
     }
   }
 }
