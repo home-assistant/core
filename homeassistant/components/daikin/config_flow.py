@@ -168,6 +168,6 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
         if is_unsupported(device):
             return self.async_abort(reason="unsupported_device")
         await self.async_set_unique_id(device[KEY_MAC])
-        self._abort_if_unique_id_configured()
+        self._abort_if_unique_id_configured(updates={CONF_HOST: discovery_info.host})
         self.host = discovery_info.host
         return await self.async_step_user()
