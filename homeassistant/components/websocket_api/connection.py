@@ -43,6 +43,7 @@ REDACT_KEYS = {
     "current_password",
     "new_password",
     "client_secret",
+    "ephemeral_key",
     "refresh_token",
     "token",
     "auth_token",

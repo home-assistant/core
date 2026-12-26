@@ -1,15 +1,19 @@
 """Utility functions for the OpenThread Border Router integration."""
 
+import asyncio
 from collections.abc import Callable, Coroutine
+import contextlib
 import dataclasses
 from functools import wraps
 import logging
 import random
+from time import monotonic
 from typing import TYPE_CHECKING, Any, Concatenate, cast
 
 import aiohttp
 import python_otbr_api
 from python_otbr_api import PENDING_DATASET_DELAY_TIMER, tlv_parser
+from python_otbr_api.models import EphemeralKeyState
 from python_otbr_api.pskc import compute_pskc
 from python_otbr_api.tlv_parser import MeshcopTLVType
 
@@ -48,6 +52,14 @@ INSECURE_PASSPHRASES = (
 
 class GetBorderAgentIdNotSupported(HomeAssistantError):
     """Raised from python_otbr_api.GetBorderAgentIdNotSupportedError."""
+
+
+class EphemeralKeyNotSupported(HomeAssistantError):
+    """Raised when the router does not expose ephemeral key mode."""
+
+
+class EphemeralKeyInUse(HomeAssistantError):
+    """Raised when an ephemeral key is already active."""
 
 
 def compose_default_network_name(pan_id: int) -> str:
@@ -128,6 +140,15 @@ class OTBRData:
     url: str
     api: python_otbr_api.OTBR
     entry_id: str
+    # None until the router has been probed successfully
+    ephemeral_key_supported: bool | None = None
+    active_ephemeral_key: str | None = None
+    # In monotonic time, so a wall clock correction can't expire an active key
+    active_ephemeral_key_expires: float | None = None
+    unloading: bool = False
+    ephemeral_key_lock: asyncio.Lock = dataclasses.field(
+        default_factory=asyncio.Lock, repr=False
+    )
 
     @_handle_otbr_error
     async def factory_reset(self, hass: HomeAssistant) -> None:
@@ -213,6 +234,113 @@ class OTBRData:
     async def get_coprocessor_version(self) -> str:
         """Get coprocessor firmware version."""
         return await self.api.get_coprocessor_version()
+
+    @_handle_otbr_error
+    async def get_ephemeral_key_supported(self) -> bool:
+        """Return whether the router supports ephemeral key mode."""
+        try:
+            await self.api.get_ephemeral_key_enabled()
+        except python_otbr_api.EphemeralKeyNotSupportedError:
+            return False
+        return True
+
+    @_handle_otbr_error
+    async def activate_ephemeral_key(self, lifetime: int) -> tuple[str, int, float]:
+        """Activate ephemeral key mode, returning the passcode, port and expiry.
+
+        The lifetime is in milliseconds, as the OpenThread border agent API
+        takes it. The expiry is in monotonic time.
+        """
+        async with self.ephemeral_key_lock:
+            try:
+                return await self._activate_ephemeral_key(lifetime)
+            except python_otbr_api.EphemeralKeyNotSupportedError as exc:
+                raise EphemeralKeyNotSupported from exc
+
+    async def _activate_ephemeral_key(self, lifetime: int) -> tuple[str, int, float]:
+        """Activate ephemeral key mode while holding the lock."""
+        if self.unloading:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="unloading"
+            )
+        # A key handed out by this instance may still be shown in a dialog, so
+        # don't silently replace it for a second caller
+        if self.active_ephemeral_key is not None:
+            # The router drops a key once it has been used, not only on expiry
+            status = await self.api.get_ephemeral_key_status()
+            if status.state not in (
+                EphemeralKeyState.DISABLED,
+                EphemeralKeyState.STOPPED,
+            ):
+                raise EphemeralKeyInUse
+            # Another controller may activate the next key, which closing the old
+            # dialog must not revoke
+            self.active_ephemeral_key = None
+            self.active_ephemeral_key_expires = None
+
+        # The feature has to be enabled before a key can be activated
+        await self.api.set_ephemeral_key_enabled(True)
+        # The router starts the lifetime when it activates the key, so count it
+        # from the request to never consider the key active after it expired
+        expires = monotonic() + lifetime / 1000
+        try:
+            activation = await self.api.activate_ephemeral_key(lifetime)
+        except python_otbr_api.EphemeralKeyConflictError as err:
+            # The active key may be shown elsewhere, so leave it to expire or
+            # be revoked by whoever created it
+            raise EphemeralKeyInUse from err
+        except python_otbr_api.EphemeralKeyNotSupportedError:
+            raise
+        except python_otbr_api.OTBRError, aiohttp.ClientError, TimeoutError:
+            # The router may have activated a key whose passcode never reached
+            # us, which nothing else could revoke
+            with contextlib.suppress(
+                python_otbr_api.OTBRError, aiohttp.ClientError, TimeoutError
+            ):
+                await self.api.deactivate_ephemeral_key()
+            raise
+        self.active_ephemeral_key = activation.tap
+        self.active_ephemeral_key_expires = expires
+        return activation.tap, activation.port, expires
+
+    @_handle_otbr_error
+    async def deactivate_ephemeral_key(
+        self,
+        ephemeral_key: str | None = None,
+        only_if_active: bool = False,
+    ) -> bool:
+        """Deactivate the active ephemeral key, returning whether one was deleted.
+
+        With a key given, only that key is deactivated, so a stale request
+        cannot revoke a key handed out after it.
+        """
+        async with self.ephemeral_key_lock:
+            # Only the cleanup on unload may still run, a late request could revoke
+            # a key created through the reloaded entry
+            if self.unloading and not only_if_active:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN, translation_key="unloading"
+                )
+            # The router dropped an expired key on its own; deleting now could
+            # revoke a key another controller activated since
+            if (
+                self.active_ephemeral_key_expires is not None
+                and self.active_ephemeral_key_expires <= monotonic()
+            ):
+                self.active_ephemeral_key = None
+                self.active_ephemeral_key_expires = None
+            if only_if_active and self.active_ephemeral_key is None:
+                return False
+            if ephemeral_key is not None and ephemeral_key != self.active_ephemeral_key:
+                return False
+            try:
+                await self.api.deactivate_ephemeral_key()
+            except python_otbr_api.EphemeralKeyNotSupportedError as exc:
+                raise EphemeralKeyNotSupported from exc
+            # Only forget the key once the router confirmed it is gone
+            self.active_ephemeral_key = None
+            self.active_ephemeral_key_expires = None
+            return True
 
 
 async def get_allowed_channel(hass: HomeAssistant, otbr_url: str) -> int | None:
