@@ -119,6 +119,7 @@ ALEXA_ENTITY_SCHEMA = probatio.Schema(
         probatio.Optional(
             alexa.CONF_DISPLAY_CATEGORIES
         ): alexa.DISPLAY_CATEGORIES_SCHEMA,
+        probatio.Optional(alexa.CONF_EXPOSE_POWER_CONTROLLER): cv.boolean,
         probatio.Optional(CONF_NAME): cv.string,
     }
 )
