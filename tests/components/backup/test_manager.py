@@ -35,7 +35,7 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
-from securetar import AddFileError, SecureTarArchive, SecureTarFile
+from securetar import SecureTarArchive, SecureTarFile, atomic_contents_add
 
 from homeassistant.components.backup import (
     DOMAIN,
@@ -95,6 +95,7 @@ _EXPECTED_FILES = [
     "backups",
     "backups/not_backup",
     "db",
+    "db-shm",  # Not a SQLite file, db is a directory
     "tmp_backups",
     "tmp_backups/not_backup",
     "tts",
@@ -1811,6 +1812,7 @@ def open_database(hass: HomeAssistant, database: str) -> Generator[Path]:
         "home-assistant_v2.db",
         "db/home-assistant_v2.db",
         "custom_name.sqlite",
+        "history-shm",
     ],
 )
 @pytest.mark.parametrize("password", [None, "pass123"])
@@ -1865,28 +1867,84 @@ async def test_create_backup_open_database(
 
 @pytest.mark.parametrize("database", ["home-assistant_v2.db"])
 @pytest.mark.parametrize(
-    ("popen_mock", "expected_exception", "expected_error"),
+    ("removed_files", "expected_files"),
+    [
+        pytest.param(["-wal", "-shm"], [""], id="closed"),
+        pytest.param(["", "-wal", "-shm"], [], id="removed"),
+    ],
+)
+async def test_create_backup_database_closed_during_backup(
+    hass: HomeAssistant,
+    open_database: Path,
+    removed_files: list[str],
+    expected_files: list[str],
+) -> None:
+    """Test a backup when a SQLite database is closed or removed during the backup."""
+    await setup_backup_integration(hass)
+
+    def add_contents_and_remove_files(**kwargs: Any) -> None:
+        atomic_contents_add(**kwargs)
+        for suffix in removed_files:
+            Path(f"{open_database}{suffix}").unlink()
+
+    with patch(
+        "homeassistant.components.backup.manager.atomic_contents_add",
+        side_effect=add_contents_and_remove_files,
+    ):
+        await hass.data[DATA_MANAGER].async_create_backup(
+            agent_ids=[LOCAL_AGENT_ID],
+            include_addons=None,
+            include_all_addons=False,
+            include_database=True,
+            include_folders=None,
+            include_homeassistant=True,
+            name="test",
+            password=None,
+        )
+
+    backup_path = next(Path(hass.config.path("backups")).glob("test_*.tar"))
+    with tarfile.open(backup_path) as outer_tar:
+        core_tar_io = outer_tar.extractfile("homeassistant.tar.gz")
+        assert core_tar_io is not None
+        with SecureTarFile(fileobj=core_tar_io, gzip=True) as core_tar:
+            files = core_tar.getnames()
+
+    assert [file for file in files if file.startswith("data/home-assistant_v2.db")] == [
+        f"data/home-assistant_v2.db{suffix}" for suffix in expected_files
+    ]
+
+
+def _mock_cat(stderr: bytes) -> Mock:
+    """Mock a cat process which stops before the end of the file."""
+    process = MagicMock(stdout=BytesIO(b"partial"), stderr=BytesIO(stderr))
+    process.__enter__.return_value = process
+    return Mock(return_value=process)
+
+
+@pytest.mark.parametrize("database", ["home-assistant_v2.db"])
+@pytest.mark.parametrize(
+    ("popen_mock", "expected_error"),
     [
         pytest.param(
-            Mock(side_effect=FileNotFoundError("cat")),
-            BackupManagerError,
-            "Error reading .*home-assistant_v2.db: cat",
+            Mock(side_effect=FileNotFoundError("No such file: cat")),
+            "No such file: cat",
             id="cat_missing",
         ),
         pytest.param(
-            Mock(return_value=MagicMock(stdout=BytesIO(b"partial"))),
-            AddFileError,
-            "Error adding .*home-assistant_v2.db to tarfile: unexpected end of data",
+            _mock_cat(stderr=b"cat: Permission denied\n"),
+            "Error adding .*home-assistant_v2.db to backup: cat: Permission denied",
+            id="cat_error",
+        ),
+        pytest.param(
+            _mock_cat(stderr=b""),
+            "Error adding .*home-assistant_v2.db to backup: unexpected end of data",
             id="partial_read",
         ),
     ],
 )
 @pytest.mark.usefixtures("open_database")
 async def test_create_backup_open_database_error(
-    hass: HomeAssistant,
-    popen_mock: Mock,
-    expected_exception: type[Exception],
-    expected_error: str,
+    hass: HomeAssistant, popen_mock: Mock, expected_error: str
 ) -> None:
     """Test a backup fails when an open SQLite database can't be read."""
     await setup_backup_integration(hass)
@@ -1895,7 +1953,7 @@ async def test_create_backup_open_database_error(
         patch(
             "homeassistant.components.backup.manager.subprocess.Popen", new=popen_mock
         ),
-        pytest.raises(expected_exception, match=expected_error),
+        pytest.raises(BackupManagerError, match=expected_error),
     ):
         await hass.data[DATA_MANAGER].async_create_backup(
             agent_ids=[LOCAL_AGENT_ID],
