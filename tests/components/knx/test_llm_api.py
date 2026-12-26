@@ -1409,6 +1409,19 @@ async def test_create_entity_from_suggestion(
             "switch",
             id="given_replaces_suggested",
         ),
+        # it was suggested for the address that is replaced
+        pytest.param(
+            {"knx": {"ga_switch": {"write": "1/2/9"}}},
+            "switch.suggested_a",
+            None,
+            id="suggested_option_replaced",
+        ),
+        pytest.param(
+            {"knx": {"invert": True}},
+            "switch.suggested_a",
+            "outlet",
+            id="option_added",
+        ),
         # the device class is suggested for the switch, a light has none
         pytest.param(
             {"platform": "light"}, "light.suggested_a", None, id="other_platform"

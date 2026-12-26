@@ -531,7 +531,8 @@ async def _entity_store_data(
 
     A suggestion provides the platform and the `knx` options; arguments given
     next to it take precedence, so a suggestion can be adjusted on the way. A
-    suggested device class is applied unless another one is given. An
+    suggested device class is applied unless another one is given or a
+    suggested `knx` option is replaced - it may no longer fit then. An
     entity without a device is put in the suggested area, which is created if
     missing - its name leaves out what the area tells apart.
     The registry options are validated when they are applied.
@@ -556,7 +557,8 @@ async def _entity_store_data(
                 f"use one of {', '.join(suggestion['platform_options'])}"
             )
         knx_options = dict(suggestion["suggestions"][platform]["knx"])
-        registry.update(suggestion["suggestions"][platform]["registry"])
+        if knx_options.keys().isdisjoint(args.get("knx", {})):
+            registry.update(suggestion["suggestions"][platform]["registry"])
         if entity.get("device_info") is None:
             if not entity.get("name"):
                 entity["name"] = suggestion["suggested_name"]
@@ -888,7 +890,8 @@ _ENTITY_MARKERS: dict[Any, Any] = {
             'Assistant area or {"area_from_space": space_id} for the area of an '
             "ETS room, which is created if missing, and `device_class` where the "
             "platform has one. An area or device class given here replaces the "
-            "suggested one. "
+            "suggested one; the suggested device class is not applied when a "
+            "`knx` option of the suggestion is replaced. "
             "The main entity of a device takes the area of its device."
         ),
     ): dict,
