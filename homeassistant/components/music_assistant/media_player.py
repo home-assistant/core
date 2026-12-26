@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from contextlib import suppress
 from datetime import timedelta
 import hashlib
+from ipaddress import ip_address
 import os
 from typing import TYPE_CHECKING, Any, override
 
@@ -52,6 +53,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er, http, network
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.dt import utc_from_timestamp
+from homeassistant.util.network import is_local
 
 from . import MusicAssistantConfigEntry, PlatformHandlers
 from .const import (
@@ -932,15 +934,22 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
 
     def _use_direct_artwork(self) -> bool:
         """Only send private URLs to unambiguously internal clients."""
-        if not network.is_internal_request(self.hass):
+        if network.is_cloud_connection(self.hass) or not network.is_internal_request(
+            self.hass
+        ):
             return False
-        if not (external_url := self.hass.config.external_url):
-            return True
 
-        # With split DNS the same host and port can also serve remote clients.
-        if (request := http.current_request.get()) is None:
+        # A trusted proxy can forward the client address but keep its local Host.
+        request = http.current_request.get()
+        if request is None or request.remote is None:
             return False
         try:
+            if not is_local(ip_address(request.remote)):
+                return False
+            if not (external_url := self.hass.config.external_url):
+                return True
+
+            # With split DNS the same host and port can also serve remote clients.
             current = request.url
             external = URL(external_url)
         except ValueError:

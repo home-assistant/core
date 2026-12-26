@@ -2302,40 +2302,95 @@ async def test_search_media_acts_as_calling_user(
 
 
 @pytest.mark.parametrize(
-    ("internal_url", "external_url", "expected_prefix"),
+    ("request_url", "external_url", "remote", "cloud", "expected_prefix"),
     [
         pytest.param(
-            "https://ha.example.org", None, "http://localhost:8095/", id="internal-only"
+            "https://ha.example.org",
+            None,
+            "192.168.1.20",
+            False,
+            "http://localhost:8095/",
+            id="internal-only",
         ),
         pytest.param(
             "https://ha.example.org",
             "https://remote.example.org",
+            "192.168.1.20",
+            False,
             "http://localhost:8095/",
             id="distinct",
         ),
         pytest.param(
             "https://ha.example.org",
             "https://ha.example.org:8443",
+            "fd00::1",
+            False,
             "http://localhost:8095/",
             id="other-port",
         ),
         pytest.param(
             "https://ha.example.org",
             "https://ha.example.org",
+            "192.168.1.20",
+            False,
             "/api/media_player_proxy/",
             id="shared",
         ),
         pytest.param(
             "https://ha.example.org",
             "https://ha.example.org:443/",
+            "192.168.1.20",
+            False,
             "/api/media_player_proxy/",
             id="default-port",
         ),
         pytest.param(
             "http://localhost:8123",
             "https://remote.example.org",
+            "127.0.0.1",
+            False,
             "http://localhost:8095/",
             id="localhost",
+        ),
+        pytest.param(
+            "http://localhost:8123",
+            "https://remote.example.org",
+            "203.0.113.42",
+            False,
+            "/api/media_player_proxy/",
+            id="forwarded-remote",
+        ),
+        pytest.param(
+            "http://localhost:8123",
+            None,
+            "2001:db8::42",
+            False,
+            "/api/media_player_proxy/",
+            id="forwarded-no-external-url",
+        ),
+        pytest.param(
+            "http://localhost:8123",
+            None,
+            "127.0.0.1",
+            True,
+            "/api/media_player_proxy/",
+            id="cloud",
+        ),
+        pytest.param(
+            "https://ha.example.org",
+            None,
+            None,
+            False,
+            "/api/media_player_proxy/",
+            id="missing-address",
+        ),
+        pytest.param(
+            "https://ha.example.org",
+            None,
+            "unknown",
+            False,
+            "/api/media_player_proxy/",
+            id="invalid-address",
         ),
     ],
 )
@@ -2343,8 +2398,10 @@ async def test_internal_thumbnails(
     hass: HomeAssistant,
     music_assistant_client: MagicMock,
     hass_ws_client: WebSocketGenerator,
-    internal_url: str,
+    request_url: str,
     external_url: str | None,
+    remote: str | None,
+    cloud: bool,
     expected_prefix: str,
 ) -> None:
     """Test direct artwork is limited to unambiguous internal requests."""
@@ -2354,13 +2411,14 @@ async def test_internal_thumbnails(
     music_assistant_client.music.get_library_tracks.return_value = tracks
     music_assistant_client.get_media_item_image_url.return_value = artwork
     hass.config.api = MagicMock(use_ssl=False, port=8123, local_ip="192.168.1.10")
-    hass.config.internal_url = internal_url
+    hass.config.internal_url = "https://ha.example.org"
     hass.config.external_url = external_url
-    url = URL(internal_url)
-    request = MagicMock(headers={"Host": url.raw_authority}, url=url)
+    url = URL(request_url)
+    request = MagicMock(headers={"Host": url.raw_authority}, url=url, remote=remote)
     ws = await hass_ws_client(hass)
     with (
         patch("homeassistant.helpers.http.current_request") as current_request,
+        patch("homeassistant.helpers.network.is_cloud_connection", return_value=cloud),
         patch.object(
             music_assistant_client.music,
             "search",
