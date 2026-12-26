@@ -4,9 +4,11 @@ from googlewifiapi import GoogleWifiAPI
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from .const import DOMAIN
 from .coordinator import GoogleWifiCoordinator
 
 _PLATFORMS = [Platform.SENSOR]
@@ -24,6 +26,34 @@ async def async_setup_entry(
 
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
+
+    device_registry = dr.async_get(hass)
+    status = coordinator.data
+    device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, entry.entry_id)},
+        manufacturer="Google",
+        model_id=status.system.model_id,
+        name=entry.title,
+        sw_version=status.software.software_version,
+    )
+
+    @callback
+    def _async_update_device() -> None:
+        """Keep the device model and firmware version current."""
+        if coordinator.last_update_success and (
+            device := device_registry.async_get_device_by_identifier(
+                (DOMAIN, entry.entry_id), entry.entry_id
+            )
+        ):
+            current = coordinator.data
+            device_registry.async_update_device(
+                device.id,
+                model_id=current.system.model_id,
+                sw_version=current.software.software_version,
+            )
+
+    entry.async_on_unload(coordinator.async_add_listener(_async_update_device))
 
     await hass.config_entries.async_forward_entry_setups(entry, _PLATFORMS)
 
