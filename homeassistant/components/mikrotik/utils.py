@@ -11,12 +11,15 @@ from homeassistant.exceptions import (
     ConfigEntryNotReady,
     HomeAssistantError,
 )
-from homeassistant.helpers.update_coordinator import UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 from homeassistant.util import slugify
 from homeassistant.util.dt import utcnow
 
 from .const import DOMAIN, LOGGER
-from .errors import CannotConnect, LoginError
+from .errors import CannotConnect, InvalidCertificate, LoginError, RouterOSError
 
 
 def interface_identifier(scope: str, name: str) -> str:
@@ -86,6 +89,26 @@ def mikrotik_config_entry_errors(
     """
     try:
         yield
+    except RouterOSError as err:
+        if during_setup:
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="routeros_api_error",
+            ) from err
+        raise UpdateFailed(
+            translation_domain=DOMAIN,
+            translation_key="routeros_api_error",
+        ) from err
+    except InvalidCertificate as err:
+        if during_setup:
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="invalid_certificate",
+            ) from err
+        raise UpdateFailedUnreachable(
+            translation_domain=DOMAIN,
+            translation_key="invalid_certificate",
+        ) from err
     except LoginError as err:
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN,
@@ -98,7 +121,7 @@ def mikrotik_config_entry_errors(
                 translation_key="cannot_connect",
                 translation_placeholders={"error": repr(err)},
             ) from err
-        raise UpdateFailed(
+        raise UpdateFailedUnreachable(
             translation_domain=DOMAIN,
             translation_key="cannot_connect",
             translation_placeholders={"error": repr(err)},

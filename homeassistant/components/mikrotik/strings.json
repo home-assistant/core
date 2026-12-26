@@ -6,6 +6,7 @@
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "invalid_certificate": "The TLS certificate of the router could not be verified. Use the hostname that the certificate is issued for, or install a certificate from a trusted certificate authority.",
       "name_exists": "Name exists"
     },
     "step": {
@@ -51,7 +52,7 @@
           "password": "The password for your Mikrotik router.",
           "port": "The port of your Mikrotik router.",
           "username": "The username for your Mikrotik router.",
-          "verify_ssl": "Verify SSL certificate of your Mikrotik router."
+          "verify_ssl": "Verify the router certificate, including that it matches the host. Disabling this uses the plaintext API."
         },
         "title": "Set up Mikrotik Router"
       }
@@ -132,8 +133,14 @@
     "invalid_auth": {
       "message": "[%key:common::config_flow::error::invalid_auth%]"
     },
+    "invalid_certificate": {
+      "message": "[%key:component::mikrotik::config::error::invalid_certificate%]"
+    },
     "mikrotik_api_error": {
       "message": "Mikrotik API error: {error}"
+    },
+    "routeros_api_error": {
+      "message": "The MikroTik API returned an error."
     }
   },
   "options": {
