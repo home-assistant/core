@@ -11,11 +11,13 @@ from pyvesync.base_devices import VeSyncBaseDevice
 from pyvesync.utils.errors import VeSyncError, VeSyncLoginError
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from .common import device_id
 from .const import (
     DOMAIN,
     UPDATE_INTERVAL,
@@ -29,10 +31,28 @@ _LOGGER = logging.getLogger(__name__)
 type VesyncConfigEntry = ConfigEntry[VeSyncDataCoordinator]
 
 
+@callback
+def async_reload_if_list_emptied(
+    hass: HomeAssistant,
+    config_entry: VesyncConfigEntry,
+    known_devices: list[VeSyncBaseDevice],
+) -> bool:
+    """Reload the entry if the device list came back empty, return if it did.
+
+    pyvesync drops all device objects on an empty list, while the entities still
+    use them. A reload sets them up again once the devices are back.
+    """
+    if not known_devices or config_entry.runtime_data.manager.devices:
+        return False
+    _LOGGER.info("The VeSync device list came back empty, reloading the entry")
+    hass.config_entries.async_schedule_reload(config_entry.entry_id)
+    return True
+
+
 async def async_add_new_devices(
     hass: HomeAssistant, config_entry: VesyncConfigEntry
 ) -> None:
-    """Fetch the device list from the account and add devices that are new."""
+    """Fetch the device list, add new devices and remove gone ones."""
     coordinator = config_entry.runtime_data
     manager = coordinator.manager
     # One check at a time, so the action and the timer never add a device twice
@@ -41,6 +61,10 @@ async def async_add_new_devices(
         new_devices: list[VeSyncBaseDevice[Any]] = []
         try:
             await manager.get_devices()
+            if async_reload_if_list_emptied(hass, config_entry, known_devices):
+                return
+            # The list is current now, whatever happens to new devices below
+            async_remove_stale_devices(hass, config_entry)
             new_devices = [
                 device for device in manager.devices if device not in known_devices
             ]
@@ -64,6 +88,28 @@ async def async_add_new_devices(
                 async_dispatcher_send(
                     hass, VS_DISCOVERY.format(config_entry.entry_id), new_devices
                 )
+
+
+@callback
+def async_remove_stale_devices(
+    hass: HomeAssistant, config_entry: VesyncConfigEntry
+) -> None:
+    """Remove devices that are no longer in the VeSync account."""
+    manager = config_entry.runtime_data.manager
+    if not manager.devices:
+        # An empty list is more likely a cloud hiccup than an empty account;
+        # keep the devices rather than losing their names and settings
+        return
+    known_ids = {device_id(device) for device in manager.devices}
+    device_registry = dr.async_get(hass)
+    for device_entry in dr.async_entries_for_config_entry(
+        device_registry, config_entry.entry_id
+    ):
+        if not any(
+            domain == DOMAIN and identifier in known_ids
+            for domain, identifier in device_entry.identifiers
+        ):
+            device_registry.async_remove_device(device_entry.id)
 
 
 class VeSyncDataCoordinator(DataUpdateCoordinator[None]):
