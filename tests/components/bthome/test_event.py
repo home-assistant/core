@@ -32,8 +32,10 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityStateAttribute,
+    Platform,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 from . import BTHOME_UUID, make_bthome_v2_adv
 
@@ -190,6 +192,7 @@ STRONG_PROXY = "strong_proxy"
 WEAK_PROXY = "weak_proxy"
 CONNECTABLE_PROXY = "connectable_proxy"
 WINDOW_ENTITY_ID = "binary_sensor.test_device_18b2_window"
+TEMPERATURE_ENTITY_ID = "sensor.test_device_18b2_temperature"
 BUTTON_ENTITY_ID = "event.test_device_18b2_button"
 
 
@@ -279,6 +282,113 @@ async def test_event_from_non_owner_proxy(
     await hass.async_block_till_done()
 
     assert [event.data["event_type"] for event in events] == expected_events
+
+
+@pytest.mark.usefixtures("proxies")
+@pytest.mark.parametrize(
+    ("entry_data", "first_payload", "second_payload", "entity_id", "expected_state"),
+    [
+        pytest.param(
+            {},
+            b"\x40\x00\x01\x2d\x01",
+            b"\x40\x00\x02\x2d\x00",
+            WINDOW_ENTITY_ID,
+            STATE_OFF,
+            id="binary_state",
+        ),
+        pytest.param(
+            {},
+            b"\x40\x00\x01\x02\xca\x09",
+            b"\x40\x00\x02\x02\x2e\x0a",
+            TEMPERATURE_ENTITY_ID,
+            "25.06",
+            id="measurement",
+        ),
+        pytest.param(
+            {CONF_SLEEPY_DEVICE: True},
+            b"\x40\x00\x01\x02\xca\x09",
+            b"\x40\x00\x02\x02\x2e\x0a",
+            TEMPERATURE_ENTITY_ID,
+            "25.06",
+            id="measurement_no_longer_sleepy",
+        ),
+    ],
+)
+async def test_not_sleepy_state_from_non_owner_proxy(
+    hass: HomeAssistant,
+    entry_data: dict[str, bool],
+    first_payload: bytes,
+    second_payload: bytes,
+    entity_id: str,
+    expected_state: str,
+) -> None:
+    """Test only a binary state is taken from a weaker proxy if not sleepy."""
+    entry = MockConfigEntry(domain=DOMAIN, unique_id=BUTTON_ADDRESS, data=entry_data)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    now = time.monotonic()
+
+    _inject_button_payload(hass, first_payload, STRONG_PROXY, -60, now)
+    _inject_button_payload(hass, first_payload, WEAK_PROXY, -90, now + 0.1)
+    await hass.async_block_till_done()
+    _inject_button_payload(hass, second_payload, WEAK_PROXY, -90, now + 5)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(entity_id).state == expected_state
+
+
+@pytest.mark.usefixtures("proxies")
+async def test_binary_state_keeps_repeat_window_if_no_longer_sleepy(
+    hass: HomeAssistant,
+) -> None:
+    """Test a late copy stays ignored after the sleepy flag is cleared."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, unique_id=BUTTON_ADDRESS, data={CONF_SLEEPY_DEVICE: True}
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    now = time.monotonic()
+
+    _inject_button_payload(hass, b"\x40\x2d\x01", STRONG_PROXY, -60, now)
+    _inject_button_payload(hass, b"\x40\x2d\x00", WEAK_PROXY, -90, now + 2)
+    _inject_button_payload(
+        hass, b"\x40\x2d\x01", CONNECTABLE_PROXY, -60, now + 5, connectable=True
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get(WINDOW_ENTITY_ID).state == STATE_OFF
+
+
+@pytest.mark.usefixtures("proxies")
+async def test_reload_after_packet_without_binary_state(hass: HomeAssistant) -> None:
+    """Test a reload registers a binary sensor whose last packet had no state."""
+    entry = MockConfigEntry(domain=DOMAIN, unique_id=BUTTON_ADDRESS)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    now = time.monotonic()
+
+    _inject_button_payload(hass, b"\x40\x00\x01\x2d\x00", STRONG_PROXY, -60, now)
+    _inject_button_payload(hass, b"\x40\x00\x01\x2d\x00", WEAK_PROXY, -90, now + 0.1)
+    # Device type id and firmware version only
+    _inject_button_payload(
+        hass,
+        b"\x40\x00\x02\xf0\x21\x00\xf2\x16\x02\x01",
+        STRONG_PROXY,
+        -60,
+        now + 5,
+    )
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    # The strong proxy owns the device, so only the event-driven rule takes this
+    _inject_button_payload(hass, b"\x40\x00\x03\x2d\x01", WEAK_PROXY, -90, now + 10)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(WINDOW_ENTITY_ID).state == STATE_ON
 
 
 @pytest.mark.usefixtures("proxies")
@@ -400,24 +510,52 @@ async def test_late_copy_of_older_packet_is_ignored(
 
 
 @pytest.mark.parametrize(
-    "mock_bluetooth_storage",
+    ("mock_bluetooth_storage", "entry_data", "known_binary_sensors"),
     [
-        (
-            {
-                STRONG_PROXY: {BUTTON_ADDRESS: (b"\x44\x00\x01\x2d\x01", -60, 60)},
-                WEAK_PROXY: {BUTTON_ADDRESS: (b"\x44\x00\x02\x2d\x00", -90, 10)},
-            },
-            {BUTTON_ADDRESS: (WEAK_PROXY, (b"\x44\x00\x02\x2d\x00", -90, 10))},
-        )
+        pytest.param(
+            (
+                {
+                    STRONG_PROXY: {BUTTON_ADDRESS: (b"\x44\x00\x01\x2d\x01", -60, 60)},
+                    WEAK_PROXY: {BUTTON_ADDRESS: (b"\x44\x00\x02\x2d\x00", -90, 10)},
+                },
+                {BUTTON_ADDRESS: (WEAK_PROXY, (b"\x44\x00\x02\x2d\x00", -90, 10))},
+            ),
+            {CONF_SLEEPY_DEVICE: True},
+            [],
+            id="sleepy",
+        ),
+        pytest.param(
+            (
+                {
+                    STRONG_PROXY: {BUTTON_ADDRESS: (b"\x40\x00\x01\x2d\x01", -60, 60)},
+                    WEAK_PROXY: {BUTTON_ADDRESS: (b"\x40\x00\x02\x2d\x00", -90, 10)},
+                },
+                {BUTTON_ADDRESS: (WEAK_PROXY, (b"\x40\x00\x02\x2d\x00", -90, 10))},
+            ),
+            {},
+            ["window"],
+            id="binary_state",
+        ),
     ],
-    indirect=True,
+    indirect=["mock_bluetooth_storage"],
 )
-async def test_setup_replays_accepted_packet(hass: HomeAssistant) -> None:
+async def test_setup_replays_accepted_packet(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    entry_data: dict[str, bool],
+    known_binary_sensors: list[str],
+) -> None:
     """Test setup after a restart replays the packet accepted before it."""
-    entry = MockConfigEntry(
-        domain=DOMAIN, unique_id=BUTTON_ADDRESS, data={CONF_SLEEPY_DEVICE: True}
-    )
+    entry = MockConfigEntry(domain=DOMAIN, unique_id=BUTTON_ADDRESS, data=entry_data)
     entry.add_to_hass(hass)
+    for key in known_binary_sensors:
+        entity_registry.async_get_or_create(
+            Platform.BINARY_SENSOR,
+            DOMAIN,
+            f"{BUTTON_ADDRESS}-{key}",
+            config_entry=entry,
+            suggested_object_id=f"test_device_18b2_{key}",
+        )
 
     # Startup kept the strong proxy's older open, the weak proxy's close came later
     assert await hass.config_entries.async_setup(entry.entry_id)
