@@ -94,6 +94,14 @@
     "deprecated_yaml_import_issue_unknown": {
       "description": "Configuring {integration_title} via YAML is deprecated and will be removed in a future release. While importing your configuration, an unknown error occurred. Please remove the {domain} configuration from your YAML and set the integration up via the UI.",
       "title": "[%key:component::homeassistant::issues::deprecated_yaml::title%]"
+    },
+    "task_limit_exceeded": {
+      "description": "The Remember The Milk account {account} has {task_count} tasks, including completed tasks. This is more than the limit of {max_tasks} tasks that Home Assistant recommends. The Remember The Milk API was reported to fail often for an account with approximately 19000 tasks. When the API fails, all to-do lists of this account become unavailable until an update succeeds again.\n\nTo fix this:\n1. Open Remember The Milk and select a list.\n2. Select the **Completed** tab.\n3. Select the completed tasks that you do not need anymore and delete them.\n4. Do this for each list with many completed tasks.\n\nWhen the account has {max_tasks} tasks or fewer, a warning replaces this issue. The warning goes away when the account has fewer than {warning_tasks} tasks.",
+      "title": "Too many tasks in Remember The Milk account {account}"
+    },
+    "task_limit_warning": {
+      "description": "The Remember The Milk account {account} has {task_count} tasks, including completed tasks. The limit that Home Assistant recommends is {max_tasks} tasks. The Remember The Milk API was reported to fail often for an account with approximately 19000 tasks. When the API fails, all to-do lists of this account become unavailable until an update succeeds again.\n\nTo prevent this:\n1. Open Remember The Milk and select a list.\n2. Select the **Completed** tab.\n3. Select the completed tasks that you do not need anymore and delete them.\n4. Do this for each list with many completed tasks.\n\nWhen the account has fewer than {warning_tasks} tasks, this issue goes away.",
+      "title": "Remember The Milk account {account} is near the task limit"
     }
   },
   "services": {
