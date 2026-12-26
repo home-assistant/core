@@ -3,6 +3,7 @@
 from collections.abc import Callable, Iterable
 from contextlib import AbstractContextManager, nullcontext as does_not_raise
 from enum import Enum
+import math
 from typing import Any
 
 import probatio
@@ -564,7 +565,7 @@ def test_assist_pipeline_selector_schema(
                 10,
                 50,
             ),
-            (9, 51),
+            (9, 51, math.nan, "nan", math.inf, -math.inf),
         ),
         ({"min": -100, "max": 100, "step": 5}, (), ()),
         ({"min": -20, "max": -10, "mode": "box"}, (), ()),
@@ -580,7 +581,11 @@ def test_assist_pipeline_selector_schema(
             (),
         ),
         ({"min": 10, "max": 1000, "mode": "slider", "step": 0.5}, (), ()),
-        ({"mode": "box"}, (10,), ()),
+        (
+            {"mode": "box"},
+            (10,),
+            (math.nan, "nan", math.inf, -math.inf),
+        ),
         ({"mode": "box", "step": "any"}, (), ()),
         ({"mode": "slider", "min": 0, "max": 1, "step": "any"}, (), ()),
         ({}, (), ()),
@@ -652,6 +657,11 @@ def test_number_selector_schema_error(schema) -> None:
                     "value_min": {"number": 10},
                     "value_max": {"entity": "sensor.max_temp"},
                 },
+                {
+                    "type": "between",
+                    "value_min": {"number": -math.inf},
+                    "value_max": {"number": math.inf},
+                },
             ),
             (
                 None,
@@ -662,6 +672,21 @@ def test_number_selector_schema_error(schema) -> None:
                 {"type": "between", "value_min": {"number": 10}},  # Missing value_max
                 {"type": "outside", "value_max": {"number": 20}},  # Missing value_min
                 {"type": "above", "value": {}},  # Entry missing number and entity
+                {"type": "above", "value": {"number": math.nan}},
+                {"type": "above", "value": {"number": "nan"}},
+                {
+                    "type": "above",
+                    "value": {
+                        "active_choice": "number",
+                        "number": math.nan,
+                        "entity": "sensor.foo",
+                    },
+                },
+                {
+                    "type": "between",
+                    "value_min": {"number": math.nan},
+                    "value_max": {"number": 20},
+                },
                 {"type": "above", "value": {"number": 10}, "extra": "key"},
                 {"type": "invalid_type", "value": {"number": 10}},
                 {
@@ -765,6 +790,34 @@ def test_numeric_threshold_selector_schema(
     _test_selector("numeric_threshold", schema, valid_selections, invalid_selections)
 
 
+@pytest.mark.parametrize(
+    ("value", "path"),
+    [
+        pytest.param(
+            {"type": "above", "value": {"number": math.nan}},
+            ["value", "number"],
+            id="above",
+        ),
+        pytest.param(
+            {
+                "type": "between",
+                "value_min": {"number": math.nan},
+                "value_max": {"number": 20},
+            },
+            ["value_min", "number"],
+            id="between",
+        ),
+    ],
+)
+def test_numeric_threshold_selector_nan_error(
+    value: dict[str, Any], path: list[str]
+) -> None:
+    """Test the error for a NaN threshold points to the number."""
+    with pytest.raises(probatio.Invalid, match="must not be NaN") as exc_info:
+        selector.selector({"numeric_threshold": {"mode": "is"}})(value)
+    assert exc_info.value.path == path
+
+
 def test_numeric_threshold_selector_invalid_config() -> None:
     """Test numeric threshold selector rejects an invalid or missing mode in config."""
     with pytest.raises(probatio.Invalid):
@@ -812,6 +865,18 @@ def test_numeric_threshold_selector_invalid_config() -> None:
                     "entity": "sensor.temperature",
                     "number": 10,
                     "unit_of_measurement": "°C",
+                },
+            },
+            {"type": "below", "value": {"entity": "sensor.temperature"}},
+        ),
+        # active_choice "entity": the dropped number may be NaN
+        (
+            {
+                "type": "below",
+                "value": {
+                    "active_choice": "entity",
+                    "entity": "sensor.temperature",
+                    "number": math.nan,
                 },
             },
             {"type": "below", "value": {"entity": "sensor.temperature"}},
