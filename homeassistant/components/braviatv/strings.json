@@ -74,6 +74,17 @@
       "terminate_apps": {
         "name": "Terminate apps"
       }
+    },
+    "select": {
+      "power_saving_mode": {
+        "name": "Power saving mode",
+        "state": {
+          "high": "[%key:common::state::high%]",
+          "low": "[%key:common::state::low%]",
+          "off": "[%key:common::state::off%]",
+          "picture_off": "Picture off"
+        }
+      }
     }
   },
   "exceptions": {
@@ -91,6 +102,9 @@
     },
     "media_not_found": {
       "message": "Media {media_content_type} / {media_content_id} was not found on {device}"
+    },
+    "power_saving_mode_rejected": {
+      "message": "{device} did not accept power saving mode {mode}"
     },
     "source_not_found": {
       "message": "The {source_type} \"{query}\" was not found on {device}"

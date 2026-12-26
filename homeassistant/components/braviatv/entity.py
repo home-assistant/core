@@ -1,6 +1,6 @@
 """A entity class for Bravia TV integration."""
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -14,9 +14,11 @@ class BraviaTVEntity(CoordinatorEntity[BraviaTVCoordinator]):
 
     _attr_has_entity_name = True
 
-    def __init__(self, coordinator: BraviaTVCoordinator, unique_id: str) -> None:
+    def __init__(
+        self, coordinator: BraviaTVCoordinator, unique_id: str, context: Any = None
+    ) -> None:
         """Initialize the entity."""
-        super().__init__(coordinator)
+        super().__init__(coordinator, context)
 
         self._attr_unique_id = unique_id
 

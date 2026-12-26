@@ -15,6 +15,15 @@ DOMAIN: Final = "braviatv"
 LEGACY_CLIENT_ID: Final = "HomeAssistant"
 NICKNAME_PREFIX: Final = "Home Assistant"
 
+POWER_SAVING_MODE: Final = "power_saving_mode"
+# State keys must be snake_case, the TV API uses camelCase
+POWER_SAVING_MODES: Final = {
+    "off": "off",
+    "low": "low",
+    "high": "high",
+    "picture_off": "pictureOff",
+}
+
 
 class SourceType(StrEnum):
     """Source type for Sony TV Integration."""

@@ -66,9 +66,7 @@ rules:
     comment: The integration connects to a single device.
   entity-category: done
   entity-device-class: done
-  entity-disabled-by-default:
-    status: exempt
-    comment: The integration does not provide any noisy or less popular entities.
+  entity-disabled-by-default: done
   entity-translations: done
   exception-translations: done
   icon-translations:
