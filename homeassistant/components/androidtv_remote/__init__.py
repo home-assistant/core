@@ -2,6 +2,7 @@
 
 from asyncio import timeout
 import logging
+from typing import TYPE_CHECKING
 
 from androidtvremote2 import CannotConnect, ConnectionClosed, InvalidAuth
 
@@ -16,7 +17,13 @@ from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 
-from .helpers import AndroidTVRemoteConfigEntry, create_api, get_enable_ime
+from .const import CONF_WAKE_PORT, DOMAIN
+from .helpers import (
+    AndroidTVRemoteConfigEntry,
+    create_api,
+    get_enable_ime,
+    get_wake_port,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -60,18 +67,12 @@ async def async_setup_entry(
 ) -> None:
     """Set up Android TV Remote from a config entry."""
     _LOGGER.debug("async_setup_entry: %s", entry.data)
-    api = create_api(hass, entry.data[CONF_HOST], get_enable_ime(entry))
-
-    @callback
-    def is_available_updated(is_available: bool) -> None:
-        _LOGGER.info(
-            "%s %s at %s",
-            "Reconnected to" if is_available else "Disconnected from",
-            entry.data[CONF_NAME],
-            entry.data[CONF_HOST],
-        )
-
-    api.add_is_available_updated_callback(is_available_updated)
+    api = create_api(
+        hass,
+        entry.data[CONF_HOST],
+        get_enable_ime(entry),
+        wake_port=get_wake_port(entry),
+    )
 
     try:
         async with timeout(5.0):
@@ -80,23 +81,11 @@ async def async_setup_entry(
         # The Android TV is hard reset or the certificate and key files were deleted.
         raise ConfigEntryAuthFailed from exc
     except (CannotConnect, ConnectionClosed, TimeoutError) as exc:
-        # The Android TV is network unreachable. Raise exception and
-        # let Home Assistant retry later. If device gets a new IP
-        # address the zeroconf flow will update the config.
-        raise ConfigEntryNotReady from exc
-
-    def reauth_needed() -> None:
-        """Start a reauth flow if Android TV is hard reset while reconnecting."""
-        entry.async_start_reauth(hass)
-
-    # Start a task (canceled in disconnect) to keep reconnecting if device becomes
-    # network unreachable. If device gets a new IP address the zeroconf flow will
-    # update the config entry data and reload the config entry.
-    api.keep_reconnecting(reauth_needed)
-
-    entry.runtime_data = api
-
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+        if CONF_WAKE_PORT not in entry.data:
+            # The Android TV is network unreachable. Raise exception and
+            # let Home Assistant retry later. If device gets a new IP
+            # address the zeroconf flow will update the config.
+            raise ConfigEntryNotReady from exc
 
     @callback
     def on_hass_stop(event: Event) -> None:
@@ -107,6 +96,51 @@ async def async_setup_entry(
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, on_hass_stop)
     )
     entry.async_on_unload(api.disconnect)
+
+    entry.runtime_data = api
+
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    @callback
+    def update_device_registry() -> None:
+        if TYPE_CHECKING:
+            assert entry.unique_id
+        if device_info := api.device_info:
+            dev_reg = dr.async_get(hass)
+            device = dev_reg.async_get_device_by_identifier(
+                (DOMAIN, entry.unique_id), entry.entry_id
+            )
+            if device is not None and (
+                device.manufacturer != device_info["manufacturer"]
+                or device.model != device_info["model"]
+            ):
+                dev_reg.async_update_device(
+                    device.id,
+                    manufacturer=device_info["manufacturer"],
+                    model=device_info["model"],
+                )
+
+    @callback
+    def is_available_updated(is_available: bool) -> None:
+        if is_available:
+            update_device_registry()
+        _LOGGER.info(
+            "%s %s at %s",
+            "Reconnected to" if is_available else "Disconnected from",
+            entry.data[CONF_NAME],
+            entry.data[CONF_HOST],
+        )
+
+    api.add_is_available_updated_callback(is_available_updated)
+
+    def reauth_needed() -> None:
+        """Start a reauth flow if Android TV is hard reset while reconnecting."""
+        entry.async_start_reauth(hass)
+
+    # Start a task (canceled in disconnect) to keep reconnecting if device becomes
+    # network unreachable. If device gets a new IP address the zeroconf flow will
+    # update the config entry data and reload the config entry.
+    api.keep_reconnecting(reauth_needed)
 
 
 async def async_unload_entry(

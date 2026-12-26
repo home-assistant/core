@@ -126,8 +126,7 @@ class AndroidTVRemoteMediaPlayerEntity(AndroidTVRemoteBaseEntity, MediaPlayerEnt
     @override
     async def async_turn_on(self) -> None:
         """Turn the Android TV on."""
-        if not self._attr_is_on:
-            self._send_key_command("POWER")
+        await self._async_turn_on()
 
     @override
     async def async_turn_off(self) -> None:

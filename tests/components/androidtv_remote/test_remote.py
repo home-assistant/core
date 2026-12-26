@@ -75,8 +75,8 @@ async def test_remote_toggles(
     )
     mock_api._on_is_on_updated(True)
 
-    mock_api.send_key_command.assert_called_with("POWER", "SHORT")
-    assert mock_api.send_key_command.call_count == 2
+    assert mock_api.async_turn_on.call_count == 1
+    assert mock_api.send_key_command.call_count == 1
 
     await hass.services.async_call(
         "remote",
@@ -85,8 +85,9 @@ async def test_remote_toggles(
         blocking=True,
     )
 
-    mock_api.send_key_command.send_launch_app_command("activity1")
-    assert mock_api.send_key_command.call_count == 2
+    mock_api.send_launch_app_command.assert_called_with("activity1")
+    assert mock_api.async_turn_on.call_count == 2
+    assert mock_api.send_key_command.call_count == 1
     assert mock_api.send_launch_app_command.call_count == 1
 
     await hass.services.async_call(
@@ -96,8 +97,9 @@ async def test_remote_toggles(
         blocking=True,
     )
 
-    mock_api.send_key_command.send_launch_app_command("com.google.android.youtube.tv")
-    assert mock_api.send_key_command.call_count == 2
+    mock_api.send_launch_app_command.assert_called_with("com.google.android.youtube.tv")
+    assert mock_api.async_turn_on.call_count == 3
+    assert mock_api.send_key_command.call_count == 1
     assert mock_api.send_launch_app_command.call_count == 2
 
 
@@ -373,3 +375,22 @@ async def test_remote_connection_closed(
             blocking=True,
         )
     assert mock_api.send_launch_app_command.mock_calls == [call("activity1")]
+
+
+async def test_remote_wake_port_stays_off_on_disconnect(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_api: MagicMock
+) -> None:
+    """Test remote stays off (available) on disconnect when wake_port is set."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        data={**mock_config_entry.data, "wake_port": 6465},
+    )
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+
+    mock_api._on_is_on_updated(True)
+    assert hass.states.is_state(REMOTE_ENTITY, STATE_ON)
+
+    mock_api._on_is_available_updated(False)
+    assert hass.states.is_state(REMOTE_ENTITY, STATE_OFF)
