@@ -1,4 +1,14 @@
 {
+  "entity": {
+    "select": {
+      "lock_mode": {
+        "default": "mdi:lock",
+        "state": {
+          "no_lock": "mdi:lock-open"
+        }
+      }
+    }
+  },
   "services": {
     "set_room_temperature": {
       "service": "mdi:thermometer"
