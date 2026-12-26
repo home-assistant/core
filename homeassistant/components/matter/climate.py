@@ -654,9 +654,13 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
                     else None
                 ),
             )
-            # The handle of an added preset is only known from the device's report.
             if preset_handle is not None:
                 self._cache_presets(written_presets)
+            elif not self.get_matter_attribute_value(
+                clusters.Thermostat.Attributes.Presets
+            ):
+                # The device has not reported the new preset's handle yet.
+                self._cache_presets(written_presets[:-1])
 
     async def async_clear_thermostat_preset(self, **kwargs: Any) -> None:
         """Remove a thermostat preset."""

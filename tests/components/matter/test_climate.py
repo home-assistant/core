@@ -2905,17 +2905,19 @@ async def test_empty_presets_during_write_keep_preset_mode(
 @pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
 @pytest.mark.parametrize("attributes", [{"1/513/72": TWO_OCCUPIED_PRESET_TYPES}])
 @pytest.mark.parametrize(
-    ("service_name", "service_data", "expected_modes"),
+    ("service_name", "service_data", "live_handles", "expected_modes"),
     [
         pytest.param(
             "set_thermostat_preset",
             {ClimateServiceArgument.PRESET_MODE: "Eco", ATTR_HEATING_SETPOINT: 17.0},
+            [b"\x05", b"\x10", b"\x20"],
             ["sleep (Nap)", "sleep", "Eco", PRESET_NONE],
             id="edit",
         ),
         pytest.param(
             "clear_thermostat_preset",
             {ClimateServiceArgument.PRESET_MODE: "Eco"},
+            [b"\x05", b"\x10", b"\x20"],
             ["sleep (Nap)", "sleep", PRESET_NONE],
             id="remove",
         ),
@@ -2926,8 +2928,20 @@ async def test_empty_presets_during_write_keep_preset_mode(
                 ATTR_PRESET_NAME: "Guests",
                 ATTR_HEATING_SETPOINT: 21.0,
             },
+            [b"\x05", b"\x10", b"\x20"],
             ["sleep (Nap)", "sleep", "Eco", PRESET_NONE],
             id="add",
+        ),
+        pytest.param(
+            "set_thermostat_preset",
+            {
+                ATTR_PRESET_SCENARIO: "occupied",
+                ATTR_PRESET_NAME: "Guests",
+                ATTR_HEATING_SETPOINT: 21.0,
+            },
+            [b"\x10", b"\x20"],
+            ["sleep", "Eco", PRESET_NONE],
+            id="add_after_removal_elsewhere",
         ),
     ],
 )
@@ -2937,6 +2951,7 @@ async def test_late_presets_report_after_write_keeps_names(
     matter_node: MatterNode,
     service_name: str,
     service_data: dict[str, Any],
+    live_handles: list[bytes],
     expected_modes: list[str],
 ) -> None:
     """Presets stay listed until the device's final list arrives after the write."""
@@ -2945,7 +2960,10 @@ async def test_late_presets_report_after_write_keeps_names(
     eco = _preset(b"\x20", 254, "Eco")
     await _set_presets(hass, matter_client, matter_node, [night, eco])
     await _set_presets(hass, matter_client, matter_node, [nap, night, eco])
-    _mock_preset_write(matter_client, [nap, night, eco])
+    _mock_preset_write(
+        matter_client,
+        [p for p in (nap, night, eco) if p.presetHandle in live_handles],
+    )
 
     async def write_with_empty_report(*args: Any, **kwargs: Any) -> Any:
         await _set_presets(hass, matter_client, matter_node, [])
