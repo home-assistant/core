@@ -7,7 +7,11 @@ from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import ClientSessionGenerator
 
-from homeassistant.components.vicare.const import DOMAIN, VIESSMANN_DEVELOPER_PORTAL
+from homeassistant.components.vicare.const import (
+    DOMAIN,
+    TROUBLESHOOTING_URL,
+    VIESSMANN_DEVELOPER_PORTAL,
+)
 from homeassistant.config_entries import SOURCE_DHCP, SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -72,6 +76,9 @@ async def test_full_flow(
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
+    assert result["description_placeholders"] == {
+        "troubleshooting_url": TROUBLESHOOTING_URL
+    }
 
     result = await _do_oauth_flow(hass, hass_client_no_auth, aioclient_mock, result)
 
