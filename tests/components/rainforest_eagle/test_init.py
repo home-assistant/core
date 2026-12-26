@@ -15,7 +15,10 @@ HTTP_URL = "http://192.168.1.55/cgi-bin/post_manager"
 
 DEVICE_QUERY = """
 <Device>
-  <DeviceDetails><ConnectionStatus>Connected</ConnectionStatus></DeviceDetails>
+  <DeviceDetails>
+    <HardwareAddress>mock-hw-address</HardwareAddress>
+    <ConnectionStatus>Connected</ConnectionStatus>
+  </DeviceDetails>
   <Components><Component><Variables>
     <Variable>
       <Name>zigbee:InstantaneousDemand</Name><Value>1.152000</Value>
