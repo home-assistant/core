@@ -2648,6 +2648,51 @@ async def test_set_message_reaction(
     )
 
 
+@pytest.mark.parametrize(
+    "target_data",
+    [
+        pytest.param({TelegramBotServiceArgument.CHAT_ID: 123456}, id="chat_id_scalar"),
+        pytest.param(
+            {TelegramBotServiceArgument.CHAT_ID: ["123456"]}, id="chat_id_list"
+        ),
+        pytest.param(
+            {CommonServiceArgument.ENTITY_ID: "notify.mock_chat_1"}, id="entity_id"
+        ),
+    ],
+)
+async def test_remove_message_reaction(
+    hass: HomeAssistant,
+    mock_broadcast_config_entry: MockConfigEntry,
+    mock_external_calls: None,
+    target_data: dict[str, Any],
+) -> None:
+    """Test removing a message reaction."""
+    mock_broadcast_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_broadcast_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    with patch(
+        "homeassistant.components.telegram_bot.bot.Bot.set_message_reaction",
+        AsyncMock(return_value=True),
+    ) as mock:
+        await hass.services.async_call(
+            DOMAIN,
+            TelegramBotService.REMOVE_MESSAGE_REACTION,
+            {
+                **target_data,
+                TelegramBotServiceArgument.MESSAGE_ID: 54321,
+            },
+            blocking=True,
+        )
+
+    await hass.async_block_till_done()
+    mock.assert_called_once_with(
+        123456,
+        54321,
+        reaction=[],
+    )
+
+
 async def test_send_message_draft(
     hass: HomeAssistant,
     mock_broadcast_config_entry: MockConfigEntry,

@@ -1020,6 +1020,32 @@ class TelegramNotificationService:
             context=context,
         )
 
+    async def remove_message_reaction(
+        self,
+        chat_id: int,
+        context: Context | None = None,
+        **kwargs: dict[str, Any],
+    ) -> None:
+        """Remove the bot's reaction from a given message."""
+        message_id, _ = self._get_msg_ids(kwargs, chat_id)
+        params = self._get_msg_kwargs(kwargs)
+
+        _LOGGER.debug(
+            "Remove reaction from message %s in chat ID %s with params: %s",
+            message_id,
+            chat_id,
+            params,
+        )
+
+        await self._send_msg(
+            self.bot.set_message_reaction,
+            params[ATTR_MESSAGE_TAG],
+            chat_id,
+            message_id,
+            reaction=[],
+            context=context,
+        )
+
     async def send_message_draft(
         self,
         message: str,

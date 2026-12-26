@@ -31,6 +31,9 @@
     "leave_chat": {
       "service": "mdi:exit-run"
     },
+    "remove_message_reaction": {
+      "service": "mdi:emoticon-remove"
+    },
     "send_animation": {
       "service": "mdi:animation"
     },

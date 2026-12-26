@@ -605,6 +605,33 @@
         }
       }
     },
+    "remove_message_reaction": {
+      "description": "Removes the bot's reaction from a given message.",
+      "fields": {
+        "chat_id": {
+          "description": "[%key:component::telegram_bot::services::set_message_reaction::fields::chat_id::description%]",
+          "name": "[%key:component::telegram_bot::services::edit_message::fields::chat_id::name%]"
+        },
+        "config_entry_id": {
+          "description": "The config entry representing the Telegram bot to remove the message reaction.",
+          "name": "[%key:component::telegram_bot::services::send_message::fields::config_entry_id::name%]"
+        },
+        "entity_id": {
+          "description": "[%key:component::telegram_bot::services::send_message::fields::entity_id::description%]",
+          "name": "[%key:component::telegram_bot::services::send_message::fields::entity_id::name%]"
+        },
+        "message_id": {
+          "description": "ID of the message to remove the reaction from.",
+          "name": "[%key:component::telegram_bot::services::edit_message::fields::message_id::name%]"
+        }
+      },
+      "name": "Remove message reaction",
+      "sections": {
+        "additional_fields": {
+          "name": "[%key:component::telegram_bot::services::send_message::sections::additional_fields::name%]"
+        }
+      }
+    },
     "send_animation": {
       "description": "Sends an animation.",
       "fields": {
