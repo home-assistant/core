@@ -39,7 +39,7 @@ from homeassistant.util.unit_system import (
     UnitSystem,
 )
 
-from .test_common import (
+from .common import (
     MockConfig,
     ReportedProperties,
     assert_power_controller_works,

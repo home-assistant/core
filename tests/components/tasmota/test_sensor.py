@@ -24,7 +24,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
-from .test_common import (
+from .common import (
     DEFAULT_CONFIG,
     DEFAULT_SENSOR_CONFIG,
     help_test_availability,

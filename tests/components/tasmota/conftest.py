@@ -14,7 +14,7 @@ from homeassistant.components.tasmota.const import (
 )
 from homeassistant.core import HomeAssistant
 
-from .test_common import NEWER_VERSION, mock_github_release
+from .common import NEWER_VERSION, mock_github_release
 
 from tests.components.light.conftest import mock_light_profiles  # noqa: F401
 

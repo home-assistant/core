@@ -19,7 +19,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
 
-from .test_common import DEFAULT_CONFIG, DEFAULT_SENSOR_CONFIG, remove_device
+from .common import DEFAULT_CONFIG, DEFAULT_SENSOR_CONFIG, remove_device
 
 
 async def test_device_remove(
