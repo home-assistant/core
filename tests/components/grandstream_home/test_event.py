@@ -294,6 +294,12 @@ async def test_event_entities_removed_on_unload(
             "call_key",
             "admin_key",
         ),
+        (
+            "GDS",
+            "GDS3722",
+            "indoor_unit_remote",
+            "indoor_unit",
+        ),
     ],
 )
 async def test_event_types_follow_the_device_capabilities(

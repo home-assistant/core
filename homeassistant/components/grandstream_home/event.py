@@ -65,6 +65,8 @@ _ACCESS_CAPABILITIES: dict[str, frozenset[str]] = {
     "has_bluetooth": frozenset({"ble"}),
     "has_nfc": frozenset({"nfc"}),
     "has_rfid": frozenset({"rfid"}),
+    "has_indoor_unit": frozenset({"indoor_unit"}),
+    "has_indoor_unit_remote": frozenset({"indoor_unit_remote"}),
     "has_password_unlock": frozenset(
         {"common_password", "personal_password", "temp_password", "card_password"}
     ),
